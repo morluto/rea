@@ -68,7 +68,43 @@ interface Noting extends WalkOptions {
   readonly missing: Found;
   readonly changed?: Found;
   readonly older?: boolean;
+  readonly memo: PairingMemo;
 }
+
+type Paired = ReturnType<typeof pairMembers>;
+
+interface PairingMemo {
+  readonly pairs: WeakMap<
+    readonly JsonValue[],
+    WeakMap<readonly JsonValue[], Map<string, Paired>>
+  >;
+}
+
+const pairedMembers = (
+  memo: PairingMemo,
+  newer: readonly JsonValue[],
+  older: readonly JsonValue[],
+  at: { readonly list: string; readonly format: string | null | undefined },
+): Paired => {
+  let byOlder = memo.pairs.get(newer);
+  if (byOlder === undefined) {
+    byOlder = new WeakMap();
+    memo.pairs.set(newer, byOlder);
+  }
+  let byKey = byOlder.get(older);
+  if (byKey === undefined) {
+    byKey = new Map();
+    byOlder.set(older, byKey);
+  }
+  const place = holdsTagOnly(at.list);
+  const key = JSON.stringify([at.format, place.root, place.owner]);
+  let paired = byKey.get(key);
+  if (paired === undefined) {
+    paired = pairMembers(newer, older, place, at.format);
+    byKey.set(key, paired);
+  }
+  return paired;
+};
 
 const keyedMembers = (
   from: readonly JsonValue[],
@@ -79,6 +115,7 @@ const keyedMembers = (
     readonly format: string | null | undefined;
     readonly otherFormat: string | null | undefined;
   },
+  memo: PairingMemo,
 ) => {
   const others = Array.isArray(other) ? other : [];
   if (
@@ -91,12 +128,13 @@ const keyedMembers = (
       key: String(index),
       counterpart: others[index],
     }));
-  const hold = holdsTagOnly(at.list);
-  const pairing = at.older
-    ? pairMembers(others, from, hold, at.format)
-    : pairMembers(from, others, hold, at.format);
-  const older = at.older;
-  const side = older ? pairing.older : pairing.newer;
+  const pairing = pairedMembers(
+    memo,
+    at.older ? others : from,
+    at.older ? from : others,
+    at,
+  );
+  const side = at.older ? pairing.older : pairing.newer;
   const lookup = memberLookup(other, [], at.otherFormat);
   return side.keys.map((key, index) => {
     const partner = side.partners[index];
@@ -129,12 +167,17 @@ const walk = (
   };
   if (Array.isArray(from) && into.keyed === true) {
     const list = pointerOf(path);
-    const members = keyedMembers(from, other, {
-      older: into.older === true,
-      list,
-      format: into.format?.(list, into.older === true),
-      otherFormat: into.format?.(list, into.older !== true),
-    });
+    const members = keyedMembers(
+      from,
+      other,
+      {
+        older: into.older === true,
+        list,
+        format: into.format?.(list, into.older === true),
+        otherFormat: into.format?.(list, into.older !== true),
+      },
+      into.memo,
+    );
     from.forEach((item, index) => {
       const member = members[index];
       if (member !== undefined) visit(member.key, item, member.counterpart);
@@ -162,8 +205,14 @@ const compareTrees = (
 ): DesktopStateDifference => {
   const [added, removed, changed] = [found(), found(), found()];
   const start = () => ({ segments: [], length: 0 });
-  walk(after, before, start(), { ...options, missing: added, changed });
-  walk(before, after, start(), { ...options, missing: removed, older: true });
+  const memo: PairingMemo = { pairs: new WeakMap() };
+  walk(after, before, start(), { ...options, missing: added, changed, memo });
+  walk(before, after, start(), {
+    ...options,
+    missing: removed,
+    older: true,
+    memo,
+  });
   return listedDifference("values", added, removed, changed);
 };
 

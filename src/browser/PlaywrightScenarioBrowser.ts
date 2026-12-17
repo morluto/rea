@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
@@ -56,7 +57,7 @@ const defaultRemoveDirectory = (path: string): Promise<void> =>
 export const throwIfScenarioCancelled = (
   signal: AbortSignal | undefined,
 ): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal?.reason,
     });
@@ -244,7 +245,7 @@ const releaseAttachedScenario = (
   }
 
   waiter.subscription?.[Symbol.dispose]();
-  if (waiter.signal?.aborted === true) {
+  if (isAborted(waiter.signal)) {
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
         cause: waiter.signal.reason,
@@ -281,7 +282,7 @@ const acquireAttachedScenario = (
   scenario: Extract<BrowserScenario["browser"], { readonly mode: "connect" }>,
   signal: AbortSignal | undefined,
 ): Promise<AttachedScenarioLease> => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     return Promise.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
         cause: signal?.reason,
@@ -332,7 +333,7 @@ const acquireAttachedScenario = (
           releaseAttachedScenario(key, admission);
       };
       waiter.subscription = addAbortListener(signal, onAbort);
-      if (signal.aborted) {
+      if (isAborted(signal)) {
         onAbort();
         return;
       }

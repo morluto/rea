@@ -137,6 +137,24 @@ const sharing = (
       : 0;
 };
 
+export const rankSiblings = (
+  likes: readonly { item: JsonValue; index: number }[],
+  at: number,
+  shares: (item: JsonValue) => number,
+) => {
+  const ranked = likes.map(({ item, index }) => ({
+    index,
+    score: shares(item),
+  }));
+  ranked.sort(
+    (left, right) =>
+      right.score - left.score ||
+      Math.abs(left.index - at) - Math.abs(right.index - at) ||
+      left.index - right.index,
+  );
+  return ranked;
+};
+
 const siblingsOf = (
   context: GuardContext,
   step: ReturnType<typeof listSteps>[number],
@@ -162,19 +180,14 @@ const siblingsOf = (
     likes.map(({ item }) => item),
     step.member,
   );
-  likes.sort(
-    (left, right) =>
-      shares(right.item) - shares(left.item) ||
-      Math.abs(left.index - at) - Math.abs(right.index - at) ||
-      left.index - right.index,
-  );
+  const ranked = rankSiblings(likes, at, shares);
   const all = older.filter(
     (item) => isXmlElement(item) && item.name === member.name,
   );
   if (likes.length === 0) return { siblings: [], all };
   const pairing = pairMembers(newer, older, holdsTagOnly(step.list), "xml");
   return {
-    siblings: likes.flatMap(({ index }) => {
+    siblings: ranked.flatMap(({ index }) => {
       const key = pairing.newer.keys[index];
       const partner = pairing.newer.partners[index];
       const element = partner === undefined ? undefined : older[partner];

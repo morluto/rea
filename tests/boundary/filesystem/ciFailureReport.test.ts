@@ -388,9 +388,11 @@ it("reports live CI failures that fall outside the timing sample once per attemp
         throw new Error("timed out listing unavailable");
       const failure = { ...run(), created_at: createdAt };
       return {
-        total_count: 5,
+        total_count: 7,
         workflow_runs: [
           failure,
+          { ...failure, id: 51, created_at: "2027-02-30T00:00:00Z" },
+          { ...failure, id: 52, created_at: { toString: null, valueOf: null } },
           { ...failure, id: 21, run_attempt: 2 },
           { ...failure, id: 30, repository: { full_name: "another/rea" } },
           { ...failure, id: 31, created_at: "2026-12-15T11:59:59.000Z" },

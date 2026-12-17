@@ -144,6 +144,10 @@ export function selectRecoveryRelease({
       "Expected at most one completed original npm verification job",
     );
   const verified = [publish, ...verificationJobs]
+    .filter(
+      (job) =>
+        (job.run_attempt ?? runAttempt) >= (publish.run_attempt ?? runAttempt),
+    )
     .flatMap((job) => job.steps)
     .filter((step) => step.name === "Verify published npm bytes and dist-tag");
   if (!(

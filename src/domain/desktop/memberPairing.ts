@@ -415,6 +415,53 @@ export const pairMembers = (
   (format === "xml" ? undefined : pairRecordsById(newer, older)) ??
   pairElements(newer, older, place, format !== "xml");
 
+type SeedPartners = readonly (number | undefined)[];
+type SeedPairings = WeakMap<object, WeakMap<object, Map<string, SeedPartners>>>;
+
+let activeSeedPairings: SeedPairings | undefined;
+
+export const withSeedPairingCache = <T>(callback: () => T): T => {
+  if (activeSeedPairings !== undefined) return callback();
+  const cache: SeedPairings = new WeakMap();
+  activeSeedPairings = cache;
+  try {
+    return callback();
+  } finally {
+    activeSeedPairings = undefined;
+  }
+};
+
+const seedPartners = (
+  ends: {
+    readonly baseline: JsonValue & object;
+    readonly final: JsonValue & object;
+  },
+  list: string,
+  newer: readonly JsonValue[],
+  older: readonly JsonValue[],
+): SeedPartners => {
+  const cache = activeSeedPairings;
+  if (cache === undefined)
+    return pairMembers(newer, older, holdsTagOnly(list), "xml").newer.partners;
+  let byBaseline = cache.get(ends.final);
+  if (byBaseline === undefined) {
+    byBaseline = new WeakMap();
+    cache.set(ends.final, byBaseline);
+  }
+  let byList = byBaseline.get(ends.baseline);
+  if (byList === undefined) {
+    byList = new Map();
+    byBaseline.set(ends.baseline, byList);
+  }
+  let partners = byList.get(list);
+  if (partners === undefined) {
+    partners = pairMembers(newer, older, holdsTagOnly(list), "xml").newer
+      .partners;
+    byList.set(list, partners);
+  }
+  return partners;
+};
+
 export const pairedAtSeed = (
   ends: {
     readonly baseline: JsonValue | null;
@@ -428,14 +475,23 @@ export const pairedAtSeed = (
   const older =
     list === undefined ? undefined : resolvePointer(ends.baseline, list, "xml");
   const element = resolvePointer(ends.final, member, "xml");
-  if (list === undefined || !Array.isArray(newer) || !Array.isArray(older))
+  if (
+    list === undefined ||
+    !Array.isArray(newer) ||
+    !Array.isArray(older) ||
+    ends.final === null ||
+    typeof ends.final !== "object" ||
+    ends.baseline === null ||
+    typeof ends.baseline !== "object"
+  )
     return undefined;
   const index = newer.indexOf(element ?? null);
-  const partner =
-    index < 0
-      ? undefined
-      : pairMembers(newer, older, holdsTagOnly(list), "xml").newer.partners[
-          index
-        ];
+  if (index < 0) return undefined;
+  const partner = seedPartners(
+    { baseline: ends.baseline, final: ends.final },
+    list,
+    newer,
+    older,
+  )[index];
   return partner === undefined ? undefined : older[partner];
 };
