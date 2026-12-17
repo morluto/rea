@@ -150,20 +150,25 @@ const deferred = () => {
   return { promise, resolve };
 };
 
+const connectedScenarioInput = (
+  serviceWorkers: "block" | "allow",
+  storage: unknown = scenario.storage,
+) => ({
+  ...scenario,
+  browser: {
+    mode: "connect",
+    cdp_endpoint: "http://127.0.0.1:9222",
+    target_id: "target",
+  },
+  environment: { service_workers: serviceWorkers },
+  storage,
+});
+
 const connectedScenario = (
   serviceWorkers: "block" | "allow",
   storage: unknown = scenario.storage,
 ) =>
-  browserScenarioSchema.parse({
-    ...scenario,
-    browser: {
-      mode: "connect",
-      cdp_endpoint: "http://127.0.0.1:9222",
-      target_id: "target",
-    },
-    environment: { service_workers: serviceWorkers },
-    storage,
-  });
+  browserScenarioSchema.parse(connectedScenarioInput(serviceWorkers, storage));
 
 const fixture = () => {
   const page = Object.assign(new EventEmitter(), {
@@ -345,7 +350,7 @@ it.each(["abort signal", "explicit stop"])(
     mocks.storage = undefined;
     const cancellation = new AbortController();
     const attached = browserScenarioSchema.parse({
-      ...connectedScenario("block"),
+      ...connectedScenarioInput("block"),
       storage: {},
     });
     const session = await PlaywrightScenarioSession.open(
@@ -937,7 +942,7 @@ it("stops navigation through the page when a cancelled capture's main session is
   const cancellation = new AbortController();
   const session = await PlaywrightScenarioSession.open(
     browserScenarioSchema.parse({
-      ...connectedScenario("block"),
+      ...connectedScenarioInput("block"),
       storage: {},
     }),
     {},
@@ -1222,7 +1227,7 @@ it("retains a detached policy connection until the main realm is restored", asyn
 it("refuses the next step after the policy session detaches", async () => {
   const { page } = fixture();
   const attached = browserScenarioSchema.parse({
-    ...connectedScenario("block"),
+    ...connectedScenarioInput("block"),
     actions: [
       {
         step_id: "navigate",
@@ -1276,7 +1281,7 @@ it.each([
     context.addCookies.mockImplementationOnce(() => cookies.hold());
 
     const input = browserScenarioSchema.parse({
-      ...(mode === "launch" ? scenario : connectedScenario("allow")),
+      ...(mode === "launch" ? scenario : connectedScenarioInput("allow")),
       storage: {
         cookies: [
           {
@@ -1696,7 +1701,7 @@ it.each([
     vi.useFakeTimers();
     const { cleanup, page, storage } = fixture();
     const request = browserScenarioSchema.parse({
-      ...(mode === "launch" ? scenario : connectedScenario("allow")),
+      ...(mode === "launch" ? scenario : connectedScenarioInput("allow")),
       ...(selected === undefined ? {} : { command_timeout_ms: selected }),
     });
     page.goto.mockImplementation(() => new Promise<never>(() => {}));
@@ -1757,7 +1762,7 @@ it.each([false, true])(
         : null,
     );
     const input = browserScenarioSchema.parse({
-      ...connectedScenario("block"),
+      ...connectedScenarioInput("block"),
       capture: { after_each_step: ["dom"], at_end: ["dom"], events: [] },
     });
     const provider = new PlaywrightBrowserScenarioProvider(
@@ -1872,7 +1877,7 @@ it("keeps declared secrets out of final cleanup and retry failure diagnostics", 
   const { page, cleanup } = fixture();
   Object.assign(page, { waitForTimeout: vi.fn(async () => undefined) });
   const input = browserScenarioSchema.parse({
-    ...connectedScenario("allow"),
+    ...connectedScenarioInput("allow"),
     secrets: [
       {
         secret_id: "credential",
@@ -1940,7 +1945,7 @@ it("projects both request and route cleanup failures with declared secrets redac
     unroute,
   });
   const input = browserScenarioSchema.parse({
-    ...connectedScenario("allow"),
+    ...connectedScenarioInput("allow"),
     start_url: { url: "https://app.example.test/" },
     actions: [
       { step_id: "request", action: "request", method: "POST", path: "/api" },

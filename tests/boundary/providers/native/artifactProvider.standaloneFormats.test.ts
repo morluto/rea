@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
+import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import {
   gameBoyRom,
@@ -19,6 +20,7 @@ import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -196,6 +198,26 @@ it.each([
   },
 );
 
+it("inventories a Prefetch header through the public artifact route", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "GOOGLE.EXE-1.pf");
+  await writeFile(path, prefetchFixture({ version: "23" }));
+
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("windows-prefetch");
+  expect(evidence.subject?.identity).toMatchObject({
+    kind: "file",
+    format: "windows-prefetch",
+  });
+});
+
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "data.pyc");
@@ -268,6 +290,39 @@ it("inventories an Image4 IM4P payload", async () => {
   ).toBe(true);
 });
 
+it("inventories a Classic Mac OS PEF container and decodes CFM loader tables", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "ClassicApp");
+  await writeFile(path, applePefContainer());
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("apple-pef");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "apple-pef",
+    architecture: "pwpc",
+    loader: {
+      imported_library_count: 2,
+      total_imported_symbol_count: 3,
+      exported_symbol_count: 2,
+    },
+  });
+  expect(
+    inventory?.occurrences.some(
+      (row) => row.logical_path === "sections/0-code-text.bin",
+    ),
+  ).toBe(true);
+});
+
 it.each(["ex4", "ex5"] as const)(
   "inventories a MetaTrader %s program's header and stored ranges",
   async (container) => {
@@ -302,6 +357,46 @@ it.each(["ex4", "ex5"] as const)(
     expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual(
       [".", "body.stored", "resources/0000.stored"],
     );
+  },
+);
+
+it.each([false, true])(
+  "preserves MQL resource-tail coverage (nonzero: %s)",
+  async (nonzero) => {
+    const original = mqlProgram({
+      resources: [{ name: "a", payload: Buffer.from("RESOURCE") }],
+    });
+    const bytes = Buffer.concat([
+      original,
+      nonzero ? Buffer.from("HIDDEN") : Buffer.alloc(6),
+    ]);
+    bytes.writeUInt32LE(bytes.length - bytes.readUInt32LE(0x18), 0x1c);
+    const directory = await createTestTempDirectory("rea-mql-tail-");
+    const path = await writeBytes("Program.ex5", () => bytes)(directory);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(
+        await runProviderAnalysis(path, "inspect_artifact", {}).then(
+          projectCliAnalysisResult,
+        ),
+      ).normalized_result,
+    );
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(inventory.coverage.status).toBe(nonzero ? "unknown" : "complete");
+    expect(inspection.coverage.status).toBe(
+      nonzero ? "partial" : "complete-within-substeps",
+    );
+    expect(inventory.occurrences).toHaveLength(3);
+    expect(
+      inventory.occurrences.find(
+        (row) => row.logical_path === "resources/0000.stored",
+      )?.hash_status,
+    ).toBe("verified");
+    if (nonzero)
+      expect(inventory.limitations).toContain(
+        `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(original.length)}, were not exposed as entries.`,
+      );
   },
 );
 

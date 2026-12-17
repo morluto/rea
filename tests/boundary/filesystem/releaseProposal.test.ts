@@ -180,6 +180,81 @@ it("creates overflow notes on a new branch without requiring an existing file", 
   );
 });
 
+it.each([
+  { mode: "failed read", expectedWrites: 1, succeeds: true },
+  { mode: "committed before the error", expectedWrites: 1, succeeds: true },
+  { mode: "unchanged file and branch", expectedWrites: 2, succeeds: true },
+  { mode: "moved branch", expectedWrites: 1, succeeds: false },
+  { mode: "different file", expectedWrites: 1, succeeds: false },
+  { mode: "second transient failure", expectedWrites: 2, succeeds: false },
+])(
+  "recovers overflow notes safely with $mode",
+  async ({ mode, expectedWrites, succeeds }) => {
+    const url = "https://example.test/notes";
+    const existing = { type: "file", sha: "existing-blob" };
+    const response = { data: { content: { html_url: url } } };
+    const unavailable = Object.assign(new Error("fixture gateway error"), {
+      status: 500,
+    });
+    const write = vi.fn().mockResolvedValue(response);
+    const read = vi.fn().mockResolvedValue({ data: existing });
+    const getBranchSha = vi.fn().mockResolvedValue("initial-head");
+    if (mode === "failed read") {
+      read.mockRejectedValueOnce(unavailable);
+    } else {
+      write.mockRejectedValueOnce(unavailable);
+    }
+    if (mode === "committed before the error") {
+      read.mockResolvedValueOnce({ data: existing }).mockResolvedValueOnce({
+        data: {
+          type: "file",
+          sha: "a82279ac203dd5b7be4d356131157f4a69c9bfd9",
+          html_url: url,
+        },
+      });
+    }
+    if (mode === "moved branch") {
+      getBranchSha
+        .mockResolvedValueOnce("initial-head")
+        .mockResolvedValueOnce("later-head");
+    }
+    if (mode === "different file") {
+      read.mockResolvedValueOnce({ data: existing }).mockResolvedValueOnce({
+        data: { type: "file", sha: "concurrent-blob" },
+      });
+    }
+    if (mode === "second transient failure")
+      write.mockRejectedValue(unavailable);
+
+    const github = {
+      repository: { owner: "fixture", repo: "rea" },
+      getBranchSha,
+      createNewBranch: vi.fn(),
+      octokit: {
+        repos: { getContent: read, createOrUpdateFileContents: write },
+      },
+    } as unknown as InstanceType<typeof githubApi.GitHubApi>;
+    const result = githubApi.GitHubApi.prototype.createFileOnNewBranch.call(
+      github,
+      "release-notes.md",
+      "Notes: café",
+      "notes",
+      "main",
+    );
+    if (succeeds) await expect(result).resolves.toBe(url);
+    else await expect(result).rejects.toBe(unavailable);
+
+    expect(write).toHaveBeenCalledTimes(expectedWrites);
+    for (const [request] of write.mock.calls) {
+      expect(request).toMatchObject({
+        branch: "notes",
+        sha: existing.sha,
+        content: Buffer.from("Notes: café").toString("base64"),
+      });
+    }
+  },
+);
+
 function respond(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
     status,

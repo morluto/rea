@@ -65,6 +65,31 @@ export const uniqueSortedBy = <Value>(
 export const compareUtf16Strings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
+export const sortedPrefix = <Value>(
+  values: Iterable<Value>,
+  length: number,
+  compare: (left: Value, right: Value) => number,
+): Value[] => {
+  const candidates: Value[] = [];
+  if (length === 0) return candidates;
+  if (length === 1) {
+    for (const value of values)
+      if (candidates.length === 0 || compare(value, candidates[0]!) < 0)
+        candidates[0] = value;
+    return candidates;
+  }
+  const batchSize = length * 2;
+  for (const value of values) {
+    candidates.push(value);
+    if (candidates.length < batchSize) continue;
+    candidates.sort(compare);
+    candidates.length = length;
+  }
+  candidates.sort(compare);
+  candidates.length = Math.min(candidates.length, length);
+  return candidates;
+};
+
 export const isSortedUniqueAscii = (values: readonly string[]): boolean =>
   values.every(
     (value, index) =>

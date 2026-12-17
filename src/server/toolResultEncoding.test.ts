@@ -22,10 +22,10 @@ describe("MCP result encoding budget", () => {
   it.each([
     { result: ["中文", "😀", "\ud800", '"\\\n'] },
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
+    { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
   ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {
-    const expected = Buffer.byteLength(
-      JSON.stringify(projectedResult(candidate)),
-    );
+    const wire = JSON.stringify(projectedResult(candidate));
+    const expected = Buffer.byteLength(wire);
     const encoded = encodeToolResult(candidate, expected);
     if (!encoded.ok) throw new Error("Expected complete encoding");
     expect(encoded.text).toBe(JSON.stringify(candidate));
@@ -33,6 +33,7 @@ describe("MCP result encoding budget", () => {
     expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
       ok: false,
       bytesAtLeast: expected,
+      codeUnitsAtLeast: wire.length,
     });
   });
 
@@ -161,7 +162,7 @@ describe("reserved single-string reply allowance", () => {
   });
 });
 
-describe("zero-allocation escaped JSON measurement parity", () => {
+describe("serialized fragment measurement parity", () => {
   fcIt.prop([fc.string({ unit: "binary-ascii" })])(
     "matches JSON.stringify and Buffer.byteLength across ASCII control and punctuation ranges",
     (sample) => {

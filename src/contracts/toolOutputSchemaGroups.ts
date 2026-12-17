@@ -1,3 +1,4 @@
+import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
@@ -578,7 +579,10 @@ export const sessionOutputSchemas = {
       ),
   ),
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
-  compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
+  compare_artifacts: analysisDetailOutputSchemaOf(
+    artifactComparisonResultSchema,
+    artifactComparisonSummaryViewResultSchema,
+  ),
   cluster_artifacts: analysisDetailOutputSchemaOf(
     artifactFamilyClusteringResultSchema,
     artifactFamilyClusteringSummaryViewResultSchema,

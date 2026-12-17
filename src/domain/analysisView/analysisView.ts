@@ -1,4 +1,5 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
+import { projectArtifactComparisonView } from "./artifactComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -272,6 +273,7 @@ const retainedViewProjectors: {
   inspect_model_artifact: projectModelArtifactView,
   inspect_gpu_code_objects: projectGpuCodeObjectsView,
   match_native_functions: projectNativeFunctionMatchingView,
+  compare_artifacts: projectArtifactComparisonView,
   cluster_artifacts: projectArtifactFamilyClusteringView,
   compare_source_to_bundle: projectSourceToBundleView,
   inspect_api_contract: projectApiContractView,
@@ -309,7 +311,7 @@ export const prepareAnalysisViewProjection = (
   project(
     parent: AnalysisViewParent,
     evidenceJsonPageBytes: number,
-  ): Result<AnalysisViewResult, AnalysisError>;
+  ): Result<UnsignedAnalysisView, AnalysisError>;
 } => {
   const accumulators: AnalysisViewAccumulators = {
     apiSurface:
@@ -333,7 +335,7 @@ export const prepareAnalysisViewProjection = (
         ? admitAnalysisViewData(value, true)
         : accumulator.admitInlineEvidence(value),
     project: (parent, evidenceJsonPageBytes) =>
-      projectAnalysisView(parent, view, accumulators, evidenceJsonPageBytes),
+      projectUnsignedView(parent, view, accumulators, evidenceJsonPageBytes),
   };
 };
 
@@ -343,6 +345,21 @@ export const projectAnalysisView = (
   accumulators: AnalysisViewAccumulators = {},
   evidenceJsonPageBytes = 1,
 ): Result<AnalysisViewResult, AnalysisError> => {
+  const projected = projectUnsignedView(
+    parent,
+    view,
+    accumulators,
+    evidenceJsonPageBytes,
+  );
+  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+};
+
+const projectUnsignedView = (
+  parent: AnalysisViewParent,
+  view: AnalysisViewRequest,
+  accumulators: AnalysisViewAccumulators,
+  evidenceJsonPageBytes: number,
+): Result<UnsignedAnalysisView, AnalysisError> => {
   if (!parentEvidenceIdSchema.safeParse(parent.evidenceId).success)
     return err(
       analysisViewInputError([
@@ -372,13 +389,12 @@ export const projectAnalysisView = (
         },
       ]),
     );
-  const projected = projectSelectedAnalysisView(
+  return projectSelectedAnalysisView(
     parent,
     view,
     accumulators,
     evidenceJsonPageBytes,
   );
-  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
 };
 
 const projectSelectedAnalysisView = (
