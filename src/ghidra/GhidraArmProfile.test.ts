@@ -88,7 +88,7 @@ describe("bounded Ghidra ARM admission", () => {
     });
   });
 
-  it.each([
+  it.each<[string, Partial<ArmElfMetadata>]>([
     ["hard-float ET_DYN with PT_INTERP", { type: 3, hasInterpreter: true }],
     [
       "soft-float ARMv5TE ET_EXEC",
@@ -98,7 +98,7 @@ describe("bounded Ghidra ARM admission", () => {
       "EABI4 ET_EXEC",
       { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
     ],
-  ] satisfies [string, Partial<ArmElfMetadata>][])(
+  ])(
     "uses the header-selected Ghidra importer for %s",
     async (_name, metadata) => {
       const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
