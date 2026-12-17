@@ -262,15 +262,10 @@ export const jsonCounts = (
 interface AddedRecord {
   readonly list: string;
   readonly member: string;
-  readonly place: number;
   readonly field: string;
-  readonly likes: {
-    readonly baseline: readonly JsonValue[];
-    readonly final: readonly {
-      readonly item: JsonValue;
-      readonly place: number;
-    }[];
-  };
+  readonly item: JsonValue;
+  readonly items: readonly JsonValue[];
+  readonly like: (item: JsonValue) => boolean;
 }
 
 const addedRecordOf = (
@@ -291,18 +286,13 @@ const addedRecordOf = (
       item !== record &&
       isRecord(item) &&
       (kind === undefined || item[kind.key] === kind.value);
-    const older = resolvePointer(ends.baseline, list);
     return {
       list,
       member,
-      place: items.indexOf(record),
       field: `/${segments.slice(index + 1).join("/")}`,
-      likes: {
-        baseline: (Array.isArray(older) ? older : []).filter(like),
-        final: items.flatMap((item, place) =>
-          like(item) ? [{ item, place }] : [],
-        ),
-      },
+      item: record,
+      items,
+      like,
     };
   }
   return undefined;
@@ -315,14 +305,31 @@ export const isLikeDefault = (
   value: JsonValue,
 ): boolean => {
   const record = addedRecordOf(ends, added, pointer);
-  return (
-    record !== undefined &&
-    record.field !== "/" &&
-    record.likes.final.length > 0 &&
-    record.likes.final.every(({ item }) =>
-      equalJsonValues(resolvePointer(item, record.field), value),
-    )
-  );
+  if (record === undefined || record.field === "/") return false;
+  let found = false;
+  for (const item of record.items) {
+    if (!record.like(item)) continue;
+    if (!equalJsonValues(resolvePointer(item, record.field), value))
+      return false;
+    found = true;
+  }
+  return found;
+};
+
+const variesInBaseline = (
+  baseline: JsonValue,
+  record: AddedRecord,
+): boolean => {
+  const older = resolvePointer(baseline, record.list);
+  if (!Array.isArray(older)) return false;
+  let first: string | undefined;
+  for (const item of older) {
+    if (!record.like(item)) continue;
+    const value = JSON.stringify(resolvePointer(item, record.field) ?? null);
+    if (first !== undefined && first !== value) return true;
+    first = value;
+  }
+  return false;
 };
 
 const selectsBy = (member: string, field: string) => {
@@ -385,21 +392,18 @@ export const recordGuards = (
       record === undefined ||
       /^\d+$/u.test(record.member) ||
       record.field === "/" ||
-      new Set(
-        record.likes.baseline.map((item) =>
-          JSON.stringify(resolvePointer(item, record.field) ?? null),
-        ),
-      ).size < 2
+      !variesInBaseline(ends.baseline, record)
     )
       continue;
     const pairing = pairingOf(record.list);
-    const siblings = record.likes.final
+    const addedAt = record.items.indexOf(record.item);
+    const siblings = record.items
+      .flatMap((item, place) => (record.like(item) ? [place] : []))
       .toSorted(
         (left, right) =>
-          Math.abs(left.place - record.place) -
-            Math.abs(right.place - record.place) || left.place - right.place,
+          Math.abs(left - addedAt) - Math.abs(right - addedAt) || left - right,
       )
-      .flatMap(({ place }) => {
+      .flatMap((place) => {
         const key = pairing.newer.keys[place];
         const partner = pairing.newer.partners[place];
         return key === undefined ||
