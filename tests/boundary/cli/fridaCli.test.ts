@@ -649,6 +649,54 @@ it("preserves observed devices when CLI provider cleanup fails", async () => {
   });
 });
 
+it("forwards spawn arguments spelled like REA's own flags", async () => {
+  const { calls, provider } = createFridaRecorder();
+  const values = [
+    "--version",
+    "--help",
+    "-h",
+    "--schema",
+    "--json",
+    "--timings",
+    "--update",
+  ];
+  let stdout = "";
+  let exitCode = 0;
+  await createCli({}, undefined, provider).serve(
+    [
+      "instrument-with-frida",
+      "spawn",
+      "fixture-program",
+      "--script",
+      "send(1)",
+      ...values.flatMap((value) => ["--argument", value]),
+      "--duration-ms",
+      "0",
+      "--json",
+    ],
+    {
+      env: {},
+      exit: (code) => {
+        exitCode = code;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    },
+  );
+  expect(exitCode, stdout).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({
+    operation: "instrument_with_frida",
+    parameters: { mode: "spawn", argv: values },
+  });
+  expect(calls).toContainEqual(
+    expect.objectContaining({
+      operation: "start",
+      input: expect.objectContaining({ argv: values }),
+    }),
+  );
+});
+
 it.each([
   [
     ["attach", "71", "--script", "send(1)", "--argument", ""],

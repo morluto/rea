@@ -66,7 +66,10 @@ missing flag values and surplus positional arguments also fail with
 An option shown as `<array>` in help takes one value per flag: repeat the
 flag for each value, as in `--allowed-origins https://example.com
 --allowed-origins https://example.org`. A JSON array string counts as one
-value, not several.
+value, not several. The word after an option that takes a value is that
+value, even when it is spelled like one of REA's own flags:
+`rea instrument-with-frida spawn ./program --script-file probe.js --argument
+--version` passes `--version` to the program.
 
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
