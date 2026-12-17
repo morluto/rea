@@ -43,18 +43,11 @@ import {
 } from "../application/Utf8JsonInput.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
-/**
- * Scopes of JSON-input files whose close still failed after their owner's
- * retry. The process owns them until final CLI cleanup retries the close, so
- * a handle never loses its owner when parsing returns, and a later read never
- * inherits an earlier file's cleanup.
- */
 const retainJsonInput = registerCliScopeCleanup(
   "json-input",
   "JSON input cleanup failed",
 );
 
-/** Parse inline JSON, standard input ('-'), or one local JSON file, honoring optional caller cancellation. */
 export const parseCliJsonInput = async (
   value: string,
   operation: string,
@@ -75,7 +68,6 @@ export const parseCliJsonInput = async (
     },
   });
   if (signal?.aborted) return cancelled(signal.reason);
-  // Lets the file's owner retry a refused close before reporting it.
   const resources = new ArtifactResourceScope();
   try {
     const inline = safeParseJson(value);
@@ -192,7 +184,6 @@ const readCliJsonStdin = async (
         JSON_INPUT_RESOURCE_REMEDIATION,
       );
   };
-  // Destroying the reader wakes an idle next(); polling inside the loop cannot.
   const abort =
     signal === undefined
       ? undefined
@@ -240,7 +231,6 @@ const readCliJsonStdin = async (
       abort?.[Symbol.dispose]();
     }
     signal?.throwIfAborted();
-    // Recheck live headroom before concatenation, UTF-8 decoding and JSON.parse.
     requireHeadroom();
     const parsed = parseUtf8Json(
       Buffer.concat(chunks, totalBytes),
@@ -287,19 +277,9 @@ const accessDeniedSystemCode = (
     : undefined;
 };
 
-/**
- * A `file:` URL or `scheme://` URL is not an operator-relative filesystem path.
- * One-letter prefixes stay paths so Windows drive paths resolve normally.
- */
 const URL_REFERENCE_SOURCE = "(?:[Ff][Ii][Ll][Ee]:|[A-Za-z][A-Za-z0-9+.-]+://)";
 const URL_REFERENCE = new RegExp(`^${URL_REFERENCE_SOURCE}`, "u");
 
-/**
- * A caller-path field of a CLI JSON document as the CLI admits it: any
- * nonblank local spelling, which it resolves, but not a URL, which it leaves
- * for the contract to refuse. The URL pattern spells case-insensitivity out so
- * JSON Schema, which carries no regex flags, advertises the same rule.
- */
 export const cliJsonCallerPathSchema = localPathStringSchema
   .regex(/\S/u, "must be a nonblank local path")
   .regex(
@@ -307,14 +287,6 @@ export const cliJsonCallerPathSchema = localPathStringSchema
     "must be a local path, not a URL",
   );
 
-/**
- * Resolve named string fields of CLI-supplied JSON against the operator
- * working directory. Each entry is a key path from the document root; only
- * fields holding nonblank, non-URL strings are resolved, everything else passes
- * through untouched so shared schemas can reject blank paths and URLs. Shared MCP
- * contracts reject relative paths, so CLI workflows resolve operator-relative
- * values before validation.
- */
 export const resolveCliJsonPaths = (
   value: unknown,
   paths: ReadonlyArray<ReadonlyArray<string>>,
@@ -369,12 +341,6 @@ const inputError = (operation: string): JsonValue => ({
   ),
 });
 
-/**
- * The file's final close failed after its owner's retry, so the handle
- * stays retained with the process until final CLI cleanup. Report the
- * incomplete cleanup and the file, keeping why the read stopped (its typed
- * refusal, descriptor failure or cancellation) as the primary failure.
- */
 const jsonFileCleanupError = (
   path: string,
   operation: string,
@@ -407,7 +373,6 @@ const jsonFileCleanupError = (
   };
 };
 
-/** Translate the read's recorded outcome once, before cleanup is composed. */
 const jsonFileCleanupPrimary = (
   path: string,
   operation: string,
@@ -430,7 +395,6 @@ const jsonFileCleanupPrimary = (
         : cause,
     );
   }
-  // The read's own refusal, returned as a failed result.
   const decoded = outcome.value as
     | { readonly ok?: unknown; readonly error?: unknown }
     | undefined;
@@ -441,7 +405,6 @@ const jsonFileCleanupPrimary = (
     : cancelledBy(operation, carriedReason(cancellation.reason));
 };
 
-/** A descriptor or selection failure, refused as access or as an unreadable input. */
 const jsonFileReadFailure = (
   path: string,
   operation: string,
@@ -469,7 +432,6 @@ const jsonFileReadError = (
   },
 });
 
-/** Preserve file-selection and system failures alongside the requested path. */
 const readFailureIssue = (path: string, cause: unknown) => {
   const code = reportedSystemCode(cause);
   const suffix = code === undefined ? "" : ` (${code})`;

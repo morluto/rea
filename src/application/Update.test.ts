@@ -439,6 +439,18 @@ describe("update failures and version boundaries", () => {
         "If you set up REA with npx, run npx rea-agents@latest setup",
       ),
     );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update.',
+      ),
+    );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        "Use the prefix you installed REA into if it differs from $HOME/.local.",
+      ),
+    );
     expect(host.installedVersions).toEqual([]);
   });
 
@@ -456,29 +468,52 @@ describe("update failures and version boundaries", () => {
 });
 
 describe("npm installation ownership", () => {
-  const host = (root: string, prefix = "/usr/local"): NpmInstallationHost => ({
-    canonicalPath: (path) => Promise.resolve(path),
+  const host = (
+    root: string,
+    prefix = resolve("/usr/local"),
+  ): NpmInstallationHost => ({
+    canonicalPath: (path) => Promise.resolve(resolve(path)),
     globalRoot: () => Promise.resolve(root),
     globalPrefix: () => Promise.resolve(prefix),
   });
 
   it("identifies the global prefix and package root", async () => {
-    const packageRoot = "/usr/local/lib/node_modules/rea-agents";
+    const npmRoot = resolve("/usr/local/lib/node_modules");
+    const packageRoot = join(npmRoot, "rea-agents");
     await expect(
-      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
-    ).resolves.toEqual({ manager: "npm", prefix: "/usr/local", packageRoot });
-  });
-
-  it("retains the curl installer's custom Unix prefix", async () => {
-    const packageRoot = "/home/user/.local/lib/node_modules/rea-agents";
-    await expect(
-      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
+      detectNpmInstallation(packageRoot, host(npmRoot)),
     ).resolves.toEqual({
       manager: "npm",
-      prefix: "/home/user/.local",
+      prefix: resolve("/usr/local"),
       packageRoot,
     });
   });
+
+  it("honors a custom prefix only when npm reports the same package root", async () => {
+    const prefix = resolve("/home/user/.local");
+    const npmRoot = join(prefix, "lib", "node_modules");
+    const packageRoot = join(npmRoot, "rea-agents");
+    await expect(
+      detectNpmInstallation(packageRoot, host(npmRoot, prefix)),
+    ).resolves.toEqual({ manager: "npm", prefix, packageRoot });
+    await expect(
+      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(["globalRoot", "globalPrefix"] as const)(
+    "leaves ownership unknown when npm cannot report %s",
+    async (probe) => {
+      const prefix = resolve("/home/user/.local");
+      const npmRoot = join(prefix, "lib", "node_modules");
+      await expect(
+        detectNpmInstallation(join(npmRoot, "rea-agents"), {
+          ...host(npmRoot, prefix),
+          [probe]: () => Promise.reject(new Error("fixture npm probe failed")),
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
 
   it.each([
     "/work/rea",
@@ -507,7 +542,6 @@ describe("npm installation ownership", () => {
 describe("Bun installation ownership", () => {
   const globalDirectory = "/home/user/.bun/install/global";
   const packageRoot = `${globalDirectory}/node_modules/rea-agents`;
-  // Fixture paths are POSIX; join() may produce Windows separators on Windows hosts.
   const host = (
     manifests: readonly string[] = [`${globalDirectory}/package.json`],
   ): BunInstallationHost => ({
@@ -541,7 +575,6 @@ describe("Bun installation ownership", () => {
       );
       await mkdir(selectedPackage, { recursive: true });
       await writeFile(`${selected}/package.json`, "{}");
-      // The lexical alternative is also a valid project; it must not win.
       await mkdir(join(directory, "global", "node_modules", "rea-agents"), {
         recursive: true,
       });

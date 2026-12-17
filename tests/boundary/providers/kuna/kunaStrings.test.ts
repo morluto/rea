@@ -205,8 +205,6 @@ it("stops Kuna at the first contradictory row instead of awaiting the rest", asy
   );
   const client = open();
   try {
-    // Awaiting the hung scan would end at the 60 s project deadline with a
-    // deadline error; only a stop at the rejected row reports the output.
     expect(
       await client.execute("search_strings", { pattern: "fixture" }),
     ).toMatchObject({
@@ -424,7 +422,6 @@ it.each([
           });
         if (mode === "hang") {
           expect(result.error).toMatchObject({ timeoutMs: 500 });
-          // Each waiter keeps the producer's setting and recovery.
           expect(projectAnalysisError(result.error)).toMatchObject({
             code: "provider_timeout",
             details: {

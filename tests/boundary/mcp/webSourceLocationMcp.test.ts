@@ -113,7 +113,6 @@ it("validates source-location delivery and retains Evidence without a binary tar
     expect(parseMcpToolError(result).error.code).toBe("invalid_request");
   }
   expect(load).toHaveBeenCalledTimes(1);
-  // A valid page request traces again before refusing its page.
   const oversized = await client.callTool({
     name: "trace_web_source_location",
     arguments: {
@@ -142,7 +141,6 @@ it("validates source-location delivery and retains Evidence without a binary tar
 
 it("preserves missing Linux ps capability and recovery through source-map tracing", async () => {
   const directory = await createTestTempDirectory("source-map-missing-ps-");
-  // A Linux host with no ps at a fixed system location or on REA's PATH.
   const prepare = createSystemProcessOwnershipHost(
     "linux",
     { PATH: directory },

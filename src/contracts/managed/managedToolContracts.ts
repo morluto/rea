@@ -9,7 +9,6 @@ import { distinctItems } from "../../domain/schemaConstraints.js";
 import { analysisDetailSchema } from "../analysisDetail.js";
 import { managedInspectionBudgetShape } from "../../domain/managed/managedInspectionLimits.js";
 
-/** Exact caller boundary for execution-free PE/CLI triage and identity. */
 export const managedTargetInputSchema = z.strictObject({
   ...managedInspectionBudgetShape,
   path: absoluteLocalPathStringSchema
@@ -19,12 +18,10 @@ export const managedTargetInputSchema = z.strictObject({
     .optional(),
 });
 
-/** Delivery selection belongs to artifact and member inspection, not native queries. */
 export const managedArtifactInputSchema = managedTargetInputSchema.extend({
   detail: analysisDetailSchema,
 });
 
-/** Member inspection may select declaring types before members are decoded. */
 export const managedMembersInputSchema = managedArtifactInputSchema.extend({
   type_names: distinctItems(
     z
@@ -58,7 +55,6 @@ const nativeBoundaryOutputSchema = requireOutputSchema(
   "inspect_managed_native_boundaries",
 );
 
-/** Read-only managed artifact contracts. */
 export const MANAGED_TOOL_CONTRACTS = [
   {
     name: "inspect_managed_artifact",
@@ -135,9 +131,7 @@ export const MANAGED_TOOL_CONTRACTS = [
   },
 ] as const satisfies readonly ToolContract[];
 
-/** Names of execution-free managed static operations. */
 export type ManagedToolName = (typeof MANAGED_TOOL_CONTRACTS)[number]["name"];
 
-/** Parse whether an analysis operation belongs to the managed static tools. */
 export const isManagedToolName = (name: string): name is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some((contract) => contract.name === name);

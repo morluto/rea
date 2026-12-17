@@ -50,13 +50,16 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
         },
       ],
     },
-    completedJobs(43, 2, "Release lane", "success", recent, 50),
-    completedJobs(42, 3, "Failed lane", "failure", recent, 55),
-    completedJobs(41, 1, "Cancelled lane", "cancelled", recent, 30),
+    ["43-2", completedJobs(43, 2, "Release lane", "success", recent, 50)],
+    ["42-3", completedJobs(42, 3, "Failed lane", "failure", recent, 55)],
+    ["41-1", completedJobs(41, 1, "Cancelled lane", "cancelled", recent, 30)],
   ]);
   const result = await runBatch(fixture);
   const manifest = await readBatchManifest(fixture.outputDirectory);
-  const calls = JSON.parse(await readFile(fixture.calls, "utf8"));
+  const calls = (await readFile(fixture.calls, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
 
   for (const workflow of ["ci.yml", "release.yml"])
     expect(calls).toContainEqual([
@@ -166,7 +169,15 @@ it("counts only confirmed prediction attempts and assigned portable runner time"
   const fixture = await createFixture([
     { workflow_runs: [run] },
     { workflow_runs: [] },
-    [{ jobs }],
+    [
+      "72-1",
+      [
+        {
+          total_count: jobs.length,
+          jobs: jobs.map((job, index) => ({ ...job, id: index + 1 })),
+        },
+      ],
+    ],
   ]);
   await runBatch(fixture);
   const manifest = await readBatchManifest(fixture.outputDirectory);
@@ -194,7 +205,7 @@ it("records listing and per-run errors without claiming complete coverage", asyn
       ],
     },
     { error: true },
-    { jobs: "malformed" },
+    ["7-2", { jobs: "malformed" }],
   ]);
   await runBatch(fixture);
   const manifest = await readBatchManifest(fixture.outputDirectory);
@@ -231,8 +242,8 @@ it("retains valid recent runs after malformed records in the same listing", asyn
       ],
     },
     { workflow_runs: [] },
-    completedJobs(81, 1, "First", "success", recent, 10),
-    completedJobs(85, 1, "Later", "success", recent, 20),
+    ["81-1", completedJobs(81, 1, "First", "success", recent, 10)],
+    ["85-1", completedJobs(85, 1, "Later", "success", recent, 20)],
   ]);
   await runBatch(fixture);
   const manifest = await readBatchManifest(fixture.outputDirectory);
@@ -252,19 +263,20 @@ it("retains valid recent runs after malformed records in the same listing", asyn
   ]);
 });
 
-it("retains a partial manifest when its collection budget is exhausted", async () => {
+it("settles admitted attempts in manifest order after the shared deadline", async () => {
+  const startedAt = Date.now();
   const fixture = await createFixture([
     {
-      workflow_runs: [8, 9].map((id) => ({
+      workflow_runs: [8, 9, 10, 11, 12, 13].map((id) => ({
         id,
         run_attempt: 1,
         status: "completed",
-        created_at: new Date().toISOString(),
+        created_at: new Date(startedAt - id * 1000).toISOString(),
       })),
     },
     { workflow_runs: [] },
   ]);
-  await executeWorkflowFixture(
+  const result = await executeWorkflowFixture(
     process.execPath,
     [
       "--input-type=module",
@@ -272,26 +284,57 @@ it("retains a partial manifest when its collection budget is exhausted", async (
       `
     const { collectJobTimingsBatch } = await import(${JSON.stringify(pathToFileURL(batchScript).href)});
     let clock = Date.now();
+    const started = [];
+    const completed = [];
     await collectJobTimingsBatch({
       repository: "example/rea",
       outputDirectory: process.env.CI_JOB_TIMINGS_DIRECTORY,
       now: () => clock,
-      collect: async () => {
-        clock += 240001;
-        throw new Error("fixture request exhausted the remaining budget");
+      collect: async ({ runId, timeoutMs }) => {
+        started.push([runId, timeoutMs]);
+        if (runId === "8") {
+          clock += 225000;
+          // Finish the first attempt after its siblings.
+          await new Promise(setImmediate);
+        } else {
+          await Promise.resolve();
+          if (runId === "9") clock += 15001;
+        }
+        completed.push(runId);
+        if (runId === "8" || runId === "10")
+          throw new Error("fixture request error");
+        return { rawPath: "jobs.json", reportPath: "report.json", report: { jobs: [] } };
       },
     });
+    process.stdout.write(JSON.stringify({ started, completed }));
   `,
     ],
     { cwd: fixture.directory, env: fixtureEnvironment(fixture) },
   );
   const manifest = await readBatchManifest(fixture.outputDirectory);
-  expect(manifest.coverage).toMatchObject({
-    selectedRuns: 2,
-    collectedRuns: 0,
+  expect(JSON.parse(result.stdout)).toEqual({
+    started: [
+      ["8", 30_000],
+      ["9", 15_000],
+      ["10", 15_000],
+      ["11", 15_000],
+    ],
+    completed: ["9", "10", "11", "8"],
   });
-  expect(manifest.runs).toHaveLength(1);
-  expect(manifest.runs[0]).toMatchObject({ status: "error" });
+  expect(manifest.coverage).toMatchObject({
+    selectedRuns: 6,
+    collectedRuns: 2,
+  });
+  expect(manifest.runs).toMatchObject([
+    { id: 8, status: "error" },
+    { id: 9, status: "collected" },
+    { id: 10, status: "error" },
+    { id: 11, status: "collected" },
+  ]);
+  expect(manifest.errors).toMatchObject([
+    { scope: "run", runId: 8 },
+    { scope: "run", runId: 10 },
+  ]);
   expect(manifest.truncation.join(" ")).toContain("Time budget");
 });
 
@@ -305,8 +348,10 @@ function completedJobs(
 ) {
   return [
     {
+      total_count: 1,
       jobs: [
         {
+          id: 1,
           run_id: runId,
           run_attempt: attempt,
           name,
@@ -324,24 +369,34 @@ function completedJobs(
   ];
 }
 
-async function createFixture(responses: unknown[]) {
+async function createFixture([ci, release, ...attempts]: readonly [
+  unknown,
+  unknown,
+  ...(readonly [string, unknown])[],
+]) {
   const directory = await createTestTempDirectory("rea-ci-job-timings-batch-");
   const fakeBin = join(directory, "bin");
   await mkdir(fakeBin);
   const responsePath = join(directory, "responses.json");
-  const calls = join(directory, "calls.json");
-  await writeFile(responsePath, JSON.stringify(responses));
-  await writeFile(calls, "[]");
+  const calls = join(directory, "calls.jsonl");
+  await writeFile(
+    responsePath,
+    JSON.stringify({ ci, release, ...Object.fromEntries(attempts) }),
+  );
   const fakeGh = join(fakeBin, "gh");
   await writeFile(
     fakeGh,
     `#!/usr/bin/env node
 const fs = require("node:fs");
-const calls = JSON.parse(fs.readFileSync(process.env.CI_GH_CALLS, "utf8"));
-calls.push(process.argv.slice(2));
-fs.writeFileSync(process.env.CI_GH_CALLS, JSON.stringify(calls));
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.CI_GH_CALLS, JSON.stringify(args) + "\\n");
+const endpoint = args.at(-1).split("?")[0];
+const workflow = /\\/workflows\\/(ci|release)\\.yml\\/runs$/u.exec(endpoint);
+const attempt = /\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs$/u.exec(endpoint);
+const key = workflow ? workflow[1] : attempt ? attempt[1] + "-" + attempt[2] : undefined;
 const responses = JSON.parse(fs.readFileSync(process.env.CI_GH_RESPONSES, "utf8"));
-const response = responses[calls.length - 1];
+const response = responses[key];
+if (response === undefined) throw new Error("Missing fixture response for " + endpoint);
 if (response && response.error) { process.stderr.write("fixture API error"); process.exitCode = 1; }
 else process.stdout.write(JSON.stringify(response));
 `,
@@ -398,8 +453,8 @@ it.each(["CI", "Release"] as const)(
             ? [duplicate, anotherAttempt]
             : [anotherAttempt],
       },
-      completedJobs(42, 2, "First observation", "failure", recent, 5),
-      completedJobs(42, 1, "Other attempt", "cancelled", recent, 3),
+      ["42-2", completedJobs(42, 2, "First observation", "failure", recent, 5)],
+      ["42-1", completedJobs(42, 1, "Other attempt", "cancelled", recent, 3)],
     ]);
     await runBatch(fixture);
     const manifest = await readBatchManifest(fixture.outputDirectory);

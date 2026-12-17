@@ -14,7 +14,6 @@ interface TableView {
   readonly rows: readonly (readonly JsonValue[])[];
 }
 
-/** Keep unread tables distinct from absence in a complete table inventory. */
 const tableViews = (version: Version) => {
   const tables = new Map<string, TableView | undefined>();
   const view = version.present ? version.view : null;
@@ -36,7 +35,6 @@ const tableViews = (version: Version) => {
   return { tables, complete: view.tables_truncated === false };
 };
 
-/** Column values of a row, without volatile values or the columns left out. */
 const rowWhere = (
   table: TableView,
   row: readonly JsonValue[],
@@ -57,7 +55,6 @@ const columnPositions = (columns: readonly string[]) => {
   return positions;
 };
 
-/** Index keyed rows and expressible predicates for the remaining rows. */
 const indexRows = (table: TableView) => {
   const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<string, Record<string, JsonValue>>();
@@ -75,7 +72,6 @@ const indexRows = (table: TableView) => {
   return { keyed, conditions };
 };
 
-/** Rows a database's tables gained, changed and lost, and new row counts, without volatile values. */
 export const rowSuggestions = (
   file: string,
   baseline: Version,
@@ -93,16 +89,12 @@ export const rowSuggestions = (
       continue;
     const old = previousTable ?? { ...table, rows: [] };
     const tableLocation = { file, table: name };
-    // Judge the predicate after volatile values are omitted, using the same
-    // matching semantics as the evaluator rather than raw row positions.
     const push = (
       kind: "row_present" | "row_absent",
       where: Record<string, JsonValue>,
       previousRow?: readonly JsonValue[],
     ) => {
       if (Object.keys(where).length === 0) return;
-      // A paired row is sufficient only while the predicate retains its
-      // complete key. Omitted timestamp keys can let siblings match too.
       const previousRows =
         previousRow !== undefined &&
         old.key.every((column) => Object.hasOwn(where, column))

@@ -21,7 +21,6 @@ import {
 } from "../yara/YaraMatchesProvider.js";
 import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
 
-/** The configured command cannot be launched; every cause has the same recovery. */
 const commandUnavailable = (
   reason: string,
 ): AnalysisCapabilityUnavailableError =>
@@ -35,7 +34,6 @@ const commandUnavailable = (
     },
   );
 
-/** Why a command could not be resolved: absent, or refused outright. */
 type CommandResolution = Result<
   string,
   | { readonly kind: "not_found" }
@@ -49,12 +47,6 @@ const notFound: CommandResolution = err({ kind: "not_found" });
 const refused = (reason: string): CommandResolution =>
   err({ kind: "refused", error: commandUnavailable(reason) });
 
-/**
- * Resolve a POSIX command to the executable file the launch would run. A path
- * is resolved against the caller's working directory; a bare name is searched
- * on the captured PATH as `execvp` searches it from the child's working
- * directory, the filesystem root. A bare name is never returned unresolved.
- */
 const resolvePosixYaraCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -70,8 +62,6 @@ const resolvePosixYaraCommand = (
           `The yara command ${path} was not found or is not an executable file.`,
         );
   }
-  // Match Node's Unix default search path when PATH is absent; an empty
-  // PATH stays empty and names only the working directory.
   for (const { path } of posixPathCandidates(
     command,
     environment.PATH ?? "/usr/bin:/bin",
@@ -81,7 +71,6 @@ const resolvePosixYaraCommand = (
   return notFound;
 };
 
-/** Resolve one command for the host, as the launch would find it. */
 const resolveYaraCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -133,11 +122,6 @@ const selectYaraCommand =
     );
   };
 
-/**
- * Compose caller-supplied YARA scanning. Construction performs no lookup,
- * acquisition or target I/O; the command is resolved when a scan starts,
- * before any selected file is read.
- */
 export const createYaraMatchesService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   settings?: AnalysisSettingsReader,

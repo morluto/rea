@@ -96,7 +96,6 @@ export default {
             property.method
           )
             continue;
-          // A later spread or unknown key may replace this field before admission.
           if (
             observation.properties
               .slice(index + 1)

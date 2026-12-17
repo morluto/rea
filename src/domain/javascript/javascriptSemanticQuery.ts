@@ -33,7 +33,6 @@ interface Traversal {
   readonly candidateRelations: number;
 }
 
-/** Run a query already parsed by its owning request boundary. */
 export const queryJavaScriptSemanticGraph = (
   graph: JavaScriptSemanticGraph,
   input: JavaScriptSemanticQueryInput,

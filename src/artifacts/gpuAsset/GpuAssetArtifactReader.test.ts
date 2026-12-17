@@ -164,7 +164,6 @@ describe("DDS headers", () => {
   );
 
   it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
-    // Four texels have two four-byte RGB pairs in each of three rows.
     const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
     const header = bytes.subarray(0, 128);
     header.write(fourCc, 84, "latin1");
@@ -302,7 +301,6 @@ describe("GLB headers", () => {
 });
 
 describe("declared-extent edge cases", () => {
-  /** A legacy uncompressed DDS: 24-bit RGB, 1x2, rows padded to `pitch`. */
   const rgbDds = (pitch: number, mips = 1): Buffer => {
     const bytes = ddsBc7Fixture(0).subarray(0, 128);
     bytes.writeUInt32LE(0x1 | 0x2 | 0x4 | 0x8 | 0x1000, 8);
@@ -392,7 +390,6 @@ describe("declared-extent edge cases", () => {
     "keeps coverage unknown for %s instead of counting it external",
     async (_case, from, to) => {
       const text = glbFixture({ external: true }).toString("latin1");
-      // Pad the replacement so chunk lengths and alignment are unchanged.
       const edited = Buffer.from(
         text.replace(from, to.padEnd(from.length, " ")),
         "latin1",
@@ -774,6 +771,52 @@ describe("KTX headers", () => {
       ]);
     },
   );
+
+  it.each([
+    { case: "exact padding", padding: 12, complete: true },
+    { case: "unspecified plane size", padding: 12, planeBytes: 0 },
+    { case: "extra padding", padding: 28 },
+    { case: "inconsistent DFD length", padding: 12, descriptorBytes: 28 },
+    { case: "short basic block", padding: 12, blockBytes: 16 },
+    { case: "basic block past the DFD", padding: 12, blockBytes: 56 },
+    { case: "unknown basic block version", padding: 12, version: 3 },
+  ])("accounts for KTX2 mip padding with $case", async (sample) => {
+    const base = ktx2Fixture();
+    const dfd = Buffer.from(
+      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
+      "hex",
+    );
+    dfd.writeUInt32LE(sample.descriptorBytes ?? dfd.length, 0);
+    dfd.writeUInt16LE(sample.version ?? 2, 8);
+    dfd.writeUInt16LE(sample.blockBytes ?? 40, 10);
+    dfd[20] = sample.planeBytes ?? 16;
+    const bytes = Buffer.concat([
+      base.subarray(0, 104),
+      dfd,
+      Buffer.alloc(sample.padding),
+      base.subarray(148),
+    ]);
+    bytes.writeUInt32LE(0, 12);
+    bytes.writeUInt32LE(0, 44);
+    bytes.writeBigUInt64LE(BigInt(148 + sample.padding), 80);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual(
+      sample.complete
+        ? [{ status: "complete", limitations: [] }]
+        : [
+            {
+              status: "unknown",
+              limitations: [
+                `${String(sample.padding)} byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.`,
+              ],
+            },
+          ],
+    );
+  });
 
   it("does not let an empty KTX2 level extend the declared extent", async () => {
     const bytes = ktx2Fixture();

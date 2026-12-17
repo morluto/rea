@@ -50,7 +50,6 @@ interface InventoryProjectionSpec<
   readonly provider: EvidenceProvider;
 }
 
-/** Resolve source inventory once, then wrap its family projection in Evidence. */
 const createApplicationProjection =
   <Output extends InventoryProjectionResult & JsonValue>(
     spec: InventoryProjectionSpec<Output>,
@@ -105,7 +104,6 @@ const createApplicationProjection =
     });
   };
 
-/** Project authenticated APK inventory Evidence into Android application Evidence. */
 export const projectAndroidApplicationEvidence = createApplicationProjection({
   project: projectAndroidInventory,
   operation: "project_android_application_graph",
@@ -113,7 +111,6 @@ export const projectAndroidApplicationEvidence = createApplicationProjection({
   provider: ANDROID_APPLICATION_PROVIDER,
 });
 
-/** Project authenticated IPA or macOS app inventory Evidence into Apple application evidence. */
 export const projectAppleApplicationEvidence = createApplicationProjection({
   project: projectAppleInventory,
   operation: "project_apple_application_graph",
@@ -121,7 +118,6 @@ export const projectAppleApplicationEvidence = createApplicationProjection({
   provider: APPLE_APPLICATION_PROVIDER,
 });
 
-/** Project authenticated HarmonyOS package inventory Evidence into application evidence. */
 export const projectHarmonyApplicationEvidence = createApplicationProjection({
   project: projectHarmonyInventory,
   operation: "project_harmony_application_graph",

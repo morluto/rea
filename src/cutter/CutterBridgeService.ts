@@ -43,7 +43,6 @@ interface CutterBridgePort {
   }): Promise<CutterBridgeExecution>;
 }
 
-/** Shared Cutter bridge workflows used by the MCP adapter and CLI. */
 export class CutterBridgeService {
   #cleanupAttempt: Promise<Result<null, AnalysisError>> | undefined;
   readonly #sessionTurns = new Map<string, Promise<void>>();
@@ -53,14 +52,12 @@ export class CutterBridgeService {
       readonly sessionId: string;
       readonly completionToken?: string;
       readonly failure: AnalysisOutputError;
-      /** Confirmed by the producer's terminal receipt; the failure reads it. */
       readonly release: AnalysisCleanupRelease;
     }
   >();
 
   constructor(readonly client: CutterBridgePort = new CutterBridgeClient()) {}
 
-  /** Release timed-out work only after producer-owned terminal proof. */
   retryCleanup(): Promise<Result<null, AnalysisError>> {
     if (this.#cleanupAttempt !== undefined) return this.#cleanupAttempt;
     const attempt = this.#retryPendingCleanup().finally(() => {
@@ -156,8 +153,6 @@ export class CutterBridgeService {
     if (options.signal?.aborted)
       return err(cancelledBy("cutter_command", options.signal));
     const input = parsed.data;
-    // One command per session at a time: a command whose completion is still
-    // unknown must gate the next one, which a concurrent dispatch would skip.
     const previous = this.#sessionTurns.get(input.session_id);
     let release!: () => void;
     const turn = new Promise<void>((resolve) => {
@@ -180,9 +175,6 @@ export class CutterBridgeService {
         if (this.#sessionTurns.get(input.session_id) === tail)
           this.#sessionTurns.delete(input.session_id);
       };
-      // A waiter cancelled before its turn leaves a tail that still waits for
-      // its predecessor; keep the gate until that chain settles so a later
-      // command queues behind the running one.
       if (acquired) clear();
       else void tail.then(clear);
     }

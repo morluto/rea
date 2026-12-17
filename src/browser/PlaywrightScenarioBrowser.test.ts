@@ -1,3 +1,4 @@
+import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
@@ -34,14 +35,22 @@ afterEach(() => {
 });
 
 it("locks one attached browser for spellings that discover the same endpoint", () => {
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9222/", "page-1"),
+  const key = (endpoint: string, targetId: string) =>
+    attachedScenarioLeaseKey(
+      browserObservationEndpointSchema.parse(endpoint),
+      targetId,
+    );
+  expect(key("http://127.0.0.1:9222", "page-1")).toBe(
+    key("http://127.0.0.1:9222/", "page-1"),
   );
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).not.toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-2"),
+  expect(key("http://127.0.0.1:9222", "page-1")).toBe(
+    key("ws://127.0.0.1:9222/devtools/browser/abc", "page-1"),
   );
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).not.toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9223", "page-1"),
+  expect(key("http://127.0.0.1:9222", "page-1")).not.toBe(
+    key("http://127.0.0.1:9222", "page-2"),
+  );
+  expect(key("http://127.0.0.1:9222", "page-1")).not.toBe(
+    key("http://127.0.0.1:9223", "page-1"),
   );
 });
 
@@ -449,7 +458,6 @@ it.each([
     });
     expect(failure).toMatchObject({
       diagnostics: { startup_error: "launch boundary reached" },
-      // Chromium's startup log, not REA, says whether the sandbox caused it.
       remediationAction: sandbox
         ? expect.stringContaining("REA_BROWSER_NO_SANDBOX=true")
         : "Review the selected executable and startup diagnostics, then correct the launch configuration before retrying.",
@@ -624,7 +632,6 @@ const attachedBrowserFixture = (
     detach: vi.fn(async () => undefined),
   } as unknown as CDPSession;
   const environmentSession = {
-    // Chromium acknowledges an Emulation command with an empty result object.
     send: vi.fn(
       async (method: string, parameters?: unknown) =>
         (await callbacks.send?.(method, parameters)) ?? {},
@@ -1844,8 +1851,6 @@ it("normalizes a genuine Playwright launch timeout and releases its profile", as
 
 it("keeps discovered transport credentials out of projected handshake timeouts", async () => {
   const { errors } = await import("playwright-core");
-  // A credential-free HTTP endpoint may discover an authenticated WebSocket.
-  // Native Playwright timeout logs include the discovered transport spelling.
   const native = new errors.TimeoutError(
     "WebSocket timeout: ws://fixture-user:fixture-password@127.0.0.1:9222/devtools/browser/discovered",
   );

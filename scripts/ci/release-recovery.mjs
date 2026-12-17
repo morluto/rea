@@ -26,7 +26,6 @@ const versionSchema = z
   );
 const repositorySchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 
-/** Require the original release's successful qualification and npm write. */
 export function selectRecoveryRelease({
   runId,
   repository,
@@ -81,6 +80,8 @@ export function selectRecoveryRelease({
   const runAttempt = original.run_attempt;
   const newestAttempt = new Map();
   for (const job of allJobs) {
+    if (runAttempt > 1 && job.run_attempt === undefined)
+      throw new Error("Missing job attempt for rerun");
     const attempt = job.run_attempt ?? runAttempt;
     if (attempt > runAttempt)
       throw new Error("Original job belongs to a future attempt");
@@ -160,6 +161,25 @@ export function selectRecoveryRelease({
   };
 }
 
+export function parseRecoveryJobs(input) {
+  const pages = z
+    .array(
+      z.object({
+        total_count: z.number().int().nonnegative(),
+        jobs: z.array(z.looseObject({ id: z.number().int().positive() })),
+      }),
+    )
+    .min(1)
+    .parse(input);
+  const jobs = pages.flatMap((page) => page.jobs);
+  if (
+    pages.some((page) => page.total_count !== jobs.length) ||
+    new Set(jobs.map((job) => job.id)).size !== jobs.length
+  )
+    throw new Error("Incomplete or overlapping recovery job pages");
+  return jobs;
+}
+
 /** Bind existing npm bytes to the original qualified archive, without rebuilding it. */
 export async function verifyRecoveryPackage({
   directory,
@@ -176,7 +196,6 @@ export async function verifyRecoveryPackage({
     runAttempt,
     packageVersion: version,
     nodeVersion: process.version,
-    // Existing published releases retain their original v1 artifact; never rewrite it.
     allowLegacyManifest: true,
   });
   await verifyPublishedPackageIntegrity(tarball, integrity);
@@ -204,18 +223,16 @@ async function main() {
     const api = async (path) =>
       JSON.parse(await command("gh", ["api", `repos/${repository}/${path}`]));
     const run = await api(`actions/runs/${runId}`);
-    const pages = z
-      .array(z.object({ jobs: z.array(z.unknown()) }))
-      .parse(
-        JSON.parse(
-          await command("gh", [
-            "api",
-            "--paginate",
-            "--slurp",
-            `repos/${repository}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
-          ]),
-        ),
-      );
+    const jobs = parseRecoveryJobs(
+      JSON.parse(
+        await command("gh", [
+          "api",
+          "--paginate",
+          "--slurp",
+          `repos/${repository}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
+        ]),
+      ),
+    );
     const tagSha = await command("git", [
       "rev-parse",
       "--verify",
@@ -239,7 +256,7 @@ async function main() {
       repository,
       version,
       run,
-      jobs: pages.flatMap((page) => page.jobs),
+      jobs,
       release,
       tagSha: release === undefined ? undefined : tagSha,
     });

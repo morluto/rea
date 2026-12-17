@@ -50,7 +50,6 @@ interface MappingProjection {
   readonly candidateEvaluations: number;
 }
 
-/** Compare historical source files to static source-bearing application nodes. */
 export const compareSourceToBundle = (
   input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult => {
@@ -59,7 +58,6 @@ export const compareSourceToBundle = (
   const mappedCurrentIds = new Set<string>();
   for (const { current_node_ids: nodeIds, candidates } of mappings.items) {
     for (const id of nodeIds) mappedCurrentIds.add(id);
-    // Membership is local to this source. Another mapping may select a different occurrence.
     const selected = new Set(nodeIds);
     for (const candidate of candidates) {
       if (
@@ -346,7 +344,6 @@ const comparisonSummary = (
   return summary;
 };
 
-/** Unknown or unavailable input coverage keeps the comparison unknown. */
 const coverageStatus = (
   input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult["coverage"]["status"] => {

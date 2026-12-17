@@ -12,6 +12,7 @@ import {
   cancelledBy,
   carriedReason,
   type CancellationReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -49,16 +50,12 @@ const MAX_FAT_ARCHITECTURES = 128;
 const PREFIX_BYTES = 8 + MAX_FAT_ARCHITECTURES * 32;
 type Observation = HopperReply<"address_to_file_offset">;
 
-/** Exact descriptor owner the caller retries after a rejected source close. */
 export interface HopperFileOffsetOwnership {
   readonly signal?: AbortSignal;
-  /** Adopt the handle whose close rejected; the caller owns later retries. */
   readonly retainFailedClose: (owner: OwnedFileHandle) => void;
-  /** Bind the typed cleanup marker to that same owner before it is returned. */
   readonly onCleanupMarker: (marker: ProviderCleanupError) => void;
 }
 
-/** Bind native image-relative offsets to coordinates in the admitted source bytes. */
 export async function mapHopperFileOffset(
   target: BinaryTarget,
   observation: Observation,
@@ -80,7 +77,7 @@ export async function mapHopperFileOffset(
       "The selected database digest does not identify its original executable bytes. Open that executable to verify original-file coordinates; read_bytes still exposes the database's native bytes.",
     );
   const signal = ownership.signal;
-  if (signal?.aborted) return err(cancelled(partial, signal));
+  if (isAborted(signal)) return err(cancelled(partial, signal));
   const publish = (marker: ProviderCleanupError): ProviderCleanupError => {
     ownership.onCleanupMarker(marker);
     return marker;
@@ -183,10 +180,6 @@ const artifactChanged = (
     partialObservation,
   });
 
-/**
- * How a failed original-source read is reported. A rejected close never
- * reaches it; every report keeps the coordinate observation made so far.
- */
 const sourceAccessDialect = (
   path: string,
   partial: (reason: string) => FileOffsetPartialObservation,
@@ -448,9 +441,6 @@ function originalOffset(
     return err(
       "Hopper did not expose the loaded Mach-O header needed to identify its FAT slice",
     );
-  // Check whole-container bounds and overlaps across all slices, then validate
-  // alignment, FAT64 reserved word, and thin header identity only on the
-  // selected slice matching Hopper's loaded image.
   const matches: FatSliceDeclaration[] = [];
   for (const slice of layout.value.slices) {
     const boundsIssue = inspectFatSliceBounds(

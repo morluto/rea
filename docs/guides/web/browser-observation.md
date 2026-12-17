@@ -136,9 +136,11 @@ correspondence merely from their different retained registrations.
 - By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
 
 Target discovery returns the complete eligible target array in one result.
-Browser pages must have a supported HTTP(S) URL, match any requested exact-origin
-filter, and have a validated CDP transport. Otherwise allowed pages without a
-validated transport are excluded and reported in the result limitations.
+Browser pages must have a supported HTTP(S) URL that matches any requested
+exact-origin filter, or a `file:` URL that names a path in `allowed_file_paths`
+(see [Local file pages](#local-file-pages)), and a validated CDP transport.
+Otherwise allowed pages without a validated transport are excluded and reported
+in the result limitations.
 
 ## Changed regions
 
@@ -381,11 +383,12 @@ file for you.
 
 - `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
   `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
-  `observe_web_execution`, and `inspect_web_event_listeners` accept a browser
-  socket. Electron inspection and scenario attach mode still require HTTP
-  discovery.
-- Website runtime attribution opens its own browser socket for each call and
-  closes it when the call ends, so Chrome may ask you to approve each call.
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, `inspect_electron_page`, and
+  `capture_browser_scenario` connect mode accept a browser socket.
+- Website runtime attribution, Electron tools, and scenario connect mode open
+  their own browser sockets for each call and close them when the call ends, so
+  Chrome may ask you to approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on

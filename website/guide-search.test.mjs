@@ -3,8 +3,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-// Run after website.py check with REA_BROWSER_EXECUTABLE set to Chromium.
-test("guide search retries, reuses its index and opens the matching heading", async (t) => {
+await test("guide search retries, reuses its index and opens the matching heading", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -55,4 +54,50 @@ test("guide search retries, reuses its index and opens the matching heading", as
   await input.press("Tab");
   await page.keyboard.press("Enter");
   await page.waitForURL(origin + "/get-started/#choose-agent");
+});
+
+await test("Turkish guide search finds lowercase tool names and keeps Turkish casing", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const origin = "https://rea.tools";
+  const page = await browser.newPage({ locale: "tr" });
+  const files = new Map([
+    ["/tr/get-started/", "tr/get-started/index.html"],
+    ["/tr/guide-search.json", "tr/guide-search.json"],
+    ["/assets/guide-search.js", "assets/guide-search.js"],
+    ["/assets/i18n.js", "assets/i18n.js"],
+    ["/assets/styles.css", "assets/styles.css"],
+  ]);
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? route.fulfill({
+          path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
+        })
+      : route.abort();
+  });
+  await page.goto(origin + "/tr/get-started/");
+  const input = page.getByRole("searchbox", { name: "Kılavuzlarda ara" });
+  const ida = page.getByRole("link", { name: /^IDA kurulumu · / });
+  const computer = page.getByRole("link", {
+    name: /^1\. Bilgisayarınızı hazırlayın · /,
+  });
+  const status = page.locator(".guide-search [role=status]");
+  for (const query of ["IDA kurulumu", "ida kurulumu"]) {
+    await input.fill(query);
+    await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await ida.count(), 1, `search for "${query}"`);
+    assert.equal(
+      await ida.getAttribute("href"),
+      origin + "/tr/guides/ghidra-ida-ai-agent/#ida",
+    );
+  }
+  await input.fill("BİLGİSAYARINIZI");
+  await computer.waitFor({ timeout: 5_000 });
+  await input.fill("BILGISAYARINIZI");
+  await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5_000 });
+  assert.equal(await computer.count(), 0);
 });

@@ -11,8 +11,6 @@ import {
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
-// Fake-backed composition coverage; real browser verification lives in
-// `npm run verify:browser`.
 import { describe, expect, it, vi } from "vitest";
 
 import type { BrowserScenarioSessionPort } from "./BrowserScenarioSessionPort.js";
@@ -1384,7 +1382,6 @@ it("reports a browser open failure whose cleanup already released as that failur
   );
   const clean = await provider.captureScenario(scenario());
   expect(clean).toEqual({ ok: false, error: primary });
-  // Nothing was retained, so the next capture is admitted.
   release = false;
   const retained = await provider.captureScenario(scenario());
   if (retained.ok) throw new Error("Expected retained cleanup");

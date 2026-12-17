@@ -53,8 +53,6 @@ const completionClaim = (
     ...new Set(targets.map(({ sha256: digest }) => digest)),
   ].sort();
   const evidence = createEvidence(
-    // A claim without an observed artifact (an unsupported optional
-    // scenario) names no file.
     targets[0] ?? unknownTarget("not-observed"),
     COMPLETION_PROVIDER,
     {

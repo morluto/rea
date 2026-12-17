@@ -28,7 +28,6 @@ import {
   safetensorsFixture,
 } from "../../fixtures/model/model.js";
 
-/** A malformed model header is a malformed target, like every format failure. */
 const MALFORMED_TARGET = {
   _tag: "AnalysisTargetFailureError",
   operation: "inspect_model_artifact",
@@ -91,8 +90,6 @@ it.each([
 ] as const)(
   "preserves unsupported GGUF version bytes %s without assuming byte order",
   async (versionBytes, little, big) => {
-    // No counts are needed to explain a version refusal. Do not reinterpret
-    // an unknown version's subsequent layout or publish a header observation.
     const result = await inspectFixtureHeader(
       Buffer.from(`47475546${versionBytes}`, "hex"),
     );
@@ -403,7 +400,6 @@ it("separates impossible string lengths from nesting capacity", async () => {
   ] as const) {
     const result = await inspectFixtureHeader(bytes);
     if (result.ok) throw new Error(`${label} capacity was accepted`);
-    // The exact reported limit excludes the header and report budgets.
     expect(result.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       retryable: false,
@@ -424,8 +420,6 @@ it.each([
   "bounds GGUF metadata at %i array frames with a %s innermost array",
   async (frames, innermost, admitted) => {
     const base = ggufFixture({ tensors: [] });
-    // The advertised unit is the array frame, so an empty innermost array
-    // occupies one exactly like an array holding a scalar child.
     let nested =
       innermost === "scalar"
         ? Buffer.concat([base.u32(7), base.u64(1n), Buffer.from([1])])
@@ -513,7 +507,6 @@ it("keeps a GGUF with no unindexed tail at complete tensor ranges", async () => 
 
 it("keeps the writer's alignment padding after the last GGUF tensor at complete tensor ranges", async () => {
   const fixture = ggufFixture();
-  // quant ends at dataOffset + 50; writers pad it to the 32-byte alignment.
   expect(fixture.dataOffset % 32).toBe(0);
   const report = await readFixtureHeader(
     Buffer.concat([fixture.bytes, Buffer.alloc(14)]),
@@ -537,7 +530,6 @@ it("discloses a GGUF tail one byte past the alignment padding", async () => {
 
 it("discloses unindexed bytes after the last declared GGUF extent as partial tensor ranges", async () => {
   const fixture = ggufFixture();
-  // weight covers [dataOffset, dataOffset + 16) and quant [.. + 32, .. + 50).
   const extentEnd = fixture.dataOffset + 50;
   const report = await readFixtureHeader(
     Buffer.concat([fixture.bytes, Buffer.alloc(4096, 0x5a)]),
@@ -545,10 +537,8 @@ it("discloses unindexed bytes after the last declared GGUF extent as partial ten
   expect(report.limitations).toContainEqual(
     `4096 unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(extentEnd)}, were not decoded.`,
   );
-  // The unindexed tail downgrades tensor ranges; storage sizes stay complete.
   expect(report.coverage.tensor_ranges).toBe("partial");
   expect(report.coverage.storage_sizes).toBe("complete");
-  // The declared tensors still read normally.
   expect(report.tensors.map(({ name }) => name)).toEqual(["weight", "quant"]);
   expect(report.totals.tensor_bytes).toBe(34);
 });
@@ -647,8 +637,6 @@ it("derives empty Q8_1 storage without choosing a historical block layout", asyn
 it.each(ggufKLayouts)(
   "preserves $name identity while leaving released K64/K256 storage unresolved",
   async ({ id, name, bytes64, bytes256 }) => {
-    // The released GGUF writer pads each tensor to 32 bytes. For 256 elements,
-    // both layouts have the same padded extent, despite different byte lengths.
     expect(Math.ceil((4 * bytes64) / 32)).toBe(Math.ceil(bytes256 / 32));
     for (const [elements, bytes] of [
       [64, bytes64],
@@ -1039,9 +1027,6 @@ it.each([
     expect(error.fixedAllowance?.unit).toBe(unit);
     expect(error.remediationAction).toBeUndefined();
     expect(error.reportedLimits).toEqual(reportedLimits);
-    // Report and representation refusals can retain partial Evidence, so
-    // their recovery must distinguish it from a complete report instead of
-    // denying that any Evidence record was left to retrieve.
     const narrowing =
       kind === "bytes"
         ? "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed."
@@ -1082,7 +1067,6 @@ it("refuses an oversized declared header before reading or expanding it", async 
     _tag: "AnalysisResourceConstraintError",
     retryable: false,
     reportedLimits: { maximum_header_bytes: MODEL_HEADER_BYTES },
-    // The refusal precedes format identification.
     cause: { failure: { kind: "limit", format: "model" } },
   });
   expect(
@@ -1358,8 +1342,6 @@ it.each([
     const { provider, path } = await providerAt(prefix);
     const handle = await open(path, "r+");
     try {
-      // For nested arrays the immediate string sibling fits. Only the outer
-      // array's second element is missing, so its minimum must propagate.
       if (outer)
         await handle.write(emptyString, 0, emptyString.length, stringEnd);
       else await handle.truncate(stringEnd);
@@ -1397,8 +1379,6 @@ it("retains GGUF representation capacity when the declared directory can fit", a
     _tag: "AnalysisResourceConstraintError",
     reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
   });
-  // Declared counts were published before the representation charge, so the
-  // refusal retains partial Evidence and its recovery must not deny it.
   expect(result.error.partialObservation).toBeDefined();
   const remediation = projectAnalysisError(result.error).remediation.action;
   expect(remediation).toContain("partial Evidence");
@@ -1506,16 +1486,12 @@ it.each([640, 896, 1152, 1408, 66_176])(
 );
 
 it.each([
-  // Protocol 2 pickle of {"a": 1}: PROTO 2, EMPTY_DICT, BINPUT 0, ...
   ["a real pickle", Buffer.from("80027d710058010000006171014b01732e", "hex")],
-  // Protocol 2 pickle of {}: six bytes, shorter than a safetensors prefix.
   ["an empty dict", Buffer.from("80027d71002e", "hex")],
-  // Protocol 4 FRAME pickle of {"a": 1}.
   [
     "a protocol 4 frame",
     Buffer.from("8004950a000000000000007d948c0161944b01732e", "hex"),
   ],
-  // Protocol 2 pickle of "x{": its brace lands at offset 8.
   [
     "a brace after an inadmissible length",
     Buffer.from("80025802000000787b71002e", "hex"),
@@ -1535,7 +1511,6 @@ it.each([
     "a ZIP signature followed by a brace and an inadmissible length",
     Buffer.from("504b0304140000007b", "hex"),
   ],
-  // The magic number torch.save writes first, without the pickles that follow it.
   [
     "the legacy torch.save magic alone",
     Buffer.from("80028a0a6cfc9c46f9206aa850192e", "hex"),
@@ -1587,10 +1562,13 @@ it("admits a valid model after refusing pickle and rejects unapproved path types
   await symlink(path, alias);
   const linked = await provider.inspect({ path: alias, hash: "header" });
   if (linked.ok) throw new Error("Selected symlink admitted");
-  // The shared selected-file refusal, caused by the rejected symlink.
+  // Windows has no O_NOFOLLOW, so the post-open name recheck refuses the link.
   expect(linked.error).toMatchObject({
     _tag: "AnalysisInputError",
-    cause: { name: "RejectedRegularFileSymlink", code: "ELOOP" },
+    cause:
+      process.platform === "win32"
+        ? { name: "NonRegularFileReadError", code: "ENOTFILE" }
+        : { name: "RejectedRegularFileSymlink", code: "ELOOP" },
   });
   const service = createModelArtifactService();
   onTestFinished(() => service.close());
@@ -1826,8 +1804,6 @@ it.each([false, true])(
         { name: "next", type: 0, shape: [], offset: 32n, bytes: 4 },
       ],
     });
-    // Leave 23 bytes after the first descriptor, one short of the
-    // second descriptor’s minimum framing even with an empty name.
     const result = await inspectFixtureHeader(
       fixture.header.subarray(0, fixture.header.length - 5),
     );

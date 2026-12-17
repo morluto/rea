@@ -95,7 +95,6 @@ describe("objects that repeat the entity a member names", () => {
     expect(
       referenceRule("shelf", { id: 2 }, { shelf_id: 2 }, shelves),
     ).toBeUndefined();
-    // One id naming a shelf in two collections names neither.
     expect(
       referenceRule("shelf", SHELF, { shelf_id: 2 }, (id) =>
         id === "2"
@@ -132,7 +131,7 @@ describe("objects that repeat the entity a member names", () => {
         "tags",
         [
           { id: "1", name: "Tools" },
-          { id: "2", name: "Winter" },
+          { name: "Winter", id: "2" },
         ],
         { tagIds: ["1", "2"] },
         named,
@@ -150,8 +149,32 @@ describe("objects that repeat the entity a member names", () => {
       ),
     ).toBeUndefined();
     expect(
+      referenceRule(
+        "tags",
+        [
+          { id: "1", name: "Tools" },
+          { id: "2", color: "#aa0000" },
+        ],
+        { tagIds: ["1", "2"] },
+        named,
+      ),
+    ).toBeUndefined();
+    expect(
       referenceRule("tags", [{}], { tagIds: ["1"] }, named),
     ).toBeUndefined();
+  });
+
+  it("keeps list references ambiguous across collections of the same type", () => {
+    const tag = { id: "2", name: "Winter" };
+    const primary = held("/api/tags", "2", tag);
+    const other = {
+      ...held("/api/tags", "2", { ...tag, name: "Summer" }),
+      collection: "/api/archive/tags",
+    };
+    const infer = (entities: readonly StateEntity[]) =>
+      referenceRule("tags", [tag], { tagIds: ["2"] }, () => entities);
+    expect(infer([primary, other])).toBeUndefined();
+    expect(infer([primary])).toMatchObject({ many: true, type: "/api/tags" });
   });
 
   it("refuses a call naming an entity the environment does not hold, or holds in several collections", () => {
@@ -220,5 +243,25 @@ describe("arrays an application stores sorted", () => {
         { field: "tags", rule: "echo", sorted: true },
       ]),
     });
+  });
+});
+
+describe("scalar reference candidates", () => {
+  it("keeps distinct member and type pairs ambiguous across spaces", () => {
+    const nested = { name: "Map Room", floor: "upper" };
+    expect(
+      referenceRule("shelf", nested, { "owner a": 1, owner: 2 }, (id) => [
+        held(id === "1" ? "b" : "a b", id, nested),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("counts same-type peers even when only one projects the nested fields", () => {
+    expect(
+      referenceRule("shelf", SHELF, { shelf_id: 2 }, (id) => [
+        held("shelves", id, SHELF),
+        held("shelves", id, { ...SHELF, floor: "lower" }),
+      ]),
+    ).toBeUndefined();
   });
 });
