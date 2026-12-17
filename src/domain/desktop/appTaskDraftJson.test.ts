@@ -846,3 +846,20 @@ describe("jsonCounts over many edited records", () => {
     ).toBeUndefined();
   });
 });
+
+it("counts a large named array and preserves an unchanged sibling guard", () => {
+  const items = Array.from({ length: 100000 }, (_, i) => i);
+  const stable = [1, 2];
+  const result = jsonCounts(
+    "data.json",
+    { added: ["/items/100000"], removed: [], changed: ["/stable/1"] },
+    {
+      baseline: { items, stable },
+      final: { items: [...items, 100000], stable: [1, 3] },
+    },
+  );
+  expect(result).toMatchObject({
+    checks: [{ pointer: "/items", equals: 100001 }],
+    guards: [{ pointer: "/stable", equals: 2 }],
+  });
+});
