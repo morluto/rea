@@ -67,6 +67,13 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
     }, true);
     expect(tarHeaderChecksumMatches(signed)).toBe(true);
 
+    const binaryChecksum = Buffer.from(signed);
+    const checksum = parseTarNumber(signed.subarray(148, 156));
+    if (checksum === undefined) throw new Error("Missing fixture checksum");
+    binaryChecksum.writeBigInt64BE(checksum, 148);
+    binaryChecksum[148] = binaryChecksum[148]! | 0x80;
+    expect(tarHeaderChecksumMatches(binaryChecksum)).toBe(true);
+
     const bad = Buffer.from(ustar);
     bad[0] = (bad[0] ?? 0) ^ 1;
     expect(tarHeaderChecksumMatches(bad)).toBe(false);
@@ -112,7 +119,10 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       Buffer.from("11 uname="),
       Buffer.from([0xff, 0x0a]),
     ]);
-    const payload = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const records = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const backing = new Uint8Array(records.length + 2).fill(0xff);
+    backing.set(records, 1);
+    const payload = backing.subarray(1, -1);
     const seen: [string, Uint8Array][] = [];
     const error = walkPaxRecords(payload, (key, value) => {
       seen.push([Buffer.from(key).toString("utf8"), value]);

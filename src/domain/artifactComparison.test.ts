@@ -118,6 +118,56 @@ const relationInventory = (
 };
 
 it.each([
+  {
+    side: "left",
+    hashStatus: "verified",
+    classification: "unknown",
+    dimensions: ["availability"],
+  },
+  {
+    side: "right",
+    hashStatus: "mismatched",
+    classification: "contradiction",
+    dimensions: ["availability", "integrity"],
+  },
+] as const)(
+  "keeps duplicate path groups $classification with $hashStatus bytes on the $side",
+  ({ side, hashStatus, classification, dimensions }) => {
+    const { inventory: left } = relationInventory();
+    const { inventory: right } = relationInventory("3");
+    const grouped = side === "left" ? left : right;
+    const duplicate = grouped.occurrences[1]!;
+    grouped.occurrences.splice(2, 0, {
+      ...duplicate,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: grouped.manifest.root_artifact_id,
+        logicalPath: duplicate.logical_path,
+        entryKind: duplicate.entry_kind,
+        duplicateOrdinal: 1,
+      }),
+      hash_status: hashStatus,
+    });
+    grouped.manifest.occurrence_count++;
+    const compared = compareArtifacts(commit(left), commit(right));
+    expect(
+      compared.changes.filter(({ logical_path }) => logical_path !== "."),
+    ).toEqual([
+      expect.objectContaining({
+        logical_path: "one.js",
+        classification,
+        dimensions,
+        left_occurrence_id: null,
+        right_occurrence_id: null,
+      }),
+      expect.objectContaining({
+        logical_path: "two.js",
+        classification: "changed",
+      }),
+    ]);
+  },
+);
+
+it.each([
   { absent: "left", absentCoverage: "complete", classification: "added" },
   { absent: "right", absentCoverage: "complete", classification: "removed" },
   { absent: "left", absentCoverage: "unknown", classification: "unknown" },

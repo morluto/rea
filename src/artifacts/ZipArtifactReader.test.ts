@@ -757,7 +757,14 @@ describe("ZipArtifactReader decompression budget", () => {
     const iterator = reader.entries()[Symbol.asyncIterator]();
     try {
       expect((await iterator.next()).value?.declaredSize).toBe(half);
-      await expect(iterator.next()).rejects.toMatchObject({ reason: "limit" });
+      await expect(iterator.next()).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: MINIMUM_ARTIFACT_EXPANDED_BYTES,
+          required_value: MINIMUM_ARTIFACT_EXPANDED_BYTES + 1,
+        },
+      });
     } finally {
       await iterator.return?.();
       await reader.close();

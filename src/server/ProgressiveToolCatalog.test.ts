@@ -195,6 +195,31 @@ it("bounds both discovery refusals, then loads the same inventory in fitting pag
   );
 });
 
+it("keeps browse pages alphabetical across exact and keyword discovery", async () => {
+  const { discover } = await connect({
+    extraTools: [{ name: "aardvark", description: "An extra tool" }],
+  });
+  const browse = async (args: Record<string, unknown>) =>
+    DISCOVER_TOOLS.outputSchema.parse((await discover(args)).structuredContent);
+
+  const first = await browse({ limit: 2 });
+  expect(first.tools.map(({ name }) => name)).toEqual([
+    "aardvark",
+    "alpha_sqlite",
+  ]);
+  expect(first.next_offset).toBe(2);
+
+  await browse({ names: ["beta_sqlite"] });
+  await browse({ query: "sqlite" });
+  const last = await browse({ query: "  ", limit: 2, offset: 2 });
+  expect(last.tools.map(({ name }) => name)).toEqual([
+    "beta_sqlite",
+    "binary_session",
+  ]);
+  expect(last.total_matches).toBe(4);
+  expect(last.next_offset).toBeNull();
+});
+
 it("batches visibility changes, pages searches, and keeps excluded tools outside discovery", async () => {
   const f = await connect();
   const first = await f.discover({ query: "sqlite", limit: 1 });

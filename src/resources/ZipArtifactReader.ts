@@ -66,6 +66,7 @@ import {
 } from "../domain/zip/zipMemberRegion.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -154,8 +155,8 @@ class NodeFileReader extends Reader<string> {
     this.size = source.initial.size;
   }
 
-  async verify(): Promise<void> {
-    await this.#source.read();
+  verify(): Promise<StableRegularFileDescriptor> {
+    return this.#source.read();
   }
 
   override async readUint8Array(
@@ -292,7 +293,7 @@ export class ZipArtifactReader implements ArtifactReader {
   ): AsyncGenerator<ArtifactEntry, void> {
     this.#assertOpen(signal);
     let index = 0;
-    let declaredFileBytes = 0n;
+    let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
     const records: ZipLocalRecord[] = [];
     const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
@@ -319,16 +320,16 @@ export class ZipArtifactReader implements ArtifactReader {
           Number.isSafeInteger(metadata.declaredSize) &&
           metadata.declaredSize >= 0
         ) {
-          declaredFileBytes += BigInt(metadata.declaredSize);
-          const budget =
+          const budget = (expansionBudget ??= new Budget(
             this.expandedBytes ??
-            artifactExpansionBudgetBytes(this.#source.size);
-          if (declaredFileBytes > BigInt(budget))
+              artifactExpansionBudgetBytes(this.#source.size),
+          ));
+          if (!budget.tryCharge(metadata.declaredSize))
             throw artifactReaderLimitFailure(
               "artifact_limits.expanded_bytes",
-              budget,
+              budget.maximum,
               "bytes",
-              declaredFileBytes,
+              BigInt(budget.used) + BigInt(metadata.declaredSize),
             );
         }
         const stored = this.#entries.get(metadata.adapterKey);
@@ -600,7 +601,7 @@ const ZIP_DEFLATE_METHOD = 8;
 
 const extractStream = (
   entry: FileEntry,
-  verifySource: () => Promise<void>,
+  verifySource: () => Promise<StableRegularFileDescriptor>,
   signal?: AbortSignal,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
@@ -621,10 +622,13 @@ const extractStream = (
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
   const writable = new WritableStream<Uint8Array>({
-    write: async (chunk) => {
+    write: (chunk) => {
       assertArtifactReadActive(signal);
-      if (!output.write(Buffer.from(chunk)))
-        await once(output, "drain", { signal: controller.signal });
+      return output.write(Buffer.from(chunk))
+        ? undefined
+        : once(output, "drain", { signal: controller.signal }).then(
+            () => undefined,
+          );
     },
     abort: (reason) => {
       output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));

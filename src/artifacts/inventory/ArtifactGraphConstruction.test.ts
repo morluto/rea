@@ -10,7 +10,7 @@ import {
   createArtifactEdges,
   classifyArtifactContent,
   createOccurrence,
-  indexArtifactOccurrencesById,
+  indexNonRootParentArtifacts,
   indexDestinationOccurrencesByPath,
   materializeDirectoryNodes,
   resolveOccurrenceParents,
@@ -481,7 +481,7 @@ describe("source-map artifact relationships", () => {
       const result = createArtifactEdges(
         contentId("4"),
         occurrences,
-        indexArtifactOccurrencesById(occurrences),
+        indexNonRootParentArtifacts(occurrences),
         "complete",
       );
       const edge = result.edges.find(
@@ -521,7 +521,7 @@ describe("source-map artifact relationships", () => {
     const { edges, limitations } = createArtifactEdges(
       contentId("4"),
       occurrences,
-      indexArtifactOccurrencesById(occurrences),
+      indexNonRootParentArtifacts(occurrences),
       "complete",
     );
 
@@ -539,6 +539,44 @@ describe("source-map artifact relationships", () => {
     });
     expect(limitations).toEqual([]);
   });
+});
+
+it("indexes only referenced non-root parents after occurrence identities are fixed", () => {
+  const root = createOccurrence(entry(".", "file"), ".", null);
+  const parent = createOccurrence(
+    entry("folder", "directory"),
+    "folder",
+    root.occurrence_id,
+  );
+  parent.artifact_id = artifactIdForContent("1".repeat(64));
+  const unread = createOccurrence(
+    entry("folder/unread", "directory"),
+    "folder/unread",
+    parent.occurrence_id,
+  );
+  const path = "folder/unread/file";
+  const child = createOccurrence(
+    entry(path, "file"),
+    path,
+    unread.occurrence_id,
+  );
+  const sibling = createOccurrence(
+    entry("top", "file"),
+    "top",
+    root.occurrence_id,
+  );
+
+  expect(
+    indexNonRootParentArtifacts(
+      [child, sibling, unread, parent, root],
+      root.occurrence_id,
+    ),
+  ).toEqual(
+    new Map([
+      [unread.occurrence_id, null],
+      [parent.occurrence_id, parent.artifact_id],
+    ]),
+  );
 });
 
 const fat = (wide = false): Buffer =>
@@ -980,9 +1018,9 @@ it("preserves path-selected inventory roles for XML content", () => {
   );
 });
 
-it("keeps an auditd log a resource rather than an executable", () => {
+it.each(["", "node=labé "])("classifies auditd with node prefix %j", (node) => {
   const bytes = Buffer.from(
-    "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
+    node + "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
   );
   const probe = createArtifactClassificationProbe();
   probe.write(bytes);
