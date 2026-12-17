@@ -664,6 +664,8 @@
 
 - Report the enforced control and effective value when MCP stdio input or result delivery exceeds a budget. [#19293](https://github.com/morluto/rea/pull/19293). Thanks @RanaZaid26194.
 
+- Report accurate omitted-item counts for unusable and fractional output limits. [#20529](https://github.com/morluto/rea/pull/20529). Thanks @shengzhaowei.
+
 - Share MCP server cleanup across protocol and runtime shutdown, and retain failed cleanup for retry. [#19824](https://github.com/morluto/rea/pull/19824). Thanks @ShuaixinHuang01.
 
 - Keep Debian package reports readable when a version epoch is invalid and flag the affected field. [#19317](https://github.com/morluto/rea/pull/19317). Thanks @ArianFouladfar.

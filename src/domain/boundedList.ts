@@ -11,10 +11,11 @@ export const boundedList = <T>(
   maximum: number,
   omitted = 0,
 ): BoundedList<T> => {
-  const retained = Number.isNaN(maximum) ? 0 : Math.max(0, maximum);
+  const maximumItems = Number.isNaN(maximum) ? 0 : Math.max(0, maximum);
+  const retained = items.slice(0, maximumItems);
   return {
-    items: items.slice(0, retained),
-    omitted: omitted + Math.max(0, items.length - retained),
+    items: retained,
+    omitted: omitted + (items.length - retained.length),
   };
 };
 
@@ -43,7 +44,7 @@ export class BoundedListCollector<T> {
   constructor(readonly maximum: number) {}
 
   push(item: T): void {
-    if (this.#items.length < this.maximum) this.#items.push(item);
+    if (this.#items.length + 1 <= this.maximum) this.#items.push(item);
     else this.#omitted += 1;
   }
 

@@ -69,3 +69,11 @@ it("retains nothing when the maximum is not a usable count", () => {
   }
   expect(boundedList([1, 2], Infinity)).toEqual({ items: [1, 2], omitted: 0 });
 });
+
+it("uses a whole-item count in both bounded list paths", () => {
+  const items = [1, 2, 3];
+  expect(boundedList(items, 1.5, 2)).toEqual({ items: [1], omitted: 4 });
+  const collector = new BoundedListCollector<number>(1.5);
+  for (const item of items) collector.push(item);
+  expect(collector.toList()).toEqual({ items: [1], omitted: 2 });
+});
