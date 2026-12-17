@@ -7,6 +7,8 @@ import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
 
 import {
   classifyFailure,
+  isEligibleMainRun,
+  pullRequestBaseSha,
   readStaticCheckArtifact,
   selectStaticCheckArtifact,
   type CiRun,
@@ -58,6 +60,23 @@ const run = (overrides: Partial<CiRun> = {}) =>
     ],
     ...overrides,
   });
+it("requires string commit identities for main and pull request attribution", () => {
+  const main = { ...run({ event: "push", head_branch: "main" }) };
+  expect(isEligibleMainRun(main, "main", "owner/rea")).toBe(true);
+  expect(
+    isEligibleMainRun({ ...main, head_sha: [sha("a")] }, "main", "owner/rea"),
+  ).toBe(false);
+  const pull = { ...run() };
+  expect(pullRequestBaseSha(pull, "owner/rea")).toBe(sha("b"));
+  const base = { repo: { full_name: "owner/rea" }, sha: [sha("b")] };
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [{ base }] }, "owner/rea"),
+  ).toBeNull();
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [null] }, "owner/rea"),
+  ).toBeNull();
+});
+
 const job = (overrides: Partial<CiJob> = {}) => ({
   name: "Static checks",
   status: "completed",
