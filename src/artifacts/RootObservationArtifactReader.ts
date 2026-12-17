@@ -12,7 +12,6 @@ import {
 } from "../resources/index.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 
-/** Owns file binding and metadata publication for formats without child members. */
 export abstract class RootObservationArtifactReader implements ArtifactReader {
   abstract readonly format: ArtifactReader["format"];
   readonly #scope = new ArtifactResourceScope();

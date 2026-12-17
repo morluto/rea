@@ -32,22 +32,16 @@ import type {
   RegionDecoder,
 } from "../firmware/regionDecoder.js";
 
-/** Whole-log work admission; retained memory is bounded independently. */
 export const KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES = 1024 * 1024 * 1024 * 4;
-/** Inline events are a sample; totals below cover the whole file. */
 export const KUBERNETES_AUDIT_INLINE_EVENT_LIMIT = 32;
-/** Inline diagnostics are a sample too. */
 export const KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT = 16;
-/** The first-seen sample bounds keys and optional field text retained. */
 export const KUBERNETES_AUDIT_INLINE_VERB_LIMIT = 32;
 const MAX_SAMPLE_KEY_UNITS = 128;
 const MAX_SAMPLE_FIELD_BYTES = 128 * 1024;
 
-/** Retain one record per distinct stage before retaining repeats. */
 export const KUBERNETES_AUDIT_INLINE_STAGE_LIMIT =
   KUBERNETES_AUDIT_STAGES.length;
 
-/** Audit event versions whose fields this reader interprets. */
 const AUDIT_VERSIONS: readonly string[] = [
   "audit.k8s.io/v1",
   "audit.k8s.io/v1beta1",
@@ -74,7 +68,6 @@ const stringArrayOrNull = (value: unknown): readonly string[] | null =>
     ? value
     : null;
 
-/** Charge UTF-16 storage plus an allowance for a string and its reference. */
 const retainedTextBytes = (value: string): number => 2 * value.length + 32;
 
 const responseCode = (event: Record<string, unknown>): number | null => {
@@ -89,11 +82,6 @@ const responseCode = (event: Record<string, unknown>): number | null => {
 const isJsonWhitespace = (code: number): boolean =>
   code === 0x20 || code === 0x09 || code === 0x0d;
 
-/**
- * One leading U+FEFF and the JSON whitespace around a record are padding.
- * Anything else stays in the text so `JSON.parse` rejects it, which is the
- * same rule the recognizer uses before `{`.
- */
 const auditRecordText = (line: string): string | undefined => {
   let start = line.charCodeAt(0) === 0xfeff ? 1 : 0;
   let end = line.length;
@@ -103,9 +91,7 @@ const auditRecordText = (line: string): string | undefined => {
   return line.slice(start, end);
 };
 
-/** How much of an offending line a diagnostic shows. */
 const DIAGNOSTIC_EXCERPT_UNITS = 160;
-/** An excerpt a diagnostic can show without dumping a whole line. */
 const excerptOf = (line: string): string =>
   ellipsisExcerpt(line, DIAGNOSTIC_EXCERPT_UNITS);
 
@@ -117,12 +103,10 @@ const parseTimestamp = (value: unknown): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-/** `audit.k8s.io/v1`-style versions; a missing one is read as supported. */
 const isUnsupportedVersion = (value: unknown): boolean =>
   value !== undefined &&
   (typeof value !== "string" || !AUDIT_VERSIONS.includes(value));
 
-/** Interpreted request fields from the first line of a sampled auditID. */
 const summarizeEvent = (
   event: Record<string, unknown> | undefined,
   auditId: string,
@@ -140,7 +124,9 @@ const summarizeEvent = (
   };
   const text = (value: unknown): string | null => {
     const valid = stringOrNull(value);
-    return valid !== null && reserve(retainedTextBytes(valid)) ? valid : null;
+    return valid !== null && reserve(retainedTextBytes(valid))
+      ? detachText(valid)
+      : null;
   };
   const list = (value: unknown): readonly string[] | null => {
     const valid = stringArrayOrNull(value);
@@ -149,7 +135,7 @@ const summarizeEvent = (
       (total, item) => total + retainedTextBytes(item),
       0,
     );
-    return reserve(bytes) ? valid.slice() : null;
+    return reserve(bytes) ? valid.map(detachText) : null;
   };
   return {
     audit_id: auditId,
@@ -176,11 +162,9 @@ const summarizeEvent = (
 type SampledRequest = {
   summary: KubernetesAuditEventSummary;
   readonly seenStages: Set<KubernetesAuditStage>;
-  /** Request strings come from the first stage with a modelled API version. */
   fieldsRecorded: boolean;
 };
 
-/** Make room for a first observation before charging its timestamp text. */
 const stagesBeforeAppend = (
   stages: readonly KubernetesAuditStageRecord[],
   alreadySeen: boolean,
@@ -202,18 +186,12 @@ const stagesBeforeAppend = (
   return stages.filter((_stage, index) => index !== lastRepeat);
 };
 
-/**
- * Feed the admitted file one line at a time and join audit events on their
- * `auditID`. Each line remains an event in its own right, so a request whose
- * stages were written out of order is reported rather than reordered.
- */
 class KubernetesAuditScanner extends AuditLogLines {
   #recordCount = 0;
   #malformedCount = 0;
   #oversizedLineCount = 0;
   #largestSkippedLineBytes = 0;
   readonly #malformed: KubernetesAuditDiagnostic[] = [];
-  /** Insertion order is the first-seen display order. */
   readonly #sample = new Map<string, SampledRequest>();
   readonly #sampleFields = new Budget(MAX_SAMPLE_FIELD_BYTES);
   #unsampledEventLines = 0;
@@ -358,7 +336,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       return;
     }
     if (parsed.depthLimited) this.#depthLimitedLines += 1;
-    const { value } = parsed;
+    const { borrowedFields: value } = parsed;
     if (typeof value.auditID !== "string") {
       this.#diagnose(
         "JSON value is not a Kubernetes audit event (no auditID)",
@@ -390,7 +368,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#unlistedVerbLines += 1;
       return;
     }
-    this.#verbCounts.set(verb, 1);
+    this.#verbCounts.set(detachText(verb), 1);
   }
 
   #record(
@@ -399,15 +377,17 @@ class KubernetesAuditScanner extends AuditLogLines {
     stage: KubernetesAuditStage,
     sourceRange: NonNullable<KubernetesAuditStageRecord["source_range"]>,
   ): void {
-    const { value: event, depthLimited, verbOmitted, budgetOmitted } = parsed;
+    const {
+      borrowedFields: event,
+      depthLimited,
+      verbOmitted,
+      budgetOmitted,
+    } = parsed;
     this.#recordCount += 1;
     const versionUnexamined =
       depthLimited && !Object.hasOwn(event, "apiVersion");
-    // A cutoff before apiVersion is not a declared unmodelled version.
     const unsupported = isUnsupportedVersion(event.apiVersion);
     const suppressFields = unsupported || versionUnexamined;
-    // An unread version leaves every field, including a dropped verb, out of
-    // the histogram. A dropped verb on an interpreted line is unlisted.
     if (unsupported) this.#unsupportedVersionLineCount += 1;
     else if (!suppressFields && verbOmitted) this.#unlistedVerbLines += 1;
     else if (!suppressFields && typeof event.verb === "string")
@@ -432,7 +412,8 @@ class KubernetesAuditScanner extends AuditLogLines {
     let timestampOmitted = keepTimestamps && parsed.timestampOmitted;
     const timestampText = (value: unknown): string | null => {
       if (!keepTimestamps || typeof value !== "string") return null;
-      if (this.#sampleFields.tryCharge(retainedTextBytes(value))) return value;
+      if (this.#sampleFields.tryCharge(retainedTextBytes(value)))
+        return detachText(value);
       timestampOmitted = true;
       return null;
     };
@@ -451,25 +432,26 @@ class KubernetesAuditScanner extends AuditLogLines {
       response_code: suppressFields ? null : responseCode(event),
     };
     if (sampled === undefined) {
-      this.#sample.set(auditId, {
+      const retainedAuditId = detachText(auditId);
+      const created: SampledRequest = {
         summary: summarizeEvent(
           suppressFields ? undefined : event,
-          auditId,
+          retainedAuditId,
           stageRecord,
           unsupported,
           this.#sampleFields,
         ),
         seenStages: new Set([stage]),
         fieldsRecorded: !suppressFields,
-      });
-      const created = this.#sample.get(auditId);
-      if (created !== undefined && (depthLimited || budgetOmitted))
+      };
+      if (depthLimited || budgetOmitted)
         created.summary = {
           ...created.summary,
           depth_limited: created.summary.depth_limited || depthLimited,
           request_fields_omitted:
             created.summary.request_fields_omitted || budgetOmitted,
         };
+      this.#sample.set(retainedAuditId, created);
       return;
     }
 

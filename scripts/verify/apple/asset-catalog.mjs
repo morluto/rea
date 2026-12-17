@@ -105,8 +105,6 @@ await withVerifierFixture(fixture, async () => {
       name: "inspect_asset_catalog",
       arguments: { offset: -1 },
     });
-    // appleAssetCatalogInputSchema requires an inclusive offset minimum of 0.
-    // projectInputIssues reports that bound as out_of_range.
     assert.partialDeepStrictEqual(requireMcpToolError(invalid), {
       code: "invalid_request",
       details: {

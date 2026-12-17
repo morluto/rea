@@ -63,10 +63,8 @@ import {
   completeJavaScriptAnalysisSteps,
 } from "./JavaScriptAnalysisControl.js";
 
-/** One update per selected source and per worker stage of that source. */
 const JAVASCRIPT_SOURCE_PROGRESS_STREAM = "javascript_sources";
 
-/** Application-layer result retaining local diagnostics outside the canonical graph. */
 export interface JavaScriptArtifactReconstructionResult extends Readonly<
   Omit<
     ApplicationResult,
@@ -79,7 +77,6 @@ export interface JavaScriptArtifactReconstructionResult extends Readonly<
   readonly limitations: readonly string[];
 }
 
-/** Reconstruct a parsed local ASAR/directory request without executing code. */
 export const reconstructJavaScriptArtifact = async (
   input: AnalyzeJavaScriptApplicationInput,
   scope: ArtifactResourceScope,
@@ -154,7 +151,6 @@ export const reconstructJavaScriptArtifact = async (
         input.source_paths,
         asarHeaderAdmission,
       );
-      // Release acquisition before analysis consumes these owned file facts.
       const earlyCleanup = await scope.release(readerOwner);
       readerOpen = false;
       if (earlyCleanup.kind === "failed")
@@ -294,8 +290,6 @@ export const reconstructJavaScriptArtifact = async (
       }
       const analysis = outcome.analysis;
       let interruption = outcome.interruption;
-      // Source facts are owned now. Finish their projection cooperatively so a
-      // later cancellation can retain Evidence instead of discarding those facts.
       const checkpointCompletedAnalysis = async (): Promise<void> => {
         await setImmediate();
         if (interruption == null && signal?.aborted === true)
@@ -487,20 +481,12 @@ export const reconstructJavaScriptArtifact = async (
 
 const OPERATION = "analyze_javascript_application";
 
-/**
- * Resolve the caller-selected input. A missing, looping, overlong, or
- * unreadable selection is a caller or host-resolution failure, not a damaged
- * artifact.
- */
 const resolveSelectedInput = async (
   inputPath: string,
 ): Promise<{ readonly path: string; readonly metadata: Stats }> => {
   try {
-    // Native lookup must admit the selected traversal first: Darwin realpath
-    // can collapse file/.. even though that path cannot be opened.
     const metadata = await stat(inputPath);
     const path = await realpath(inputPath);
-    // Directory enumeration needs read access; resolving its entries also needs search access.
     await access(
       path,
       metadata.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK,
@@ -541,7 +527,6 @@ const selectedInputResolutionMessage = (
     ? `Selected input path exceeds the host path or component length limit (ENAMETOOLONG): ${inputPath}`
     : `Selected input path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${inputPath}`;
 
-/** The selected input's kind, checked against the caller's requested format. */
 const resolveFormat = (
   path: string,
   metadata: Stats,

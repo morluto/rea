@@ -9,7 +9,6 @@ import type { HomeStateWalk } from "../ports/DesktopApplicationSession.js";
 
 const LSTAT_CONCURRENCY = 64;
 
-/** A directory still to list, with the device of the root it was reached from. */
 interface PendingDirectory {
   readonly path: string;
   readonly device: bigint;
@@ -29,7 +28,6 @@ const pathState = (stats: BigIntStats): DesktopPathState => ({
   inode: `${stats.dev.toString()}:${stats.ino.toString()}`,
 });
 
-/** A path's metadata, null when it is absent, undefined when that is unknown. */
 const statPath = async (
   path: string,
 ): Promise<BigIntStats | null | undefined> => {
@@ -52,7 +50,6 @@ interface WalkProgress {
   unreadablePaths: number;
 }
 
-/** Record one directory's entries; true when every one of them was recorded. */
 const listDirectory = async (
   directory: PendingDirectory,
   names: readonly string[],
@@ -83,7 +80,6 @@ const listDirectory = async (
       }
       progress.entries.set(path, pathState(stat));
       if (!stat.isDirectory()) continue;
-      // A network or FUSE mount can be slow or hang, so the walk stays on its root's device.
       if (stat.dev === directory.device)
         progress.pending.push({ path, device: directory.device });
       else progress.mountPoints.push(path);
@@ -92,12 +88,6 @@ const listDirectory = async (
   return complete;
 };
 
-/**
- * Record every path under the roots without following symbolic links or
- * entering a directory on another device than its root. The walk stops adding
- * entries at `maxEntries` and reports itself truncated. A directory counts as
- * listed only when every one of its entries was recorded.
- */
 export const walkHomeState = async (
   roots: readonly string[],
   excluded: readonly string[],
@@ -126,7 +116,6 @@ export const walkHomeState = async (
       continue;
     }
     if (stats !== null) {
-      // A root counts toward the limit like any entry; one left out is unchecked.
       if (progress.entries.size >= maxEntries) {
         progress.truncated = true;
         continue;

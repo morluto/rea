@@ -140,7 +140,6 @@ const decodeBody = (
   }
 };
 
-/** RECT packs four signed, most-significant-bit-first coordinates after its bit width. */
 const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
   let bit = 5;
   const coordinate = (): number => {

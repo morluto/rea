@@ -10,10 +10,8 @@ import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 
-// Linux limits one argument to 128 KiB and macOS all arguments to 1 MiB.
 const COMMAND_LINE_LIMIT_BYTES = 1024 * 1024;
 
-/** An incompressible RGB PNG whose artifact JSON exceeds command-line limits. */
 const noisePng = (width: number, height: number): Buffer => {
   const rows = Array.from({ length: height }, () =>
     Buffer.concat([Buffer.of(0), randomBytes(width * 3)]),
@@ -121,7 +119,6 @@ describe("browser comparison JSON file inputs", () => {
       });
       expect(invalidArtifact.exitCode, invalidArtifact.stderr).toBe(1);
       expect(invalidArtifact.signal).toBeNull();
-      // The contract refuses the decoded artifact before analysis.
       expect(invalidArtifact.json).toMatchObject({
         code: "invalid_request",
         details: {

@@ -19,7 +19,6 @@ const countBudget = (defaultValue: number, minimum = 1) =>
     unit: "count",
   }) as const;
 
-/** Per-call processing controls; delivery never changes retained clustering facts. */
 export const ARTIFACT_FAMILY_BUDGETS = {
   max_members: countBudget(64, 2),
   max_index_nodes: countBudget(250_000),
@@ -100,11 +99,6 @@ export const admitArtifactFamilyMembers = (
     throw constraint("max_members", budgets, count);
 };
 
-/** Estimate new map, observation and result records before building the index.
- * Retained input buffers and wire serialization have separate owners; parser
- * assembly reservations are included before allocating the index.
- * This conservative representation reservation is not an RSS measurement.
- */
 export const admitArtifactFamilyIndex = (
   members: readonly {
     readonly label: string;
@@ -127,9 +121,6 @@ export const admitArtifactFamilyIndex = (
   return Number(nodes);
 };
 
-/** Reserve parser representations before the owner clones or assembles graph rows.
- * These checks see a subtotal, so they cannot promise an exact retry value.
- */
 export const createArtifactFamilyGraphAdmission = (
   memberCount: number,
   budgets: ArtifactFamilyBudgets,

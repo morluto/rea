@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import {
+  parseRecoveryJobs,
   selectRecoveryRelease,
   verifyRecoveryPackage,
 } from "../../../scripts/ci/release-recovery.mjs";
@@ -383,4 +384,24 @@ it("requires the requested release run and its own publication evidence", () => 
       ),
     }),
   ).toThrow("run_id");
+});
+
+it("requires a complete set of distinct job IDs before choosing the newest qualification", () => {
+  const first = { total_count: 2, jobs: [{ id: 1, name: "qualify" }] };
+  const last = { total_count: 2, jobs: [{ id: 2, name: "qualify" }] };
+  expect(parseRecoveryJobs([first, last])).toEqual([
+    ...first.jobs,
+    ...last.jobs,
+  ]);
+  for (const pages of [
+    [first],
+    [first, first],
+    [first, { ...last, total_count: 3 }],
+  ])
+    expect(() => parseRecoveryJobs(pages)).toThrow("recovery job pages");
+});
+it("does not assign unversioned qualification evidence to a rerun", () => {
+  const input = selection();
+  input.run.run_attempt = 2;
+  expect(() => selectRecoveryRelease(input)).toThrow("Missing job attempt");
 });

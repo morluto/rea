@@ -44,7 +44,6 @@ export const cookieMetadata = (
   };
 };
 
-/** A sibling PYZ header is usable for scripts only when every image and the cookie agree. */
 export const scriptPythonMagic = (
   cookie: PyInstallerCookie,
   archives: Iterable<PyzArchive>,
@@ -121,7 +120,6 @@ export const cArchiveEntryMetadata = (
     archive !== undefined && encryptionMarker ? "carchive-marker" : null,
 });
 
-/** The bootloader splits at the first colon; neither part is a local read grant. */
 const dependencyMetadata = (
   source: string,
 ): Pick<
@@ -137,7 +135,6 @@ const dependencyMetadata = (
   };
 };
 
-/** Legacy writers encrypt nonempty namespace payloads as well as module payloads. */
 export const pyzEntryEncrypted = (
   entry: PyzEntry,
   encryptionMarker: boolean,

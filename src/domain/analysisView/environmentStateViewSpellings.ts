@@ -11,17 +11,13 @@ import {
 } from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 
-/** Retain the bytes a view's learned members keep, as the gate's budget counts them. */
 type Retain = (bytes: number) => void;
 
-/** Whether two objects show the same keys, in any order. */
 const sameKeys = (left: readonly string[], shown: JsonObject): boolean =>
   left.length === Object.keys(shown).length &&
   left.every((key) => Object.hasOwn(shown, key));
 
-/** The spellings a view always gives clock fields where its recordings spell the stored instant otherwise. */
 export class ClockSpellings {
-  /** Each category retains one spelling or a permanent mixed marker, never an expanding format history. */
   readonly #fields = new Map<
     string,
     {
@@ -30,7 +26,6 @@ export class ClockSpellings {
     }
   >();
 
-  /** Per object field, the keys every recording showed in the first one's order, or null once two differ, and whether one showed fewer than stored. */
   readonly #shapes = new Map<
     string,
     { keys: string[] | null; projects: boolean }
@@ -109,7 +104,6 @@ export class ClockSpellings {
     }
   }
 
-  /** The fields whose objects every recording showed with the same keys, fewer than one stored. */
   get #nested(): { readonly nested_fields?: Record<string, string[]> } {
     const nested = [...this.#shapes].flatMap(([field, { keys, projects }]) =>
       keys !== null && projects ? [[field, keys] as const] : [],
@@ -119,7 +113,6 @@ export class ClockSpellings {
       : { nested_fields: Object.fromEntries(nested) };
   }
 
-  /** The view members: the spelling of fields it always spells otherwise, and the keys of objects it shows fewer of. */
   get view(): {
     readonly clock_formats?: Record<string, ClockFormat>;
     readonly nested_fields?: Record<string, string[]>;
@@ -134,7 +127,6 @@ export class ClockSpellings {
       )
         continue;
       if (formats.length === 0) this.retain(ENTRY_BYTES * 2);
-      // Both the temporary entry and its returned object member remain covered.
       this.retain(ENTRY_BYTES * 2 + textBytes(field.length));
       formats.push([field, matched]);
     }

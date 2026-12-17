@@ -35,8 +35,6 @@ cliTest.for(["environment-export", "environment-build"] as const)(
         details: {
           issues: [{ path: ["directory"], reason: "invalid_value" }],
         },
-        // A schema-valid path the filesystem refused: the fix is named,
-        // not the input schema.
         remediation: {
           action: expect.stringContaining(
             "Choose a different destination path",
@@ -54,8 +52,6 @@ cliTest.for(["environment-export", "environment-build"] as const)(
         details: {
           issues: [{ path: ["output_directory"], reason: "invalid_value" }],
         },
-        // A schema-valid path the filesystem refused: the fix is named,
-        // not the input schema.
         remediation: {
           action: expect.stringContaining(
             "Choose a different destination path",

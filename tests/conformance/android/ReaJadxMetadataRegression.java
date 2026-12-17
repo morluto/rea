@@ -18,7 +18,6 @@ import java.util.zip.*;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlinx.coroutines.BuildersKt;
 
-/** Real audited-JAR regression; synthetic protocol fixtures cannot prove absence of code generation. */
 public class ReaJadxMetadataRegression {
   private static void require(boolean condition, String reason) {
     if (!condition) throw new AssertionError(reason);
@@ -100,8 +99,6 @@ public class ReaJadxMetadataRegression {
           + String.join(",", Collections.nCopies(65, "s")) + "\"/>");
     } catch (IllegalArgumentException expected) { refused = true; }
     require(refused, "An unbounded requiredSplitTypes list was admitted");
-    // The bridge decodes the binary manifest itself, without a session; framework
-    // attribute names must resolve through their resource IDs when names are stripped.
     for (boolean named : List.of(true, false)) {
       Path apk = Files.createTempFile("rea-split-manifest-", ".apk");
       try {
@@ -120,7 +117,6 @@ public class ReaJadxMetadataRegression {
     }
   }
 
-  /** A binary manifest: requiredSplitTypes on <manifest>, isSplitRequired on <application>. */
   private static byte[] splitManifest(boolean namedAttributes) {
     List<String> strings = List.of("http://schemas.android.com/apk/res/android", "manifest",
         namedAttributes ? "requiredSplitTypes" : "", "base__abi,base__density", "application",
@@ -157,7 +153,6 @@ public class ReaJadxMetadataRegression {
         .putInt(8 + body.length).put(body).array();
   }
 
-  /** One element with one android-namespaced attribute row. */
   private static byte[] startElement(int name, int attribute, int raw, int type, int value) {
     return chunk(0x0102, 16, littleEndian(48).putInt(-1).putInt(-1).putInt(-1).putInt(name)
         .putShort((short) 20).putShort((short) 20).putShort((short) 1).putShort((short) 0)
@@ -636,15 +631,12 @@ public class ReaJadxMetadataRegression {
         && wrongCrcResult.getAsJsonArray("unknowns").toString().contains("CRC32"),
         "A ZIP CRC mismatch acquired native declaration facts");
 
-    // The bundled decoder would allocate the declared UTF-16 char count first.
-    // Keep this bad declaration small enough for a failing guard regression to
-    // stay bounded; the producing diagnostic proves admission precedes decoding.
     DexBackedDexFile original = new DexBackedDexFile(Opcodes.getDefault(), dex);
     String firstClass = original.getClassSection().get(0).getType();
     int stringIndex = original.getStringSection().indexOf(firstClass);
     int stringOffset = original.getBuffer().readSmallUint(original.getStringSection().getOffset(stringIndex));
     byte[] oversized = dex.clone();
-    System.arraycopy(new byte[] { (byte) 0xc0, (byte) 0x84, 0x3d }, 0, oversized, stringOffset, 3); // 1,000,000
+    System.arraycopy(new byte[] { (byte) 0xc0, (byte) 0x84, 0x3d }, 0, oversized, stringOffset, 3);
     Path oversizedString = apk.resolveSibling("native-oversized-string.apk");
     try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(oversizedString))) {
       zip.putNextEntry(new ZipEntry("classes.dex")); zip.write(oversized); zip.closeEntry();
@@ -741,7 +733,6 @@ public class ReaJadxMetadataRegression {
         "SMALL", "{\"type\":\"byte\",\"value\":127}",
         "TAG", "{\"type\":\"string\",\"value\":\"flags\"}",
         "WIDE", "{\"type\":\"short\",\"value\":32767}");
-    // Null, unencoded, non-final and instance fields have no reportable DEX static value.
     Set<String> absent = Set.of("NOTHING", "INSTANCE", "COUNTER", "width");
     JsonObject valuesInput = arguments("fixture.ConstantFields");
     valuesInput.addProperty("dex_static_values", true);
@@ -760,7 +751,6 @@ public class ReaJadxMetadataRegression {
       require(encoded.containsKey(name) ? JsonParser.parseString(encoded.get(name)).equals(value) : value == null,
           "Wrong DEX static value for " + name + ": " + field);
     }
-    // Fields assigned only by <clinit> carry a JADX null placeholder, not a DEX value.
     for (String[] assigned : new String[][] {
         { "fixture.InitializationPolicy", "POLICY" }, { "fixture.MixedInitialization", "LABEL" } }) {
       JsonObject assignedInput = arguments(assigned[0]);
@@ -774,7 +764,6 @@ public class ReaJadxMetadataRegression {
     }
     require(summary.equals(call(handle, bridge, "get_class_summary", valuesInput)),
         "Repeated constant field summary changed");
-    // Method and reference lookups omit the flag and must get the member-only summary.
     JsonObject members = call(handle, bridge, "get_class_summary", arguments("fixture.ConstantFields"));
     JsonObject stripped = summary.deepCopy();
     for (JsonElement entry : stripped.getAsJsonArray("fields")) entry.getAsJsonObject().remove("dex_static_value");
@@ -793,7 +782,6 @@ public class ReaJadxMetadataRegression {
         + " opt_in=true");
   }
 
-  /** Mapping lookups need raw DEX names and types even where JADX displays an alias. */
   private static void verifyRawMemberNames(Method handle, Object bridge) throws Exception {
     JsonObject summary = call(handle, bridge, "get_class_summary", arguments("fixture.RenamedMembers"));
     Map<String, List<JsonObject>> methods = new HashMap<>();

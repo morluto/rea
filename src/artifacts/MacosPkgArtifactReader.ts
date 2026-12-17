@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
@@ -185,7 +186,6 @@ const specialMemberType = (mode: number): string => {
   }
 };
 
-/** Any owner, group or other execute bit in the parsed XAR TOC mode counts. */
 const xarModeIsExecutable = (mode: number | null): boolean =>
   mode !== null && (mode & 0o111) !== 0;
 
@@ -194,13 +194,11 @@ const basename = (path: string): string => {
   return slash === -1 ? path : path.slice(slash + 1);
 };
 
-/** Strip all leading `./` segments; returns null for archive-root entries (`.`, `./`, `./.`, `././`, ...). */
 const cpioRelativePath = (name: string): string | null => {
   const stripped = withoutCurrentDirectoryPrefix(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 
-/** True when a decode stopped at the remaining shared expansion budget. */
 const stoppedBySharedBudget = (
   error: MacosPkgParseError,
   remainingBudget: number,
@@ -256,12 +254,10 @@ const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
       })
     : artifactFormatFailure(error.failure, { cause: error });
 
-/** Inventory a macOS flat installer package (XAR `.pkg`) without executing it. */
 export class MacosPkgArtifactReader implements ArtifactReader {
   readonly format = "pkg" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #entries = new Map<string, StoredEntry>();
-  /** Content failures discovered while preparing individual entries. */
   readonly #refusedContent = new Map<string, string>();
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
@@ -446,7 +442,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   }
 
   async #prepare(signal?: AbortSignal): Promise<void> {
-    // A retried preparation rebuilds inventory and refusals from scratch.
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
@@ -682,9 +677,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip, unaccounted
-    // header, TOC or heap bytes, a non-file record's unexposed heap extent,
-    // or any refusal that left content unread keeps coverage unknown.
     const unexamined =
       extentLimitations.length > 0 ||
       unexposedExtents.length > 0 ||
@@ -712,8 +704,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): string | undefined {
     const data = file.data;
     if (data === null) return undefined;
-    // Key by TOC occurrence: a later record at the same path is a distinct
-    // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const executable = xarModeIsExecutable(file.mode);
     this.#entries.set(adapterKey, {
@@ -741,14 +731,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     return adapterKey;
   }
 
-  /**
-   * Keep a TOC record that is not a regular file with a heap body (a
-   * directory, a symlink, an empty file or a special node) as its own
-   * occurrence, classified and opened by its declared type. Nothing is read
-   * from the heap; a symlink opens as its declared target text. Returns the
-   * limitation for a non-empty heap extent the record declares but this
-   * occurrence does not expose, so coverage cannot claim completeness.
-   */
   #addXarDeclaration(file: XarTocFile, tocIndex: number): string | undefined {
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const kind =
@@ -806,7 +788,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     chargedXarBytes: number,
     signal?: AbortSignal,
   ): Promise<readonly string[]> {
-    // Only records with a heap body can carry installer documents.
     const xarEntries = [...this.#entries.values()].filter(
       (entry) =>
         entry.formatMetadata.role === "xar-file" && entry.origin.kind === "xar",
@@ -892,9 +873,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         signal,
       );
       if (bytes === undefined) return undefined;
-      // Charge every metadata read — including TOC entries aliasing the same
-      // stored heap range — against both the metadata allowance and the shared
-      // artifact_limits.expanded_bytes budget.
       metadataBudget.remainingBytes = Math.max(
         0,
         metadataBudget.remainingBytes - bytes.length,
@@ -988,7 +966,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           continue;
         }
         const declared = archive.declaredSize ?? 0;
-        // Reuse this archive's XAR charge when budgeting its cpio decode.
         const prepaid = xarExpansionCharge(archive);
         const remaining = this.#expansionBudgetBytes - used + prepaid;
         if (declared > remaining) {
@@ -1012,8 +989,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         used += Math.max(declared, charged) - prepaid;
       }
     };
-    // Presence comes from the TOC. An archive that is listed but not read
-    // (budget skip or read refusal) stays present with "unread" contents.
     if (scripts.length > 0)
       metadata.scripts = {
         present: true,
@@ -1059,8 +1034,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     const compression = detectPayloadCompression(bytes);
     const remainingMembers =
       cpioPolicy.maxMembers - expansionState.retainedMembers;
-    // Decoded cpio bytes and retained member counts are capped by what remains
-    // of the package-wide expansion allowances before allocating entries.
     const parsed = inventoryCompressedArchive(
       bytes,
       archiveByteLimit,
@@ -1078,12 +1051,8 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       this.#mergeArchiveMetadata(metadata, role, compression, []);
       return 0;
     }
-    // An alias shares a retained buffer, but reading or materializing it
-    // consumes its full content size from the package-wide budget.
     const chargedBytes = parsed.value.decodedBytes + parsed.value.aliasBytes;
     if (chargedBytes > remainingBudget) return "over-budget";
-    // A damaged tail keeps the members read before it and records why the
-    // rest of the archive could not be read.
     if (parsed.value.partialFailure !== null)
       metadata.refusals.push(
         refusalFromParse(parsed.value.partialFailure, entry.path),
@@ -1125,8 +1094,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       if (stripped === null) continue;
       const logical = `${entry.path}/${stripped}`;
       const adapterKey = `${entry.adapterKey}:${role}:${String(index)}:${logical}`;
-      // FIFOs, devices and sockets have no file contents; they stay as
-      // non-materializable declarations instead of becoming empty files.
       const special = member.kind === "other";
       const kind =
         member.kind === "directory"
@@ -1186,11 +1153,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     return chargedBytes;
   }
 
-  /**
-   * Keep an expanded Scripts/Payload archive as evidence (heap location, sizes,
-   * TOC checksums). Its members claim `<path>/...`, so the stored occurrence
-   * moves to a sibling logical path; `sourcePath` keeps the XAR name.
-   */
   #keepStoredArchive(
     entry: StoredEntry,
     compression: PayloadCompression,
@@ -1296,7 +1258,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     if (!decoded.ok) {
       const refusal = refusalFromParse(decoded.error, entry.path);
       recordRefusal(refusal);
-      // A metadata allowance refusal leaves open() to its own expansion budget.
       if (decoded.error.kind !== "limit")
         this.#refusedContent.set(entry.adapterKey, refusal.message);
       return undefined;
@@ -1366,7 +1327,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       output.once("close", () => signal.removeEventListener("abort", onAbort));
-      if (signal.aborted) onAbort();
+      if (isAborted(signal)) onAbort();
     }
     return output;
   }

@@ -49,8 +49,6 @@ it.each([
     const root = await createTestTempDirectory("rea-v8-budget-");
     const path = join(root, "module.jsc");
     const input = inspectV8CodeCacheInputSchema.parse({ path, ...selection });
-    // Every run meets the selected length threshold. One extra run triggers
-    // the real parser guard, including when the count is at its ceiling.
     const run = Buffer.alloc(input.min_string_bytes + 1, 0x61);
     run[run.length - 1] = 0;
     const payloadBytes = run.length * (input.max_strings + 1);

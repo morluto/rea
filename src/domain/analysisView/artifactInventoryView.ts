@@ -70,7 +70,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Exact selection intersects filters; record identities always survive projection. */
 export const artifactInventoryViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -147,11 +146,6 @@ export const artifactInventoryItemsSchema = z.array(
   ]),
 );
 
-/**
- * Formats whose root metadata retains a bounded window of per-record headers,
- * with the exact record total. This is the single list of formats the
- * `format_record_headers` collection pages.
- */
 const FORMAT_RECORD_HEADER_TOTALS: Readonly<
   Partial<Record<string, (metadata: ArtifactFormatMetadata) => number | null>>
 > = {
@@ -162,18 +156,12 @@ const FORMAT_RECORD_HEADER_TOTALS: Readonly<
 const INVENTORY_SOURCE_REQUIRED =
   "Inventory views require inventory_artifact or inspect_artifact Evidence.";
 
-/** What a `format_record_headers` page must re-read, from the parent inventory. */
 export interface FormatRecordPageSource {
   readonly format: string;
   readonly sha256: string;
   readonly total: number;
 }
 
-/**
- * Resolve the root artifact a `format_record_headers` page re-reads. The
- * inventory owner's parsed facts decide the format, digest and total; a format
- * without a record window is refused rather than paged as empty.
- */
 export const formatRecordPageSource = (
   parent: AnalysisViewParent,
 ): Result<FormatRecordPageSource, AnalysisError> => {
@@ -213,12 +201,6 @@ export const artifactInventorySummarySchema = z.strictObject({
     })
     .exactOptional(),
   manifest: artifactGraphManifestSchema,
-  /**
-   * An ESP flash layout's nested images appear as summaries here, an
-   * Android OTA payload's partition, group and APEX arrays as counts, a
-   * vbmeta image's descriptors as counts, and a UBI image's volume array as
-   * counts.
-   */
   root_format_metadata: z
     .union([
       artifactFormatMetadataSchema,
@@ -278,7 +260,6 @@ interface InventorySource {
   counts?: InventoryCounts;
 }
 
-/** Reuse the owning inventory integrity/completeness parser for both carriers. */
 const checkedSources = new WeakMap<
   object,
   { readonly operation: string; readonly source: InventorySource }
@@ -345,7 +326,6 @@ const sourceFailure = (
   return invalidInventorySource(cause.message);
 };
 
-/** Project exact source records; exhausted pages cover available records, not runtime behavior. */
 export const projectArtifactInventoryView = (
   parent: AnalysisViewParent,
   view: AdmittedView,
@@ -366,8 +346,6 @@ export const projectArtifactInventoryView = (
   const { inventory, inspection, rootMetadata } = source;
   const evidenceIds =
     inspection === null ? [parent.evidenceId] : source.evidenceIds;
-  // Producer traversal coverage is the owner's fact for every format; missing
-  // coverage would read as unknown, so every view carries it inline.
   const sourceCoverage = { source_coverage: inventory.coverage };
   const includeHashCounts =
     view.kind === "inventory" ||
@@ -402,6 +380,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "psx-exe" ||
     inventory.manifest.root_format === "qualcomm-mbn" ||
     inventory.manifest.root_format === "apple-img4" ||
+    inventory.manifest.root_format === "apple-pef" ||
     inventory.manifest.root_format === "mql-program" ||
     inventory.manifest.root_format === "esp8266-image" ||
     inventory.manifest.root_format === "android-ota-payload" ||
@@ -409,6 +388,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "android-dtbo" ||
     inventory.manifest.root_format === "android-sparse-image" ||
     inventory.manifest.root_format === "ubi-image" ||
+    inventory.manifest.root_format === "windows-prefetch" ||
     inventory.manifest.root_format === "romfs";
   const counts = inventoryCounts(source);
   const limitations = uniqueSorted([
@@ -521,8 +501,6 @@ export const projectArtifactInventoryView = (
       page,
     );
   if (view.collection === "format_record_headers") {
-    // The application read this page from the unchanged root file; the domain
-    // only refuses a request that arrived without one.
     const page = parent.formatRecordPage;
     if (page === undefined)
       return invalidAnalysisView(
@@ -539,28 +517,29 @@ export const projectArtifactInventoryView = (
     rows: readonly Source[],
     project: (row: Source) => Row,
     candidateIndices?: readonly number[],
+    matches?: (row: Source) => boolean,
   ) => {
-    const selection = { matches: undefined, project, candidateIndices };
+    const selection = { matches, project, candidateIndices };
     const page = selectByteBoundedViewRows(rows, view, selection, owner);
     if (page.ok) return inventoryPage(page.value);
-    // Retain an oversized first row intact; transport owns its delivery limit.
     const single = { ...view, limit: 1 };
     return inventoryPage(
-      selectViewRows(rows, single, undefined, project, candidateIndices),
+      selectViewRows(rows, single, matches, project, candidateIndices),
     );
   };
   if (view.collection === "occurrences") {
     const rows = inventory.occurrences;
-    const selected = occurrenceIndices(source, view);
+    const { candidateIndices, matches } = occurrenceSelection(source, view);
     const indices =
       view.order_by === undefined
-        ? selected
-        : sizeOrder(rows, selected, view.order_by);
+        ? candidateIndices
+        : sizeOrder(rows, candidateIndices, view.order_by);
     const { fields } = view;
     return deliverRows(
       rows,
       (row) => selectOccurrenceFields(row, fields),
       indices,
+      matches,
     );
   }
   if (view.collection === "nodes") {
@@ -579,7 +558,6 @@ export const projectArtifactInventoryView = (
     : deliverRows(inventory.integrityContradictions, (row) => row);
 };
 
-/** Stable size order; unknown sizes follow known ones in either direction. */
 const sizeOrder = (
   rows: readonly ArtifactOccurrence[],
   selected: number[] | undefined,
@@ -622,11 +600,13 @@ type OccurrenceView = Extract<
   { kind: "inventory"; collection: "occurrences" }
 >;
 
-/** Index authenticated facts only when an exact lookup is requested. */
-const occurrenceIndices = (
+const occurrenceSelection = (
   source: InventorySource,
   view: OccurrenceView,
-): number[] | undefined => {
+): {
+  readonly candidateIndices?: number[];
+  readonly matches?: (row: ArtifactOccurrence) => boolean;
+} => {
   const selectors = [
     view.occurrence_ids,
     view.logical_paths,
@@ -634,8 +614,9 @@ const occurrenceIndices = (
     view.artifact_kinds,
     view.path_globs,
   ];
-  if (selectors.every((selector) => selector === undefined)) return undefined;
-  if (selectors.some((selector) => selector?.length === 0)) return [];
+  if (selectors.every((selector) => selector === undefined)) return {};
+  if (selectors.some((selector) => selector?.length === 0))
+    return { candidateIndices: [] };
   const rows = source.inventory.occurrences;
   const matchesFields = matchingViewFields<ArtifactOccurrence>([
     ["logical_path", view.logical_paths],
@@ -643,17 +624,24 @@ const occurrenceIndices = (
     ["artifact_kind", view.artifact_kinds],
   ]);
   const globs = view.path_globs?.map(compileInventoryPathGlob);
-  return exactCandidates(source, view)
-    .filter((index) => {
-      const row = rows[index]!;
-      return (
-        matchesFields?.(row) !== false &&
-        (globs === undefined ||
-          (row.logical_path !== "." &&
-            globs.some((glob) => glob(row.logical_path))))
-      );
-    })
-    .sort((left, right) => left - right);
+  const matches = (row: ArtifactOccurrence) =>
+    matchesFields?.(row) !== false &&
+    (globs === undefined ||
+      (row.logical_path !== "." &&
+        globs.some((glob) => glob(row.logical_path))));
+  const exact = exactCandidates(source, view);
+  if (exact !== undefined) {
+    const candidateIndices = exact.filter((index) => matches(rows[index]!));
+    if (view.order_by === undefined)
+      candidateIndices.sort((left, right) => left - right);
+    return { candidateIndices };
+  }
+  if (view.order_by === undefined) return { matches };
+  const candidateIndices: number[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    if (matches(rows[index]!)) candidateIndices.push(index);
+  }
+  return { candidateIndices };
 };
 
 const indicesForValues = <Value>(
@@ -681,11 +669,10 @@ const occurrenceGroups = <Key extends "logical_path" | "entry_kind">(
   return lookup;
 };
 
-/** Build just the index selected by the most specific exact selector. */
 const exactCandidates = (
   source: InventorySource,
   view: OccurrenceView,
-): number[] => {
+): number[] | undefined => {
   const rows = source.inventory.occurrences;
   if (view.occurrence_ids !== undefined) {
     source.byId ??= identityIndex(rows, (row) => row.occurrence_id);
@@ -699,7 +686,7 @@ const exactCandidates = (
     source.byKind ??= occurrenceGroups(rows, "entry_kind");
     return indicesForValues(view.entry_kinds, source.byKind);
   }
-  return rows.map((_, index) => index);
+  return undefined;
 };
 
 const nodeIndices = (
@@ -727,7 +714,6 @@ const selectFields = <Row extends object>(
   return selected;
 };
 
-/** Parent linkage and content identity survive even an explicitly empty field set. */
 const selectOccurrenceFields = (
   row: ArtifactOccurrence,
   fields: OccurrenceView["fields"],

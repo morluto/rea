@@ -209,7 +209,6 @@ it("reads the suffix of a DfuSe root longer than the classification prefix", asy
     snapshot.occurrences.find((row) => row.logical_path !== ".")
       ?.source_location,
   ).toEqual({ offset: 293, length: 20_000 });
-  // The same prefix without the suffix stays a plain file.
   const unsuffixed = await scanCanonicalArtifactInventory(
     await writeImage(
       "large-no-suffix.dfu",

@@ -22,10 +22,8 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
-import {
-  gitRepository,
-  planChanges,
-} from "../../../scripts/ci/change-plan.mjs";
+import { planChanges } from "../../../scripts/ci/change-plan.mjs";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
@@ -34,6 +32,10 @@ import {
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
+  return commitIndex(directory);
+}
+
+async function commitIndex(directory: string) {
   // Git names the full commit in its summary line ("[main 0123…] subject"),
   // so the case needs no separate rev-parse process.
   const summary = await git(directory, [
@@ -108,9 +110,12 @@ async function runPlanScript(
   directory: string,
   base: string,
   head: string,
-  event = "pull_request",
-  full = false,
-  skipFull = false,
+  {
+    event = "pull_request",
+    full = false,
+    skipFull = false,
+    commentMerge = "",
+  } = {},
 ) {
   const output = join(directory, "scope-output");
   await writeFile(output, "");
@@ -124,6 +129,7 @@ async function runPlanScript(
         BASE_SHA: base,
         HEAD_SHA: head,
         GITHUB_SHA: head,
+        CI_COMMENT_MERGE: commentMerge,
         CI_RECORD_TEST_SHADOW: "true",
         GITHUB_EVENT_NAME: event,
         CI_FULL: String(full),
@@ -134,6 +140,117 @@ async function runPlanScript(
   );
   return z.record(z.string(), z.unknown()).parse(JSON.parse(result.stdout));
 }
+
+it("prepares the parser only for regular TypeScript files losing lines", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts"];
+  const base = await change(directory, paths, "// prose\nexport {};\n");
+  const head = await change(directory, paths, "export {};\n");
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const script = z
+    .string()
+    .parse(
+      workflow.jobs.changes?.steps?.find((step) =>
+        step.run?.includes("git diff --no-renames --raw"),
+      )?.run,
+    );
+  const prepare = async (sha: string) => {
+    const output = join(directory, ".git", "comment-output");
+    await writeFile(output, "");
+    await execFileAsync(
+      "bash",
+      [
+        "-eo",
+        "pipefail",
+        "-c",
+        'npm() { test "$*" = "ci --omit=dev --ignore-scripts --no-audit --no-fund"; }\n' +
+          script,
+      ],
+      {
+        cwd: directory,
+        env: workflowFixtureEnvironment({
+          BASE_SHA: base,
+          GITHUB_SHA: sha,
+          GITHUB_OUTPUT: output,
+        }),
+      },
+    );
+    return (await readFile(output, "utf8")).trim();
+  };
+  expect(await prepare(head)).toBe(`merge=${head}`);
+  await git(directory, ["update-index", "--chmod=+x", "src/provider.ts"]);
+  await git(directory, ["commit", "-m", "fixture mode"]);
+  expect(await prepare("HEAD")).toBe("");
+  expect(
+    await prepare(await change(directory, paths, "export const a = 1;\n")),
+  ).toBe("");
+  await rm(join(directory, "src/provider.ts"));
+  expect(await prepare(await commit(directory))).toBe("");
+});
+
+it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts", "tests/example.test.ts"];
+  const code = "export const example = 1;\n";
+  const base = await change(
+    directory,
+    paths,
+    "// prose\n/** more\n * prose */\n\n" + code,
+  );
+  const head = await change(directory, paths, code);
+  const plan = await runPlanScript(directory, base, head, {
+    commentMerge: head,
+  });
+  expect(plan).toMatchObject({
+    code: false,
+    runtime: false,
+    apple: false,
+    files: paths,
+    tier: "fast",
+  });
+  expect(plan.reasons).toContain(
+    "Verified standalone TypeScript comment removals",
+  );
+  expect(
+    await runPlanScript(directory, base, head, {
+      full: true,
+      commentMerge: head,
+    }),
+  ).toMatchObject({ code: true, tier: "full" });
+  expect(
+    await runPlanScript(directory, base, head, {
+      event: "push",
+      commentMerge: head,
+    }),
+  ).toMatchObject({ code: true });
+  await rm(join(directory, "scope-output"));
+  const merge = await change(directory, paths, "export const example = 2;\n");
+  expect(
+    await runPlanScript(directory, base, head, { commentMerge: merge }),
+  ).toMatchObject({ code: true });
+});
+
+it.each([
+  ["directive", "// @ts-expect-error fixture\n", ""],
+  ["reason marker", "// sample-cap: representative only\n", ""],
+  ["template", "const text = `\n// data\n`;\n", "const text = `\n`;\n"],
+  ["executable code", "// prose\nrun();\n", ""],
+  ["partial block", "/* keep\nremove\n*/\n", "/* keep\n*/\n"],
+  ["compiler reference", '/// <reference types="node" />\n', ""],
+  ["legal notice", "/* Copyright 2025 */\n", ""],
+  ["invalid syntax", "// prose\nconst =\n", "const =\n"],
+])(
+  "keeps the normal plan for a deletion involving %s",
+  async (_, before, after) => {
+    const { directory } = await fixture();
+    const paths = ["src/provider.ts"];
+    const base = await change(directory, paths, before + "export {};\n");
+    const head = await change(directory, paths, after + "export {};\n");
+    expect(
+      await runPlanScript(directory, base, head, { commentMerge: head }),
+    ).toMatchObject({ code: true });
+  },
+);
 
 /** Plan against the fixture repository's real Git history, in process. */
 function classify(
@@ -694,7 +811,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
 
   // ci:full, main pushes and shared or untraced inputs run the complete suite.
   expect(
-    await runPlanScript(directory, base, head, "pull_request", true),
+    await runPlanScript(directory, base, head, { full: true }),
   ).toMatchObject({
     testSelection: { version: 3, mode: "full" },
     testShards: expect.arrayContaining(["12/12"]),
@@ -734,13 +851,31 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       reason: "No test imports, names or sits beside a changed path",
     },
   });
-  // Above the cap, selection gives way to the complete suite.
+});
+
+it("records an over-cap prediction separately and shards a smaller change", async () => {
+  const { directory, base } = await fixture();
+  // The classifier reads committed trees. Stage one blob at many paths so
+  // both revisions exercise Git without writing hundreds of identical files.
+  const commitTests = async (paths: readonly string[], content: string) => {
+    const source = join(directory, ".git", "test-content");
+    await writeFile(source, content);
+    const blob = (await git(directory, ["hash-object", "-w", source])).trim();
+    const stage = execFileAsync("git", ["update-index", "--index-info"], {
+      cwd: directory,
+    });
+    stage.child.stdin?.end(
+      paths.map((path) => `100644 ${blob}\t${path}\n`).join(""),
+    );
+    await stage;
+    return commitIndex(directory);
+  };
   const many = Array.from(
     { length: 401 },
     (_, index) => `tests/composition/many${String(index)}.test.ts`,
   );
-  const wide = await change(directory, many);
-  const widePlan = await runPlanScript(directory, isolated, wide);
+  const wide = await commitTests(many, "// initial\n");
+  const widePlan = await runPlanScript(directory, base, wide);
   const activeSelection = {
     version: 3,
     mode: "full",
@@ -764,7 +899,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     sha: wide,
     files: [...many].sort(),
   });
-  const capped = await change(directory, many.slice(0, 101), "// edited\n");
+  const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
@@ -851,7 +986,7 @@ it("passes the workflow environment through the entrypoint unchanged", async () 
     );
     expect(expected.tier).toBe(tier);
     expect(
-      await runPlanScript(directory, base, head, event, false, skipFull),
+      await runPlanScript(directory, base, head, { event, skipFull }),
     ).toEqual(expected);
     const output = await readFile(join(directory, "scope-output"), "utf8");
     for (const flag of CI_FLAGS)
@@ -1373,6 +1508,7 @@ it.each([
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
+  ["src/domain/safeNonNegativeInteger.ts", { website: true }],
   [
     "docs/readme/README_ja.md",
     { code: false, docs: true, website: true, package: false },

@@ -49,7 +49,6 @@ import {
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 export type ManagedType = ManagedMemberInspection["types"][number];
-/** A renderable TypeDef projection paired with its original source row. */
 export interface DecodedTypeDefinition {
   readonly row: number;
   readonly type: ManagedType;
@@ -82,7 +81,6 @@ export interface TypeRange {
   readonly methodEnd: number | null;
 }
 
-/** One TypeDef row's names and coordinates, including unreadable declarations. */
 interface TypeDefinition extends TypeRange {
   readonly source: TypeDefinitionRowFacts;
   readonly row: number;
@@ -91,25 +89,13 @@ interface TypeDefinition extends TypeRange {
   readonly unresolved: UnresolvedDefinition | null;
 }
 
-/**
- * Name and declaring type of a field, method, member reference, or method
- * specification, keyed by its token so edges resolve any target uniformly.
- */
 export interface MemberCore {
   readonly token: string;
   readonly name: string;
   readonly declaringType: string | null;
-  /** Fields and methods by table; member references by decoded signature. */
   readonly kind: ManagedSignature["kind"];
-  /**
-   * Generic arity from the owner's decoded signature (see
-   * `signatureGenericArity`); absent when no owner decoded it, as for a
-   * MethodDef outside the type selection.
-   */
   readonly genericArity?: number | null;
-  /** Nominal declaring type, name and decoded signature; never runtime binding. */
   readonly identitySha256?: string | null;
-  /** Parsed TypeSpec owner and member signature establish a local row, not a nominal name. */
   readonly rowResolved?: boolean;
   /** Validated MethodSpec base row; the operand token still names the instantiation. */
   readonly genericMethodToken?: string;
@@ -195,7 +181,6 @@ const readTypeDefinition = (
 ): TypeDefinition => {
   const { source } = current;
   const token = metadataToken(2, row);
-  // Keep both independent name failures, but decode each heap coordinate once.
   const namespaceField = readDefinitionField(
     () => readMetadataString(bytes, layout, source.namespaceIndex),
     issues,
@@ -260,10 +245,6 @@ export const readTypeDefinitions = (
   return definitions;
 };
 
-/**
- * Enclosing TypeDef row of each nested TypeDef row, from the NestedClass
- * table. Nesting is complete only when every row was read and valid.
- */
 export const parseTypes = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -402,8 +383,6 @@ const malformedSignature = (detail: string, offset: number): never => {
   throw managedFailure("invalid-blob", "signature", detail, offset);
 };
 
-// Pending work while decoding one Type. Signatures nest arbitrarily deep, so
-// decoding keeps an explicit stack instead of recursing.
 type TypeContinuation =
   | { readonly kind: "suffix"; readonly suffix: "*" | "&" | "[]" }
   | { readonly kind: "modifiers"; readonly modifiers: string[] }
@@ -412,8 +391,6 @@ type TypeContinuation =
       readonly kind: "list";
       remaining: number;
       readonly items: string[];
-      // Function pointer items are a RetType then Params; generic
-      // arguments are Types.
       readonly signatureItems: boolean;
       vararg?: boolean;
       sentinelSeen?: boolean;
@@ -431,17 +408,8 @@ interface MethodSignatureHeader {
 // HASTHIS and EXPLICITTHIS: DEFAULT, VARARG, or GENERIC, which implies DEFAULT.
 const MEMBER_METHOD_HEADERS = new Set([0x00, 0x05, 0x10]);
 
-// FNPTR also carries the unmanaged C, STDCALL, THISCALL, FASTCALL, and
-// UNMANAGED conventions that compilers emit for unmanaged function pointers.
 const FUNCTION_POINTER_CONVENTIONS = new Set([0, 1, 2, 3, 4, 5, 9]);
 
-/**
- * Read a method signature's calling convention and counts. A header that is
- * not a method signature in its context (a MethodDef or MemberRef row, or an
- * FNPTR type), sets the reserved bit, or sets EXPLICITTHIS without HASTHIS is
- * malformed, so no caller consumes its counts. FIELD, LOCAL_SIG, PROPERTY,
- * and GENERICINST headers are never method signatures.
- */
 const readMethodSignatureHeader = (
   blob: Buffer,
   offset: number,
@@ -523,7 +491,6 @@ const arrayShape = (
         ? `${String(lower)}...`
         : `${String(lower)}...${String(lower + size - 1)}`;
     if (size !== undefined) return String(size);
-    // ILAsm spelling: a bare rank-1 `[]` is reserved for SZARRAY.
     return rank.value === 1 ? "..." : "";
   });
   return { value: `[${dimensions.join(",")}]`, next };
@@ -538,7 +505,6 @@ type SignaturePosition =
   | "type"
   | "pointee";
 
-// Custom modifiers do not change the position they precede.
 const currentPosition = (
   stack: readonly TypeContinuation[],
   base: SignaturePosition,
@@ -551,8 +517,6 @@ const currentPosition = (
   return "type";
 };
 
-// VOID is a RetType or a pointee; TYPEDBYREF is a RetType, Param, or local;
-// BYREF prefixes a RetType, Param, local, or (since ref fields) a field type.
 const POSITION_ELEMENTS: ReadonlyMap<number, readonly SignaturePosition[]> =
   new Map([
     [0x01, ["return", "pointee"]],
@@ -560,11 +524,9 @@ const POSITION_ELEMENTS: ReadonlyMap<number, readonly SignaturePosition[]> =
     [0x10, ["return", "parameter", "local", "field"]],
   ]);
 
-/** GENERICINST names a TypeDef or TypeRef, excluding the family's TypeSpec alternative. */
 const GENERIC_TYPE_DEFINITION_TABLES: readonly number[] =
   MANAGED_CODED_INDEXES.TypeDefOrRef.tables.slice(0, 2);
 
-/** Decode a type operand once; spec callers also validate its metadata coordinate. */
 const readTypeOperand = (
   blob: Buffer,
   offset: number,
@@ -596,7 +558,6 @@ const readTypeOperand = (
   return { ...token, coordinate: { table, row } };
 };
 
-/** A TypeDefOrRefOrSpec coded index embedded in a signature blob. */
 interface TypeOperand {
   readonly offset: number;
   readonly next: number;
@@ -619,11 +580,8 @@ const readTypeSignature = (
     onElement,
     displayTypeName,
   }: {
-    /** Validate each type operand against these tables, as specs require. */
     readonly layout?: ManagedMetadataLayout;
-    /** Collect each type operand, to resolve it by name. */
     readonly operands?: TypeOperand[];
-    /** Observe parsed element kinds without reinterpreting signature bytes. */
     readonly onElement?: (kind: number) => void;
     readonly displayTypeName?: SignatureDisplayTypeName | undefined;
   } = {},
@@ -637,7 +595,6 @@ const readTypeSignature = (
     kind: string,
     operand: Parameters<SignatureTypeName>[0],
   ): string => {
-    // Enclosing continuations copy names during rendering; admit first.
     const name = displayTypeName?.(operand, (stack.length + 1) * 2);
     const raw = `${kind}:${String(operand.value)}`;
     return name === undefined || name === null ? raw : `${raw} (${name})`;
@@ -724,8 +681,6 @@ const readTypeSignature = (
       const token = readTypeOperand(blob, cursor + 1, layout);
       operands?.push({ offset: cursor + 1, ...token });
       const modifier = namedOperand(kind === 0x1f ? "modreq" : "modopt", token);
-      // A modifier frame on top was pushed by the directly preceding byte;
-      // keep an adjacent run together and in source order.
       const top = stack.at(-1);
       if (top?.kind === "modifiers") top.modifiers.push(modifier);
       else stack.push({ kind: "modifiers", modifiers: [modifier] });
@@ -854,10 +809,6 @@ const signatureDecodeIssue = (cause: unknown): ManagedParseIssue => {
   throw cause;
 };
 
-/**
- * Signature decoders report blob-relative offsets; coverage issues use
- * artifact file offsets.
- */
 const artifactSignatureIssue = (
   issue: ManagedParseIssue,
   scope: string,
@@ -868,7 +819,6 @@ const artifactSignatureIssue = (
   offset: issue.offset === null ? blobOffset : blobOffset + issue.offset,
 });
 
-/** Read validated LocalVarSig identity facts without projecting local type identities. */
 export const readLocalSignatureFacts = (
   layout: ManagedMetadataLayout,
   blob: Buffer,
@@ -897,7 +847,6 @@ export const readLocalSignatureFacts = (
       const local = readTypeSignature(blob, cursor, "local", {
         layout,
         onElement: (kind) => {
-          // Named types, generic variables and modifiers require metadata or declaring context.
           if ([0x11, 0x12, 0x13, 0x15, 0x1e, 0x1f, 0x20].includes(kind))
             contextDependent = true;
         },
@@ -939,12 +888,6 @@ const callingConvention = (value: number): string => {
   return flags.length === 0 ? name : `${name} ${flags.join(" ")}`;
 };
 
-/**
- * Decode a whole TypeSpec blob, or a MethodSpec instantiation (GENERICINST,
- * argument count, Types), with the member-signature grammar and return the
- * rendered types. A malformed or unsupported blob throws invalid-blob or
- * unsupported-signature under the owning row, so coverage records it.
- */
 export const specSignatureFacts = (
   layout: ManagedMetadataLayout,
   blob: Buffer,
@@ -961,7 +904,6 @@ export const specSignatureFacts = (
 } => {
   const budget = managedDecodeBudget(layout);
   return budget.withTransientScope(() => {
-    // Rendering is transient, so charge it as member signatures are charged.
     budget.admitTransient(blob.length * 256, owner.offset);
     try {
       let cursor = 0;
@@ -981,7 +923,6 @@ export const specSignatureFacts = (
       const types: string[] = [];
       const operands: TypeOperand[] = [];
       let nominalGenericType: NominalGenericType | null = null;
-      // Each Type consumes at least one byte, so a false count fails on truncation.
       for (let index = 0; index < count; index += 1) {
         const type = readTypeSignature(blob, cursor, "type", {
           layout,
@@ -1013,10 +954,6 @@ type DecodedSignature = Omit<
   "raw_length" | "raw_sha256" | "resolved_sha256"
 >;
 
-/**
- * Decode a field or member method signature. A malformed or unsupported blob
- * decodes as kind `unknown` with its reason.
- */
 const decodeSignature = (
   blob: Buffer,
   layout?: ManagedMetadataLayout,
@@ -1036,8 +973,6 @@ const decodeSignature = (
     if (blob.length === 0)
       throw managedFailure("invalid-blob", "signature", "empty signature", 0);
     const first = blob[0] ?? 0;
-    // FieldSig (II.23.2.4) is exactly FIELD; a flagged FIELD header is not a
-    // method header either, so it is malformed below.
     if (first === 0x06) {
       kind = "field";
       const fieldType = readType(1, "field");
@@ -1105,14 +1040,8 @@ const decodeSignature = (
   }
 };
 
-/** A value-type parameter's TypeDef or TypeRef operand. */
 export type ValueTypeParameter = Pick<TypeOperand, "value" | "coordinate">;
 
-/**
- * Each parameter of a method signature: its type operand when the parameter
- * is exactly a value type, custom modifiers aside, otherwise null. Returns
- * the parse issue when the blob is not a complete decodable method signature.
- */
 export const methodValueTypeParameters = (
   blob: Buffer,
   layout: ManagedMetadataLayout,
@@ -1125,7 +1054,6 @@ export const methodValueTypeParameters = (
     const parameters: (ValueTypeParameter | null)[] = [];
     let sentinelSeen = false;
     for (let index = 0; index < header.parameterCount; index += 1) {
-      // A VARARG sentinel separates the fixed parameters from the rest.
       if (blob[offset] === 0x41 && (header.first & 0x0f) === 5) {
         if (sentinelSeen)
           malformedSignature(
@@ -1144,7 +1072,6 @@ export const methodValueTypeParameters = (
         operands,
         onElement: (kind) => kinds.push(kind),
       });
-      // Custom modifiers precede the type, so its operand is the last one.
       const type = kinds.filter((kind) => kind !== 0x1f && kind !== 0x20);
       const operand = operands.at(-1);
       parameters.push(
@@ -1162,11 +1089,6 @@ export const methodValueTypeParameters = (
   }
 };
 
-/**
- * Generic parameter count of a method signature that decodes completely, 0
- * when it is not generic, or null when the blob is not a decodable method
- * signature. The rendered decode is transient.
- */
 export const methodGenericArity = (
   layout: ManagedMetadataLayout,
   blob: Buffer,
@@ -1178,10 +1100,6 @@ export const methodGenericArity = (
   });
 };
 
-/**
- * Generic parameter count of a completely decoded method signature, 0 when it
- * is not generic, or null for any other signature.
- */
 export const signatureGenericArity = (
   decoded: DecodedSignature,
 ): number | null =>
@@ -1189,35 +1107,19 @@ export const signatureGenericArity = (
     ? (decoded.generic_parameter_count ?? 0)
     : null;
 
-/**
- * SHA-256 of the namespace-qualified name of a TypeDefOrRefOrSpec coded index,
- * or null when it has no name.
- */
 export type SignatureTypeName = (
   operand: Pick<TypeOperand, "value" | "coordinate">,
 ) => Buffer | null;
 
 export type DeclarationTypeName = (table: 1 | 2, row: number) => Buffer | null;
 
-/** Display an already decoded operand, admitting its transient copies first. */
 export type SignatureDisplayTypeName = (
   operand: Parameters<SignatureTypeName>[0],
   copies: number,
 ) => string | null;
 
-/**
- * Each type operand is replaced by 0xff, which never starts a compressed
- * coded index, then the 32-byte name digest; a blob without type operands
- * keeps its raw digest. So no decodable signature's resolved preimage is
- * another's, but an undecodable blob can hold one, and its raw digest then
- * equals that resolved digest. Comparison keys the two kinds apart.
- */
 const OPERAND_MARKER = Buffer.from([0xff]);
 
-/**
- * Digest the blob with each type operand replaced by its type's name digest,
- * so the value does not depend on build-local row numbers.
- */
 const resolvedSha256 = (
   blob: Buffer,
   operands: readonly TypeOperand[],
@@ -1255,7 +1157,6 @@ const projectSignature = (
   };
 };
 
-/** Decode a metadata-owned signature while validating referenced table rows. */
 export const metadataSignature = (
   blob: Buffer,
   {
@@ -1273,7 +1174,6 @@ export const metadataSignature = (
     readonly layout: ManagedMetadataLayout;
     readonly issues: ManagedParseIssue[];
     readonly scope: string;
-    /** Artifact file offset of the blob's first byte. */
     readonly blobOffset: number;
     readonly expectedKind?: "field" | "method";
     readonly displayTypeName?: SignatureDisplayTypeName | undefined;

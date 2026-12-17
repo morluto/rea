@@ -19,8 +19,6 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { stepConditionValue } from "../../support/workflowSteps.js";
 
-// These policy expressions use only JS-compatible boolean operators, property
-// access, literals and format; exercise the parsed workflow rather than copies.
 const policyExpression = (expression: string) =>
   expression
     .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
@@ -261,15 +259,13 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   ).rejects.toMatchObject({ code: "ENOENT" });
   await expect(access(trustedHelperPath)).resolves.toBeUndefined();
 
-  // Actions hashFiles hashes file bytes, then the ordered per-file digests.
-  // A common checkout-directory prefix preserves both file contents and order.
   const targetHash = await verifyPrefixedHashFiles(
     retentionEnv,
     runnerWorkspace,
     legacyRoot,
   );
 
-  const prefix = "rea-static-v1-Linux-X64-";
+  const prefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
   const keepKey = `${prefix}${targetHash}-${targetSha}`;
   const cacheFixture = {
     total_count: 4,
@@ -389,7 +385,6 @@ function expectNpmCacheRouting(action: Awaited<ReturnType<typeof readAction>>) {
   const revision = writer?.uses?.split("@")[1];
   expect(revision).toMatch(/^[0-9a-f]{40}$/u);
 
-  // An empty output or input must still select a single read-only restore.
   for (const allowed of ["true", "false", ""]) {
     for (const save of ["true", "false", "", "yes"]) {
       const selected = (success: boolean) =>
@@ -552,7 +547,6 @@ const expectSnapshotPolicy = (
     ["fast", false],
     ["warm", true],
   ] as const) {
-    // The deep job itself requires full qualification on a code change.
     if (job === "static-deep" && tier !== "full") continue;
     const needs = { changes: { outputs: { tier, code: String(code) } } };
     for (const step of ["restore", "check"] as const) {
@@ -709,9 +703,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
   expect(retention).toBeDefined();
   const retentionEnv = z.record(z.string(), z.string()).parse(retention?.env);
-  expect(retentionEnv.CACHE_PREFIX).toBe(
-    "rea-static-v1-${{ runner.os }}-${{ runner.arch }}-",
-  );
+  expect(retentionEnv.CACHE_PREFIX).toBe("rea-static-v1-Linux-ARM64-");
   expect(retentionEnv.CACHE_PORTABLE_PREFIX).toBe(
     "rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-",
   );
@@ -721,7 +713,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(retentionEnv.DEDUPE_NPM_DOWNLOADS).toBe("true");
   expect(retentionEnv.GH_TOKEN).toBe("${{ github.token }}");
 
-  // Exercise the selected trusted helper against a legacy target tree.
   const trustedInputs = z
     .object({ "sparse-checkout": z.string() })
     .parse(trustedCheckout?.with);
@@ -759,13 +750,13 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       .replaceAll("${{ github.sha }}", savedOnThisRun)
       .replaceAll("hashFiles('", "hashFiles('triggering-source/")
       .replaceAll(", '", ", 'triggering-source/");
-  expect(retentionEnv.CACHE_KEEP_KEY).toBe(
-    targetSourceKey(staticSteps, "static-cache"),
+  const fastStaticKey = targetSourceKey(staticSteps, "static-cache").replace(
+    "${{ runner.os }}-${{ runner.arch }}",
+    "Linux-ARM64",
   );
+  expect(retentionEnv.CACHE_KEEP_KEY).toBe(fastStaticKey);
   const staticPrefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
-  expect(
-    publishedKey(staticSteps, "static-cache").startsWith(staticPrefix),
-  ).toBe(true);
+  expect(fastStaticKey.startsWith(staticPrefix)).toBe(true);
   expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
     targetSourceKey(deepSteps, "static-cache"),
@@ -874,10 +865,11 @@ it("publishes each hosted npm download cache from one writer", async () => {
       }
   expect(writers).toEqual([
     { file: "ci.yml", job: "static", save: "true" },
+    { file: "ci.yml", job: "build", save: expect.any(String) },
     {
       file: "ci.yml",
       job: "package-e2e",
-      save: "${{ matrix.os != 'ubuntu-latest' }}",
+      save: "${{ matrix.platform == 'darwin' }}",
     },
     {
       file: "ci.yml",
@@ -886,6 +878,18 @@ it("publishes each hosted npm download cache from one writer", async () => {
     },
   ]);
   const ci = workflows.find(({ file }) => file === "ci.yml");
+  expect(ci?.workflow.jobs?.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  const buildWriter = writers.find(({ job }) => job === "build");
+  for (const [os, arch, saves] of [
+    ["Linux", "X64", true],
+    ["Linux", "ARM64", false],
+    ["macOS", "X64", false],
+    ["Windows", "X64", false],
+  ] as const) {
+    expect(
+      stepConditionValue(buildWriter?.save, { runner: { os, arch } }),
+    ).toBe(saves);
+  }
   expect(ci?.workflow.jobs?.static?.permissions).toBeUndefined();
   expect(ci?.workflow.jobs?.build?.permissions).toEqual({
     contents: "read",
@@ -1020,10 +1024,6 @@ it("bounds the rolling static snapshot with Turbo age and size eviction", async 
       cacheMaxSize: z.string(),
     })
     .parse(JSON.parse(await readFile(join(repository, "turbo.json"), "utf8")));
-  // The static job restores the previous snapshot by prefix and saves the
-  // whole .turbo/cache directory again. Without local eviction every main
-  // commit carries all historical entries into a new immutable GitHub cache,
-  // growing transfers toward the 10 GB repository limit.
   expect(turbo.cacheMaxAge).toMatch(/^[1-9]\d*(s|m|h|d|w)$/u);
   const size = /^(\d+(?:\.\d+)?)(MB|GB|TB)$/iu.exec(turbo.cacheMaxSize);
   expect(size, "cacheMaxSize must use an explicit MB/GB/TB budget").not.toBe(

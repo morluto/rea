@@ -38,8 +38,6 @@ cliTest(
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
 
     for (const value of [result.json, response.structuredContent]) {
-      // The advertised output admits complete or summary detail; this small
-      // container is delivered complete, so read it as the complete report.
       const evidence = contract.outputSchema.parse(value);
       const report = labviewArtifactSchema.parse(evidence.normalized_result);
       expect(report.artifact).toMatchObject({

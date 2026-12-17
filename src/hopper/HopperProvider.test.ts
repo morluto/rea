@@ -135,7 +135,6 @@ describe("Hopper provider target support", () => {
       expect(reasons[index]).toContain(family);
       expect(reasons[index]).toContain("Ghidra");
     }
-    // Apart from the family's name, every reason is the same text.
     expect(
       new Set(
         reasons.map((reason, index) =>
@@ -509,7 +508,6 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     options: {
       readonly loaderArgs?: readonly string[];
       readonly replaceAfterAdmission?: boolean;
-      /** Open a universal file; with `prepared`, REA hands Hopper a thin slice. */
       readonly universal?: { readonly prepared: boolean };
     } = {},
   ) => {
@@ -694,8 +692,6 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       vi.restoreAllMocks();
       if (!closed) await client.close();
     });
-    // The second request enters the observer after the only waiter stopped
-    // the shared read, while that read's descriptor close is held.
     const joined = createDeferred<undefined>();
     const observe = MachoEncryptionObservation.prototype.observe;
     let observers = 0;

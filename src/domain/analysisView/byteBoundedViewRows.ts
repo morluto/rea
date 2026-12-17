@@ -9,24 +9,19 @@ import {
 import { selectedViewPage } from "./analysisViewCoverage.js";
 import { orderedViewRowIndices, selectViewRows } from "./selectViewRows.js";
 
-/** These row pages reserve only the page status and full-width counters. */
 export const PLACEHOLDER_COVERAGE = {
   ...WIDEST_VIEW_PAGE_COVERAGE,
   status: "page",
 } as const;
 
-/** A page of rows, the match count, and whether bytes affected delivery. */
 export interface ByteBoundedRows<Row> {
   readonly rows: Row[];
   readonly total: number;
-  /** Bytes ended this page early or required an oversized singleton. */
   readonly byte_limited: boolean;
 }
 
-/** How a byte-bounded page names itself when one row cannot fit. */
 export interface ByteBoundedPageOwner {
   readonly parentEvidenceId: string;
-  /** The page result without its rows, measured once as the page's fixed cost. */
   readonly envelope: JsonValue;
   readonly facet: string;
 }
@@ -61,15 +56,6 @@ type ByteBoundedRowSelection<Source, Row> = {
     | undefined;
 };
 
-/**
- * Select rows from `offset` up to `limit` that fit the analysis-view page
- * bytes beside `owner.envelope`. A row that does not fit ends the page with
- * byte_limited, so the next offset continues after the last returned row; a
- * first row that cannot fit alone is refused, naming the parent. An array of
- * candidate indices must contain valid, unique indices in source order. Without
- * `matches`, only the page's rows are visited, and `project` runs only on
- * rows the page returns.
- */
 export const selectByteBoundedViewRows = <Source, Row>(
   rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
@@ -86,7 +72,6 @@ export const selectByteBoundedViewRows = <Source, Row>(
   if (!budget.envelopeFits) return tooLarge();
   const selected: Row[] = [];
   let byteLimited = false;
-  /** Admit one projected row, or end the page; false refuses the page. */
   const admit = (row: Row): boolean => {
     if (!budget.admit(row as unknown as JsonValue)) {
       if (selected.length === 0) return false;
@@ -123,10 +108,6 @@ export const selectByteBoundedViewRows = <Source, Row>(
   return ok({ rows: selected, total, byte_limited: byteLimited });
 };
 
-/**
- * Keep an oversized retained row deliverable without losing the byte-limit
- * fact used by page contracts that expose it.
- */
 export const selectByteBoundedViewRowsWithSingleRowFallback = <Source, Row>(
   rows: readonly Source[],
   view: { readonly offset: number; readonly limit: number },
@@ -147,11 +128,6 @@ export const selectByteBoundedViewRowsWithSingleRowFallback = <Source, Row>(
   };
 };
 
-/**
- * When the first row exceeds the view allowance, leave its delivery to the
- * transport. Preserve the original match total and source indices. Nested
- * pages can supply their exact empty envelope without a top-level items field.
- */
 export const selectViewPageWithSingleRowFallback = <Source, Row>(
   rows: readonly Source[],
   view: { readonly offset: number; readonly limit: number },
@@ -175,7 +151,6 @@ export const selectViewPageWithSingleRowFallback = <Source, Row>(
   return selectedViewPage(view.offset, selected);
 };
 
-/** Page one named facet with the enclosing result included in its byte budget. */
 export const createByteBoundedFacetSelector =
   <Envelope extends { readonly parent_evidence_id: string }>(
     view: { readonly offset: number; readonly limit: number },
