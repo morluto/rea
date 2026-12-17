@@ -559,44 +559,56 @@ describe("withPointerCache", () => {
     expect(outer).toMatchObject({ kind: "value", value: "text between" });
   });
 
-  it("reuses selector matches across different pointers that share a prefix inside one scope", () => {
-    const first = withPointerCache(() =>
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@name=Hole]/attributes/type",
-        "xml",
-      ),
-    );
-    const second = withPointerCache(() =>
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@name=Hole]/name",
-        "xml",
-      ),
-    );
-    expect(first).toMatchObject({ kind: "value", value: "Part::Cylinder" });
-    expect(second).toMatchObject({ kind: "value", value: "Object" });
-    const impossible = withPointerCache(() =>
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@type=Part::Box]/name",
-        "xml",
-      ),
-    );
-    expect(impossible).toMatchObject({ kind: "unresolved" });
-  });
-
-  it("scopes selector matches to one callback and does not leak them across scopes", () => {
-    const unresolved = () =>
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@type=Part::Box]/name",
-        "xml",
-      );
-    const inside = withPointerCache(unresolved);
-    const outside = unresolved();
-    expect(inside).toMatchObject({ kind: "unresolved" });
-    expect(outside).toMatchObject({ kind: "unresolved" });
-    expect(outside).not.toBe(inside);
+  it("scans a selector once per sibling array inside one scope and again in the next scope", () => {
+    const reads = vi.fn();
+    const watched = (name: string, attributes: Record<string, string>) => ({
+      name,
+      attributes: new Proxy(attributes, {
+        get: (target, key) => {
+          reads();
+          return Reflect.get(target, key) as unknown;
+        },
+      }),
+      children: [],
+    });
+    const view: JsonValue = {
+      root: element("Objects", {}, [
+        watched("Object", { name: "Hole", type: "Part::Cylinder" }),
+        watched("Object", { name: "Pad", type: "Part::Box" }),
+      ]),
+    };
+    const namePointer = "/root/children/[name=Object][@name=Hole]/name";
+    const typePointer =
+      "/root/children/[name=Object][@name=Hole]/attributes/type";
+    const run = () => {
+      reads.mockClear();
+      return withPointerCache(() => {
+        const name = locatePointer(view, namePointer, "xml");
+        const afterName = reads.mock.calls.length;
+        const type = locatePointer(view, typePointer, "xml");
+        return {
+          name,
+          type,
+          scanAndName: afterName,
+          typeOnly: reads.mock.calls.length - afterName,
+        };
+      });
+    };
+    const first = run();
+    const second = run();
+    expect(first.name).toMatchObject({ kind: "value", value: "Object" });
+    expect(first.type).toMatchObject({
+      kind: "value",
+      value: "Part::Cylinder",
+    });
+    expect(second.name).toMatchObject({ kind: "value", value: "Object" });
+    expect(second.type).toMatchObject({
+      kind: "value",
+      value: "Part::Cylinder",
+    });
+    expect(first.scanAndName).toBe(2);
+    expect(first.typeOnly).toBe(1);
+    expect(second.scanAndName).toBe(2);
+    expect(second.typeOnly).toBe(1);
   });
 });
