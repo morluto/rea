@@ -1599,6 +1599,7 @@
 * cite the currently pinned client SDK and Playwright versions ([#19716](https://github.com/morluto/rea/issues/19716)) ([e077fb1](https://github.com/morluto/rea/commit/e077fb172752daca7e0e0a8f94d9374b7b9f2e24))
 * clarify analyzer lifecycle and format boundaries ([#19373](https://github.com/morluto/rea/issues/19373)) ([dd34bdd](https://github.com/morluto/rea/commit/dd34bdd6039a9e4a5d5ea5ed941207ecbd0da528))
 * **cli:** avoid publishing null CycloneDX exports on failure ([#20650](https://github.com/morluto/rea/issues/20650)) ([b89a7b7](https://github.com/morluto/rea/commit/b89a7b747f77f7e943c6a4f32047bee3184ab859))
+* **cli:** correct default output for API, model and IL2CPP inventories ([#20658](https://github.com/morluto/rea/issues/20658)) ([63465a7](https://github.com/morluto/rea/commit/63465a7ef39aa90ad00ebc7c85b3d13f875dcf11))
 * **cli:** include Evidence output in artifact summary examples ([#15697](https://github.com/morluto/rea/issues/15697)) ([f7439f8](https://github.com/morluto/rea/commit/f7439f845579ffccc3c9884bd8d3c3e14e5146e6))
 * **cli:** save complete Evidence for reuse across commands ([#20478](https://github.com/morluto/rea/issues/20478)) ([e7ae45f](https://github.com/morluto/rea/commit/e7ae45f74212e3186d11ac6966d01c52524b6029))
 * **cli:** show supported version formats and how to export a TSV row ([#20623](https://github.com/morluto/rea/issues/20623)) ([76963b0](https://github.com/morluto/rea/commit/76963b073bf87fd5cd6ccd0daec8eefe1a738e11))
