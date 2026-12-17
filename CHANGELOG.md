@@ -759,6 +759,8 @@
 - Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
 
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
+- Run fast CI package builds on Linux ARM64 to reduce runner wait time and separate Knip caches by architecture.
+
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
 
