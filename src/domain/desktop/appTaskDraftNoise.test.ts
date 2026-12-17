@@ -822,7 +822,7 @@ it("keeps changed display text when its matching label belongs to another XML ar
   );
 });
 
-it("reuses the ancestor element lookup for each pointer within one draft pass", () => {
+it("classifies each pointer once and reuses ancestor lookups within one draft pass", () => {
   const rows = (dx: number) =>
     `<doc><group width="${100 + dx}">${Array.from({ length: 12 }, (_, i) => `<row id="r${i}" x="${i + dx}" y="${i * 2 + dx}"/>`).join("")}</group></doc>`;
   const before = xml(rows(0));
@@ -860,5 +860,5 @@ it("reuses the ancestor element lookup for each pointer within one draft pass", 
   expect(
     file.suggested.length + file.values.length + file.guards.length,
   ).toBeGreaterThan(0);
-  expect(reads).toBeLessThanOrEqual(44303);
+  expect(reads).toBeLessThanOrEqual(19131);
 });

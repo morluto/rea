@@ -633,12 +633,18 @@ export const changeNoise = (
   const drawing = drawingLayout(change, ends, base, along);
   const mirror = mirrorsOf(xmlChange, ends);
   const reference = idReferencesOf(xmlChange, ends);
-  return (pointer) =>
-    base(pointer) ??
-    (isXmlPointer(pointer) &&
-    (upkeep(pointer) || mirror(pointer) || reference(pointer))
-      ? "upkeep"
-      : isXmlPointer(pointer) && (layout(pointer) || drawing(pointer))
-        ? "layout"
-        : undefined);
+  const classified = new Map<string, NoiseReason | undefined>();
+  return (pointer) => {
+    if (classified.has(pointer)) return classified.get(pointer);
+    const reason =
+      base(pointer) ??
+      (isXmlPointer(pointer) &&
+      (upkeep(pointer) || mirror(pointer) || reference(pointer))
+        ? "upkeep"
+        : isXmlPointer(pointer) && (layout(pointer) || drawing(pointer))
+          ? "layout"
+          : undefined);
+    classified.set(pointer, reason);
+    return reason;
+  };
 };
