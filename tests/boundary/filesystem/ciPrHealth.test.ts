@@ -572,7 +572,7 @@ child.execFile[util.promisify.custom] = async (command, args) => {
     error.stderr = fixture.diagnostic;
     throw error;
   }
-  if (args[1] === "graphql") return { stdout: JSON.stringify({ data: {} }), stderr: "" };
+  if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
   return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
 require("node:module").syncBuiltinESMExports();
@@ -649,6 +649,17 @@ require("node:module").syncBuiltinESMExports();
       assert.deepEqual(await createGhApiRequest({ now: () => now })("GET", endpoint, budget), { ok: true });
       now += 60_000;
       assert.deepEqual(await pulls(), { ok: true });
+
+      now = start;
+      const partial = createGhReportingClient({ now: () => now });
+      gh.requests.length = 0;
+      gh.graphql = { data: { repository: null }, errors: [{ type: "RATE_LIMITED" }] };
+      await assert.rejects(partial.apiHeadLookup("owner/rea", ["topic"], budget), /github_api_rate_limited/);
+      gh.graphql = undefined;
+      await assert.rejects(partial.apiRequest("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      now += 60_000;
+      assert.deepEqual(await partial.apiRequest("GET", endpoint, budget), { ok: true });
 
       for (const [error, throttled] of [
         [{ type: "RATE_LIMITED", message: "Request delayed" }, true],

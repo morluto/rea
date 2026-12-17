@@ -52,19 +52,22 @@ function readGhResponse(output) {
 
 function hasRateLimitMessage(body) {
   try {
-    const response = JSON.parse(body);
-    const matches = (message) =>
-      typeof message === "string" && RATE_LIMIT_MESSAGE.test(message);
-    return (
-      matches(response?.message) ||
-      (Array.isArray(response?.errors) &&
-        response.errors.some(
-          (error) => error?.type === "RATE_LIMITED" || matches(error?.message),
-        ))
-    );
+    return rateLimitedPayload(JSON.parse(body));
   } catch {
     return false;
   }
+}
+
+function rateLimitedPayload(response) {
+  const matches = (message) =>
+    typeof message === "string" && RATE_LIMIT_MESSAGE.test(message);
+  return (
+    matches(response?.message) ||
+    (Array.isArray(response?.errors) &&
+      response.errors.some(
+        (error) => error?.type === "RATE_LIMITED" || matches(error?.message),
+      ))
+  );
 }
 
 export function isGhRateLimitError(cause) {
@@ -133,8 +136,9 @@ export function createGhReportingClient({
       blockedUntil = Math.max(blockedUntil, until);
       throw new Error("github_api_rate_limited", { cause });
     }
+    let payload;
     try {
-      return JSON.parse(
+      payload = JSON.parse(
         args.includes("--include")
           ? (readGhResponse(stdout)?.body ?? "")
           : stdout,
@@ -142,6 +146,11 @@ export function createGhReportingClient({
     } catch (cause) {
       throw new Error("github_api_malformed_json", { cause });
     }
+    if (args[0] === "graphql" && rateLimitedPayload(payload)) {
+      blockedUntil = Math.max(blockedUntil, now() + 60_000);
+      throw new Error("github_api_rate_limited");
+    }
+    return payload;
   }
 
   async function apiRequest(method, endpoint, budget) {
