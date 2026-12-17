@@ -15,6 +15,7 @@ import {
 } from "../domain/wasm/wasmArtifact.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
+import { wasmToolsInstallSteps } from "../process/wasmToolsCommand.js";
 
 const wasmToolsFailure = (
   cause: unknown,
@@ -208,7 +209,7 @@ it.each([
 
 it.each([
   { code: "EACCES", action: "read and execute access" },
-  { code: "ENOENT", action: "brew install wasm-tools" },
+  { code: "ENOENT", action: wasmToolsInstallSteps() },
   { code: "ENOTDIR", action: "executable itself, not its directory" },
   {
     code: "executable_not_found",
@@ -352,7 +353,7 @@ it("keeps setup guidance when a version probe's output cannot be collected", () 
   );
   expect(projected).toMatchObject({ code: "capability_unavailable" });
   expect(projected.remediation.action).toContain("REA_WASM_TOOLS_PATH");
-  expect(projected.remediation.action).toContain("brew install wasm-tools");
+  expect(projected.remediation.action).toContain(wasmToolsInstallSteps());
 });
 
 it.each([

@@ -38,6 +38,7 @@ import {
   RETIRED_WABT_DIRECTORY_SETTING,
   WASM_TOOLS_PATH_SETTING,
   selectWasmToolsCommand,
+  wasmToolsInstallSteps,
 } from "../process/wasmToolsCommand.js";
 
 export interface DoctorDiagnostics {
@@ -139,7 +140,10 @@ const collectProviderDiagnostics = async (
     checks.push(...providerInspections.flatMap(providerDoctorChecks));
   if (ilspyCheck !== undefined) checks.push(ilspyCheck);
   if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
-  const retiredWabt = retiredWabtSettingCheck(configuration);
+  const retiredWabt = retiredWabtSettingCheck(
+    configuration,
+    providerHost.platform,
+  );
   if (retiredWabt !== undefined) checks.push(retiredWabt);
 
   const { configuredHopperPath, configuredIlspyCmdPath } = providerHost;
@@ -190,6 +194,7 @@ const discoveredWasmTools = (
 
 const retiredWabtSettingCheck = (
   configuration: DoctorProviderConfiguration | undefined,
+  platform: NodeJS.Platform,
 ): DoctorCheck | undefined => {
   if (configuration?.environment[RETIRED_WABT_DIRECTORY_SETTING] === undefined)
     return undefined;
@@ -199,7 +204,7 @@ const retiredWabtSettingCheck = (
     name: "wasm-tools-retired-wabt-setting",
     ok: true,
     classification: "healthy",
-    detail: `${RETIRED_WABT_DIRECTORY_SETTING} is set${saved ? " in the REA config file" : " in the environment"} but no longer used: WebAssembly inspection now runs wasm-tools (brew install wasm-tools), found on PATH or set with ${WASM_TOOLS_PATH_SETTING}. ${saved ? `Remove it with rea config --unset ${RETIRED_WABT_DIRECTORY_SETTING}.` : "Remove it from the environment or client registration."}`,
+    detail: `${RETIRED_WABT_DIRECTORY_SETTING} is set${saved ? " in the REA config file" : " in the environment"} but no longer used: WebAssembly inspection now runs wasm-tools. ${wasmToolsInstallSteps(platform)} ${saved ? `Remove it with rea config --unset ${RETIRED_WABT_DIRECTORY_SETTING}.` : "Remove it from the environment or client registration."}`,
   };
 };
 

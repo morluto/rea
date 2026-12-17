@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
+import { wasmToolsInstallSteps } from "../process/wasmToolsCommand.js";
 import { join, posix } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1473,6 +1474,42 @@ describe("doctor Linux and Hopper discovery", () => {
       "Run rea setup to install Hopper",
     );
   });
+  it.each([
+    { platform: "darwin", macos: "14.0", homebrew: true },
+    { platform: "linux", macos: undefined, homebrew: false },
+    { platform: "win32", macos: undefined, homebrew: false },
+  ] as const)(
+    "gives a saved retired WABT directory the wasm-tools next step for $platform",
+    async ({ platform, macos, homebrew }) => {
+      const providerHost = host({
+        platform,
+        macosVersion: () => Promise.resolve(macos),
+        executable: () => Promise.resolve(false),
+      });
+      const result = await runDoctor(
+        undefined,
+        host({
+          platform,
+          macosVersion: () => Promise.resolve(macos),
+          executable: () => Promise.resolve(false),
+          forProviderDiagnostics: () =>
+            Promise.resolve({
+              host: providerHost,
+              configuration: {
+                environment: { REA_WABT_BIN_DIRECTORY: "/saved/wabt/bin" },
+                savedDefaults: new Set(["REA_WABT_BIN_DIRECTORY"]),
+              },
+            }),
+        }),
+      );
+      const detail = result.checks.find(
+        ({ name }) => name === "wasm-tools-retired-wabt-setting",
+      )?.detail;
+      expect(detail).toContain(wasmToolsInstallSteps(platform));
+      expect(detail).toContain("rea config --unset REA_WABT_BIN_DIRECTORY");
+      expect(/brew install|\/opt\/homebrew/u.test(detail ?? "")).toBe(homebrew);
+    },
+  );
   it("sends a supported macOS host to the Hopper installer", async () => {
     const result = await runDoctor(
       undefined,

@@ -1,6 +1,7 @@
 import { PCAP_CAPTURE_UNSUPPORTED_HOST_REASON } from "../domain/pcap/pcapAnalysis.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { WASM_TOOLS_RELEASE_LINE } from "../domain/wasm/wasmArtifact.js";
+import { wasmToolsInstallSteps } from "../process/wasmToolsCommand.js";
 import { DEFAULT_CALL_RELATIONSHIP_DIRECTION } from "../contracts/enhancedInputs.js";
 import {
   FIRMWARE_OPERATION_ENGINES,
@@ -591,7 +592,7 @@ const workflowAvailabilityFor = (
       policy.wasmArtifactEnabled,
       toolSetupRemediation(
         "wasm-tools",
-        `Install ${WASM_TOOLS_RELEASE_LINE} with brew install wasm-tools; REA then finds it on PATH or at /opt/homebrew/bin/wasm-tools without a setting. To use another copy, set absolute REA_WASM_TOOLS_PATH. No active binary target is required; the executable is checked at execution.`,
+        `REA needs ${WASM_TOOLS_RELEASE_LINE}. ${wasmToolsInstallSteps()} No active binary target is required; the executable is checked at execution.`,
       ),
     );
   if (kind === "android-provider")

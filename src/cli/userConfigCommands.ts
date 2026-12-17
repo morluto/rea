@@ -6,7 +6,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   isRetiredSetting,
   PERSISTED_SETTINGS,
-  RETIRED_SETTING_GUIDANCE,
+  RETIRED_SETTINGS,
   type PersistedSetting,
   type RetiredSetting,
 } from "../config/userConfig.js";
@@ -18,6 +18,10 @@ import {
 import { userConfigFilePath } from "../application/UserConfigurationLocation.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
+import { retiredWabtDirectoryGuidance } from "../process/wasmToolsCommand.js";
+
+const RETIRED_SETTING_GUIDANCE: Readonly<Record<RetiredSetting, () => string>> =
+  { REA_WABT_BIN_DIRECTORY: retiredWabtDirectoryGuidance };
 
 export const registerUserConfigCommands = (
   cli: CliInstance,
@@ -67,17 +71,14 @@ export const registerUserConfigCommands = (
           const read = await loadUserConfiguration(environment);
           if (!read.ok) throw read.error;
           const result: Record<string, EffectiveSetting> = {};
-          for (const name of [
-            ...persistable,
-            ...Object.keys(RETIRED_SETTING_GUIDANCE),
-          ]) {
+          for (const name of [...persistable, ...RETIRED_SETTINGS]) {
             const value = read.value.environment[name];
             if (value === undefined) continue;
             result[name] = {
               value,
               source: read.value.savedDefaults.has(name) ? "config" : "env",
               ...(isRetiredSetting(name)
-                ? { retired: RETIRED_SETTING_GUIDANCE[name] }
+                ? { retired: RETIRED_SETTING_GUIDANCE[name]() }
                 : {}),
             };
           }
@@ -115,7 +116,7 @@ export const registerUserConfigCommands = (
             }
             const name = pair.slice(0, eq);
             if (isRetiredSetting(name)) {
-              rejectSetting(name, RETIRED_SETTING_GUIDANCE[name]);
+              rejectSetting(name, RETIRED_SETTING_GUIDANCE[name]());
             }
             if (!persistable.includes(name)) {
               rejectSetting(name, supported);

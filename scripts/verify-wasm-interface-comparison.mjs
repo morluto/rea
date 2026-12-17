@@ -3,7 +3,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { parseEvidence } from "../dist/domain/evidence.js";
-import { selectWasmToolsCommand } from "../dist/process/wasmToolsCommand.js";
+import {
+  selectWasmToolsCommand,
+  wasmToolsInstallSteps,
+} from "../dist/process/wasmToolsCommand.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
 import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
@@ -18,7 +21,7 @@ if (selection.status !== "selected")
   throw new Error(
     selection.status === "invalid-setting"
       ? `REA_WASM_TOOLS_PATH must be an absolute path to the wasm-tools executable (got ${JSON.stringify(selection.configured)}).`
-      : `wasm-tools was not found (checked ${selection.checked.join(", ")}). Install it with brew install wasm-tools, or set absolute REA_WASM_TOOLS_PATH to its executable.`,
+      : `wasm-tools was not found (checked ${selection.checked.join(", ")}). ${wasmToolsInstallSteps()}`,
   );
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-wasm-interface-real-",

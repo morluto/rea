@@ -24,13 +24,6 @@ export const RETIRED_SETTINGS = ["REA_WABT_BIN_DIRECTORY"] as const;
 
 export type RetiredSetting = (typeof RETIRED_SETTINGS)[number];
 
-export const RETIRED_SETTING_GUIDANCE: Readonly<
-  Record<RetiredSetting, string>
-> = {
-  REA_WABT_BIN_DIRECTORY:
-    "is retired: WebAssembly inspection now runs wasm-tools (brew install wasm-tools), found on PATH or at /opt/homebrew/bin/wasm-tools; set REA_WASM_TOOLS_PATH to choose another copy, and remove this one with rea config --unset REA_WABT_BIN_DIRECTORY",
-};
-
 export const isRetiredSetting = (name: string): name is RetiredSetting =>
   (RETIRED_SETTINGS as readonly string[]).includes(name);
 

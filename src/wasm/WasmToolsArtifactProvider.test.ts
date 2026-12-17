@@ -37,6 +37,7 @@ import {
 } from "./WasmToolsRelease.js";
 import { wasmToolsFailureDialect } from "./WasmToolsFailures.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { wasmToolsInstallSteps } from "../process/wasmToolsCommand.js";
 
 const VERIFIED_BANNER = `wasm-tools ${WASM_TOOLS_VERSION}\n`;
 const SUFFIX = process.platform === "win32" ? ".exe" : "";
@@ -501,8 +502,7 @@ it.each([
       checked: ["/no/bin/wasm-tools", "/opt/homebrew/bin/wasm-tools"],
     }),
     code: "executable_not_found",
-    userMessage:
-      "wasm-tools was not found. Install it with brew install wasm-tools, or set REA_WASM_TOOLS_PATH to its executable.",
+    userMessage: `wasm-tools was not found. ${wasmToolsInstallSteps()}`,
     diagnostics: {
       code: "executable_not_found",
       setting: "REA_WASM_TOOLS_PATH",
@@ -537,7 +537,7 @@ it.each([
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "capability_unavailable",
       remediation: {
-        action: expect.stringContaining("brew install wasm-tools"),
+        action: expect.stringContaining(wasmToolsInstallSteps()),
       },
     });
     expect(createRuntime).not.toHaveBeenCalled();
@@ -568,7 +568,7 @@ it("refuses a configured wasm-tools path that does not exist before workspace cr
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "capability_unavailable",
     remediation: {
-      action: expect.stringContaining("brew install wasm-tools"),
+      action: expect.stringContaining(wasmToolsInstallSteps()),
     },
   });
   expect(createRuntime).not.toHaveBeenCalled();
@@ -614,7 +614,7 @@ it.each([
         code: "capability_unavailable",
         retryable: false,
         remediation: {
-          action: expect.stringContaining("brew install wasm-tools"),
+          action: expect.stringContaining(wasmToolsInstallSteps()),
         },
         details: {
           diagnostics: {
