@@ -15,7 +15,6 @@
   "tests/boundary/cli/analysisViewCli.test.ts + tests/boundary/mcp/analysisViewMcp.test.ts": 1,
   "tests/boundary/cli/browserCli.test.ts + tests/boundary/mcp/browserMcp.test.ts": 1,
   "tests/boundary/cli/bundleComparisonCli.test.ts + tests/boundary/mcp/bundleComparisonMcp.test.ts": 1,
-  "tests/boundary/cli/desktopApplicationCli.test.ts + tests/boundary/mcp/desktopApplicationMcp.test.ts": 1,
   "tests/boundary/cli/dylibResolutionCli.test.ts + tests/boundary/mcp/dylibResolutionMcp.test.ts": 1,
   "tests/boundary/cli/electronCli.test.ts + tests/boundary/mcp/electronMcp.test.ts": 1,
   "tests/boundary/cli/environmentServeCli.test.ts + tests/boundary/mcp/environmentServeMcp.test.ts": 1,
