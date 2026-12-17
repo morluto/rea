@@ -245,6 +245,7 @@ export const runFirmwareCommand = async (context: {
   resources: ArtifactResourceScope;
   outputBudget?: { root: string; bytes: number; entries: number };
   acceptReportedExtractionFailure?: boolean;
+  limiterProbe?: true;
   retainCleanup(supervisor: ProviderProcessSupervisor): void;
 }) => {
   const { engine, operation, signal } = context;
@@ -272,18 +273,21 @@ export const runFirmwareCommand = async (context: {
   checkInterruption();
   const runId = `rea-firmware-${randomUUID()}`;
   const spawned = await (context.launcher ?? spawnOwnedProviderProcess)({
-    command: context.limiter,
-    arguments: [
-      ...prlimitArgumentVector(
-        {
-          address_space_bytes: FIRMWARE_LIMITS.addressSpaceBytes,
-          file_bytes: fileSizeBytes,
-          cpu_seconds: FIRMWARE_LIMITS.cpuSeconds,
-        },
-        context.command,
-      ),
-      ...context.args,
-    ],
+    command: context.limiterProbe === true ? context.command : context.limiter,
+    arguments:
+      context.limiterProbe === true
+        ? [...context.args]
+        : [
+            ...prlimitArgumentVector(
+              {
+                address_space_bytes: FIRMWARE_LIMITS.addressSpaceBytes,
+                file_bytes: fileSizeBytes,
+                cpu_seconds: FIRMWARE_LIMITS.cpuSeconds,
+              },
+              context.command,
+            ),
+            ...context.args,
+          ],
     expectedCommand: null,
     runId,
     cwd: context.cwd,
@@ -295,6 +299,7 @@ export const runFirmwareCommand = async (context: {
       OPENBLAS_NUM_THREADS: "1",
       RAYON_NUM_THREADS: "1",
       NO_COLOR: "1",
+      ...(context.limiterProbe === true ? { LC_ALL: "C", LANG: "C" } : {}),
     },
   }).catch((cause: unknown) => {
     const cancellation = processInspectionCancellationError(cause, operation);

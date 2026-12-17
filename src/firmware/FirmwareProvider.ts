@@ -39,6 +39,7 @@ import {
   outputDirectoryAdmissionRefusal,
   AnalysisCleanupLease,
 } from "../resources/index.js";
+import { admitLinuxLimiter } from "../process/LinuxLimiterAdmission.js";
 import { publishFirmwareExtraction } from "./FirmwarePublication.js";
 import {
   BINWALK_PROVIDER_IDENTITY,
@@ -410,6 +411,45 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           });
         return output;
       };
+      await admitLinuxLimiter({
+        environment,
+        configurationKey: "REA_FIRMWARE_PRLIMIT_COMMAND",
+        subject: `running ${engineName}`,
+        signal,
+        operation: request.operation,
+        provider: engineName,
+        probe: async (selected, arguments_) => {
+          const output = await runFirmwareCommand({
+            engine: engineName,
+            operation: request.operation,
+            fileSizeCeiling: command.fileSizeCeiling,
+            command: selected.invocationPath,
+            limiter: command.limiter.invocationPath,
+            args: arguments_,
+            cwd: ownedRoot.path,
+            environment,
+            signal,
+            deadline,
+            resources: this.#files.resources,
+            limiterProbe: true,
+            retainCleanup: (supervisor) => {
+              this.#pendingCleanup.set(ownedRoot.path, {
+                supervisor,
+                root: ownedRoot,
+                rootLease: ownedRootLease,
+                engine: engineName,
+                operation: request.operation,
+              });
+            },
+            ...(this.launcher === undefined ? {} : { launcher: this.launcher }),
+          });
+          const { text } = output.stdout;
+          return {
+            stdout: text,
+            capturedOutput: firmwareExecutionOutput(output),
+          };
+        },
+      });
       const versionRun = await run(["--version"]);
       const version = versionRun.stdout.text.trim();
       if (versionRun.stdout.bytes > 1024)

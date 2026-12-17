@@ -275,13 +275,15 @@ test("uses a selected analysis deadline above the default inside an owned comman
   expect(result.value.normalized_result).toMatchObject({
     analysis_timeout_ms: 2 * DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS,
   });
-  expect(fixture.launches).toHaveLength(2);
+  expect(fixture.launches).toHaveLength(4);
   expect(
-    fixture.launches.every((launch) =>
-      launch.args.includes(
-        `--cpu=${String(FIRMWARE_LIMITS.cpuSeconds)}:${String(FIRMWARE_LIMITS.cpuSeconds)}`,
+    fixture.launches
+      .filter((launch) => launch.args.length > 1)
+      .every((launch) =>
+        launch.args.includes(
+          `--cpu=${String(FIRMWARE_LIMITS.cpuSeconds)}:${String(FIRMWARE_LIMITS.cpuSeconds)}`,
+        ),
       ),
-    ),
   ).toBe(true);
   await fixture.close();
   await expectProviderLaunchCleanup(fixture.launches);
