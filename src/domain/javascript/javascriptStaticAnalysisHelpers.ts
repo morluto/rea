@@ -641,7 +641,7 @@ const isDirectoryPath = (
 
 export const isImportMetaProperty = (
   node: t.Node | undefined,
-  property: string,
+  property: "url" | "dirname" | "filename" | "resolve",
 ): boolean => {
   if (node === undefined) return false;
   const expression = unwrapJavaScriptExpression(node).node;
@@ -660,12 +660,12 @@ export const isImportMetaProperty = (
   );
 };
 
+export const isImportMetaUrl = (node: t.Node | undefined): boolean =>
+  isImportMetaProperty(node, "url");
+
 const isFileIdentity = (node: t.Node | undefined): boolean => {
   if (node !== undefined) node = unwrapJavaScriptExpression(node).node;
-  if (
-    t.isIdentifier(node, { name: "__filename" }) ||
-    isImportMetaProperty(node, "url")
-  )
+  if (t.isIdentifier(node, { name: "__filename" }) || isImportMetaUrl(node))
     return true;
   if (!t.isCallExpression(node)) return false;
   const name = calleeName(node.callee);

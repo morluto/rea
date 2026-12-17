@@ -34,7 +34,8 @@ interface JavaScriptStaticReferenceState {
     | "import-meta-resolve"
     | "require"
     | "worker"
-    | "service-worker";
+    | "service-worker"
+    | "worklet";
   readonly module_key: string | null;
   readonly module_runtime?: string;
   readonly resolution_base_path?: string;

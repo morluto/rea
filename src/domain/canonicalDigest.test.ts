@@ -6,9 +6,11 @@ import { describe, expect } from "vitest";
 
 import {
   CanonicalDigestError,
+  createCanonicalKeyEncoder,
   digestCanonicalValue,
   serializeCanonicalValue,
 } from "./canonicalDigest.js";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
 
 const strictDigest = (value: unknown): string => {
   const encoded = canonicalize(value);
@@ -55,11 +57,14 @@ describe("incremental canonical digest", () => {
       [{ toJSON: () => ({ b: 2, a: [1, null] }) }, '{"a":[1,null],"b":2}'],
       [{ nested: { toJSON: () => undefined } }, '{"nested":undefined}'],
     ];
+    const keys = createCanonicalKeyEncoder();
+    const ordinaryKeys = new JsonKeyEncoder();
     for (const [value, expected] of fixtures) {
       expect(serializeCanonicalValue(value)).toBe(expected);
-      expect(digestCanonicalValue(value)).toBe(
-        createHash("sha256").update(expected).digest("hex"),
-      );
+      const digest = createHash("sha256").update(expected).digest("hex");
+      expect(digestCanonicalValue(value)).toBe(digest);
+      expect(digestCanonicalValue(value, "Fixture", keys)).toBe(digest);
+      expect(digestCanonicalValue(value, "Fixture", ordinaryKeys)).toBe(digest);
     }
   });
 
@@ -90,6 +95,13 @@ describe("incremental canonical digest", () => {
     expect(() => digestCanonicalValue(1n)).toThrow(
       new TypeError("Do not know how to serialize a BigInt"),
     );
+  });
+
+  it("preserves UTF-8 digests around the buffered encoding boundary", () => {
+    for (const length of [8179, 8180, 8181]) {
+      const value = { value: "€".repeat(length) };
+      expect(digestCanonicalValue(value)).toBe(strictDigest(value));
+    }
   });
 
   it("preserves canonical bytes across large keys, repeated leaves and buffer flushes", () => {
