@@ -32,6 +32,8 @@ if (
 if (
   reused &&
   (process.env.GITHUB_EVENT_NAME !== "schedule" ||
+    typeof outputs.qualification_run_id !== "string" ||
+    outputs.qualification_run_id === process.env.GITHUB_RUN_ID ||
     !/^[1-9]\d*$/.test(outputs.qualification_run_id ?? "") ||
     !Number.isSafeInteger(Number(outputs.qualification_run_id)) ||
     selectedScopes.length !== 0)
