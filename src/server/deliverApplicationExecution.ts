@@ -9,7 +9,7 @@ import type {
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { ok } from "../domain/result.js";
@@ -48,7 +48,7 @@ export const deliverApplicationExecution = async (
           delivery.agentBudgetSeed,
         );
   await setImmediate();
-  if (signal.aborted)
+  if (isAborted(signal))
     return delivery.toErrorToolResult(
       cancelledBy(contract.name, signal),
       contract.returnsTargetContent,

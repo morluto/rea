@@ -5,7 +5,10 @@ import {
 import type { z } from "zod";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import type { EvidenceFileReadOptions } from "../analysisView/evidenceFileSource.js";
+import {
+  shareEvidenceFileSource,
+  type EvidenceFileReadOptions,
+} from "../analysisView/evidenceFileSource.js";
 import {
   artifactComparisonInputSchema,
   type artifactPathSourceSchema,
@@ -65,6 +68,15 @@ export const resolveArtifactComparisonSources = async (
     options.signal,
   );
   if (!request.ok) return request;
+  const { left: leftSource, right: rightSource } = request.value;
+  const readFileSource =
+    "kind" in leftSource &&
+    leftSource.kind === "evidence-file" &&
+    "kind" in rightSource &&
+    rightSource.kind === "evidence-file" &&
+    leftSource.path === rightSource.path
+      ? shareEvidenceFileSource(leftSource.path)
+      : undefined;
   const resolveSide = async (
     side: "left" | "right",
   ): Promise<
@@ -100,6 +112,7 @@ export const resolveArtifactComparisonSources = async (
     let linkedSources: readonly Evidence[] = [];
     const resolved = await resolveEvidenceSource(source, side, evidenceById, {
       ...options,
+      ...(readFileSource === undefined ? {} : { readFileSource }),
       operation: OPERATION,
       resolveEvidence: async (candidate, related) => {
         const owner = await resolveArtifactInventoryEvidence(

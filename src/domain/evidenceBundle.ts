@@ -12,7 +12,10 @@ import { err, ok, type Result } from "./result.js";
 import { describeValidationFailure } from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
-import { canonicalJsonSerializer } from "./canonicalDigest.js";
+import {
+  canonicalJsonSerializer,
+  createCanonicalKeyEncoder,
+} from "./canonicalDigest.js";
 import { sortByStringKey, uniqueSortedBy } from "./canonicalOrdering.js";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -405,10 +408,12 @@ const authenticateBundle = (
   if (new Set(recordIds).size !== recordIds.length)
     throw new DuplicateEvidenceRecordError();
   validateUnknownGraph(parsed.unknowns, parsed.records);
+  const keys =
+    parsed.records.length > 1 ? createCanonicalKeyEncoder() : undefined;
   const canonical = createEvidenceBundle(
     parsed.records.map((record, index) => {
       try {
-        return authenticateParsedEvidence(record, seal);
+        return authenticateParsedEvidence(record, seal, keys);
       } catch (cause: unknown) {
         if (cause instanceof z.ZodError)
           throw new z.ZodError(
