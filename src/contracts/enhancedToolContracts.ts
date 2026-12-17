@@ -18,7 +18,6 @@ import {
 } from "./toolEffects.js";
 import { FUNCTION_WORKFLOW_TOOL_CONTRACTS } from "./functionWorkflowToolContracts.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const ENHANCED_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "inspect_native_dispatch_metadata",
   "decompile_all",
@@ -47,7 +46,6 @@ const enhanced = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Workflow tools composed from one or more provider operations. */
 export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "inspect_native_dispatch_metadata",
@@ -58,7 +56,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "get_objc_classes",
     evidenceEffects,
-    "Find Objective-C class labels, optionally by literal substring. Labels remain separate unless exact selected-image pointer-fixup Evidence establishes the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.",
+    "Find Objective-C class labels, and on Mach-O the classes the selected image's own class list decodes (including Swift @objc classes without labels), optionally by literal substring of the name. Decoded classes join classes only when the provider proves its program keeps the image's declared addresses; otherwise file_declared_classes lists them at the file's declared addresses, which are not program addresses. class_list_coverage states how much of the class list was read; partial or unknown coverage does not establish absence. max_input_bytes raises the class-list read budget. Labels remain separate unless exact selected-image pointer-fixup Evidence establishes the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.",
     enhancedInputSchemas.get_objc_classes,
   ),
   enhanced(

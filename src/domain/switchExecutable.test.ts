@@ -40,7 +40,6 @@ it("parses NSO segment headers, flags and the module id", () => {
     ["rodata", 0x1000, 22, false, true, false],
     ["data", 0x2000, 13, true, true, false],
   ]);
-  // Literal-only LZ4 adds one token byte, so stored sizes exceed loaded ones.
   expect(parsed.value.segments[0]?.fileSize).toBe(34);
 });
 

@@ -55,7 +55,6 @@ async function inventoryCall(client, operation, parameters) {
   return parsed.value.value;
 }
 
-/** The provider client sends the runtime budget; this direct client supplies it. */
 async function instructionSearch(
   client,
   parameters,
@@ -80,7 +79,6 @@ async function instructionSearch(
   return parsed.value.value;
 }
 
-/** Collect every page of one query, failing on a page that makes no progress. */
 async function instructionSearchPages(client, parameters, maxInstructions) {
   const matches = [];
   let cursor;
@@ -99,11 +97,6 @@ async function instructionSearchPages(client, parameters, maxInstructions) {
   throw new Error("Ghidra instruction search did not complete");
 }
 
-/**
- * Scalar, masked-scalar, signed-scalar, absent-value, mnemonic and operand
- * The inventory switch exposes a narrow negative scalar through its default
- * return on x86_64 and its unscaled frame accesses on AArch64.
- */
 function signedSwitchScalar(architecture) {
   if (architecture.startsWith("x86:")) return "-1";
   if (architecture.startsWith("AARCH64:")) return "-4";
@@ -153,8 +146,6 @@ async function verifyScalarInstructionSearch(
     "nonmatching signed scalar",
   );
 
-  // The switch's 0x55 matches when the query's bit 32 and the operand's
-  // low nibble are masked out. Keeping bit 32 makes the same query miss.
   const maskedQuery = { scalar: "0x100000050", procedure };
   const mask = "0xfffffff0";
   const maskedMatch = await instructionSearch(client, {
@@ -212,8 +203,6 @@ async function verifyInstructionSearch(
     !returns.matches.some((match) => match.procedure?.address === leaf.address)
   )
     throw new Error("Ghidra mnemonic regex search missed the leaf return");
-  // Pages bounded by match count and by instruction budget must both
-  // reproduce the unpaged result exactly.
   const key = (match) => match.address;
   const expected = returns.matches.map(key);
   const byLimit = await instructionSearchPages(
@@ -409,10 +398,6 @@ export async function verifyDebugFunctionOperations(
     )
   )
     throw new Error("Ghidra marked an ordinary returning call as terminal");
-  // The debug fixture is compiled -O0, and GCC 16 and later lower dense
-  // switches to compare chains at -O0, so this dossier asserts only its
-  // complete shape; the optimized jump-table variant proves dense jump-table
-  // completeness through assertDenseSwitchDossier.
   assertDossier(denseSwitchDossier, {
     address: denseSwitchProcedure.address,
     requireAssembly: true,
@@ -629,7 +614,6 @@ async function verifyConcurrentRequests(client, entry, leaf) {
   return "two-concurrent-requests-completed";
 }
 
-/** Prove dense jump-table completeness on the optimized jump-table fixture. */
 export async function verifyJumpTableDenseSwitch(client, procedures) {
   const denseSwitchProcedure = requireProcedure(
     procedures,
@@ -851,13 +835,6 @@ export async function verifyNativeTypeLayout(client, typeNames) {
   return { layout, payload, state, bits, base };
 }
 
-/**
- * Oracle for masked-byte-switch.S. The masked table has 256 readable bytes,
- * the full `and #0xff` range. Ghidra 12.2 issue #10154 still leaves that
- * branch unrecovered. The compare-bounded switch in the same object must
- * recover, so a truncated table cannot explain the miss. A recovered masked
- * switch fails the lane so the limitation can be removed with the fix.
- */
 export async function verifyMaskedByteSwitch(client) {
   const names = await inventoryCall(client, "list_names", {
     document: null,
@@ -917,7 +894,6 @@ export async function verifyMaskedByteSwitch(client) {
 }
 
 export async function verifyRelativeSwitch(client, procedures, entrySize) {
-  // Relocatable loaders may choose an assembler-generated alias as the function name.
   const names = await inventoryCall(client, "list_names", {
     document: null,
     address: null,
@@ -966,10 +942,6 @@ export async function verifyRelativeSwitch(client, procedures, entrySize) {
   };
 }
 
-/**
- * Oracle for relative-switch-signed.S: signed halfword byte offsets from a base
- * inside the case bodies, a CBZ route for the zero entry, and a B.CS bound.
- */
 const SIGNED_RELATIVE_SWITCH_CASES = [
   { value: 0, immediate: 200 },
   { value: 1, immediate: 201 },
@@ -1029,9 +1001,6 @@ export async function verifyRelativeSignedSwitch(client, selectorBias = 0) {
   }
   for (const { value: tableIndex, immediate } of SIGNED_RELATIVE_SWITCH_CASES) {
     const value = tableIndex + selectorBias;
-    // Without a proven relationship between the machine index and the typed
-    // switch selector, the CBZ-only case must stay unknown rather than being
-    // assigned the normalized index or Ghidra's unreachable base destination.
     if (selectorBias !== 0 && tableIndex === 3) continue;
     const mapping = table.mappings.find((item) => item.case_value === value);
     if (
@@ -1083,7 +1052,6 @@ export async function verifyNativeValueTrace(client, procedures, target) {
   return verifyNativeValueE2e(target, entry.address, global.address);
 }
 
-/** Match the source default's -1 assignment in supported native compiler encodings. */
 export async function verifyDenseDefaultReturn(client, targetAddress) {
   const instruction = await functionCall(client, "inspect_native_instruction", {
     address: targetAddress,

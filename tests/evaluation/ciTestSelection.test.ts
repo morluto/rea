@@ -68,6 +68,35 @@ it("follows test and verifier imports and directory scans, not production import
   ]);
 });
 
+it("selects the policy tests for changes to the pull request title workflow", () => {
+  const workflow = ".github/workflows/pr-title.yml";
+  const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";
+  const sources = {
+    "tests/boundary/filesystem/ciChangeScope.test.ts": "",
+    [titles]: "",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts": "",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts": "",
+    "tests/boundary/filesystem/unrelated.test.ts": "",
+  };
+  const result = plan([workflow], sources);
+  expect(result).toMatchObject({ mode: "selected", shards: 1 });
+  expect(selectedFiles(result)).toEqual([
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    titles,
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ]);
+  const { [titles]: _missing, ...withoutTitleTest } = sources;
+  expectFullPlan(
+    plan([workflow], withoutTitleTest),
+    `Missing test owner ${titles} for ${workflow}`,
+  );
+  expectFullPlan(
+    plan([workflow, ".github/workflows/ci.yml"], sources),
+    "Input is not traced to tests: .github/workflows/ci.yml",
+  );
+});
+
 it("selects a registry guard when a named test changes or moves", () => {
   const registered =
     "tests/boundary/providers/sampleRegistryProviderCatalog.test.ts";
@@ -106,7 +135,6 @@ it("runs the inventory owner, not the complete suite, when a change only removes
   const result = plan([removed], sources);
   expect(selectedFiles(result)).toEqual(["src/domain/Scans.test.ts", owner]);
   expect(result.reason).toBe("Affected tests: 1 inventory, 1 beside");
-  // The same path, still tracked, is an edited test and runs itself.
   expect(selectedFiles(plan([removed], { ...sources, [removed]: "" }))).toEqual(
     [removed],
   );
@@ -115,7 +143,6 @@ it("runs the inventory owner, not the complete suite, when a change only removes
     plan([removed], withoutOwner),
     `Missing test owner ${owner} for ${removed}`,
   );
-  // A removal does not narrow an input that cannot be traced.
   expectFullPlan(
     plan([removed, "src/process/Shared.ts"], sources),
     "Shared boundary: src/process/Shared.ts",
@@ -148,19 +175,16 @@ it("selects tests that start the built runtime beside a changed presentation own
     "src/domain/Value.ts": "",
     "tests/support/launch.ts": 'spawn("scripts/rea.mjs", ["mcp"]);',
     "tests/fixtures/client.ts": 'import "../support/launch.js";',
-    // Starts the built server and imports a sibling of the changed owner.
     "tests/boundary/mcp/direct.test.ts":
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/server/recovery.js";',
     "tests/boundary/mcp/joined.test.ts":
       'import "../../../src/server/recovery.js"; join("scripts", "rea.mjs");',
-    // Starts it but imports nothing from that owner, or imports it in process.
     "tests/boundary/mcp/unrelated.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/domain/Value.js";',
     "tests/boundary/mcp/inProcess.test.ts":
       'import "../../../src/server/recovery.js";',
-    // A package's own dist/ subpath is not the built runtime.
     "tests/boundary/mcp/ajv.test.ts":
       'import { Ajv2020 } from "ajv/dist/2020.js"; import "../../../src/server/recovery.js";',
   };
@@ -169,13 +193,12 @@ it("selects tests that start the built runtime beside a changed presentation own
     "tests/boundary/mcp/helper.test.ts",
     "tests/boundary/mcp/joined.test.ts",
   ]);
-  // Other owners keep import tracing only.
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
     reason: "Affected tests: 1 imports",
   });
 });
 
-it("lets checker-only inputs and prose select nothing by themselves", () => {
+it("ignores checker-only inputs and selects tests that read documents and assets by path", () => {
   const sources = {
     "src/domain/Value.test.ts": "",
     "tests/boundary/filesystem/docs.test.ts": 'read("docs/guide.md");',
@@ -186,7 +209,6 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
     "tests/boundary/filesystem/issueTemplate.test.ts":
       'read(".github/ISSUE_TEMPLATE/bug_report.yml");',
   };
-  // A declaration, guard/layer baseline, blame-ignore list or schema summary adds no tests…
   expect(
     selectedFiles(
       plan(
@@ -204,7 +226,6 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
       ),
     ),
   ).toEqual(["src/domain/Value.test.ts"]);
-  // …and prose, non-code docs assets, and license inventories select the tests that read them by path.
   expect(selectedFiles(plan(["docs/guide.md"], sources))).toEqual([
     "tests/boundary/filesystem/docs.test.ts",
   ]);
@@ -220,7 +241,6 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
   expect(
     selectedFiles(plan([".github/ISSUE_TEMPLATE/bug_report.yml"], sources)),
   ).toEqual(["tests/boundary/filesystem/issueTemplate.test.ts"]);
-  // Authored code under docs/ stays untraced so it falls back to the full suite.
   expectFullPlan(
     plan(["docs/.vitepress/config.ts"], sources),
     "Input is not traced to tests: docs/.vitepress/config.ts",
@@ -243,7 +263,6 @@ it("selects tests under shared-boundary directories and declared fixture owners,
     plan(["src/process/OwnedCommand.ts"], sources),
     "Shared boundary: src/process/OwnedCommand.ts",
   );
-  // Boundary tests pin refusal codes without importing their classifier.
   expectFullPlan(
     plan(["src/domain/analysisErrorClassification.ts"], sources),
     "Error classification: src/domain/analysisErrorClassification.ts",
@@ -261,7 +280,6 @@ it("selects tests under shared-boundary directories and declared fixture owners,
       ),
     ),
   ).toEqual(["tests/boundary/cli/cliContractSchemaParity.test.ts"]);
-  // If an explicit fixture owner is missing or renamed, selection fails closed.
   expectFullPlan(
     plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], {
       "src/process/OwnedCommand.test.ts": "",
@@ -458,7 +476,6 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
     Object.fromEntries(
       Object.entries(sources).filter(([path]) => path !== target),
     );
-  // Missing a declared packaging owner fails closed to the full suite.
   expectFullPlan(
     plan(
       ["bridge/ghidra/ReaGhidraBridge.java"],
@@ -466,7 +483,6 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
     ),
     "Missing test owner tests/boundary/process/packedBridgeVerification.test.ts for bridge/ghidra/ReaGhidraBridge.java",
   );
-  // Missing a declared non-packaging owner also fails closed to the full suite.
   expectFullPlan(
     plan(
       ["bridge/process/ProcessRunTokenReader.swift"],
@@ -481,7 +497,6 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
     ),
     "Missing test owner tests/boundary/providers/CutterBridgeClient.test.ts for bridge/cutter/rea_bridge.py",
   );
-  // Unowned or non-code bridge inputs remain untraced and fail closed.
   expectFullPlan(
     plan(["bridge/ghidra/notes.txt"], sources),
     "Input is not traced to tests: bridge/ghidra/notes.txt",
@@ -524,13 +539,10 @@ it("traces shared script modules to their tests and falls back for other consume
     "package.json":
       '{"scripts":{"verify:thing":"node scripts/verify-thing.mjs"}}',
   };
-  // Through another shared module and a verifier to the tests that import them.
   expect(selectedFiles(plan(["scripts/lib/shared.mjs"], sources))).toEqual([
     "tests/boundary/filesystem/shared.test.ts",
     "tests/boundary/filesystem/verifier.test.ts",
   ]);
-  // Shared fixture modules under scripts/fixtures/ trace to their importing
-  // tests and verifiers, while failing closed when a package/build script loads them.
   const fixtureSources = {
     ...sources,
     "scripts/fixtures/managed/pe.mjs": "",
@@ -555,7 +567,6 @@ it("traces shared script modules to their tests and falls back for other consume
     }),
     "Script consumer is not traced: package.json uses scripts/fixtures/managed/pe.mjs",
   );
-  // A build script, configuration or package script that loads it is untraced.
   expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
@@ -570,7 +581,6 @@ it("traces shared script modules to their tests and falls back for other consume
     }),
     "Script consumer is not traced: package.json uses scripts/lib/shared.mjs",
   );
-  // A module no test reaches runs everything, even beside a selected change.
   for (const files of [
     ["scripts/lib/unused.mjs"],
     ["scripts/lib/unused.mjs", "tests/boundary/filesystem/other.test.ts"],
@@ -579,8 +589,6 @@ it("traces shared script modules to their tests and falls back for other consume
       plan(files, sources),
       "No test reaches shared script module: scripts/lib/unused.mjs",
     );
-  // Verifier source loads are module edges, and a test that starts a reached
-  // verifier by path is selected without importing it.
   const loaded = {
     "scripts/lib/startup.mts": "",
     "scripts/lib/lifecycle.mjs":
@@ -598,9 +606,6 @@ it("traces shared script modules to their tests and falls back for other consume
     "tests/boundary/filesystem/runtimeVerifier.test.ts",
     "tests/boundary/filesystem/startup.test.ts",
   ]);
-  // Static checker JSON/Stryker configs, hyphen-prefixed script names in
-  // package.json (such as verify-shared.mjs vs scripts/lib/shared.mjs), and
-  // path-string tables in scopes.mjs do not force a full-suite fallback.
   expect(
     selectedFiles(
       plan(
@@ -648,7 +653,6 @@ it("traces shared script modules to their tests and falls back for other consume
     }),
     "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
   );
-  // Other scripts remain untraced inputs.
   expectFullPlan(
     plan(["scripts/build.mjs"], sources),
     "Input is not traced to tests: scripts/build.mjs",
@@ -753,7 +757,7 @@ it("parses only well-formed plans and derives the selected shard count", () => {
   const unknown = { ...overCapFiles, "tests/no-owner/extra.test.ts": "" };
   expect(plan(Object.keys(unknown), unknown)).not.toHaveProperty("shadowFiles");
   const full = { version: 3, mode: "full", reason: "Shared" };
-  expect(testShards("fast", parseTestSelection(full))).toHaveLength(12);
+  expect(testShards("fast", parseTestSelection(full))).toHaveLength(10);
   expect(testShards("full", parseTestSelection(full))).toHaveLength(12);
   for (const value of [
     "",
@@ -764,7 +768,6 @@ it("parses only well-formed plans and derives the selected shard count", () => {
     { ...selected, files: ["src/a.ts"] },
     { ...selected, files: ["/abs/a.test.ts"] },
     { ...selected, files: ["src/a.test.ts", "src/a.test.ts"] },
-    // More shards than files, or than one selection uses.
     { ...selected, shards: 3 },
     { ...selected, shards: 0 },
     {

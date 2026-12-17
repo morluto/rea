@@ -9,6 +9,7 @@ import type { UpdateEvidence } from "./environmentStateWriteChanges.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import {
   envelopeOf,
+  pairedStamps,
   nestedClockValue,
   validatePinnedQuery,
   sameQuery,
@@ -520,7 +521,6 @@ describe("members accepted only as recorded", () => {
       created(post, { title: "New", status: "draft" }, others),
     );
     expect(pinned.body.fixed).toEqual([{ member: "status", sent: "draft" }]);
-    // A value each entity holds its own of names it, not a state.
     const slugged = explainCreate(
       created(
         { id: 9, slug: "new-post", published_at: null },
@@ -605,3 +605,41 @@ it.each(["__proto__", "constructor", "toString"])(
     ).toContain("accepted only");
   },
 );
+
+it("checks wide restamps without ignoring missing clocks or unrelated changes", () => {
+  const keys = Array.from({ length: 4096 }, (_, i) => "clock" + i);
+  const own = {
+    ...Object.fromEntries(keys.map((k) => [k, at(START)])),
+    tag: "a",
+  };
+  const read = {
+    ...Object.fromEntries(keys.map((k) => [k, at(START + 10)])),
+    tag: "a",
+  };
+  expect(storedRestamp(own, read, keys)).toBe(read);
+  expect(storedRestamp(own, { ...read, tag: "b" }, keys)).toBeUndefined();
+  expect(
+    storedRestamp(own, { ...read, clock4095: null }, keys),
+  ).toBeUndefined();
+});
+
+it("pairs many stamps in rule order and retains repeated referents", () => {
+  const before: JsonObject = {},
+    after: JsonObject = {},
+    rules: FieldRule[] = [],
+    expected: FieldRule[] = [];
+  for (let i = 0; i < 256; i++) {
+    const field = "updated_by_user" + i;
+    before["created_by_user" + i + "_id"] = i;
+    after[field + "_id"] = i;
+    rules.push({ rule: "stamp", field, value: "name" });
+    expected.push({ rule: "stamp", field: field + "_id", value: i });
+  }
+  after.updated_by_user0_name = "different";
+  before.created_by_user0_name = "other";
+  rules.push(rules[0]!);
+  expect(pairedStamps(updated(before, after, {}), rules)).toEqual([
+    ...expected,
+    expected[0],
+  ]);
+});

@@ -22,14 +22,8 @@ directories or `XDG_RUNTIME_DIR`, including through another symlink.
 This preserves durable manager aliases across
 version updates. When no eligible alias exists, setup uses the selected
 installation paths. This also applies when setup
-runs through a package runner: the registration uses the selected cache entry
-and runtime, and clearing either makes startup fail without resolving another
-package from the client's project. Setup refreshes a registration of another
-installed `rea-agents` package. If npm removes the `_npx` cache entry setup
-saved, doctor reports that launcher as owned but stale and
-`npx rea-agents@latest setup` repairs it; other missing or unidentified
-launchers remain untouched. See
-[installation and recovery](installation.md#package-runners-and-global-installation).
+runs through a package runner. If the registered copy stops working, follow the
+[steps to repair a stale registration](installation.md#repair-a-stale-package-runner-registration).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
 the registration can follow the manager's REA installation across upgrades.
@@ -51,20 +45,24 @@ unchanged. Restart the client after applying the update.
 If doctor reports a saved session path that still resolves, run setup to
 refresh that registration before the session directory is removed.
 
-If a runtime manager removes the registered executable and no surviving alias
-was available, doctor reports its identity as unknown and setup retains the
-registration. REA does not infer that an arbitrary missing executable was Node
-from its script argument. Back up the client's configuration, verify the absolute
-path and supported version of the runtime you intend to use, then update only
-the runtime command, preserving the REA script arguments and other settings.
-Rerun setup to review the registration and restart the client.
+If a runtime manager removes the registered executable, run
+`rea doctor --client <client-id> --json` before editing the configuration.
+Check `command_identity` separately from the registration's readiness `state`:
 
-Doctor JSON records each registration's `command_identity` as `owned`, `foreign`,
-or `unknown`, separately from its readiness `state`. A launcher of another
-installed `rea-agents` package or runtime is `owned` with a `stale` state. An
-invalid timeout or client policy can leave ownership established. Setup uses that recorded observation for
-its default client selection, then inspects selected configuration again before
-planning writes; a missing or unreadable launcher remains unknown.
+- **`owned` and `stale`:** the launcher may point to another REA installation
+  or runtime. Even if Node or Bun is gone, REA can recognize the saved script
+  as the declared CLI of an installed `rea-agents` package. Preview the scoped
+  setup plan above, approve the new launcher and restart the client. For a
+  removed npm cache entry, see
+  [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
+- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+  the configuration and verify the launcher before following doctor's recovery
+  instructions. A script argument alone does not identify an arbitrary missing
+  executable as Node.
+
+An invalid timeout or client policy can leave ownership established. Setup
+uses the recorded observation for its default client selection, then inspects
+the selected configuration again before planning writes.
 
 A retained command does not prove the client selects it. Doctor also checks
 that client's native transport selectors; a higher-priority remote selector can

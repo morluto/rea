@@ -10,29 +10,21 @@ import {
 } from "./viewSelector.js";
 import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
-/** The arrays a pointer stepped into, each as the pointer to it. */
 interface ArraySteps {
-  /** Arrays a selector searched, whose every member it had to see. */
   readonly searched: readonly string[];
-  /** Arrays it entered by position at a member that is an object or array. */
   readonly byPosition: readonly string[];
 }
 
-/** Where a pointer leads in a view, and the arrays it stepped into on the way. */
 export type Located = ArraySteps &
   (
     | { readonly kind: "value"; readonly value: JsonValue }
-    /** It names no value; `reason` says which last selector matched nothing, when one did. */
     | { readonly kind: "none"; readonly reason?: string }
-    /** A selector before the last segment matched no member, or any matched several, or one is malformed. */
     | { readonly kind: "unresolved"; readonly problem: string }
   );
 
-/** Parent element of an XML view's child pointer, including named and positional selectors. */
 export const xmlParentPointer = (pointer: string): string | undefined =>
   /^(?<parent>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.parent;
 
-/** The conditions in a pointer's last reference token, when it is a selector. */
 export const lastSelectorOf = (pointer: string): readonly Condition[] =>
   selectorOf(
     unescapeJsonPointerToken(pointer.slice(pointer.lastIndexOf("/") + 1)),
@@ -40,7 +32,6 @@ export const lastSelectorOf = (pointer: string): readonly Condition[] =>
 
 const INDEX = /^(?:0|[1-9][0-9]*)$/u;
 
-/** An element of REA's XML view: its tag name, attributes and children. */
 export const isXmlElement = (
   value: JsonValue | null | undefined,
 ): value is Record<string, JsonValue> & {
@@ -53,12 +44,6 @@ export const isXmlElement = (
   isRecord(value.attributes) &&
   Array.isArray(value.children);
 
-/**
- * An element's text as XPath's `string()` reads it from what the view keeps:
- * every text node among its children and its descendants', in document order.
- * With `attribute`, the values of that attribute on it and its descendants
- * instead, in document order, and no text node.
- */
 export const elementText = (element: JsonValue, attribute?: string): string => {
   const parts: string[] = [];
   const pending: JsonValue[] = [element];
@@ -75,7 +60,6 @@ export const elementText = (element: JsonValue, attribute?: string): string => {
   return parts.join("");
 };
 
-/** The field a condition reads from a member, when it is a string; what a path inside it reads is none, since several elements may hold one. */
 const fieldOf = (member: JsonValue, { prefix, key }: Condition) => {
   if (!isRecord(member) || prefix === ">") return undefined;
   const fields = prefix === "@" ? own(member, "attributes") : member;
@@ -83,24 +67,17 @@ const fieldOf = (member: JsonValue, { prefix, key }: Condition) => {
   return typeof value === "string" ? value : undefined;
 };
 
-/** An element's text with save-time leaves removed, so a name around a timestamp still matches after the time changes. */
 const textWithoutStamps = (node: JsonValue): string => {
   if (typeof node === "string") return isTimestamp(node) ? "" : node;
   if (!isRecord(node) || !Array.isArray(node.children)) return "";
   return node.children.map((child) => textWithoutStamps(child)).join("");
 };
 
-/** A child's text as a condition reads it: whitespace collapsed, without a nested save time unless it is only a time. */
 const conditionText = (child: JsonValue): string => {
   const plain = collapseWhitespace(textWithoutStamps(child));
   return plain === "" ? collapseWhitespace(elementText(child)) : plain;
 };
 
-/**
- * Whether an element has a child element named the first step that holds
- * `value` along the rest: at the last step its text, whitespace collapsed,
- * or with `NAME@ATTR` its attribute ATTR. Each element on the way is visited once.
- */
 const elementHolds = (
   element: { readonly children: readonly JsonValue[] },
   steps: readonly string[],
@@ -121,7 +98,6 @@ const elementHolds = (
   );
 };
 
-/** Whether a `>` condition's path inside a member holds its value: in an XML element as `elementHolds` reads it, in a JSON record the string at those keys. */
 const holdsInside = (
   member: JsonValue,
   { key, value }: Condition,
@@ -141,20 +117,27 @@ const holdsInside = (
   return found === value;
 };
 
-/** Whether an array member meets every condition; selectors compare strings only. */
 const selects = (
   member: JsonValue,
   conditions: readonly Condition[],
   format: string | null | undefined,
-) =>
-  isRecord(member) &&
-  conditions.every((condition) =>
-    condition.prefix === ">"
-      ? holdsInside(member, condition, format)
-      : fieldOf(member, condition) === condition.value,
-  );
+): boolean => {
+  if (!isRecord(member)) return false;
+  for (const condition of conditions) {
+    if (condition.prefix === ">") {
+      if (!holdsInside(member, condition, format)) return false;
+      continue;
+    }
+    const fields = condition.prefix === "@" ? member.attributes : member;
+    if (!isRecord(fields)) return false;
+    if (fields[condition.key] !== condition.value) return false;
+    if (!Object.hasOwn(fields, condition.key)) return false;
+    if (condition.prefix === "@" && !Object.hasOwn(member, "attributes"))
+      return false;
+  }
+  return true;
+};
 
-/** Whether a member meets a selector's conditions, or undefined when the string is no selector. */
 export const selectorTest = (
   selector: string,
   format: string | null | undefined,
@@ -163,6 +146,68 @@ export const selectorTest = (
   return conditions === undefined
     ? undefined
     : (member) => selects(member, conditions, format);
+};
+
+interface SelectorMatchSummary {
+  readonly matches: number;
+  readonly first: JsonValue | undefined;
+}
+
+interface PointerCache {
+  readonly pointers: WeakMap<object, Map<string, Located>>;
+  readonly selectors: WeakMap<
+    readonly JsonValue[],
+    Map<string, SelectorMatchSummary>
+  >;
+}
+
+let activePointerCache: PointerCache | undefined;
+
+export const withPointerCache = <T>(callback: () => T): T => {
+  const previous = activePointerCache;
+  activePointerCache = { pointers: new WeakMap(), selectors: new WeakMap() };
+  try {
+    return callback();
+  } finally {
+    activePointerCache = previous;
+  }
+};
+
+const selectorMatches = (
+  items: readonly JsonValue[],
+  token: string,
+  conditions: readonly Condition[],
+  format: string | null | undefined,
+): SelectorMatchSummary => {
+  const cache = activePointerCache?.selectors;
+  if (cache === undefined)
+    return countSelectorMatches(items, conditions, format);
+  let byKey = cache.get(items);
+  if (byKey === undefined) {
+    byKey = new Map();
+    cache.set(items, byKey);
+  }
+  const key = `${String(format)}\u0000${token}`;
+  const cached = byKey.get(key);
+  if (cached !== undefined) return cached;
+  const found = countSelectorMatches(items, conditions, format);
+  byKey.set(key, found);
+  return found;
+};
+
+const countSelectorMatches = (
+  items: readonly JsonValue[],
+  conditions: readonly Condition[],
+  format: string | null | undefined,
+): SelectorMatchSummary => {
+  let matches = 0;
+  let first: JsonValue | undefined;
+  for (const item of items)
+    if (selects(item, conditions, format)) {
+      matches += 1;
+      if (matches === 1) first = item;
+    }
+  return { matches, first };
 };
 
 /**
@@ -177,6 +222,32 @@ export const selectorTest = (
  * read as a selector, so a path's `/` is written `~1`.
  */
 export const locatePointer = (
+  view: JsonValue | null,
+  pointer: string,
+  format: string | null | undefined,
+): Located => {
+  const cache = activePointerCache?.pointers;
+  if (
+    cache === undefined ||
+    view === null ||
+    typeof view !== "object" ||
+    pointer === ""
+  )
+    return locatePointerUncached(view, pointer, format);
+  let byKey = cache.get(view);
+  if (byKey === undefined) {
+    byKey = new Map();
+    cache.set(view, byKey);
+  }
+  const key = `${String(format)}\u0000${pointer}`;
+  const cached = byKey.get(key);
+  if (cached !== undefined) return cached;
+  const located = locatePointerUncached(view, pointer, format);
+  byKey.set(key, located);
+  return located;
+};
+
+const locatePointerUncached = (
   view: JsonValue | null,
   pointer: string,
   format: string | null | undefined,
@@ -213,24 +284,26 @@ export const locatePointer = (
             }
           : { kind: "none", ...steps };
       steps.searched.push(array);
-      const matched = current.filter((item) =>
-        selects(item, conditions, currentFormat),
+      const matched = selectorMatches(
+        current,
+        token,
+        conditions,
+        currentFormat,
       );
-      if (matched.length > 1)
+      if (matched.matches > 1)
         return {
           kind: "unresolved",
-          problem: `${token} matches ${String(matched.length)} members, not one`,
+          problem: `${token} matches ${String(matched.matches)} members, not one`,
           ...steps,
         };
-      if (matched.length === 0) {
+      if (matched.matches === 0) {
         const reason = `${token} matches no member`;
         return position === segments.length - 1
           ? { kind: "none", reason, ...steps }
           : { kind: "unresolved", problem: reason, ...steps };
       }
-      current = matched[0] ?? null;
+      current = matched.first ?? null;
     } else if (isRecord(current) && Object.hasOwn(current, token)) {
-      // The archive entry is metadata until its view is entered.
       if (
         format === "zip" &&
         position === 2 &&
@@ -247,14 +320,8 @@ export const locatePointer = (
 
 const readsChild = ({ prefix }: Condition) => prefix === ">";
 
-/** Marks selector values several members share, which therefore name none. */
 const SHARED = Symbol("shared");
 
-/**
- * A selector's conditions once per field, in field order, so every spelling of
- * one selector reads alike; undefined when two conditions on one field differ,
- * which no member meets.
- */
 const normalSelector = (
   conditions: readonly Condition[],
 ): readonly Condition[] | undefined => {
@@ -270,11 +337,6 @@ const normalSelector = (
     .flatMap((field) => byField.get(field) ?? []);
 };
 
-/**
- * The member each selector among `tokens` names alone, found in one pass over
- * the array per set of fields they read, holding only the values they ask for.
- * A selector reading a child's text, which no one field holds, is matched member by member.
- */
 const selectedMembers = (
   items: readonly JsonValue[],
   tokens: Iterable<string>,
@@ -319,12 +381,6 @@ const selectedMembers = (
   return selected;
 };
 
-/**
- * What pointer tokens name in one value by the evaluator's rules: an own key,
- * an index, or the one member a selector among `tokens` matches. The selectors
- * are resolved together up front, so many cost one pass per set of fields they
- * read, and what is kept grows with the tokens, not with the array.
- */
 export const memberLookup = (
   value: JsonValue | undefined,
   tokens: Iterable<string>,
@@ -337,7 +393,6 @@ export const memberLookup = (
     INDEX.test(token) ? value[Number(token)] : selected.get(token);
 };
 
-/** The value a pointer names, or undefined when it names none or a selector on its way is unresolved. */
 export const resolvePointer = (
   view: JsonValue | null,
   pointer: string,

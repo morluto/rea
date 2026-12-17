@@ -2,7 +2,6 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** Install the packed CLI globally with and without optional dependencies and verify PTY degradation. */
 export async function verifyPackageInstall({
   tarball,
   prefix,
@@ -63,6 +62,7 @@ export async function verifyPackageInstall({
       "install",
       "--global",
       "--ignore-scripts",
+      "--prefer-offline",
       "--omit=optional",
       "--no-audit",
       "--no-fund",

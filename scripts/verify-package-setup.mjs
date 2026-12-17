@@ -272,8 +272,6 @@ const verifySetupApply = async ({
       alignedExecution.status !== 0 ||
       aligned.plannedActions.length !== 0 ||
       aligned.appliedActions.length !== 0 ||
-      // A host setup cannot install Hopper on refuses before planning, so
-      // only a supported host shows the installer.
       second.plannedActions.some(({ kind }) => kind === "install_hopper") !==
         (hopperSetupSupported === true) ||
       second.appliedActions.length !== 0
@@ -290,7 +288,6 @@ const verifySetupApply = async ({
   }
 };
 
-/** Verify the live registration and exact pre-setup backup bytes. */
 export const assertClientConfig = async (cli, configPath, original) => {
   const config = JSON.parse(await readFile(configPath, "utf8"));
   if (
@@ -577,7 +574,6 @@ const verifyUninstall = async ({
     );
 };
 
-/** Verify setup transactions, skill installation, and uninstall for supported hosts. */
 export async function verifyPackageSetup({
   commands,
   cli,

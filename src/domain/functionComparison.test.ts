@@ -643,7 +643,6 @@ describe("function comparison ordering controls", () => {
       expect(
         comparison.dimensions.find((item) => item.dimension === dimension),
       ).toMatchObject({ status: "unchanged" });
-    // Unnamed endpoints in different artifacts have no stable identity.
     expect(
       comparison.dimensions.find((item) => item.dimension === "references"),
     ).toMatchObject({
@@ -1035,7 +1034,6 @@ describe("function comparison normalization and provenance", () => {
     expect(
       compareFunctions(left, at("0x0", "return 1;\n")).function_match,
     ).toMatchObject({ status: "matched", method: "same-entry" });
-    // The same bytes opened at another entry point do not share coordinates.
     expect(
       compareFunctions(left, at("0x100", "return 1;\n")).function_match.method,
     ).not.toBe("same-entry");
@@ -1126,8 +1124,6 @@ describe("function comparison raw-load coordinates", () => {
       basis: "vector-table",
     });
     const left = at(reset, "return 0;\n");
-    // Reset read from the vector table and an entry the caller named load the
-    // same bytes at the same base, so their addresses agree.
     expect(
       compareFunctions(
         left,
@@ -1325,7 +1321,6 @@ describe("function comparison Swift string literals", () => {
           { address: "0x9000", source_address: base, value },
         ],
       });
-    // A name read from below the procedure start has no function offset.
     const unplaced = functionDossierSchema.parse({
       ...withString("0x1000", "before"),
       referenced_names: [
@@ -1776,7 +1771,6 @@ describe("function comparison unnamed reference endpoints", () => {
     expect(reference("0x1010", "0x1010")).toMatchObject({
       status: "unchanged",
     });
-    // Across artifacts the same address does not identify the same target.
     expect(reference("0x1010", "0x1010", ["a", "b"])).toMatchObject({
       status: "unknown",
     });

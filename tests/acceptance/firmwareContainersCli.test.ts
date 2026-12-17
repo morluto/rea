@@ -1,12 +1,15 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
 import {
+  UF2_FLAGS,
+  rp2350WorkaroundBlock,
+  uf2Block,
   RP2040_FAMILY,
   RP2350_ARM_S_FAMILY,
   patternBytes,
@@ -18,6 +21,22 @@ const RP2040_APP = patternBytes(300, 1);
 const RP2350_APP = patternBytes(300, 2);
 const FLASH = Uint8Array.from([1, 2, 3, 4]);
 const OPTION_BYTES = Uint8Array.from([0xaa, 0x55]);
+
+import {
+  inspectInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
+import {
+  artifactExtractionResultSchema,
+  artifactInventoryResultSchema,
+} from "../../src/domain/artifactGraph.js";
+import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+const APP = patternBytes(300, 9);
+const REGION = "family-0xe48bff56/0x10000000-0x1000012b.bin";
+const ABSOLUTE_REGION = "family-0xe48bff57/0x10ffff00-0x10ffffff.bin";
 
 const cases = [
   {
@@ -32,6 +51,21 @@ const cases = [
       "family-0xe48bff56/0x10000000-0x1000012b.bin": RP2040_APP,
       "family-0xe48bff59/0x10000000-0x1000012b.bin": RP2350_APP,
     },
+  },
+  {
+    format: "uf2",
+    name: "workaround.uf2",
+    bytes: uf2File([
+      rp2350WorkaroundBlock(true),
+      ...uf2Image(RP2040_FAMILY, 0x1000_0000, APP),
+    ]),
+    root: {
+      kind: "uf2",
+      family_count: 2,
+      missing_block_count: 0,
+      region_count: 2,
+    },
+    regions: { [REGION]: APP, [ABSOLUTE_REGION]: Buffer.alloc(256, 0xef) },
   },
   {
     format: "dfuse",
@@ -59,7 +93,7 @@ const cases = [
 ] as const;
 
 cliTest.for(cases)(
-  "inventories and extracts $format regions through the compiled CLI",
+  "inventories and extracts $format regions through CLI and compact MCP ($name)",
   async ({ format, name, bytes, root, regions }, { cli }) => {
     const directory = await createTestTempDirectory("rea-firmware-cli-");
     const source = join(directory, name);
@@ -82,79 +116,289 @@ cliTest.for(cases)(
     expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
       "open_binary",
     ]);
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
     });
-    const result = readTemporaryArtifactExtraction(extracted);
-    expect(result.containment_verified).toBe(true);
-    for (const [path, expected] of Object.entries(regions))
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.summary.root_format_metadata).toEqual(
+        graph.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      );
+      expect(summary.summary.source_coverage?.status).toBe(
+        graph.coverage.status,
+      );
+      if (name === "workaround.uf2")
+        expect(summary.limitations).toContainEqual(
+          expect.stringMatching(/RP2350-E10/iu),
+        );
+      const view = await inspectRetainedOccurrences(
+        call,
+        summary.parent_evidence_id,
+        {
+          logical_paths: Object.keys(regions),
+          fields: ["logical_path", "format_metadata"],
+        },
+      );
+      if (view.kind !== "inventory")
+        throw new Error("Expected retained inventory");
+      expect(view.items).toEqual(
+        graph.occurrences
+          .filter((row) => row.logical_path !== ".")
+          .map(
+            ({
+              artifact_id,
+              occurrence_id,
+              parent_occurrence_id,
+              logical_path,
+              format_metadata,
+            }) => ({
+              artifact_id,
+              occurrence_id,
+              parent_occurrence_id,
+              logical_path,
+              format_metadata,
+            }),
+          ),
+      );
+      if (name === "workaround.uf2")
+        expect(view).toMatchObject({
+          items: [
+            {
+              logical_path: REGION,
+              format_metadata: { family_name: "RP2040" },
+            },
+            { logical_path: ABSOLUTE_REGION },
+          ],
+        });
+      const viaMcp = evidenceResult(
+        await call("extract_artifact", {}),
+        artifactExtractionResultSchema,
+      );
+      onTestFinished(() =>
+        rm(viaMcp.output_root, { recursive: true, force: true }),
+      );
+      expect(viaMcp.containment_verified).toBe(true);
+      expect(viaMcp.coverage.status).toBe("complete");
+      const extracted = await cli.run({
+        arguments: ["extract-artifact", source, "--json"],
+        environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+      });
+      const result = readTemporaryArtifactExtraction(extracted);
+      expect(result.containment_verified).toBe(true);
+
+      expect(result.output_root).not.toBe(viaMcp.output_root);
+      for (const [path, expected] of Object.entries(regions)) {
+        const cliBytes = await readFile(join(result.output_root, path));
+        expect(Buffer.compare(cliBytes, expected)).toBe(0);
+        expect(
+          (await readFile(join(viaMcp.output_root, path))).equals(cliBytes),
+        ).toBe(true);
+      }
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);
+cliTest(
+  "preserves valid regions while excluding a UF2 payload overlapping MD5 metadata",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-uf2-md5-mcp-");
+    const path = join(root, "firmware.uf2");
+    const valid = patternBytes(452, 1);
+    const plain = patternBytes(476, 2);
+    await writeFile(
+      path,
+      uf2File([
+        uf2Block({
+          address: 0x1000,
+          payload: valid,
+          blockNo: 0,
+          numBlocks: 3,
+          flags: UF2_FLAGS.md5,
+        }),
+        uf2Block({
+          address: 0x2000,
+          payload: patternBytes(453, 3),
+          blockNo: 1,
+          numBlocks: 3,
+          flags: UF2_FLAGS.md5,
+        }),
+        uf2Block({ address: 0x3000, payload: plain, blockNo: 2, numBlocks: 3 }),
+      ]),
+    );
+    const call = await cli.sharedMcpCall!();
+
+    try {
+      await callOk(call, "open_binary", { path });
+      const inspected = await call("inspect_artifact", {});
+      const inspection = evidenceResult(
+        inspected,
+        artifactInspectionResultSchema,
+      );
+      const viaCli = readArtifactInspection(
+        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+      );
+      expect(inspection.coverage).toEqual(viaCli.inspection.coverage);
+      expect(inspection.coverage.status).toBe("partial");
+      expect(inspection.limitations).toContainEqual(
+        expect.stringMatching(/invalid.*block 1.*MD5/iu),
+      );
+      const extracted = await call("extract_artifact", {});
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
+      const outputRoot = result.output_root;
+      onTestFinished(() => rm(outputRoot, { recursive: true, force: true }));
+      expect(result.coverage.status).toBe("unknown");
       expect(
         Buffer.compare(
-          await readFile(join(result.output_root, path)),
-          expected,
+          await readFile(
+            join(outputRoot, "no-family/0x00001000-0x000011c3.bin"),
+          ),
+          valid,
         ),
       ).toBe(0);
+      expect(
+        Buffer.compare(
+          await readFile(
+            join(outputRoot, "no-family/0x00003000-0x000031db.bin"),
+          ),
+          plain,
+        ),
+      ).toBe(0);
+      await expect(
+        readFile(join(outputRoot, "no-family/0x00002000-0x000021c4.bin")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );
 
-cliTest(
-  "applies strict and record-and-continue policies to a DfuSe suffix CRC",
-  async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-dfuse-crc-cli-");
-    const source = join(directory, "firmware.dfu");
+cliTest.for([0, 0x1234_5678])(
+  "matches DfuSe strict refusal and recorded CRC contradictions across CLI and MCP (%i)",
+  async (declared, { cli }) => {
+    const declaredHex = declared.toString(16).padStart(8, "0");
+    const root = await createTestTempDirectory("rea-dfuse-mcp-");
+    const path = join(root, "firmware.dfu");
     const valid = dfuseFile({
       targets: [
-        { alternateSetting: 0, elements: [{ address: 0, data: FLASH }] },
+        {
+          alternateSetting: 0,
+          name: "Internal Flash",
+          elements: [
+            { address: 0x0800_0000, data: [1, 2, 3, 4] },
+            { address: 0x0800_4000, data: [5, 6] },
+          ],
+        },
+        {
+          alternateSetting: 1,
+          elements: [{ address: 0x1fff_c000, data: [0xaa, 0x55] }],
+        },
       ],
     });
-    const observed = valid.readUInt32LE(valid.length - 4);
+    const computedCrc = valid.readUInt32LE(valid.length - 4);
+    const computedHex = computedCrc.toString(16).padStart(8, "0");
     const corrupt = Buffer.from(valid);
-    corrupt.writeUInt32LE(0x1234_5678, corrupt.length - 4);
-    await writeFile(source, corrupt);
-    const rejected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
+    corrupt.writeUInt32LE(declared, corrupt.length - 4);
+    await writeFile(path, corrupt);
+
+    const strict = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
     });
-    expect(rejected.exitCode).toBe(1);
-    expect(rejected.json).toMatchObject({
-      code: "artifact_integrity_mismatch",
-      details: {
-        logical_path: ".",
-        algorithm: "dfu-crc32",
-        declared_crc32: "12345678",
-        calculated_crc32: observed.toString(16).padStart(8, "0"),
-        unpacked: false,
-      },
-    });
-    const inspected = await cli.run({
-      arguments: [
-        "inspect-artifact",
-        source,
-        "--integrity-policy",
-        "record-and-continue",
-        "--json",
-      ],
-    });
-    const { graph } = readArtifactInspection(inspected);
-    expect(graph.integrity_contradictions).toEqual([
-      expect.objectContaining({
-        logical_path: ".",
-        algorithm: "dfu-crc32",
-        declared_crc32: "12345678",
-        observed_crc32: observed.toString(16).padStart(8, "0"),
-        trust: "observed-untrusted",
-      }),
-    ]);
-    // Extraction applies the same default policy and leaves no output behind.
+    expect(strict.exitCode).toBe(1);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path });
+    try {
+      const rejected = parseMcpToolError(await call("inspect_artifact", {}));
+      for (const error of [strict.json, rejected.error]) {
+        expect(error).toMatchObject({
+          code: "artifact_integrity_mismatch",
+          details: {
+            logical_path: ".",
+            algorithm: "dfu-crc32",
+            declared_crc32: declaredHex,
+            calculated_crc32: computedHex,
+            unpacked: false,
+          },
+        });
+      }
+      const continued = readArtifactInspection(
+        await cli.run({
+          arguments: [
+            "inspect-artifact",
+            path,
+            "--integrity-policy",
+            "record-and-continue",
+            "--json",
+          ],
+        }),
+      );
+      const recorded = await call("inspect_artifact", {
+        integrity_policy: "record-and-continue",
+      });
+      const inspection = evidenceResult(
+        recorded,
+        artifactInspectionResultSchema,
+      );
+      expect(inspection.contradictions).toEqual([
+        expect.objectContaining({
+          algorithm: "dfu-crc32",
+          declared_crc32: declaredHex,
+        }),
+      ]);
+      const graph = artifactInventoryResultSchema.parse(
+        inspection.substeps[0]?.evidence.normalized_result,
+      );
+      expect(graph.integrity_contradictions).toEqual(
+        continued.graph.integrity_contradictions,
+      );
+      expect(inspection.contradictions).toEqual(
+        continued.inspection.contradictions,
+      );
+      const rootOccurrence = graph.occurrences.find(
+        (row) => row.logical_path === ".",
+      );
+      expect(rootOccurrence).toMatchObject({
+        hash_status: "mismatched",
+        limitations: [
+          "Declared integrity metadata contradicts observed bytes.",
+        ],
+        format_metadata: { suffix_crc: declared, computed_crc: computedCrc },
+      });
+      expect(graph.integrity_contradictions).toEqual([
+        expect.objectContaining({
+          occurrence_id: rootOccurrence?.occurrence_id,
+          logical_path: ".",
+          algorithm: "dfu-crc32",
+          declared_crc32: declaredHex,
+          observed_crc32: computedHex,
+          trust: "observed-untrusted",
+        }),
+      ]);
+      expect(graph.limitations).toContainEqual(
+        expect.stringMatching(/1.*integrity.*observed-untrusted/iu),
+      );
+      expect(graph.occurrences.map(({ logical_path }) => logical_path)).toEqual(
+        [
+          ".",
+          "target-0/element-0-0x08000000-0x08000003.bin",
+          "target-0/element-1-0x08004000-0x08004001.bin",
+          "target-1/element-0-0x1fffc000-0x1fffc001.bin",
+        ],
+      );
+    } finally {
+      await callOk(call, "close_binary");
+    }
     const refused = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+      arguments: ["extract-artifact", path, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "artifact_integrity_mismatch",
       details: { logical_path: ".", algorithm: "dfu-crc32" },
     });
-    expect(await readdir(directory)).toEqual(["firmware.dfu"]);
+    expect(await readdir(root)).toEqual(["firmware.dfu"]);
   },
 );

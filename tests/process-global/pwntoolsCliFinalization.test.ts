@@ -290,7 +290,6 @@ it.runIf(supportedHost)(
     if (result.ok)
       throw new Error("Cancelled inspection must not publish success");
     expect(result.error.cause).toBe(reason);
-    // The decoded layout of the selected file survives the cancellation.
     expect(result.error.partialObservation).toMatchObject({
       format: "elf",
       image_type: "ET_REL",
@@ -476,7 +475,6 @@ it.runIf(supportedHost)(
       details: { diagnostics: { primary_error: { code: "cancelled" } } },
     });
     expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    // The decoded layout of the selected file survives the cancellation.
     expect(result.error.partialObservation).toMatchObject({
       format: "elf",
       image_type: "ET_REL",

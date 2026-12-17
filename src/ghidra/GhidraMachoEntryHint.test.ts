@@ -25,7 +25,6 @@ import {
 
 const CANDIDATE = { fileOffset: "0x460", address: "0x100000460" };
 
-/** In-memory reader that records each requested range. */
 const recordingReader = (bytes: Uint8Array) => {
   const reads: { readonly position: number; readonly length: number }[] = [];
   const read: GhidraSnapshotRangeReader = (position, length) => {

@@ -48,7 +48,6 @@ import {
   toolEffects,
 } from "./toolEffects.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
@@ -76,7 +75,6 @@ const session = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Session-owned Evidence bundle export options. */
 export const exportEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path for the exported evidence bundle; relative paths are rejected.",
@@ -86,7 +84,6 @@ export const exportEvidenceBundleInputSchema = z.strictObject({
 
 export { OPEN_BINARY_TOOL_CONTRACT };
 
-/** Target lifecycle tools available only on the long-lived MCP adapter. */
 export const SESSION_TOOL_CONTRACTS = [
   OPEN_BINARY_TOOL_CONTRACT,
   session(
@@ -167,7 +164,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_artifacts",
     artifactInspectionEffects,
-    'Compare complete artifact inventories by occurrence path, content identity, metadata and graph relations; root . identifies the outer container separately. Accepts complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact/nested inventory/retained summary, {kind:"evidence-file",path:"/absolute/bundle.json"} with optional evidence_id, or {kind:"path",path:"/absolute/dir"} to inventory a file or directory in place. Summaries resolve to their complete parent in that session/source bundle; summary facts alone are insufficient. Returns every delta inline with both source identities; coverage gaps remain truncated or unknown, never equivalence. Includes FIT and legacy uImage components.',
+    'Compare complete artifact inventories by occurrence path, content identity, metadata and graph relations; root . identifies the outer container separately. Accepts complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact/nested inventory/retained summary, {kind:"evidence-file",path:"/absolute/bundle.json"} with optional evidence_id, or {kind:"path",path:"/absolute/dir"} to inventory a file or directory in place. Summaries resolve to their complete parent in that session/source bundle; summary facts alone are insufficient. Omitted detail or complete returns every recorded delta with both source identities. detail summary returns counts, status, manifest IDs and a parent_evidence_id for the complete comparison. To page changes, use inspect_analysis_view with kind artifact-comparison, offset, and limit. Coverage gaps remain truncated or unknown, never equivalence. Includes FIT and legacy uImage components.',
     artifactComparisonInputSchema,
   ),
   session(
@@ -191,7 +188,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_bundles",
     toolEffects({ mutatesSession: true }),
-    "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline.",
+    "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline. Detail summary returns status, counts, bundle digests and a parent_evidence_id. Page retained changes with inspect_analysis_view kind bundle-comparison, offset, and limit.",
     bundleComparisonMcpInputSchema,
   ),
   session(

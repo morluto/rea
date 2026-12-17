@@ -10,6 +10,8 @@ import {
   evidenceBundleForTarget,
   parseEvidenceBundle,
   safeParseEvidenceBundle,
+  safeParseImmutableEvidenceBundle,
+  safeParseOwnedEvidenceBundle,
 } from "./evidenceBundle.js";
 import {
   createResidualUnknown,
@@ -38,6 +40,10 @@ describe("artifact manifest projection", () => {
       },
     );
     const bundle = createImmutableEvidenceBundle([record]);
+    expect(evidenceBundleForTarget(bundle, targetDigest, "immutable")).toBe(
+      bundle,
+    );
+    expect(evidenceBundleForTarget(bundle, targetDigest)).not.toBe(bundle);
     expect(bundle.artifacts).toEqual([
       {
         digest: { sha256: targetDigest },
@@ -49,6 +55,38 @@ describe("artifact manifest projection", () => {
     expect(restored.records[0]?.evidence_id).toBe(record.evidence_id);
     expect(evidenceBundleForTarget(restored, targetDigest)).toEqual(bundle);
   });
+});
+
+it("borrows only exclusively owned bundle payloads and validates their JSON", () => {
+  const record = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "observe",
+    parameters: {},
+    result: { nested: [{ observed: true }] },
+  });
+  const input = structuredClone(createEvidenceBundle([record]));
+  const payload = input.records[0]!.normalized_result;
+  const borrowed = safeParseOwnedEvidenceBundle(input, true);
+  expect(borrowed.ok).toBe(true);
+  if (!borrowed.ok) throw borrowed.error;
+  expect(borrowed.value.records[0]!.normalized_result).toBe(payload);
+  expect(Object.isFrozen(payload)).toBe(true);
+  const shared = structuredClone(createEvidenceBundle([record]));
+  const detached = safeParseImmutableEvidenceBundle(shared);
+  expect(detached.ok).toBe(true);
+  if (!detached.ok) throw detached.error;
+  expect(detached.value.records[0]!.normalized_result).not.toBe(
+    shared.records[0]!.normalized_result,
+  );
+  expect(Object.isFrozen(shared.records[0]!.normalized_result)).toBe(false);
+  const invalid = {
+    ...shared,
+    records: [
+      { ...shared.records[0]!, normalized_result: { value: Infinity } },
+    ],
+  };
+  const rejected = safeParseOwnedEvidenceBundle(invalid, true);
+  expect(rejected).toEqual(safeParseImmutableEvidenceBundle(invalid));
+  expect(rejected.ok).toBe(false);
 });
 
 describe("evidence bundle failure classification", () => {
@@ -233,6 +271,13 @@ describe("evidenceBundleForTarget", () => {
       ),
     );
     const projected = evidenceBundleForTarget(bundle, targetDigest);
+    const immutable = createImmutableEvidenceBundle(
+      bundle.records,
+      bundle.unknowns,
+    );
+    expect(
+      evidenceBundleForTarget(immutable, targetDigest, "immutable"),
+    ).toEqual(projected);
     expect(parseEvidenceBundle(projected)).toEqual(
       createEvidenceBundle([first.evidence, update], [first.unknown, resolved]),
     );

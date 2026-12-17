@@ -47,6 +47,7 @@ function run(overrides: Record<string, unknown> = {}) {
     conclusion: "success",
     path: ".github/workflows/ci.yml@main",
     event: "schedule",
+    run_attempt: 1,
     created_at: new Date(now - 120_000).toISOString(),
     head_sha: validSha,
     head_branch: "main",
@@ -148,7 +149,13 @@ async function decide(
 }
 
 it("reuses only a recent trusted full qualification for the exact default-branch SHA", async () => {
-  const { decision, outputText } = await decide();
+  const { decision, outputText } = await decide(
+    undefined,
+    run({
+      repository: { id: 1, full_name: "Example/REA" },
+      head_repository: { id: 1, full_name: repository },
+    }),
+  );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
   expect(Object.keys(decision).sort()).toEqual([
     "reason",
@@ -184,6 +191,21 @@ const rejectedCandidates: Array<
   ],
   ["expired", () => artifact({ expired: true }), run],
   [
+    "foreign run repository ID",
+    artifact,
+    () => run({ repository: { id: 2, full_name: repository } }),
+  ],
+  [
+    "foreign run repository name",
+    artifact,
+    () => run({ repository: { id: 1, full_name: "other/rea" } }),
+  ],
+  [
+    "foreign run head repository ID",
+    artifact,
+    () => run({ head_repository: { id: 2, full_name: repository } }),
+  ],
+  [
     "foreign repository",
     () =>
       artifact({
@@ -211,6 +233,26 @@ const rejectedCandidates: Array<
     "untrusted workflow",
     artifact,
     () => run({ path: ".github/workflows/release.yml" }),
+  ],
+  [
+    "receipt older than the workflow",
+    () => artifact({ created_at: new Date(now - 180000).toISOString() }),
+    run,
+  ],
+  [
+    "receipt left over from a previous attempt",
+    artifact,
+    () =>
+      run({
+        run_attempt: 2,
+        run_started_at: new Date(now - 30000).toISOString(),
+      }),
+  ],
+  ["rerun without a verifiable start", artifact, () => run({ run_attempt: 2 })],
+  [
+    "receipt without a verified producer attempt",
+    artifact,
+    () => run({ run_attempt: undefined }),
   ],
   ["failed run", artifact, () => run({ conclusion: "failure" })],
   [
@@ -383,6 +425,11 @@ it("never writes a fresh receipt for a reused scheduled qualification", async ()
 
 it.each([
   ["missing receipt run", { qualification_run_id: "" }, "schedule"],
+  [
+    "the current run as its own receipt",
+    { qualification_run_id: "100" },
+    "schedule",
+  ],
   ["selected validation lane", { sqlite: "true" }, "schedule"],
   ["manual dispatch", {}, "workflow_dispatch"],
 ] as const)(
@@ -421,7 +468,6 @@ it("allows warm main-push tier only on push with code-only cache warming and req
   });
   expect(await readFile(passed.output, "utf8")).not.toContain("receipt_");
 
-  // Missing build fails closed on warm push.
   const missingBuild = await requiredRun(warmChanges, {
     event: "push",
     failed: "build",
@@ -431,7 +477,6 @@ it("allows warm main-push tier only on push with code-only cache warming and req
     stderr: expect.stringContaining("build"),
   });
 
-  // Warm tier is rejected on pull_request and when extra lanes are selected.
   const onPr = await requiredRun(warmChanges, { event: "pull_request" });
   await expect(onPr.result).rejects.toMatchObject({
     code: 1,
@@ -469,12 +514,10 @@ it("records a fast-sweep receipt on scheduled fast runs without letting it satis
   );
   expect(receipt).toMatchObject({ schemaVersion: 1, tier: "fast" });
 
-  // A fast-sweep artifact must NOT satisfy a full qualification lookup.
   const fastArtifact = artifact({ name: "ci-fast-sweep-v1" });
   const fullLookup = await decide(fastArtifact, run());
   expect(fullLookup.decision).toMatchObject({ run_full: true });
 
-  // A scheduled fast sweep without the portable suite (code=false) fails closed.
   const withoutCode = await requiredRun(
     { ...fastChanges, code: "false", docs: "true" },
     { event: "schedule" },
@@ -503,7 +546,6 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     listFiles: () => [],
     readFiles: () => new Map(),
   };
-  // Prose-only diff since ancestor still selects code for the portable suite.
   const proseOnly = planChanges(
     {
       event: "schedule",
@@ -520,7 +562,6 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
   expect(proseOnly.docs).toBe(true);
   expect(proseOnly.sqlite).toBe(false);
 
-  // Missing baseline selects every canonical lane so providers cannot be skipped.
   const missingBaseline = planChanges(
     {
       event: "schedule",
@@ -532,7 +573,10 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     },
     repo,
   );
-  expect(missingBaseline.tier).toBe("fast");
+  expect(missingBaseline).toMatchObject({
+    tier: "fast",
+    reasons: ["No valid successful baseline ancestor"],
+  });
   for (const flag of CI_FLAGS) expect(missingBaseline[flag]).toBe(true);
 });
 
@@ -542,4 +586,15 @@ it("reuses verified qualification when the run reports different repository casi
     run({ head_repository: { full_name: "Example/REA" } }),
   );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+});
+
+it("reuses a recent receipt uploaded after the rerun began", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({
+      run_attempt: 2,
+      run_started_at: new Date(now - 90000).toISOString(),
+    }),
+  );
+  expect(decision.run_full).toBe(false);
 });

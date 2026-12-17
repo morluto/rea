@@ -31,8 +31,6 @@ const expectNoTimingHistory = (root: string) =>
     code: "ENOENT",
   });
 
-// Each report invocation owns its CI state and summary destination. Inherited
-// workflow flags must not change fixture outcomes or append to the real job.
 const executeTimingReport = async (
   root: string,
   environment: NodeJS.ProcessEnv = {},
@@ -148,8 +146,6 @@ const needsValue = (
     ? String(conditionValue(expression, { needs }))
     : expression;
 
-// The selected PR matrix runs source tests itself. Only a complete fast
-// suite needs a separate source result, on both PRs and scheduled runs.
 async function expectShardResults(
   command: string,
   gate: Record<string, string>,
@@ -188,9 +184,27 @@ async function expectShardResults(
             SOURCE_RESULT: needsValue(gate.SOURCE_RESULT, needs),
           },
         });
-        if (shard === "success" && (!requireSource || source === "success"))
-          await expect(check, scenario).resolves.toMatchObject({ stderr: "" });
-        else await expect(check, scenario).rejects.toMatchObject({ code: 1 });
+        const annotations = [];
+        if (shard !== "success")
+          annotations.push(
+            `::error::Selected portable test shards ended with ${shard || "missing"}.\n`,
+          );
+        if (requireSource && source !== "success")
+          annotations.push(
+            `::error::Required source tests ended with ${source || "missing"}.\n`,
+          );
+        if (annotations.length === 0) {
+          await expect(check, scenario).resolves.toMatchObject({
+            stdout: "",
+            stderr: "",
+          });
+        } else {
+          await expect(check, scenario).rejects.toMatchObject({
+            code: 1,
+            stdout: annotations.join(""),
+            stderr: "",
+          });
+        }
       }
     }
   }
@@ -203,7 +217,7 @@ async function expectShardResults(
         SHARD_RESULT: "skipped",
       },
     }),
-  ).resolves.toMatchObject({ stderr: "" });
+  ).resolves.toMatchObject({ stdout: "", stderr: "" });
 }
 
 it("applies default success to step conditions without changing environment values", () => {
@@ -355,7 +369,7 @@ it("keeps diagnostics available after a failed merge when results exist", async 
 });
 
 it("publishes timing history only for complete runs on the default branch", async () => {
-  const { test, build } = await workflow();
+  const { test } = await workflow();
   const uploads = test.steps.filter(
     (step) =>
       step.with?.name === "test-timings-${{ needs.changes.outputs.tier }}",
@@ -380,7 +394,6 @@ it("publishes timing history only for complete runs on the default branch", asyn
     ["workflow_dispatch", "stable", "refs/heads/feature", false],
     ["push", "stable", "refs/heads/main", false],
     ["push", "stable", "refs/tags/stable", false],
-    // Isolate event restrictions even when the ref matches.
     ["pull_request", "main", "refs/heads/main", false],
     ["pull_request_target", "main", "refs/heads/main", false],
     ["workflow_call", "main", "refs/heads/main", false],
@@ -430,8 +443,10 @@ it("publishes timing history only for complete runs on the default branch", asyn
     for (const tier of ["warm", "reused"])
       expect(publishes(tier), scenario).toBe(false);
   }
+});
 
-  const buildSteps = build.steps;
+it("downloads trusted reports into distinct paths and carries them to test shards", async () => {
+  const buildSteps = (await workflow()).build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
   );
@@ -441,14 +456,31 @@ it("publishes timing history only for complete runs on the default branch", asyn
     CI_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     CI_TIMING_TIER: "${{ needs.changes.outputs.tier }}",
   });
-  const download = buildSteps.find(
-    (step) => step.name === "Download previous timing report",
+  const downloads = buildSteps.filter(
+    (step) => step.with?.name === "${{ steps.history.outputs.artifact-name }}",
   );
-  expect(download?.with?.name).toBe(
-    "${{ steps.history.outputs.artifact-name }}",
+  expect(downloads).toHaveLength(3);
+  for (const [index, download] of downloads.entries()) {
+    const directory =
+      index === 0
+        ? ".cache/ci-test-history"
+        : `.cache/ci-test-history/previous-${index + 1}`;
+    expect(download.if).toBe(
+      `fromJSON(steps.history.outputs.run-ids || '[]')[${index}] != null`,
+    );
+    expect(download.with?.["run-id"]).toBe(
+      `\${{ fromJSON(steps.history.outputs.run-ids)[${index}] }}`,
+    );
+    expect(download.with?.path).toBe(directory);
+  }
+  const runtime = buildSteps.find(
+    (step) => step.with?.name === "rea-test-runtime",
   );
-  expect(download?.with?.["run-id"]).toBe(
-    "${{ steps.history.outputs.run-id }}",
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/test-results.json",
+  );
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/previous-*/test-results.json",
   );
 });
 
@@ -533,7 +565,6 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   await expectNoTimingHistory(root);
 });
 
-// Let the real reporter decide whether the workflow supplied enough coverage.
 async function inventoryReport(root: string) {
   const env = (await workflow()).test.steps.find(isTestReport)?.env;
   if (!env) throw new Error("Missing portable test report environment");
@@ -696,21 +727,23 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
       stderr: expect.stringContaining("Invalid Windows test coverage report"),
     });
   }
-  await writeFile(
-    report,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      root: windowsRoot,
-      files: [
-        { name: file, state: "skipped" },
-        { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
-      ],
-    }),
-  );
-  await expect(verify()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Duplicate Windows test coverage"),
-  });
+  for (const alias of [file, file.toUpperCase()]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [
+          { name: alias, state: "skipped" },
+          { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
+        ],
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Duplicate Windows test coverage"),
+    });
+  }
   for (const state of ["skipped", "passed"]) {
     await writeFile(
       report,
@@ -756,7 +789,6 @@ it("selects the Python producer job from the CI tier and scope outputs", async (
       ["full", "false", "false", null],
       ["warm", "true", "false", null],
       ["reused", "false", "false", null],
-      // Vary each scope separately to isolate the job guards from the planner.
       ["fast", "false", "true", "python"],
       ["full", "false", "true", null],
       ["full", "true", "false", "static-deep"],
@@ -1116,7 +1148,6 @@ it("recovers complete module costs from real blob reports without executing test
   expect(failedRun.summary).toContain('- "sample.test.js"');
   expect(failedRun.stdout).toContain("Failed test modules reported: 1.");
   expect(failedRun.stdout).toContain('- "sample.test.js"');
-  // A successful workflow status cannot override the failed blob merge report.
   await expect(executeTimingReport(root)).rejects.toMatchObject({ code: 1 });
   const rejectedSummary = await readFile(join(root, "summary.md"), "utf8");
   expect(rejectedSummary).toContain("## Merged test diagnostics");
@@ -1249,9 +1280,7 @@ it("verifies exactly the selected subset and never publishes it as timing histor
   expect(passed.summary).toContain("Portable tests: 2 selected files.");
   expect(passed.summary).toContain("is not a successful timing baseline");
   expect(passed.summary).not.toContain("Successful timing history");
-  // A subset is not a complete-suite timing baseline.
   await expectNoTimingHistory(root);
-  // Missing, unplanned (even if tracked) and duplicate files fail.
   for (const names of [
     ["src/a.test.ts"],
     ["src/a.test.ts", "tests/b.test.ts", "tests/unselected.test.ts"],
@@ -1260,7 +1289,6 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     await expect(run(names)).rejects.toMatchObject({
       stderr: expect.stringContaining("Incomplete selected test inventory"),
     });
-  // A full plan keeps the complete tracked inventory and its history.
   const full = { version: 3, mode: "full", reason: "Shared" };
   await expect(
     run(["src/a.test.ts", "tests/b.test.ts"], full),
@@ -1271,7 +1299,6 @@ it("verifies exactly the selected subset and never publishes it as timing histor
   await expect(readFile(timingHistoryPath(root), "utf8")).resolves.toContain(
     "tests/unselected.test.ts",
   );
-  // An unreadable plan fails closed.
   for (const plan of [
     { ...selection, version: 2 },
     { ...selection, files: [] },

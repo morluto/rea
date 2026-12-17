@@ -7,8 +7,6 @@ import { runAdbCapture } from "./AdbCommand.js";
 const resources = new ArtifactResourceScope();
 afterAll(() => resources.close());
 
-// Exercise the real subprocess capture and public error projection, substituting
-// only the bring-your-own executable. These are not Android-device checks.
 it.each([
   {
     name: "overflow",

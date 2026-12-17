@@ -1,5 +1,7 @@
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { z } from "zod";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import type { WebNetworkCapture } from "../webNetworkCapture.js";
 import {
   qlogCaptureFactsSchema,
   type QlogCaptureFacts,
@@ -22,7 +24,6 @@ export const qlogSummarySchema = qlogViewContextSchema.extend({
   incomplete_fact_record_count: z.int().nonnegative(),
 });
 
-/** Select retained trace facts without copying event inventories or every contribution. */
 const pageRequestShape = analysisViewPageFields("qlog");
 const traceRequestShape = {
   ...pageRequestShape,
@@ -71,7 +72,6 @@ const streamSummarySchema = streamSchema
     covered_range_count: z.int().nonnegative(),
     reported_final_size_count: z.int().nonnegative(),
   });
-/** Each page advertises exactly the retained item contract for its facet. */
 export const qlogViewPageSchema = z.discriminatedUnion("facet", [
   facetPage("traces", z.array(traceSummarySchema)),
   facetPage("streams", z.array(streamSummarySchema)),
@@ -82,6 +82,48 @@ export const qlogViewPageSchema = z.discriminatedUnion("facet", [
   facetPage("final-sizes", streamSchema.shape.reported_final_sizes),
 ]);
 type QlogViewPage = z.output<typeof qlogViewPageSchema>;
+type QlogCapture = Extract<WebNetworkCapture, { format: "qlog" }>;
+type Trace = QlogCaptureFacts["traces"][number];
+type Stream = Trace["streams"][number];
+
+const indexTraceStreams = (trace: Trace) => {
+  const directions = {
+    sent: new Map<string, Stream | null>(),
+    received: new Map<string, Stream | null>(),
+  };
+  for (const stream of trace.streams) {
+    const index = directions[stream.direction];
+    index.set(stream.stream_id, index.has(stream.stream_id) ? null : stream);
+  }
+  return directions;
+};
+
+const indexedStreams = cachedImmutableJsonIndex(
+  (_capture: QlogCapture) =>
+    new WeakMap<Trace, ReturnType<typeof indexTraceStreams>>(),
+);
+
+const selectStream = (
+  capture: QlogCapture,
+  trace: Trace,
+  view: Pick<Stream, "stream_id" | "direction">,
+): Stream | undefined => {
+  const indexes = indexedStreams(capture);
+  if (indexes !== undefined) {
+    let index = indexes.get(trace);
+    if (index === undefined) {
+      index = indexTraceStreams(trace);
+      indexes.set(trace, index);
+    }
+    return index[view.direction].get(view.stream_id) ?? undefined;
+  }
+  const selected = trace.streams.filter(
+    (stream) =>
+      stream.stream_id === view.stream_id &&
+      stream.direction === view.direction,
+  );
+  return selected.length === 1 ? selected[0] : undefined;
+};
 
 export const summarizeQlogCapture = (qlog: QlogCaptureFacts) => {
   const { traces, ...context } = qlog;
@@ -124,11 +166,10 @@ const summarizeStream = ({
   reported_final_size_count: reported_final_sizes.length,
 });
 
-/** Array offsets refer to retained facts, whose scope remains all recorded events. */
 export const projectQlogCapturePage = <
   Shared extends { readonly parent_evidence_id: string },
 >(
-  qlog: QlogCaptureFacts,
+  capture: QlogCapture,
   view: QlogViewRequest,
   shared: Shared,
 ): Result<
@@ -141,7 +182,7 @@ export const projectQlogCapturePage = <
   },
   AnalysisError
 > => {
-  const { traces, ...context } = qlog;
+  const { traces, ...context } = capture.qlog;
   const envelope = { ...shared, kind: "qlog" as const, view, context };
   const select = createByteBoundedFacetSelector(view, envelope, "qlog");
 
@@ -166,18 +207,13 @@ export const projectQlogCapturePage = <
   if (view.facet === "incomplete-records")
     return select(view.facet, trace.incomplete_fact_records, identity);
 
-  const streams = trace.streams.filter(
-    (stream) =>
-      stream.stream_id === view.stream_id &&
-      stream.direction === view.direction,
-  );
-  if (streams.length !== 1)
+  const stream = selectStream(capture, trace, view);
+  if (stream === undefined)
     return invalidAnalysisView(
       "Select one unambiguous retained stream ID and direction within the trace.",
       "stream_id",
     );
 
-  const stream = streams[0]!;
   if (view.facet === "contributions")
     return select(view.facet, stream.contributions, identity);
   if (view.facet === "ranges")

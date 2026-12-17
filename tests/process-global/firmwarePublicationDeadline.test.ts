@@ -247,8 +247,6 @@ test("keeps each queued request's independent analysis and publication budgets",
   await expectProviderLaunchCleanup(fixture.launches);
 });
 
-// A selected analysis_timeout_ms governs the owned command, not the default:
-// time past the default elapses inside the command and analysis completes.
 test("uses a selected analysis deadline above the default inside an owned command", async () => {
   const fixture = await firmwareFixture();
   const advance = phaseClock();

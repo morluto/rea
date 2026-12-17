@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import { randomUUID } from "node:crypto";
 
@@ -58,7 +59,6 @@ const isStorageEvent = (
   event !== undefined &&
   (STORAGE_EVENT_METHODS as readonly string[]).includes(event.method);
 
-/** The nested transport's envelope: a command reply or an event message. */
 const nestedProtocolMessage = z.object({
   id: z.number().optional(),
   method: z.string().optional(),
@@ -71,7 +71,6 @@ type PausedCallFrames = Extract<
   { success: true }
 >["data"];
 
-/** Private seeding needs every identity member a registered payload may leave unknown. */
 const required = <T>(value: T | undefined, method: string): T => {
   if (value === undefined)
     throw new TypeError(`${method} declared a malformed payload.`);
@@ -89,7 +88,6 @@ const storageContext = (
   facts: CdpEventPayload<"Runtime.executionContextCreated">["facts"],
 ): StorageContext => {
   const method = "Runtime.executionContextCreated";
-  // A supplied frame claim must be a string; the empty spelling stays as reported.
   if (
     facts.frameClaim.state === "invalid" &&
     facts.frameClaim.frameId === undefined
@@ -112,7 +110,6 @@ type StorageSeed = {
 interface StorageTarget {
   readonly parentId: string | undefined;
   readonly topLevelTargetId: string;
-  /** Replies of registered commands are admitted by their result schemas. */
   readonly send: <M extends CdpCommand>(
     method: M,
     params?: CdpCommandParams<M>,
@@ -138,7 +135,6 @@ export type PlaywrightScenarioStorageCleanup = {
   readonly loadingStopped: boolean;
 };
 
-/** Owns pre-script storage seeding and its CDP instrumentation for one scenario. */
 export class PlaywrightScenarioStorage {
   readonly #seeds = new Map<string, StorageSeed>();
   readonly #initializedLocal = new Set<string>();
@@ -199,7 +195,7 @@ export class PlaywrightScenarioStorage {
         signal,
       );
     } catch (cause: unknown) {
-      if (signal?.aborted === true) {
+      if (isAborted(signal)) {
         let detached = false;
         const lateCleanup = async (): Promise<void> => {
           let session: PlaywrightCdpSession;
@@ -397,8 +393,6 @@ export class PlaywrightScenarioStorage {
           if (!event.payload.success) throw event.payload.error;
           const pause = event.payload.data;
           const frame = pause.callFrames[0];
-          // CDP resume is target-wide, so identify our private seed frame before
-          // doing any work that will resume the paused target.
           if (
             frame === undefined ||
             !target.scripts.has(frame.location.scriptId)
@@ -449,15 +443,12 @@ export class PlaywrightScenarioStorage {
       return;
     }
     if (reply.method === undefined) return;
-    // A child session's events are admitted by the same registered schemas.
     const registered = registeredCdpEvent(reply.method, reply.params);
     if (isStorageEvent(registered)) this.event(sessionId, registered);
   }
 
   private fail(cause: unknown): void {
     this.#generation += 1;
-    // A child command deadline is already the caller-facing failure. Storing
-    // it keeps the command name, selected deadline, and recovery advice.
     this.#failure ??=
       cause instanceof CdpMalformedReply ||
       (cause instanceof BrowserObservationError && cause.reason === "timeout")
@@ -482,9 +473,6 @@ export class PlaywrightScenarioStorage {
       throw new Error(
         "The private storage seed frame has no execution context or frame identity.",
       );
-    // Some Chrome builds leave an isolated world's origin empty. The frame's
-    // security origin is authoritative; neither its URL nor its opaque storage
-    // key establishes the document principal (for example, inherited origins).
     const origin =
       context.origin === ""
         ? await this.frameOrigin(target, frameId)
@@ -576,7 +564,7 @@ export class PlaywrightScenarioStorage {
         "Storage initialization and debugger resume both failed",
         { cause: primaryFailure },
       );
-    if (this.signal?.aborted === true && resumeFailure === undefined) return;
+    if (isAborted(this.signal) && resumeFailure === undefined) return;
     if (hasPrimaryFailure) throw primaryFailure;
     if (resumeFailure !== undefined) throw resumeFailure;
   }
@@ -611,7 +599,6 @@ export class PlaywrightScenarioStorage {
             },
             timeoutMs,
           );
-          // Delivery through the root session and the nested reply share one deadline.
           const [, result] = await withScenarioCommandDeadline(
             () => Promise.all([sent, reply]),
             timeoutMs,
@@ -643,7 +630,7 @@ export class PlaywrightScenarioStorage {
           await this.initializeTarget(target);
       } catch (cause: unknown) {
         if (
-          this.signal?.aborted !== true &&
+          !isAborted(this.signal) &&
           !this.#closed &&
           this.#targets.get(sessionId) === target
         )
@@ -663,7 +650,7 @@ export class PlaywrightScenarioStorage {
         target.waitingForDebugger = false;
       } catch (cause: unknown) {
         if (
-          this.signal?.aborted !== true &&
+          !isAborted(this.signal) &&
           !this.#closed &&
           this.#targets.get(sessionId) === target
         )
@@ -770,10 +757,7 @@ export class PlaywrightScenarioStorage {
           ]),
         STORAGE_CLEANUP_TIMEOUT_MS,
       );
-    } catch {
-      // Detaching the owning CDP session below is the terminal release for
-      // scripts, breakpoints, debugger state, and attached child sessions.
-    }
+    } catch {}
 
     let detach = this.#detachPromise;
     if (detach === undefined) {

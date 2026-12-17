@@ -131,9 +131,12 @@ describe("Turbo snapshot retention", () => {
     ).toEqual([1, 2]);
   });
 
-  it("keeps two generations of the deep and Knip snapshot families", () => {
+  it.each([
+    "knip-meta-v1-Linux-",
+    "knip-meta-v2-Linux-X64-",
+    "knip-meta-v2-Linux-ARM64-",
+  ])("keeps two generations of deep and Knip snapshots for %s", (knip) => {
     const deep = "rea-static-deep-v1-Linux-X64-";
-    const knip = "knip-meta-v1-Linux-";
     expect(
       selectPrefixDeletions(
         [
@@ -189,6 +192,9 @@ describe("Turbo snapshot retention", () => {
     ).toThrow(/one Turbo family/u);
     expect(() =>
       selectPrefixDeletions([], { prefix: "knip-meta-v1-" }),
+    ).toThrow(/one Turbo family/u);
+    expect(() =>
+      selectPrefixDeletions([], { prefix: "knip-meta-v2-Linux-" }),
     ).toThrow(/one Turbo family/u);
     expect(() =>
       selectPrefixDeletions(
@@ -488,8 +494,7 @@ describe("cache listing and retention", () => {
               : query.get("sort") === "created_at" &&
                   query.get("direction") === "desc"
                 ? [cache(101, `${prefix}last`, "2026-10-20T00:00:00Z")]
-                : // Restoring the last entry moves it to the front under the API default.
-                  [cache(100, `${prefix}99`, "2026-10-20T01:00:00Z")],
+                : [cache(100, `${prefix}99`, "2026-10-20T01:00:00Z")],
         };
       },
       repository,
@@ -679,6 +684,94 @@ it.each([
         },
       }),
     ).rejects.toThrow("invalid timestamp");
+    expect(deleted).toEqual([]);
+  },
+);
+
+it.each([
+  ["conflicting", "1", "3"],
+  ["identical", "3", "3"],
+] as const)(
+  "rejects duplicate cache families with %s keep keys before reads or deletes",
+  async (_label, first, second) => {
+    const family = "rea-static-v1-Linux-X64-";
+    const page = [1, 2, 3].map((id) =>
+      cache(id, family + id, "2026-10-20T0" + id + ":00:00Z"),
+    );
+    const removed: number[] = [];
+    let reads = 0;
+    await expect(
+      retainCaches({
+        repository: "fixture/rea",
+        families: [
+          { prefix: family, keepKey: family + first },
+          { prefix: family, keepKey: family + second },
+        ],
+        request: async () => {
+          reads++;
+          return { total_count: page.length, actions_caches: page };
+        },
+        deleteCache: async (id) => {
+          removed.push(id);
+        },
+      }),
+    ).rejects.toThrow("Duplicate cache retention prefix");
+    expect(removed).toEqual([]);
+    expect(reads).toBe(0);
+  },
+);
+
+it.each([
+  {
+    inventory: "another Turbo family",
+    second: "rea-portable-build-v2-Linux-X64-",
+    dedupeNpmDownloads: false,
+  },
+  {
+    inventory: "the npm download inventory",
+    second: "npm-download-",
+    dedupeNpmDownloads: true,
+  },
+])(
+  "aborts all retention when one cache ID also appears in $inventory",
+  async ({ second, dedupeNpmDownloads }) => {
+    const first = "rea-static-v1-Linux-X64-";
+    const firstFamily = { prefix: first, keepKey: first + "1" };
+    const inventories = new Map([
+      [first, [cache(1, first + "1", "2026-10-20T01:00:00Z")]],
+      [
+        second,
+        [1, 2, 3].map((id) =>
+          cache(
+            id,
+            dedupeNpmDownloads ? second + "Linux-x64-lock" : second + id,
+            "2026-10-20T0" + id + ":00:00Z",
+          ),
+        ),
+      ],
+    ]);
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository: "owner/rea",
+        families: dedupeNpmDownloads
+          ? [firstFamily]
+          : [firstFamily, { prefix: second }],
+        dedupeNpmDownloads,
+        request: async (_method, endpoint) => {
+          const prefix = new URL(
+            endpoint,
+            "https://example.test",
+          ).searchParams.get("key");
+          const actions_caches = inventories.get(prefix ?? "");
+          if (!actions_caches) throw new Error("Unexpected cache inventory");
+          return { total_count: actions_caches.length, actions_caches };
+        },
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow("multiple cache families");
     expect(deleted).toEqual([]);
   },
 );

@@ -10,7 +10,6 @@ import { isRecord } from "../../kernel/isRecord.js";
 
 const MAX_LISTED = 100;
 
-/** What changed between two readable versions of one state file. */
 export interface DesktopStateDifference {
   readonly kind: "lines" | "values" | "keys" | "rows" | "content";
   readonly added: readonly string[];
@@ -19,20 +18,16 @@ export interface DesktopStateDifference {
   readonly added_count: number;
   readonly removed_count: number;
   readonly changed_count: number;
-  /** False when either view was truncated, so absences may be outside the sample. */
   readonly complete: boolean;
 }
 
-/** Longest JSON pointer listed; a longer one is only counted, so deep paths never fill the lists. */
 const MAX_LISTED_POINTER = 4096;
 
-/** Values found so far of one kind: the first pointers, and how many. */
 interface Found {
   readonly listed: string[];
   count: number;
 }
 
-/** The pointer being walked, as escaped segments and its length in characters. */
 interface PointerPath {
   readonly segments: string[];
   length: number;
@@ -49,23 +44,17 @@ const countListed = (into: Found, value: string, count = 1): void => {
 const pointerOf = (path: PointerPath): string =>
   path.segments.map((segment) => `/${segment}`).join("");
 
-/** Count a value, building its pointer only when it is listed. */
 const note = (into: Found, path: PointerPath): void => {
   into.count += 1;
   if (into.listed.length < MAX_LISTED && path.length <= MAX_LISTED_POINTER)
     into.listed.push(pointerOf(path));
 };
 
-/**
- * A value's own entry: a scalar as JSON, a container as `[]` or `{}`, so an
- * array that becomes an object with the same members is still a change.
- */
 const ownEntry = (value: JsonValue): string => {
   if (Array.isArray(value)) return "[]";
   return isRecord(value) ? "{}" : JSON.stringify(value);
 };
 
-/** How a walk matches array members: by selector rather than position, and whether it notes a missing value's members too. */
 interface WalkOptions {
   readonly keyed?: boolean;
   readonly outermost?: boolean;
@@ -75,14 +64,48 @@ interface WalkOptions {
   ) => string | null | undefined;
 }
 
-/** What a walk notes, and how; `older` when it walks the earlier version against the later one. */
 interface Noting extends WalkOptions {
   readonly missing: Found;
   readonly changed?: Found;
   readonly older?: boolean;
+  readonly memo: PairingMemo;
 }
 
-/** Each member's key and the other version's member it pairs with, one to one, both walks pairing alike. */
+type Paired = ReturnType<typeof pairMembers>;
+
+interface PairingMemo {
+  readonly pairs: WeakMap<
+    readonly JsonValue[],
+    WeakMap<readonly JsonValue[], Map<string, Paired>>
+  >;
+}
+
+const pairedMembers = (
+  memo: PairingMemo,
+  newer: readonly JsonValue[],
+  older: readonly JsonValue[],
+  at: { readonly list: string; readonly format: string | null | undefined },
+): Paired => {
+  let byOlder = memo.pairs.get(newer);
+  if (byOlder === undefined) {
+    byOlder = new WeakMap();
+    memo.pairs.set(newer, byOlder);
+  }
+  let byKey = byOlder.get(older);
+  if (byKey === undefined) {
+    byKey = new Map();
+    byOlder.set(older, byKey);
+  }
+  const place = holdsTagOnly(at.list);
+  const key = JSON.stringify([at.format, place.root, place.owner]);
+  let paired = byKey.get(key);
+  if (paired === undefined) {
+    paired = pairMembers(newer, older, place, at.format);
+    byKey.set(key, paired);
+  }
+  return paired;
+};
+
 const keyedMembers = (
   from: readonly JsonValue[],
   other: JsonValue | undefined,
@@ -92,10 +115,9 @@ const keyedMembers = (
     readonly format: string | null | undefined;
     readonly otherFormat: string | null | undefined;
   },
+  memo: PairingMemo,
 ) => {
   const others = Array.isArray(other) ? other : [];
-  // Different entry formats cannot share selector semantics. Preserve each
-  // side's resolvable positions instead of inventing cross-format identities.
   if (
     Array.isArray(other) &&
     at.format !== at.otherFormat &&
@@ -106,16 +128,16 @@ const keyedMembers = (
       key: String(index),
       counterpart: others[index],
     }));
-  const hold = holdsTagOnly(at.list);
-  const pairing = at.older
-    ? pairMembers(others, from, hold, at.format)
-    : pairMembers(from, others, hold, at.format);
-  const older = at.older;
-  const side = older ? pairing.older : pairing.newer;
+  const pairing = pairedMembers(
+    memo,
+    at.older ? others : from,
+    at.older ? from : others,
+    at,
+  );
+  const side = at.older ? pairing.older : pairing.newer;
   const lookup = memberLookup(other, [], at.otherFormat);
   return side.keys.map((key, index) => {
     const partner = side.partners[index];
-    // Once the array became another type, a member's counterpart is what its pointer names there.
     if (!Array.isArray(other)) return { key, counterpart: lookup(key) };
     return {
       key,
@@ -124,12 +146,6 @@ const keyedMembers = (
   });
 };
 
-/**
- * Walk `from` in document order against `other`, noting each value `other`
- * lacks in `missing` and, when given, each whose own entry differs in
- * `changed`. One path is shared, so memory follows depth, not the document;
- * a keyed walk also holds the member keys of the arrays along it.
- */
 const walk = (
   from: JsonValue,
   other: JsonValue | undefined,
@@ -151,18 +167,22 @@ const walk = (
   };
   if (Array.isArray(from) && into.keyed === true) {
     const list = pointerOf(path);
-    const members = keyedMembers(from, other, {
-      older: into.older === true,
-      list,
-      format: into.format?.(list, into.older === true),
-      otherFormat: into.format?.(list, into.older !== true),
-    });
+    const members = keyedMembers(
+      from,
+      other,
+      {
+        older: into.older === true,
+        list,
+        format: into.format?.(list, into.older === true),
+        otherFormat: into.format?.(list, into.older !== true),
+      },
+      into.memo,
+    );
     from.forEach((item, index) => {
       const member = members[index];
       if (member !== undefined) visit(member.key, item, member.counterpart);
     });
   } else if (Array.isArray(from) || isRecord(from)) {
-    // Give object keys to the lookup together so an array is searched once.
     const lookup = memberLookup(
       other,
       Array.isArray(from) ? [] : Object.keys(from),
@@ -178,11 +198,6 @@ const walk = (
   }
 };
 
-/**
- * Values added, removed and changed between two JSON documents, by JSON
- * pointer; keyed, array members are paired one to one by the selectors naming
- * them, so an inserted member does not shift the ones after it.
- */
 const compareTrees = (
   before: JsonValue,
   after: JsonValue,
@@ -190,12 +205,17 @@ const compareTrees = (
 ): DesktopStateDifference => {
   const [added, removed, changed] = [found(), found(), found()];
   const start = () => ({ segments: [], length: 0 });
-  walk(after, before, start(), { ...options, missing: added, changed });
-  walk(before, after, start(), { ...options, missing: removed, older: true });
+  const memo: PairingMemo = { pairs: new WeakMap() };
+  walk(after, before, start(), { ...options, missing: added, changed, memo });
+  walk(before, after, start(), {
+    ...options,
+    missing: removed,
+    older: true,
+    memo,
+  });
   return listedDifference("values", added, removed, changed);
 };
 
-/** Each list bounded to `MAX_LISTED`, with how many it held in all. */
 const listedDifference = (
   kind: DesktopStateDifference["kind"],
   added: Found,
@@ -228,7 +248,6 @@ const compareMaps = (
   return listedDifference(kind, added, removed, changed);
 };
 
-/** Lines whose count differs between versions, as a multiset difference. */
 const lineDifference = (
   before: JsonValue,
   after: JsonValue,
@@ -242,11 +261,6 @@ const lineDifference = (
   return listedDifference("lines", added, removed, found());
 };
 
-/**
- * `group/key` → value for key files and dconf views. The key is escaped as a
- * JSON pointer segment, so the last `/` always ends the group: `[a/b]` `c` and
- * `[a]` `b/c` stay apart.
- */
 const keyEntries = (view: JsonValue): Map<string, string> => {
   const entries = new Map<string, string>();
   const groups = isRecord(view) && isRecord(view.groups) ? view.groups : {};
@@ -260,7 +274,6 @@ const keyEntries = (view: JsonValue): Map<string, string> => {
   return entries;
 };
 
-/** Convert a keyEntries identifier into a pointer into the key file view. */
 export const keyEntryPointer = (entry: string): string => {
   const separator = entry.lastIndexOf("/");
   const group = escapeJsonPointerToken(entry.slice(0, separator));
@@ -270,29 +283,46 @@ export const keyEntryPointer = (entry: string): string => {
 const tablesOf = (view: JsonValue): Record<string, JsonValue> =>
   isRecord(view) && isRecord(view.tables) ? view.tables : {};
 
-/** Tables a SQLite view records as failed to read. */
 const unreadTables = (view: JsonValue): string[] =>
   Object.entries(tablesOf(view))
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
-/** Resolve primary-key columns once. A nullable key cannot identify a row. */
+export const sqliteKeyIndexes = (
+  columns: readonly JsonValue[],
+  key: readonly JsonValue[],
+): readonly number[] => {
+  if (key.length < 64) return key.map((column) => columns.indexOf(column));
+
+  // Index only key columns, stopping once their first positions are known.
+  const remaining = new Set(key);
+  const positions = new Map<JsonValue, number>();
+  for (
+    let index = 0;
+    index < columns.length && remaining.size > 0;
+    index += 1
+  ) {
+    if (!(index in columns)) continue;
+    const column = columns[index]!;
+    if (remaining.delete(column) && !Number.isNaN(column))
+      positions.set(column, index);
+  }
+  return key.map((column) => positions.get(column) ?? -1);
+};
+
 export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
 ) => {
-  const indexes = key.map((column) => columns.indexOf(column));
-  if (indexes.length === 0 || indexes.includes(-1)) return () => undefined;
+  if (key.length === 0) return () => undefined;
+  const indexes = sqliteKeyIndexes(columns, key);
+  if (indexes.includes(-1)) return () => undefined;
   return (row: readonly JsonValue[]): string | undefined =>
     indexes.every((index) => row[index] !== null && row[index] !== undefined)
       ? JSON.stringify(indexes.map((index) => row[index]))
       : undefined;
 };
 
-/**
- * `table:key` → row for SQLite views, keyed by primary key when there is one.
- * Tables unread in either version are skipped, so their rows are not misreported.
- */
 const rowEntries = (
   view: JsonValue,
   skipped: ReadonlySet<string>,
@@ -310,7 +340,6 @@ const rowEntries = (
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
       const value = JSON.stringify(row);
-      // Rows without a key are compared as a multiset of whole rows.
       const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
@@ -323,7 +352,6 @@ const rowEntries = (
   return entries;
 };
 
-/** Whether a view says it holds only part of its file. */
 const truncatedView = (view: JsonValue): boolean => {
   if (!isRecord(view)) return false;
   if (view.truncated === true || view.tables_truncated === true) return true;
@@ -334,12 +362,6 @@ const truncatedView = (view: JsonValue): boolean => {
   );
 };
 
-/**
- * Describe how one state file changed between two readable versions. With
- * `named`, XML members are listed by the selectors naming them, as a check
- * names them, and by position only where nothing names them or where only
- * their order changed, which no selector shows.
- */
 export const diffStateViews = (
   format: DesktopStateFormat,
   before: JsonValue,
@@ -350,7 +372,6 @@ export const diffStateViews = (
     (format === "xml" || format === "json") && options.named === true
       ? namedOrPositional(before, after, format)
       : compareViews(format, before, after);
-  // Only REA's own readers write coverage flags; JSON and key files are data.
   const flagged = format === "text" || format === "xml" || format === "sqlite";
   const partial =
     format === "zip"
@@ -359,7 +380,6 @@ export const diffStateViews = (
   return partial ? { ...difference, complete: false } : difference;
 };
 
-/** An XML change keyed by selector, or by position when keying shows none, as when siblings only moved. */
 const namedOrPositional = (
   before: JsonValue,
   after: JsonValue,
@@ -406,10 +426,6 @@ const compareViews = (
   }
 };
 
-/**
- * How two views differ by name-addressed pointer, a member added or removed
- * whole noted once, without its contents: an archive's entries, or an XML tree.
- */
 export const diffNamedMembers = (
   before: JsonValue,
   after: JsonValue,

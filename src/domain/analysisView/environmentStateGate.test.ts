@@ -7,7 +7,6 @@ import {
 import { locateItem, locateItems } from "./environmentStateRules.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 
-/** Exercise the production gate's retention contract independently of capture/body allocation. */
 const check = (
   clocks: readonly (readonly [string, string])[],
   limit = Infinity,

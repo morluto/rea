@@ -14,19 +14,10 @@ import {
 const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_ELF_NOTE_FILE_BYTES = 536870912;
-/** Hard ceiling on decoded note entries across every declared table. */
 export const MAX_INSPECT_ELF_NOTE_ENTRIES = 256;
-/**
- * Default note entry budget. Distribution glibc builds carry dozens of
- * SystemTap `.note.stapsdt` probes. Ubuntu 26.04's libc.so.6 has 82 distinct
- * notes, examined as 85 entries because its allocated notes appear in both the
- * program and section tables; the default admits that with room to spare.
- */
 export const DEFAULT_INSPECT_ELF_NOTE_ENTRIES = 128;
 
-/** The per-call budgets `inspect_elf_notes` accepts, shared by its schema and refusals. */
 export const ELF_NOTES_READ_BUDGETS: ElfReadBudgets = {
   max_file_bytes: {
     unit: "bytes",
@@ -68,7 +59,6 @@ export const ELF_OBJECT_TYPE_NAMES = [
 ] as const;
 export type ElfObjectTypeName = (typeof ELF_OBJECT_TYPE_NAMES)[number];
 
-/** Map e_type without inventing names for unknown object kinds. */
 export const elfObjectTypeName = (type: number): ElfObjectTypeName => {
   switch (type) {
     case 1:
@@ -84,7 +74,6 @@ export const elfObjectTypeName = (type: number): ElfObjectTypeName => {
   }
 };
 
-/** Map GNU n_type when the owner is GNU; other owners stay unknown. */
 const GNU_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
   [1, "gnu_abi_tag"],
   [2, "gnu_hwcap"],
@@ -93,7 +82,6 @@ const GNU_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
   [5, "gnu_property"],
 ]);
 
-/** Map CORE n_type when the owner is CORE; other types stay unknown. */
 const CORE_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
   [3, "core_prpsinfo"],
   [6, "core_auxv"],
@@ -101,12 +89,9 @@ const CORE_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
   [0x53494749, "core_siginfo"],
 ]);
 
-/** UAPI package metadata for executable files (`.note.package`). */
 export const FDO_PACKAGING_METADATA = 0xcafe1a7e;
-/** UAPI ELF dlopen metadata (`.note.dlopen`). */
 export const FDO_DLOPEN_METADATA = 0x407c0c0a;
 
-/** Interpret n_type in its owner namespace and eligible ABI profile. */
 export const elfNoteTypeName = (
   owner: string,
   type: number,
@@ -128,7 +113,6 @@ export const elfNoteTypeName = (
   }
 };
 
-/** Complete bounded inspection of ELF PT_NOTE and SHT_NOTE tables. */
 export const inspectElfNotesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF image",
@@ -247,7 +231,6 @@ const noteEntrySchema = z.strictObject({
   fdo: fdoNoteSchema.nullable(),
 });
 
-/** Observed ELF note tables; absence is an empty list, not proof notes never existed. */
 export const elfNotesSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),

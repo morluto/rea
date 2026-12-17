@@ -1,13 +1,11 @@
 import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
 
-/** This version identifies REA's adapter, not IDA or the upstream MCP server. */
 export const IDA_PROVIDER_IDENTITY = Object.freeze({
   id: "ida",
   name: "IDA MCP adapter",
   version: "1",
 });
 
-/** Read-only analyst outcomes supported by the upstream compatibility profiles. */
 export const IDA_OPERATIONS = Object.freeze([
   "list_procedures",
   "search_procedures",

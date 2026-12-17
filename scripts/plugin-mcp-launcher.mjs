@@ -3,8 +3,6 @@
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-// Release Please owns the scalar pin in each client declaration. The runtime
-// and skill come from the same installed artifact, without another npx child.
 const [version, ...extra] = process.argv.slice(2);
 try {
   if (

@@ -226,11 +226,15 @@ describe("parseCliArgv", () => {
       kind: "flag_spelling",
       documented: "--block-size",
     });
-    expect(
-      failure(["--evidence-output", "bundle.json"], {
-        options: z.object({ evidence_output: z.string() }),
-      }),
-    ).toMatchObject({
+  });
+
+  it.each([
+    [["--evidence-output", "bundle.json"]],
+    [["--evidenceOutput", "bundle.json"]],
+    [["--evidenceOutput=bundle.json"]],
+  ])("suggests the documented Evidence output flag for %j", (argv) => {
+    const options = z.object({ evidence_output: z.string() });
+    expect(failure(argv, { options })).toMatchObject({
       kind: "flag_spelling",
       documented: "--evidence_output",
     });
@@ -261,7 +265,6 @@ describe("parseCliArgv", () => {
   });
 
   it("reports schema failures as field errors", () => {
-    // Positionals are validated first, so the missing path is reported alone.
     expect(failure(["--block-size", "abc", "--mode", "c"])).toMatchObject({
       kind: "validation",
       message: "Invalid input: expected string, received undefined",
@@ -276,7 +279,6 @@ describe("parseCliArgv", () => {
         },
       ],
     });
-    // Captured from incur 0.6.1's Parser.parse with the same schema and argv.
     expect(
       failure(["file", "--block-size", "abc", "--mode", "c"]),
     ).toMatchObject({
@@ -316,5 +318,14 @@ describe("parseCliArgv", () => {
       verbosity: 3,
       yes: true,
     });
+    expect(bound(["--verbosity=2", "-v"], counted).options).toEqual({
+      verbosity: 3,
+    });
+    expect(bound(["--verbosity=2", "-vv"], counted).options).toEqual({
+      verbosity: 4,
+    });
+    expect(
+      bound(["--verbosity", "--verbosity=5", "-v"], counted).options,
+    ).toEqual({ verbosity: 6 });
   });
 });

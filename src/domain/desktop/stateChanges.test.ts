@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import { diffNamedMembers, diffStateViews } from "./stateChanges.js";
-import { keyfileView } from "./stateFormats.js";
+import {
+  diffNamedMembers,
+  diffStateViews,
+  sqliteRowKey,
+} from "./stateChanges.js";
+import { keyfileView, xmlView } from "./stateFormats.js";
+import * as memberPairing from "./memberPairing.js";
 import { locatePointer, resolvePointer } from "./viewPointer.js";
 
 const xmlArchive = (
@@ -100,6 +105,23 @@ describe("diffStateViews", () => {
       removed: ["notes:[2]", 'log:["x"]#1'],
       changed: ["notes:[1]"],
     });
+  });
+
+  it("keeps first occurrences and unknown positions in wide SQLite keys", () => {
+    const columns = Array.from({ length: 128 }, (_, index) => `field_${index}`);
+    columns[0] = columns[127]!;
+    const positions = Array.from({ length: 63 }, (_, index) => 126 - index);
+    const key = [
+      ...positions.map((position) => columns[position]!),
+      columns[127]!,
+    ];
+    const row = columns.map((_, index) => index);
+    const identify = sqliteRowKey(columns, key);
+    expect(identify(row)).toBe(JSON.stringify([...positions, 0]));
+    expect(identify(row.slice(1, 20))).toBeUndefined();
+    expect(
+      sqliteRowKey(columns, [...key.slice(0, -1), "missing"])(row),
+    ).toBeUndefined();
   });
 
   it("compares NULL primary-key rows as a multiset while retaining keyed matches", () => {
@@ -219,7 +241,6 @@ describe("diffStateViews fidelity", () => {
     expect(
       diffStateViews("keyfile", { groups: nested }, { groups: flat }),
     ).toMatchObject({ added: ["a/b~1c"], removed: ["a/b/c"], changed: [] });
-    // Both spellings in one file stay two entries rather than one replacing the other.
     expect(
       diffStateViews(
         "keyfile",
@@ -285,7 +306,6 @@ describe("diffStateViews fidelity", () => {
   });
 });
 
-/** An archive holding one JSON entry, `a.json`, whose view is `{items}`. */
 const jsonArchive = (items: JsonValue): JsonValue => ({
   entries: [
     {
@@ -301,11 +321,6 @@ const jsonArchive = (items: JsonValue): JsonValue => ({
   truncated: false,
 });
 
-/**
- * Diff an object of selector keys, each naming one of `size` members named
- * n0, n1 and on, against them, and expect a few reads of each member, not a
- * pass over the array per key.
- */
 const expectFewReads = (keyed: Record<string, JsonValue>, size: number) => {
   let reads = 0;
   const listed = new Proxy(
@@ -360,7 +375,6 @@ describe("diffStateViews selector lookups", () => {
   });
 
   it("resolves selectors that repeat a condition as one, in one pass over the array", () => {
-    // An index per spelling of the same selector read the 800 members once for each of the 160.
     expectFewReads(
       Object.fromEntries(
         Array.from({ length: 160 }, (_, index) => [
@@ -375,7 +389,6 @@ describe("diffStateViews selector lookups", () => {
   it("compares a wide object of selector keys with an array in one pass over the array, not one per key", () => {
     const size = 2000;
 
-    // A scan of the array per key read its members about size * size times.
     expectFewReads(
       Object.fromEntries(
         Array.from({ length: size }, (_, index) => [
@@ -685,5 +698,83 @@ describe("diffStateViews zip archives", () => {
     expect(diffStateViews("zip", listing(read), listing(read)).complete).toBe(
       true,
     );
+  });
+});
+
+describe("diffStateViews member pairing reuse", () => {
+  const view = (text: string): JsonValue => {
+    const parsed = xmlView(text);
+    if (parsed === undefined) throw new Error(`not XML: ${text}`);
+    return parsed;
+  };
+
+  it("pairs each sibling list once for both directions of a named XML comparison", () => {
+    const unchanged = '<Cell id="d" text="same"/><Cell id="e" text="same"/>';
+    const before = view(
+      `<Sheet><Cells><Cell id="a" text="one"/><Cell id="b" text="two"/>${unchanged}</Cells></Sheet>`,
+    );
+    const after = view(
+      `<Sheet><Cells><Cell id="a" text="changed"/><Cell id="c" text="new"/>${unchanged}</Cells></Sheet>`,
+    );
+    const spy = vi.spyOn(memberPairing, "pairMembers");
+    try {
+      const difference = diffNamedMembers(before, after, "xml");
+      const calls = spy.mock.calls;
+      expect(calls.length).toBeGreaterThan(0);
+      for (const [index, [newer, older]] of calls.entries())
+        expect(
+          calls.findIndex(
+            ([candidateNewer, candidateOlder]) =>
+              candidateNewer === newer && candidateOlder === older,
+          ),
+        ).toBe(index);
+      expect(difference.changed).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=a]/attributes/text",
+      );
+      expect(difference.added).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=c]",
+      );
+      expect(difference.removed).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=b]",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("pairs a renamed layer's children once across its old and new selectors", () => {
+    const stack = (top: string) =>
+      view(
+        `<image w="800" h="600"><stack>${[
+          [top, "576", "true"],
+          ["Sky", "0", "false"],
+          ["Background", "0", "false"],
+        ]
+          .map(
+            ([name, x, selected], index) =>
+              `<layer composite-op="svg:src-over" name="${name}" opacity="1.0" selected="${selected}" src="data/layer-0${index}.png" visibility="visible" x="${x}" y="0">${index === 0 ? '<meta value="x"/>' : ""}</layer>`,
+          )
+          .join("")}</stack></image>`,
+      );
+    const before = stack("Untitled");
+    const after = stack("Sun");
+    const childList = "/root/children/0/children/0/children";
+    const olderChildren = resolvePointer(before, childList, "xml");
+    const newerChildren = resolvePointer(after, childList, "xml");
+    const spy = vi.spyOn(memberPairing, "pairMembers");
+    try {
+      const difference = diffNamedMembers(before, after, "xml");
+      expect(difference.changed).toEqual([
+        "/root/children/[name=stack]/children/[name=layer][@name=Sun]/attributes/name",
+      ]);
+      expect(
+        spy.mock.calls.filter(
+          ([newer, older]) =>
+            newer === newerChildren && older === olderChildren,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

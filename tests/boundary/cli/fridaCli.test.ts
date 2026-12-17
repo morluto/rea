@@ -325,8 +325,6 @@ it("maps one-shot Frida CLI target, script, duration, and remote options", async
       },
     },
   );
-  // A remote credential without its address is refused by the contract
-  // before any device is contacted.
   expect(JSON.parse(stdout)).toMatchObject({
     code: "invalid_request",
     details: {
@@ -370,7 +368,6 @@ it("records only the capture limit the caller selected and returns its Evidence"
   const result = FRIDA_TOOL_CONTRACTS.find(
     (contract) => contract.name === "instrument_with_frida",
   )!.outputSchema.parse(JSON.parse(stdout));
-  // Strict equality: an omitted limit is absent, never undefined.
   expect(result.parameters.capture_limits).toStrictEqual({ json_nodes: 100 });
   expect(calls[0]).toMatchObject({ operation: "start" });
 });
@@ -487,10 +484,6 @@ it("keeps Frida script-file identity in original bytes when UTF-8 decoding repla
   } as unknown as DeviceManager;
 
   for (const { name } of files) {
-    // The CLI resolves a relative script file against its working
-    // directory; the contract admits only the absolute path. A Windows
-    // temporary directory on another drive than the checkout has no
-    // relative spelling, so only there the absolute path is passed.
     const relativeSpelling = relative(process.cwd(), join(directory, name));
     if (name === "ascii.js" && process.platform !== "win32")
       expect(isAbsolute(relativeSpelling)).toBe(false);
@@ -654,6 +647,54 @@ it("preserves observed devices when CLI provider cleanup fails", async () => {
       },
     },
   });
+});
+
+it("forwards spawn arguments spelled like REA's own flags", async () => {
+  const { calls, provider } = createFridaRecorder();
+  const values = [
+    "--version",
+    "--help",
+    "-h",
+    "--schema",
+    "--json",
+    "--timings",
+    "--update",
+  ];
+  let stdout = "";
+  let exitCode = 0;
+  await createCli({}, undefined, provider).serve(
+    [
+      "instrument-with-frida",
+      "spawn",
+      "fixture-program",
+      "--script",
+      "send(1)",
+      ...values.flatMap((value) => ["--argument", value]),
+      "--duration-ms",
+      "0",
+      "--json",
+    ],
+    {
+      env: {},
+      exit: (code) => {
+        exitCode = code;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    },
+  );
+  expect(exitCode, stdout).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({
+    operation: "instrument_with_frida",
+    parameters: { mode: "spawn", argv: values },
+  });
+  expect(calls).toContainEqual(
+    expect.objectContaining({
+      operation: "start",
+      input: expect.objectContaining({ argv: values }),
+    }),
+  );
 });
 
 it.each([

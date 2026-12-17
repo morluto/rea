@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { sameGitHubRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 import { parseStaticTaskContext } from "./static-task-context.mjs";
 
 const execute = promisify(execFile);
-/** Job display name owns the artifact that contains that gate's diagnostics. */
 export const STATIC_EVIDENCE_ARTIFACTS = {
   "Static checks": "static-check-reports",
   "Deep static checks": "static-deep-check-reports",
@@ -20,7 +20,6 @@ const API_ROOT = "https://api.github.com/repos";
 const SHA = /^[0-9a-f]{40}$/iu;
 const TASK_HASH = /^[a-f0-9]{16}$/u;
 
-/** Compare parsed static diagnostics only after source, task, host, and ancestry proof. */
 export function classifyFailure({
   repository,
   defaultBranch,
@@ -67,14 +66,23 @@ export function classifyFailure({
   for (const [reason, failed] of Object.entries(gates))
     if (failed()) return outcome("unknown", reason);
   const keys = diagnostics.map(diagnosticKey);
-  const mainKeys = new Set(mainDiagnostics.map(diagnosticKey).filter(Boolean));
+  const remaining = new Map();
+  for (const item of mainDiagnostics) {
+    const key = diagnosticKey(item);
+    if (key !== null) remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   if (keys.some((key) => key === null))
     return outcome("unknown", "diagnostic_shape_not_supported");
-  if (!keys.every((key) => mainKeys.has(key)))
-    return outcome(
-      "unknown",
-      "main_run_does_not_contain_the_same_structured_diagnostic",
-    );
+  // Repeated messages can represent different source locations in the same file.
+  for (const key of keys) {
+    const count = remaining.get(key) ?? 0;
+    if (count === 0)
+      return outcome(
+        "unknown",
+        "main_run_does_not_contain_the_same_structured_diagnostic",
+      );
+    remaining.set(key, count - 1);
+  }
   const blobStatus = blobIdentityStatus(diagnostics, blobs);
   if (blobStatus !== "identical")
     return outcome(
@@ -115,9 +123,9 @@ export function pullRequestBaseSha(run, repository) {
     run.pull_requests.length !== 1
   )
     return null;
-  const base = run.pull_requests[0].base;
+  const base = run.pull_requests[0]?.base;
   return sameGitHubRepository(base?.repo?.full_name, repository) &&
-    SHA.test(base?.sha ?? "")
+    safeSha(base?.sha) !== null
     ? base.sha
     : null;
 }
@@ -159,7 +167,9 @@ export function selectStaticCheckArtifact(
   const [artifact] = matches;
   if (
     artifact.expired !== false ||
-    String(artifact.workflow_run?.id) !== String(run.id) ||
+    !isGitHubId(run?.id) ||
+    !isGitHubId(artifact.workflow_run?.id) ||
+    String(artifact.workflow_run.id) !== String(run.id) ||
     artifact.workflow_run?.head_sha !== run.head_sha
   )
     return null;
@@ -178,7 +188,6 @@ export function validRepoPath(value) {
   );
 }
 
-/** Download one named static report archive and parse only whitelisted JSON members. */
 export async function readStaticCheckArtifact({
   repository,
   artifactId,
@@ -219,7 +228,6 @@ export async function readStaticCheckArtifact({
   }
 }
 
-/** Accept only the three named producer outputs; no archive paths are written to disk. */
 export async function parseStaticArchive(archivePath) {
   const { stdout: listing } = await execute("unzip", ["-Z1", archivePath], {
     encoding: "utf8",
@@ -292,7 +300,6 @@ function normalizeDuplicates(report) {
     report.statistics.total.percentage < 0
   )
     throw new Error("jscpd report is malformed");
-  // The producer owns the checker outcome; do not copy or infer its threshold.
   const exitCode = report.reaCheck?.exitCode;
   if (exitCode === undefined || exitCode === 0) return [];
   if (!Number.isSafeInteger(exitCode) || exitCode < 0)
@@ -335,10 +342,9 @@ async function readLimitedBytes(response, limit) {
 }
 
 function positiveId(value) {
-  const id = Number(value);
-  if (!Number.isSafeInteger(id) || id < 1)
+  if (!isGitHubId(value))
     throw new Error("artifact ID must be a positive integer");
-  return String(id);
+  return String(value);
 }
 
 function diagnosticKey(item) {
@@ -407,7 +413,7 @@ function isEligibleStaticRun(run) {
     isRecord(run) &&
     run.status === "completed" &&
     isFailedConclusion(run.conclusion) &&
-    SHA.test(run.head_sha ?? "") &&
+    safeSha(run.head_sha) !== null &&
     typeof run.repository?.full_name === "string" &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );

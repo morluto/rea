@@ -8,7 +8,6 @@ const sliceName = (slice: MachoSliceEncryption): string =>
     ? `slice at offset ${slice.container_file_offset}`
     : `${slice.architecture} slice`;
 
-/** VM ranges of the ciphertext, when the range maps to file-backed segments. */
 const vmRanges = (slice: MachoSliceEncryption): string | null => {
   const mapping = slice.range?.mapping;
   if (mapping?.status !== "mapped") return null;
@@ -20,12 +19,6 @@ const vmRanges = (slice: MachoSliceEncryption): string | null => {
   return ranges.length === 0 ? null : ranges.join(", ");
 };
 
-/**
- * What one slice's encryption state means for analysis derived from its
- * bytes. A ciphertext range names input file offsets and, when mapped and
- * selected, the file's declared VM addresses, so address-based results from
- * a program loaded at those addresses can be checked against it.
- */
 export const machoSliceEncryptionLimitations = (
   slice: MachoSliceEncryption,
   options: { readonly vmAddresses: boolean } = { vmAddresses: true },
@@ -48,7 +41,6 @@ export const machoSliceEncryptionLimitations = (
   ];
 };
 
-/** Input file offset of the Mach-O slice a provider analyzes, if the target is one. */
 export const machoTargetSliceOffset = (
   target: BinaryTarget,
 ): number | undefined =>
@@ -58,21 +50,12 @@ export const machoTargetSliceOffset = (
       ? target.universalSlice.offset
       : undefined;
 
-/**
- * What a provider's engine loaded for the analyzed slice. Only a thin image of
- * exactly this slice that REA handed to an engine known to map it at its
- * declared VM addresses, without caller-chosen load options, is established
- * there. An engine whose load base REA has not verified, an engine that
- * selected the slice from a universal container, and any program REA did not
- * create may use other addresses.
- */
 export type MachoProgramInput =
   | { readonly kind: "rea-thin-image" }
   | { readonly kind: "rea-thin-image-unverified-base"; readonly engine: string }
   | { readonly kind: "rea-universal-container"; readonly engine: string }
   | { readonly kind: "other-program"; readonly reason: string };
 
-/** Why a program's addresses are not the slice's declared VM addresses, or undefined when they are. */
 const unestablishedMapping = (program: MachoProgramInput): string | undefined =>
   program.kind === "rea-thin-image"
     ? undefined
@@ -82,37 +65,28 @@ const unestablishedMapping = (program: MachoProgramInput): string | undefined =>
         ? `${program.engine} loaded the universal container and selected this slice itself`
         : program.reason;
 
-/** Why the slice a program holds is unknown, for a file with several slices. */
+export const machoProgramKeepsDeclaredAddresses = (
+  target: BinaryTarget,
+  program: MachoProgramInput,
+): boolean =>
+  machoTargetSliceOffset(target) !== undefined &&
+  unestablishedMapping(program) === undefined;
 const unestablishedSlice = (program: MachoProgramInput): string =>
   program.kind === "rea-universal-container"
     ? `${program.engine} loaded the universal container and selected a slice itself, and REA has not established which slice its program holds`
     : `${unestablishedMapping(program) ?? "REA did not create this program"}, and REA has not established which slice its program holds`;
 
-/** The encryption state of the analyzed slice could not be established. */
 export const machoEncryptionUnknownLimitation = (reason: string): string =>
   `Encryption status of the analyzed Mach-O slice is unknown: ${reason.replace(/\.+$/u, "")}. Results may be derived from ciphertext.`;
 
-// Range mapping keeps no allowance of its own. Only the selected slice is
-// mapped; its segment and section records are views into its load-command
-// table, which the reader admits only within MAX_LOAD_COMMAND_BYTES, and the
-// result is one limitation naming the mapped fragments; neither grows past
-// what that slice's admitted header (`ncmds`, `sizeofcmds`) already bounds.
 const MAPPING_RECORDS = Number.POSITIVE_INFINITY;
 
-/**
- * Limitations that the analyzed slice's LC_ENCRYPTION_INFO(_64) state places
- * on results derived from its bytes. `read` covers the whole input file the
- * target names, so offsets are input file offsets. VM addresses are named
- * only for a program established at the slice's declared addresses.
- */
 export const machoTargetEncryptionLimitations = async (
   read: ReadAt,
   size: number,
   sliceOffset: number,
   program: MachoProgramInput,
 ): Promise<string[]> => {
-  // Other slices are read for their status alone; only the selected slice
-  // retains segments and maps its range.
   const facts = await readMachoEncryption(
     read,
     size,
@@ -142,8 +116,6 @@ export const machoTargetEncryptionLimitations = async (
   const limitations = machoSliceEncryptionLimitations(slice, {
     vmAddresses: false,
   });
-  // Only REA's thin image of the selected slice, or a file with one slice,
-  // establishes which slice the program holds.
   if (
     facts.slices.length === 1 ||
     program.kind === "rea-thin-image-unverified-base"
@@ -154,8 +126,6 @@ export const machoTargetEncryptionLimitations = async (
           `${unestablished}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
         ]
       : limitations;
-  // The ranges stay facts about the input file; which slice the engine's
-  // program holds is unknown.
   const unplain = facts.slices.filter(
     (candidate) =>
       candidate.status !== "not-encrypted" && candidate.status !== "absent",

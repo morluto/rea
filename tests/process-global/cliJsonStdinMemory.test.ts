@@ -7,7 +7,6 @@ import { parseCliJsonInput } from "../../src/cli/cliJsonInput.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
 vi.mock("node:v8", { spy: true });
-// The CLI returns the projection, so the typed error is observed on its way in.
 vi.mock("../../src/domain/analysisErrorProjection.js", { spy: true });
 
 it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async () => {

@@ -1,16 +1,15 @@
 import { addAbortListener } from "node:events";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 
 const OPERATION = "capture_electron_scenario" as const;
 
-/** Apply an optional lifecycle deadline and caller cancellation to an operation. */
 export const runWithExecutionLimits = async <Value>(
   operation: Promise<Value>,
   signal: AbortSignal | undefined,
   deadline?: number,
 ): Promise<Value> => {
-  if (signal?.aborted === true) {
-    // The operation has already started; observe its abandoned settlement.
+  if (isAborted(signal)) {
     void operation.catch(() => undefined);
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal.reason,
@@ -46,7 +45,6 @@ export const runWithExecutionLimits = async <Value>(
       interruptions.length === 0
         ? await operation
         : await Promise.race([operation, ...interruptions]);
-    // A promise continuation can run before an overdue timer callback.
     if (deadline !== undefined && performance.now() >= deadline)
       throw new BrowserObservationError(OPERATION, "timeout");
     return value;

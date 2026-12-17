@@ -14,7 +14,6 @@ import { applicationCoverageStatusSchema } from "./javascriptApplicationEvidence
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const nodeIdSchema = prefixedDigestSchema("jag_node");
 
-/** Check paired version identities and per-side native identity uniqueness. */
 const validateApplicationVersionIdentities = (
   input: {
     readonly left: { readonly evidence_id: string };
@@ -50,7 +49,6 @@ const validateApplicationVersionIdentities = (
 
 const evidenceIdentitySchema = z.object({ evidence_id: evidenceIdSchema });
 
-/** Validate paired version identities without capturing whole analysis graphs. */
 export const applicationVersionIdentitiesSchema = z
   .object({
     left: evidenceIdentitySchema,
@@ -175,14 +173,9 @@ const comparisonCoverageSchema = z.strictObject({
   right_graph_status: applicationCoverageStatusSchema,
   left_graph_omitted_count: z.int().min(0).nullable(),
   right_graph_omitted_count: z.int().min(0).nullable(),
-  /**
-   * `unknown` when either source graph's coverage is unknown or unavailable;
-   * `truncated` and `partial` are known gaps.
-   */
   status: z.enum(["complete-within-inputs", "partial", "truncated", "unknown"]),
 });
 
-/** Tiered module/entity matching plus its complete cross-version change graph. */
 export const applicationVersionComparisonResultSchema = z
   .strictObject({
     comparison_id: prefixedDigestSchema("javc"),
@@ -245,7 +238,6 @@ export const applicationVersionComparisonResultSchema = z
       });
   });
 
-/** Reuse the exact owned change graph while validating the rest of the result. */
 export const ownedApplicationVersionComparisonResultSchema =
   applicationVersionComparisonResultSchema.safeExtend({
     graph: z.custom<JavaScriptApplicationGraph>(

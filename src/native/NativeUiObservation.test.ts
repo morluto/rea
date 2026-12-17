@@ -59,7 +59,6 @@ const validPng = Buffer.from(
   "base64",
 );
 
-/** Screenshot payload as the native helper reports one PNG buffer. */
 const screenshotOf = (bytes: Buffer) => ({
   mime_type: "image/png",
   base64: bytes.toString("base64"),
@@ -68,7 +67,6 @@ const screenshotOf = (bytes: Buffer) => ({
   height: bytes.readUInt32BE(20),
 });
 
-/** Observe the fixture snapshot carrying one screenshot payload. */
 const observeWithScreenshot = (screenshot: Record<string, unknown>) =>
   observeNativeUi(
     target,
@@ -80,7 +78,6 @@ const observeWithScreenshot = (screenshot: Record<string, unknown>) =>
     },
   );
 
-/** The helper's screenshot failed validation for exactly these reasons. */
 const expectScreenshotRefusal = (
   result: Awaited<ReturnType<typeof observeWithScreenshot>>,
   ...messages: readonly string[]
@@ -697,7 +694,6 @@ describe("native UI target and cancellation failures", () => {
     const result = await observeNativeUi(target, "observe_native_ui", scope, {
       environment: {},
       invoke: async () => {
-        // The helper runtime's own report of output that is not JSON.
         throw malformedInput(
           "native-ui-helper-output",
           "Native helper returned invalid JSON: Unexpected token",

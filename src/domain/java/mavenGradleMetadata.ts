@@ -10,29 +10,8 @@ import {
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_MAVEN_GRADLE_METADATA_FILE_BYTES = 16 * 1024 * 1024;
 
-/**
- * Per-call report allowances (`report_limits`): each field's omitted value and
- * the maximum the schema accepts. Each bounds a collection that expands a few
- * input bytes into a much larger report:
- *
- * - `dependency_rows`: dependency plus constraint rows. A row spelled in two
- *   or three input bytes (`{}` or `<dependency/>`) becomes a full row and up
- *   to three unresolved records; the largest published BOMs declare a few
- *   thousand rows.
- * - `variants`: Gradle variants in one module file; published modules,
- *   including Kotlin Multiplatform roots, declare at most a few hundred.
- * - `rejected_versions`: Gradle rich-version rejection entries across all rows.
- * - `exclusions`: dependency exclusions summed over every row.
- * - `unresolved_records`: expanded property-reference and coordinate-gap
- *   records.
- * - `xml_nodes`: XML nodes in one Maven POM, counted as a stream before the
- *   document tree is built; each costs hundreds of bytes of tree.
- * - `repeated_variant_name_chars`: variant-name characters repeated across
- *   Gradle dependency and constraint rows (name length times rows).
- */
 export const MAVEN_GRADLE_REPORT_LIMIT_BOUNDS = {
   dependency_rows: { default_value: 65_536, unit: "count" },
   variants: { default_value: 4_096, unit: "count" },
@@ -45,7 +24,6 @@ export const MAVEN_GRADLE_REPORT_LIMIT_BOUNDS = {
     unit: "count",
   },
 } as const;
-/** Every allowance counts records or UTF-16 units held in 32-bit indices. */
 const MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM = 0x7fffffff;
 export type MavenGradleReportLimitField =
   keyof typeof MAVEN_GRADLE_REPORT_LIMIT_BOUNDS;
@@ -76,7 +54,6 @@ export const mavenGradleReportLimits = parameterBudgetDefaultsFor(
   MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
 );
 
-/** The per-call control that stopped a report, from the schema's bounds. */
 export const mavenGradleReportLimit = (
   field: MavenGradleReportLimitField,
   effectiveValue: number,
@@ -91,14 +68,12 @@ export const mavenGradleReportLimit = (
     effectiveValue,
   );
 
-/** `max_file_bytes`: the schema's bounds and omitted value. */
 export const MAVEN_GRADLE_FILE_BYTES = {
   minimum: 1,
   maximum: MAX_INSPECT_MAVEN_GRADLE_METADATA_FILE_BYTES,
   default_value: 1024 * 1024,
 } as const;
 
-/** The per-call control that stopped the input read. */
 export const mavenGradleFileBytesLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
@@ -110,11 +85,6 @@ export const mavenGradleFileBytesLimit = (
 
 const nullableText = z.string().min(1).nullable();
 
-/**
- * Property occurrences in source order, without collecting or deduplicating.
- * A `${` with no later `}` ends the scan, so matching stays linear. Consumers
- * retaining references own their admission and deduplication before storage.
- */
 export function* mavenPropertyOccurrences(
   value: string | null,
 ): Generator<string, void> {
@@ -137,9 +107,6 @@ export const REQUESTED_VERSION_KINDS = [
 ] as const;
 export type RequestedVersionKind = (typeof REQUESTED_VERSION_KINDS)[number];
 
-// Gradle VersionRangeSelector recognizes finite, half-open, and single-value
-// range spellings. Brackets within an otherwise literal version do not suffice.
-// Java Pattern's default whitespace class is ASCII, including inside bounds.
 const GRADLE_RANGE_WHITESPACE = String.raw` \t\n\x0b\f\r`;
 const GRADLE_RANGE_SPACE = `[${GRADLE_RANGE_WHITESPACE}]*`;
 const GRADLE_RANGE_BOUND = String.raw`[^${GRADLE_RANGE_WHITESPACE},\[\]()]+`;
@@ -156,12 +123,6 @@ const GRADLE_RANGE = new RegExp(
   "u",
 );
 
-/**
- * Classify a requested version as spelled for its document format, without
- * interpolating or resolving. Gradle also writes an exclusive lower bound as `]`,
- * and selects a version dynamically for a `+` prefix (`1.+`, `+`) or a
- * `latest.<status>` selector (`latest.release`).
- */
 export const requestedVersionKind = (
   value: string | null,
   format: MavenGradleMetadataFormat,
@@ -175,7 +136,6 @@ export const requestedVersionKind = (
   return "literal";
 };
 
-/** Bounded inspection of one Maven POM or Gradle module-metadata document. */
 export const inspectMavenGradleMetadataInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a Maven pom.xml or Gradle .module metadata file",
@@ -297,7 +257,6 @@ const metadataFacts = z.strictObject({
   limitations: z.array(z.string().min(1)).min(1),
 });
 
-/** The report format owns both its format-specific payload and row provenance. */
 export const mavenGradleMetadataSchema = z.discriminatedUnion("format", [
   metadataFacts.extend({
     format: z.literal("maven-pom"),

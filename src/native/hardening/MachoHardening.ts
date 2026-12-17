@@ -86,7 +86,6 @@ type SliceRef = {
   } | null;
 };
 
-/** Read Mach-O hardening per slice. One slice's defect leaves the others intact. */
 export const readMachoHardening = async (
   bytes: Buffer,
   signal?: AbortSignal,
@@ -100,7 +99,6 @@ export const readMachoHardening = async (
   );
 };
 
-/** Same Mach-O hardening read over a random-access handle without buffering the full image. */
 export const readMachoHardeningFromHandle = async (
   source: ByteSource,
   signal?: AbortSignal,
@@ -163,7 +161,6 @@ export const readMachoHardeningFromHandle = async (
   return images;
 };
 
-/** Hardening status for a FAT row whose own range cannot be read. */
 const sliceRangeIssue = (
   issue: FatSliceRangeFailure | null,
 ): SliceRef["rangeIssue"] =>
@@ -263,7 +260,6 @@ const readSliceImage = async (
     return failedImage(ref, ref.rangeIssue.status, ref.rangeIssue.reason);
   const table = await readSliceCommandTable(readAt, ref.offset, ref.size);
   if (table.status !== "read") {
-    // A thin image has no sibling slice. A bad header is a failed file.
     if (ref.thin) throw readFailureError(table.failure);
     return failedImage(
       ref,
@@ -312,18 +308,13 @@ const readSliceImage = async (
   }
 };
 
-/** Facts the rows need. A load command table can hold millions of small frames. */
 type CommandFacts = {
-  /** Table-relative offset of the first `__restrict` section header in a `__RESTRICT` segment. */
   restrict: number | null;
-  /** Table-relative offset of the first `__RESTRICT` segment command. */
   restrictSegment: number | null;
-  /** Table-relative offset of the first `LC_CODE_SIGNATURE` command. */
   signature: number | null;
   symtab: MachoLoadCommand | null;
 };
 
-/** Check every relevant command before any row exists, retaining only facts. */
 const readCommandFacts = (
   table: Parameters<typeof frameLoadCommands>[0],
   wide: boolean,
@@ -355,12 +346,6 @@ const readCommandFacts = (
   return facts;
 };
 
-/**
- * The encryption reader reports every defect as a malformed slice status. Two
- * encryption commands are conflicting declarations and stay an `unknown` row.
- * Any other defect, such as a short command, a range past the slice, or the
- * wrong width, is structural and fails the slice before any row exists.
- */
 const admitEncryption = (encrypted: MachoSliceEncryption): void => {
   if (
     encrypted.status === "malformed" &&
@@ -380,7 +365,6 @@ const admitCodeSignature = (
     return malformed(
       `load command ${index} is too short for LC_CODE_SIGNATURE`,
     );
-  // Both fields are 32-bit, so their sum is a safe integer.
   if (data.dataOffset + data.dataSize > sliceSize)
     malformed(
       `load command ${index} LC_CODE_SIGNATURE data is outside the slice`,
@@ -439,7 +423,6 @@ const buildRows = async (
       "MH_ALLOW_STACK_EXECUTION",
     ),
     bit("no_heap_execution", MH_NO_HEAP_EXECUTION, "MH_NO_HEAP_EXECUTION"),
-    // dyld restricts an image only for a __restrict section in a __RESTRICT segment.
     restrict !== null
       ? row(
           "restrict_segment",
@@ -497,7 +480,6 @@ const buildRows = async (
   return rows;
 };
 
-/** A segment's name and the command-relative offset of its first `__restrict` section header. */
 const readSegment = (
   command: MachoLoadCommand,
   wide: boolean,
@@ -511,7 +493,6 @@ const readSegment = (
   }
   const header = readMachoSegmentHeader(command.body, wide, true);
   if (!header.ok) malformed(header.error.message);
-  // Segment file offsets are relative to the slice, not its container.
   const admitted = admitMachoSegmentCommand(
     header.value,
     command.body.byteLength,
@@ -534,8 +515,6 @@ const readSegment = (
     if (decodeMachoFixedName(section.value.nameBytes) === "__restrict")
       restrictSection ??= at;
   }
-  // The fixed 16-byte name ends at the first NUL. Trailing-only stripping
-  // would keep junk after an embedded NUL and miss __RESTRICT.
   return {
     name: decodeMachoFixedName(header.value.nameBytes),
     restrictSection,
@@ -626,7 +605,6 @@ const stackRow = async (
   const { width, symbolsEnd, stringsEnd } = ranges;
   if (symbolsEnd > fileSize - ref.offset || stringsEnd > fileSize - ref.offset)
     malformed("Mach-O symbol or string table extends outside the file");
-  // Keep header rows and sibling slices when the backed table exceeds the scan limit.
   if (!(nsyms <= maxTableEntries))
     return unknownStackBudget(
       `Mach-O LC_SYMTAB has ${String(nsyms)} symbols, above the ${String(maxTableEntries)}-entry max_table_entries budget, so this import sign is unknown.`,
@@ -657,20 +635,14 @@ const stackRow = async (
     const entry = (index - symChunkFirst) * width;
     const nameOffset = symReader.u32(entry);
     if (nameOffset === 0) continue;
-    // N_STAB records use a different type namespace. Only an ordinary N_EXT
-    // with N_TYPE clear is an undefined external; defined exports are not imports.
     const nType = symReader.u8(entry + 4);
     if ((nType & 0xe0) !== 0 || (nType & 0x0e) !== 0 || (nType & 0x01) === 0)
       continue;
-    // A common definition shares those type bits but carries its size in
-    // n_value, so only a zero n_value names an import.
     if (
       symReader.u32(entry + 8) !== 0 ||
       (wide && symReader.u32(entry + 12) !== 0)
     )
       continue;
-    // After a match, later records are still admitted so symbol order cannot
-    // hide a damaged table; their names need not be read.
     if (found !== null) {
       if (nameOffset >= stringSize)
         malformed("Mach-O symbol name offset is outside the string table");
@@ -692,7 +664,6 @@ const stackRow = async (
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)
       return unknownStackBudget();
-    // A name past the window is unresolved. Later symbols can still carry the sign.
     if (observed.state === "truncated") {
       unterminated = true;
       continue;

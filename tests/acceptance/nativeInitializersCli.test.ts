@@ -160,7 +160,6 @@ cliTest(
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = contract.outputSchema.parse(result.json);
     expect(evidence.normalized_result.coverage).toMatchObject({
-      // Every slot read counts, including the two omitted .ctors sentinels.
       examined_entries: 4,
       total_entries: 2,
       returned_entries: 1,
@@ -208,7 +207,6 @@ cliTest.for([
     const root = await createTestTempDirectory("rea-native-init-dynamic-cli-");
     const path = join(root, "library.so");
     const bytes = elf64PieInitializers();
-    // The second ELF64 program header declares PT_DYNAMIC at file offset 0x300.
     bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
     bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
     await writeFile(path, bytes);

@@ -19,10 +19,6 @@ import {
   fakeGhidraSessionInfo,
 } from "../../../fixtures/fakeGhidraReplies.mjs";
 
-// Client, provider and public MCP regressions run against this fake bridge; a
-// reply outside the real bridge's contract fails them as an unreadable reply
-// or a refused handshake instead of exercising the workflow.
-
 const identity = {
   runId: "00000000-0000-4000-8000-000000000000",
   providerVersion: "12.1.4",

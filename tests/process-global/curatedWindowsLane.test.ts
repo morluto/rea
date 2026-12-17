@@ -17,6 +17,7 @@ const workflowSchema = z.object({
         .array(
           z.object({
             id: z.string().optional(),
+            name: z.string().optional(),
             if: z.unknown().optional(),
             run: z.string().optional(),
             with: z.object({ name: z.string().optional() }).optional(),
@@ -98,10 +99,11 @@ describe("curated Windows test lane", () => {
     );
   });
 
-  it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
+  it("keeps Ghidra transport and MCP regressions in the Windows lane", async () => {
     const paths = [
       "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
       "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+      "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
     ];
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining(paths),
@@ -125,8 +127,6 @@ describe("curated Windows test lane", () => {
   });
 
   it("keeps Windows-only path and snapshot admission cases in the lane", async () => {
-    // These files have cases that run only on Windows, so outside this lane
-    // CI never executes them.
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining([
         "src/contracts/sessionPathInputs.test.ts",
@@ -141,8 +141,6 @@ describe("curated Windows test lane", () => {
   });
 
   it("keeps advertised schema checks in the lane", async () => {
-    // Windows hosts advertise their own absolute-path pattern (#7151); only
-    // this lane compiles it and validates host paths against it.
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining([
         "tests/boundary/mcp/advertisedDialect.test.ts",
@@ -258,8 +256,6 @@ it("checks the complete source with the fallback compiler before Windows build r
   const vitestRuns = steps
     .map((step) => step.run)
     .filter((value) => value?.includes("npx vitest run"));
-  // One Node 24 curated run and one Node 22 path-boundary run; both cover the
-  // three native directory-identity suites without booting a second Node 24 Vitest process.
   expect(vitestRuns).toHaveLength(2);
   for (const run of vitestRuns) {
     expect(run).toContain(
@@ -274,14 +270,14 @@ it("checks the complete source with the fallback compiler before Windows build r
   }
 });
 
-it("schedules the curated Windows tests and fresh package verification independently", async () => {
+it("schedules Windows capability, installed package, and portable checks independently", async () => {
   const workflow = workflowSchema.parse(
     parse(await readFile(WORKFLOW, "utf8")),
   );
   const job = workflow.jobs["windows-curated"];
   expect(job?.strategy).toMatchObject({
     "fail-fast": false,
-    matrix: { suite: ["capabilities", "package"] },
+    matrix: { suite: ["capabilities", "package", "portable"] },
   });
   const steps = job?.steps ?? [];
   const conditionOf = (command: string) =>
@@ -299,6 +295,17 @@ it("schedules the curated Windows tests and fresh package verification independe
   expect(conditionOf("node scripts/verify-windows-package.mjs")).toBe(
     "matrix.suite == 'package'",
   );
+  expect(
+    steps
+      .filter((step) => step.if === "matrix.suite == 'portable'")
+      .map((step) => step.name),
+  ).toEqual([
+    "Verify portable MCP full-duplex stdio",
+    "Prepare portable runtime",
+    "Verify portable runtime with Windows PowerShell 5.1",
+    "Verify portable runtime with PowerShell 7",
+    "Verify portable runtime from a UNC share",
+  ]);
   expect(conditionOf("tests/boundary/process/sourceMapUncHosts.test.ts")).toBe(
     "matrix.suite == 'package'",
   );

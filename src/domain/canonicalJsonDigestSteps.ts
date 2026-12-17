@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
-import { CanonicalDigestError } from "./canonicalDigest.js";
+import {
+  canonicalScalarText,
+  CanonicalDigestError,
+} from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
-import { JsonKeyEncoder, jsonStringChunkEnd } from "./jsonSerialization.js";
+import { jsonStringChunkEnd } from "./jsonStringByteLength.js";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
 
 type DigestFrame =
   | { readonly kind: "separator" }
@@ -21,11 +25,6 @@ type DigestFrame =
       written: number;
     };
 
-/**
- * Hash owned, validated JSON in bounded steps without a document-sized string.
- * A `counted` total grows by the UTF-8 bytes hashed: the canonical text's exact
- * length, which equals `jsonValueByteLength` for JSON without undefined members.
- */
 export function* canonicalJsonDigestSteps(
   value: JsonValue,
   counted?: { bytes: number },
@@ -118,7 +117,6 @@ export function* canonicalJsonDigestSteps(
       } else {
         item = frame.value;
       }
-      // Resume containers directly; scalar members need no temporary value frame.
       if (flushed) {
         flushed = false;
         yield;
@@ -127,11 +125,7 @@ export function* canonicalJsonDigestSteps(
         emit('"');
         stack.push({ kind: "string", value: item, index: 0 });
       } else if (item === null || typeof item !== "object") {
-        if (typeof item === "number" && !Number.isFinite(item))
-          throw new CanonicalDigestError(
-            Number.isNaN(item) ? "nan" : "infinity",
-          );
-        emit(JSON.stringify(item));
+        emit(canonicalScalarText(item));
       } else {
         if (ancestors.has(item)) throw new CanonicalDigestError("circular");
         ancestors.add(item);
@@ -145,10 +139,16 @@ export function* canonicalJsonDigestSteps(
           });
         } else {
           emit("{");
+          const keys = Object.keys(item);
+          for (let index = 1; index < keys.length; index++) {
+            if (keys[index - 1]! <= keys[index]!) continue;
+            keys.sort();
+            break;
+          }
           stack.push({
             kind: "object",
             value: item,
-            keys: Object.keys(item).sort(),
+            keys,
             index: 0,
             written: 0,
           });

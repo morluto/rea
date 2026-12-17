@@ -26,9 +26,24 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-Directory form only. Tar carriers produced by `docker save` or
-`skopeo copy ... oci-archive:` are out of scope; unpack them first and inspect
-the resulting directory.
+## Select the layout inside a tar archive
+
+For a [tar archive](../../tar-archives.md), select the extracted directory
+that directly contains both `oci-layout` and `index.json`. The inspector does
+not search subdirectories. For example, if the archive contains
+`image/oci-layout` and `image/index.json`, extract into a new directory under
+an existing parent and inspect its `image` subdirectory.
+
+```sh
+rea extract-artifact ./image.tar --output-root /absolute/unpacked --json &&
+  rea inspect-oci-image-layout /absolute/unpacked/image --json
+```
+
+If both files are at the archive root, inspect `/absolute/unpacked` directly.
+For a `docker save` archive, check the files before choosing this workflow.
+If the archive has `manifest.json` but lacks the OCI layout files, extracting
+it will still leave the inspector without a layout. Request an OCI image-layout
+export instead.
 
 ## Observations
 

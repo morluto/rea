@@ -4,7 +4,6 @@ import {
   type ResolveArtifactPathInput,
 } from "../../src/application/javascript/JavaScriptArtifactPathResolution.js";
 
-/** Resolve one standalone test request with its own JSON facts owner. */
 export const resolveStandaloneArtifactPath = (
   input: Omit<ResolveArtifactPathInput, "jsonDocuments">,
 ) =>

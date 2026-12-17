@@ -1,6 +1,5 @@
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
-/** Compare exact string values in their supplied order. */
 export const sameOrderedStrings = (
   left: readonly string[],
   right: readonly string[],
@@ -11,12 +10,10 @@ export const sameOrderedStrings = (
   return true;
 };
 
-/** Deduplicate and sort strings with canonical code-point ordering. */
 export const uniqueSorted = <Value extends string>(
   values: readonly Value[],
 ): Value[] => [...new Set(values)].sort(compareUnicodeCodePoints);
 
-/** Sort rows in place by a string field in canonical code-point order. */
 export const sortByStringKey = <
   Key extends string,
   Row extends Record<Key, string>,
@@ -26,7 +23,6 @@ export const sortByStringKey = <
 ): Row[] =>
   rows.sort((left, right) => compareUnicodeCodePoints(left[key], right[key]));
 
-/** Index of the first string that does not follow its predecessor in code-point order. */
 export const firstNonIncreasingIndex = (
   values: readonly string[],
 ): number | undefined => {
@@ -51,7 +47,6 @@ export const firstDuplicateIndex = (
   return index < 0 ? undefined : index;
 };
 
-/** Retain the selected occurrence for each exact key, deriving keys once per input. */
 export const uniqueSortedBy = <Value>(
   values: readonly Value[],
   key: (value: Value) => string,
@@ -67,11 +62,34 @@ export const uniqueSortedBy = <Value>(
     .map(([, value]) => value);
 };
 
-/** JavaScript lexical ordering by UTF-16 code unit. */
 export const compareUtf16Strings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-/** Whether validated ASCII strings are already ordered without duplicates. */
+export const sortedPrefix = <Value>(
+  values: Iterable<Value>,
+  length: number,
+  compare: (left: Value, right: Value) => number,
+): Value[] => {
+  const candidates: Value[] = [];
+  if (length === 0) return candidates;
+  if (length === 1) {
+    for (const value of values)
+      if (candidates.length === 0 || compare(value, candidates[0]!) < 0)
+        candidates[0] = value;
+    return candidates;
+  }
+  const batchSize = length * 2;
+  for (const value of values) {
+    candidates.push(value);
+    if (candidates.length < batchSize) continue;
+    candidates.sort(compare);
+    candidates.length = length;
+  }
+  candidates.sort(compare);
+  candidates.length = Math.min(candidates.length, length);
+  return candidates;
+};
+
 export const isSortedUniqueAscii = (values: readonly string[]): boolean =>
   values.every(
     (value, index) =>
