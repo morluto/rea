@@ -18,6 +18,7 @@ const WORKFLOWS = [
 const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const MAX_RUNS_PER_WORKFLOW = 100;
 const TIME_BUDGET_MS = 240_000;
+const MAX_CONCURRENT_RUNS = 4;
 
 export async function collectJobTimingsBatch({
   repository,
@@ -146,13 +147,7 @@ export async function collectJobTimingsBatch({
 
   selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
   manifest.coverage.selectedRuns = selected.length;
-  for (const { run } of selected) {
-    if (budgetExpired()) {
-      manifest.truncation.push(
-        "Time budget reached before all selected runs were collected.",
-      );
-      break;
-    }
+  const collectRun = async (run) => {
     const runRecord = {
       ...run,
       status: "pending",
@@ -187,15 +182,30 @@ export async function collectJobTimingsBatch({
     } catch (cause) {
       runRecord.status = "error";
       runRecord.error = errorMessage(cause);
+    }
+  };
+  // Admit the newest attempts first and keep their manifest order even when
+  // requests finish out of order. Every worker shares the same deadline.
+  let nextRun = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(MAX_CONCURRENT_RUNS, selected.length) },
+      async () => {
+        while (nextRun < selected.length && !budgetExpired())
+          await collectRun(selected[nextRun++].run);
+      },
+    ),
+  );
+  for (const run of manifest.runs) {
+    if (run.status === "error")
       manifest.errors.push({
         scope: "run",
         runId: run.id,
         runAttempt: run.runAttempt,
-        message: runRecord.error,
+        message: run.error,
       });
-    }
   }
-  if (budgetExpired() && manifest.runs.length < manifest.coverage.selectedRuns)
+  if (nextRun < selected.length)
     manifest.truncation.push(
       "Time budget reached; selected runs remain unattempted.",
     );

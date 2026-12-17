@@ -56,12 +56,14 @@ export async function verifyPackageInstall({
     throw new Error(
       `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
     );
+  // The omitted-optional check can reuse cached registry metadata.
   const noOptionalPrefix = join(workspace, "prefix-no-optional");
   await commands.execNpm(
     [
       "install",
       "--global",
       "--ignore-scripts",
+      "--prefer-offline",
       "--omit=optional",
       "--no-audit",
       "--no-fund",

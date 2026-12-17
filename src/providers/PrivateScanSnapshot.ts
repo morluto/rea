@@ -15,7 +15,7 @@ import {
   AnalysisError,
   type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -230,7 +230,7 @@ export const scanInPrivateSnapshot = async <
       | { readonly kind: "failed"; readonly cause: unknown } => {
       if (outcome.kind === "failed")
         return { kind: "failed", cause: outcome.cause };
-      if (signal?.aborted)
+      if (isAborted(signal))
         return {
           kind: "failed",
           cause: new ArtifactReaderFailure(
@@ -296,7 +296,7 @@ export const scanInPrivateSnapshot = async <
       throw resources.cleanupFailure(cleanupOutcome(), [release], completed);
     }
     if (outcome.kind === "failed") throw outcome.cause;
-    if (signal?.aborted)
+    if (isAborted(signal))
       throw cancelledBy(operation, signal, {
         partialObservation: outcome.value,
       });

@@ -504,7 +504,7 @@ export class HopperClient<
     } catch (cause: unknown) {
       return err(new HopperStartError({ cause }));
     }
-    if (deadline.signal.aborted) {
+    if (isAborted(deadline.signal)) {
       return this.#startupFailure(await this.#startupInterruption(deadline));
     }
     const socketPath = join(this.#resources.runtimeRoot.path, "bridge.sock");
@@ -530,7 +530,7 @@ export class HopperClient<
       .catch((cause: unknown) => err(new HopperStartError({ cause })));
     if (!launched.ok) {
       return this.#startupFailure(
-        deadline.signal.aborted
+        isAborted(deadline.signal)
           ? await this.#startupInterruption(deadline)
           : launched.error,
       );
@@ -574,7 +574,7 @@ export class HopperClient<
     );
     if (!health.ok) {
       return this.#startupFailure(
-        deadline.signal.aborted || health.error instanceof HopperTimeoutError
+        isAborted(deadline.signal) || health.error instanceof HopperTimeoutError
           ? await this.#interruptionFailure(deadline)
           : health.error,
       );
@@ -597,12 +597,12 @@ export class HopperClient<
       await this.#lineage.observe(this.#resources.launch);
     } catch (cause: unknown) {
       return this.#startupFailure(
-        deadline.signal.aborted
+        isAborted(deadline.signal)
           ? await this.#interruptionFailure(deadline)
           : new HopperStartError({ cause }),
       );
     }
-    if (deadline.signal.aborted)
+    if (isAborted(deadline.signal))
       return this.#startupFailure(await this.#interruptionFailure(deadline));
     return parsed;
   }
@@ -951,7 +951,7 @@ export class HopperClient<
             : this.#observedLauncherExit();
       // A launcher exit the owned process already holds is a physical startup
       // failure; a cancellation that arrives afterwards must not replace it.
-      if (deadline.signal.aborted && observedExit === undefined)
+      if (isAborted(deadline.signal) && observedExit === undefined)
         return err(
           this.#startupOutcome?.kind === "interrupted"
             ? await this.#startupInterruption(deadline)
@@ -1166,7 +1166,7 @@ export class HopperClient<
         }),
       );
     }
-    if (options.signal?.aborted === true)
+    if (isAborted(options.signal))
       return err(hopperCancelledBySignal(options.signal));
     const payloadValue = { id, token, method, params };
     const requestLimit =

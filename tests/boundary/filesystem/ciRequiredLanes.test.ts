@@ -119,12 +119,17 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(
     jobMinutes * 60 - 300,
   );
+  const windowsSteps = z
+    .object({ runs: z.object({ steps }) })
+    .parse(await action("windows-cross-compiler")).runs.steps;
+  expect(windowsSteps.filter((step) => step.uses === archive)).toEqual([
+    { uses: archive },
+  ]);
   expect(
-    z
-      .object({ runs: z.object({ steps }) })
-      .parse(await action("windows-cross-compiler"))
-      .runs.steps.filter((step) => step.uses === archive),
-  ).toEqual([{ uses: archive }]);
+    windowsSteps.find((step) => step.uses === install)?.with,
+  ).toMatchObject({
+    "retry-canonical-archive": "true",
+  });
   expect(
     steps
       .parse((await workflow("real-signal-recording.yml")).jobs.sigrok?.steps)
@@ -414,12 +419,23 @@ it("keeps every SQLite runtime selector inside the published package engine rang
     .parse(JSON.parse(await readRepoFile("../../../package.json")));
   const { strategy } = z
     .object({
-      strategy: z.object({ matrix: z.object({ node: z.array(z.string()) }) }),
+      "runs-on": z.literal("${{ matrix.runner }}"),
+      strategy: z.object({
+        matrix: z.object({
+          include: z.array(z.object({ node: z.string(), runner: z.string() })),
+        }),
+      }),
     })
     .parse((await workflow("sqlite-runtime.yml")).jobs.sqlite);
-  const selectors = strategy.matrix.node;
+  const matrix = strategy.matrix.include;
   const pinned = (await readRepoFile("../../../.nvmrc")).trim();
-  expect(selectors).toContain(pinned);
+  expect(matrix.filter(({ runner }) => runner === "ubuntu-latest")).toEqual([
+    { node: pinned, runner: "ubuntu-latest" },
+  ]);
+  const rolling = matrix.filter(({ node }) => node !== pinned);
+  expect(rolling).toHaveLength(3);
+  for (const { runner } of rolling) expect(runner).toBe("ubuntu-24.04-arm");
+  const selectors = matrix.map(({ node }) => node);
   expect(
     new Set(selectors.map((selector) => minVersion(selector)?.major)),
   ).toEqual(new Set([22, 24, 26]));
@@ -731,6 +747,28 @@ async function assertProviderCacheCallers(
   ])
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
+
+it("requires both Apple verification rows and keeps their work independent", async () => {
+  const { jobs } = await workflow();
+  const apple = jobs["apple-artifacts"];
+  expect(apple?.strategy).toEqual({
+    "fail-fast": false,
+    matrix: { suite: ["tests", "formats"] },
+  });
+  expect(jobs.required?.needs).toContain("apple-artifacts");
+  const steps = stepsSchema.parse(apple?.steps);
+  const condition = (name: string) =>
+    steps.find((step) => step.name === name)?.if;
+  expect(condition("Verify Apple artifact formats and metadata")).toBe(
+    "matrix.suite == 'formats'",
+  );
+  expect(
+    condition("Run native Apple, iNES, and process boundary regressions"),
+  ).toBe("matrix.suite == 'tests'");
+  expect(condition("Run every macOS-gated test")).toBe(
+    "matrix.suite == 'tests'",
+  );
+});
 
 it("binds provider build reuse to the current run while keeping standalone dispatches independent", async () => {
   const { jobs } = await workflow();
@@ -1540,15 +1578,24 @@ it("requires every client schema engine and adds meta-validation only for full b
 });
 
 it.skipIf(process.platform === "win32").each([
-  ["true", "180", [0], 0],
-  ["false", "120", [0], 0],
-  ["false", "120", [124, 0], 0],
-  ["false", "120", [124, 124, 100], 0],
-  ["true", "360", [100, 124, 0], 17],
-  ["true", "180", [], 0],
+  ["true", "180", [0], 0, false, 0],
+  ["false", "120", [0], 0, true, 0],
+  ["false", "120", [124, 0], 0, false, 0],
+  ["false", "120", [124, 124, 100], 0, true, 2],
+  ["false", "120", [100, 124, 0], 0, true, 3],
+  ["false", "120", [100, 100, 124], 0, true, 0],
+  ["true", "360", [100, 124, 0], 17, false, 0],
+  ["true", "180", [], 0, false, 0],
 ] as const)(
-  "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j and install exit %i",
-  async (recommends, seconds, downloads, installExit) => {
+  "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j, install exit %i and archive fallback=%s",
+  async (
+    recommends,
+    seconds,
+    downloads,
+    installExit,
+    retry,
+    canonicalAttempt,
+  ) => {
     const step = z.object({
       shell: z.literal("bash"),
       run: z.string(),
@@ -1557,11 +1604,18 @@ it.skipIf(process.platform === "win32").each([
     const { run, env } = z
       .object({ runs: z.object({ steps: z.tuple([step]) }) })
       .parse(await action("host-apt-packages")).runs.steps[0];
+    const root = await createTestTempDirectory("rea-host-apt-packages-");
+    const mirrorList = join(root, "apt-mirrors.txt");
+    const azure = "https://azure.archive.ubuntu.com/ubuntu/\tpriority:1";
+    const canonical = "https://archive.ubuntu.com/ubuntu/\tpriority:1";
+    const security = "https://security.ubuntu.com/ubuntu/\tpriority:2";
+    await writeFile(mirrorList, `${azure}\n${security}\n`);
     const packages = downloads.length ? ["package-one", "package-two"] : [];
     const inputs: Record<string, string> = {
       packages: packages.join(" "),
       "download-timeout-seconds": seconds,
       "install-recommends": recommends,
+      "retry-canonical-archive": String(retry),
     };
     const bindings = Object.fromEntries(
       Object.entries(env).map(([key, value]) => [
@@ -1577,23 +1631,37 @@ it.skipIf(process.platform === "win32").each([
       read -r -a statuses <<< "$fixture_downloads"
       attempt_count=0
       sudo() {
+        if [[ $1 == sed ]]; then
+          shift
+          /usr/bin/sed "$@"
+          return
+        fi
         printf 'call'
         printf '\\0%s' "$@"
         echo
         if [[ $1 == timeout ]]; then
+          IFS= read -r mirror < "$fixture_mirror_list"
+          printf 'mirror\\0%s\\n' "$mirror"
           attempt_count=$((attempt_count + 1))
           return "\${statuses[attempt_count - 1]:-99}"
         fi
         return "$fixture_install"
       }
+      grep() { /usr/bin/grep "$@"; }
       sleep() { :; }
     `;
     const result = await executeWorkflowFixture(
       "bash",
-      ["-e", "-c", mock + run],
+      [
+        "-e",
+        "-c",
+        mock +
+          run.replace("/etc/apt/apt-mirrors.txt", '"$fixture_mirror_list"'),
+      ],
       {
         env: {
           ...bindings,
+          fixture_mirror_list: mirrorList,
           fixture_downloads: downloads.join(" "),
           fixture_install: String(installExit),
         },
@@ -1609,6 +1677,25 @@ it.skipIf(process.platform === "win32").each([
     const last = downloads.at(-1);
     expect(result.code).toBe(last === 0 ? installExit : (last ?? 1));
     expect(calls).toHaveLength(downloads.length + Number(last === 0));
+    expect(
+      result.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("mirror\0"))
+        .map((line) => line.slice("mirror\0".length)),
+    ).toEqual(
+      downloads.map((_, index) =>
+        canonicalAttempt > 0 && index + 1 >= canonicalAttempt
+          ? canonical
+          : azure,
+      ),
+    );
+    expect(await readFile(mirrorList, "utf8")).toBe(
+      `${canonicalAttempt > 0 ? canonical : azure}\n${security}\n`,
+    );
+    if (canonicalAttempt > 0)
+      expect(await readFile(`${mirrorList}.canonical.bak`, "utf8")).toBe(
+        `${azure}\n${security}\n`,
+      );
     for (const [index, call] of calls.entries()) {
       const downloading = index < downloads.length;
       const prefix = downloading

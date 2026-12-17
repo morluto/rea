@@ -132,7 +132,9 @@ export const createCliCompletions = (
       write(script(shell));
       return true;
     }
-    const index = Number(environment._COMPLETE_INDEX ?? words.length - 1);
+    const cursor = environment._COMPLETE_INDEX;
+    if (cursor !== undefined && !/^[0-9]+$/u.test(cursor)) return true;
+    const index = Number(cursor ?? words.length - 1);
     if (!Number.isSafeInteger(index) || index < 0 || index > words.length)
       return true;
     const bashLine = environment._COMPLETE_BASH_LINE;
