@@ -820,6 +820,7 @@
 * **desktop:** index unavailable libraries when selecting export packages ([#19899](https://github.com/morluto/rea/issues/19899)) ([b385a6b](https://github.com/morluto/rea/commit/b385a6bfe04841d5be5bea4c9fa5c19db28ee9fa))
 * **desktop:** index withheld paths once per draft or export ([#20127](https://github.com/morluto/rea/issues/20127)) ([4a34f0c](https://github.com/morluto/rea/commit/4a34f0cd667971fe3ad11aa82b41b3f06bb1a2e9))
 * **desktop:** index XML text coverage by exact ancestor pointer ([#20531](https://github.com/morluto/rea/issues/20531)) ([1774ffd](https://github.com/morluto/rea/commit/1774ffde5d914b95b8dc887d7df777057d54d1c7))
+* **desktop:** pair each renamed member list once per draft ([#20596](https://github.com/morluto/rea/issues/20596)) ([757b54a](https://github.com/morluto/rea/commit/757b54ae45916e442b026533ce372c66ad6aed70))
 * **desktop:** rank checkpoint changes against indexed selected paths ([#19933](https://github.com/morluto/rea/issues/19933)) ([d1e5333](https://github.com/morluto/rea/commit/d1e5333ca4fce25df1ac2e061518da127092f2da))
 * **desktop:** read failure stderr tails without splitting every line ([#20139](https://github.com/morluto/rea/issues/20139)) ([46e1e17](https://github.com/morluto/rea/commit/46e1e17b57ea812189319ce5cdfc7af79e800c83))
 * **desktop:** read screen judge failure tails without splitting ([#20322](https://github.com/morluto/rea/issues/20322)) ([e5bfcec](https://github.com/morluto/rea/commit/e5bfcec83af2fe62efebd7c2be2c4dcfc975bf52))
