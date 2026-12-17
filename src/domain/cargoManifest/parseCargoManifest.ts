@@ -44,6 +44,7 @@ interface DependencyTable {
   readonly pointer: string;
   readonly target: string | null;
   readonly declaredBy: "package" | "workspace";
+  readonly legacyName?: "dev_dependencies" | "build_dependencies";
   readonly entries: Record<string, unknown>;
 }
 
@@ -462,6 +463,9 @@ export const parseCargoManifest = (
         pointer: `${prefix}${name}`,
         target,
         declaredBy: "package",
+        ...(name === "dev_dependencies" || name === "build_dependencies"
+          ? { legacyName: name }
+          : {}),
         entries,
       });
     }
@@ -583,12 +587,25 @@ export const parseCargoManifest = (
     });
   }
 
-  for (const dependencyTable of dependencyTables)
+  for (const dependencyTable of dependencyTables) {
+    const { legacyName } = dependencyTable;
+    if (
+      legacyName !== undefined &&
+      inventory.packageLegacyStatus === "unsupported"
+    ) {
+      const recorded = inventory.diagnostic(
+        "invalid-dependency-table",
+        dependencyTable.pointer,
+        `Cargo edition 2024 or later does not support "${legacyName}". Use "${legacyName.replace("_", "-")}".`,
+      );
+      if (!recorded.ok) return recorded;
+    }
     for (const [key, value] of Object.entries(dependencyTable.entries)) {
       const pointer = `${dependencyTable.pointer}/${pointerPart(key)}`;
       const added = inventory.dependency(key, value, dependencyTable, pointer);
       if (!added.ok) return added;
     }
+  }
 
   const featuresField = tableFailure(table.features);
   if (featuresField === "malformed") {
