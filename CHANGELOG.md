@@ -545,6 +545,8 @@
 
 - Quote the setup command printed by the installer so it works when the install path contains spaces or shell punctuation. [#19579](https://github.com/morluto/rea/pull/19579). Thanks @Zarl-prog.
 
+- Allow pinned installs from an already-downloaded installer when curl is unavailable. [#20185](https://github.com/morluto/rea/issues/20185). Thanks @Zarl-prog and @jhuang-tw.
+
 - Run child cleanup only once when setup shutdown calls cleanup again before the first call returns. [#19839](https://github.com/morluto/rea/pull/19839). Thanks @ShuaixinHuang01.
 
 - Print the manual setup command after a successful installation when automatic setup cannot open a terminal. Thanks @Zarl-prog. [#19684](https://github.com/morluto/rea/pull/19684)
