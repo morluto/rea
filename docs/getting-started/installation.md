@@ -759,14 +759,23 @@ npx skills add morluto/rea --skill reverse-engineer-anything
 This installs agent instructions and bundled references, not REA MCP
 registration or analysis engines. Follow the skill's
 [conditional connection guide](https://github.com/morluto/rea/blob/main/.agents/skills/reverse-engineer-anything/SKILL.md#connect-only-when-needed).
-Working tools can be used immediately. If tools are missing, inspect the current
-client's registration with `doctor --client codex --json` (substitute its client
-ID), then plan repairs with `setup --client codex --dry-run --json`. Show and
-approve the exact changes before applying that scope. An aligned registration
-with tools absent from the active session needs a restart/reconnection;
-`doctor` checks files and prerequisites, not the live agent connection.
+If tools are missing, check the registration for your [client ID](#supported-agents)
+from a [trusted directory](#package-runners-and-global-installation). For Codex:
 
-Guided setup installs the package's matching skill by default. The skills.sh
+```bash
+npx rea-agents doctor --client codex --json
+```
+
+If the registration is aligned, restart or reconnect the client. Doctor checks
+files and prerequisites, not the live connection. If you need to add or repair
+the registration, preview it with `--skill=false` to keep the skills.sh copy
+under separate management. Otherwise setup also selects the bundled skill.
+
+```bash
+npx rea-agents setup --client codex --skill=false --dry-run --json
+```
+
+Review the exact changes before approving the same scope. The skills.sh
 route can select newer repository instructions, so follow actual server schemas
 and the release boundary above. Static JavaScript CLI inspection can proceed
 while MCP is unavailable:
