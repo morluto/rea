@@ -476,7 +476,7 @@ jobs:
         # The merge job prints per-file coverage from all shard blobs.
         run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Run built-dependent tests for fast feedback
         id: built
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
@@ -488,7 +488,7 @@ jobs:
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Upload shard progress artifact
         if: failure() && steps.built.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -504,7 +504,7 @@ jobs:
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -577,7 +577,9 @@ jobs:
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ (needs.changes.outputs.tier == 'fast' || needs.changes.outputs.tier == 'warm') &&
+          'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -615,8 +617,8 @@ jobs:
           path: node_modules/.cache/knip
           # Each trusted commit publishes a new entry. Restore still matches the
           # configuration prefix from the previous trusted run.
-          key: knip-meta-v1-${{ runner.os }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: knip-meta-v1-${{ runner.os }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
+          key: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
@@ -629,14 +631,11 @@ jobs:
         with:
           path: node_modules/.cache/knip
           key: ${{ steps.knip-cache.outputs.cache-primary-key }}
-      # Only portable tests consume history. A single selected file has one
-      # possible assignment; larger selections use their own tier's timings.
       - name: Find available trusted timing history
         id: history
         if: >-
           needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' &&
-          (needs.changes.outputs.test_mode != 'selected' ||
-           fromJSON(needs.changes.outputs.test_selection).files[1] != null)
+          fromJSON(needs.changes.outputs.test_shards)[1] != null
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -646,14 +645,32 @@ jobs:
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
         run: node scripts/ci/test-history.mjs
       - name: Download previous timing report
-        if: needs.changes.outputs.tier != 'warm' && steps.history.outputs.run-id != ''
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.history.outputs.artifact-name }}
-          run-id: ${{ steps.history.outputs.run-id }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[0] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history
+      - name: Download second timing artifact
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[1] != null
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.history.outputs.artifact-name }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[1] }}
+          github-token: ${{ github.token }}
+          path: .cache/ci-test-history/previous-2
+      - name: Download third timing artifact
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[2] != null
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.history.outputs.artifact-name }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
+          github-token: ${{ github.token }}
+          path: .cache/ci-test-history/previous-3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: >-
           (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm') ||
@@ -665,6 +682,7 @@ jobs:
             dist/
             skills/
             .cache/ci-test-history/test-results.json
+            .cache/ci-test-history/previous-*/test-results.json
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true
@@ -1164,10 +1182,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [capabilities, package]
+        suite: [capabilities, package, portable]
     runs-on: windows-latest
-    # Portable preparation and shell/path checks have 35 minutes of bounded
-    # step budgets, in addition to install, native/package and Inspector checks.
+    # The portable shell checks allow up to 35 minutes, plus preparation and setup.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1305,6 +1322,7 @@ jobs:
           tests/boundary/providers/ghidra/ghidraTransport.test.ts
           tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
+          tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts
@@ -1336,7 +1354,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Verify portable MCP full-duplex stdio
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         run: >-
           node scripts/run-exact-tests.mjs run --project process-global
           tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
@@ -1352,7 +1370,7 @@ jobs:
         if: matrix.suite == 'package'
         run: node scripts/verify-windows-package.mjs
       - name: Prepare portable runtime
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 5
         run: |
           $runtime = Split-Path -Parent (Get-Command node).Source
@@ -1365,20 +1383,20 @@ jobs:
       - name: Verify portable runtime with Windows PowerShell 5.1
         # Hosted 5.1 verification reached MCP after almost five minutes; leave
         # room for handshake, parity and uninstall while child calls stay bounded.
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify portable runtime with PowerShell 7
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
       - name: Verify portable runtime from a UNC share
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
         # Individual verifier command deadlines still bound each child operation.
         timeout-minutes: 15

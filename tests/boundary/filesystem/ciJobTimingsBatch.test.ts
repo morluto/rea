@@ -338,6 +338,97 @@ it("settles admitted attempts in manifest order after the shared deadline", asyn
   expect(manifest.truncation.join(" ")).toContain("Time budget");
 });
 
+it.each([
+  {
+    diagnostic: "gh: API rate limit exceeded for fixture (HTTP 403)",
+    rateLimited: true,
+  },
+  {
+    diagnostic: "gh: Too Many Requests (HTTP 429)",
+    rateLimited: true,
+  },
+  {
+    diagnostic: "gh: Resource not accessible by integration (HTTP 403)",
+    rateLimited: false,
+  },
+])(
+  "settles admitted timing attempts after $diagnostic",
+  async ({ diagnostic, rateLimited }) => {
+    const startedAt = Date.now();
+    const ids = [8, 9, 10, 11, 12, 13];
+    const fixture = await createFixture([
+      {
+        workflow_runs: ids.map((id) => ({
+          id,
+          run_attempt: 1,
+          status: "completed",
+          created_at: new Date(startedAt - id * 1_000).toISOString(),
+        })),
+      },
+      { workflow_runs: [] },
+    ]);
+    const result = await executeWorkflowFixture(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    const { collectJobTimingsBatch } = await import(${JSON.stringify(pathToFileURL(batchScript).href)});
+    const started = [];
+    await collectJobTimingsBatch({
+      repository: "example/rea",
+      outputDirectory: process.env.CI_JOB_TIMINGS_DIRECTORY,
+      collect: async ({ runId }) => {
+        started.push(Number(runId));
+        if (runId === "8") {
+          throw Object.assign(new Error("fixture gh error"), {
+            stderr: ${JSON.stringify(diagnostic + "\n")},
+          });
+        }
+        await new Promise(setImmediate);
+        return { rawPath: "jobs.json", reportPath: "report.json", report: { jobs: [] } };
+      },
+    });
+    process.stdout.write(JSON.stringify(started));
+  `,
+      ],
+      { cwd: fixture.directory, env: fixtureEnvironment(fixture) },
+    );
+    const expected = rateLimited ? ids.slice(0, 4) : ids;
+    expect(JSON.parse(result.stdout)).toEqual(expected);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage).toMatchObject({
+      selectedRuns: ids.length,
+      collectedRuns: expected.length - 1,
+    });
+    expect(manifest.runs).toMatchObject(
+      expected.map((id) => ({ id, status: id === 8 ? "error" : "collected" })),
+    );
+    expect(manifest.errors).toMatchObject([{ scope: "run", runId: 8 }]);
+    expect(manifest.truncation).toEqual(
+      rateLimited
+        ? ["GitHub API rate limit reached while collecting timings."]
+        : [],
+    );
+  },
+);
+
+it("publishes a partial timing manifest when run inventory is throttled", async () => {
+  const fixture = await createFixture([
+    { error: "gh: You have exceeded a secondary rate limit. (HTTP 403)" },
+    { workflow_runs: [] },
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.workflowsQueried).toEqual([]);
+  expect(manifest.errors).toMatchObject([{ scope: "workflow:CI" }]);
+  expect(manifest.truncation).toEqual([
+    "GitHub API rate limit reached while collecting timings.",
+  ]);
+  const calls = (await readFile(fixture.calls, "utf8")).trim().split("\n");
+  expect(calls).toHaveLength(1);
+});
+
 function completedJobs(
   runId: number,
   attempt: number,
@@ -397,7 +488,7 @@ const key = workflow ? workflow[1] : attempt ? attempt[1] + "-" + attempt[2] : u
 const responses = JSON.parse(fs.readFileSync(process.env.CI_GH_RESPONSES, "utf8"));
 const response = responses[key];
 if (response === undefined) throw new Error("Missing fixture response for " + endpoint);
-if (response && response.error) { process.stderr.write("fixture API error"); process.exitCode = 1; }
+if (response && response.error) { process.stderr.write(typeof response.error === "string" ? response.error : "fixture API error"); process.exitCode = 1; }
 else process.stdout.write(JSON.stringify(response));
 `,
   );
@@ -431,6 +522,36 @@ function fixtureEnvironment(
     GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"),
   };
 }
+
+it.each([true, false])(
+  "collects only the newest listed attempt per workflow run (latest first: %s)",
+  async (latestFirst) => {
+    const at = new Date().toISOString();
+    const first = {
+      id: 52,
+      run_attempt: 1,
+      status: "completed",
+      created_at: at,
+      conclusion: "failure",
+    };
+    const latest = { ...first, run_attempt: 2, conclusion: "success" };
+    const fixture = await createFixture([
+      { workflow_runs: latestFirst ? [latest, first] : [first, latest] },
+      { workflow_runs: [] },
+      ["52-1", completedJobs(52, 1, "Build", "failure", at, 10)],
+      ["52-2", completedJobs(52, 2, "Build", "success", at, 10)],
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.runs).toMatchObject([
+      { id: 52, runAttempt: 2, status: "collected", conclusion: "success" },
+    ]);
+    expect(manifest.coverage.selectedRuns).toBe(1);
+    expect(manifest.errors).toMatchObject([
+      { scope: "workflow:CI", runId: 52 },
+    ]);
+  },
+);
 
 it.each(["CI", "Release"] as const)(
   "preserves the first observation when %s repeats an attempt",
@@ -477,5 +598,63 @@ it.each(["CI", "Release"] as const)(
       ),
     );
     expect(first.jobs).toMatchObject([{ name: "First observation" }]);
+  },
+);
+
+it("reports a short workflow inventory while still collecting valid observations", async () => {
+  const recent = new Date().toISOString();
+  const fixture = await createFixture([
+    {
+      total_count: 3,
+      workflow_runs: [
+        { id: 52, run_attempt: 1, status: "completed", created_at: recent },
+      ],
+    },
+    { total_count: 0, workflow_runs: [] },
+    ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.collectedRuns).toBe(1);
+  expect(manifest.truncation).toEqual([
+    expect.stringContaining("CI run listing returned 1 of 3"),
+  ]);
+});
+
+it.each([
+  ["1", 1],
+  [0, 1],
+  ["100", 100],
+  [99, 100],
+] as const)(
+  "records inconsistent total %j with %i listed runs",
+  async (total, listed) => {
+    const recent = new Date().toISOString();
+    const workflowRuns = Array.from({ length: listed }, (_, index) => ({
+      id: 52 + index,
+      run_attempt: 1,
+      status: "completed",
+      created_at: index === 0 ? recent : "2000-01-01T00:00:00.000Z",
+    }));
+    const fixture = await createFixture([
+      { total_count: total, workflow_runs: workflowRuns },
+      { total_count: 0, workflow_runs: [] },
+      ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage.runsListed).toBe(listed);
+    expect(manifest.truncation).toEqual(
+      listed === 100
+        ? [expect.stringContaining("100-run first-page limit")]
+        : [],
+    );
+    expect(manifest.coverage.collectedRuns).toBe(1);
+    expect(manifest.errors).toMatchObject([
+      {
+        scope: "workflow:CI",
+        message: "Inconsistent workflow run total_count.",
+      },
+    ]);
   },
 );

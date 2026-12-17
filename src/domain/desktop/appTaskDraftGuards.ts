@@ -137,9 +137,30 @@ const sharing = (
       : 0;
 };
 
+export const rankSiblings = (
+  likes: readonly { item: JsonValue; index: number }[],
+  at: number,
+  shares: (item: JsonValue) => number,
+) => {
+  const ranked = likes.map(({ item, index }) => ({
+    index,
+    score: shares(item),
+  }));
+  ranked.sort(
+    (left, right) =>
+      right.score - left.score ||
+      Math.abs(left.index - at) - Math.abs(right.index - at) ||
+      left.index - right.index,
+  );
+  return ranked;
+};
+
+type PairingMemo = Map<string, ReturnType<typeof pairMembers>>;
+
 const siblingsOf = (
   context: GuardContext,
   step: ReturnType<typeof listSteps>[number],
+  pairings: PairingMemo,
 ): { readonly siblings: Sibling[]; readonly all: JsonValue[] } => {
   const newer = resolvePointer(context.ends.final, step.list, "xml");
   const older = resolvePointer(context.ends.baseline, step.list, "xml");
@@ -162,19 +183,18 @@ const siblingsOf = (
     likes.map(({ item }) => item),
     step.member,
   );
-  likes.sort(
-    (left, right) =>
-      shares(right.item) - shares(left.item) ||
-      Math.abs(left.index - at) - Math.abs(right.index - at) ||
-      left.index - right.index,
-  );
+  const ranked = rankSiblings(likes, at, shares);
   const all = older.filter(
     (item) => isXmlElement(item) && item.name === member.name,
   );
   if (likes.length === 0) return { siblings: [], all };
-  const pairing = pairMembers(newer, older, holdsTagOnly(step.list), "xml");
+  let pairing = pairings.get(step.list);
+  if (pairing === undefined) {
+    pairing = pairMembers(newer, older, holdsTagOnly(step.list), "xml");
+    pairings.set(step.list, pairing);
+  }
   return {
-    siblings: likes.flatMap(({ index }) => {
+    siblings: ranked.flatMap(({ index }) => {
       const key = pairing.newer.keys[index];
       const partner = pairing.newer.partners[index];
       const element = partner === undefined ? undefined : older[partner];
@@ -365,10 +385,14 @@ const guardSteps = (context: GuardContext, pointer: string): Step[] => {
   });
 };
 
-const guardsFor = (context: GuardContext, check: Suggestion): Suggestion[] => {
+const guardsFor = (
+  context: GuardContext,
+  check: Suggestion,
+  pairings: PairingMemo,
+): Suggestion[] => {
   if (check.kind !== "value_equals" && check.kind !== "text_equals") return [];
   for (const step of guardSteps(context, check.pointer)) {
-    const { siblings, all } = siblingsOf(context, step);
+    const { siblings, all } = siblingsOf(context, step, pairings);
     const numbered = new Map<string, ReadonlySet<string>>();
     const numberedOf = (name: string) => {
       let set = numbered.get(name);
@@ -400,11 +424,12 @@ export const draftGuards = (
   );
   const placed = (guard: Suggestion) =>
     "value" in guard && isCoordinates(guard.value) ? 1 : 0;
+  const pairings: PairingMemo = new Map();
   const guards: Suggestion[] = [];
   for (const check of suggested) {
     if (guards.filter((guard) => placed(guard) === 0).length >= MAX_GUARDS)
       break;
-    for (const guard of guardsFor(context, check))
+    for (const guard of guardsFor(context, check, pairings))
       if ("pointer" in guard && !taken.has(guard.pointer)) {
         taken.add(guard.pointer);
         guards.push(guard);
