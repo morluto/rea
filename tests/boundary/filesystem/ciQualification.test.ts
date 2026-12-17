@@ -404,6 +404,11 @@ it("never writes a fresh receipt for a reused scheduled qualification", async ()
 
 it.each([
   ["missing receipt run", { qualification_run_id: "" }, "schedule"],
+  [
+    "the current run as its own receipt",
+    { qualification_run_id: "100" },
+    "schedule",
+  ],
   ["selected validation lane", { sqlite: "true" }, "schedule"],
   ["manual dispatch", {}, "workflow_dispatch"],
 ] as const)(
