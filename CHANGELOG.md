@@ -388,6 +388,8 @@
 - Run Go binary verification on GitHub-hosted Linux ARM64 to reduce runner waits.
 - Run full qualification's deep static checks on Linux ARM64 and retain that runner's validated snapshots.
 
+- Keep the forced daily full qualification in its own Actions concurrency group so routine sweeps cannot replace it while it waits.
+
 - Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
