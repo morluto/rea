@@ -20,6 +20,7 @@ import {
 } from "./plistScalars.js";
 import {
   preflightPropertyListDecode,
+  type BinaryPlistContainer,
   type PlistDecodePreflight,
 } from "./propertyListDecodeBudget.js";
 
@@ -132,42 +133,53 @@ export const decodeBinaryPlistValue = (
   const containers = new Map(
     source.containers.map((container) => [container.object, container]),
   );
-  const root: { value?: unknown } = {};
-  const pending: { object: number; parent: object; key: string | number }[] = [
-    { object: source.topObject, parent: root, key: "value" },
-  ];
-  while (pending.length > 0) {
-    const entry = pending.pop()!;
-    const container = containers.get(entry.object);
-    let value: unknown;
+  const pending: {
+    container: BinaryPlistContainer;
+    value: unknown[] | Record<string, unknown>;
+    next: number;
+  }[] = [];
+  const materialize = (object: number): unknown => {
+    const container = containers.get(object);
     if (container === undefined) {
-      const index = scalarIndex.get(entry.object);
+      const index = scalarIndex.get(object);
       if (index === undefined)
         throw invariantViolation("Binary plist scalar source is missing");
-      value = scalarOccurrence(
+      return scalarOccurrence(
         scalars[index],
         source.scalars[index]!.uid,
         source.uidIdentity,
       );
-    } else {
-      value = container.kind === "array" ? [] : {};
-      if (container.kind === "dictionary" && source.uidIdentity)
-        markPlistDictionary(value as object);
-      for (let index = container.references.length - 1; index >= 0; index -= 1)
-        pending.push({
-          object: container.references[index]!,
-          parent: value as object,
-          key: container.keys?.[index] ?? index,
-        });
     }
-    Object.defineProperty(entry.parent, entry.key, {
-      value,
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
+    const value = container.kind === "array" ? [] : {};
+    if (container.kind === "dictionary" && source.uidIdentity)
+      markPlistDictionary(value);
+    if (container.references.length > 0)
+      pending.push({ container, value, next: 0 });
+    return value;
+  };
+  const root = materialize(source.topObject);
+  const property: PropertyDescriptor = {
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  };
+  while (pending.length > 0) {
+    const frame = pending[pending.length - 1]!;
+    const index = frame.next++;
+    const { container } = frame;
+    if (frame.next === container.references.length) pending.pop();
+    const child = materialize(container.references[index]!);
+    if (Array.isArray(frame.value)) frame.value.push(child);
+    else {
+      property.value = child;
+      Object.defineProperty(
+        frame.value,
+        container.keys?.[index] ?? index,
+        property,
+      );
+    }
   }
-  return root.value;
+  return root;
 };
 
 const storedPlistPayload = (
