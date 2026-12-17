@@ -910,7 +910,6 @@ export const CI_LANES = {
     testInputs: true,
     earlyInputs: DARWIN_PROCESS_INPUTS,
   }),
-  fixtures: sameJobs([], ["conformance-fixtures"]),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),
   workflows: sameJobs([], ["static"]),

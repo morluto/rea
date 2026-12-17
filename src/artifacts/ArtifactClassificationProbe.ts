@@ -57,7 +57,7 @@ export interface ArtifactClassificationEvidence {
 }
 
 const observeFatSliceHeaders = (input: {
-  readonly table: FatContainerTable | undefined;
+  readonly table: Extract<FatContainerTable, { state: "parsed" }>;
   readonly observedHeaders: Map<number, MachoHeaderPrefixFacts>;
   readonly partialHeaders: Map<
     number,
@@ -67,7 +67,6 @@ const observeFatSliceHeaders = (input: {
   readonly bytes: Uint8Array;
 }): void => {
   const { table, observedHeaders, partialHeaders, streamOffset, bytes } = input;
-  if (table?.state !== "parsed") return;
   for (const slice of table.slices) {
     if (observedHeaders.has(slice.offset) && !partialHeaders.has(slice.offset))
       continue;
@@ -82,8 +81,8 @@ const observeFatSliceHeaders = (input: {
       pending = { bytes: Buffer.alloc(12), count: 0 };
       partialHeaders.set(slice.offset, pending);
     }
-    Buffer.from(bytes.subarray(start - streamOffset, end - streamOffset)).copy(
-      pending.bytes,
+    pending.bytes.set(
+      bytes.subarray(start - streamOffset, end - streamOffset),
       start - slice.offset,
     );
     pending.count += end - start;
@@ -109,13 +108,14 @@ const finishClassificationEvidence = (
   xmlPlistSignature: boolean,
   archiveBytes: number,
   finishAsar: (archiveBytes: number) => FinalAsarHeaderProbeObservation,
-  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts>,
+  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined,
   mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined,
   mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined,
   kubernetesAuditEvent: boolean | undefined,
 ): ArtifactClassificationEvidence => {
   const finalHeader = readFatContainerHeader(prefix, archiveBytes);
   if (finalHeader.state === "parsed") {
+    sliceHeadersByOffset ??= new Map();
     for (let index = 0; index < finalHeader.slices.length; index += 1) {
       const slice = finalHeader.slices[index];
       if (slice === undefined || sliceHeadersByOffset.has(slice.offset))
@@ -143,7 +143,7 @@ const finishClassificationEvidence = (
     fatHeader: finalHeader,
     fatSliceHeadersByOffset:
       finalHeader.state === "parsed"
-        ? sliceHeadersByOffset
+        ? (sliceHeadersByOffset ?? NO_FAT_SLICE_HEADERS)
         : NO_FAT_SLICE_HEADERS,
     ...(mzWindowsHeaderSignature === undefined
       ? {}
@@ -163,18 +163,17 @@ export const createArtifactClassificationProbe = (
   let observedBytes = 0;
   let amigaPrefixLimit = ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
   let fatTable: FatContainerTable | undefined;
-  const fatSliceHeadersByOffset = new Map<number, MachoHeaderPrefixFacts>();
-  const partialFatHeaders = new Map<
-    number,
-    { readonly bytes: Buffer; count: number }
-  >();
+  let fatSliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined;
+  let partialFatHeaders:
+    | Map<number, { readonly bytes: Buffer; count: number }>
+    | undefined;
   let mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined;
   let mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined;
   let mzWindowsHeaderOffset: number | undefined;
   let mzHeaderChecked = false;
   const suffixBuffer = Buffer.allocUnsafe(ARTIFACT_CLASSIFICATION_SUFFIX_BYTES);
   let suffixLength = 0;
-  const isoDescriptor = Buffer.alloc(ISO9660_SIGNATURE_BYTES);
+  let isoDescriptor: Buffer | undefined;
   let isoDescriptorBytes = 0;
   const observeIsoDescriptor = (
     sourceOffset: number,
@@ -189,7 +188,7 @@ export const createArtifactClassificationProbe = (
       sourceOffset + bytes.length,
     );
     if (start >= end) return;
-    isoDescriptor.set(
+    (isoDescriptor ??= Buffer.alloc(ISO9660_SIGNATURE_BYTES)).set(
       bytes.subarray(start - sourceOffset, end - sourceOffset),
       start - ISO9660_DESCRIPTOR_OFFSET,
     );
@@ -358,13 +357,14 @@ export const createArtifactClassificationProbe = (
         retainedBytes >= 8
       )
         fatTable = readFatContainerTable(retainedPrefix());
-      observeFatSliceHeaders({
-        table: fatTable,
-        observedHeaders: fatSliceHeadersByOffset,
-        partialHeaders: partialFatHeaders,
-        streamOffset,
-        bytes,
-      });
+      if (fatTable?.state === "parsed")
+        observeFatSliceHeaders({
+          table: fatTable,
+          observedHeaders: (fatSliceHeadersByOffset ??= new Map()),
+          partialHeaders: (partialFatHeaders ??= new Map()),
+          streamOffset,
+          bytes,
+        });
       if (!mzHeaderChecked && retainedBytes >= 64) {
         mzHeaderChecked = true;
         const prefix = retainedPrefix();
@@ -407,7 +407,7 @@ export const createArtifactClassificationProbe = (
           ? suffixBuffer.subarray(0, suffixLength)
           : undefined,
         isoDescriptorBytes === ISO9660_SIGNATURE_BYTES
-          ? Buffer.from(isoDescriptor)
+          ? Buffer.from(isoDescriptor!)
           : undefined,
         xml.state === "matched",
         archiveBytes,

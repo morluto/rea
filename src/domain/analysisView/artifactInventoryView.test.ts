@@ -121,13 +121,20 @@ it("fits sorted archive members to the page budget and resumes without losing ro
   const inventory = freshInventory();
   const [root, child] = inventory.occurrences;
   const rootArtifactId = inventory.manifest.root_artifact_id;
-  const folder = Array.from({ length: 10 }, () => "a".repeat(200)).join("/");
+  const folder = Array.from({ length: 2 }, () => "a".repeat(200)).join("/");
+  const wideFolder = [
+    folder,
+    ...Array.from({ length: 38 }, () => "z".repeat(200)),
+  ].join("/");
   const members = Array.from({ length: 640 }, (_, index) => {
-    const logicalPath = `${folder}/${String(index).padStart(3, "0")}.txt`;
+    const directory = index < 500 ? folder : wideFolder;
+    const logicalPath = `${directory}/${String(index).padStart(3, "0")}.txt`;
     return {
       ...child!,
       logical_path: logicalPath,
       declared_size: index,
+      compressed_size:
+        index === 123 ? 11 : index === 42 || index === 222 ? 24 : null,
       occurrence_id: occurrenceIdForLocation({
         rootArtifactId,
         logicalPath,
@@ -155,7 +162,7 @@ it("fits sorted archive members to the page budget and resumes without losing ro
     collection: "occurrences",
     path_globs: ["**"],
     order_by: { field: "declared_size", direction: "descending" },
-    limit: members.length,
+    limit: members.length / 4,
     offset: 0,
   };
   const first = page(source, request);
@@ -167,6 +174,7 @@ it("fits sorted archive members to the page budget and resumes without losing ro
   const second = page(source, {
     ...request,
     offset: first.coverage.next_offset,
+    limit: members.length,
   });
   for (const result of [first, second]) {
     expect(
@@ -183,6 +191,35 @@ it("fits sorted archive members to the page budget and resumes without losing ro
       "occurrence_id" in row ? row.occurrence_id : undefined,
     ),
   ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+
+  for (const [direction, indices] of [
+    ["ascending", [42, 222, 0, 1]],
+    ["descending", [222, 123, 0, 1]],
+  ] as const) {
+    const shallow = page(source, {
+      ...request,
+      order_by: { field: "compressed_size", direction },
+      offset: 1,
+      limit: 4,
+      fields: ["logical_path"],
+    });
+    expect(shallow.items).toMatchObject(
+      indices.map((index) => ({ logical_path: members[index]!.logical_path })),
+    );
+    expect(shallow.coverage).toMatchObject({
+      examined: 4,
+      exhausted: false,
+      next_offset: 5,
+      total: members.length,
+    });
+  }
+  const exhausted = page(source, { ...request, offset: members.length + 1 });
+  expect(exhausted.items).toEqual([]);
+  expect(exhausted.coverage).toMatchObject({
+    exhausted: true,
+    next_offset: null,
+    total: members.length,
+  });
 });
 
 it.each(["node_count", "occurrence_count", "edge_count"] as const)(
