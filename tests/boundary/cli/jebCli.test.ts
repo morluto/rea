@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+// distinct-adapter: CLI checks exit-code recovery for unreachable/invalid engine endpoints, decompile item input validation and per-operation CLI error attribution. MCP boundary checks discovery availability and timeout cleanup, advertised schemas, inline evidence records and provider failure reasons.
 
 import { serveCli } from "./cliServeHarness.js";
 import { createTestCli } from "../../support/cli/cliFixture.js";
