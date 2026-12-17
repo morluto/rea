@@ -730,17 +730,27 @@ const parseSetup = async (
         limitations: finishLimitations(limitations, [entry]),
       };
     }
-    for (const { entry, name } of files)
+    const members: NonNullable<SquirrelPackage["setup"]>["members"][number][] =
+      [];
+    const packageFiles: (typeof files)[number][] = [];
+    const releasesMembers: (typeof files)[number][] = [];
+    for (const file of files) {
+      const { entry, name, path } = file;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(`ZIP member ${JSON.stringify(name)}: ${limitation}`);
-    const members = files.map(({ entry, name, path }) => ({
-      name,
-      path,
-      uncompressed_size: zipMemberSize(entry.uncompressedSize),
-      compressed_size: zipMemberSize(entry.compressedSize),
-      role: squirrelBundleMemberRole(path),
-      encrypted: entry.encrypted === true,
-    }));
+      const role = squirrelBundleMemberRole(path);
+      members.push({
+        name,
+        path,
+        uncompressed_size: zipMemberSize(entry.uncompressedSize),
+        compressed_size: zipMemberSize(entry.compressedSize),
+        role,
+        encrypted: entry.encrypted === true,
+      });
+      if (role === "releases") releasesMembers.push(file);
+      else if (role === "full-package" || role === "delta-package")
+        packageFiles.push(file);
+    }
     const packages: SquirrelPackageEntry[] = [];
     const hashed = new Map<FileEntry, { sha1: string; bytes: number }>();
     const hashMember = async (file: (typeof files)[number]) => {
@@ -757,13 +767,8 @@ const parseSetup = async (
       hashed.set(file.entry, facts);
       return { known: facts, bytes };
     };
-    const releasesMembers = files.filter(
-      (_file, index) => members[index]?.role === "releases",
-    );
     let unreadMembers = false;
-    for (const [index, file] of files.entries()) {
-      const role = members[index]?.role;
-      if (role !== "full-package" && role !== "delta-package") continue;
+    for (const file of packageFiles) {
       if (file.entry.encrypted) {
         limitations.push(SQUIRREL_LIMITATIONS.encryptedMember(file.name));
         unreadMembers = true;
