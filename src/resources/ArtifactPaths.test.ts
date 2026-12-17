@@ -238,6 +238,27 @@ it("reserves prefix capacity atomically without declaring destination kinds", ()
   expect(collision.readerLimit).toBeUndefined();
 });
 
+it("adds children to an existing directory without spending its node allowance twice", () => {
+  const registry = new ArtifactPathRegistry({
+    group: "deno",
+    maxParts: 4,
+    maxNodes: 2,
+  });
+  registry.add("pkg", "directory");
+  expect(registry.conflicts("pkg")).toBe(true);
+  expect(registry.conflicts("pkg/member")).toBe(false);
+
+  registry.add("pkg/member", "file");
+  registry.add("pkg", "directory");
+  expect(registry.conflicts("pkg/member/alias")).toBe(true);
+  const refused = pathFailure(() => registry.reservePath("pkg/other"));
+  expect(refused.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 2,
+  });
+  expect(registry.conflicts("pkg/other")).toBe(false);
+});
+
 it("reports a file prefix conflict without inserting the candidate", () => {
   const registry = new ArtifactPathRegistry({
     group: "deno",

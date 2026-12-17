@@ -268,13 +268,10 @@ export class EvidenceLedger {
       [...unknownChanges.values()],
     );
     if (!admitted.ok) return admitted;
-    const pending = new Map(this.#records);
-    for (const evidence of recordChanges.values())
-      pending.set(evidence.evidence_id, evidence);
-    const pendingUnknowns = new Map(this.#unknownRevisions);
-    for (const [key, unknown] of unknownChanges)
-      pendingUnknowns.set(key, unknown);
-    const checked = this.#validateCandidate(pending, pendingUnknowns);
+    const checked =
+      this.#records.size === 0 && this.#unknownRevisions.size === 0
+        ? ok(bundle)
+        : this.#validateImportCandidate(recordChanges, unknownChanges);
     if (!checked.ok) {
       if (!(checked.error instanceof UnknownRegistryError)) return checked;
       return err(
@@ -284,7 +281,7 @@ export class EvidenceLedger {
       );
     }
     this.#commit(checked.value);
-    this.#commitAccounting(admitted.value);
+    this.#commitAccounting(admitted.value, checked.value);
     return ok({
       recordsAdded,
       unknownsAdded,
@@ -629,11 +626,17 @@ export class EvidenceLedger {
     return ok(undefined);
   }
 
-  #validateCandidate(
-    records: ReadonlyMap<string, Evidence>,
-    unknowns: ReadonlyMap<string, ResidualUnknown>,
+  #validateImportCandidate(
+    recordChanges: ReadonlyMap<string, Evidence>,
+    unknownChanges: ReadonlyMap<string, ResidualUnknown>,
   ): Result<EvidenceBundle, AnalysisError> {
-    const revisions = [...unknowns.values()];
+    const pending = new Map(this.#records);
+    for (const evidence of recordChanges.values())
+      pending.set(evidence.evidence_id, evidence);
+    const pendingUnknowns = new Map(this.#unknownRevisions);
+    for (const [key, unknown] of unknownChanges)
+      pendingUnknowns.set(key, unknown);
+    const revisions = [...pendingUnknowns.values()];
     const headroom = admitInvestigationAuthentication(
       revisions,
       "import_evidence_bundle",
@@ -642,7 +645,7 @@ export class EvidenceLedger {
     if (!headroom.ok) return headroom;
     try {
       return ok(
-        createImmutableEvidenceBundle([...records.values()], revisions),
+        createImmutableEvidenceBundle([...pending.values()], revisions),
       );
     } catch (cause: unknown) {
       if (
@@ -748,8 +751,8 @@ export class EvidenceLedger {
     return ok({ deltaBytes: delta, recordBytes });
   }
 
-  #commitAccounting(changes: RetentionChanges): void {
-    this.#cachedImmutableBundle = undefined;
+  #commitAccounting(changes: RetentionChanges, bundle?: EvidenceBundle): void {
+    this.#cachedImmutableBundle = bundle;
     this.#cachedInspectionRecords = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);

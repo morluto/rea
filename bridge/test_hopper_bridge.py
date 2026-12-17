@@ -227,7 +227,6 @@ class HopperBridgeTest(unittest.TestCase):
             0x1008: FakeInstruction("adrp", ("hello",)),
             0x100C: FakeInstruction("ret"),
         }
-        # Include repeated target 0x2000, empty-string name 0x2100, and unmapped target 0x99990.
         seg.refs_from[0x1000] = [0x2000, 0x99990]
         seg.refs_from[0x1004] = [0x2000, 0x2100]
         seg.refs_from[0x1008] = [0x2200]
@@ -236,7 +235,6 @@ class HopperBridgeTest(unittest.TestCase):
         dossier = bridge["_analyze_function"](doc, {"procedure": "0x1000"})
 
         self.assertEqual(seg.named_addresses_calls, 0)
-        # The dossier collects instruction addresses and CFG blocks in one traversal.
         self.assertEqual(proc.block_iter_calls, 1)
         self.assertEqual(
             dossier["assembly"],
@@ -257,7 +255,6 @@ class HopperBridgeTest(unittest.TestCase):
         )
         self.assertEqual(len(dossier["referenced_strings"]), 1)
         self.assertEqual(dossier["referenced_strings"][0]["value"], "hello")
-        # 0x2000 was referenced twice, but looked up only once after deduplication.
         self.assertEqual(seg.name_lookup_calls.count(0x2000), 1)
 
     def test_analyze_function_leaf_skips_string_and_name_scans(self):
@@ -358,7 +355,6 @@ class HopperBridgeTest(unittest.TestCase):
         self.assertEqual(page["next"], 2)
         self.assertEqual(len(page["items"][0]["references"]), 1)
 
-        # Exceed CALLER_SCAN_ALLOWANCE_BYTES with escaped/non-ASCII text to test boundary parity.
         seg.names[0x1000] = "😀" * 50000
         oversized = bridge["_caller_scan_page"](doc, {"start": 0})
         self.assertTrue(oversized["oversized"])
@@ -417,7 +413,6 @@ class HopperBridgeTest(unittest.TestCase):
         bridge["_api"] = lambda: FakeApi()
         bridge["_document"] = lambda name=None: doc
 
-        # Case-insensitive string and procedure search uses cached folded projection.
         self.assertEqual(
             [row["address"] for row in bridge["_search_results"](doc, "string", {"pattern": "authtoken", "mode": "literal", "case_sensitive": False})],
             ["0x1100"],
@@ -437,7 +432,6 @@ class HopperBridgeTest(unittest.TestCase):
         self.assertIn((id(doc), "procedure_folded"), bridge["_search_inventory_cache"])
         self.assertIn((id(doc), "string_folded"), bridge["_search_inventory_cache"])
 
-        # Invalidation drops both base and folded projections so renamed symbols are observed.
         seg.names[0x1000] = "Renamed_Target"
         bridge["_invalidate_search_inventory"](doc)
         self.assertNotIn((id(doc), "procedure_folded"), bridge["_search_inventory_cache"])
@@ -490,8 +484,6 @@ class HopperBridgeAuthTest(unittest.TestCase):
         ) + "\n"
 
     def test_oversized_first_frame_is_refused_before_dispatch(self):
-        # An unterminated frame crosses the 4096-byte limit at the next byte.
-        # Sending beyond that point races the server closing the connection.
         replies, dispatched = self.serve([b"x" * 4097], expect_closed=True)
         self.assertEqual(dispatched, [])
         self.assertEqual(replies[0]["error"], {
@@ -511,9 +503,6 @@ class HopperBridgeAuthTest(unittest.TestCase):
                 self.assertEqual(replies[0]["error"]["type"], error_type)
 
     def test_field_order_and_spacing_do_not_matter(self):
-        # The reconnect probe sends method before token with default json
-        # spacing, and the facade probe sends spaced JSON in envelope order.
-        # Both are existing clients, so both shapes must authenticate.
         reconnect_shape = json.dumps(
             {"id": 1, "method": "health", "token": self.TOKEN, "params": {}}
         ) + "\n"

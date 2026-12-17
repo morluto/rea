@@ -1,5 +1,5 @@
 import type { Evidence } from "../../domain/evidence.js";
-import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
+import type { EvidenceRecordLookup } from "../../domain/evidenceRecordSummary.js";
 import type { InvestigationRecordPort } from "../investigation/InvestigationRecordPort.js";
 import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
 import type { ResetInvestigationReceipt } from "../../domain/investigationLifecycle.js";
@@ -58,10 +58,8 @@ export type BinaryOpenResult =
     };
 
 export interface BinarySessionPort
-  extends AnalysisOperationPort, InvestigationRecordPort {
-  retainedEvidenceCount(): number;
+  extends AnalysisOperationPort, InvestigationRecordPort, EvidenceRecordLookup {
   recordsForAnalysis(): readonly Evidence[];
-  evidenceInspectionRecords(): EvidenceInspectionRecords;
   readonly admitRecoveryObservation: RecoveryAdmission;
   executeIfProviderReady(
     operation: AnalysisOperation,

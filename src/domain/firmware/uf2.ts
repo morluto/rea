@@ -20,7 +20,6 @@ import {
 import { UF2_FAMILY_REGISTRY, uf2FamilyName } from "./uf2Families.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
-/** Every UF2 block is 512 bytes: a 32-byte header, 476 data bytes, an end magic. */
 export const UF2_BLOCK_BYTES = 512;
 const UF2_DATA_OFFSET = 32;
 const UF2_DATA_BYTES = 476;
@@ -34,35 +33,24 @@ const UF2_FLAG_FAMILY_ID = 0x0000_2000;
 const UF2_FLAG_MD5 = 0x0000_4000;
 const UF2_FLAG_EXTENSION_TAGS = 0x0000_8000;
 const ADDRESS_SPACE = 0x1_0000_0000;
-/** Numbering groups named in one limitation before the rest are counted. */
 const NAMED_GROUPS = 4;
 
-/**
- * Fixed whole-file ceiling, as for Intel HEX; configurable ceilings are
- * tracked in #6176. Decoded bytes stay below 476/512 of it.
- */
 export const UF2_MAX_FILE_BYTES = 128 * 1024 * 1024;
-/** Regions retained as inventory entries, as for Intel HEX record runs. */
 export const UF2_MAX_REGIONS = 65_536;
 
-/** Decoded bytes for one family's address-contiguous range; `end` is inclusive. */
 export interface Uf2Region {
-  /** The declared familyID, or null when the block did not set flag 0x2000. */
   readonly familyId: number | null;
-  /** The registry short name REA knows for `familyId`, or null. */
   readonly familyName: string | null;
   readonly start: number;
   readonly end: number;
   readonly bytes: Uint8Array;
   readonly blockCount: number;
-  /** Zero-based positions of the contributing blocks in the file. */
   readonly firstFileBlock: number;
   readonly lastFileBlock: number;
 }
 
 export interface Uf2Image {
   readonly metadata: Uf2Metadata;
-  /** Ordered by family, with undeclared families first, then by address. */
   readonly regions: readonly Uf2Region[];
   readonly complete: boolean;
   readonly limitations: readonly string[];
@@ -72,27 +60,16 @@ interface BlockRun extends ArenaRun {
   readonly familyId: number | null;
 }
 
-/**
- * Valid blocks sharing a familyID (or none) and a declared block count. A
- * number seen at several addresses belongs to several copies, as when esptool
- * numbers each merged file from 0. A pure comment counts toward presence but
- * supplies no address for comparing copies.
- */
 interface NumberingGroup {
   readonly familyId: number | null;
   readonly declared: number;
-  /** Every block matches picotool's standalone RP2350-E10 workaround. */
   onlyRp2350Workarounds: boolean;
-  /** The first applicable address for each observed number, or null for a comment alone. */
   readonly first: Map<number, number | null>;
-  /** How many observed numbers have at least one applicable address. */
   addressedNumbers: number;
-  /** Further distinct target addresses, only for numbers that have them. */
   readonly further: Map<number, Set<number>>;
   previous: number;
 }
 
-/** What block numbering establishes about completeness. */
 interface NumberingFacts {
   readonly missing: number;
   readonly absent: BoundedList<string>;
@@ -107,9 +84,7 @@ const magicFault = (block: Uint8Array): string | undefined =>
       ? "end magic number does not match"
       : undefined;
 
-/** picotool check_abs_block: one RP2350-E10 prefix deliberately declares 0/2. */
 const isRp2350Workaround = (block: Uint8Array): boolean => {
-  // The caller has already validated all three UF2 magic words and the extent.
   const flags = readUint32At(block, 8, true);
   if (
     (flags & ~UF2_FLAG_EXTENSION_TAGS) !== UF2_FLAG_FAMILY_ID ||
@@ -137,18 +112,15 @@ const familyText = (familyId: number | null): string => {
 const groupText = (group: NumberingGroup): string =>
   `${familyText(group.familyId)} with ${String(group.declared)} numbered blocks`;
 
-/** Recognize a file only by a complete first block with all three magic numbers. */
 export const hasUf2Block = (prefix: Uint8Array): boolean =>
   prefix.length >= UF2_BLOCK_BYTES && magicFault(prefix) === undefined;
 
-/** Start a block decoder whose arena is bounded by the admitted file size. */
 export const createUf2Decoder = (
   fileBytes: number,
 ): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> =>
   regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES) ??
   ok(new StreamingUf2Decoder(fileBytes));
 
-/** Absent numbers, and groups whose numbers appear at unequal address counts. */
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
   let missing = 0;
   const absent: string[] = [];
@@ -164,7 +136,6 @@ const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
       else absentOmitted += 1;
     }
     if (group.further.size === 0) continue;
-    // Compare only numbers with an address. Comment values cannot distinguish copies.
     let most = 1;
     let fewest =
       group.further.size < group.addressedNumbers ? 1 : Number.MAX_SAFE_INTEGER;
@@ -235,7 +206,6 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   }
 
   finish(): Result<Uf2Image, RegionDecodeFailure> {
-    // Undeclared families sort first; other families never merge with them.
     const merged = mergeArenaRuns(
       this.#runs,
       this.#arena,
@@ -273,7 +243,6 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     });
   }
 
-  /** Keep raw declarations; the standalone workaround is not an ordinary sequence. */
   *#ordinaryNumberingGroups(): IterableIterator<NumberingGroup> {
     for (const group of this.#groups.values())
       if (!group.onlyRp2350Workarounds) yield group;
@@ -284,8 +253,6 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     this.#blockCount += 1;
     const flags = readUint32At(block, 8, true);
     const fileContainer = (flags & UF2_FLAG_FILE_CONTAINER) !== 0;
-    // File-container blocks use the address field as a file offset. Pure
-    // nonflash blocks do not establish an address range.
     const nonflash = !fileContainer && (flags & UF2_FLAG_NOT_MAIN_FLASH) !== 0;
     const address = nonflash ? null : readUint32At(block, 12, true);
     const size = readUint32At(block, 16, true);
@@ -314,7 +281,6 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       address,
       isRp2350Workaround(block),
     );
-    // The file-container flag overrides not-main-flash: such blocks hold files.
     if (fileContainer) {
       this.#fileContainer += 1;
       return ok(undefined);
@@ -334,7 +300,6 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     );
   }
 
-  /** Numbering is per familyID and block count, as bootloaders ignore other families. */
   #number(
     familyId: number | null,
     declared: number,
@@ -415,7 +380,6 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     return ok(undefined);
   }
 
-  /** Limitations that leave coverage unknown, then facts that do not. */
   #limitations(numbering: NumberingFacts): {
     readonly unknown: string[];
     readonly known: string[];

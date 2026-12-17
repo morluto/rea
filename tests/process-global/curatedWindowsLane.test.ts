@@ -125,8 +125,6 @@ describe("curated Windows test lane", () => {
   });
 
   it("keeps Windows-only path and snapshot admission cases in the lane", async () => {
-    // These files have cases that run only on Windows, so outside this lane
-    // CI never executes them.
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining([
         "src/contracts/sessionPathInputs.test.ts",
@@ -141,8 +139,6 @@ describe("curated Windows test lane", () => {
   });
 
   it("keeps advertised schema checks in the lane", async () => {
-    // Windows hosts advertise their own absolute-path pattern (#7151); only
-    // this lane compiles it and validates host paths against it.
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining([
         "tests/boundary/mcp/advertisedDialect.test.ts",
@@ -258,8 +254,6 @@ it("checks the complete source with the fallback compiler before Windows build r
   const vitestRuns = steps
     .map((step) => step.run)
     .filter((value) => value?.includes("npx vitest run"));
-  // One Node 24 curated run and one Node 22 path-boundary run; both cover the
-  // three native directory-identity suites without booting a second Node 24 Vitest process.
   expect(vitestRuns).toHaveLength(2);
   for (const run of vitestRuns) {
     expect(run).toContain(
