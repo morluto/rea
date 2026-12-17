@@ -37,8 +37,10 @@ describe("draft guard sibling pairing", () => {
   it("does not reuse a pairing between separate draftGuards calls", () => {
     const paired = vi.spyOn(memberPairing, "pairMembers");
     try {
-      const first = draftGuards(context(), [checks[3]!]);
-      const second = draftGuards(context(), [checks[3]!]);
+      const snapshot = context();
+      const selected = [checks[3]!];
+      const first = draftGuards(snapshot, selected);
+      const second = draftGuards(snapshot, selected);
       expect(second).toEqual(first);
       expect(paired.mock.calls.length).toBe(2);
     } finally {
