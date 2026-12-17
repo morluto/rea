@@ -1745,6 +1745,8 @@
 * **ghidra:** share snapshot replay assertions ([7c4d610](https://github.com/morluto/rea/commit/7c4d61020a35a8f4296e7b9c7f4b40ee1b44e432))
 * **ghidra:** strengthen raw-binary, firmware, and instruction flow verification ([#5263](https://github.com/morluto/rea/issues/5263)) ([39f126d](https://github.com/morluto/rea/commit/39f126dfbda918c1646f37e7e8cc7dbb355e7d3a))
 * **graphql:** verify retained type identity across MCP pages ([#19282](https://github.com/morluto/rea/issues/19282)) ([05d5123](https://github.com/morluto/rea/commit/05d5123c90a0642538e1bc00654696e66d847e0b))
+* **guidance:** compare packaged guidance results across CLI and stdio MCP ([7ba636b](https://github.com/morluto/rea/commit/7ba636b88d0ca01056c3595077fef0ecb7f05649))
+* **guidance:** compare packaged guidance search and section reads across CLI and MCP ([#20584](https://github.com/morluto/rea/issues/20584)) ([7ba636b](https://github.com/morluto/rea/commit/7ba636b88d0ca01056c3595077fef0ecb7f05649))
 * **hermes:** share YAML registration fixtures ([#19350](https://github.com/morluto/rea/issues/19350)) ([854efa5](https://github.com/morluto/rea/commit/854efa5734ffd2cc958bdfa88d712cd95e0910e4))
 * **hopper:** stop the oversized-frame fixture at the refusal boundary ([#19404](https://github.com/morluto/rea/issues/19404)) ([c8f4907](https://github.com/morluto/rea/commit/c8f4907d50d0e43449f8d3d52f005447d8191f27))
 * **http3:** verify reset and partial-response capture semantics ([#4924](https://github.com/morluto/rea/issues/4924)) ([6fc8ab1](https://github.com/morluto/rea/commit/6fc8ab1a35951e130899a44946f8c85bbce93f17))
