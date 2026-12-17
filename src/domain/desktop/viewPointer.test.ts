@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { pairMembers } from "./memberPairing.js";
@@ -146,6 +146,54 @@ describe("locatePointer", () => {
       expect.objectContaining({ kind: "unresolved" }),
       undefined,
     ]);
+  });
+});
+
+describe("selector field matching", () => {
+  it("checks selector fields by value before asking whether a member owns the key", () => {
+    const rows = Array.from({ length: 200 }, (_, index) =>
+      element("row", { id: `r${String(index)}`, x: String(index) }),
+    );
+    const wide: JsonValue = { root: element("data", {}, rows) };
+    const hasOwn = Object.hasOwn;
+    let checks = 0;
+    const spy = vi
+      .spyOn(Object, "hasOwn")
+      .mockImplementation(function (target, key) {
+        checks += 1;
+        return hasOwn(target, key);
+      });
+    let located: ReturnType<typeof locatePointer>;
+    try {
+      located = locatePointer(
+        wide,
+        "/root/children/[name=row][@id=r199]",
+        "xml",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(located).toMatchObject({ kind: "value", value: rows[199] });
+    expect(checks).toBeLessThan(300);
+  });
+
+  it("requires matching fields and their attributes container to be own properties", () => {
+    const match = (member: JsonValue, selector: string) =>
+      locatePointer({ members: [member] }, `/members/${selector}`, "xml").kind;
+    const inheritedId = {};
+    Object.setPrototypeOf(inheritedId, { id: "x" });
+    const inheritedAttributes = {};
+    Object.setPrototypeOf(inheritedAttributes, { attributes: { id: "x" } });
+
+    expect(match(inheritedId, "[id=x]")).toBe("none");
+    expect(match({ attributes: inheritedId }, "[@id=x]")).toBe("none");
+    expect(match(inheritedAttributes, "[@id=x]")).toBe("none");
+    expect(
+      match(element("row", { id: "constructor" }), "[@id=constructor]"),
+    ).toBe("value");
+    expect(match({ id: "x", attributes: { id: "x" } }, "[id=x][@id=x]")).toBe(
+      "value",
+    );
   });
 });
 
