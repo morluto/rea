@@ -9,7 +9,6 @@ import {
   rm,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { requireMcpToolError } from "./mcp-verifier-results.mjs";
 import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
@@ -20,6 +19,11 @@ import {
   completeEvidenceCliArguments,
   completeEvidenceClient,
 } from "./complete-evidence.mjs";
+export const WASM_TOOLS_CLEANUP_PRELOAD_IMPORT = new URL(
+  "../../tests/fixtures/wasm/cleanupPreload.mjs",
+  import.meta.url,
+).href;
+
 export async function verifyWasmToolsCleanup(entrypoint, environment, parent) {
   const commands = await createVerifierCommands();
   const root = await realpath(
@@ -33,9 +37,6 @@ export async function verifyWasmToolsCleanup(entrypoint, environment, parent) {
       Buffer.from("0061736d01000000000a066f7061717565616263", "hex"),
     );
     await writeFile(invalid, Buffer.from("0061736d01000000ff", "hex"));
-    const preload = fileURLToPath(
-      new URL("../../tests/fixtures/wasm/cleanupPreload.mjs", import.meta.url),
-    );
     const records = [];
     async function setup(name, mode, input) {
       const temporary = join(root, name);
@@ -84,7 +85,7 @@ export async function verifyWasmToolsCleanup(entrypoint, environment, parent) {
           process.execPath,
           [
             "--import",
-            preload,
+            WASM_TOOLS_CLEANUP_PRELOAD_IMPORT,
             entrypoint,
             ...(await completeEvidenceCliArguments([
               "inspect-wasm-artifact",
@@ -168,7 +169,12 @@ export async function verifyWasmToolsCleanup(entrypoint, environment, parent) {
       );
       const transport = await createOwnedMcpStdioTransport({
         command: process.execPath,
-        arguments: ["--import", preload, entrypoint, "mcp"],
+        arguments: [
+          "--import",
+          WASM_TOOLS_CLEANUP_PRELOAD_IMPORT,
+          entrypoint,
+          "mcp",
+        ],
         hostEnvironment: c.env,
         cwd: process.cwd(),
         expectedCommand: null,
