@@ -891,6 +891,7 @@
 * **mcp:** omit unused code from runtime bundles ([#20103](https://github.com/morluto/rea/issues/20103)) ([068cb58](https://github.com/morluto/rea/commit/068cb588f383bf02281ecaa691966e89598784ee))
 * **mcp:** prepare progressive catalog search on demand ([#20438](https://github.com/morluto/rea/issues/20438)) ([d5e957e](https://github.com/morluto/rea/commit/d5e957e8c6d982307f82a234cc423621c44172d3))
 * **mcp:** reuse measured tool catalog sizes ([#20126](https://github.com/morluto/rea/issues/20126)) ([63eaa2f](https://github.com/morluto/rea/commit/63eaa2f142b9a31086df640fd24f19c961d5abf0))
+* **mcp:** reuse validated inventory IDs during prompt completion ([#20563](https://github.com/morluto/rea/issues/20563)) ([149ec71](https://github.com/morluto/rea/commit/149ec717dda4b30a7dbf9f9e8c109311f834f6f5))
 * **mcp:** skip catalog hashing for complete tools lists ([#19633](https://github.com/morluto/rea/issues/19633)) ([d77e57b](https://github.com/morluto/rea/commit/d77e57b644fa77a9f7e74e8420b55b6411af3bd0))
 * **mcp:** skip redundant resource link sizing ([#20125](https://github.com/morluto/rea/issues/20125)) ([823dbe4](https://github.com/morluto/rea/commit/823dbe46940780665e41aa56eedcaf25ac08b71d))
 * **mcp:** skip unrelated records during capture ID completion ([#20552](https://github.com/morluto/rea/issues/20552)) ([39e5e75](https://github.com/morluto/rea/commit/39e5e75320a693b3eebfc2c525ba167a03e03227))
