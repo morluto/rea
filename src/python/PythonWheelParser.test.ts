@@ -321,6 +321,31 @@ it("reports undecodable, repeated and unparsed metadata without guessing values"
   expect(stateOf(report, `${DIST_INFO}/WHEEL`)).toBe("verified");
 });
 
+it("stops folding wheel headers at malformed lines and resumes at the next field", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]:
+          "Name: demo-pkg\nBad Header: x\n orphan\n\tmore\nSummary: first\n second\n",
+        [`${DIST_INFO}/WHEEL`]:
+          "Tag: cp312-cp312-manylinux_2_17_x86_64\r\nmissing colon\r\n\torphan\r\n",
+      },
+    }),
+  );
+  expect(report.metadata).toMatchObject({
+    name: "demo-pkg",
+    summary: "first\nsecond",
+  });
+  expect(report.wheel?.tags).toEqual(["cp312-cp312-manylinux_2_17_x86_64"]);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/METADATA`, 3),
+      WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/WHEEL`, 2),
+    ]),
+  );
+});
+
 it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
   const bytes = await pythonWheelFixture();
   const mismatched = await parse(bytes, {
