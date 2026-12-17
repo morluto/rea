@@ -313,7 +313,6 @@ const loadedSiblingFixture = async (
           ? [dylibCommand(LC.ID_DYLIB, "@rpath/cached-B.dylib")]
           : []),
         dylibCommand(LC.LOAD_DYLIB, "@rpath/leaf.dylib"),
-        // The cycle must not expand B's dependencies a second time.
         dylibCommand(LC.LOAD_DYLIB, "@loader_path/A.dylib"),
         ...(uncertain
           ? [

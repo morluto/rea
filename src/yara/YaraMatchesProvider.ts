@@ -82,6 +82,7 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
@@ -262,12 +263,15 @@ const restoreCallerPaths = (text: string, staged: StagedScanInputs): string => {
   let restored = text;
   for (const rule of staged.rules) {
     restored = restored
-      .replaceAll(`${RULE_NAMESPACE}:${rule.snapshotPath}`, rule.callerPath)
-      .replaceAll(rule.snapshotPath, rule.callerPath);
+      .replaceAll(
+        `${RULE_NAMESPACE}:${rule.snapshotPath}`,
+        () => rule.callerPath,
+      )
+      .replaceAll(rule.snapshotPath, () => rule.callerPath);
   }
   return restored.replaceAll(
     staged.target.snapshotPath,
-    staged.target.callerPath,
+    () => staged.target.callerPath,
   );
 };
 
@@ -719,7 +723,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
           | { readonly kind: "failed"; readonly cause: unknown } => {
           if (outcome.kind === "failed")
             return { kind: "failed", cause: outcome.cause };
-          if (signal?.aborted)
+          if (isAborted(signal))
             return {
               kind: "failed",
               cause: new ArtifactReaderFailure(
@@ -798,7 +802,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
           );
         }
         if (outcome.kind === "failed") throw outcome.cause;
-        if (signal?.aborted)
+        if (isAborted(signal))
           throw cancelledBy(OPERATION, signal, {
             partialObservation: outcome.value,
           });
@@ -813,7 +817,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
         completedFiles,
       );
       return err(
-        signal?.aborted
+        isAborted(signal)
           ? analysisErrorWithCancellation(
               failure,
               cancelledBy(OPERATION, signal),
@@ -1172,7 +1176,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
           cause instanceof OwnedCommandFailure &&
           cause.cancellation !== undefined
             ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason))
-            : signal?.aborted
+            : isAborted(signal)
               ? cancelledBy(OPERATION, signal)
               : undefined;
         if (cancellation !== undefined)

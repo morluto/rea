@@ -265,7 +265,7 @@ async function exerciseTrustedRetentionWithLegacyTarget(
     legacyRoot,
   );
 
-  const prefix = "rea-static-v1-Linux-X64-";
+  const prefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
   const keepKey = `${prefix}${targetHash}-${targetSha}`;
   const cacheFixture = {
     total_count: 4,
@@ -703,9 +703,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
   expect(retention).toBeDefined();
   const retentionEnv = z.record(z.string(), z.string()).parse(retention?.env);
-  expect(retentionEnv.CACHE_PREFIX).toBe(
-    "rea-static-v1-${{ runner.os }}-${{ runner.arch }}-",
-  );
+  expect(retentionEnv.CACHE_PREFIX).toBe("rea-static-v1-Linux-ARM64-");
   expect(retentionEnv.CACHE_PORTABLE_PREFIX).toBe(
     "rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-",
   );
@@ -752,13 +750,13 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       .replaceAll("${{ github.sha }}", savedOnThisRun)
       .replaceAll("hashFiles('", "hashFiles('triggering-source/")
       .replaceAll(", '", ", 'triggering-source/");
-  expect(retentionEnv.CACHE_KEEP_KEY).toBe(
-    targetSourceKey(staticSteps, "static-cache"),
+  const fastStaticKey = targetSourceKey(staticSteps, "static-cache").replace(
+    "${{ runner.os }}-${{ runner.arch }}",
+    "Linux-ARM64",
   );
+  expect(retentionEnv.CACHE_KEEP_KEY).toBe(fastStaticKey);
   const staticPrefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
-  expect(
-    publishedKey(staticSteps, "static-cache").startsWith(staticPrefix),
-  ).toBe(true);
+  expect(fastStaticKey.startsWith(staticPrefix)).toBe(true);
   expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
     targetSourceKey(deepSteps, "static-cache"),
@@ -787,6 +785,16 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     expect(key).toContain(inputs);
     expect(key.endsWith("${{ github.sha }}")).toBe(true);
   }
+  expect(ci.jobs?.["static-deep"]).toHaveProperty(
+    "runs-on",
+    "ubuntu-24.04-arm",
+  );
+  const onDeepRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  expect(retentionEnv.CACHE_DEEP_ARM64_PREFIX).toBe(onDeepRunner(deepPrefix));
+  expect(retentionEnv.CACHE_DEEP_ARM64_KEEP_KEY).toBe(
+    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
+  );
   const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
   const windowsNativeKey = windowsNativeSteps.find(
     (step) => step.id === "windows-native-key",
@@ -867,10 +875,11 @@ it("publishes each hosted npm download cache from one writer", async () => {
       }
   expect(writers).toEqual([
     { file: "ci.yml", job: "static", save: "true" },
+    { file: "ci.yml", job: "build", save: expect.any(String) },
     {
       file: "ci.yml",
       job: "package-e2e",
-      save: "${{ matrix.os != 'ubuntu-latest' }}",
+      save: "${{ matrix.platform == 'darwin' }}",
     },
     {
       file: "ci.yml",
@@ -879,6 +888,18 @@ it("publishes each hosted npm download cache from one writer", async () => {
     },
   ]);
   const ci = workflows.find(({ file }) => file === "ci.yml");
+  expect(ci?.workflow.jobs?.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  const buildWriter = writers.find(({ job }) => job === "build");
+  for (const [os, arch, saves] of [
+    ["Linux", "X64", true],
+    ["Linux", "ARM64", false],
+    ["macOS", "X64", false],
+    ["Windows", "X64", false],
+  ] as const) {
+    expect(
+      stepConditionValue(buildWriter?.save, { runner: { os, arch } }),
+    ).toBe(saves);
+  }
   expect(ci?.workflow.jobs?.static?.permissions).toBeUndefined();
   expect(ci?.workflow.jobs?.build?.permissions).toEqual({
     contents: "read",

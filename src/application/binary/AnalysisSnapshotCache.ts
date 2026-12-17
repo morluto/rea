@@ -427,6 +427,7 @@ export class AnalysisSnapshotCache {
     target: BinaryTarget | undefined,
     profile: AnalysisProfileCommitment | undefined,
     evidenceBundle: EvidenceBundle,
+    ownership?: "immutable",
   ): Result<AnalysisSnapshot, AnalysisError> {
     if (target === undefined || profile === undefined)
       return err(new NoBinaryOpenError());
@@ -446,8 +447,12 @@ export class AnalysisSnapshotCache {
         .sort((left, right) =>
           compareUnicodeCodePoints(left.query_id, right.query_id),
         );
+      const authenticate =
+        ownership === "immutable"
+          ? immutableAnalysisSnapshot
+          : parseAnalysisSnapshot;
       return ok(
-        parseAnalysisSnapshot({
+        authenticate({
           target: persistedTarget,
           binding,
           entries,

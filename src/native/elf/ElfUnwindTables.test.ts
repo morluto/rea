@@ -534,6 +534,32 @@ it("pages ranges without changing coverage totals", async () => {
   });
 });
 
+it("preserves section preference and half-open ends across unwind pages", async () => {
+  const bytes = elfUnwindFixture({
+    allocatedSections: [
+      {
+        name: ".overlap.data",
+        address: UNWIND_FN_A,
+        size: 8,
+        executable: false,
+      },
+      {
+        name: ".narrow.text",
+        address: UNWIND_FN_A,
+        size: UNWIND_FN_B - UNWIND_FN_A,
+      },
+      { name: ".distant.text", address: UNWIND_FN_B + 1, size: 8 },
+    ],
+  });
+  const first = await parse(bytes, { offset: 0, limit: 1 });
+  const second = await parse(bytes, { offset: 1, limit: 1 });
+  expect(first.ranges.map(({ section }) => section?.text)).toEqual([
+    ".narrow.text",
+  ]);
+  expect(second.ranges.map(({ section }) => section?.text)).toEqual([".text"]);
+  expect(second.coverage).toEqual(first.coverage);
+});
+
 it("returns only the CIEs a page's ranges name, however many the image has", async () => {
   const report = await parse(elfUnwindFixture({ extraCies: 500 }), {
     offset: 1,

@@ -281,26 +281,26 @@ const registerReferenceSourceCommand = (
       ],
     ),
     run: ({ args, options }) =>
-      logProjected(logger, "import-reference-source", async () => {
-        const excludePaths = parseReferenceSourceExcludePaths(
-          options.excludePaths,
-        );
-        if (!excludePaths.ok) return excludePaths.failure;
-        const config = parseConfig(environment);
-        if (!config.ok)
-          return {
-            error: "Import failed",
-            ...projectAnalysisError(config.error),
-          };
-        const memberMutationAllowance =
-          resolveJavaScriptMemberMutationAllowance(environment);
-        if (!memberMutationAllowance.ok)
-          return {
-            error: "Import failed",
-            ...projectAnalysisError(memberMutationAllowance.error),
-          };
-        return withCommandCancellation((signal) =>
-          runReferenceSourceImport(
+      withCommandCancellation((signal) =>
+        logProjected(logger, "import-reference-source", async () => {
+          const excludePaths = parseReferenceSourceExcludePaths(
+            options.excludePaths,
+          );
+          if (!excludePaths.ok) return excludePaths.failure;
+          const config = parseConfig(environment);
+          if (!config.ok)
+            return {
+              error: "Import failed",
+              ...projectAnalysisError(config.error),
+            };
+          const memberMutationAllowance =
+            resolveJavaScriptMemberMutationAllowance(environment);
+          if (!memberMutationAllowance.ok)
+            return {
+              error: "Import failed",
+              ...projectAnalysisError(memberMutationAllowance.error),
+            };
+          return runReferenceSourceImport(
             {
               root: args.root,
               memberMutationAllowance: memberMutationAllowance.value,
@@ -316,9 +316,9 @@ const registerReferenceSourceCommand = (
             options.detail === "summary"
               ? (options.outlineDepth ?? 2)
               : undefined,
-          ),
-        );
-      }),
+          );
+        }),
+      ),
   });
 };
 
