@@ -611,6 +611,7 @@ child.execFile[util.promisify.custom] = async (command, args) => {
     error.stderr = fixture.diagnostic;
     throw error;
   }
+  if (fixture.success) return { stdout: fixture.success, stderr: "" };
   if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
   return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
@@ -670,6 +671,17 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      const last = createGhApiRequest({ now: () => now });
+      gh.requests.length = 0;
+      gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "", "[42]"].join("\\r\\n");
+      assert.deepEqual(await last("GET", endpoint, budget), [42]);
+      gh.success = null;
+      now = 104999;
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      now = 105000;
+      assert.deepEqual(await last("GET", endpoint, budget), { ok: true });
+      now = start;
       const client = createGhReportingClient({ now: () => now });
       const heads = () => client.apiHeadLookup("owner/rea", ["topic"], budget);
       const pulls = () => client.apiRequest("GET", endpoint, budget);
