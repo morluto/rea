@@ -41,20 +41,20 @@ struct ProcessSnapshot {
   let failure: String?
 }
 
-typealias ProcessSysctlCall = (
+typealias ProcessTableSysctlCall = (
   _ mib: inout [Int32],
   _ output: UnsafeMutableRawPointer?,
   _ size: inout Int
 ) -> Int32
 
-private func systemProcessSysctl(
+private func systemProcessTableSysctl(
   _ mib: inout [Int32], _ output: UnsafeMutableRawPointer?, _ size: inout Int
 ) -> Int32 {
   sysctl(&mib, u_int(mib.count), output, &size, nil, 0)
 }
 
 func readProcessSnapshot(
-  sysctlCall: ProcessSysctlCall = systemProcessSysctl
+  sysctlCall: ProcessTableSysctlCall = systemProcessTableSysctl
 ) -> ProcessSnapshot {
   for _ in 0..<3 {
     var mib = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
@@ -222,19 +222,6 @@ private func codeSigningFlags(pid: Int32) -> UInt32? {
   return result == 0 ? flags : nil
 }
 
-private func withheldProcessEnvironment(
-  pid: Int32, signingFlags: () -> UInt32?
-) -> RunTokenObservation? {
-  guard let flags = signingFlags() else { return nil }
-  if (flags & csPlatformBinary) != 0 {
-    return unavailable(pid: pid, reason: "platform_binary_environment_withheld")
-  }
-  if (flags & csRestrict) != 0 {
-    return unavailable(pid: pid, reason: "restricted_process_environment_withheld")
-  }
-  return nil
-}
-
 /** Derive one process-token observation from parser facts and native flags. */
 func processRunTokenObservation(
   pid: Int32,
@@ -244,9 +231,18 @@ func processRunTokenObservation(
   // Native inspection restrictions apply even when argv is incomplete or
   // overwritten, before parsing reaches the environment. Keep this fact at
   // the native boundary; cleanup still decides whether the process is related.
+  func withheldEnvironment() -> RunTokenObservation? {
+    guard let flags = codeSigningFlags() else { return nil }
+    if (flags & csPlatformBinary) != 0 {
+      return unavailable(pid: pid, reason: "platform_binary_environment_withheld")
+    }
+    if (flags & csRestrict) != 0 {
+      return unavailable(pid: pid, reason: "restricted_process_environment_withheld")
+    }
+    return nil
+  }
   func unavailableEnvironment(_ reason: String) -> RunTokenObservation {
-    withheldProcessEnvironment(pid: pid, signingFlags: codeSigningFlags)
-      ?? unavailable(pid: pid, reason: reason)
+    withheldEnvironment() ?? unavailable(pid: pid, reason: reason)
   }
   switch parse {
   case .success(let parsed):
@@ -258,9 +254,7 @@ func processRunTokenObservation(
     if parsed.environmentEntryCount > 0 {
       return RunTokenObservation(pid: pid, state: "readable", run_id: nil, reason: nil)
     }
-    if let withheld = withheldProcessEnvironment(pid: pid, signingFlags: codeSigningFlags) {
-      return withheld
-    }
+    if let withheld = withheldEnvironment() { return withheld }
     return RunTokenObservation(pid: pid, state: "readable", run_id: nil, reason: nil)
   case .failure(let failure):
     switch failure {
@@ -283,35 +277,19 @@ func processRunTokenObservation(
   }
 }
 
-func readRunToken(
-  pid: Int32,
-  pointerSize: Int,
-  sysctlCall: ProcessSysctlCall = systemProcessSysctl,
-  signingFlags: (Int32) -> UInt32? = codeSigningFlags
-) -> RunTokenObservation {
-  func unavailableRead(_ error: Int32) -> RunTokenObservation {
-    if error == EINVAL, let withheld = withheldProcessEnvironment(
-      pid: pid, signingFlags: { signingFlags(pid) }
-    ) {
-      return withheld
-    }
-    return unavailable(pid: pid, reason: "sysctl_failed_\(error)")
-  }
-
+private func readRunToken(pid: Int32, pointerSize: Int) -> RunTokenObservation {
   var mib = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
   var size = 0
-  guard sysctlCall(&mib, nil, &size) == 0 else { return unavailableRead(errno) }
-  guard size >= MemoryLayout<Int32>.size else {
-    return processRunTokenObservation(
-      pid: pid, parse: .failure(.invalidBufferAt(.header)),
-      codeSigningFlags: { signingFlags(pid) }
-    )
+  guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size >= MemoryLayout<Int32>.size else {
+    return unavailable(pid: pid, reason: "sysctl_failed_\(errno)")
   }
   var bytes = [UInt8](repeating: 0, count: size)
   let result = bytes.withUnsafeMutableBytes { buffer in
-    sysctlCall(&mib, buffer.baseAddress, &size)
+    sysctl(&mib, u_int(mib.count), buffer.baseAddress, &size, nil, 0)
   }
-  guard result == 0 else { return unavailableRead(errno) }
+  guard result == 0 else {
+    return unavailable(pid: pid, reason: "sysctl_failed_\(errno)")
+  }
   bytes = Array(bytes.prefix(size))
   let parse: Result<ParsedRunToken, RunTokenReadError>
   do {
@@ -324,12 +302,12 @@ func readRunToken(
   return processRunTokenObservation(
     pid: pid,
     parse: parse,
-    codeSigningFlags: { signingFlags(pid) }
+    codeSigningFlags: { codeSigningFlags(pid: pid) }
   )
 }
 
 func readRunTokens(
-  pids: [Int32], sysctlCall: ProcessSysctlCall = systemProcessSysctl
+  pids: [Int32], sysctlCall: ProcessTableSysctlCall = systemProcessTableSysctl
 ) -> [RunTokenObservation] {
   let before = readProcessSnapshot(sysctlCall: sysctlCall)
   // A later snapshot cannot establish the identity that opened the bracket.
