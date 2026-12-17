@@ -24,15 +24,19 @@ import {
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "../domain/analysisResourceLimits.js";
 
-const VALID_SEED_BYTES = 8192;
+const VALID_SEED_BYTES = 16_384;
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err } from "../domain/result.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
-import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
+import {
+  MCP_RESULT_STRING_LIMIT,
+  measureMcpResultWithinBudget,
+} from "./toolResultEncoding.js";
 import {
   readRetainedEvidenceResource,
+  retainedEvidenceLink,
   retainedEvidenceReadFits,
   retainedEvidenceUri,
 } from "./retainedEvidenceResource.js";
@@ -678,4 +682,35 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
     details: { operation: "record_evidence", resource: "capacity" },
   });
   expect(ledger.statistics().evidenceRecords).toBe(0);
+});
+
+it("scans a retained link when its escaped size may exceed either limit", async () => {
+  const evidence = await largeEntropyEvidence();
+  const size = Buffer.byteLength(JSON.stringify(evidence), "utf8");
+  const budget = 2 * size + 1024;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  try {
+    const link = retainedEvidenceLink(evidence, size, budget);
+    expect(link).toMatchObject({
+      size,
+      uri: retainedEvidenceUri(evidence.evidence_id),
+    });
+    expect(serialize).not.toHaveBeenCalled();
+    const tighterLink = retainedEvidenceLink(evidence, size, budget - 1);
+    expect(tighterLink).toEqual(link);
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    serialize.mockClear();
+    const reportedSize = Math.floor(MCP_RESULT_STRING_LIMIT / 2) + 1;
+    retainedEvidenceLink(evidence, reportedSize, 2 * reportedSize + 1024);
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    const read = readRetainedEvidenceResource(
+      new URL(link!.uri),
+      evidence.evidence_id,
+      () => evidence,
+      budget,
+    );
+    expect(read.contents[0]).toMatchObject({ text: JSON.stringify(evidence) });
+  } finally {
+    serialize.mockRestore();
+  }
 });

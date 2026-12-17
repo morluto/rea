@@ -20,7 +20,7 @@ import {
   recordOfField,
   type ListStep,
 } from "./appTaskDraftSteps.js";
-import { numberedInOrder } from "./positionalKeys.js";
+import { numberedAttributes } from "./positionalKeys.js";
 import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf, spellCondition, type Condition } from "./viewSelector.js";
 import { childConditions } from "./selectorCandidates.js";
@@ -291,10 +291,10 @@ const variesAmong = (all: readonly JsonValue[]) => {
 const guardField = (
   sibling: Sibling,
   {
-    all,
+    numbered,
     varies,
   }: {
-    readonly all: readonly JsonValue[];
+    readonly numbered: (name: string) => ReadonlySet<string>;
     readonly varies: (rest: readonly string[]) => boolean;
   },
   rest: readonly string[],
@@ -306,13 +306,14 @@ const guardField = (
       .filter(({ prefix }) => prefix === "@")
       .map(({ key }) => key),
   );
+  const numberedKeys = numbered(String(sibling.element.name));
   const [best] = rankAttributes(
     Object.entries(attributesOf(sibling.element)).flatMap(([key, value]) =>
       typeof value === "string" &&
       !selected.has(key) &&
       !isIdentifyingAttribute(key) &&
       !isStamp(value) &&
-      !numberedInOrder(all, String(sibling.element.name), key) &&
+      !numberedKeys.has(key) &&
       varies(["attributes", escapeJsonPointerToken(key)])
         ? [{ key, value }]
         : [],
@@ -328,7 +329,7 @@ const siblingGuard = (
   check: Suggestion,
   place: {
     readonly step: ReturnType<typeof listSteps>[number];
-    readonly all: readonly JsonValue[];
+    readonly numbered: (name: string) => ReadonlySet<string>;
     readonly varies: (rest: readonly string[]) => boolean;
   },
   selected: Sibling,
@@ -368,7 +369,16 @@ const guardsFor = (context: GuardContext, check: Suggestion): Suggestion[] => {
   if (check.kind !== "value_equals" && check.kind !== "text_equals") return [];
   for (const step of guardSteps(context, check.pointer)) {
     const { siblings, all } = siblingsOf(context, step);
-    const place = { step, all, varies: variesAmong(all) };
+    const numbered = new Map<string, ReadonlySet<string>>();
+    const numberedOf = (name: string) => {
+      let set = numbered.get(name);
+      if (set === undefined) {
+        set = numberedAttributes(all, name);
+        numbered.set(name, set);
+      }
+      return set;
+    };
+    const place = { step, numbered: numberedOf, varies: variesAmong(all) };
     const guards: Suggestion[] = [];
     // generation-cap: siblings read while looking for a guard
     for (const sibling of siblings.slice(0, MAX_SIBLINGS_READ)) {

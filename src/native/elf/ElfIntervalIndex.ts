@@ -11,13 +11,22 @@ export const buildIntervalIndex = <T>(
   intervals: readonly IndexedInterval<T>[],
   prefer: (left: T, right: T) => number,
 ): ((key: bigint) => T | undefined) => {
-  const usable = intervals.filter((interval) => interval.high > interval.low);
-  const boundaries = [
-    ...new Set(usable.flatMap((interval) => [interval.low, interval.high])),
-  ].sort(compareBig);
-  const segments = Math.max(0, boundaries.length - 1);
-  const owners: Array<T | undefined> = Array.from({ length: segments });
-  const next = Int32Array.from({ length: segments + 1 }, (_, index) => index);
+  const ordered: IndexedInterval<T>[] = [];
+  const endpointPositions = new Map<bigint, number>();
+  for (const interval of intervals) {
+    if (interval.high <= interval.low) continue;
+    ordered.push(interval);
+    endpointPositions.set(interval.low, 0);
+    endpointPositions.set(interval.high, 0);
+  }
+  if (ordered.length === 0) return () => undefined;
+  const boundaries = [...endpointPositions.keys()].sort(compareBig);
+  for (const [position, boundary] of boundaries.entries())
+    endpointPositions.set(boundary, position);
+  const segments = boundaries.length - 1;
+  const owners = new Array<T | undefined>(segments).fill(undefined);
+  const next = new Int32Array(segments + 1);
+  for (let index = 0; index < next.length; index += 1) next[index] = index;
   const find = (index: number): number => {
     let root = index;
     while (next[root] !== root) root = next[root]!;
@@ -29,12 +38,10 @@ export const buildIntervalIndex = <T>(
     }
     return root;
   };
-  const ordered = [...usable].sort((left, right) =>
-    prefer(left.value, right.value),
-  );
+  ordered.sort((left, right) => prefer(left.value, right.value));
   for (const interval of ordered) {
-    const last = lastAtOrBelow(boundaries, interval.high);
-    let segment = find(lastAtOrBelow(boundaries, interval.low));
+    const last = endpointPositions.get(interval.high)!;
+    let segment = find(endpointPositions.get(interval.low)!);
     while (segment < last) {
       owners[segment] = interval.value;
       next[segment] = segment + 1;

@@ -186,7 +186,7 @@ const boundWork = (
       signal === undefined
         ? budget.signal
         : AbortSignal.any([signal, budget.signal]),
-    elapsed: () => budget.signal.aborted || deadline.expired(),
+    elapsed: () => isAborted(budget.signal) || deadline.expired(),
     stop: () => clearTimeout(timer),
   };
 };

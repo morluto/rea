@@ -109,6 +109,12 @@ selection. The compact input schema can omit nested shapes and parameter
 descriptions. Refreshing the catalog does not restore those missing shapes; do
 not invent selectors from an opaque object declaration.
 
+For repeated pages, call `import_evidence_bundle` once with its `path` if the
+tool is available and the whole bundle belongs in this investigation. Then page
+the same `evidence_id` with `source.kind: "retained-evidence"`. Otherwise use
+`source.kind: "evidence-file"`. Each file-backed page reads and authenticates
+the bundle again.
+
 Text pages use UTF-16 code units; row pages count the selected retained
 collection. Source coverage and retained-page coverage remain distinct. A
 source's null or unavailable collection stays unknown, while an exhausted
@@ -2644,6 +2650,12 @@ call can use the returned arguments contract. Output schemas, when the
 selected profile lists them, remain in `tools/list`. Search defaults to three results, allows up to
 20 per page, and returns `total_matches` and `next_offset`. Exact names preserve
 request order and reject unknown or excluded names before loading anything.
+
+Use `{"load": false}` with a search to preview candidate names and descriptions.
+The preview's `loaded_count` reports the tools already available on the connection.
+Call the discovery tool again with the exact names of the tools you want to
+load. A normal search loads the matching page in one call.
+
 Search ranks tools that match all words first, then partial matches by matched
 word count, name matches, and canonical name; try fewer or different keywords
 when no word matches.

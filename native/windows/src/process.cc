@@ -465,6 +465,7 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   napi_value filesystem;
   try {
     filesystem = identity(env, pending->directory.get(), pending->path, pending->filesystem);
+    verifyRuntimeFileWrite(*pending);
   } catch (Failure& primary) {
     cleanupFailedRuntime(pending, primary);
     throw;

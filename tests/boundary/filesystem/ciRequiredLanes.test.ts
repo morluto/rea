@@ -419,12 +419,23 @@ it("keeps every SQLite runtime selector inside the published package engine rang
     .parse(JSON.parse(await readRepoFile("../../../package.json")));
   const { strategy } = z
     .object({
-      strategy: z.object({ matrix: z.object({ node: z.array(z.string()) }) }),
+      "runs-on": z.literal("${{ matrix.runner }}"),
+      strategy: z.object({
+        matrix: z.object({
+          include: z.array(z.object({ node: z.string(), runner: z.string() })),
+        }),
+      }),
     })
     .parse((await workflow("sqlite-runtime.yml")).jobs.sqlite);
-  const selectors = strategy.matrix.node;
+  const matrix = strategy.matrix.include;
   const pinned = (await readRepoFile("../../../.nvmrc")).trim();
-  expect(selectors).toContain(pinned);
+  expect(matrix.filter(({ runner }) => runner === "ubuntu-latest")).toEqual([
+    { node: pinned, runner: "ubuntu-latest" },
+  ]);
+  const rolling = matrix.filter(({ node }) => node !== pinned);
+  expect(rolling).toHaveLength(3);
+  for (const { runner } of rolling) expect(runner).toBe("ubuntu-24.04-arm");
+  const selectors = matrix.map(({ node }) => node);
   expect(
     new Set(selectors.map((selector) => minVersion(selector)?.major)),
   ).toEqual(new Set([22, 24, 26]));
@@ -736,6 +747,28 @@ async function assertProviderCacheCallers(
   ])
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
+
+it("requires both Apple verification rows and keeps their work independent", async () => {
+  const { jobs } = await workflow();
+  const apple = jobs["apple-artifacts"];
+  expect(apple?.strategy).toEqual({
+    "fail-fast": false,
+    matrix: { suite: ["tests", "formats"] },
+  });
+  expect(jobs.required?.needs).toContain("apple-artifacts");
+  const steps = stepsSchema.parse(apple?.steps);
+  const condition = (name: string) =>
+    steps.find((step) => step.name === name)?.if;
+  expect(condition("Verify Apple artifact formats and metadata")).toBe(
+    "matrix.suite == 'formats'",
+  );
+  expect(
+    condition("Run native Apple, iNES, and process boundary regressions"),
+  ).toBe("matrix.suite == 'tests'");
+  expect(condition("Run every macOS-gated test")).toBe(
+    "matrix.suite == 'tests'",
+  );
+});
 
 it("binds provider build reuse to the current run while keeping standalone dispatches independent", async () => {
   const { jobs } = await workflow();
