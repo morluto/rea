@@ -591,22 +591,34 @@ it("reports a short workflow inventory while still collecting valid observations
   ]);
 });
 
-it.each(["1", 0])(
-  "records inconsistent total %j and still collects the listed run",
-  async (total) => {
+it.each([
+  ["1", 1],
+  [0, 1],
+  ["100", 100],
+  [99, 100],
+] as const)(
+  "records inconsistent total %j with %i listed runs",
+  async (total, listed) => {
     const recent = new Date().toISOString();
+    const workflowRuns = Array.from({ length: listed }, (_, index) => ({
+      id: 52 + index,
+      run_attempt: 1,
+      status: "completed",
+      created_at: index === 0 ? recent : "2000-01-01T00:00:00.000Z",
+    }));
     const fixture = await createFixture([
-      {
-        total_count: total,
-        workflow_runs: [
-          { id: 52, run_attempt: 1, status: "completed", created_at: recent },
-        ],
-      },
+      { total_count: total, workflow_runs: workflowRuns },
       { total_count: 0, workflow_runs: [] },
       ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
     ]);
     await runBatch(fixture);
     const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage.runsListed).toBe(listed);
+    expect(manifest.truncation).toEqual(
+      listed === 100
+        ? [expect.stringContaining("100-run first-page limit")]
+        : [],
+    );
     expect(manifest.coverage.collectedRuns).toBe(1);
     expect(manifest.errors).toMatchObject([
       {
