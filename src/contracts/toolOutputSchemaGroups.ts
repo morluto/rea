@@ -1,5 +1,3 @@
-import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactComparisonSummarySchema.js";
-import { bundleComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
@@ -580,10 +578,7 @@ export const sessionOutputSchemas = {
       ),
   ),
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
-  compare_artifacts: analysisDetailOutputSchemaOf(
-    artifactComparisonResultSchema,
-    artifactComparisonSummaryViewResultSchema,
-  ),
+  compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
   cluster_artifacts: analysisDetailOutputSchemaOf(
     artifactFamilyClusteringResultSchema,
     artifactFamilyClusteringSummaryViewResultSchema,
@@ -593,10 +588,7 @@ export const sessionOutputSchemas = {
     nativeFunctionMatchingSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
   ),
-  compare_bundles: analysisDetailOutputSchemaOf(
-    bundleComparisonResultSchema,
-    bundleComparisonSummaryViewResultSchema,
-  ),
+  compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),
   build_call_path: evidenceResultOf(callPathResultSchema),
   correlate_static_and_runtime: evidenceResultOf(

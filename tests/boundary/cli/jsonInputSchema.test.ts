@@ -149,7 +149,7 @@ const documents: readonly {
   },
   {
     command: cliCommandFor("compare_artifacts"),
-    schema: artifactComparisonInputSchema.omit({ detail: true }),
+    schema: artifactComparisonInputSchema,
     callerPaths: [
       ["left", "path"],
       ["right", "path"],

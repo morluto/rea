@@ -13,12 +13,7 @@ import {
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
 import type { Evidence } from "../domain/evidence.js";
-import { artifactComparisonInputSchema } from "../contracts/artifactComparisonContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import {
-  analysisEvidenceDeliveryOptions,
-  cliEvidenceDeliveryInputError,
-} from "./analysisEvidenceDeliveryOptions.js";
+import { localPathStringSchema } from "../domain/localPath.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
@@ -36,28 +31,21 @@ export const registerArtifactComparisonCommand = (
     contractNamed(SESSION_TOOL_CONTRACTS, "compare_artifacts"),
     {
       description:
-        'Compare two artifact inventories, including FIT and legacy uImage firmware components, named as {left, right}: complete Evidence, {kind:"evidence-file",path,evidence_id?}, or {kind:"path",path} to inventory a file or directory in place. Complete delivery is the default. Use --detail summary --evidence_output PATH for counts and a complete Evidence bundle. A one-shot command retains no session Evidence for retained-evidence references.',
+        'Compare two artifact inventories, including FIT and legacy uImage firmware components, named as {left, right}: complete Evidence, {kind:"evidence-file",path,evidence_id?}, or {kind:"path",path} to inventory a file or directory in place. Pass --evidence_output to publish the comparison and both source inventories as a canonical bundle. A one-shot command retains no session Evidence for retained-evidence references.',
       document: "Inline workflow JSON or JSON file path",
       callerPaths: [
         ["left", "path"],
         ["right", "path"],
       ],
-      omit: { detail: "use --detail on the command line" },
       cliOptions: {
-        detail: artifactComparisonInputSchema.shape.detail,
-        evidence_output: analysisEvidenceDeliveryOptions.evidence_output,
+        evidence_output: localPathStringSchema
+          .optional()
+          .describe(
+            "Save comparison Evidence and both source inventories as a canonical bundle; never overwrites.",
+          ),
       },
     },
     async (document, { signal, operation, cliOptions }) => {
-      const detail = cliOptions.detail ?? "complete";
-      const evidenceOutput = cliOptions.evidence_output;
-      const invalidDelivery = cliEvidenceDeliveryInputError({
-        detail,
-        evidenceOutput,
-        operation,
-      });
-      if (invalidDelivery !== undefined)
-        return projectAnalysisError(invalidDelivery);
       const resources = new ArtifactResourceScope();
       let sourceEvidence: readonly Evidence[] = [];
       const result = await finishAnalysisCommand(
@@ -95,8 +83,8 @@ export const registerArtifactComparisonCommand = (
       return publishCliAnalysisEvidence(result, {
         operation,
         signal,
-        detail,
-        evidenceOutput,
+        detail: "complete",
+        evidenceOutput: cliOptions.evidence_output,
         sourceEvidence,
       });
     },

@@ -1,5 +1,3 @@
-import { artifactComparisonPageViewResultSchema } from "./artifactComparisonView.js";
-import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js";
 import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -483,8 +481,6 @@ const machoPageViewResultSchema = viewPageVariants(
 );
 
 export const analysisViewResultSchema = z.discriminatedUnion("kind", [
-  artifactComparisonPageViewResultSchema,
-  bundleComparisonPageViewResultSchema,
   z.strictObject({
     ...viewResultBase,
     ...nativeViewSourceContext,

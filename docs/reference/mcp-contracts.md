@@ -56,25 +56,6 @@ retained reference that the session cannot resolve is refused with
 `invalid_request` and `details.reason: "missing"`; import the bundle that
 holds it, then retry.
 
-For a large comparison, set `detail: "summary"` to receive the comparison status,
-counts, source manifest IDs, and the number of retained change rows. Pass
-`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
-Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
-for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
-for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
-`compare-artifacts --detail summary --evidence_output PATH` and saves complete
-Evidence and both source inventories in the bundle. Complete delivery is the
-default in both interfaces.
-
-For Evidence bundles, set `detail: "summary"` on `compare_bundles` to receive
-the status, bundle digests, counts, and retained comparison ID. Use that ID in
-`inspect_analysis_view` with `view: {kind: "bundle-comparison", offset: 0, limit: 20}`
-to read exact changes. One-sided membership remains unresolved. Read or export
-the complete Evidence through the same retained-record tools.
-For the CLI's `compare` command, use
-`--filter-output 'status,summary,changes[0,3]'` to select counts and three rows
-from the JSON result.
-
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
 summary. File-local records take precedence over the session lookup. Unrelated

@@ -39,7 +39,6 @@ import {
   type AnalysisWorkflow,
   type AnalysisWorkflowOutcome,
   type AnalysisWorkflowOptions,
-  type ApplicationWorkflow,
   type ApplicationWorkflowRequest,
   createAnalysisToolHandler,
   createApplicationToolHandler,
@@ -164,8 +163,7 @@ type ProviderBinding<Operation extends ProviderOperation> = {
 type DerivedBinding = {
   readonly admission: ContractInputAdmission;
   readonly session: BinarySessionPort;
-  readonly view?: ApplicationWorkflow["view"];
-} & ExclusiveBinding<"derive" | "acquire" | "view"> &
+} & ExclusiveBinding<"derive" | "acquire"> &
   (
     | {
         readonly derive: (
@@ -437,7 +435,6 @@ const createContractBindingHandler = (
       binding.session,
       derivedAcquisition(binding),
       logger,
-      binding.view,
     )(contract);
   if (binding.run !== undefined)
     return createEvidenceToolHandler(
