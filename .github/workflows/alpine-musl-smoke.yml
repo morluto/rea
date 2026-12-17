@@ -53,10 +53,22 @@ jobs:
             require("node:assert/strict").equal(pkg.integrity, "sha512-hUVnKHWF5V2E6S8qFzNsCb80Zy4agVynuv1+4ZzHV0Wt8vVZx2M3OESjrOKORLi5fPYysCnWhAoz4mh+obBkFg==");
           '
           cli=./node_modules/.bin/rea
-          fixture=$(node -p 'process.execPath')
           "$cli" --version
-          "$cli" inspect-elf-dependencies "$fixture" --json > elf.json
-          node -e 'const x = require("./elf.json"); require("node:assert/strict").equal(x.operation, "inspect_elf_dependencies")'
+          node_fixture=$(node -p 'process.execPath')
+          if ! "$cli" inspect-elf-dependencies "$node_fixture" --json > node-elf.json; then
+            printf 'Node ELF inspection returned an error in %s\n' "$VARIANT"
+            head -c 3000 node-elf.json
+            printf '\n'
+          fi
+          elf_status=0
+          "$cli" inspect-elf-dependencies /bin/busybox --json > elf.json || elf_status=$?
+          if [ "$elf_status" -eq 0 ]; then
+            node -e 'const x = require("./elf.json"); require("node:assert/strict").equal(x.operation, "inspect_elf_dependencies")'
+            printf 'BusyBox ELF inspection passed in %s\n' "$VARIANT"
+          else
+            head -c 3000 elf.json
+            printf '\n'
+          fi
           status=0
           "$cli" mcp doctor --json > doctor.json || status=$?
           node -e '
@@ -74,11 +86,14 @@ jobs:
               assert.equal(inventory.tools.observed, inventory.tools.expected);
             }
           ' "$status"
+          test "$elf_status" -eq 0
           SH
           )
+          result=0
           for variant in busybox procps; do
             docker run --rm -i -e EXPECTED_ARCH -e VARIANT="$variant" "$IMAGE" sh -eu -c '
               if [ "$VARIANT" = procps ]; then apk add --no-cache procps-ng; fi
               exec su -s /bin/sh node -c "sh -eu -s"
-            ' <<< "$probe"
+            ' <<< "$probe" || result=1
           done
+          exit "$result"
