@@ -19,8 +19,11 @@ rea inspect-model-artifact /absolute/path/model.gguf --json
 rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
-The CLI defaults to complete Evidence. For compact delivery with portable access
-to every retained observation:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+A large tensor directory can produce a summary with `delivery` metadata even
+with `--hash full`. Use `--detail complete` to read `normalized_result.tensors`
+inline. To print a summary and save the complete Evidence separately:
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf \

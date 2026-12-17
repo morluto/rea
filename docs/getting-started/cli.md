@@ -731,10 +731,12 @@ rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
 Default hashing reads only headers and leaves full-file identity unknown.
-`--hash full` streams the complete file for SHA-256. Both return typed metadata,
-original tensor declarations and derived totals. MCP summaries retain complete
-Evidence for filtered metadata, tensor and type-total pages; CLI compact delivery
-uses `--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
+`--hash full` streams the complete file for SHA-256. Both modes record typed metadata,
+original tensor declarations and derived totals. For a large tensor directory,
+`--detail complete` delivers all tensor rows inline regardless of hash mode.
+MCP summaries retain complete Evidence for filtered metadata, tensor and
+type-total pages. For a CLI summary and saved bundle, use
+`--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
 
 Inspect Unity IL2CPP metadata names without Unity or a disassembler:
 
@@ -749,7 +751,9 @@ sections and SHA-256. With `--binary PATH` it also reads the matching
 links each method to its code address; `--generic-instances` adds generic
 method instances and `--ghidra-seeds PATH` then writes Ghidra function seeds. It does not decrypt metadata. MCP defaults to compact counts
 with retained Evidence; query indexed rows with filters, batch indices and
-selected fields. The CLI defaults to complete Evidence;
+selected fields. Large CLI results can exceed the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget).
+Use `--detail complete` for all decoded rows inline.
 `--detail summary --evidence_output FILE` exports the full result to a new file
 and returns a compact overview. See [IL2CPP metadata](../il2cpp-metadata.md).
 
