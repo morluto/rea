@@ -24,10 +24,10 @@ export const freshUuid = (evidence: ChangeEvidence, field: string): boolean => {
   const after = ownMember(evidence.after, field);
   if (!isUuid(before) || !isUuid(after)) return false;
   const fresh = after.toLowerCase();
+  if (before.toLowerCase() === fresh) return false;
   for (const [name, value] of Object.entries(evidence.after))
     if (name !== field && uuidsIn(value).has(fresh)) return false;
   return (
-    before.toLowerCase() !== fresh &&
     !uuidsIn(evidence.call.body).has(fresh) &&
     !evidence.others.some((other) => uuidsIn(other).has(fresh))
   );
