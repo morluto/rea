@@ -442,12 +442,12 @@ it("rejects coerced run and job attempts before trusting publication evidence", 
         ...input,
         run: { ...input.run, run_attempt: attempt },
       }),
-    ).toThrow();
+    ).toThrow('"run_attempt"');
     expect(() =>
       selectRecoveryRelease({
         ...input,
         jobs: input.jobs.map((job) => ({ ...job, run_attempt: attempt })),
       }),
-    ).toThrow();
+    ).toThrow('"run_attempt"');
   }
 });
