@@ -148,27 +148,28 @@ export const selectorTest = (
     : (member) => selects(member, conditions, format);
 };
 
-let activePointerCache: WeakMap<object, Map<string, Located>> | undefined;
-let activeSelectorCache:
-  | WeakMap<
-      object,
-      Map<
-        string,
-        { readonly matches: number; readonly first: JsonValue | undefined }
-      >
-    >
-  | undefined;
+interface SelectorMatchSummary {
+  readonly matches: number;
+  readonly first: JsonValue | undefined;
+}
+
+interface PointerCache {
+  readonly pointers: WeakMap<object, Map<string, Located>>;
+  readonly selectors: WeakMap<
+    readonly JsonValue[],
+    Map<string, SelectorMatchSummary>
+  >;
+}
+
+let activePointerCache: PointerCache | undefined;
 
 export const withPointerCache = <T>(callback: () => T): T => {
   const previous = activePointerCache;
-  const previousSelectors = activeSelectorCache;
-  activePointerCache = new WeakMap();
-  activeSelectorCache = new WeakMap();
+  activePointerCache = { pointers: new WeakMap(), selectors: new WeakMap() };
   try {
     return callback();
   } finally {
     activePointerCache = previous;
-    activeSelectorCache = previousSelectors;
   }
 };
 
@@ -177,10 +178,10 @@ const selectorMatches = (
   token: string,
   conditions: readonly Condition[],
   format: string | null | undefined,
-): { readonly matches: number; readonly first: JsonValue | undefined } => {
-  const cache = activeSelectorCache;
+): SelectorMatchSummary => {
+  const cache = activePointerCache?.selectors;
   if (cache === undefined)
-    return countSelectorMatches(items, token, conditions, format);
+    return countSelectorMatches(items, conditions, format);
   let byKey = cache.get(items);
   if (byKey === undefined) {
     byKey = new Map();
@@ -189,17 +190,16 @@ const selectorMatches = (
   const key = `${String(format)}\u0000${token}`;
   const cached = byKey.get(key);
   if (cached !== undefined) return cached;
-  const found = countSelectorMatches(items, token, conditions, format);
+  const found = countSelectorMatches(items, conditions, format);
   byKey.set(key, found);
   return found;
 };
 
 const countSelectorMatches = (
   items: readonly JsonValue[],
-  _token: string,
   conditions: readonly Condition[],
   format: string | null | undefined,
-): { readonly matches: number; readonly first: JsonValue | undefined } => {
+): SelectorMatchSummary => {
   let matches = 0;
   let first: JsonValue | undefined;
   for (const item of items)
@@ -226,7 +226,7 @@ export const locatePointer = (
   pointer: string,
   format: string | null | undefined,
 ): Located => {
-  const cache = activePointerCache;
+  const cache = activePointerCache?.pointers;
   if (
     cache === undefined ||
     view === null ||
