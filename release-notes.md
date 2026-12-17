@@ -1781,6 +1781,7 @@
 * **desktop:** reuse XML line guard fixtures ([#18853](https://github.com/morluto/rea/issues/18853)) ([6e01cca](https://github.com/morluto/rea/commit/6e01ccaf31175d72efc59cbf9e973d77f1a5c52e))
 * **desktop:** verify filtered diagnostic continuation over MCP ([#19284](https://github.com/morluto/rea/issues/19284)) ([b345141](https://github.com/morluto/rea/commit/b345141d9d659c9011f4534652df1ae0cfbd3dbf))
 * **devicetree:** cover retained reservations and invalid selections ([#7305](https://github.com/morluto/rea/issues/7305)) ([36d13bd](https://github.com/morluto/rea/commit/36d13bd155e5962a3f768f95f9a2fd798961a338))
+* **devicetree:** share adapter refusal fixtures ([#20663](https://github.com/morluto/rea/issues/20663)) ([b02278e](https://github.com/morluto/rea/commit/b02278e5ab625f50220095c32f602d759365d175))
 * **doctor:** consolidate repeated JADX readiness scenarios ([#18612](https://github.com/morluto/rea/issues/18612)) ([018239e](https://github.com/morluto/rea/commit/018239e7ee9590eb70607596ae81dafaa8c7a2d8))
 * **doctor:** share the DeepSeek registration fixture header ([#18475](https://github.com/morluto/rea/issues/18475)) ([d4ec6ab](https://github.com/morluto/rea/commit/d4ec6ab527297f9ee13446c16caa812cdff0a30a))
 * **domain:** add unit tests for artifactNameSelection ([#18839](https://github.com/morluto/rea/issues/18839)) ([f97cbc2](https://github.com/morluto/rea/commit/f97cbc289fd53a784f9b759f1b7888596a5c769b))
