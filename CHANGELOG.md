@@ -150,6 +150,8 @@
 
 - Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
 
+- Parse native value-flow metadata only for Evidence summary rows that are returned.
+
 - Reuse encoded JSON keys across records during Evidence bundle authentication while recomputing each record's Evidence ID.
 
 - Reuse SQLite column positions for desktop task checks with 64 or more conditions. [#20109](https://github.com/morluto/rea/pull/20109) Thanks @Plastic-time.
