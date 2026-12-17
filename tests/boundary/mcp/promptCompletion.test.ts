@@ -232,12 +232,14 @@ describe("guided prompt completion from investigation records", () => {
     ]);
     expect(parses).toHaveBeenCalledTimes(2);
     expect(parses).toHaveBeenCalledWith(invalidCapture);
-    expect(await completion.complete("manifest", "agm_")).toEqual([
+    expect(await completion.complete("manifest", "ＡＧＭ_")).toEqual([
       inventory.manifest.manifest_id,
     ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
+    expect(await completion.complete("occurrence", "ＯＣＣ_")).toEqual(
       inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
+    expect(await completion.complete("manifest", "agm_z")).toEqual([]);
+    expect(await completion.complete("occurrence", "occ_z")).toEqual([]);
     expect(await completion.complete("unknown", "unk_")).toEqual([
       unknown.value.unknown_id,
     ]);

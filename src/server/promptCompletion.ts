@@ -49,6 +49,8 @@ export const createPromptCompletionSource = (
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
       return session?.listUnresolvedUnknownIds(prefix) ?? [];
+    if (kind === "manifest" || kind === "occurrence")
+      return inventoryCandidates(kind, session, prefix);
     const candidates = await completionCandidates(
       kind,
       analysis,
@@ -65,7 +67,7 @@ export const createPromptCompletionSource = (
 });
 
 const completionCandidates = async (
-  kind: Exclude<PromptCompletionKind, "evidence" | "capture" | "unknown">,
+  kind: "document" | "procedure" | "provider",
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
   context: CompletionContext | undefined,
@@ -81,9 +83,6 @@ const completionCandidates = async (
       );
     case "provider":
       return providerCandidates(session);
-    case "manifest":
-    case "occurrence":
-      return inventoryCandidates(kind, session);
   }
 };
 
@@ -195,16 +194,21 @@ const evidenceIdCandidates = (
 const inventoryCandidates = (
   kind: "manifest" | "occurrence",
   session: BinarySessionPort | undefined,
+  prefix: string,
 ): readonly string[] => {
   if (session === undefined) return [];
-  const candidates: string[] = [];
-  for (const evidence of session.recordsForAnalysis())
+  const matches = new Set<string>();
+  const readIds = inventoryIds[kind];
+  for (const evidence of session.recordsForAnalysis()) {
     if (
-      evidence.operation === "inventory_artifact" ||
-      evidence.operation === "inspect_artifact"
+      evidence.operation !== "inventory_artifact" &&
+      evidence.operation !== "inspect_artifact"
     )
-      for (const value of inventoryIds[kind](evidence)) candidates.push(value);
-  return candidates;
+      continue;
+    for (const id of readIds(evidence))
+      if (id.startsWith(prefix)) matches.add(id);
+  }
+  return [...matches].sort(compareUtf16Strings);
 };
 
 const inventoryIdReader = (kind: "manifest" | "occurrence") => {
