@@ -6,14 +6,30 @@ CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
 An inventory request for ZWS returns an unsupported-format error. Supply an
 FWS or CWS copy to inspect it.
 
+To choose a payload, list its logical path and occurrence ID together. A large
+inventory can return a summary without those IDs. Request complete output and
+use `jq` to select the inventory step and skip the movie itself.
+
 ```sh
-rea inspect-artifact ./movie.swf --json
+rea inspect-artifact ./movie.swf --detail complete --json | jq -er '
+  .normalized_result.substeps[].evidence
+  | select(.operation == "inventory_artifact")
+  | .normalized_result.occurrences[]
+  | select(.parent_occurrence_id != null)
+  | [.logical_path, .occurrence_id] | @tsv'
+```
+
+If the inspection succeeds but there are no payloads, `jq -e` produces no
+rows and exits nonzero. Otherwise, replace `occ_EXAMPLE` with the second
+column of the row you want, for example the row for `binary-data/7.swf`.
+Choose a new output directory under an existing parent.
+
+```sh
 rea extract-artifact ./movie.swf --occurrence-id occ_EXAMPLE --output-root /absolute/selected-swf --json
 ```
 
-Replace `occ_EXAMPLE` with the occurrence ID from the inventory. Through MCP,
-use `open_binary` on the file, then `inspect_artifact`. Pass the selected IDs
-as `occurrence_ids` and a fresh absolute destination as `output_root` to
+Through MCP, use `open_binary` on the file, then `inspect_artifact`. Pass the
+selected IDs as `occurrence_ids` and a fresh absolute destination as `output_root` to
 `extract_artifact`. For a large inventory, request `detail: "summary"`. Page
 the complete parent Evidence with the `inventory` view of
 `inspect_analysis_view`.
