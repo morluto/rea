@@ -182,6 +182,7 @@ async function verifyPrefixedHashFiles(
     retentionEnv.CACHE_KEEP_KEY,
     retentionEnv.CACHE_DEEP_KEEP_KEY,
     retentionEnv.CACHE_KNIP_KEEP_KEY,
+    retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY,
   ];
   let targetHash: string | undefined;
   for (const expression of keyExpressions) {
@@ -707,6 +708,9 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(retentionEnv.CACHE_PORTABLE_PREFIX).toBe(
     "rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-",
   );
+  expect(retentionEnv.CACHE_PORTABLE_ARM64_PREFIX).toBe(
+    "rea-portable-build-v2-${{ runner.os }}-ARM64-",
+  );
   expect(retentionEnv.CACHE_WINDOWS_BUILD_PREFIX).toBe(
     "rea-windows-build-v1-Windows-X64-",
   );
@@ -744,7 +748,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       );
   const savedOnThisRun = "${{ github.event.workflow_run.head_sha }}";
   const deepPrefix = "rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-";
-  const knipPrefix = "knip-meta-v1-${{ runner.os }}-";
+  const knipPrefix = "knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-";
   const targetSourceKey = (steps: typeof deepSteps, id: string) =>
     publishedKey(steps, id)
       .replaceAll("${{ github.sha }}", savedOnThisRun)
@@ -765,8 +769,13 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     true,
   );
   expect(retentionEnv.CACHE_KNIP_PREFIX).toBe(knipPrefix);
-  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(
-    targetSourceKey(buildSteps, "knip-cache"),
+  const knipKey = targetSourceKey(buildSteps, "knip-cache");
+  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(knipKey);
+  expect(retentionEnv.CACHE_KNIP_ARM64_PREFIX).toBe(
+    knipPrefix.replace("${{ runner.arch }}", "ARM64"),
+  );
+  expect(retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY).toBe(
+    knipKey.replace("${{ runner.arch }}", "ARM64"),
   );
   expect(publishedKey(buildSteps, "knip-cache").startsWith(knipPrefix)).toBe(
     true,

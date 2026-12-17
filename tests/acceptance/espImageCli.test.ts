@@ -318,7 +318,6 @@ cliTest(
       ).toBe(0);
       await call("close_binary", {});
 
-      // The CLI adapter reports the same root metadata for the same images.
       const cliRun = await cli.run({
         arguments: [
           "inspect-artifact",

@@ -236,6 +236,8 @@
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
 
+- Keep authenticated Evidence when a target snapshot includes the entire retained bundle, saving repeated validation during export.
+
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
 
 - Speed up inventory and extraction views that filter paths with a single `*` in a segment.
@@ -640,6 +642,8 @@
 
 - Let Windows setup update a client configuration through a symbolic link when the current user owns both the link and its target. Thanks @twotnguyen and @vincentkoc. [#19502](https://github.com/morluto/rea/pull/19502)
 
+- Recover release proposal notes after transient GitHub errors by checking the recorded file and branch before retrying.
+
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
 - Keep file-deadline waits cancellable when another listener stops abort propagation. Dispose abort listeners when the deadline expires. [#19473](https://github.com/morluto/rea/pull/19473). Thanks @xu91102.
@@ -757,6 +761,8 @@
 - Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
 
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
+- Run fast CI package builds on Linux ARM64 to reduce runner wait time and separate Knip caches by architecture.
+
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
 

@@ -184,8 +184,6 @@ export async function collectJobTimingsBatch({
       runRecord.error = errorMessage(cause);
     }
   };
-  // Admit the newest attempts first and keep their manifest order even when
-  // requests finish out of order. Every worker shares the same deadline.
   let nextRun = 0;
   await Promise.all(
     Array.from(
