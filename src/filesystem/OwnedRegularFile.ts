@@ -1,4 +1,4 @@
-import type { FileHandle } from "node:fs/promises";
+import type { FileHandle, open } from "node:fs/promises";
 
 import { OwnedFileHandle } from "./OwnedFileHandle.js";
 import {
@@ -139,6 +139,7 @@ export const regularFileCancellation = (
 
 export interface OwnedRegularFileOptions extends OwnedFileOperationOptions {
   readonly symlinks?: "follow" | "reject";
+  readonly openFile?: typeof open | undefined;
 }
 
 export const withOwnedRegularFile = async <Value>(
@@ -149,6 +150,7 @@ export const withOwnedRegularFile = async <Value>(
   const source = await openRegularFile(path, {
     symlinks: options.symlinks ?? "follow",
     signal: options.signal,
+    openFile: options.openFile,
   }).catch((cause: unknown) => {
     if (!(cause instanceof RegularFileAdmissionFailure)) throw cause;
     const retention = retainOwner(options.retainFailedClose, cause.owner);

@@ -32,6 +32,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  REA_WORKFLOW_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
@@ -236,7 +237,16 @@ export const CAPABILITY_DECLARATIONS = {
       }),
     ],
   },
-  byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
+  byteEntropy: {
+    providers: [
+      providerBinding(BYTE_ENTROPY_PROVIDER, ["inspect_byte_entropy"]),
+      providerBinding(REA_WORKFLOW_PROVIDER, [
+        "inspect_raw_raster_candidates",
+        "inspect_structured_raster_candidates",
+        "export_structured_raster_resources",
+      ]),
+    ],
+  },
   fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
   cutter: {
     providers: [

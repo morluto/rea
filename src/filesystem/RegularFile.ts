@@ -130,10 +130,11 @@ export const openRegularFile = async (
     readonly symlinks: "follow" | "reject";
     readonly signal?: AbortSignal | undefined;
     readonly changeTime?: ChangeTimeAdmission | undefined;
+    readonly openFile?: typeof open | undefined;
   },
 ): Promise<StableRegularFileDescriptor> => {
   assertRegularFileActive(options.signal);
-  const handle = await open(
+  const handle = await (options.openFile ?? open)(
     path,
     constants.O_RDONLY |
       (constants.O_NONBLOCK ?? 0) |

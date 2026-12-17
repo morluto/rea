@@ -1,3 +1,4 @@
+import { markCommandPublicationCommitted } from "./commandCancellation.js";
 import { cliOutcomeFromResult } from "../cliLogging.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import type { Logger } from "pino";
@@ -32,6 +33,7 @@ import { cliProgressReporter } from "./cliProgress.js";
 import { projectCliInputFields } from "./projectCliAnalysisResult.js";
 
 export interface EvidenceInspectionService {
+  readonly successIsCommitted?: true;
   inspect(
     input: unknown,
     options: { readonly signal: AbortSignal },
@@ -100,7 +102,7 @@ export const inspectWithService =
   async (input: unknown, context: ContractCommandContext) => {
     const spellings = callerSpellings(context, primary);
     const owned = await service();
-    return finishCliEvidenceCommand(
+    const result = await finishCliEvidenceCommand(
       spellings.path,
       () => owned.inspect(input, { signal: context.signal }),
       owned,
@@ -108,7 +110,11 @@ export const inspectWithService =
       context.operation,
       context.signal,
       spellings.others,
-    ).then(cliOutcomeFromResult);
+      owned.successIsCommitted,
+    );
+    if (result.ok && owned.successIsCommitted === true)
+      markCommandPublicationCommitted(context.signal);
+    return cliOutcomeFromResult(result);
   };
 
 export const runOnSessionTarget =

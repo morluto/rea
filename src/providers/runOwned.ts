@@ -104,6 +104,9 @@ interface RunOwnedBaseOptions<Value> {
   readonly fallbackResource?: string;
   readonly cleanupLeases?: readonly AnalysisCleanupLease[];
   readonly commit?: (value: Value) => Promise<void>;
+  /** The producer can return success only after committing its output. */
+  readonly successIsCommitted?: true;
+  /** Observe the primary outcome before close may change its cleanup status. */
   readonly inspectPrimary?: (primary: Result<Value, AnalysisError>) => void;
   readonly recoverCompleted?: (
     primary: AnalysisError,
@@ -293,7 +296,7 @@ export const runOwned = async <Value>(
   bound.stop();
   const budgetElapsed = bound.elapsed();
   const workTimedOut = budgetElapsed && !isAborted(options.signal);
-  let committed = false;
+  let committed = primary.ok && options.successIsCommitted === true;
   const commit = async (
     value: Value,
   ): Promise<Result<Value, AnalysisError>> => {
@@ -317,6 +320,7 @@ export const runOwned = async <Value>(
   };
   if (
     primary.ok &&
+    !committed &&
     options.commit !== undefined &&
     !isAborted(options.signal) &&
     !workTimedOut

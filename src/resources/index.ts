@@ -157,6 +157,7 @@ export {
 } from "./MachoTargetSource.js";
 export type { MachoTargetSource } from "./MachoTargetSource.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
+export type { SafeOutputFile } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
   outputDirectoryAdmissionRefusal,

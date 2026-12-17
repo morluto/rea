@@ -385,6 +385,16 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute(
+        "Structured raster discovery and export",
+        "/structured-raster-discovery",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Experimental raw raster preview",
+        "/raw-raster-preview",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
         "Android OTA update payloads",
         "/android-ota-payload",
         "guides/firmware/",
