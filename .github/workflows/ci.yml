@@ -762,7 +762,7 @@ jobs:
     outputs:
       windows_test_files: ${{ steps.test-report.outputs.windows_test_files }}
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ needs.changes.outputs.tier == 'fast' && 'ubuntu-slim' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 10
     env:
       SHARD_RESULT: ${{ needs[needs.changes.outputs.test_shard_job].result }}
