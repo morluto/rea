@@ -39,16 +39,23 @@ interface DecodeState {
 const digest = (prefix: string, ...parts: (string | number)[]) =>
   `${prefix}_${sha256Hex(parts.join("\u0000"))}`;
 
-const reader = (bytes: Buffer): BinaryReader =>
-  new BinaryReader(bytes, true, "evtx");
+const readers = new WeakMap<Buffer, BinaryReader>();
 
-const timestampMilliseconds = (ticks: bigint): number | null =>
-  ticks === 0n ? null : Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
+const reader = (bytes: Buffer): BinaryReader => {
+  const cached = readers.get(bytes);
+  if (cached !== undefined) return cached;
+  const created = new BinaryReader(bytes, true, "evtx");
+  readers.set(bytes, created);
+  return created;
+};
 
-const timestamp = (reading: BinaryReader, offset: number) => {
-  const ticks = reading.word(offset, 64);
-  const milliseconds = timestampMilliseconds(ticks);
-  if (milliseconds === null) return { milliseconds, iso: null };
+const readRecordId = (reading: BinaryReader, offset: number): string =>
+  reading.word(offset, 64).toString();
+
+const timestamp = (bytes: Buffer, offset: number) => {
+  const ticks = reader(bytes).word(offset, 64);
+  if (ticks === 0n) return { milliseconds: null, iso: null };
+  const milliseconds = Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
   const fraction = (ticks % 10_000_000n).toString().padStart(7, "0");
   return {
     milliseconds,
@@ -89,8 +96,9 @@ const readChunk = (
   state: DecodeState,
 ): EvtxArchive["chunks"][number] => {
   let cursor = CHUNK_HEADER_BYTES;
-  let firstRecordId: bigint | null = null;
-  let lastRecordId: bigint | null = null;
+  let first: string | null = null;
+  let last: string | null = null;
+  let firstTs: number | null = null;
   let events = 0;
   let truncation: string | null = null;
   const startOrdinal = state.records;
@@ -145,14 +153,15 @@ const readChunk = (
       break;
     }
     const recordOrdinal = startOrdinal + events;
-    const recordId = reading.word(cursor + 8, 64);
-    if (state.maxRecordId === null || recordId > state.maxRecordId)
-      state.maxRecordId = recordId;
+    const recordIdValue = reading.word(cursor + 8, 64);
+    const recordId = recordIdValue.toString();
+    if (state.maxRecordId === null || recordIdValue > state.maxRecordId)
+      state.maxRecordId = recordIdValue;
     if (
       recordOrdinal >= state.offset &&
       state.events.length < state.maxRecords
     ) {
-      const written = timestamp(reading, cursor + 16);
+      const written = timestamp(chunk, cursor + 16);
       state.events.push({
         event_id: digest(
           "evtx_event",
@@ -163,14 +172,17 @@ const readChunk = (
         ordinal: recordOrdinal,
         chunk_number: chunkNumber,
         chunk_offset: cursor,
-        event_record_id: recordId.toString(),
+        event_record_id: recordId,
         header_timestamp_ms: written.milliseconds,
         header_timestamp: written.iso,
         record_bytes: size,
       });
     }
-    if (events === 0) firstRecordId = recordId;
-    lastRecordId = recordId;
+    if (events === 0) {
+      first = recordId;
+      firstTs = timestamp(chunk, cursor + 16).milliseconds;
+    }
+    last = recordId;
     lastCursor = cursor;
     events += 1;
     cursor += size;
@@ -198,12 +210,12 @@ const readChunk = (
     );
   state.records += events;
   const stated = {
-    first: reading.word(0x18, 64),
-    last: reading.word(0x20, 64),
+    first: readRecordId(reading, 0x18),
+    last: readRecordId(reading, 0x20),
   };
   const observed = {
-    first: firstRecordId,
-    last: truncation === null && !unexamined ? lastRecordId : null,
+    first,
+    last: truncation === null && !unexamined ? last : null,
   };
   for (const endpoint of RECORD_ENDPOINTS) {
     const seen = observed[endpoint];
@@ -215,7 +227,7 @@ const readChunk = (
         `${endpoint}-record-id-mismatch`,
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the ${endpoint} record reads ${seen}.`,
       );
-    else if (validOffset && empty && stated[endpoint] !== 0n)
+    else if (validOffset && empty && stated[endpoint] !== "0")
       diagnose(
         state,
         chunkNumber,
@@ -224,20 +236,18 @@ const readChunk = (
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the chunk contains no records.`,
       );
   }
+  const lastTs =
+    truncation === null && !unexamined && events > 0
+      ? timestamp(chunk, lastCursor + 16).milliseconds
+      : null;
   return {
     chunk_number: chunkNumber,
     ordinal,
     bytes: chunk.length,
-    first_event_record_id: observed.first?.toString() ?? null,
-    last_event_record_id: observed.last?.toString() ?? null,
-    first_timestamp_ms:
-      observed.first === null
-        ? null
-        : timestampMilliseconds(reading.word(CHUNK_HEADER_BYTES + 16, 64)),
-    last_timestamp_ms:
-      observed.last === null
-        ? null
-        : timestampMilliseconds(reading.word(lastCursor + 16, 64)),
+    first_event_record_id: first,
+    last_event_record_id: truncation === null && !unexamined ? last : null,
+    first_timestamp_ms: firstTs,
+    last_timestamp_ms: lastTs,
     events,
     checksum: chunkHeaderChecksum(chunk, reading),
   };
