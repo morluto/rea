@@ -1641,6 +1641,7 @@
 * **mcp:** fix stale Claude Code measurements link in mcp-contracts ([#19172](https://github.com/morluto/rea/issues/19172)) ([1b5c77f](https://github.com/morluto/rea/commit/1b5c77f9e72382c8701f76db77f0cd0c5210ca4a))
 * **mcp:** make temporary project registration scope explicit ([#20515](https://github.com/morluto/rea/issues/20515)) ([3e0fb6f](https://github.com/morluto/rea/commit/3e0fb6f5fad6693623995975b63c1a72cd9fe2e8))
 * **mcp:** show how to reuse an imported Evidence bundle ([#20100](https://github.com/morluto/rea/issues/20100)) ([30b66e2](https://github.com/morluto/rea/commit/30b66e2c6b3b4d87c54a76e2376b32d39eda4543))
+* **model:** select a safetensors shard by tensor name ([#20668](https://github.com/morluto/rea/issues/20668)) ([3ab8a8e](https://github.com/morluto/rea/commit/3ab8a8e42ae5eb63a1e5bd3920ad93cd9187d832))
 * **native:** differential verification with an external oracle ([#10290](https://github.com/morluto/rea/issues/10290)) ([69df0cf](https://github.com/morluto/rea/commit/69df0cf968a52c6606f62f03ed2e65c78e544800))
 * **nds:** state the cartridge capacity condition for complete coverage ([#20269](https://github.com/morluto/rea/issues/20269)) ([d037b81](https://github.com/morluto/rea/commit/d037b814a62242df2120888b75a40f0382b2bd9b))
 * **oci:** select the layout root after extracting an image archive ([#20639](https://github.com/morluto/rea/issues/20639)) ([aef086d](https://github.com/morluto/rea/commit/aef086d6c53d08550d53a72b75f040999b2c618a))
