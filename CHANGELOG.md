@@ -481,6 +481,8 @@
 
 - Run pull-request native MCP catalog checks on Linux ARM64 to reduce runner waits.
 
+- Reuse exact schema sizes when assembling MCP tool catalog pages.
+
 - Return a delivery error when structured CLI output closes before acknowledging the write. [#19835](https://github.com/morluto/rea/pull/19835). Thanks @ShuaixinHuang01.
 
 - Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
