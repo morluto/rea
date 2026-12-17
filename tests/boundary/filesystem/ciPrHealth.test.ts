@@ -207,6 +207,19 @@ it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous bran
       );
     }
   }
+  for (const association of [partial, exact]) {
+    const withRef = (ref: string) => ({
+      ...association,
+      head: { ...association.head, ref },
+    });
+    expect(
+      matchSingleHead(run({ pull_requests: [withRef("different-branch")] }))
+        .kind,
+    ).toBe("none");
+    expect(
+      matchSingleHead(run({ pull_requests: [withRef("feature")] })).kind,
+    ).toBe("match");
+  }
   const branchRun = run({ pull_requests: [] });
   expect(
     matchRunToPullRequest({
