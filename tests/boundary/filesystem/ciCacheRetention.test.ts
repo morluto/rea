@@ -721,28 +721,57 @@ it.each([
   },
 );
 
-it("aborts all retention when one cache ID changes families between listings", async () => {
-  const first = "rea-static-v1-Linux-X64-";
-  const second = "rea-portable-build-v2-Linux-X64-";
-  const deleted: number[] = [];
-  await expect(
-    retainCaches({
-      repository: "owner/rea",
-      families: [{ prefix: first, keepKey: first + "1" }, { prefix: second }],
-      request: async (_method, endpoint) => {
-        const prefix = endpoint.includes(first) ? first : second;
-        const ids = prefix === first ? [1] : [1, 2, 3];
-        return {
-          total_count: ids.length,
-          actions_caches: ids.map((id) =>
-            cache(id, prefix + id, "2026-10-20T0" + id + ":00:00Z"),
+it.each([
+  {
+    inventory: "another Turbo family",
+    second: "rea-portable-build-v2-Linux-X64-",
+    dedupeNpmDownloads: false,
+  },
+  {
+    inventory: "the npm download inventory",
+    second: "npm-download-",
+    dedupeNpmDownloads: true,
+  },
+])(
+  "aborts all retention when one cache ID also appears in $inventory",
+  async ({ second, dedupeNpmDownloads }) => {
+    const first = "rea-static-v1-Linux-X64-";
+    const firstFamily = { prefix: first, keepKey: first + "1" };
+    const inventories = new Map([
+      [first, [cache(1, first + "1", "2026-10-20T01:00:00Z")]],
+      [
+        second,
+        [1, 2, 3].map((id) =>
+          cache(
+            id,
+            dedupeNpmDownloads ? second + "Linux-x64-lock" : second + id,
+            "2026-10-20T0" + id + ":00:00Z",
           ),
-        };
-      },
-      deleteCache: async (id) => {
-        deleted.push(id);
-      },
-    }),
-  ).rejects.toThrow("multiple cache families");
-  expect(deleted).toEqual([]);
-});
+        ),
+      ],
+    ]);
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository: "owner/rea",
+        families: dedupeNpmDownloads
+          ? [firstFamily]
+          : [firstFamily, { prefix: second }],
+        dedupeNpmDownloads,
+        request: async (_method, endpoint) => {
+          const prefix = new URL(
+            endpoint,
+            "https://example.test",
+          ).searchParams.get("key");
+          const actions_caches = inventories.get(prefix ?? "");
+          if (!actions_caches) throw new Error("Unexpected cache inventory");
+          return { total_count: actions_caches.length, actions_caches };
+        },
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow("multiple cache families");
+    expect(deleted).toEqual([]);
+  },
+);
