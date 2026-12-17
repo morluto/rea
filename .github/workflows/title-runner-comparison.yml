@@ -1,0 +1,29 @@
+name: Pull request title runner comparison
+
+on:
+  push:
+    branches: [test/ci-title-runner-comparison]
+
+permissions: {}
+
+jobs:
+  title:
+    name: Title check (${{ matrix.runner }}, ${{ matrix.trial }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-slim]
+        trial: [1, 2, 3]
+    steps:
+      - name: Validate title for Release Please
+        env:
+          PR_TITLE: "fix(ci): compare title runner scheduling"
+        run: >-
+          node -e 'const title = process.env.PR_TITLE ?? "";
+          const conventional = /^(?:feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(?:\([a-z0-9._/-]+\))?!?: .+/u;
+          if (!conventional.test(title)) {
+            console.error("PR title must use Conventional Commits, for example: feat: add historical source import");
+            process.exit(1);
+          }'
