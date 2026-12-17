@@ -10,7 +10,7 @@ export const analysisEvidenceSources = (
 ): Result<Evidence[], AnalysisError> => {
   const embedded =
     complete.operation === "inspect_artifact"
-      ? readArtifactInspectionSources(complete)
+      ? readArtifactInspectionSources(complete.normalized_result)
       : ok([]);
   if (!embedded.ok)
     return err(embedded.error.retainPartialObservation(complete));
