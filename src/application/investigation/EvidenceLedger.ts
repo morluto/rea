@@ -81,11 +81,26 @@ interface RetentionChanges {
   readonly recordBytes: ReadonlyMap<string, number>;
 }
 
+interface UnknownHeadPages {
+  sorted?: readonly ResidualUnknown[];
+  filtered?: {
+    readonly status: UnknownQuery["status"];
+    readonly severity: UnknownQuery["severity"];
+    readonly domain: UnknownQuery["domain"];
+    readonly rows: readonly ResidualUnknown[];
+  };
+}
+
+const compareUnknownIds = (
+  left: ResidualUnknown,
+  right: ResidualUnknown,
+): number => compareUnicodeCodePoints(left.unknown_id, right.unknown_id);
+
 export class EvidenceLedger {
   #records = new Map<string, Evidence>();
   #unknownRevisions = new Map<string, ResidualUnknown>();
   #unknownHeads = new Map<string, ResidualUnknown>();
-  #sortedUnknownHeads: readonly ResidualUnknown[] | undefined;
+  #unknownHeadPages: UnknownHeadPages | undefined;
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
   #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
@@ -507,33 +522,53 @@ export class EvidenceLedger {
     return this.listUnknownsPage(filters).items;
   }
 
-  #getSortedUnknownHeads(): readonly ResidualUnknown[] {
-    if (this.#sortedUnknownHeads === undefined) {
-      this.#sortedUnknownHeads = [...this.#unknownHeads.values()].sort(
-        (left, right) =>
-          compareUnicodeCodePoints(left.unknown_id, right.unknown_id),
-      );
+  #orderedUnknownHeads(pages: UnknownHeadPages): readonly ResidualUnknown[] {
+    return (pages.sorted ??= [...this.#unknownHeads.values()].sort(
+      compareUnknownIds,
+    ));
+  }
+
+  #headsForQuery(query: UnknownQuery): readonly ResidualUnknown[] {
+    const pages = (this.#unknownHeadPages ??= {});
+    const { status, severity, domain } = query;
+    if (status === undefined && severity === undefined && domain === undefined)
+      return this.#orderedUnknownHeads(pages);
+
+    const cached = pages.filtered;
+    if (
+      cached !== undefined &&
+      status === cached.status &&
+      severity === cached.severity &&
+      domain === cached.domain
+    )
+      return cached.rows;
+
+    const ordered =
+      cached === undefined ? pages.sorted : this.#orderedUnknownHeads(pages);
+    const rows: ResidualUnknown[] = [];
+    for (const unknown of ordered ?? this.#unknownHeads.values()) {
+      if (
+        (status === undefined || unknown.status === status) &&
+        (severity === undefined || unknown.severity === severity) &&
+        (domain === undefined || unknown.domain === domain)
+      )
+        rows.push(unknown);
     }
-    return this.#sortedUnknownHeads;
+    if (ordered === undefined) {
+      rows.sort(compareUnknownIds);
+      if (rows.length === this.#unknownHeads.size) pages.sorted = rows;
+    }
+    pages.filtered = { status, severity, domain, rows };
+    return rows;
   }
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
     const offset = query.offset ?? 0;
-    const sorted = this.#getSortedUnknownHeads();
-    const unfiltered =
-      query.status === undefined &&
-      query.severity === undefined &&
-      query.domain === undefined;
+    const heads = this.#headsForQuery(query);
     const { rows, total } = selectViewRows(
-      sorted,
-      { offset, limit: query.limit ?? sorted.length },
-      unfiltered
-        ? undefined
-        : (unknown) =>
-            (query.status === undefined || unknown.status === query.status) &&
-            (query.severity === undefined ||
-              unknown.severity === query.severity) &&
-            (query.domain === undefined || unknown.domain === query.domain),
+      heads,
+      { offset, limit: query.limit ?? heads.length },
+      undefined,
       (unknown) => structuredClone(unknown),
     );
     const end = offset + rows.length;
@@ -564,7 +599,7 @@ export class EvidenceLedger {
     this.#cachedImmutableBundle = undefined;
     this.#cachedInspectionRecords = undefined;
     this.#unknownHeads.clear();
-    this.#sortedUnknownHeads = undefined;
+    this.#unknownHeadPages = undefined;
     this.#retained.restore(0);
     this.#recordBytes.clear();
   }
@@ -620,7 +655,7 @@ export class EvidenceLedger {
     if (unknown !== undefined && unknownKey !== undefined) {
       this.#unknownRevisions.set(unknownKey, unknown);
       this.#unknownHeads.set(unknown.unknown_id, unknown);
-      this.#sortedUnknownHeads = undefined;
+      this.#unknownHeadPages = undefined;
     }
     this.#commitAccounting(admitted.value);
     return ok(undefined);
@@ -678,7 +713,7 @@ export class EvidenceLedger {
     this.#records = records;
     this.#unknownRevisions = unknownRevisions;
     this.#unknownHeads = unknownHeads;
-    this.#sortedUnknownHeads = undefined;
+    this.#unknownHeadPages = undefined;
   }
 
   #readEvidence(
