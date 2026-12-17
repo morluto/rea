@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Skip native executable checks for nonmatching Mega Drive and Qualcomm MBN candidates, and reject unsupported MBN versions before decoding the header.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -713,6 +711,8 @@
 - Keep checkpoint progress ranking bounded to the ten displayed changes while counting every other changed file.
 
 - Finish desktop checkpoint comparisons for uncovered relative paths and report their changes as unconfirmed. [#19853](https://github.com/morluto/rea/pull/19853). Thanks @ShuaixinHuang01.
+
+- Skip native executable checks for nonmatching Mega Drive and Qualcomm MBN candidates, and reject unsupported MBN versions before decoding the header.
 
 - Index coverage gaps once for retained SQLite database and sidecar lookups across desktop checkpoints. Preserve explicit observations recorded during incomplete walks. [#19887](https://github.com/morluto/rea/pull/19887). Thanks @ShuaixinHuang.
 
