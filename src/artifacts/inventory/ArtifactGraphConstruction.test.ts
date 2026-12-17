@@ -10,9 +10,11 @@ import {
   createArtifactEdges,
   classifyArtifactContent,
   createOccurrence,
-  indexArtifactOccurrencesById,
+  indexNonRootParentArtifacts,
   indexDestinationOccurrencesByPath,
+  materializeDirectoryNodes,
   resolveOccurrenceParents,
+  rekeyOccurrences,
 } from "./ArtifactGraphConstruction.js";
 import {
   ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
@@ -24,6 +26,8 @@ import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { artifactIdForContent } from "../../domain/artifactIdentity.js";
+import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import {
   dosMzWithHeaderPadding,
   pe,
@@ -78,6 +82,25 @@ it("retains an Amiga unit name that passes the classification prefix", () => {
     "amiga-hunk",
   );
 });
+
+it.each([
+  ["data.bin", "resource", "file"],
+  ["empty.asar", "resource", "file"],
+  ["empty.map", "source-map", "source-map"],
+  ["empty.js", "javascript", "javascript-bundle"],
+  ["empty.plist", "plist", "plist"],
+] as const)(
+  "keeps the path role when %s contains no bytes",
+  (path, kind, format) => {
+    const evidence = createArtifactClassificationProbe().finish(0);
+    expect(classifyArtifactContent(path, evidence, 0)).toEqual({
+      kind,
+      format,
+      contentFormat: "file",
+      contentArchitecture: null,
+    });
+  },
+);
 
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
@@ -280,6 +303,35 @@ it("preserves a positive storage declaration without reader format", () => {
   expect(occurrence.unpacked).toBe(true);
 });
 
+it("finalizes duplicate and forward parent references by their scan identities", () => {
+  const rootId = artifactIdForContent("a".repeat(64));
+  const parent = createOccurrence(entry("dir", "directory"), "dir", null);
+  const filePath = "dir/file";
+  const duplicate = (ordinal: number, parentId: string) =>
+    createOccurrence(entry(filePath, "file"), filePath, parentId, {
+      duplicateOrdinal: ordinal,
+    });
+  const first = duplicate(0, parent.occurrence_id);
+  const second = duplicate(1, parent.occurrence_id);
+  const unresolved = createOccurrence(
+    entry("other", "file"),
+    "other",
+    "unavailable-parent",
+  );
+
+  rekeyOccurrences(rootId, [first, second, parent, unresolved]);
+
+  expect(first.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(second.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(unresolved.parent_occurrence_id).toBe("unavailable-parent");
+  expect(first.occurrence_id).toBe(
+    "occ_9783c192e3d446d344413189fe51143c64b9e021c213ea1901ec458b02e7f978",
+  );
+  expect(second.occurrence_id).toBe(
+    "occ_10660f980aeb94ea266b181dfa8e6a31cae11bf684c3a7e1756d2b4e12baef02",
+  );
+});
+
 describe("occurrence parent ownership", () => {
   it("selects the nearest unique nested parent", () => {
     const outer = createOccurrence(entry("a", "directory"), "a", null);
@@ -347,6 +399,49 @@ describe("occurrence parent ownership", () => {
   });
 });
 
+it("materializes nested directory identities from deepest to shallowest", () => {
+  const outer = createOccurrence(entry("outer", "directory"), "outer", null);
+  const inner = createOccurrence(
+    entry("outer/inner", "directory"),
+    "outer/inner",
+    outer.occurrence_id,
+  );
+  const file = createOccurrence(
+    entry("outer/inner/content", "file"),
+    "outer/inner/content",
+    inner.occurrence_id,
+  );
+  file.artifact_id = artifactIdForContent("a".repeat(64));
+  const nodes = new Map<string, ArtifactNode>();
+
+  materializeDirectoryNodes([outer, inner, file], nodes);
+
+  expect(inner.hash_status).toBe("verified");
+  expect(outer.hash_status).toBe("verified");
+  expect(inner.artifact_id).not.toBeNull();
+  expect(outer.artifact_id).not.toBeNull();
+  expect(nodes.get(inner.artifact_id!)?.sha256).toBe(
+    digestCanonicalValue({
+      kind: "directory",
+      children: [
+        { name: "content", artifact_id: file.artifact_id, entry_kind: "file" },
+      ],
+    }),
+  );
+  expect(nodes.get(outer.artifact_id!)?.sha256).toBe(
+    digestCanonicalValue({
+      kind: "directory",
+      children: [
+        {
+          name: "inner",
+          artifact_id: inner.artifact_id,
+          entry_kind: "directory",
+        },
+      ],
+    }),
+  );
+});
+
 describe("source-map artifact relationships", () => {
   const contentId = (digit: string): string =>
     artifactIdForContent(digit.repeat(64));
@@ -386,7 +481,7 @@ describe("source-map artifact relationships", () => {
       const result = createArtifactEdges(
         contentId("4"),
         occurrences,
-        indexArtifactOccurrencesById(occurrences),
+        indexNonRootParentArtifacts(occurrences),
         "complete",
       );
       const edge = result.edges.find(
@@ -426,7 +521,7 @@ describe("source-map artifact relationships", () => {
     const { edges, limitations } = createArtifactEdges(
       contentId("4"),
       occurrences,
-      indexArtifactOccurrencesById(occurrences),
+      indexNonRootParentArtifacts(occurrences),
       "complete",
     );
 
@@ -444,6 +539,44 @@ describe("source-map artifact relationships", () => {
     });
     expect(limitations).toEqual([]);
   });
+});
+
+it("indexes only referenced non-root parents after occurrence identities are fixed", () => {
+  const root = createOccurrence(entry(".", "file"), ".", null);
+  const parent = createOccurrence(
+    entry("folder", "directory"),
+    "folder",
+    root.occurrence_id,
+  );
+  parent.artifact_id = artifactIdForContent("1".repeat(64));
+  const unread = createOccurrence(
+    entry("folder/unread", "directory"),
+    "folder/unread",
+    parent.occurrence_id,
+  );
+  const path = "folder/unread/file";
+  const child = createOccurrence(
+    entry(path, "file"),
+    path,
+    unread.occurrence_id,
+  );
+  const sibling = createOccurrence(
+    entry("top", "file"),
+    "top",
+    root.occurrence_id,
+  );
+
+  expect(
+    indexNonRootParentArtifacts(
+      [child, sibling, unread, parent, root],
+      root.occurrence_id,
+    ),
+  ).toEqual(
+    new Map([
+      [unread.occurrence_id, null],
+      [parent.occurrence_id, parent.artifact_id],
+    ]),
+  );
 });
 
 const fat = (wide = false): Buffer =>
@@ -885,9 +1018,9 @@ it("preserves path-selected inventory roles for XML content", () => {
   );
 });
 
-it("keeps an auditd log a resource rather than an executable", () => {
+it.each(["", "node=labé "])("classifies auditd with node prefix %j", (node) => {
   const bytes = Buffer.from(
-    "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
+    node + "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
   );
   const probe = createArtifactClassificationProbe();
   probe.write(bytes);

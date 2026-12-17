@@ -1,11 +1,17 @@
 import { Budget } from "./budget.js";
-import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
+import {
+  jsonControlEscapeLength,
+  jsonEscapeOrSurrogateIndex,
+  jsonStringChunkEnd,
+  JSON_STRING_CHUNK_CODE_UNITS,
+} from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 export const jsonStringCodeUnits = (value: string): number => {
   let length = value.length + 2;
-  for (let index = 0; index < value.length; index += 1) {
+  const start = value.length >= 32 ? jsonEscapeOrSurrogateIndex(value) : 0;
+  for (let index = start; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code === 34 || code === 92) length += 1;
     else if (code < 32) length += jsonControlEscapeLength(code) - 1;
@@ -174,14 +180,12 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   if (buffer !== "") yield buffer;
 }
 
-const STRING_CHUNK_CHARACTERS = 8192;
-
 export class JsonKeyEncoder {
   readonly #keys = new Map<string, string>();
-  readonly #budget = new Budget(STRING_CHUNK_CHARACTERS);
+  readonly #budget = new Budget(JSON_STRING_CHUNK_CODE_UNITS);
 
   encode(key: string): string | undefined {
-    if (key.length > STRING_CHUNK_CHARACTERS) return undefined;
+    if (key.length > JSON_STRING_CHUNK_CODE_UNITS) return undefined;
     const saved = this.#keys.get(key);
     if (saved !== undefined) return saved;
     const text = JSON.stringify(key);
@@ -194,11 +198,6 @@ export class JsonKeyEncoder {
     this.#budget.restore(0);
   }
 }
-
-export const jsonStringChunkEnd = (value: string, start: number): number => {
-  const end = Math.min(start + STRING_CHUNK_CHARACTERS, value.length);
-  return splitsSurrogatePair(value, end) ? end - 1 : end;
-};
 
 function* encodeLongString(value: string): Generator<string> {
   yield '"';
@@ -228,7 +227,7 @@ interface ContainerFrame {
 
 const scalarText = (value: unknown): string | undefined => {
   if (typeof value === "string")
-    return value.length <= STRING_CHUNK_CHARACTERS
+    return value.length <= JSON_STRING_CHUNK_CODE_UNITS
       ? JSON.stringify(value)
       : undefined;
   if (value === null) return "null";
