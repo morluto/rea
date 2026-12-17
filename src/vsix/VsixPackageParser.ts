@@ -415,33 +415,23 @@ const directoryManifestMain = (
       };
 };
 
-const resolveNodeEntryPoint = (
+type EntryPointLookup = readonly [path: string, suffixes: readonly string[]];
+
+const nodeEntryPointLookups = (
   declared: string,
-  pathCounts: ReadonlyMap<string, number>,
   directoryMain: DirectoryManifestMain,
   directoryOnly: boolean,
-): { path: string; present: boolean } => {
-  if (!directoryOnly) {
-    const asFile = resolveEntryPoint(
-      declared,
-      NODE_FILE_CANDIDATES,
-      pathCounts,
-    );
-    if (asFile.present) return asFile;
-  }
-  if (directoryMainStopsLookup(directoryMain))
-    return { path: declared, present: false };
+): EntryPointLookup[] => {
+  const lookups: EntryPointLookup[] = [];
+  if (!directoryOnly) lookups.push([declared, NODE_FILE_CANDIDATES]);
+  if (directoryMainStopsLookup(directoryMain)) return lookups;
   if (directoryMain.kind === "main") {
-    const viaManifest = resolveEntryPoint(
-      directoryMain.path,
-      directoryMain.directoryOnly
-        ? NODE_INDEX_CANDIDATES
-        : [...NODE_FILE_CANDIDATES, ...NODE_INDEX_CANDIDATES],
-      pathCounts,
-    );
-    if (viaManifest.present) return viaManifest;
+    if (!directoryMain.directoryOnly)
+      lookups.push([directoryMain.path, NODE_FILE_CANDIDATES]);
+    lookups.push([directoryMain.path, NODE_INDEX_CANDIDATES]);
   }
-  return resolveEntryPoint(declared, NODE_INDEX_CANDIDATES, pathCounts);
+  lookups.push([declared, NODE_INDEX_CANDIDATES]);
+  return lookups;
 };
 
 const sameIdSet = (
@@ -1151,16 +1141,45 @@ export const parseVsixPackage = async (
       vsixParsed?.extensionPack ?? null,
       packageParsed?.extensionPack ?? null,
     );
+    const resolve = (
+      declared: string,
+      lookups: readonly EntryPointLookup[],
+    ) => {
+      for (const [path, suffixes] of lookups) {
+        const entry = resolveEntryPoint(path, suffixes, pathCounts);
+        if (entry.present) return entry;
+      }
+      const backslashPath = declared.includes("\\")
+        ? declared
+        : lookups.find(([path]) => path.includes("\\"))?.[0];
+      if (backslashPath !== undefined)
+        limitations.push(VSIX_LIMITATIONS.entryPointBackslash(backslashPath));
+      for (const [path, suffixes] of lookups) {
+        const member = caseOnlyEntryPointMatch(
+          path,
+          suffixes,
+          foldedMemberPaths,
+        );
+        if (member === undefined) continue;
+        limitations.push(
+          VSIX_LIMITATIONS.entryPointCaseOnlyMatch(path, member),
+        );
+        break;
+      }
+      return { path: declared, present: false };
+    };
     const mainEntry =
       mainDeclared === null
         ? null
         : mainPath === null
           ? { path: mainDeclared.path, present: false }
-          : resolveNodeEntryPoint(
+          : resolve(
               mainPath,
-              pathCounts,
-              mainDirectoryMain,
-              mainDirectoryOnly,
+              nodeEntryPointLookups(
+                mainPath,
+                mainDirectoryMain,
+                mainDirectoryOnly,
+              ),
             );
     const browserSuffix =
       browserPath !== null && posix.extname(browserPath) === "" ? ".js" : "";
@@ -1169,38 +1188,7 @@ export const parseVsixPackage = async (
         ? null
         : browserPath === null
           ? { path: browserDeclared.path, present: false }
-          : resolveEntryPoint(browserPath, [browserSuffix], pathCounts);
-    for (const [entry, nestedPath, suffixes] of [
-      [
-        mainPath === null ? null : mainEntry,
-        mainDirectoryMain.kind === "main" ? mainDirectoryMain.path : undefined,
-        [
-          ...(mainDirectoryOnly ? [] : NODE_FILE_CANDIDATES),
-          ...(directoryMainStopsLookup(mainDirectoryMain)
-            ? []
-            : NODE_INDEX_CANDIDATES),
-        ],
-      ],
-      [browserPath === null ? null : browserEntry, undefined, [browserSuffix]],
-    ] as const) {
-      if (entry === null || entry.present) continue;
-      const backslashPath = entry.path.includes("\\")
-        ? entry.path
-        : nestedPath?.includes("\\") === true
-          ? nestedPath
-          : undefined;
-      if (backslashPath !== undefined)
-        limitations.push(VSIX_LIMITATIONS.entryPointBackslash(backslashPath));
-      const member = caseOnlyEntryPointMatch(
-        entry.path,
-        suffixes,
-        foldedMemberPaths,
-      );
-      if (member !== undefined)
-        limitations.push(
-          VSIX_LIMITATIONS.entryPointCaseOnlyMatch(entry.path, member),
-        );
-    }
+          : resolve(browserPath, [[browserPath, [browserSuffix]]]);
     const signatures = {
       p7s: foldedMemberPaths.has("extension.signature.p7s"),
       manifest: foldedMemberPaths.has(".signature.manifest"),

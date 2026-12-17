@@ -60,6 +60,14 @@ const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
+const HOST_APT_PACKAGES_ACTION =
+  ".github/actions/host-apt-packages/action.{yml,yaml}";
+const CHROME_VERIFICATION_ACTIONS = [
+  PROVIDER_VERIFICATION_PREPARE_ACTION,
+  ".github/actions/prepare-google-chrome/action.{yml,yaml}",
+  UBUNTU_ARCHIVE_ACTION,
+  HOST_APT_PACKAGES_ACTION,
+];
 
 const CLI_LAUNCHER_INPUTS = [
   "scripts/rea.mjs",
@@ -77,7 +85,7 @@ const PATH_SCOPES = {
   ],
   packet_capture: [
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
     "tests/boundary/captures/**",
     "tests/boundary/cli/captureCleanup.test.ts",
     "tests/boundary/mcp/packetCaptureMcp.test.ts",
@@ -116,7 +124,7 @@ const PATH_SCOPES = {
     "scripts/verify-signal-recording.mjs",
     ".github/workflows/real-signal-recording.yml",
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
   ],
   readiness: [
     "tests/conformance/readiness/**",
@@ -203,6 +211,10 @@ const PATH_SCOPES = {
     "src/artifacts/Image4ArtifactReader*.ts",
     "src/domain/apple/image4*.ts",
     "docs/guides/apple/image4-containers.md",
+    "src/artifacts/ApplePefArtifactReader*.ts",
+    "src/domain/apple/pef*.ts",
+    "src/domain/formatMetadata/applePefMetadata.ts",
+    "docs/guides/apple/pef-containers.md",
     "src/artifacts/MqlProgramArtifactReader*.ts",
     "src/domain/mqlProgram*.ts",
     "docs/guides/artifacts/mql-programs.md",
@@ -235,6 +247,9 @@ const PATH_SCOPES = {
     "src/domain/managed/dotnetResources*.ts",
     "src/domain/formatMetadata/dotnetResourcesMetadata.ts",
     "docs/guides/managed/dotnet-resources.md",
+    "src/artifacts/WindowsPrefetchArtifactReader*.ts",
+    "src/domain/windows/prefetchFormat*.ts",
+    "docs/guides/native/windows-prefetch.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
@@ -364,7 +379,7 @@ const PATH_SCOPES = {
     "docs/getting-started/portable-windows.md",
     ".github/actions/windows-cross-compiler/action.{yml,yaml}",
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
     "scripts/build-windows-native.mjs",
     "scripts/windows-capabilities.mjs",
     "scripts/prepack.mjs",
@@ -436,6 +451,7 @@ const PATH_SCOPES = {
     "tests/boundary/providers/ghidra/ghidraTransport.test.ts",
     "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
     "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
     "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
@@ -505,7 +521,7 @@ const PATH_SCOPES = {
   ],
   browser: [
     ".github/workflows/real-browser.yml",
-    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
@@ -562,7 +578,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-binary-layout.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
     "bridge/pwntools/**",
     "src/native/pwntools/**",
     "src/config/pwntoolsInputLimit*.ts",
@@ -721,7 +737,7 @@ const PATH_SCOPES = {
   ],
   web_runtime: [
     ".github/workflows/real-web-runtime.yml",
-    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-browser-runtime.mjs",
     "scripts/lib/browser-runtime-*.mjs",
     "src/process/ProviderProcess.ts",
@@ -751,7 +767,7 @@ const PATH_SCOPES = {
   ],
   web_source_map: [
     ".github/workflows/real-web-source-map.yml",
-    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
     "scripts/lib/browser-nested-source-map-e2e.mjs",
@@ -903,7 +919,6 @@ export const CI_LANES = {
     testInputs: true,
     earlyInputs: DARWIN_PROCESS_INPUTS,
   }),
-  fixtures: sameJobs([], ["conformance-fixtures"]),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),
   workflows: sameJobs([], ["static"]),

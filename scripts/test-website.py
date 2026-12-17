@@ -807,7 +807,10 @@ class WebsiteTranslationChecks(unittest.TestCase):
             canonical, = [node.attrs["href"] for node in nodes if node.attrs.get("rel") == "canonical"]
             picker = next(node for node in nodes if node.attrs.get("data-language") == "zh-CN")
             alternate = next(node for node in nodes if node.attrs.get("hreflang") == "zh-CN")
-            encoded = "guides/Notes%20%231%3F%2523%20caf%C3%A9/"
+            stored, = path.parent.parent.iterdir()
+            suffix = stored.name.removeprefix("Notes #1?%23 ")
+            self.assertIn(suffix, ("café", "cafe\u0301"))
+            encoded = "guides/Notes%20%231%3F%2523%20" + quote(suffix, safe="") + "/"
             self.assertEqual(canonical, "https://rea.tools/" + encoded)
             self.assertEqual(alternate.attrs["href"], "https://rea.tools/zh-CN/" + encoded)
             for prefix in ("/", "/rea/"):

@@ -689,6 +689,20 @@
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
     }
   },
+  "src/application/cargoManifest/CargoManifestService.ts": {
+    "\"The Cargo manifest input allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest input allowance bounds bytes read, a resource policy; max_file_bytes below the 32 MiB release maximum is the caller's control."
+    }
+  },
+  "src/domain/cargoManifest/parseCargoManifest.ts": {
+    "\"The Cargo manifest retained-facts allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest retained-facts allowance bounds bytes retained by the offline parser, a resource policy without a per-call control."
+    }
+  },
   "src/vsix/VsixPackageProvider.ts": {
     "`The ${String(cause.failure.limit.maximum)}-node allowance for an extension.vsixmanifest document tree`": {
       "class": "pending",
@@ -739,6 +753,16 @@
     "\"The Amiga Hunk symbol-byte allowance\"": {
       "class": "representation",
       "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    }
+  },
+  "src/artifacts/ApplePefArtifactReader.ts": {
+    "\"The PEF section count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained PEF section headers and positional entries on one container. Real Classic Mac OS PEF binaries carry a handful of sections, well below 256."
+    },
+    "\"The PEF loader section read allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
     }
   }
 }

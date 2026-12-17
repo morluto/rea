@@ -9,6 +9,10 @@ export const analysisDetailSchema = z
     "Omitted: complete Evidence inline when it fits the agent result budget (32768 bytes by default) and this session can page a summary; otherwise the retained summary, whose delivery facts name the budget and recovery. complete: always inline. summary: retain the Evidence and return its inspect_analysis_view summary; page it through normalized_result.parent_evidence_id.",
   );
 
+export const analysisDetailCompleteDefaultSchema = analysisDetailSchema.meta({
+  default: "complete",
+});
+
 export const analysisDetailSummaryDefaultSchema = z
   .enum(["complete", "summary"])
   .default("summary")

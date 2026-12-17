@@ -6,7 +6,13 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { inventoryArtifact } from "../../artifacts/inventory/ArtifactInventory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { artifactInventorySubject } from "../../domain/artifactInventoryEvidence.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  evidenceSubjectInput,
+  type Evidence,
+} from "../../domain/evidence.js";
+import { createArtifactInspection } from "../../domain/artifactInspection.js";
+import { collectArtifactInventorySourceEvidence } from "./ArtifactInventorySources.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
@@ -60,6 +66,55 @@ const build = async (root: string, files: readonly string[]) => {
   await mkdir(root, { recursive: true });
   for (const file of files) await writeFile(join(root, file), file);
 };
+
+it("uses known provenance before reading an inspection's embedded inventory", async () => {
+  const root = await createTestTempDirectory("rea-compare-provenance-");
+  await build(root, ["a.txt"]);
+  const inventory = await inventoryEvidence(root);
+  const inspection = createArtifactInspection(inventory);
+  const carrier = createEvidence(
+    evidenceSubjectInput(inventory.subject),
+    inventory.provider,
+    {
+      operation: "inspect_artifact",
+      parameters: {},
+      result: inspection,
+      evidenceLinks: inspection.evidence_links,
+    },
+  );
+  let reads = 0;
+  const observed = {
+    ...carrier,
+    get normalized_result() {
+      reads += 1;
+      return carrier.normalized_result;
+    },
+  };
+  const lookup = (id: string) =>
+    id === inventory.evidence_id ? inventory : undefined;
+  const expectedOrder = [inventory.evidence_id, carrier.evidence_id];
+  const fromLookup = collectArtifactInventorySourceEvidence([observed], lookup);
+  expect(fromLookup.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(fromLookup[0]).toBe(inventory);
+  const fromKnownRoots = collectArtifactInventorySourceEvidence(
+    [observed, inventory],
+    undefined,
+  );
+  expect(fromKnownRoots.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(reads).toBe(0);
+  const fromEmbedded = collectArtifactInventorySourceEvidence(
+    [observed],
+    undefined,
+  );
+  expect(fromEmbedded.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(reads).toBe(1);
+});
 
 it("collects a deep retained source chain in dependency order", async () => {
   const root = await createTestTempDirectory("rea-compare-depth-");

@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { conditionValue } from "../../support/workflowSteps.js";
 import {
   executeWorkflowFixture,
   workflowGit,
@@ -149,7 +150,13 @@ async function decide(
 }
 
 it("reuses only a recent trusted full qualification for the exact default-branch SHA", async () => {
-  const { decision, outputText } = await decide();
+  const { decision, outputText } = await decide(
+    undefined,
+    run({
+      repository: { id: 1, full_name: "Example/REA" },
+      head_repository: { id: 1, full_name: repository },
+    }),
+  );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
   expect(Object.keys(decision).sort()).toEqual([
     "reason",
@@ -184,6 +191,21 @@ const rejectedCandidates: Array<
     run,
   ],
   ["expired", () => artifact({ expired: true }), run],
+  [
+    "foreign run repository ID",
+    artifact,
+    () => run({ repository: { id: 2, full_name: repository } }),
+  ],
+  [
+    "foreign run repository name",
+    artifact,
+    () => run({ repository: { id: 1, full_name: "other/rea" } }),
+  ],
+  [
+    "foreign run head repository ID",
+    artifact,
+    () => run({ head_repository: { id: 2, full_name: repository } }),
+  ],
   [
     "foreign repository",
     () =>
@@ -268,6 +290,77 @@ it("lets the daily force-full setting bypass the GitHub API", async () => {
   expect(decision.reason).toContain("Forced");
 });
 
+it("keeps the forced daily qualification out of the routine pending slot", async () => {
+  const { concurrency } = await workflowContract();
+  const ref = "refs/heads/main";
+  const routing = (
+    eventName: string,
+    schedule = "",
+    options: {
+      number?: number;
+      labelNames?: string[];
+      sourceSha?: string;
+    } = {},
+  ) => {
+    const evaluate = (part: string) =>
+      conditionValue(
+        part.replaceAll(
+          "github.event.pull_request.labels.*.name",
+          "pullRequestLabelNames",
+        ),
+        {
+          github: {
+            event_name: eventName,
+            event: { schedule, pull_request: { number: options.number } },
+            ref,
+          },
+          inputs: { source_sha: options.sourceSha ?? "" },
+          pullRequestLabelNames: options.labelNames ?? [],
+          contains: (labels: string[], label: string) => labels.includes(label),
+        },
+      );
+    return {
+      group: concurrency.group.replace(/\$\{\{[\s\S]*?\}\}/gu, (part) =>
+        String(evaluate(part)),
+      ),
+      cancel: evaluate(concurrency["cancel-in-progress"]),
+    };
+  };
+
+  expect(routing("schedule", "23 3 * * *")).toEqual({
+    group: `ci-qualification-daily-${ref}`,
+    cancel: false,
+  });
+  for (const schedule of [
+    "23 1,5,7,11,13,17,19,23 * * *",
+    "23 9,15,21 * * *",
+  ]) {
+    expect(routing("schedule", schedule)).toEqual({
+      group: `ci-qualification-${ref}`,
+      cancel: false,
+    });
+  }
+  expect(routing("workflow_dispatch", "23 3 * * *")).toEqual({
+    group: `ci-qualification-${ref}`,
+    cancel: false,
+  });
+  expect(routing("push")).toEqual({
+    group: `ci-feedback-${ref}`,
+    cancel: false,
+  });
+  expect(routing("pull_request", "", { number: 23 })).toEqual({
+    group: "ci-feedback-23",
+    cancel: true,
+  });
+  expect(
+    routing("pull_request", "", { number: 23, labelNames: ["ci:full"] }),
+  ).toEqual({ group: "ci-qualification-23", cancel: false });
+  expect(routing("push", "", { sourceSha: validSha })).toEqual({
+    group: `ci-qualification-${validSha}`,
+    cancel: false,
+  });
+});
+
 async function workflowContract() {
   const workflowPath = new URL(
     "../../../.github/workflows/ci.yml",
@@ -276,12 +369,16 @@ async function workflowContract() {
   const parsed = parse(await readFile(workflowPath, "utf8"));
   return z
     .object({
+      concurrency: z.object({
+        group: z.string(),
+        "cancel-in-progress": z.string(),
+      }),
       jobs: z.record(
         z.string(),
         z.object({ needs: z.unknown().optional() }).passthrough(),
       ),
     })
-    .parse(parsed).jobs;
+    .parse(parsed);
 }
 
 async function requiredRun(
@@ -294,7 +391,7 @@ async function requiredRun(
   await workflowGit(directory, ["add", "."]);
   await workflowGit(directory, ["commit", "-m", "fixture source"]);
   const head = await workflowGit(directory, ["rev-parse", "HEAD"]);
-  const jobs = await workflowContract();
+  const { jobs } = await workflowContract();
   const results: Record<
     string,
     { result: string; outputs?: Record<string, string> }
@@ -404,6 +501,11 @@ it("never writes a fresh receipt for a reused scheduled qualification", async ()
 
 it.each([
   ["missing receipt run", { qualification_run_id: "" }, "schedule"],
+  [
+    "the current run as its own receipt",
+    { qualification_run_id: "100" },
+    "schedule",
+  ],
   ["selected validation lane", { sqlite: "true" }, "schedule"],
   ["manual dispatch", {}, "workflow_dispatch"],
 ] as const)(
@@ -547,7 +649,10 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     },
     repo,
   );
-  expect(missingBaseline.tier).toBe("fast");
+  expect(missingBaseline).toMatchObject({
+    tier: "fast",
+    reasons: ["No valid successful baseline ancestor"],
+  });
   for (const flag of CI_FLAGS) expect(missingBaseline[flag]).toBe(true);
 });
 
