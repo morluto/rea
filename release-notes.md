@@ -224,6 +224,7 @@
 * **ci:** preserve qualification and failure evidence across repository casing ([#19090](https://github.com/morluto/rea/issues/19090)) ([2620326](https://github.com/morluto/rea/commit/2620326dc6142268334f1b9d2d99d4b30cc35a26))
 * **ci:** preserve valid timing runs after malformed listing entries ([#19632](https://github.com/morluto/rea/issues/19632)) ([65fb9f3](https://github.com/morluto/rea/commit/65fb9f31fa4c7f25883db5aa0cedbdac06b5aca4))
 * **ci:** prevent conflicting cache families from deleting protected generations ([#19970](https://github.com/morluto/rea/issues/19970)) ([1c6cbe6](https://github.com/morluto/rea/commit/1c6cbe6d61f8a3658580709032330555e74dd9ec))
+* **ci:** prevent contradictory PR associations from matching a run ([#20576](https://github.com/morluto/rea/issues/20576)) ([a5bbe21](https://github.com/morluto/rea/commit/a5bbe21a719d0a3ff952ebb65fd058dee5c1cc3c))
 * **ci:** prevent repeated workflow attempts from overwriting timing evidence ([#19808](https://github.com/morluto/rea/issues/19808)) ([59c8607](https://github.com/morluto/rea/commit/59c8607465a504ba955c3597ece5bb51f7a0343d))
 * **ci:** prove workflow run identity when PR inventory is incomplete ([#20403](https://github.com/morluto/rea/issues/20403)) ([a08291c](https://github.com/morluto/rea/commit/a08291c7f50711aa7912310bc843d587321d0cdd))
 * **ci:** pull recorded-crash job images from Google's Docker Hub mirror ([#20436](https://github.com/morluto/rea/issues/20436)) ([40f2ea6](https://github.com/morluto/rea/commit/40f2ea69786058d9316991c1b83a1c47adcd89a4))
