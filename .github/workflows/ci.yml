@@ -1210,6 +1210,7 @@ jobs:
         if: matrix.suite == 'capabilities'
         env:
           GOMAXPROCS: "2"
+          REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4"
           GOMEMLIMIT: "3GiB"
         run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
       - name: Save Windows typecheck cache
