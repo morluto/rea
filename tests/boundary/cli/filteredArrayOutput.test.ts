@@ -529,6 +529,23 @@ const overlappingPaths = [
   "rows[1,4].right,rows[0,3].left",
 ] as const;
 
+it("projects sibling fields over the same open slice without losing empty rows", async () => {
+  const rows = [
+    { skip: true },
+    { left: 1, right: 2, extra: 3 },
+    null,
+    { left: 4 },
+  ];
+  const output = await runFilteredCli(
+    { rows },
+    "json",
+    "rows[-3,].right,rows[-3,].left,rows[-3,].right",
+  );
+  expect(JSON.parse(output)).toEqual({
+    rows: [{ left: 1, right: 2 }, {}, { left: 4 }],
+  });
+});
+
 it("projects consecutive slices through nested root arrays and merges cell fields", async () => {
   const value = freezeRecursively([
     [
