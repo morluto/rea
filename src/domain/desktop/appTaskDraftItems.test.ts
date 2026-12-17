@@ -99,3 +99,53 @@ describe("draftTaskFiles for items placed by their own position", () => {
     ]);
   });
 });
+
+it("keeps every seeded note as a guard when several notes are added to the layer", () => {
+  const notes = (
+    count: number,
+    prefix: string,
+  ): (readonly [string, string])[] =>
+    Array.from({ length: count }, (_, index) => [
+      String(60 + index),
+      `${prefix} note number ${String(index)}`,
+    ]);
+  const seeded = notes(4, "Seed");
+  const before = notebook(PNG("AAAA"), ...seeded);
+  const after = notebook(PNG("BBBB"), ...seeded, ...notes(3, "Added"));
+  const file = xmlDraft(before, after);
+  expect(file.suggested).toEqual([
+    ...[
+      "Added note number 0",
+      "Added note number 1",
+      "Added note number 2",
+    ].map((note) => ({
+      kind: "member_count",
+      file: FILE,
+      pointer: `${LAYER}/children`,
+      matching: `[name=text][>text()=${note}]`,
+      at_least: 1,
+    })),
+    {
+      kind: "member_count",
+      file: FILE,
+      pointer: `${LAYER}/children`,
+      matching: "[name=text]",
+      equals: 7,
+    },
+  ]);
+  expect(file.guards).toEqual(
+    seeded.map(([, value]) => ({
+      kind: "member_count",
+      file: FILE,
+      pointer: `${LAYER}/children`,
+      matching: `[name=text][>text()=${value}]`,
+      at_least: 1,
+    })),
+  );
+  expect(passing(FILE, xml(after), file.suggested)).toEqual([
+    true,
+    true,
+    true,
+    true,
+  ]);
+});
