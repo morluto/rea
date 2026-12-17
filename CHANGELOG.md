@@ -379,6 +379,8 @@
 
 - Build and verify source-owned conformance fixtures once per CI run as part of reconstruction readiness.
 
+- Build the Windows OpenCode test package once through npm's packaging hook.
+
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
 - Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
