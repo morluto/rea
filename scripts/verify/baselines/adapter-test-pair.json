@@ -5,7 +5,6 @@
   "tests/acceptance/electronFusesCli.test.ts + tests/boundary/mcp/electronFusesMcp.test.ts": 1,
   "tests/acceptance/elfDebugLinkCli.test.ts + tests/boundary/mcp/elfDebugLinkMcp.test.ts": 1,
   "tests/acceptance/elfDependenciesCli.test.ts + tests/boundary/mcp/elfDependenciesMcp.test.ts": 1,
-  "tests/acceptance/erlangBeamCli.test.ts + tests/boundary/mcp/erlangBeamMcp.test.ts": 1,
   "tests/acceptance/espFlashImageCli.test.ts + tests/boundary/mcp/espFlashImageMcp.test.ts": 1,
   "tests/acceptance/goBinaryCli.test.ts + tests/boundary/mcp/goBinaryMcp.test.ts": 1,
   "tests/acceptance/kernelModuleCli.test.ts + tests/boundary/mcp/kernelModuleMcp.test.ts": 1,
