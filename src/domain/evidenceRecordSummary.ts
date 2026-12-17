@@ -12,6 +12,7 @@ import {
 } from "./evidence.js";
 import type { EvidenceBundle } from "./evidenceBundle.js";
 import type { InvestigationStatistics } from "./investigationLifecycle.js";
+import { annotatedDossierMetadataSchema } from "./native/nativeFunctionAnnotations.js";
 import { nativeValueFlowMetadataSchema } from "./native/nativeValueFlow.js";
 
 export interface EvidenceInspectionRecords {
@@ -36,6 +37,13 @@ const nativeMetadataSchema = z.object({
   procedure: z.object({ address: z.string(), name: z.string().nullish() }),
   native_value_flow: z.unknown().optional(),
 });
+
+const nativeMetadataFor = (evidence: Evidence) =>
+  evidence.operation === "analyze_function"
+    ? nativeMetadataSchema
+    : evidence.operation === "annotate_native_function"
+      ? annotatedDossierMetadataSchema
+      : undefined;
 
 const nativeSummarySchema = z.discriminatedUnion("available", [
   z.strictObject({
@@ -105,19 +113,24 @@ export type EvidenceBundleSummary = z.infer<typeof evidenceBundleSummarySchema>;
 type NativeMetadata = z.infer<typeof nativeMetadataSchema>;
 
 const readNativeMetadata = (evidence: Evidence) => {
-  if (evidence.operation !== "analyze_function") return undefined;
-  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
-  return parsed.success ? parsed.data : undefined;
+  const parsed = nativeMetadataFor(evidence)?.safeParse(
+    evidence.normalized_result,
+  );
+  return parsed?.success ? parsed.data : undefined;
 };
 
 const nativeSummary = (
   evidence: Evidence,
   native = readNativeMetadata(evidence),
 ): z.infer<typeof nativeSummarySchema> => {
-  if (evidence.operation !== "analyze_function")
-    return { available: false, reason: "different-operation" };
   if (native === undefined)
-    return { available: false, reason: "not-recorded-or-incompatible" };
+    return {
+      available: false,
+      reason:
+        nativeMetadataFor(evidence) === undefined
+          ? "different-operation"
+          : "not-recorded-or-incompatible",
+    };
   const flow =
     native.native_value_flow == null
       ? undefined
