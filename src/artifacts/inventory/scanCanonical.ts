@@ -43,7 +43,7 @@ import {
 import {
   createArtifactEdges,
   createRootNode,
-  indexArtifactOccurrencesById,
+  indexNonRootParentArtifacts,
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
@@ -587,16 +587,19 @@ const buildInventorySnapshot = async (
     });
   }
 
-  const occurrenceById = indexArtifactOccurrencesById(input.occurrences);
+  const parentArtifacts = indexNonRootParentArtifacts(
+    input.occurrences,
+    rootOccurrence.occurrence_id,
+  );
   const integrityContradictions = buildIntegrityContradictions(
     input.pendingContradictions,
-    occurrenceById,
+    parentArtifacts,
     rootNode,
   );
   const edgeResult = createArtifactEdges(
     rootNode.artifact_id,
     input.occurrences,
-    occurrenceById,
+    parentArtifacts,
     input.traversal.status,
     reader?.provenance()[0],
   );
@@ -606,12 +609,10 @@ const buildInventorySnapshot = async (
     "artifact_id",
   );
   const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
-  const orderedEdges = sortByStringKey(edges, "edge_id").map(
-    (edge, ordinal) => ({
-      ...edge,
-      ordinal,
-    }),
-  );
+  const orderedEdges = sortByStringKey(edges, "edge_id");
+  orderedEdges.forEach((edge, ordinal) => {
+    edge.ordinal = ordinal;
+  });
 
   try {
     await verifyRootDigest(
@@ -695,7 +696,7 @@ const buildInventorySnapshot = async (
 
 const buildIntegrityContradictions = (
   pending: readonly PendingIntegrityContradiction[],
-  occurrenceById: ReadonlyMap<string, ArtifactOccurrence>,
+  parentArtifacts: ReadonlyMap<string, string | null>,
   rootNode: ArtifactNode,
 ): IntegrityContradiction[] =>
   pending.map((contradiction): IntegrityContradiction => {
@@ -703,8 +704,8 @@ const buildIntegrityContradictions = (
     const parent =
       occurrence.parent_occurrence_id === null
         ? undefined
-        : occurrenceById.get(occurrence.parent_occurrence_id);
-    const parentArtifactId = parent?.artifact_id ?? rootNode.artifact_id;
+        : parentArtifacts.get(occurrence.parent_occurrence_id);
+    const parentArtifactId = parent ?? rootNode.artifact_id;
     return {
       contradiction_id: artifactContradictionId({
         rootArtifactId: rootNode.artifact_id,
