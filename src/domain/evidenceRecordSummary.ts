@@ -426,15 +426,24 @@ export type EvidenceLinkInspection = z.infer<
 >;
 
 const linkSource = (source: EvidenceRecordSource, evidenceId?: string) => {
-  if ("evidenceForAnalysis" in source)
+  if ("evidenceForAnalysis" in source) {
+    const bundle = recordSource(source, evidenceId);
     return {
-      ...recordSource(source, evidenceId),
+      ...bundle,
+      uniqueRecords: () =>
+        evidenceId !== undefined ||
+        bundle.records.every(
+          (record, index, records) =>
+            index === 0 || records[index - 1]!.evidence_id < record.evidence_id,
+        ),
       getEvidence: (id: string) => source.evidenceForAnalysis(id),
     };
+  }
   const retained = indexEvidenceById(source.records);
   return {
     records: source.records,
     total: source.records.length,
+    uniqueRecords: () => retained.size === source.records.length,
     hasEvidence: (id: string) => retained.has(id),
     getEvidence: (id: string) => retained.get(id),
   };
@@ -466,25 +475,31 @@ export const inspectEvidenceLinks = (
       ? source
       : undefined;
   const bundle = linkSource(source, evidenceId);
-  const examined = new Set<string>();
-  const pending: Evidence[] = [];
+  const examined =
+    traversal === "direct" && bundle.uniqueRecords()
+      ? undefined
+      : new Set<string>();
   const linkedRecords: Evidence[] = [];
-  for (const evidence of bundle.records) {
-    if (matchEvidence(evidence, filters) === false) continue;
-    examined.add(evidence.evidence_id);
-    if (traversal === "retained-closure") pending.push(evidence);
-  }
-  const matching = examined.size;
-  while (pending.length > 0) {
-    const record = pending.pop();
-    if (record === undefined) break;
-    for (const link of record.evidence_links) {
-      if (examined.has(link)) continue;
-      const linked = bundle.getEvidence(link);
-      if (linked === undefined) continue;
-      examined.add(link);
-      pending.push(linked);
-      if (pointLookup !== undefined) linkedRecords.push(linked);
+  let matching = 0;
+  if (examined !== undefined) {
+    const pending: Evidence[] = [];
+    for (const evidence of bundle.records) {
+      if (matchEvidence(evidence, filters) === false) continue;
+      examined.add(evidence.evidence_id);
+      if (traversal === "retained-closure") pending.push(evidence);
+    }
+    matching = examined.size;
+    while (pending.length > 0) {
+      const record = pending.pop();
+      if (record === undefined) break;
+      for (const link of record.evidence_links) {
+        if (examined.has(link)) continue;
+        const linked = bundle.getEvidence(link);
+        if (linked === undefined) continue;
+        examined.add(link);
+        pending.push(linked);
+        if (pointLookup !== undefined) linkedRecords.push(linked);
+      }
     }
   }
   const rows: EvidenceLinkInspection["rows"] = [];
@@ -492,18 +507,27 @@ export const inspectEvidenceLinks = (
   let hasMissingLink = false;
   let matchingLinks = 0;
   const ordered =
-    pointLookup === undefined || linkedRecords.length === 0
+    examined === undefined ||
+    pointLookup === undefined ||
+    linkedRecords.length === 0
       ? bundle.records
       : examined.size * 2 >= bundle.total
         ? pointLookup.evidenceInspectionRecords().records
         : sortByStringKey([...bundle.records, ...linkedRecords], "evidence_id");
   for (const evidence of ordered) {
     const id = evidence.evidence_id;
-    if (!examined.has(id)) continue;
-    for (const link of uniqueSorted(evidence.evidence_links)) {
+    if (examined === undefined) {
+      if (matchEvidence(evidence, filters) === false) continue;
+      matching += 1;
+    } else if (!examined.has(id)) continue;
+    const links = evidence.evidence_links;
+    for (const link of links.length < 2 ? links : uniqueSorted(links)) {
+      const selected =
+        linkedEvidenceId === undefined || link === linkedEvidenceId;
+      if (!selected && traversal === "direct") continue;
       const status = bundle.hasEvidence(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
-      if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
+      if (!selected) continue;
       counts.total += 1;
       counts[status] += 1;
       if (linkStatus !== "all" && linkStatus !== status) continue;
@@ -522,10 +546,10 @@ export const inspectEvidenceLinks = (
     link_status: linkStatus,
     total_retained_records: bundle.total,
     matching_records: matching,
-    examined_records: examined.size,
+    examined_records: examined?.size ?? matching,
     links: counts,
     retained_closure:
-      traversal === "direct" || examined.size === 0
+      traversal === "direct" || examined?.size === 0
         ? null
         : hasMissingLink
           ? "incomplete"
