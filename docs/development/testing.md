@@ -1357,9 +1357,9 @@ partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
 Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs twelve built-dependent shards after the build.
-Those thirteen test jobs still select every portable test. Full qualification keeps twelve
-complete Vitest shards with coverage. Neither tier retries tests. Canonical
+build and static checks, and runs ten built-dependent shards after the build.
+These jobs select every portable test. Full qualification keeps twelve complete
+Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
@@ -1430,7 +1430,9 @@ not bound runner queue waiting. Timeouts still fail the required gate.
 
 The separate `CI timings` workflow also diagnoses missing, startup-failed,
 queued/running, approval-required, canceled, and failed PR CI through bounded,
-read-only API scans. Incomplete pagination or changing identity stays unknown.
+read-only API scans. When the open-PR scan reaches its page budget, the workflow
+can match an observed run through a complete lookup for that exact head ref.
+Unverified or changing identities stay unknown.
 It never closes/reopens PRs, reruns workflows, posts comments, or changes gates.
 The timing manifest retains each run's event and head branch, including explicit
 unknowns, so PR runs cannot consume the eligible-main comparison budget.

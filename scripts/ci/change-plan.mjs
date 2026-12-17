@@ -110,6 +110,12 @@ const DOCS_CHECK_SCRIPTS = [
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
 
+const isTestFile = (file) =>
+  /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
+
+const isTestFileExcludedFromBuild = (file) =>
+  isTestFile(file) && (file.startsWith("tests/") || file.endsWith(".test.ts"));
+
 const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 // Leave space in the Linux runner's environment for JSON-escaped job outputs
 // and the other lane outputs consumed by the required gate.
@@ -218,10 +224,11 @@ export function planChanges(request, repository) {
       compilerScripts.some(lifecycleChanged);
     // The metadata fallback selects only code and runtime on fast PRs.
     selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
-    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
-      lifecycleChanged,
-    );
-    selected.readiness ||= lifecycleChanged("verify:readiness");
+    selected.readiness ||= [
+      "build:fixtures",
+      "verify:fixtures",
+      "verify:readiness",
+    ].some(lifecycleChanged);
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
       selectRuntime("Package metadata or dependencies changed");
       return;
@@ -350,7 +357,7 @@ export function planChanges(request, repository) {
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
-    if (/^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) {
+    if (isTestFile(file)) {
       selected.code = true;
       for (const [owner, { paths, testInputs }] of Object.entries(CI_LANES))
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
@@ -413,7 +420,7 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.readiness = true;
     if (file.startsWith("tests/")) return;
     if (owners.length) {
       if (file.startsWith("src/") || file.startsWith("bridge/"))
@@ -510,8 +517,6 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
-  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
-  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
@@ -553,8 +558,9 @@ export function planChanges(request, repository) {
       reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
+  const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    event === "pull_request" && tier === "fast" && selected.code
+    fastPullRequest && selected.code
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {
@@ -564,6 +570,13 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    advertisedSchemaChecks:
+      selected.code &&
+      !(
+        fastPullRequest &&
+        files.length > 0 &&
+        files.every(isTestFileExcludedFromBuild)
+      ),
     // Only refine a text match when the snapshot the build will parse covers
     // every changed test. Explicit Apple scopes and broad plans keep the lane.
     confirmAppleTests:

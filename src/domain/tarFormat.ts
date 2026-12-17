@@ -1,10 +1,12 @@
 import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
+import { bufferView } from "./binaryContainer.js";
 import { isStrictUtf8 } from "./strictUtf8.js";
 
 export const TAR_BLOCK_BYTES = 512;
 
 const TAR_MAGIC_OFFSET = 257;
+const TAR_MAGIC = "ustar";
 const TAR_CHECKSUM_OFFSET = 148;
 const TAR_CHECKSUM_BYTES = 8;
 const SAFE_OCTAL_PREFIX_DIGITS = 17;
@@ -22,14 +24,18 @@ export const tarHeaderDialect = (
   block: Uint8Array,
 ): TarHeaderDialect | undefined => {
   if (block.length < TAR_MAGIC_OFFSET + 8) return undefined;
-  const magic = Buffer.from(
-    block.buffer,
-    block.byteOffset + TAR_MAGIC_OFFSET,
-    8,
-  ).toString("latin1");
-  if (magic === "ustar\u000000") return "ustar";
-  if (magic.startsWith("ustar\u0000")) return "ustar";
-  if (magic === "ustar  \u0000") return "gnu";
+  for (let index = 0; index < TAR_MAGIC.length; index++) {
+    if (block[TAR_MAGIC_OFFSET + index] !== TAR_MAGIC.charCodeAt(index))
+      return undefined;
+  }
+  const suffix = TAR_MAGIC_OFFSET + TAR_MAGIC.length;
+  if (block[suffix] === 0) return "ustar";
+  if (
+    block[suffix] === 0x20 &&
+    block[suffix + 1] === 0x20 &&
+    block[suffix + 2] === 0
+  )
+    return "gnu";
   return undefined;
 };
 
@@ -45,17 +51,23 @@ export const tarHeaderChecksumMatches = (block: Uint8Array): boolean => {
     ),
   );
   if (declared === undefined) return false;
-  let unsigned = 0;
-  let signed = 0;
-  for (let index = 0; index < TAR_BLOCK_BYTES; index++) {
-    const byte =
-      index >= TAR_CHECKSUM_OFFSET &&
-      index < TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_BYTES
-        ? 0x20
-        : block[index]!;
+  let unsigned = TAR_CHECKSUM_BYTES * 0x20;
+  let highBitBytes = 0;
+  for (let index = 0; index < TAR_CHECKSUM_OFFSET; index++) {
+    const byte = block[index]!;
     unsigned += byte;
-    signed += byte >= 0x80 ? byte - 0x100 : byte;
+    highBitBytes += byte >>> 7;
   }
+  for (
+    let index = TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_BYTES;
+    index < TAR_BLOCK_BYTES;
+    index++
+  ) {
+    const byte = block[index]!;
+    unsigned += byte;
+    highBitBytes += byte >>> 7;
+  }
+  const signed = unsigned - highBitBytes * 0x100;
   return declared === BigInt(unsigned) || declared === BigInt(signed);
 };
 
@@ -289,6 +301,7 @@ export const walkPaxRecords = (
   bytes: Uint8Array,
   onRecord: (key: Uint8Array, value: Uint8Array, stop: () => void) => void,
 ): TarPaxRecordError | undefined => {
+  const view = bufferView(bytes);
   let offset = 0;
   let stopped = false;
   const stop = () => {
@@ -300,9 +313,7 @@ export const walkPaxRecords = (
     const space = bytes.indexOf(0x20, offset);
     if (space === -1 || space - offset > 20)
       return { offset, reason: "pax record has no length field" };
-    const lengthText = Buffer.from(bytes.subarray(offset, space)).toString(
-      "latin1",
-    );
+    const lengthText = view.toString("latin1", offset, space);
     if (!/^[1-9][0-9]*$/u.test(lengthText))
       return { offset, reason: "pax record length is not a decimal number" };
     const length = Number(lengthText);
@@ -343,7 +354,7 @@ export const parsePaxRecords = (
   let invalidValue = false;
   const error = walkPaxRecords(bytes, (key, value) => {
     if (invalidValue) return;
-    const keyword = Buffer.from(key).toString("utf8");
+    const keyword = bufferView(key).toString("utf8");
     if (
       keyword.startsWith(SCHILY_XATTR_PREFIX) &&
       keyword.length > SCHILY_XATTR_PREFIX.length &&
@@ -356,7 +367,7 @@ export const parsePaxRecords = (
       invalidValue = true;
       return;
     }
-    const text = Buffer.from(value).toString(utf8 ? "utf8" : "latin1");
+    const text = bufferView(value).toString(utf8 ? "utf8" : "latin1");
     records.set(keyword, text);
     if (utf8) latin1.delete(keyword);
     else latin1.add(keyword);

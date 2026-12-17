@@ -10,10 +10,11 @@ import {
   createArtifactEdges,
   classifyArtifactContent,
   createOccurrence,
-  indexArtifactOccurrencesById,
+  indexNonRootParentArtifacts,
   indexDestinationOccurrencesByPath,
   materializeDirectoryNodes,
   resolveOccurrenceParents,
+  rekeyOccurrences,
 } from "./ArtifactGraphConstruction.js";
 import {
   ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
@@ -302,6 +303,35 @@ it("preserves a positive storage declaration without reader format", () => {
   expect(occurrence.unpacked).toBe(true);
 });
 
+it("finalizes duplicate and forward parent references by their scan identities", () => {
+  const rootId = artifactIdForContent("a".repeat(64));
+  const parent = createOccurrence(entry("dir", "directory"), "dir", null);
+  const filePath = "dir/file";
+  const duplicate = (ordinal: number, parentId: string) =>
+    createOccurrence(entry(filePath, "file"), filePath, parentId, {
+      duplicateOrdinal: ordinal,
+    });
+  const first = duplicate(0, parent.occurrence_id);
+  const second = duplicate(1, parent.occurrence_id);
+  const unresolved = createOccurrence(
+    entry("other", "file"),
+    "other",
+    "unavailable-parent",
+  );
+
+  rekeyOccurrences(rootId, [first, second, parent, unresolved]);
+
+  expect(first.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(second.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(unresolved.parent_occurrence_id).toBe("unavailable-parent");
+  expect(first.occurrence_id).toBe(
+    "occ_9783c192e3d446d344413189fe51143c64b9e021c213ea1901ec458b02e7f978",
+  );
+  expect(second.occurrence_id).toBe(
+    "occ_10660f980aeb94ea266b181dfa8e6a31cae11bf684c3a7e1756d2b4e12baef02",
+  );
+});
+
 describe("occurrence parent ownership", () => {
   it("selects the nearest unique nested parent", () => {
     const outer = createOccurrence(entry("a", "directory"), "a", null);
@@ -451,7 +481,7 @@ describe("source-map artifact relationships", () => {
       const result = createArtifactEdges(
         contentId("4"),
         occurrences,
-        indexArtifactOccurrencesById(occurrences),
+        indexNonRootParentArtifacts(occurrences),
         "complete",
       );
       const edge = result.edges.find(
@@ -491,7 +521,7 @@ describe("source-map artifact relationships", () => {
     const { edges, limitations } = createArtifactEdges(
       contentId("4"),
       occurrences,
-      indexArtifactOccurrencesById(occurrences),
+      indexNonRootParentArtifacts(occurrences),
       "complete",
     );
 
@@ -509,6 +539,44 @@ describe("source-map artifact relationships", () => {
     });
     expect(limitations).toEqual([]);
   });
+});
+
+it("indexes only referenced non-root parents after occurrence identities are fixed", () => {
+  const root = createOccurrence(entry(".", "file"), ".", null);
+  const parent = createOccurrence(
+    entry("folder", "directory"),
+    "folder",
+    root.occurrence_id,
+  );
+  parent.artifact_id = artifactIdForContent("1".repeat(64));
+  const unread = createOccurrence(
+    entry("folder/unread", "directory"),
+    "folder/unread",
+    parent.occurrence_id,
+  );
+  const path = "folder/unread/file";
+  const child = createOccurrence(
+    entry(path, "file"),
+    path,
+    unread.occurrence_id,
+  );
+  const sibling = createOccurrence(
+    entry("top", "file"),
+    "top",
+    root.occurrence_id,
+  );
+
+  expect(
+    indexNonRootParentArtifacts(
+      [child, sibling, unread, parent, root],
+      root.occurrence_id,
+    ),
+  ).toEqual(
+    new Map([
+      [unread.occurrence_id, null],
+      [parent.occurrence_id, parent.artifact_id],
+    ]),
+  );
 });
 
 const fat = (wide = false): Buffer =>
@@ -798,6 +866,18 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
   expect(
     classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 7)),
   ).toEqual(classification("container", "iso9660"));
+  const splitAt = 32_768 + 3;
+  const truncated = createArtifactClassificationProbe();
+  truncated.write(bytes.subarray(0, splitAt));
+  expect(truncated.finish(splitAt).iso9660Descriptor).toBeUndefined();
+
+  const split = createArtifactClassificationProbe();
+  split.write(bytes.subarray(0, splitAt));
+  split.write(bytes.subarray(splitAt));
+  expect(split.finish(bytes.length).iso9660Descriptor).toEqual(
+    bytes.subarray(32_768, 32_768 + 7),
+  );
+
   const damaged = Buffer.from(bytes);
   damaged.write("CD002", 32_769, "latin1");
   expect(classifyArtifactBytesAtPath("media/disk.iso", damaged)).toEqual(
@@ -950,9 +1030,9 @@ it("preserves path-selected inventory roles for XML content", () => {
   );
 });
 
-it("keeps an auditd log a resource rather than an executable", () => {
+it.each(["", "node=labé "])("classifies auditd with node prefix %j", (node) => {
   const bytes = Buffer.from(
-    "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
+    node + "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
   );
   const probe = createArtifactClassificationProbe();
   probe.write(bytes);

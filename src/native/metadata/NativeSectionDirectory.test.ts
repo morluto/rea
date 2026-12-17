@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { pe } from "../../domain/binaryTarget.fixture.js";
 import { elfHardeningFixture } from "../hardening/BinaryHardening.fixture.js";
 import { elfUnwindSectionlessFixture } from "../elf/ElfUnwindTables.fixture.js";
+import { elfSectionTableFixture } from "../elf/ElfSectionTable.fixture.js";
 import { compressedElfNoteSectionFixture } from "../elf/ElfNotes.fixture.js";
 import {
   ELF_PT_GNU_EH_FRAME,
@@ -87,6 +88,36 @@ it("retains PT_GNU_EH_FRAME with its file and address span", () => {
     virtual_address: bytes.readBigUInt64LE(64 + 56 + 16),
     file_size: bytes.readBigUInt64LE(64 + 56 + 32),
   });
+});
+
+it("preserves Latin-1 suffix names, empty names, and their logical scan budget", () => {
+  const name = ".café".repeat(64);
+  const bytes = elfSectionTableFixture(
+    Array.from({ length: 4 }, () => ({
+      name,
+      type: 1,
+      body: Buffer.alloc(1),
+    })),
+    { bits: 64, little: true, type: 3, machine: 62 },
+  );
+  const firstName = bytes.readUInt32LE(128);
+  bytes.writeUInt32LE(firstName + 220, 192);
+  bytes.writeUInt32LE(firstName + 20, 256);
+  bytes.writeUInt32LE(firstName + name.length, 320);
+  const result = readElfDirectoryFromBuffer(bytes, "elf-directory");
+  expect(
+    result.sections
+      .slice(1, 5)
+      .map(({ name, name_state }) => [name, name_state]),
+  ).toEqual([
+    [name, "known"],
+    [name.slice(220), "known"],
+    [name.slice(20), "known"],
+    ["", "known"],
+  ]);
+  expect(() =>
+    readElfDirectoryFromBuffer(bytes, "elf-directory", { structureBytes: 512 }),
+  ).toThrow(/Decoded ELF section names/u);
 });
 
 it("retains a confirmed overlapping PE when the COFF record extends past EOF", () => {

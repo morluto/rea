@@ -35,7 +35,10 @@ import {
   type elfUnwindRangesSchema,
   type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
-import { buildIntervalIndex } from "./ElfIntervalIndex.js";
+import {
+  buildIntervalIndex,
+  type IndexedInterval,
+} from "./ElfIntervalIndex.js";
 import {
   ELF_PT_GNU_EH_FRAME,
   readElfDirectoryFromReader,
@@ -1062,13 +1065,17 @@ function* elfUnwindRangesSteps(
     note,
   });
   if (relocatable) fail("Relocations are not applied.");
-  const containingSection = containingSectionIndex(directory.sections);
+  const pageRanges = ranges.slice(input.offset, input.offset + input.limit);
+  const containingSection = containingSectionIndex(
+    directory.sections,
+    pageRanges,
+  );
   let withSymbols = 0;
   for (const range of ranges)
     if (symbols.has(range.startValue)) withSymbols += 1;
   const decodeName = symbolNameDecoder();
   const pageRows: ElfUnwindRanges["ranges"] = [];
-  for (const range of ranges.slice(input.offset, input.offset + input.limit)) {
+  for (const range of pageRanges) {
     const symbol = symbols.get(range.startValue)?.name;
     const section = containingSection(range.startValue) ?? null;
     const endValue = BigInt.asUintN(bits, range.startValue + range.sizeValue);
@@ -1099,8 +1106,10 @@ function* elfUnwindRangesSteps(
       location: range.location,
     });
   }
-  const pageCieIndexes = new Set(pageRows.map((range) => range.cie_index));
-  const pageCies = cies.filter((cie) => pageCieIndexes.has(cie.index));
+  const pageCieIndexes = [...new Set(pageRows.map((range) => range.cie_index))];
+  const pageCies = pageCieIndexes
+    .sort((left, right) => left - right)
+    .map((index) => cies[index]!);
   const agreement = headerAgreement(
     header,
     ranges,
@@ -2019,25 +2028,36 @@ const symbolNameDecoder = (): ((
 
 const containingSectionIndex = (
   sections: readonly NativeSection[],
-): ((address: bigint) => NativeSection | undefined) =>
-  buildIntervalIndex(
-    sections
-      .filter(
-        (section) => section.size > 0n && (section.flags & SHF_ALLOC) !== 0n,
-      )
-      .map((section) => ({
-        low: section.address,
-        high: section.address + section.size,
-        value: section,
-      })),
-    (left, right) => {
-      const leftExec = (left.flags & SHF_EXECINSTR) !== 0n;
-      const rightExec = (right.flags & SHF_EXECINSTR) !== 0n;
-      if (leftExec !== rightExec) return leftExec ? -1 : 1;
-      if (left.size !== right.size) return left.size < right.size ? -1 : 1;
-      return left.index - right.index;
-    },
-  );
+  pageRanges: readonly { readonly startValue: bigint }[],
+): ((address: bigint) => NativeSection | undefined) => {
+  const first = pageRanges[0];
+  if (first === undefined) return () => undefined;
+  let lowest = first.startValue;
+  let highest = lowest;
+  for (const { startValue } of pageRanges) {
+    if (startValue < lowest) lowest = startValue;
+    if (startValue > highest) highest = startValue;
+  }
+  const intervals: IndexedInterval<NativeSection>[] = [];
+  for (const section of sections) {
+    if (
+      section.address > highest ||
+      section.size <= 0n ||
+      (section.flags & SHF_ALLOC) === 0n
+    )
+      continue;
+    const end = section.address + section.size;
+    if (end > lowest)
+      intervals.push({ low: section.address, high: end, value: section });
+  }
+  return buildIntervalIndex(intervals, (left, right) => {
+    const leftExec = (left.flags & SHF_EXECINSTR) !== 0n;
+    const rightExec = (right.flags & SHF_EXECINSTR) !== 0n;
+    if (leftExec !== rightExec) return leftExec ? -1 : 1;
+    if (left.size !== right.size) return left.size < right.size ? -1 : 1;
+    return left.index - right.index;
+  });
+};
 
 const headerAgreement = (
   header: HeaderDecode,

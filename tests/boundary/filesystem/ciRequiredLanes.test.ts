@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -6,6 +6,12 @@ import { expect, it } from "vitest";
 import { minVersion, subset } from "semver";
 import { parse } from "yaml";
 import { z } from "zod";
+import {
+  linuxX64TestShards,
+  planFastBuiltShard,
+  testShards,
+  type TestSelectionPlan,
+} from "../../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -260,6 +266,39 @@ it.skipIf(process.platform === "win32").each([
     ],
   ],
   [
+    "noble-download-fallback",
+    "noble",
+    0,
+    [
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      recordedCrashNobleRefresh,
+      "download --kill-after=5s 100s",
+      "install untimed",
+    ],
+  ],
+  [
+    "noble-budget-exhausted",
+    "noble",
+    124,
+    [
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      recordedCrashNobleRefresh,
+    ],
+  ],
+  [
+    "noble-download-fail",
+    "noble",
+    100,
+    [
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+    ],
+  ],
+  [
     "noble-refresh-fail",
     "noble",
     124,
@@ -273,7 +312,11 @@ it.skipIf(process.platform === "win32").each([
     const aptRoot = join(root, "apt");
     const sourcesDir = join(aptRoot, "sources.list.d");
     const ubuntuSources = join(sourcesDir, "ubuntu.sources");
+    const defaultArchive = join(aptRoot, "archives");
+    const privateArchiveParent = join(root, "apt archives");
     await mkdir(sourcesDir, { recursive: true });
+    await mkdir(defaultArchive);
+    await mkdir(privateArchiveParent);
     await writeFile(
       osRelease,
       distro === "noble"
@@ -312,7 +355,11 @@ it.skipIf(process.platform === "win32").each([
       mode=$1
       REA_OS_RELEASE=$2
       REA_APT_SOURCES_ROOT=$3
+      default_archive=$4
+      export TMPDIR="$5"
       refresh_calls=0
+      unset SECONDS
+      SECONDS=0
       timeout() {
         local args="$1 $2"
         shift 2
@@ -320,10 +367,21 @@ it.skipIf(process.platform === "win32").each([
       }
       record_stage() { printf '%s %s\\n' "$1" "\${apt_timeout:-untimed}"; }
       apt-get() {
+        local archives="$default_archive" option
+        for option in "$@"; do
+          if [[ "$option" == Dir::Cache::archives=* ]]; then
+            archives=\${option#Dir::Cache::archives=}
+          fi
+        done
         case " $* " in
           *" update "*)
+            rm -f -- "$default_archive/dependency.deb"
             refresh_calls=$((refresh_calls + 1))
             record_stage refresh
+            case "$mode" in
+              noble-download-fallback) SECONDS=$((SECONDS + 65)) ;;
+              noble-budget-exhausted) SECONDS=$((SECONDS + 75)) ;;
+            esac
             [[ " $* " == *" Acquire::Languages=none "* ]] || return 98
             [[ " $* " != *" -qq "* ]] || return 99
             if [[ $mode == refresh && " $* " == *" --error-on=any "* ]]; then
@@ -339,8 +397,27 @@ it.skipIf(process.platform === "win32").each([
           *" --download-only "*)
             record_stage download
             if [[ $mode == download ]]; then return 124; fi
+            if [[ $mode == noble-download-fail ]]; then return 100; fi
+            if [[ $mode == noble-download-fallback ]] &&
+              ! grep -Fq azure.archive.ubuntu.com "$REA_APT_SOURCES_ROOT/sources.list.d/ubuntu.sources"; then
+              printf "verified package" > "$archives/dependency.deb" || return 96
+              SECONDS=$((SECONDS + 100))
+              return 100
+            fi
+            if [[ $mode == noble-download-fallback && ! -f "$archives/dependency.deb" ]]; then
+              return 96
+            fi
+            if [[ $mode == noble-budget-exhausted ]]; then
+              SECONDS=$((SECONDS + 180))
+              return 100
+            fi
             ;;
-          *" --no-download "*) record_stage install ;;
+          *" --no-download "*)
+            if [[ $mode == noble-download-fallback && ! -f "$archives/dependency.deb" ]]; then
+              return 96
+            fi
+            record_stage install
+            ;;
           *) record_stage unexpected-install ;;
         esac
       }
@@ -353,17 +430,20 @@ it.skipIf(process.platform === "win32").each([
       mode,
       osRelease,
       aptRoot,
+      defaultArchive,
+      privateArchiveParent,
     ])
       .then(({ stdout }) => ({ code: 0, stdout }))
       .catch((cause: unknown) =>
         z.object({ code: z.number(), stdout: z.string() }).parse(cause),
       );
     expect(outcome.code).toBe(code);
+    expect(await readdir(privateArchiveParent)).toEqual([]);
     const lines = outcome.stdout.trim().split("\n");
     expect(lines.filter((line) => !line.startsWith("::error::"))).toEqual(
       expected,
     );
-    if (mode === "noble-fallback" || mode === "noble-refresh-fail") {
+    if (distro === "noble") {
       const rewritten = await readFile(ubuntuSources, "utf8");
       expect(rewritten).toContain(
         "URIs: http://azure.archive.ubuntu.com/ubuntu/",
@@ -1021,7 +1101,11 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
   expect(ci.jobs.required?.if).toBe("${{ !cancelled() }}");
   const shards = ci.jobs["test-shard"]?.steps ?? [];
-  const fast = shards.find((step) => step.run?.includes("npm run test:built"));
+  const fast = shards.find((step) =>
+    step.run?.includes(
+      'node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"',
+    ),
+  );
   const full = shards.find((step) => step.run?.includes("test:ci:shard:run"));
   expect(fast?.if).toBe(
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
@@ -1273,7 +1357,7 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
   expect(selected?.env).toEqual({
     MATRIX_SHARD: "${{ matrix.shard }}",
     CI_TEST_SELECTION: "${{ needs.changes.outputs.test_selection }}",
-    REA_CI_TEST_HISTORY: ".cache/ci-test-history/test-results.json",
+    REA_CI_TEST_HISTORY_DIRECTORY: ".cache/ci-test-history",
   });
 
   const flags = await scopeFlags();
@@ -1377,6 +1461,67 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     });
 });
 
+it("routes fast portable shards while preserving Linux x64 test coverage", async () => {
+  const { jobs } = await workflow();
+  const full: TestSelectionPlan = {
+    version: 3,
+    mode: "full",
+    reason: "full inventory",
+  };
+  const portable: TestSelectionPlan = {
+    version: 3,
+    mode: "selected",
+    reason: "affected files",
+    files: ["tests/boundary/filesystem/ciRequiredLanes.test.ts"],
+    shards: 1,
+  };
+  const x64: TestSelectionPlan = {
+    ...portable,
+    files: [
+      ...portable.files,
+      "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+    ],
+    shards: 2,
+  };
+  const broadShards = testShards("fast", full);
+  expect(linuxX64TestShards("fast", full)).toEqual(broadShards.slice(-1));
+  expect(broadShards.map(planFastBuiltShard)).toEqual([
+    ...broadShards.slice(0, -1).map((_, index) => ({
+      architecture: "arm64",
+      shard: `${index + 1}/${broadShards.length - 1}`,
+    })),
+    { architecture: "x64" },
+  ]);
+  expect(linuxX64TestShards("fast", portable)).toEqual([]);
+  expect(linuxX64TestShards("fast", x64)).toEqual(testShards("fast", x64));
+  for (const job of ["test-shard", "test-shard-broad"]) {
+    const runner = z.string().parse(jobs[job]?.["runs-on"]);
+    const context = (tier: string, shard: string, x64Shards: string) => ({
+      needs: { changes: { outputs: { tier, test_x64_shards: x64Shards } } },
+      matrix: { shard },
+      fromJSON: JSON.parse,
+      contains: (shards: string[], expected: string) =>
+        shards.includes(expected),
+    });
+    const host = (tier: string, plan: TestSelectionPlan, shard: string) =>
+      conditionValue(
+        runner,
+        context(tier, shard, JSON.stringify(linuxX64TestShards(tier, plan))),
+      );
+    for (const [index, shard] of broadShards.entries())
+      expect(host("fast", full, shard), job).toBe(
+        index === broadShards.length - 1 ? "ubuntu-latest" : "ubuntu-24.04-arm",
+      );
+    expect(host("fast", portable, "1/1"), job).toBe("ubuntu-24.04-arm");
+    expect(host("fast", x64, "1/2"), job).toBe("ubuntu-latest");
+    expect(host("fast", x64, "2/2"), job).toBe("ubuntu-latest");
+    expect(host("full", full, "1/12"), job).toBe("ubuntu-latest");
+    expect(conditionValue(runner, context("fast", "1/12", "")), job).toBe(
+      "ubuntu-latest",
+    );
+  }
+});
+
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
   const { jobs, needs } = await requiredNeeds();
   const { CI_LANES } = await import(
@@ -1393,10 +1538,6 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
     },
     package: { fast: ["windows-curated"], full: ["windows-curated"] },
     apple: { fast: ["apple-artifacts"], full: ["apple-artifacts"] },
-    fixtures: {
-      fast: ["conformance-fixtures"],
-      full: ["conformance-fixtures"],
-    },
     readiness: {
       fast: ["reconstruction-readiness"],
       full: ["reconstruction-readiness"],
@@ -1530,7 +1671,29 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
 });
 
 it("requires every client schema engine and adds meta-validation only for full builds", async () => {
-  const steps = stepsSchema.parse((await workflow()).jobs.build?.steps);
+  const { jobs } = await workflow();
+  const steps = stepsSchema.parse(jobs.build?.steps);
+  expect(jobs.changes?.outputs).toMatchObject({
+    advertised_schema_checks:
+      "${{ steps.plan.outputs.advertised_schema_checks }}",
+  });
+  const gate = "needs.changes.outputs.advertised_schema_checks == 'true'";
+  for (const [name, cacheMissOnly] of [
+    ["Identify the advertised schema engine interpreter", false],
+    ["Restore advertised schema engines", false],
+    ["Install advertised schema engines", true],
+    ["Save advertised schema engines", true],
+  ] as const) {
+    const conditions = steps
+      .filter((step) => step.name === name)
+      .map((step) => step.if);
+    expect(conditions, name).toEqual([
+      cacheMissOnly
+        ? `${gate} && steps.schema-engines.outputs.cache-hit != 'true'`
+        : gate,
+    ]);
+  }
+
   const script = "scripts/verify-advertised-schemas.mjs";
   const checks = steps.filter((step) => step.run?.includes(script));
   expect(checks).toHaveLength(1);
@@ -1540,8 +1703,16 @@ it("requires every client schema engine and adds meta-validation only for full b
   const options = check.env?.SCHEMA_CHECK_OPTIONS?.trim();
   expect(options).toMatch(/^\$\{\{.*\}\}$/su);
 
-  const context = (tier: string, code: string) => ({
-    needs: { changes: { outputs: { tier, code } } },
+  const context = (tier: string, advertisedSchemaChecks: string) => ({
+    needs: {
+      changes: {
+        outputs: {
+          tier,
+          code: "true",
+          advertised_schema_checks: advertisedSchemaChecks,
+        },
+      },
+    },
   });
   expect(stepConditionValue(check.if, context("fast", "false"))).toBe(false);
   for (const tier of ["fast", "warm", "full"]) {
