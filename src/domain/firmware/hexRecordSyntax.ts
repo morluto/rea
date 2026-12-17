@@ -72,34 +72,40 @@ export const trimTrailingBlanks = (
   return end;
 };
 
+const invalidHexDigit = (line: Uint8Array, column: number) =>
+  err(
+    `invalid character 0x${hex(line[column]!, 2)} at column ${String(column + 1)}`,
+  );
+
 const decodeHexDigits = (
   line: Uint8Array,
   from: number,
   scratch?: Uint8Array,
-): Result<Uint8Array, string> => {
-  for (let column = from; column < line.length; column += 1)
-    if (HEX_VALUES[line[column] ?? 0] === -1)
-      return err(
-        `invalid character 0x${hex(line[column] ?? 0, 2)} at column ${String(column + 1)}`,
-      );
-  if ((line.length - from) % 2 !== 0)
-    return err(`odd number of hex digits (${String(line.length - from)})`);
-  const byteLength = (line.length - from) / 2;
+): Result<{ readonly bytes: Uint8Array; readonly sum: number }, string> => {
+  const digits = line.length - from;
+  const byteLength = Math.floor(digits / 2);
   const bytes =
     scratch !== undefined && scratch.length >= byteLength
       ? scratch.subarray(0, byteLength)
       : new Uint8Array(byteLength);
-  for (let index = 0; index < byteLength; index += 1)
-    bytes[index] =
-      (HEX_VALUES[line[from + index * 2] ?? 0] ?? 0) * 16 +
-      (HEX_VALUES[line[from + index * 2 + 1] ?? 0] ?? 0);
-  return ok(bytes);
-};
-
-const byteSum = (bytes: Uint8Array, end = bytes.length): number => {
   let sum = 0;
-  for (let index = 0; index < end; index += 1) sum += bytes[index]!;
-  return sum;
+  for (let index = 0; index < byteLength; index += 1) {
+    const column = from + index * 2;
+    const high = HEX_VALUES[line[column]!]!;
+    const low = HEX_VALUES[line[column + 1]!]!;
+    if (high < 0 || low < 0)
+      return invalidHexDigit(line, high < 0 ? column : column + 1);
+    const byte = high * 16 + low;
+    bytes[index] = byte;
+    sum += byte;
+  }
+  const trailing = from + byteLength * 2;
+  if (trailing < line.length) {
+    if (HEX_VALUES[line[trailing]!] === -1)
+      return invalidHexDigit(line, trailing);
+    return err(`odd number of hex digits (${String(digits)})`);
+  }
+  return ok({ bytes, sum });
 };
 
 const startCharacterFailure = (line: Uint8Array, expected: string): string =>
@@ -117,7 +123,7 @@ const parseIntelRecord = (
   if (line[0] !== COLON) return err(startCharacterFailure(line, ":"));
   const decoded = decodeHexDigits(line, 1, scratch);
   if (!decoded.ok) return decoded;
-  const bytes = decoded.value;
+  const { bytes, sum } = decoded.value;
   if (bytes.length < 5)
     return err(
       `record holds ${String(bytes.length)} bytes; count, address, type and checksum need 5`,
@@ -131,7 +137,7 @@ const parseIntelRecord = (
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} data bytes, but the line holds ${String(bytes.length - 5)}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;
-  const computed = -byteSum(bytes, bytes.length - 1) & 0xff;
+  const computed = -(sum - declared) & 0xff;
   if (declared !== computed)
     return err(
       `record type ${type} checksum 0x${hex(declared, 2)} does not match computed 0x${hex(computed, 2)}`,
@@ -168,14 +174,14 @@ const parseSrecRecord = (
   const type = `S${String(digit)}`;
   const decoded = decodeHexDigits(line, 2, scratch);
   if (!decoded.ok) return decoded;
-  const bytes = decoded.value;
+  const { bytes, sum } = decoded.value;
   const count = bytes[0] ?? 0;
   if (bytes.length === 0 || bytes.length !== count + 1)
     return err(
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} bytes after the count, but the line holds ${String(Math.max(bytes.length - 1, 0))}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;
-  const computed = ~byteSum(bytes.subarray(0, -1)) & 0xff;
+  const computed = ~(sum - declared) & 0xff;
   if (declared !== computed)
     return err(
       `record type ${type} checksum 0x${hex(declared, 2)} does not match computed 0x${hex(computed, 2)}`,

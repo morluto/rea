@@ -309,7 +309,7 @@ export const prepareAnalysisViewProjection = (
   project(
     parent: AnalysisViewParent,
     evidenceJsonPageBytes: number,
-  ): Result<AnalysisViewResult, AnalysisError>;
+  ): Result<UnsignedAnalysisView, AnalysisError>;
 } => {
   const accumulators: AnalysisViewAccumulators = {
     apiSurface:
@@ -333,7 +333,7 @@ export const prepareAnalysisViewProjection = (
         ? admitAnalysisViewData(value, true)
         : accumulator.admitInlineEvidence(value),
     project: (parent, evidenceJsonPageBytes) =>
-      projectAnalysisView(parent, view, accumulators, evidenceJsonPageBytes),
+      projectUnsignedView(parent, view, accumulators, evidenceJsonPageBytes),
   };
 };
 
@@ -343,6 +343,21 @@ export const projectAnalysisView = (
   accumulators: AnalysisViewAccumulators = {},
   evidenceJsonPageBytes = 1,
 ): Result<AnalysisViewResult, AnalysisError> => {
+  const projected = projectUnsignedView(
+    parent,
+    view,
+    accumulators,
+    evidenceJsonPageBytes,
+  );
+  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+};
+
+const projectUnsignedView = (
+  parent: AnalysisViewParent,
+  view: AnalysisViewRequest,
+  accumulators: AnalysisViewAccumulators,
+  evidenceJsonPageBytes: number,
+): Result<UnsignedAnalysisView, AnalysisError> => {
   if (!parentEvidenceIdSchema.safeParse(parent.evidenceId).success)
     return err(
       analysisViewInputError([
@@ -372,13 +387,12 @@ export const projectAnalysisView = (
         },
       ]),
     );
-  const projected = projectSelectedAnalysisView(
+  return projectSelectedAnalysisView(
     parent,
     view,
     accumulators,
     evidenceJsonPageBytes,
   );
-  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
 };
 
 const projectSelectedAnalysisView = (
