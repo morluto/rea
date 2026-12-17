@@ -615,6 +615,7 @@
 * **release:** reject coerced attempt identities during recovery ([#20598](https://github.com/morluto/rea/issues/20598)) ([45dbf1c](https://github.com/morluto/rea/commit/45dbf1ccc5857d12fbc4a090d6b5cdb89db574ca))
 * **release:** reject contradictory npm absence evidence ([#20571](https://github.com/morluto/rea/issues/20571)) ([7b3c8f0](https://github.com/morluto/rea/commit/7b3c8f0563437949c799b40b00e7edea546645aa))
 * **release:** reject incomplete qualification history during recovery ([#19927](https://github.com/morluto/rea/issues/19927)) ([9412171](https://github.com/morluto/rea/commit/9412171d6eb6f9b430ba7330f9791616d7644d54))
+* **release:** reject recovery evidence that postdates publication ([#20609](https://github.com/morluto/rea/issues/20609)) ([0766cb4](https://github.com/morluto/rea/commit/0766cb4351079771c8a7504440f4eeb1e8989ab8))
 * **release:** share audit cleanup failures across overlapping close calls ([#19828](https://github.com/morluto/rea/issues/19828)) ([7ed99a9](https://github.com/morluto/rea/commit/7ed99a90616f2c0e77cb3eb7a52eda7347b01bd8))
 * **release:** update the Cursor skill version pin with releases ([#17050](https://github.com/morluto/rea/issues/17050)) ([9f90a42](https://github.com/morluto/rea/commit/9f90a425aa360f9ad7515cca5d773855aeab04ab))
 * **release:** verify annotated tag object identity before accepting its target ([#20583](https://github.com/morluto/rea/issues/20583)) ([f688b42](https://github.com/morluto/rea/commit/f688b42972380c163055569d3a57d7038e085c57))
