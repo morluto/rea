@@ -1825,7 +1825,7 @@ export const signalProcessWithStartIdentity = async (
   }
 };
 
-export const LINUX_PROCESS_OWNERSHIP_REMEDIATION = `Install your distribution's procps or procps-ng package so a procps-compatible ps exists at ${LINUX_SYSTEM_PS_LOCATIONS.join(", ")}; REA uses its own PATH only when none of those exists. Then retry.`;
+export const LINUX_PROCESS_OWNERSHIP_REMEDIATION = `Install your distribution's procps or procps-ng package if ps is missing or incompatible. REA checks ${LINUX_SYSTEM_PS_LOCATIONS.join(", ")} before searching its own PATH. Then retry.`;
 
 export interface LinuxOwnedProcessPrerequisiteOptions {
   readonly missing?: boolean;
@@ -1875,7 +1875,7 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
     const remediation =
       admissionCode !== undefined
         ? processOwnershipAdmissionRecovery(admissionCode, "linux")
-        : isMissing
+        : isMissing || typeof rawCode === "number"
           ? LINUX_PROCESS_OWNERSHIP_REMEDIATION
           : processOwnershipAdmissionRecovery(
               "baseline_unavailable",
