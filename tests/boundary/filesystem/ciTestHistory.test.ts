@@ -48,6 +48,36 @@ function run(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
+function portableJobs(
+  id: number,
+  attempt: number,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    total_count: 1,
+    jobs: [
+      {
+        name: "Portable tests",
+        run_id: id,
+        run_attempt: attempt,
+        head_sha: headSha,
+        status: "completed",
+        conclusion: "success",
+        steps: [
+          {
+            name: "Publish successful timing history",
+            started_at: new Date(now - 61_000).toISOString(),
+            completed_at: new Date(now - 59_000).toISOString(),
+            conclusion: "success",
+          },
+          { name: "Require successful test shards", conclusion: "success" },
+        ],
+        ...overrides,
+      },
+    ],
+  };
+}
+
 async function invoke(
   artifacts: unknown[],
   runs: Record<number, unknown>,
@@ -58,6 +88,7 @@ async function invoke(
     tier?: string;
     successfulRuns?: unknown[];
     successfulRunPages?: unknown[][];
+    attemptJobs?: Record<string, unknown>;
   } = {},
 ) {
   const directory = await createTestTempDirectory("rea-ci-test-history-");
@@ -71,6 +102,7 @@ async function invoke(
     JSON.stringify({
       artifacts,
       runs,
+      attemptJobs: options.attemptJobs ?? {},
       successfulRunPages: options.successfulRunPages ?? [
         options.successfulRuns ?? [],
       ],
@@ -89,6 +121,8 @@ async function invoke(
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({artifacts:x.artifacts}));\'',
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
+      'elif [ "${4##*/}" = "jobs" ]; then',
+      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const p=process.argv[1].split("/"); process.stdout.write(JSON.stringify(x.attemptJobs[p.at(-4)+"/"+p.at(-2)] ?? {}));\' "$4"',
       "else",
       '  run_id="${4##*/}"',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const run=x.runs[Number(process.argv[1])]; if(run===null){console.error("gh: Not Found (HTTP 404)"); process.exit(1);} process.stdout.write(JSON.stringify(run ?? {}));\' "$run_id"',
@@ -153,6 +187,54 @@ it("selects the latest trusted full run that actually published timing history",
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(3);
   expect(calls).not.toContain("actions/workflows");
 });
+
+it("uses timing history that passed the portable gate before the workflow stopped", async () => {
+  const { result, calls } = await invoke(
+    [
+      artifact(18),
+      artifact(17, { created_at: new Date(now - 60_500).toISOString() }),
+      artifact(16, { created_at: new Date(now - 65_000).toISOString() }),
+    ],
+    {
+      18: run(18, { conclusion: "cancelled", run_attempt: 2 }),
+      17: run(17, { conclusion: "failure", run_attempt: 1 }),
+      16: run(16),
+    },
+    {
+      tier: "full",
+      attemptJobs: { "18/2": portableJobs(18, 2), "17/1": portableJobs(17, 1) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["18", "17", "16"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls).toContain("actions/runs/18/attempts/2/jobs");
+  expect(calls).toContain("actions/runs/17/attempts/1/jobs");
+  expect(calls).not.toContain("actions/runs/16/attempts/");
+});
+
+it.each([
+  [
+    "the archive predates the upload",
+    { created_at: new Date(now - 80_000).toISOString() },
+    {},
+  ],
+  ["the job came from a different attempt", {}, { run_attempt: 1 }],
+  ["the portable job failed", {}, { conclusion: "failure" }],
+  ["the commit differs", {}, { head_sha: "b".repeat(40) }],
+  ["the publishing or shard gate steps are missing", {}, { steps: [] }],
+] as const)(
+  "rejects timing history when %s",
+  async (_, artifactFields, jobFields) => {
+    const { result } = await invoke(
+      [artifact(18, artifactFields)],
+      { 18: run(18, { conclusion: "cancelled", run_attempt: 2 }) },
+      { tier: "full", attemptJobs: { "18/2": portableJobs(18, 2, jobFields) } },
+    );
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+  },
+);
 
 it("uses the newest three distinct trusted full runs", async () => {
   const fullRunIds = [74, 75, 79, 77, 76, 78];
