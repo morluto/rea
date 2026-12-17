@@ -1,3 +1,4 @@
+import { UF2_MEMBERSHIP_WARNING } from "../domain/firmware/uf2.js";
 import { expect, it } from "vitest";
 
 import {
@@ -123,6 +124,7 @@ it.each([
     label: "one flash address and repeated comments",
     input: [first, comment(1, 0), comment(1, 0xffff_ffff)],
     regions: 1,
+    membershipWarning: false,
     ambiguous: 0,
     repeats: 1,
   },
@@ -130,6 +132,7 @@ it.each([
     label: "two flash addresses and one comment",
     input: [first, twice, comment(1, 0)],
     regions: 2,
+    membershipWarning: true,
     ambiguous: 0,
     repeats: 1,
   },
@@ -137,6 +140,7 @@ it.each([
     label: "leading shared-number comment and two copies",
     input: [firstComment, first, twice, ...secondCopies],
     regions: 4,
+    membershipWarning: true,
     ambiguous: 0,
     repeats: 3,
   },
@@ -144,6 +148,7 @@ it.each([
     label: "trailing shared-number comment and two copies",
     input: [first, firstComment, twice, ...secondCopies],
     regions: 4,
+    membershipWarning: true,
     ambiguous: 0,
     repeats: 3,
   },
@@ -151,6 +156,7 @@ it.each([
     label: "leading shared-number comment and missing copy",
     input: [firstComment, first, first, ...secondCopies],
     regions: 3,
+    membershipWarning: true,
     ambiguous: 1,
     repeats: 3,
   },
@@ -158,12 +164,13 @@ it.each([
     label: "trailing shared-number comment and missing copy",
     input: [first, firstComment, first, ...secondCopies],
     regions: 3,
+    membershipWarning: true,
     ambiguous: 1,
     repeats: 3,
   },
 ])(
   "reports exact physical coverage with $label",
-  async ({ input, regions, ambiguous, repeats }) => {
+  async ({ input, regions, ambiguous, repeats, membershipWarning }) => {
     const blocks = input.map(([blockNo, address, kind]) =>
       uf2Block({
         address,
@@ -180,6 +187,9 @@ it.each([
       scope: "container-entries",
       status: ambiguous === 0 ? "complete" : "unknown",
     });
+    expect(snapshot.limitations.includes(UF2_MEMBERSHIP_WARNING)).toBe(
+      membershipWarning,
+    );
     const comments = input.filter(([, , kind]) => kind === "comment").length;
     expect(
       snapshot.occurrences.find((row) => row.logical_path === ".")

@@ -27,11 +27,6 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Inventory a Classic Mac OS PEF (`Joy!peff`) container's headers, section
- * table, CFM loader tables, and stored section byte ranges. Pattern-initialized
- * data is not expanded and relocations are not applied.
- */
 export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMetadata> {
   override readonly format = "apple-pef" as const;
   readonly #outOfRange = new Map<string, string>();

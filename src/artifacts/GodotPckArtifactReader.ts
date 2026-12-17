@@ -419,7 +419,7 @@ class PckCursor {
       this.position += length;
       return value;
     }
-    const start = await this.#ensureBuffered(length);
+    const start = this.#takeBuffered(length) ?? (await this.#refill(length));
     return this.#buffer.subarray(start, start + length);
   }
   #requireRead(length: number): void {
@@ -427,31 +427,33 @@ class PckCursor {
     if (length > this.options.limits.directory_bytes / 18)
       throw metadataLimit(this.options.limits, length * 18);
   }
-  async #ensureBuffered(length: number): Promise<number> {
+  #takeBuffered(length: number): number | undefined {
     this.#requireRead(length);
-    const offset = this.position - this.#bufferStart;
-    if (offset < 0 || offset + length > this.#buffer.length) {
-      this.#buffer = await readArtifactFileBytes(
-        "godot-pck",
-        this.handle,
-        this.position,
-        Math.min(DIRECTORY_CHUNK_BYTES, this.end - this.position),
-        this.end,
-        this.options.signal,
-      );
-      this.#bufferReader = new BinaryReader(this.#buffer, true, "godot-pck");
-      this.#bufferStart = this.position;
-    }
     const start = this.position - this.#bufferStart;
+    if (start < 0 || start + length > this.#buffer.length) return undefined;
     this.position += length;
     return start;
   }
+  async #refill(length: number): Promise<number> {
+    this.#buffer = await readArtifactFileBytes(
+      "godot-pck",
+      this.handle,
+      this.position,
+      Math.min(DIRECTORY_CHUNK_BYTES, this.end - this.position),
+      this.end,
+      this.options.signal,
+    );
+    this.#bufferReader = new BinaryReader(this.#buffer, true, "godot-pck");
+    this.#bufferStart = this.position;
+    this.position += length;
+    return 0;
+  }
   async uint32(): Promise<number> {
-    const start = await this.#ensureBuffered(4);
+    const start = this.#takeBuffered(4) ?? (await this.#refill(4));
     return this.#bufferReader.u32(start);
   }
   async uint64(): Promise<bigint> {
-    const start = await this.#ensureBuffered(8);
+    const start = this.#takeBuffered(8) ?? (await this.#refill(8));
     return this.#bufferReader.word(start, 64);
   }
 }

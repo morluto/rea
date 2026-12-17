@@ -195,19 +195,19 @@ describe("apple PEF domain parser", () => {
       reservedA: 7,
       sections: [
         {
-          sectionKind: 6, // executable-data
-          shareKind: 1, // process
+          sectionKind: 6,
+          shareKind: 1,
           alignment: 3,
           data: Buffer.from([0x4e, 0x75]),
         },
         {
-          sectionKind: 2, // pattern-initialized-data
-          shareKind: 5, // protected
+          sectionKind: 2,
+          shareKind: 5,
           data: SAMPLE_PIDATA,
         },
         {
-          sectionKind: 99, // unknown
-          shareKind: 99, // unknown
+          sectionKind: 99,
+          shareKind: 99,
           reservedA: 1,
           data: Buffer.from([0xaa]),
         },
@@ -378,7 +378,7 @@ describe("apple PEF domain parser", () => {
         {
           sectionKind: 4,
           shareKind: 4,
-          data: Buffer.alloc(20), // truncated loader header
+          data: Buffer.alloc(20),
         },
       ],
     });
@@ -402,7 +402,6 @@ describe("apple PEF domain parser", () => {
         sections: [{ sectionKind: 4, shareKind: 4, data: loader }],
       });
 
-    // An imported name whose NUL is missing must not end on a zero in the export hash table.
     const unterminated = pefLoaderSection({
       importedLibraries: [{ name: "InterfaceLib" }],
       importedSymbols: [{ name: "Tail", symbolClass: 2 }],
@@ -420,7 +419,6 @@ describe("apple PEF domain parser", () => {
       expect.stringContaining("PEF imported symbol 0 name"),
     ]);
 
-    // A sized export name must not extend past the string table into export records.
     const overlong = pefLoaderSection();
     const hashOffset = overlong.readUInt32BE(44);
     const hashPower = overlong.readUInt32BE(48);
@@ -437,7 +435,6 @@ describe("apple PEF domain parser", () => {
     if (exportResult.kind !== "apple-pef") return;
     expect(exportResult.facts.loader?.exported_symbols[0]?.name).toBe("main");
     expect(exportResult.facts.loader?.exported_symbols[1]?.name).toBeNull();
-    // The single-section container cannot hold the second export's section 1.
     expect(exportResult.limitations).toEqual([
       expect.stringContaining("PEF exported symbol 1 section index 1"),
       expect.stringContaining("PEF exported symbol 1 name"),
@@ -453,9 +450,9 @@ describe("apple PEF domain parser", () => {
       const loader = Buffer.alloc(hash + 4);
       for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
       loader.writeUInt32BE(empty ? 0 : 1, 24);
-      loader.writeUInt32BE(strings, 36); // No relocation records.
+      loader.writeUInt32BE(strings, 36);
       loader.writeUInt32BE(strings, 40);
-      loader.writeUInt32BE(hash, 44); // Power zero still owns one hash slot.
+      loader.writeUInt32BE(hash, 44);
       if (mode === "separate") loader[80] = 0x41;
       const result = await inspectApplePef(
         fromBuffer(
@@ -531,8 +528,8 @@ describe("apple PEF domain parser", () => {
       const hash = Math.ceil(Math.max(start + blocks * 2, strings + 2) / 4) * 4;
       const loader = Buffer.alloc(hash + 4);
       for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
-      loader.writeUInt32BE(1, 24); // One library, no imported symbols.
-      loader.writeUInt32BE(1, 32); // One relocation header at offset 80.
+      loader.writeUInt32BE(1, 24);
+      loader.writeUInt32BE(1, 32);
       loader.writeUInt32BE(92, 36);
       loader.writeUInt32BE(strings, 40);
       loader.writeUInt32BE(hash, 44);
@@ -666,16 +663,12 @@ describe("apple PEF domain parser", () => {
   );
 
   it("keeps a non-UTF-8 section name inside the fallback header extent", async () => {
-    // No section stores a payload, so header.bin ends at the resolved
-    // name-table extent instead of the first section datum.
     const nameBytes = Buffer.from([0xff, 0xfe, 0x41, 0x00]);
     const container = applePefContainer({
       sections: [{ name: "abc", sectionKind: 0, shareKind: 4 }],
     });
     const sectionTableEnd =
       PEF_CONTAINER_HEADER_BYTES + PEF_SECTION_HEADER_BYTES;
-    // The fixture wrote the 4-byte name entry "abc\0" at the name table start;
-    // replace it with a NUL-terminated sequence that is not valid UTF-8.
     nameBytes.copy(container, sectionTableEnd);
 
     const result = await inspectApplePef(fromBuffer(container));
@@ -688,7 +681,6 @@ describe("apple PEF domain parser", () => {
         "PEF section 0 name at offset 0 could not be decoded.",
       ),
     ]);
-    // The 3 name bytes plus the NUL terminator must stay inside header.bin.
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0]).toMatchObject({
       path: "header.bin",
@@ -717,8 +709,6 @@ describe("apple PEF domain parser", () => {
       PEF_MAX_STRING_BYTES,
     );
 
-    // A name one byte past the ceiling, with its NUL right after, must not be
-    // accepted: it stays null with a limitation and the section is kept.
     const overCeiling = await inspectApplePef(
       fromBuffer(
         applePefContainer({
@@ -778,8 +768,6 @@ describe("apple PEF domain parser", () => {
   });
 
   it("notes a truncated export hash table when the loader has no exports", async () => {
-    // No imports, exports, relocations or entry points; strings and the export
-    // hash table both start at 56 with power 0, which still reserves one slot.
     const exportlessLoader = (bodyBytes: number): Buffer => {
       const loader = Buffer.alloc(bodyBytes);
       for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
@@ -834,8 +822,6 @@ describe("apple PEF domain parser", () => {
   });
 
   it("notes an imported library referencing symbols past the imported symbol table", async () => {
-    // Only the 3 default imported symbols (indices 0..2) exist, so a library
-    // starting at index 3 runs past the table.
     const container = applePefContainer({
       loader: {
         importedLibraries: [
@@ -861,8 +847,6 @@ describe("apple PEF domain parser", () => {
   });
 
   it("notes a loader main section index outside the container", async () => {
-    // The default fixture container holds 3 sections, so main section 99
-    // points past the container while the reported fact is kept.
     const container = applePefContainer({ loader: { mainSection: 99 } });
 
     const result = await inspectApplePef(fromBuffer(container));
@@ -947,27 +931,26 @@ describe("apple PEF domain parser", () => {
       "PEF section 0 code declares packedSize 8 that differs from unpackedSize 1.",
     ]);
 
-    // Non-instantiated sections ignore both memory-size fields.
     const nonInstantiatedAndUnknown = await inspectApplePef(
       fromBuffer(
         applePefContainer({
           sections: [
             {
-              sectionKind: 5, // debug (valid: totalSize 0 ignored)
+              sectionKind: 5,
               shareKind: 4,
               totalSize: 0,
               unpackedSize: 4,
               data: Buffer.alloc(4),
             },
             {
-              sectionKind: 7, // exception (memory-size fields ignored)
+              sectionKind: 7,
               shareKind: 4,
               totalSize: 0,
               unpackedSize: 2,
               data: Buffer.alloc(4),
             },
             {
-              sectionKind: 99, // unknown (no size checks)
+              sectionKind: 99,
               shareKind: 4,
               totalSize: 1,
               unpackedSize: 8,
@@ -990,11 +973,11 @@ describe("apple PEF domain parser", () => {
         applePefContainer({
           sections: [
             {
-              sectionKind: 2, // pattern-initialized-data
+              sectionKind: 2,
               shareKind: 1,
               totalSize: 32,
               unpackedSize: 16,
-              data: SAMPLE_PIDATA, // 4 packed bytes
+              data: SAMPLE_PIDATA,
             },
           ],
         }),
@@ -1007,7 +990,6 @@ describe("apple PEF domain parser", () => {
       unpacked_size: 16,
       packed_size: SAMPLE_PIDATA.length,
     });
-    // Only the standard unexpanded-pidata limitation; no size-conflict note.
     expect(validPidata.limitations).toEqual([
       "PEF pattern-initialized data (pidata) sections are exposed as stored opcodes and are not expanded.",
     ]);
@@ -1038,9 +1020,9 @@ describe("apple PEF domain parser", () => {
   it("adds no loader reference notes for a valid container", async () => {
     const container = applePefContainer({
       loader: {
-        mainSection: -1, // no main entry point
+        mainSection: -1,
         initSection: 0,
-        termSection: 2, // last section of the 3-section container
+        termSection: 2,
         importedLibraries: [
           {
             name: "InterfaceLib",

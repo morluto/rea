@@ -577,8 +577,9 @@ const writeStagedParts = async (
       if (part.done) exhausted = true;
       assertWriteActive(cancellation);
       if (part.done) return bytes;
-      await file.writeFile(part.value, { encoding: "utf8" });
-      bytes += Buffer.byteLength(part.value, "utf8");
+      const encoded = Buffer.from(part.value, "utf8");
+      await file.writeFile(encoded);
+      bytes += encoded.byteLength;
     }
   } finally {
     if (!exhausted) iterator.return?.();

@@ -18443,22 +18443,22 @@ msgstr ""
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "Bölüm bağlantısını kopyala: {heading}"
 
 #: website/public/assets/page.js:80
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "Bağlantı kopyalandı"
 
 #: website/public/assets/page.js:81 website/public/assets/page.js:84
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "Bağlantı adres çubuğuna eklendi"
 
 #: website/public/assets/page.js:101
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "Bu sayfada"
 
 #: website/public/assets/guide-search.js:13
 msgctxt "runtime"
