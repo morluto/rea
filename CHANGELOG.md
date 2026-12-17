@@ -798,6 +798,8 @@
 
 - Preserve Kuna run-slot cancellation during suppressed abort delivery and synchronous handoff, without changing queue order or capacity. [#19465](https://github.com/morluto/rea/pull/19465).
 
+- Reuse the session ledger's operation index for filtered Evidence summaries and record pages.
+
 - Suggest an available provider when the selected provider cannot perform an operation. Recovery preserves explicit raw-load choices and uses each adapter's command names. [#17439](https://github.com/morluto/rea/pull/17439). Thanks @2SinceJuly.
 
 - Keep IDA requests responsive to cancellation while REA waits for a reply or reads a diagnostic. [#19772](https://github.com/morluto/rea/pull/19772). Thanks @ShuaixinHuang01.
