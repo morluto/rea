@@ -126,6 +126,8 @@
 
 - Retry MinGW downloads against the canonical Ubuntu archive after a timeout on the Azure mirror.
 
+- Validate, decode, and sum Intel HEX and Motorola S-record bytes in one pass while preserving malformed-record diagnostics.
+
 - Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
 
 - Reuse encoded JSON keys across records during Evidence bundle authentication while recomputing each record's Evidence ID.
