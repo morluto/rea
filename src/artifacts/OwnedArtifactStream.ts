@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { pipeline, Readable, Transform } from "node:stream";
 
@@ -22,7 +23,7 @@ export class ArtifactStreamLifecycle {
   constructor(private readonly label: string) {}
 
   get closed(): boolean {
-    return this.#shutdown.signal.aborted;
+    return isAborted(this.#shutdown.signal);
   }
 
   close(): void {
@@ -59,7 +60,7 @@ export class ArtifactStreamLifecycle {
             throw cancellationFailure(READER_CLOSED);
           throw cause;
         }
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
       },
     };
   }
@@ -86,7 +87,7 @@ export const decodedArtifactMemberSource = (
   };
   const listener = addAbortListener(signal, onAbort);
   source.once("close", () => listener[Symbol.dispose]());
-  if (signal.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return source;
 };
 
@@ -152,7 +153,7 @@ export const ownArtifactStream = (
     if (
       decode === undefined ||
       !sourceRetired ||
-      signal?.aborted !== true ||
+      !isAborted(signal) ||
       decode.destroyed ||
       decode.readableEnded
     )
@@ -169,7 +170,7 @@ export const ownArtifactStream = (
     output.destroy(cancellationFailure(signal?.reason));
   };
   const onUpstreamEnd = (): void => {
-    if (signal?.aborted) onAbort();
+    if (isAborted(signal)) onAbort();
   };
   const retired = new Promise<void>((resolve) => {
     output.once("close", () => {
@@ -188,10 +189,10 @@ export const ownArtifactStream = (
   const listener =
     signal === undefined ? undefined : addAbortListener(signal, onAbort);
   upstream.once("end", onUpstreamEnd);
-  if (signal?.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   output.once("finish", () => {
     producerComplete = true;
-    if (signal?.aborted) onAbort();
+    if (isAborted(signal)) onAbort();
   });
   void scope
     .run(async () => {
@@ -199,7 +200,7 @@ export const ownArtifactStream = (
         new Promise<void>((resolve) => {
           const onPipeline = (): void => {
             producerComplete = true;
-            if (signal?.aborted) onAbort();
+            if (isAborted(signal)) onAbort();
             resolve();
           };
           if (decode === undefined) pipeline(source, output, onPipeline);

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -145,7 +146,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
       onStateChange("pending");
       let normalized: Uint8Array;
       try {
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
         const stored = await readArtifactFileBytes(
           N64_FORMAT,
           handle,
@@ -164,7 +165,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
           throw artifactParseFailure(cause, signal);
         throw cause;
       }
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       position += length;
       yield Buffer.from(
         normalized.buffer,

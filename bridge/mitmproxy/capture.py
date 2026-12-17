@@ -78,8 +78,6 @@ def authority_start(text, base_scheme=None):
             if text[scheme.end():scheme.end() + 2] != "//":
                 return None
             return scheme.end() + 2, False
-        # A non-special base treats backslashes as authority data and only
-        # recognizes two forward slashes as a network reference.
         if base_scheme is not None and base_scheme not in SPECIAL_SCHEMES:
             prefix = re.match(r"^[\x00-\x20]*//", text)
             return None if prefix is None else (prefix.end(), False)
@@ -108,8 +106,6 @@ def ipv4_number(part):
         return 0
     if any(char not in IPV4_DIGITS[radix] for char in digits):
         return None
-    # Bound decimal text before int(): Python limits decimal conversions to
-    # 4300 digits, and anything past 10 significant digits exceeds IPv4.
     significant = digits.lstrip("0")
     if radix == 10 and len(significant) > 10:
         return 2**32
@@ -152,7 +148,6 @@ def special_host_parses(host_port):
         colon = host_port.find(":")
         host_end = len(host_port) if colon < 0 else colon
         host = unquote_to_bytes(host_port[:host_end]).decode("utf-8", errors="replace")
-        # Mapping never removes ASCII, so these rejections hold either way.
         if host == "" or any(char in FORBIDDEN_DOMAIN_CODE_POINTS for char in host):
             return False
         if host.isascii() and not domain_parses(host.lower()):
@@ -163,7 +158,6 @@ def special_host_parses(host_port):
     digits = port[1:]
     if port[0] != ":" or not (digits == "" or (digits.isascii() and digits.isdigit())):
         return False
-    # Bound the text first: int() refuses decimal strings over 4300 digits.
     significant = digits.lstrip("0")
     return len(significant) <= 5 and int(significant or "0") <= 65535
 
@@ -176,9 +170,6 @@ def without_userinfo(value, base_scheme=None):
     """
     binary = isinstance(value, bytes)
     text = value.decode("latin-1") if binary else value
-    # WHATWG removes these controls before interpreting scheme/separators.
-    # Keep that parse view separate from the exact source spelling and bytes.
-    # It also drops trailing C0 controls and spaces; offsets are unchanged.
     parsed_text = text.translate(URL_CONTROL_TRANSLATION).rstrip(C0_CONTROL_OR_SPACE)
     located = authority_start(parsed_text, base_scheme)
     if located is None:
@@ -212,8 +203,6 @@ def project_record(state, secrets, max_depth):
         try:
             byte_secrets.append(secret.encode("utf-8", errors="strict"))
         except UnicodeEncodeError:
-            # Non-scalar JSON strings have no UTF-8 byte representation.
-            # Keep them in secrets for the ordinary string projection.
             pass
 
     def redact(text, path, original):
@@ -232,9 +221,6 @@ def project_record(state, secrets, max_depth):
         elif path.endswith("/authority"):
             safe_url = value.rsplit(separator, 1)[-1]
         else:
-            # Native request.path is origin-form unless it explicitly carries
-            # a scheme (absolute-form). Leading separators are path evidence,
-            # not a header URL reference's network authority.
             text = value.decode("latin-1") if binary else value
             safe_url = without_userinfo(value) if re.match(
                 SCHEME_PREFIX, text.translate(URL_CONTROL_TRANSLATION), flags=re.I
@@ -311,8 +297,6 @@ def project_record(state, secrets, max_depth):
                 if not isinstance(key, str):
                     raise CaptureFailure("malformed", "Native record has a non-string dictionary key.", path)
                 if any(secret in key for secret in secrets):
-                    # Validate the omitted subtree too, then discard all of its
-                    # coordinates rather than inventing a replacement identity.
                     validate_omitted(item, pointer(path, key), depth + 1)
                     redactions.append({"pointer": path, "reason": "explicit-sensitive-value", "scope": "property-name"})
                     continue
@@ -359,7 +343,6 @@ def failure_reply(error, address_limit=None):
     if isinstance(error, RecursionError):
         return {"ok": False, "reason": "unsupported", "message": "Native projection reached Python's recursion limit; max_nesting_depth does not raise that upstream limit.", "pointer": ""}
     if isinstance(error, MemoryError):
-        # The requested 768 MiB budget is not the ceiling when an inherited limit is tighter.
         if address_limit is not None and address_limit < ADDRESS_BUDGET:
             return _address_limit_reply(address_limit)
         return {"ok": False, "reason": "resource-limit", "message": "Native decoder exhausted its 768 MiB address-space budget.", "pointer": ""}
@@ -446,7 +429,6 @@ class OfflineCapture:
         try:
             address_limit = _clamp_resource_limit(resource.RLIMIT_AS, ADDRESS_BUDGET)
             cpu_limit = _clamp_resource_limit(resource.RLIMIT_CPU, CPU_BUDGET)
-            # Zero never raises the inherited hard core limit, and it stops descendants from raising it.
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
             request = json.loads(Path(ctx.options.rea_request_path).read_text(encoding="utf-8"))
             budgets = request["budgets"]
@@ -464,7 +446,6 @@ class OfflineCapture:
             except Exception as error:
                 output = json.dumps(failure_reply(error, address_limit), separators=(",", ":")).encode("ascii")
             if len(output) > file_limit:
-                # file_limit is never above the requested budget. A lower value is the inherited cap.
                 output = (
                     _file_limit_reply(file_limit)
                     if file_limit < output_bytes

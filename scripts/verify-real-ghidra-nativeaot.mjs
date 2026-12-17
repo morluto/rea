@@ -115,11 +115,8 @@ const env = {
     : { JAVA_HOME: process.env.JAVA_HOME }),
 };
 if (mode === "default-native") delete env.REA_GHIDRA_NATIVEAOT_JAR;
-// Source-built linkage failure exercises the actual JVM loader boundary, not
-// a simulated producer report. Its class/JAR exist only in the owned workspace.
 if (mode === "loader-failure")
   env.REA_GHIDRA_NATIVEAOT_JAR = join(workspace, "bad-extension.jar");
-// javac, jar, and the optional CLI share one command owner. A timeout stops that process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -206,7 +203,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     if (
       ["unsupported", "malformed", "ambiguous", "loader-failure"].includes(mode)
     ) {
-      // MCP open binds a lazy session; the first inspection starts import.
       let failure = response;
       if (failure.isError !== true) {
         opened = true;
@@ -274,8 +270,6 @@ await withVerifierFixture(workspaceFixture, async () => {
         );
         assert.equal(summary.derived_memory.file_offset, null);
         assert.ok(summary.coverage.frozen_objects_annotated > 0);
-        // Independent compiler/linker symbols identify fixture classes. Recovered
-        // Class_address names are never treated as the original source identities.
         const symbols = await readFile(
           join(fixtureRoot, "symbols.txt"),
           "utf8",
@@ -380,8 +374,6 @@ await withVerifierFixture(workspaceFixture, async () => {
         report = { mode, target, sha256, summary, derived, compute, dispatch };
         await call("close_binary");
         opened = false;
-        // One representative CLI boundary, selected explicitly to avoid repeated
-        // full NativeAOT auto-analysis during each focused iteration.
         if (process.env.REA_NATIVEAOT_PROOF_CLI === "1") {
           const { stdout } = await execOwned(
             process.execPath,

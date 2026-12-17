@@ -75,7 +75,6 @@ process.stdin.on("data", (chunk) => {
     expect(stopCalls).toBe(1);
     expect(manager.status(sessionId)?.state).toBe("closed");
 
-    // The failed close must not be cached: a later closeAll retries cleanup.
     await expect(manager.closeAll()).resolves.toBeUndefined();
     expect(stopCalls).toBe(2);
     expect(manager.status(sessionId)).toBeUndefined();

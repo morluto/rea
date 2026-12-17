@@ -1,10 +1,6 @@
 import { tokenize } from "./source-tokens.mjs";
 import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
 
-// CI runs the architecture guards before installing dependencies, so this
-// reads the call from scripts/verify/source-tokens.mjs tokens rather than a
-// parser package.
-
 // Skips files that never name Client. Comments between `new`, `Client` and
 // `(` are read from the tokens, so this test must not require them adjacent.
 const MENTIONS_CLIENT = /\bClient\b/u;
@@ -14,7 +10,6 @@ const OPENERS = new Map([
   ["{", "}"],
 ]);
 
-/** The text of a quoted string token, or undefined for a template. */
 const quotedText = (source, token) => {
   const quote = source[token.start];
   if (quote !== '"' && quote !== "'") return undefined;
@@ -27,16 +22,11 @@ const quotedText = (source, token) => {
   return undefined;
 };
 
-/** The property name a token spells when it is an object key position. */
 const keyName = (source, token) =>
   token.kind === "id" ? token.text : quotedText(source, token);
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
-/**
- * Read the SDK constructor's second argument. Its whole expression must
- * be an object literal naming its own jsonSchemaValidator option.
- */
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
@@ -84,12 +74,6 @@ const callNamesValidator = (source, tokens, open) => {
   return false;
 };
 
-/**
- * Number of `completeEvidenceClient(new Client(...))` calls in `content` whose own arguments do not
- * pass a `jsonSchemaValidator` property. The source is tokenized, so the
- * option is read from the second argument's own object literal. Comments,
- * client metadata and neighbouring calls cannot stand in for options.
- */
 export const countDefaultValidationClients = (content) => {
   if (!MENTIONS_CLIENT.test(content)) return 0;
   const { tokens } = tokenize(content);
