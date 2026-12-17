@@ -61,6 +61,27 @@ export const referenceRule = (
     : undefined;
 };
 
+const projectedType = (
+  element: JsonObject,
+  held: readonly StateEntity[],
+): string | undefined => {
+  let match: StateEntity | undefined;
+  for (const entity of held) {
+    if (!projects(element, entity.fields)) continue;
+    if (match !== undefined) return undefined;
+    match = entity;
+  }
+  if (match === undefined) return undefined;
+  const type = match.type;
+  let seen = false;
+  for (const entity of held) {
+    if (entity.type !== type) continue;
+    if (seen) return undefined;
+    seen = true;
+  }
+  return type;
+};
+
 const listReferenceRule = (
   field: string,
   value: readonly JsonValue[],
@@ -93,21 +114,10 @@ const listReferenceRule = (
     }
     const id = scalarText(sent[index]);
     const held = id === undefined ? [] : named(id);
-    let match: StateEntity | undefined;
-    for (const entity of held) {
-      if (!projects(element, entity.fields)) continue;
-      if (match !== undefined || (type !== undefined && entity.type !== type))
-        return undefined;
-      match = entity;
-    }
-    if (match === undefined) return undefined;
-    type = match.type;
-    let seen = false;
-    for (const entity of held) {
-      if (entity.type !== type) continue;
-      if (seen) return undefined;
-      seen = true;
-    }
+    const matched = projectedType(element, held);
+    if (matched === undefined || (type !== undefined && matched !== type))
+      return undefined;
+    type = matched;
   }
   if (type === undefined) return undefined;
   return {
