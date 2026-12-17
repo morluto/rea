@@ -1182,10 +1182,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [capabilities, package]
+        suite: [capabilities, package, portable]
     runs-on: windows-latest
-    # Portable preparation and shell/path checks have 35 minutes of bounded
-    # step budgets, in addition to install, native/package and Inspector checks.
+    # The portable shell checks allow up to 35 minutes, plus preparation and setup.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1355,7 +1354,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Verify portable MCP full-duplex stdio
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         run: >-
           node scripts/run-exact-tests.mjs run --project process-global
           tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
@@ -1371,7 +1370,7 @@ jobs:
         if: matrix.suite == 'package'
         run: node scripts/verify-windows-package.mjs
       - name: Prepare portable runtime
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 5
         run: |
           $runtime = Split-Path -Parent (Get-Command node).Source
@@ -1384,20 +1383,20 @@ jobs:
       - name: Verify portable runtime with Windows PowerShell 5.1
         # Hosted 5.1 verification reached MCP after almost five minutes; leave
         # room for handshake, parity and uninstall while child calls stay bounded.
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify portable runtime with PowerShell 7
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
       - name: Verify portable runtime from a UNC share
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
         # Individual verifier command deadlines still bound each child operation.
         timeout-minutes: 15
