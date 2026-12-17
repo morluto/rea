@@ -39,7 +39,7 @@ import {
 import {
   binaryNinjaAddressSchema,
   binaryNinjaHexBytesSchema,
-  binaryNinjaMemoryReadSchema,
+  parseBinaryNinjaMemoryRead,
   parseBinaryNinjaCodeBlock,
   parseBinaryNinjaDocument,
   parseBinaryNinjaFunctionReferences,
@@ -136,7 +136,7 @@ class RelatedFunctions {
   }
 }
 
-const INSTRUCTION_LINE = /^(0x[0-9a-f]+) {2}(.*)$/iu;
+const INSTRUCTION_LINE = /^(0x[0-9a-f]+) {2}(.*\S.*)$/iu;
 const BLOCK_RANGE = /^(0x[0-9a-f]+)-(0x[0-9a-f]+) \(\d+ bytes\)$/iu;
 const isHexAddress = (value: string): boolean => /^0x[0-9a-f]+$/iu.test(value);
 const nodeStringAllowance = (narrowing: string) =>
@@ -606,12 +606,11 @@ export class BinaryNinjaOperationRunner {
         address: chunkAddress,
         length: chunkLength,
       });
-      const read = binaryNinjaMemoryReadSchema.parse(reply.structured);
-      if (read.address !== chunkAddress || read.bytesRead !== chunkLength)
-        throw new AnalysisProtocolError(
-          `Binary Ninja read ${String(read.bytesRead)} of ${String(chunkLength)} bytes at ${chunkAddress}.`,
-        );
-      Buffer.from(read.hex, "hex").copy(bytes, offset);
+      parseBinaryNinjaMemoryRead(
+        reply.structured,
+        chunkAddress,
+        chunkLength,
+      ).copy(bytes, offset);
       offset += chunkLength;
     }
     return bytes;

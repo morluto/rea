@@ -118,7 +118,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
     args: Readonly<Record<string, JsonValue>>;
   }[] = [];
   tools: string[] = [...BINARY_NINJA_REQUIRED_TOOLS];
-  connects = 0;
+  connected = false;
   closes = 0;
   pageSize = 1000;
   analysisState = "IdleState";
@@ -210,7 +210,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
   }
 
   async connect() {
-    this.connects++;
+    this.connected = true;
     return [...this.tools];
   }
 
@@ -219,6 +219,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
   }
 
   async close() {
+    this.connected = false;
     this.closes++;
   }
 

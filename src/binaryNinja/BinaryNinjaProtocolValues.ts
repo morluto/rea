@@ -3,7 +3,11 @@ import { normalize } from "node:path";
 import { z } from "zod";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 import { setJsonProperty } from "../kernel/setJsonProperty.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import {
+  jsonObjectSchema,
+  jsonValueSchema,
+  type JsonValue,
+} from "../domain/jsonValue.js";
 
 export const binaryNinjaAddressSchema = z
   .string()
@@ -229,15 +233,16 @@ export const binaryNinjaActiveViewSchema = z
   .object({ binaryView: binaryNinjaViewSchema.nullable() })
   .passthrough();
 
-export const binaryNinjaSetActiveSchema = z
-  .object({ binaryView: binaryNinjaViewSchema, changed: z.boolean() })
-  .passthrough();
+export const binaryNinjaSetActiveSchema = z.object({
+  binaryView: jsonObjectSchema,
+  changed: z.boolean(),
+});
 
 export const binaryNinjaHexBytesSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{2})*$/iu, "Expected complete hexadecimal byte pairs.");
 
-export const binaryNinjaMemoryReadSchema = z
+const binaryNinjaMemoryReadSchema = z
   .object({
     address: binaryNinjaAddressSchema,
     bytesRead: z.number().int().nonnegative(),
@@ -248,6 +253,19 @@ export const binaryNinjaMemoryReadSchema = z
     path: ["hex"],
     message: "Binary Ninja memory hex must contain exactly bytesRead bytes.",
   });
+
+export const parseBinaryNinjaMemoryRead = (
+  value: unknown,
+  address: string,
+  length: number,
+): Buffer => {
+  const read = binaryNinjaMemoryReadSchema.parse(value);
+  if (read.address !== address || read.bytesRead !== length)
+    throw new AnalysisProtocolError(
+      `Binary Ninja returned ${String(read.bytesRead)} bytes at ${read.address} for a request for ${String(length)} bytes at ${address}.`,
+    );
+  return Buffer.from(read.hex, "hex");
+};
 
 export const binaryNinjaAnalysisStatusSchema = z
   .object({

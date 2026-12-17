@@ -14,6 +14,7 @@ import {
   RecordingBinaryNinjaMcp,
   renderBinaryNinjaTable,
 } from "../../tests/fixtures/binaryNinjaMcp.js";
+import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -126,6 +127,114 @@ it.each([
 );
 
 describe("Binary Ninja target binding", () => {
+  it("retains the original view fields in evidence alongside validated addresses", async () => {
+    const { client, producer } = await fixture();
+    Object.defineProperty(producer.views[0], "__proto__", {
+      value: "reported",
+      enumerable: true,
+    });
+    producer.views[0]!.start = "0x00400000";
+    try {
+      const execution = await value(client, "list_procedures");
+      const raw = jsonObjectSchema.parse(execution.rawResult);
+      for (const key of ["view_before", "view_after"]) {
+        const view = jsonObjectSchema.parse(raw[key]);
+        expect(Object.entries(view)).toContainEqual(["__proto__", "reported"]);
+        expect(view.start).toBe("0x00400000");
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("checks that a cached open item still belongs to the target before reading it", async () => {
+    const { client, producer } = await fixture();
+    try {
+      await value(client, "health");
+      const path = producer.openPath;
+      producer.openPath += ".other";
+      const start = producer.calls.length;
+      expect(await client.execute("list_procedures", {})).toMatchObject({
+        ok: false,
+        error: { diagnostics: { reason: "target_not_open" } },
+      });
+      expect(
+        producer.calls.slice(start).map((call) => call.name),
+      ).not.toContain("bn_memory_read");
+      producer.openPath = path;
+      expect((await value(client, "list_procedures")).result).toHaveLength(2);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("retains only partial evidence when the path changes during analysis", async () => {
+    const { client, producer } = await fixture();
+    producer.beforeCall = (name) => {
+      if (name === "bn_function_list") producer.openPath += ".other";
+    };
+    try {
+      expect(await client.execute("list_procedures", {})).toMatchObject({
+        ok: false,
+        error: {
+          operation: "verify_target",
+          diagnostics: { reason: "target_not_open" },
+          partialObservation: {
+            normalized_result: { target_binding: { status: "not_verified" } },
+          },
+        },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rediscovers view handles after the connection is retired", async () => {
+    const { client, producer } = await fixture();
+    try {
+      await value(client, "health");
+      producer.connected = false;
+      producer.views[0]!.handle = "new-session";
+      expect((await value(client, "list_procedures")).result).toHaveLength(2);
+      expect(producer.connected).toBe(true);
+      expect(producer.active).toBe("new-session");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each(["completed", "failed"])(
+    "preserves a GUI switch during a %s final Raw read",
+    async (mode) => {
+      const { client, producer } = await fixture();
+      producer.active = "view_2";
+      producer.views.push({
+        ...producer.views[0]!,
+        handle: "user-selection",
+        recommended: false,
+      });
+      const original = producer.call.bind(producer);
+      let reads = 0;
+      producer.call = async (name, args) => {
+        const reply = await original(name, args);
+        if (name === "bn_memory_read" && ++reads === 2) {
+          producer.active = "user-selection";
+          if (mode === "failed") throw new AnalysisProtocolError("read failed");
+        }
+        return reply;
+      };
+      try {
+        expect(await client.execute("list_procedures", {})).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisProtocolError" },
+        });
+      } finally {
+        await client.close();
+      }
+      expect(producer.active).toBe("user-selection");
+    },
+  );
+
   it.each(["view_1", "view_2"])(
     "refuses %s when selection reports a different open item than the inventory",
     async (handle) => {
@@ -631,29 +740,28 @@ describe("Binary Ninja operations", () => {
     );
   });
 
-  it("rejects a malformed instruction between valid lines", async () => {
-    const { client, producer } = await fixture();
-    producer.functions[0] = {
-      ...producer.functions[0]!,
-      disassembly: [
-        "0x401000  push    rbp",
-        "0x401001\tcall    helper",
-        "0x401006  ret",
-      ],
-    };
-    try {
-      expect(
-        await client.execute("read_function_instructions", {
-          procedure: "main",
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisProtocolError" },
-      });
-    } finally {
-      await client.close();
-    }
-  });
+  it.each(["0x401001\tcall    helper", "0x401001  ", "0x401001     "])(
+    "rejects a malformed instruction between valid lines: %j",
+    async (line) => {
+      const { client, producer } = await fixture();
+      producer.functions[0] = {
+        ...producer.functions[0]!,
+        disassembly: ["0x401000  push    rbp", line, "0x401006  ret"],
+      };
+      try {
+        expect(
+          await client.execute("read_function_instructions", {
+            procedure: "main",
+          }),
+        ).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisProtocolError" },
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
 });
 
 describe("Binary Ninja relationships, strings and dossiers", () => {

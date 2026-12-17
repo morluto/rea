@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 import {
   binaryNinjaPageSchema,
-  binaryNinjaMemoryReadSchema,
+  parseBinaryNinjaMemoryRead,
   parseBinaryNinjaCodeBlock,
   parseBinaryNinjaDocument,
   parseBinaryNinjaFunctionReferences,
@@ -181,19 +181,32 @@ it.each([
   { bytesRead: 1, hex: "4142" },
   { bytesRead: 1, hex: "" },
 ])("rejects memory replies with inconsistent hex length: %j", (read) => {
-  expect(
-    binaryNinjaMemoryReadSchema.safeParse({ address: "0x500000", ...read })
-      .success,
-  ).toBe(false);
+  expect(() =>
+    parseBinaryNinjaMemoryRead(
+      { address: "0x500000", ...read },
+      "0x500000",
+      read.bytesRead,
+    ),
+  ).toThrow(/bytesRead/u);
 });
-it.each([
-  { bytesRead: 0, hex: "" },
-  { bytesRead: 2, hex: "41FF" },
-])("accepts memory replies with exact byte counts: %j", (read) => {
+it.each(["", "41FF"])("decodes the exact requested memory bytes: %s", (hex) => {
+  const bytesRead = hex.length / 2;
   expect(
-    binaryNinjaMemoryReadSchema.safeParse({ address: "0x500000", ...read })
-      .success,
-  ).toBe(true);
+    parseBinaryNinjaMemoryRead(
+      { address: "0x00500000", bytesRead, hex },
+      "0x500000",
+      bytesRead,
+    ).toString("hex"),
+  ).toBe(hex.toLowerCase());
+});
+it("reports both addresses for a memory read from the wrong location", () => {
+  expect(() =>
+    parseBinaryNinjaMemoryRead(
+      { address: "0x500002", bytesRead: 1, hex: "41" },
+      "0x500000",
+      1,
+    ),
+  ).toThrow(/0x500002.*0x500000/u);
 });
 
 it.each([

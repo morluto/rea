@@ -36,6 +36,7 @@ export interface BinaryNinjaToolReply {
 }
 
 export interface BinaryNinjaMcpConnection {
+  readonly connected: boolean;
   connect(signal?: AbortSignal): Promise<readonly string[]>;
   call(
     name: string,
@@ -130,10 +131,16 @@ export const createBinaryNinjaMcpConnection = (
   config: BinaryNinjaConfiguration,
 ): BinaryNinjaMcpConnection => {
   let client: StructuredContentMcpClient | undefined;
-  let connected = false;
+  let initialized = false;
   const headers = new Headers(mcpRequestHeaderEntries(config.headers));
   const redact = createBinaryNinjaRedactor(headers);
   let httpResponseFailure: McpHttpResponseFailure | undefined;
+  const activeClient = () =>
+    initialized &&
+    httpResponseFailure === undefined &&
+    client?.transport !== undefined
+      ? client
+      : undefined;
   const throwIfCancelled = (
     operation: string,
     signal: AbortSignal | undefined,
@@ -193,7 +200,7 @@ export const createBinaryNinjaMcpConnection = (
         failure(cause, "binary_ninja_mcp_close", undefined),
       );
     client = undefined;
-    connected = false;
+    initialized = false;
     httpResponseFailure = undefined;
   };
   const initialize = async (signal?: AbortSignal) => {
@@ -242,7 +249,7 @@ export const createBinaryNinjaMcpConnection = (
         });
       if (deadline.interruption === "timeout") throw timeout(operation);
       throwIfCancelled(operation, signal);
-      connected = true;
+      initialized = true;
       return next;
     } finally {
       startupSignal = undefined;
@@ -250,10 +257,12 @@ export const createBinaryNinjaMcpConnection = (
     }
   };
   return {
+    get connected() {
+      return activeClient() !== undefined;
+    },
     async connect(signal) {
       throwIfCancelled("binary_ninja_mcp_connect", signal);
-      const session =
-        connected && client !== undefined ? client : await initialize(signal);
+      const session = activeClient() ?? (await initialize(signal));
       const names: string[] = [];
       const cursors = new Set<string>();
       let cursor: string | undefined;
@@ -280,9 +289,10 @@ export const createBinaryNinjaMcpConnection = (
     },
     async call(name, args, signal) {
       throwIfCancelled(name, signal);
-      if (!connected || client === undefined)
+      const session = activeClient();
+      if (session === undefined)
         throw new AnalysisProtocolError("Binary Ninja MCP is not connected.");
-      const result = await client
+      const result = await session
         .callTool({ name, arguments: { ...args } }, options(signal))
         .catch((cause: unknown) => failure(cause, name, signal));
       try {

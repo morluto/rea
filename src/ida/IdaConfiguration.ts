@@ -56,15 +56,19 @@ const registrationSchema = z
       .object({
         ...common,
         type: z.literal("http").optional(),
-        url: z.url().refine((value) => {
-          const url = new URL(value);
-          return (
-            ["http:", "https:"].includes(url.protocol) &&
-            LOCAL_IDA_HTTP_HOSTS.has(url.hostname) &&
-            url.username === "" &&
-            url.password === ""
-          );
-        }, "IDA MCP must use a local HTTP endpoint without URL credentials"),
+        url: z
+          .string()
+          .trim()
+          .refine((value) => {
+            const url = URL.parse(value);
+            if (url === null) return false;
+            return (
+              ["http:", "https:"].includes(url.protocol) &&
+              LOCAL_IDA_HTTP_HOSTS.has(url.hostname) &&
+              url.username === "" &&
+              url.password === ""
+            );
+          }, "IDA MCP must use a local HTTP endpoint without URL credentials"),
         headers: jsonRecordSchema(z.string()).default({}),
       })
       .strict(),

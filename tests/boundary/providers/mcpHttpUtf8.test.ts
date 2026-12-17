@@ -287,7 +287,7 @@ it.each(
         _tag: "AnalysisProtocolError",
       });
       fixture.setFault("valid", method);
-      if (provider !== "jeb") {
+      if (provider === "ida") {
         await connection.close();
         connection = createConnection(provider, fixture.endpoint);
       }
@@ -302,6 +302,25 @@ it.each(
     }
   },
 );
+
+it("reconnects the same Binary Ninja adapter after a malformed tool response", async () => {
+  const fixture = await startFixture("json");
+  const connection = createConnection("binary-ninja", fixture.endpoint);
+  try {
+    await connection.connect();
+    fixture.setFault("invalid");
+    await expect(connection.call()).rejects.toThrow("not valid UTF-8");
+    fixture.setFault("valid");
+    await connection.connect();
+    expect(
+      fixture.methods.filter((method) => method === "initialize"),
+    ).toHaveLength(2);
+    expect(await connection.call()).toEqual({ ...payload, text: "café" });
+  } finally {
+    await connection.close();
+    await fixture.close();
+  }
+});
 
 it.each(["json", "sse"] as const)(
   "retains a completed JEB observation after a malformed %s catalog refresh and reconnects",

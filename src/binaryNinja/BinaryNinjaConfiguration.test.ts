@@ -24,6 +24,18 @@ afterEach(() => {
 });
 
 describe("Binary Ninja registration ownership", () => {
+  it("reports an invalid endpoint as a registration error without retaining URL credentials", async () => {
+    const { path } = await fixture();
+    await writeFile(path, JSON.stringify({ url: "http://user:secret@[" }));
+    const result = await readBinaryNinjaConfiguration(path, { resourceScope });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/url/i) },
+    });
+    if (!result.ok)
+      expect(JSON.stringify(result.error.cause)).not.toContain("secret");
+  });
+
   it("rejects malformed UTF-8 in an endpoint without exposing credentials", async () => {
     const { path } = await fixture();
     await writeFile(

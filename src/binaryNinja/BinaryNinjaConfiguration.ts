@@ -10,7 +10,8 @@ import { err, ok, type Result } from "../domain/result.js";
 export const BINARY_NINJA_DEFAULT_MAX_INPUT_BYTES = 256 * 1024 * 1024;
 
 const loopbackUrl = (value: string): boolean => {
-  const url = new URL(value);
+  const url = URL.parse(value);
+  if (url === null) return false;
   return (
     ["http:", "https:"].includes(url.protocol) &&
     ["127.0.0.1", "[::1]"].includes(url.hostname) &&
@@ -25,7 +26,8 @@ const registrationSchema = z
   .object({
     type: z.literal("http").optional(),
     url: z
-      .url()
+      .string()
+      .trim()
       .refine(
         loopbackUrl,
         "Binary Ninja MCP must use a 127.0.0.1 or [::1] HTTP endpoint without URL credentials, query, or fragment",
