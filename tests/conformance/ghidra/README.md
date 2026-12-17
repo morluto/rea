@@ -64,10 +64,11 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
 - `ReaComputedCallCoverageProbe.java` decodes source-owned x86-64 calls
   through a writable slot, a register and a direct target, injects only the
   slot call's recorded `COMPUTED_CALL` target, and reads callees through the
-  production bridge. The recorded target stays an observed callee while callee
-  coverage is `partial` and names the call site; the targetless call stays
-  `partial` without that candidate limitation, and the direct call stays
-  `complete`. The `ghidra-bridge-sources` CI job runs it; the bytes are never
+  production bridge. The slot case reports `complete` coverage of the recorded
+  target. Callee discovery stays `unknown` and names the site. The targetless
+  call has `partial` coverage and the direct call has `complete` coverage.
+  Incoming coverage can also be complete with unknown caller discovery.
+  The `ghidra-bridge-sources` CI job runs it. The bytes are never
   executed. It does not establish which references Ghidra's own analysis
   records for other slot shapes.
 - `ReaParameterListProbe.java` decompiles source-owned x86-64 functions, two
