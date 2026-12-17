@@ -14,7 +14,7 @@ import type {
   JavaScriptRuntimeLocation,
   JavaScriptRuntimeTargetLocation,
 } from "../domain/javascript/javascriptRuntimeObservation.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { isLosslessNodeDiscoveryPath } from "./nodeDiscoveryPath.js";
 import {
   authorizedElectronFile,
@@ -34,7 +34,7 @@ export const throwIfRuntimeObservationCancelled = (
     | "observe_javascript_runtime"
     | "list_javascript_runtime_targets" = "observe_javascript_runtime",
 ): void => {
-  if (signal?.aborted === true) throw cancelledBy(operation, signal);
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
 };
 
 export const inspectorExclusionKey = (

@@ -5,6 +5,7 @@ import {
   analysisSnapshotSchema,
   type AnalysisSnapshotEntry,
   analysisQueryId,
+  evidenceMatchesEntry,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
   snapshotBinding,
@@ -18,7 +19,11 @@ import {
   ANALYSIS_SNAPSHOT_TARGET,
 } from "./analysisSnapshot.fixture.js";
 import { createAnalysisProfile } from "./analysisProfile.js";
-import { createEvidence, evidenceSubject } from "./evidence.js";
+import {
+  createEvidence,
+  evidenceSubject,
+  immutableEvidence,
+} from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import {
   createEvidenceBundle,
@@ -850,6 +855,26 @@ describe("analysis snapshot Evidence binding", () => {
 });
 
 describe("analysis snapshot payload ownership", () => {
+  it("tracks changes on mutable copies independently of the sealed content proof", () => {
+    const { snapshot, current } = snapshotWithHistoricalEvidence();
+    const restored = immutableAnalysisSnapshot(snapshot);
+    const entry = restored.entries[0];
+    if (entry === undefined) throw new Error("Missing restored entry");
+    const evidence = immutableEvidence(current);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+
+    const editableEntry = structuredClone(entry);
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(true);
+    editableEntry.execution.limitations.push("changed");
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(false);
+
+    const editableEvidence = structuredClone(evidence);
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(true);
+    editableEvidence.normalized_result = { summary: "edited" };
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(false);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+  });
+
   it.each(["provider", "workflow"] as const)(
     "shares authenticated %s payloads only in immutable snapshots",
     (kind) => {
