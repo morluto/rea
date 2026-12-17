@@ -43,6 +43,7 @@ import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
+import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
@@ -57,6 +58,7 @@ import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
+import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
 import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
@@ -843,12 +845,32 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "windows-prefetch": container("windows-prefetch", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Windows Prefetch inventory reports the recorded executable name, its name hash, the declared file size beside the observed size, the recorded run count and whether a last-run timestamp is present. The timestamp value, the volume list and the read-ahead file list are not decoded; MAM-compressed containers are identified without being decoded, and nothing is executed or read from a live endpoint.",
+    createReader: (path, options) =>
+      new WindowsPrefetchArtifactReader(path, sourceOf(options)),
+  }),
   "apple-img4": container("apple-img4", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Image4 inventory reports IM4P, IM4M and IMG4 structure. Payload bytes are ranged as stored. Keybags are reported and not decrypted. Signatures and certificates are not checked. Compressed payloads are not expanded.",
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
+  }),
+  "apple-pef": container("apple-pef", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "PEF inventory reports Joy!peff container headers, section headers and CFM loader import/export tables and serves stored section bytes. Pattern-initialized data (pidata) is not expanded, relocations are not applied, and code is not executed.",
+    createReader: (path, options) =>
+      new ApplePefArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "mql-program": container("mql-program", {
     ...EXTRACTABLE_ROLE_CONTAINER,

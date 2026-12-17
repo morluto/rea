@@ -96,8 +96,8 @@ export class InvestigationRecords
     return this.#evidence.export();
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return this.#evidence.evidenceInspectionRecords();
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    return this.#evidence.evidenceInspectionRecords(operation);
   }
 
   immutableEvidenceBundle(): EvidenceBundle {

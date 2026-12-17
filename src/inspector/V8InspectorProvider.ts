@@ -21,6 +21,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
@@ -464,7 +465,7 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
           cleanupFailure = cause;
         }
     }
-    if (options.signal?.aborted === true && outcome?.ok === true) {
+    if (isAborted(options.signal) && outcome?.ok === true) {
       const cancellation = cancelledBy(
         "observe_javascript_runtime",
         options.signal,
