@@ -54,17 +54,17 @@ jobs:
           '
           cli=./node_modules/.bin/rea
           "$cli" --version
-          node_fixture=$(node -p 'process.execPath')
-          if ! "$cli" inspect-elf-dependencies "$node_fixture" --json > node-elf.json; then
-            printf 'Node ELF inspection returned an error in %s\n' "$VARIANT"
-            head -c 3000 node-elf.json
-            printf '\n'
-          fi
           elf_status=0
           "$cli" inspect-elf-dependencies /bin/busybox --json > elf.json || elf_status=$?
           if [ "$elf_status" -eq 0 ]; then
-            node -e 'const x = require("./elf.json"); require("node:assert/strict").equal(x.operation, "inspect_elf_dependencies")'
-            printf 'BusyBox ELF inspection passed in %s\n' "$VARIANT"
+            node -e '
+              const assert = require("node:assert/strict");
+              const { parameters, normalized_result } = require("./elf.json");
+              assert.equal(parameters.path, "/bin/busybox");
+              assert.equal(normalized_result.format, "elf64");
+              assert.ok(Array.isArray(normalized_result.needed));
+            ' || elf_status=$?
+            if [ "$elf_status" -eq 0 ]; then printf 'BusyBox ELF inspection passed in %s\n' "$VARIANT"; fi
           else
             head -c 3000 elf.json
             printf '\n'
