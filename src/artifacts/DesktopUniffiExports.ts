@@ -3,38 +3,20 @@ import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "../domain/binaryContainer.js";
 import type { ByteSource } from "../domain/byteSource.js";
 import { parseNativeExportsFromHandle } from "../domain/native/nativeExportParser.js";
 
-/** Export inventories larger than this are not searched for UniFFI names. */
 export const UNIFFI_EXPORT_SCAN_BYTES = 256 * 1024;
-/** Libraries that export more names than this are not searched. */
 export const UNIFFI_EXPORT_SCAN_NAMES = 8192;
-/** Reads are served from aligned blocks, so names that share one cost one range. */
 const SCAN_BLOCK_BYTES = 16 * 1024;
-/**
- * Bytes the reader may hand the parser, cached reads included; repeated name
- * pointers into the same blocks stop here.
- */
 const SCAN_SERVED_BYTES = 16 * UNIFFI_EXPORT_SCAN_BYTES;
-/** Reads between yields to the event loop. */
 const READS_PER_PAUSE = 64;
 const CONTRACT_PREFIX = "ffi_";
 const CONTRACT_SUFFIX = "_uniffi_contract_version";
 
-/** The scan's own byte ceiling; reaching it skips the library. */
 class ScanBound extends Error {}
 
-/** A UniFFI library's namespace, null when only metadata symbols name it. */
 export interface UniffiExportConvention {
   readonly namespace: string | null;
 }
 
-/**
- * Searches a PE image's exported names for UniFFI scaffolding through the
- * shared export reader. `read` is the caller's budgeted reader; its failures
- * propagate. A malformed export directory, or one above the scan's ceilings,
- * yields null: the convention is a discovery hint, not a validation.
- * `pause` yields to the event loop and honours the caller's cancellation; it
- * runs at the parser's checkpoints and between batches of reads.
- */
 export const findUniffiExportConvention = async (
   read: (offset: number, bytes: number) => Promise<Buffer>,
   size: number,
@@ -85,7 +67,6 @@ export const findUniffiExportConvention = async (
   try {
     exports = await parseNativeExportsFromHandle(
       source,
-      // Only the names are kept; the inventory's artifact identity is unused.
       { path, sha256: "0".repeat(64), bytes: size },
       pause,
       {

@@ -533,7 +533,6 @@ it("finishes EOF drain when cancellation preceded the response write", async () 
   const sending = transport.send({ jsonrpc: "2.0", id: 1, result: {} });
   stdin.end();
   try {
-    // Let the EOF drain check run while the write is still held.
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);

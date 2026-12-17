@@ -28,18 +28,8 @@ interface ManagedPeFixtureOptions {
   }[];
   readonly fieldName?: string;
   readonly fieldSignature?: Buffer;
-  /** Field rows; the last TypeDef owns them all, as with MethodDef rows. */
   readonly fieldRowCount?: number;
-  /**
-   * Field rows owned by the first TypeDef; the last TypeDef owns the rest.
-   * Lets a test select a type with a few members while the bulk of the
-   * member inventory stays on another type.
-   */
   readonly firstTypeFieldRowCount?: number;
-  /**
-   * Give every Field, MethodDef and MemberRef row its own name, like a real
-   * assembly, instead of sharing one name across all rows.
-   */
   readonly distinctMemberNames?: boolean;
   readonly ilBody?: Buffer;
   /** InterfaceImpl rows as [TypeDef row, TypeDefOrRef coded interface]. */
@@ -49,7 +39,6 @@ interface ManagedPeFixtureOptions {
   readonly metadataExtraData?: number;
   readonly metadataValidMaskExtra?: bigint;
   readonly methodRowCount?: number;
-  /** MethodDef rows owned by the first TypeDef; the last TypeDef owns the rest. */
   readonly firstTypeMethodRowCount?: number;
   readonly methodName?: string;
   readonly methodFlags?: number;
@@ -61,18 +50,12 @@ interface ManagedPeFixtureOptions {
   readonly memberRefParentRaw?: number;
   readonly memberRefRowCount?: number;
   readonly memberRefName?: string;
-  /** One name per MemberRef row; overrides memberRefName and the row count. */
   readonly memberRefNames?: readonly string[];
   readonly memberRefSignature?: Buffer;
-  /** Raw MethodDefOrRef coded values, one MethodSpec row each. */
   readonly methodSpecMethods?: readonly number[];
-  /** Instantiation blob shared by every MethodSpec row. */
   readonly methodSpecInstantiation?: Buffer;
-  /** StandAloneSig LocalVarSig blobs, one row each. */
   readonly standaloneSignatures?: readonly Buffer[];
-  /** TypeSpec signature blobs, one TypeSpec row each. */
   readonly typeSpecSignatures?: readonly Buffer[];
-  /** Raw ResolutionScope coded value of the TypeRef row; null by default. */
   readonly typeRefScopeRaw?: number;
   readonly mvid?: Buffer;
   readonly pinvoke?: {
@@ -85,7 +68,6 @@ interface ManagedPeFixtureOptions {
   readonly references?: readonly string[];
   readonly resourceImplementationRaw?: number;
   readonly resourceData?: Buffer;
-  /** Embedded resources after `Fixture.resources`, in directory order. */
   readonly extraResources?: readonly {
     readonly name: string;
     readonly data: Buffer;
@@ -93,16 +75,12 @@ interface ManagedPeFixtureOptions {
   readonly targetFramework?: string | null;
   readonly typeName?: string;
   readonly typeNamespace?: string;
-  /** NestedClass rows as [nested, enclosing] TypeDef rows. */
   readonly nestedTypes?: readonly (readonly [number, number])[];
-  /** TypeRef rows after the TargetFrameworkAttribute row, from row 2. */
   readonly typeReferences?: readonly {
     readonly namespace: string;
     readonly name: string;
-    /** TypeRef row of the enclosing type, for a nested type. */
     readonly enclosingRow?: number;
   }[];
-  /** Raw #US stream bytes; omitted means the metadata has no #US stream. */
   readonly userStringHeap?: Buffer;
   readonly tableStreamName?: "#~" | "#-";
   readonly competingTableStream?: "distinct" | "alias" | "outside-root";
@@ -147,7 +125,6 @@ class BlobHeap {
   }
 }
 
-/** Describe fixture bytes as the managed PE target consumed by static inspectors. */
 export const managedPeFixtureTarget = (
   bytes: Buffer,
   path = "/fixture.exe",
@@ -387,7 +364,6 @@ const customAttributeRow = ({
 const fixtureResourceData = (options: ManagedPeFixtureOptions): Buffer =>
   options.resourceData ?? Buffer.from("resource-data");
 
-/** Directory offsets of the extra resources, after `Fixture.resources`. */
 const fixtureResourceOffsets = (options: ManagedPeFixtureOptions): number[] => {
   let offset = 4 + fixtureResourceData(options).length;
   return (options.extraResources ?? []).map(({ data }) => {
@@ -612,7 +588,6 @@ const repeatedRows = (
   createRow: () => Buffer,
 ): readonly Buffer[] => Array.from({ length: count }, createRow);
 
-/** One name per row when distinct names were generated, else the shared name. */
 const cycleName = (names: readonly number[], index: number): number => {
   const name = names[index % names.length];
   if (name === undefined) throw new Error("Fixture name list is empty");
@@ -991,7 +966,6 @@ const fixtureMetadataRows = ({
   return rows;
 };
 
-/** Blob indexes for the MemberRef and optional spec rows; defaults leave the heap unchanged. */
 const referenceBlobIndexes = (
   blobs: BlobHeap,
   options: ManagedPeFixtureOptions,
@@ -1005,7 +979,6 @@ const referenceBlobIndexes = (
   typeSpecSignatures: (options.typeSpecSignatures ?? []).map((signature) =>
     blobs.add(signature),
   ),
-  // Defaults to GENERICINST with one string type argument.
   methodSpecInstantiation:
     options.methodSpecMethods === undefined
       ? 0
@@ -1271,7 +1244,6 @@ const buildManagedFixtureImage = (
   return image;
 };
 
-/** Build a source-owned PE32/CLI fixture without committing compiled binaries. */
 export const buildManagedPeFixture = (
   options: ManagedPeFixtureOptions = {},
 ): Buffer =>
@@ -1279,7 +1251,6 @@ export const buildManagedPeFixture = (
     buildManagedFixtureMetadata(options, methodRva),
   );
 
-/** Two attribute classes whose pointer-table slots can reorder physical members. */
 export const buildManagedMemberPointerFixture = (
   options: {
     readonly fieldPointers?: readonly number[] | null;
@@ -1291,7 +1262,6 @@ export const buildManagedMemberPointerFixture = (
     options.fieldPointers === undefined ? [2, 1] : options.fieldPointers;
   const methodPointers =
     options.methodPointers === undefined ? [2, 1] : options.methodPointers;
-  // Both instance constructors call System.Attribute::.ctor(), then return.
   const body = Buffer.from([0x1e, 0x02, 0x28, 0x01, 0, 0, 0x0a, 0x2a]);
   const image = buildManagedFixtureImage({ ilBody: body }, (methodRva) => {
     const strings = new StringHeap();
@@ -1315,7 +1285,6 @@ export const buildManagedMemberPointerFixture = (
     const attributeValue = blobs.add(fixedStringAttributeBlob("fixture"));
     const rows = new Map<number, readonly Buffer[]>([
       [0, [moduleRow(moduleName, 2, 2)]],
-      // ResolutionScope selects AssemblyRef 1, which contains System.Attribute.
       [
         1,
         [
@@ -1371,7 +1340,6 @@ export const buildManagedMemberPointerFixture = (
           }),
         ],
       ],
-      // The assembly attribute constructor is physical MethodDef row 1.
       [
         12,
         [
@@ -1400,20 +1368,11 @@ export const buildManagedMemberPointerFixture = (
       options.streamName ?? "#-",
     );
   });
-  // The shared PE shell defaults to an executable; this fixture is a DLL.
   image.writeUInt16LE(image.readUInt16LE(0x84 + 18) | 0x2000, 0x84 + 18);
   image.writeUInt32LE(0, 0x0200 + 20);
   return image;
 };
 
-/**
- * Two top-level types A and B, each enclosing a nested type named Inner with
- * one method M and one field F; the first Inner also encloses Leaf with a
- * method M. Every method shares the fixture body. Swapping the enclosing
- * types keeps every row but moves each Inner, with its Leaf, under the other
- * top-level type. NestedClass rows pair a nested TypeDef row with its
- * enclosing row and may be replaced to exercise malformed metadata.
- */
 export const buildManagedNestedTypeFixture = ({
   swapEnclosing = false,
   nestedClassRows,
@@ -1446,7 +1405,6 @@ export const buildManagedNestedTypeFixture = ({
     const runtimeName = strings.add("System.Runtime");
     const methodSignature = blobs.add(Buffer.from([0x20, 0, 0x08]));
     const fieldSignature = blobs.add(Buffer.from([0x06, 0x08]));
-    // TypeDef rows 4 and 5 own one method and one field each; row 6 owns a method.
     const memberList = [1, 1, 1, 1, 2, 3];
     const rows = new Map<number, readonly Buffer[]>([
       [0, [moduleRow(moduleName, 2, 2)]],
@@ -1527,13 +1485,11 @@ export const buildManagedNestedTypeFixture = ({
       blob: blobs.toBuffer(),
     });
   });
-  // The shared PE shell defaults to an executable; this fixture is a DLL.
   image.writeUInt16LE(image.readUInt16LE(0x84 + 18) | 0x2000, 0x84 + 18);
   image.writeUInt32LE(0, 0x0200 + 20);
   return image;
 };
 
-/** Build a syntactically valid PE32 fixture with no CLI directory. */
 export const buildNativePeFixture = (
   options: Pick<ManagedPeFixtureOptions, "references"> = {},
 ): Buffer => {

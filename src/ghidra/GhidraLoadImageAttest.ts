@@ -40,13 +40,11 @@ type NativeLoadImageAttestationInput = {
   >;
   readonly mapSessionError: (failure: GhidraSessionError) => AnalysisError;
   readonly nativeAotResult?: NativeAotPeResult | undefined;
-  /** Import language committed by the profile; DOL attestation expects it. */
   readonly languageOverride?: GhidraLanguageOverride | undefined;
   readonly comSelection?: GhidraComImportSelection | undefined;
   readonly signal?: AbortSignal | undefined;
 };
 
-/** Consume one typed comparison, retaining completed facts after the last awaited work. */
 export const attestGhidraNativeLoadImage = async (
   input: NativeLoadImageAttestationInput,
 ): Promise<Result<NativeLoadImage, AnalysisError>> => {
@@ -92,7 +90,6 @@ const compareLoadImage = async (
     nativeAotResult,
     signal,
   } = input;
-  // These formats have no additional source work; retain already-derived PE facts.
   if (
     target.format === "pe" ||
     !isGhidraVerifiedLoadImageFormat(target.format)

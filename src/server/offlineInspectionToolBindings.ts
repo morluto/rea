@@ -76,10 +76,6 @@ const applicationSummary = (service: {
   summary: (input, options) => service.inspect(input, options),
 });
 
-/**
- * MCP bindings for offline single-artifact inspection services (binary
- * diagnostics, language/runtime packages, archives, and databases).
- */
 export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   byteEntropy: ((service) => ({
     inspect_byte_entropy: {

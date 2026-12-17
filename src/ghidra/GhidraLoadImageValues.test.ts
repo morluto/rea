@@ -79,7 +79,6 @@ it("addresses wrapped DOS header segments at the loaded module", () => {
   bytes.writeUInt16LE(1, 6);
   bytes.writeUInt16LE(0x0102, 28);
   bytes.writeUInt16LE(0xfff0, 30);
-  // Loaded at segment 0x1000, the module starts at linear 0x10000.
   expect(
     prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
   ).toMatchObject({
@@ -565,8 +564,8 @@ it("derives duplicate and aliased DOS records from the same original word", () =
   bytes.writeUInt16LE(3, 6);
   bytes.writeUInt16LE(4, 8);
   bytes.writeUInt16LE(28, 24);
-  bytes.writeUInt32LE(0x10000, 28); // 0001:0000
-  bytes.writeUInt32LE(0x10, 32); // 0000:0010
+  bytes.writeUInt32LE(0x10000, 28);
+  bytes.writeUInt32LE(0x10, 32);
   bytes.writeUInt32LE(0x10, 36);
   bytes.set([1, 0, 2], 80);
   const before = Buffer.from(bytes);

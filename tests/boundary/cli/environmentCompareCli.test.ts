@@ -163,7 +163,6 @@ describe("rea environment-compare difference coverage", () => {
   );
 });
 
-/** The books environment and a probe of the application re-seeded under other ids, written as Evidence files. */
 const writeCompareFiles = async (root: string) => {
   const fixture = environmentStateServeFixture(timedCaptureEvidence(BOOK_ROWS));
   const first = book(101, "First Book", "2026-10-20T09:00:00Z");
@@ -184,7 +183,6 @@ const writeCompareFiles = async (root: string) => {
   return paths;
 };
 
-/** The exact chronology and clock-format probes share one unchanged source capture. */
 const writeExactClockFiles = async (
   root: string,
 ): Promise<Map<string, string>> => {
@@ -253,7 +251,6 @@ const writeExactClockFiles = async (
   return originals;
 };
 
-/** Capture-confirmed generated writes and literal/clock probes, retained as unchanged Evidence files. */
 const writeValueContextFiles = async (
   root: string,
 ): Promise<Map<string, string>> => {

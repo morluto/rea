@@ -3,11 +3,14 @@ import {
   scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
-import { stepConditionValue } from "../../support/workflowSteps.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -29,19 +32,7 @@ const workflow = async (filename = "ci.yml") =>
           .object({
             needs: z.union([z.string(), z.array(z.string())]).optional(),
             if: z.string().optional(),
-            steps: z
-              .array(
-                z
-                  .object({
-                    run: z.string().optional(),
-                    if: z.string().optional(),
-                    uses: z.string().optional(),
-                    with: z.record(z.string(), z.unknown()).optional(),
-                    env: z.record(z.string(), z.string()).optional(),
-                  })
-                  .passthrough(),
-              )
-              .optional(),
+            steps: stepsSchema.element.passthrough().array().optional(),
           })
           .passthrough(),
       ),
@@ -58,16 +49,7 @@ const workflow = async (filename = "ci.yml") =>
 const evaluateCondition = (
   condition: string,
   context: Record<string, unknown>,
-): boolean =>
-  z
-    .boolean()
-    .parse(
-      runInNewContext(
-        condition.startsWith("${{") ? condition.slice(3, -2) : condition,
-        context,
-        { timeout: 1_000 },
-      ),
-    );
+): boolean => z.boolean().parse(conditionValue(condition, context));
 
 it("fetches historical durations when portable tests can use them", async () => {
   const steps = (await workflow()).build!.steps!;
@@ -278,6 +260,33 @@ it("retains available quality diagnostics after failure without keeping canceled
   expect(options["if-no-files-found"]).toBe("warn");
 });
 
+it("skips routing after cancelled title runs and keeps the other routing events", async () => {
+  const { route } = await workflow("labeler.yml");
+  const condition = z.string().parse(route?.if);
+  const routes = (
+    eventName: string,
+    trigger?: { event: string; conclusion: string },
+  ) =>
+    evaluateCondition(condition, {
+      github: { event_name: eventName, event: { workflow_run: trigger } },
+    });
+
+  expect(routes("issues")).toBe(true);
+  expect(routes("schedule")).toBe(true);
+  expect(routes("pull_request")).toBe(false);
+  for (const conclusion of ["success", "failure", "timed_out"]) {
+    expect(routes("workflow_run", { event: "pull_request", conclusion })).toBe(
+      true,
+    );
+  }
+  expect(
+    routes("workflow_run", { event: "pull_request", conclusion: "cancelled" }),
+  ).toBe(false);
+  expect(routes("workflow_run", { event: "push", conclusion: "success" })).toBe(
+    false,
+  );
+});
+
 it("runs workflow validation inside required static checks when selected", async () => {
   const jobs = await workflow();
   expect(jobs.workflows).toBeUndefined();
@@ -327,7 +336,6 @@ it("wires changed-file typed lint into fast Static checks", async () => {
   const files = '["src/file.ts"]';
   for (const [tier, code, typedLintFiles, expected] of [
     ["fast", "true", files, true],
-    // The planner emits JSON null to request full lint when the list is too large.
     ["fast", "true", "null", true],
     ["fast", "true", "[]", false],
     ["fast", "false", files, false],
@@ -478,9 +486,7 @@ it("records the actual static task graph with explicit source identity and no am
     script: "check:ci:deep:tasks",
   });
   expect(deep.taskHashes.jscpd).toMatch(/^[a-f0-9]{16}$/u);
-  // Knip runs in the build job, after the workers it resolves exist.
   expect(deep.taskHashes).not.toHaveProperty("knip");
-  // The Python producer suite later in the deep job imports the runtime.
   expect(deep.taskHashes.compile).toMatch(/^[a-f0-9]{16}$/u);
   expect(deep.taskHashes).not.toHaveProperty("lint");
   await expect(
@@ -564,7 +570,6 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(step["continue-on-error"]).toBe(true);
 
   const id = z.string().min(1).parse(install.id);
-  // A hyphenated step ID needs bracket access in the JavaScript evaluator.
   const evaluate = (
     condition: string | undefined,
     context: Record<string, unknown>,
@@ -582,7 +587,6 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     [false, false, "success", false, false],
     [true, true, "success", false, false],
   ] as const) {
-    // A failed continue-on-error step still has a successful conclusion.
     const conclusion = outcome === "failure" ? "success" : outcome;
     const context = {
       steps: { [id]: { outcome, conclusion } },
@@ -612,26 +616,22 @@ it("merges source and built reports exactly once using the workflow's shard matr
     .array(z.string().regex(/^\d+\/\d+$/u))
     .min(1)
     .parse(
-      runInNewContext(
-        matrix.slice(3, -2),
-        {
-          fromJSON: JSON.parse,
-          needs: {
-            changes: {
-              outputs: {
-                test_shards: JSON.stringify(
-                  testShards("fast", {
-                    version: 3,
-                    mode: "full",
-                    reason: "Complete fast suite",
-                  }),
-                ),
-              },
+      conditionValue(matrix, {
+        fromJSON: JSON.parse,
+        needs: {
+          changes: {
+            outputs: {
+              test_shards: JSON.stringify(
+                testShards("fast", {
+                  version: 3,
+                  mode: "full",
+                  reason: "Complete fast suite",
+                }),
+              ),
             },
           },
         },
-        { timeout: 1_000 },
-      ),
+      }),
     );
   const labels = Object.fromEntries(
     ["source", "built"].map((group) => [
@@ -702,7 +702,6 @@ it("merges source and built reports exactly once using the workflow's shard matr
       expect(blobs.has(filename)).toBe(false);
       blobs.set(filename, await readFile(join(root, ".vitest/blob", filename)));
     }
-    // Separate hosted jobs start with independent report directories.
     await rm(join(root, ".vitest/blob"), { recursive: true });
   }
   expect(blobs.size).toBe(runs.length);

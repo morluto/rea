@@ -28,21 +28,25 @@ function initializeGuideSearch() {
     return response.json();
   }
 
-  async function update() {
-    const current = ++revision;
-    const query = input.value.trim();
+  function clearResults() {
+    revision++;
     results.replaceChildren();
     status.className = "";
     status.textContent = "";
+  }
+
+  async function update() {
+    clearResults();
+    const query = input.value.trim();
     if (!query) return;
 
+    const current = revision;
     try {
       request ??= loadGuides();
       const guides = await request;
       if (current !== revision) return;
-      const terms = normalize(query).split(/\s+/);
-      const matches = (text) =>
-        terms.every((term) => normalize(text).includes(term));
+      const matches = guideMatcher(query, normalize);
+
       for (const guide of guides) {
         const add = (label, fragment = "") => {
           const link = document.createElement("a");
@@ -52,10 +56,11 @@ function initializeGuideSearch() {
           item.append(link);
           results.append(item);
         };
-        if (matches(guide.title)) add(guide.title);
+        const titleMatches = matches(guide.title);
+        if (titleMatches) add(guide.title);
         for (const [heading, id] of guide.sections) {
           const label = heading + " · " + guide.title;
-          if (matches(label) && (!matches(guide.title) || matches(heading)))
+          if (matches(label) && (!titleMatches || matches(heading)))
             add(label, "#" + id);
         }
       }
@@ -80,9 +85,29 @@ function initializeGuideSearch() {
     if (event.key !== "Escape") return;
     event.preventDefault();
     input.value = "";
-    update();
+    clearResults();
     input.focus();
   });
 }
 
 initializeGuideSearch();
+
+function guideMatcher(query, normalize) {
+  const terms = query.split(/\s+/).map((term) => ({
+    localized: normalize(term),
+    ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
+  }));
+  return (text) => {
+    const localized = normalize(text);
+    const toolAcronyms =
+      text.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [];
+    return terms.every(
+      (term) =>
+        localized.includes(term.localized) ||
+        (term.ascii !== undefined &&
+          toolAcronyms.some((acronym) =>
+            acronym.toLowerCase().includes(term.ascii),
+          )),
+    );
+  };
+}

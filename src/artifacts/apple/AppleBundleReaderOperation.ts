@@ -6,7 +6,6 @@ import {
   type ArtifactResourceScope,
 } from "../../resources/index.js";
 
-/** Release a resource after its operation, preserving a typed primary failure. */
 export const withBundleReader = async <T>(
   name: string,
   resources: ArtifactResourceScope,

@@ -32,7 +32,6 @@ import {
   type McpRegistrationLocationResult,
 } from "./McpRegistrationLocations.js";
 
-/** The facts registration needs, from the client's single owner. */
 interface ClientDescriptor {
   readonly displayName: string;
   readonly format: ClientConfigurationFormat;
@@ -46,11 +45,6 @@ interface ClientDescriptor {
   readonly setupName: SupportedClientName;
 }
 
-/**
- * Reviewed add-mcp 2.6.1 agent ids plus Incur's separate Amp contract, in
- * add-mcp's order, each naming its client-table row. The row owns the
- * location, format, profile, aliases, project location and read scope.
- */
 export const MCP_REGISTRATION_CLIENTS = {
   antigravity: "antigravity",
   cline: "cline_vscode",
@@ -86,7 +80,6 @@ export type McpRegistrationClientId = keyof typeof MCP_REGISTRATION_CLIENTS;
 const isClientId = (value: string): value is McpRegistrationClientId =>
   Object.hasOwn(MCP_REGISTRATION_CLIENTS, value);
 
-/** Project one agent's facts from its client-table row. */
 const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
   const name: SupportedClientName = MCP_REGISTRATION_CLIENTS[id];
   const row = supportedClientDefinition(name);
@@ -127,15 +120,10 @@ interface McpRegistrationClientBase {
   readonly id: McpRegistrationClientId;
   readonly displayName: string;
   readonly configPath: string;
-  /** Complete known file layers in native precedence; configPath alone grants write authority. */
   readonly configPaths?: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
   readonly format: ClientConfigurationFormat;
   readonly privateProfile?: SetupClient["privateProfile"];
-  /**
-   * The table row resolved for this user-scope registration. Its read-scope
-   * facts (Gemini settings policy, MSIX package storage) govern the write.
-   */
   readonly setupClient?: SetupClient;
 }
 
@@ -146,7 +134,6 @@ export type McpRegistrationClient = McpRegistrationClientBase &
         readonly scope: "project";
         readonly projectRoot: string;
         readonly readOnlyConfigPaths: readonly string[];
-        /** Native read scope for clients that verify the effective launcher. */
         readonly projectConfiguration?: {
           readonly directory: string;
           readonly userClient: SetupClient;
@@ -161,7 +148,6 @@ export interface McpRegistrationSelection {
   readonly home: string;
   readonly platform: NodeJS.Platform;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
-  /** System-wide client configuration paths; defaults to each client's own. */
   readonly systemPaths?: ClientSystemPaths;
   readonly signal?: AbortSignal;
 }
@@ -188,7 +174,6 @@ const selectedIds = (
   return ok(ids);
 };
 
-/** Each agent registers with its table row's exact profile. */
 export const mcpClientRegistrationProfile = (
   id: McpRegistrationClientId,
 ): ClientRegistrationProfile => clientDescriptor(id).registrationProfile;
@@ -254,7 +239,6 @@ const projectTarget = async (
   });
 };
 
-/** The user-scope target is the client's resolved table row. */
 const globalTarget = (
   id: McpRegistrationClientId,
   context: McpRegistrationLocationContext,
@@ -300,17 +284,12 @@ const globalTarget = (
         : { privateProfile: setupClient.privateProfile }),
       setupClient,
     },
-    // Setup's detection evidence, so both commands find the same clients.
     markers: clientEvidencePaths(setupClient).map((path) =>
       selectedPath(path, context),
     ),
   });
 };
 
-/**
- * Refuse writes a running MSIX client would overwrite, or that this process's
- * MSIX AppData redirection would divert, exactly as setup does.
- */
 const msixWriteBlocker = (
   clients: readonly McpRegistrationClient[],
   context: McpRegistrationLocationContext,
@@ -353,7 +332,6 @@ const selectRegistrationClients = async (
   };
   const clients: McpRegistrationClient[] = [];
   if (!selection.global) {
-    // Default selection includes global-only Amp and cannot become project writes.
     if (ids.length === 0)
       return err(
         new ConfigurationError(
@@ -371,7 +349,6 @@ const selectRegistrationClients = async (
   }
   if (ids.length > 0) {
     for (const id of ids) {
-      // The table already resolved this target before the signal was read.
       const target = globalTarget(id, context);
       if (!target.ok) return target;
       checkCancellation(selection.signal);
@@ -386,7 +363,6 @@ const selectRegistrationClients = async (
       if (!target.ok) return target;
       const { client, markers } = target.value;
       all.push(client);
-      // Examine every marker: unreadability cannot turn a partial observation into absence.
       let detected = false;
       for (const marker of markers) {
         const exists = await present(marker);
@@ -408,7 +384,6 @@ const selectRegistrationClients = async (
   return ok(clients);
 };
 
-/** Resolve all selected paths before any registration writer receives authority. */
 export const resolveMcpRegistrationClients = async (
   selection: McpRegistrationSelection,
   resources: ArtifactResourceScope,

@@ -9,7 +9,6 @@ import type {
   MavenGradleMetadata,
 } from "../../domain/java/mavenGradleMetadata.js";
 
-/** Stable read and POM/module decoding, independent of Maven or Gradle. */
 export interface MavenGradleMetadataPort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;

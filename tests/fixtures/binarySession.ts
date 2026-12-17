@@ -54,7 +54,6 @@ const FIXTURE_OPERATIONS: readonly Exclude<AnalysisOperation, "health">[] = [
   ...ARTIFACT_TOOL_CONTRACTS,
 ].map(({ name }) => name);
 
-/** Declare fixture client operations before composing the production registry route. */
 export const createTestProviderRouter = (
   provider: AnalysisProvider | FixtureClientFactory,
   options: TestBinarySessionOptions = {},
@@ -99,14 +98,12 @@ export const createTestProviderRouter = (
   );
 };
 
-/** Create a focused session with production registry and auxiliary routing. */
 export const createTestBinarySession = (
   provider: AnalysisProvider | FixtureClientFactory,
   options: TestBinarySessionOptions = {},
 ): BinarySession =>
   new BinarySession(createTestProviderRouter(provider, options));
 
-/** Materialize two distinct targets for session lifecycle tests. */
 export const createBinarySessionTargets = async (): Promise<
   readonly [string, string]
 > => {
@@ -117,7 +114,6 @@ export const createBinarySessionTargets = async (): Promise<
   return [first, second];
 };
 
-/** Create a provider whose calls and declared effects are observable by tests. */
 export const createCacheProvider = (
   calls: string[],
   mayWriteFilesystem = false,
@@ -145,7 +141,6 @@ export const createCacheProvider = (
   };
 };
 
-/** Controllable client used to observe session replacement and cancellation. */
 export class ControllableAnalysisClient implements AnalysisClient {
   closed = 0;
 
@@ -169,7 +164,6 @@ export class ControllableAnalysisClient implements AnalysisClient {
   }
 }
 
-/** Create an explicitly resolved promise for lifecycle interleaving tests. */
 export const createDeferred = <T>(): {
   readonly promise: Promise<T>;
   resolve(value: T): void;

@@ -30,8 +30,6 @@ cliTest(
       bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
-    // GNU ld resolves these to 0x1000, 0x1002, 0x1001 when .text is at 0x1000;
-    // this ET_REL view retains their section-relative 0, 2, 1 identities.
     expect(
       report.entries.map(
         ({ value_va, value_file_offset, resolution, symbol }) => ({

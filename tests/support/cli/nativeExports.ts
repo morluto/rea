@@ -4,7 +4,6 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { nativeExportsSchema } from "../../../src/domain/native/nativeExports.js";
 import type { SharedMcpCall, TestCli } from "./cliFixture.js";
 
-/** Read and validate a successful native export report on the caller's surface. */
 export const readNativeExports = async (
   driver: Pick<TestCli, "run"> | { readonly call: SharedMcpCall },
   path: string,

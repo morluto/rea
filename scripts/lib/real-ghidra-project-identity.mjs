@@ -22,7 +22,6 @@ import {
 
 const exec = promisify(execFile);
 
-/** Verify selected-project identity refusal through real CLI and MCP adapters. */
 export async function verifyGhidraProjectIdentity({ target, entrypoint, env }) {
   if (process.platform === "win32")
     return {
@@ -227,7 +226,6 @@ async function selectedProjectMcp({
   }
 }
 
-/** Hash the selected files and regular entries in each project's companion directory. */
 export async function snapshotGhidraProjectFiles(paths) {
   const files = [];
   const walk = async (dir) => {

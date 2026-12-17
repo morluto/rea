@@ -1,6 +1,5 @@
 import { decodeLimit } from "../domain/parseFailure.js";
 import type { MavenGradleReportLimitField } from "../domain/java/mavenGradleMetadata.js";
-/** The ParseFailure format of a Maven POM or Gradle module metadata file. */
 export const MAVEN_GRADLE_METADATA_FORMAT = "maven-gradle-metadata";
 
 const REPORT_REFUSALS: Readonly<
@@ -25,11 +24,6 @@ const REPORT_REFUSALS: Readonly<
     `Maven POM holds more than ${String(limit)} XML nodes (at least ${String(required)} counted), above the ${String(limit)}-node allowance for its document tree.`,
 };
 
-/**
- * Refuse a report that would grow far past the input bytes. Each dependency
- * row (with its unresolved-coordinate records), variant, exclusion and
- * repeated variant name expands a few input bytes into a much larger report.
- */
 export const metadataReportLimit = (
   allowance: MavenGradleReportLimitField,
   maximum: number,

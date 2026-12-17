@@ -45,7 +45,6 @@ it("recognises a native Qt release and points at its main executable", async () 
     family: "native",
     confidence: "inferred",
   });
-  // The shallowest executable is the main one; nested tools are not.
   expect(pathsOf(report, report.candidates[0]!.basis_file_ids)).toEqual([
     "x64dbg.exe",
   ]);
@@ -94,7 +93,6 @@ it("names shipped crash-reporting, analytics and update services by their file c
   await put(root, "win/BsSndRpt64.exe", nativePe());
   await put(root, "win/WinSparkle.dll", nativePe());
   await put(root, "win/Microsoft.AppCenter.Analytics.dll", nativePe());
-  // Look-alikes of service files are not service markers.
   await put(root, "win/update.exe", nativePe());
   await put(root, "win/sentry-notes.txt", "notes");
   await put(root, "win/app-update.yml", "not under resources");
@@ -170,7 +168,6 @@ it.each(SERVICE_FILES)(
   "names %s (%s) from %s alone",
   async (name, category, path) => {
     const root = await createTestTempDirectory("rea-desktop-service-file-");
-    // A framework is a directory; give it content so the entry exists.
     await put(
       root,
       path.endsWith(".framework") ? `${path}/Resources/Info.plist` : path,
@@ -210,8 +207,6 @@ it("ranks a self-contained .NET release's own assemblies above counted runtime f
     pathsOf(report, [probe.file_id])[0],
     probe.priority,
   ]);
-  // The fixture embeds a manifest resource, so each assembly also gets a
-  // resource inventory probe beside its metadata probe.
   expect(rows).toEqual([
     ["inspect_managed_artifact", "OpenRA.Game.dll", "application"],
     ["inspect_artifact", "OpenRA.Game.dll", "application"],
@@ -268,7 +263,6 @@ it("reads Unix mains without relying on host executable marking", async () => {
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
   const macho = Buffer.alloc(64);
   macho.writeUInt32LE(0xfeedfacf);
-  // Written without the executable bit, as on a Windows host.
   await put(root, "game", elf);
   await put(root, "Game.app/Contents/MacOS/Game", macho);
   const report = await inspect(root);

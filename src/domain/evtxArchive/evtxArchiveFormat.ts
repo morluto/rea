@@ -1,4 +1,3 @@
-/** Recognition names the stream; the archive reader validates its structure. */
 export const hasEvtxHeader = (bytes: Uint8Array): boolean =>
   bytes.length >= 8 &&
   bytes[0] === 0x45 &&
