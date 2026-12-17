@@ -49,6 +49,9 @@ const expectAdvertisedComparisonSchema = async (
   );
   if (advertised === undefined)
     throw new Error("compare_functions did not advertise its output schema");
+  expect(advertised.description).toContain(
+    "Across files, calls and references can match by procedure name even when addresses differ.",
+  );
   const outputSchema: Record<string, unknown> = canonicalOutputSchema(
     advertised.name,
   );
