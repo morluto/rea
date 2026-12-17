@@ -335,6 +335,8 @@
 
 - Cancel superseded native MCP registration runs for the same pull request.
 
+- Reduce per-member ZIP expansion accounting while preserving exact byte limits.
+
 - Run CI change classification and the final gate on GitHub-hosted Linux ARM64 to reduce Linux x64 queue contention.
 
 - Run production CodeQL analyses on GitHub-hosted Linux ARM64 to reduce runner waits.
