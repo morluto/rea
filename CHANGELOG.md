@@ -276,6 +276,7 @@
 
 - Match withheld files against one path index per desktop task draft or export. [#20127](https://github.com/morluto/rea/pull/20127) Thanks @Plastic-time.
 - Reuse line membership for large desktop text checks while preserving the first failing request and incomplete-view results. [#19888](https://github.com/morluto/rea/pull/19888). Thanks @ShuaixinHuang.
+- Speed up line-count checks on large desktop text views and reduce temporary allocations. [#20629](https://github.com/morluto/rea/pull/20629). Thanks @2SinceJuly.
 - Check desktop draft guard attribute numbering once per sibling list instead of once per sibling attribute.
 
 - Speed up desktop task drafting by reusing repeated pointer lookups within each draft pass. [#20481](https://github.com/morluto/rea/pull/20481). Thanks @2SinceJuly.
