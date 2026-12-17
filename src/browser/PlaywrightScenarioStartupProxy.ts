@@ -37,8 +37,6 @@ const DEVTOOLS_POLL_INTERVAL_MS = 25;
 const GRACEFUL_BROWSER_CLOSE_WAIT_MS = 300;
 const STDERR_DIAGNOSTIC_LINE_LIMIT = 16;
 
-// Matches Playwright's standard headless Chromium launch flags while keeping
-// --remote-debugging-port=0 active so REA owns browser-level auto-attach.
 const CHROMIUM_DISABLED_FEATURES = [
   "AvoidUnnecessaryBeforeUnloadCheckSync",
   "DestroyProfileOnBrowserClose",
@@ -81,13 +79,9 @@ const CHROMIUM_BASE_ARGS = [
   "--enable-unsafe-swiftshader",
 ] as const;
 
-/** Coordinates Playwright's per-target resume with pre-script storage seeding. */
 export interface BrowserStartupCoordinator {
-  /** Begin holding Playwright's `Runtime.runIfWaitingForDebugger` on opener-accessible popups. */
   enable(): void;
-  /** Release any held commands for `targetId` and let subsequent commands pass. */
   releaseTarget(targetId: string): void;
-  /** Disable coordination and immediately flush every held session command. */
   releaseAll(): void;
 }
 
@@ -108,7 +102,6 @@ interface GatedSessionQueue {
   readonly queue: string[];
 }
 
-/** Validate Chrome's `DevToolsActivePort` and normalize its loopback browser WebSocket URL. */
 export const parseDevToolsActivePort = (content: string): string => {
   const lines = content.replace(/(?:\r?\n)+$/u, "").split(/\r?\n/u);
   if (lines.length !== 2)
@@ -157,18 +150,6 @@ const isAllowedLoopbackRequest = (
   request.headers.host === expectedHost &&
   request.headers.origin === undefined;
 
-/**
- * Create a local loopback CDP proxy for coordinated launch scenarios.
- *
- * When Playwright connects via `connectOverCDP`, it sends
- * `Runtime.runIfWaitingForDebugger` as soon as a new popup attaches. For
- * `canAccessOpener: true` popups (`window.open(url, name)`), Chromium shares one
- * renderer pause latch across CDP clients, so forwarding Playwright's resume
- * before REA's storage client finishes seeding the initial `about:blank` context
- * unblocks `window.open()` mid-seeding. Holding only Playwright's
- * `Runtime.runIfWaitingForDebugger` (plus subsequent FIFO messages on that
- * session) until REA releases `targetId` makes startup ordering deterministic.
- */
 export const createPlaywrightScenarioStartupProxy = async (
   upstreamWsUrl: string,
 ): Promise<PlaywrightScenarioStartupProxy> => {
@@ -459,7 +440,6 @@ const sendGracefulBrowserClose = async (
     );
     await connection.send("Browser.close");
   } catch {
-    // Graceful close failure falls through to owned process cleanup below.
   } finally {
     await connection?.close().catch(() => undefined);
   }
@@ -477,13 +457,6 @@ export interface CoordinatedChromiumProcessCleanupInput {
   readonly cleanupPosixGroup?: typeof cleanupOwnedProcessGroup;
 }
 
-/**
- * Stop an owned Chromium launch safely across host platforms:
- * - On Windows, never pass an exited launcher PID to `taskkill.exe` because
- *   Windows can reuse that PID for an unrelated process.
- * - On POSIX, keep running token-verified group cleanup after exit so
- *   `REA_PROCESS_RUN_ID` descendants are still swept cleanly.
- */
 export const terminateCoordinatedChromiumProcess = async (
   input: CoordinatedChromiumProcessCleanupInput,
 ): Promise<void> => {
@@ -532,10 +505,6 @@ const throwIfCoordinatedLaunchCancelled = (
     });
 };
 
-/**
- * Launch Chromium directly with `--remote-debugging-port=0`, wait for
- * `DevToolsActivePort`, and expose the loopback startup-ordering proxy.
- */
 export const launchCoordinatedScenarioChromium = async (
   input: CoordinatedChromiumLaunchInput,
 ): Promise<CoordinatedChromiumInstance> => {
@@ -778,9 +747,7 @@ const pollDevToolsActivePort = async (input: {
     try {
       const content = await readFile(activePortPath, "utf8");
       if (content.trim().length > 0) return parseDevToolsActivePort(content);
-    } catch {
-      // DevToolsActivePort may not exist or finish writing its 2 lines yet.
-    }
+    } catch {}
     if (deadline.expired())
       throw new BrowserObservationError(OPERATION, "protocol_error", {
         detail:

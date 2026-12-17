@@ -64,7 +64,6 @@ const isStorageEvent = (
   event !== undefined &&
   (STORAGE_EVENT_METHODS as readonly string[]).includes(event.method);
 
-/** The nested transport's envelope: a command reply or an event message. */
 const nestedProtocolMessage = z.object({
   id: z.number().optional(),
   method: z.string().optional(),
@@ -77,7 +76,6 @@ type PausedCallFrames = Extract<
   { success: true }
 >["data"];
 
-/** Private seeding needs every identity member a registered payload may leave unknown. */
 const required = <T>(value: T | undefined, method: string): T => {
   if (value === undefined)
     throw new TypeError(`${method} declared a malformed payload.`);
@@ -95,7 +93,6 @@ const storageContext = (
   facts: CdpEventPayload<"Runtime.executionContextCreated">["facts"],
 ): StorageContext => {
   const method = "Runtime.executionContextCreated";
-  // A supplied frame claim must be a string; the empty spelling stays as reported.
   if (
     facts.frameClaim.state === "invalid" &&
     facts.frameClaim.frameId === undefined
@@ -118,7 +115,6 @@ type StorageSeed = {
 interface StorageTarget {
   readonly parentId: string | undefined;
   readonly topLevelTargetId: string;
-  /** Replies of registered commands are admitted by their result schemas. */
   readonly send: <M extends CdpCommand>(
     method: M,
     params?: CdpCommandParams<M>,
@@ -189,12 +185,10 @@ const defaultConnectBrowserCdp: BrowserCdpConnector = (
     onConnected,
   );
 
-/** Owns pre-script storage seeding and its CDP instrumentation for one scenario. */
 type StorageFailureContext = Readonly<
   Record<string, string | number | boolean | null>
 >;
 
-/** Add only protocol identities, preserving typed rejection and deadline ownership. */
 const withStorageFailureContext = (
   cause: unknown,
   context: StorageFailureContext,
@@ -524,10 +518,6 @@ export class PlaywrightScenarioStorage {
     page.on("close", pageClosed);
     context.on("close", detached);
     browser?.on("disconnected", detached);
-    // In connect mode, discovery is later than the first popup script and
-    // cannot establish that root-session instrumentation controlled it.
-    // In launch mode, browser-level auto-attach intercepts popups before
-    // script execution; discovery cross-checks that none bypassed it.
     const popup = (opened: Page): void => this.recordDiscoveredPopup(opened);
     if (this.ownsContext) context.on("page", popup);
     else page.on("popup", popup);
@@ -562,7 +552,6 @@ export class PlaywrightScenarioStorage {
       );
   }
 
-  /** Record a popup page observed by either storage or event capture through finalization. */
   recordDiscoveredPopup(opened: Page): void {
     if (this.#rootPage !== undefined && opened === this.#rootPage) return;
     if (!this.ownsContext) {
@@ -722,8 +711,6 @@ export class PlaywrightScenarioStorage {
   ): Promise<void> {
     if (this.#closed) return;
     if (!waitingForDebugger || !canAccessOpener) {
-      // Non-opener targets block renderer startup until runIfWaitingForDebugger,
-      // so pipeline setup and resume together; navigation runs our new-document script.
       await Promise.all([
         target.send("Page.enable"),
         target.send("Runtime.enable"),
@@ -745,10 +732,6 @@ export class PlaywrightScenarioStorage {
       return;
     }
 
-    // Opener-accessible popups share Chromium's renderer debugger latch across
-    // CDP clients. Seed their initial document in an isolated world while the
-    // startup proxy holds Playwright's resume, then install the document-guarded
-    // new-document script for subsequent navigations before resuming startup.
     await Promise.all([
       target.send("Page.enable"),
       target.send("Runtime.enable"),
@@ -948,8 +931,6 @@ export class PlaywrightScenarioStorage {
           if (!event.payload.success) throw event.payload.error;
           const pause = event.payload.data;
           const frame = pause.callFrames[0];
-          // CDP resume is target-wide, so identify our private seed frame before
-          // doing any work that will resume the paused target.
           if (
             frame === undefined ||
             !target.scripts.has(frame.location.scriptId)
@@ -1016,7 +997,6 @@ export class PlaywrightScenarioStorage {
       return;
     }
     if (reply.method === undefined) return;
-    // A child session's events are admitted by the same registered schemas.
     const registered = registeredCdpEvent(reply.method, reply.params);
     if (isStorageEvent(registered)) this.event(sessionId, registered);
   }
@@ -1024,8 +1004,6 @@ export class PlaywrightScenarioStorage {
   private fail(cause: unknown): void {
     this.#generation += 1;
     this.coordinator?.releaseAll();
-    // A child command deadline or transport error is already the caller-facing
-    // failure. Storing it keeps the reason, deadline, and recovery advice.
     this.#failure ??=
       cause instanceof BrowserObservationError
         ? cause
@@ -1078,9 +1056,6 @@ export class PlaywrightScenarioStorage {
       throw new Error(
         "The private storage seed frame has no execution context or frame identity.",
       );
-    // Some Chrome builds leave an isolated world's origin empty. The frame's
-    // security origin is authoritative; neither its URL nor its opaque storage
-    // key establishes the document principal (for example, inherited origins).
     const origin =
       context.origin === ""
         ? await this.frameOrigin(target, frameId)
@@ -1223,8 +1198,6 @@ export class PlaywrightScenarioStorage {
             sessionId,
           );
           target.waitingForDebugger = false;
-          // Only a popup instrumented before resume, while storage is still
-          // open, covers its target; attachment alone does not.
           if (coversPopup && !this.#closed && this.signal?.aborted !== true)
             this.#instrumentedPopupTargetIds.add(event.targetId);
         } else if (waitingForDebugger) {
@@ -1352,7 +1325,6 @@ export class PlaywrightScenarioStorage {
             },
             timeoutMs,
           );
-          // Delivery through the root session and the nested reply share one deadline.
           const [, result] = await withScenarioCommandDeadline(
             () => Promise.all([sent, reply]),
             timeoutMs,
@@ -1535,10 +1507,7 @@ export class PlaywrightScenarioStorage {
           ]),
         STORAGE_CLEANUP_TIMEOUT_MS,
       );
-    } catch {
-      // Detaching the owning CDP session below is the terminal release for
-      // scripts, breakpoints, debugger state, and attached child sessions.
-    }
+    } catch {}
 
     let detach = this.#detachPromise;
     if (detach === undefined) {

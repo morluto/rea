@@ -53,7 +53,7 @@ describe("registered Runtime and Debugger event payloads", () => {
     expect(event.registered.payload.runtime.success).toBe(true);
     expect(event.registered.payload.declarationBytes).toEqual({
       ok: true,
-      value: 136, // The compact fixture has 135 code units and one two-byte character.
+      value: 136,
     });
 
     const partial = receiveCdpEvent({
@@ -62,14 +62,12 @@ describe("registered Runtime and Debugger event payloads", () => {
     });
     if (partial.registered?.method !== "Debugger.scriptParsed")
       throw new TypeError("expected a registered script event");
-    // Passive capture keeps the partial facts; the active runtime refuses them.
     expect(partial.registered.payload.facts.scriptId).toBe("script-2");
     expect(partial.registered.payload.facts.contextKey).toBeNull();
     expect(partial.registered.payload.runtime.success).toBe(false);
   });
 
   it("reports an unserializable declaration's size as a failure instead of throwing", () => {
-    // Nesting that JSON.parse accepts but JSON.stringify cannot serialize.
     const nested = JSON.parse(
       `${'{"a":'.repeat(20_000)}0${"}".repeat(20_000)}`,
     ) as unknown;

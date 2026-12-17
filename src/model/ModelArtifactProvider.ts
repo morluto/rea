@@ -269,7 +269,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     } =
       container === "pickle" || container === "zip"
         ? {
-            // A pickle walk accounts the extents it reads itself.
             ...(await this.#readPickle(
               source,
               container,
@@ -538,7 +537,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             onLimitation: (message) => partial.limitations.push(message),
           })
         : {
-            // Safetensors rejects unindexed trailing data, so it reports none.
             ...(await readSafetensorsHeader(reader, first)),
             unindexed_trailing_bytes: 0,
           };

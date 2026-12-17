@@ -38,8 +38,6 @@ it("executes the contract export presence example with matching analyzed Evidenc
     },
   });
   onTestFinished(close);
-  // The canonical contract's examples are distinct. The served schema does
-  // not carry them yet (#15311).
   const examples = z
     .array(z.unknown())
     .parse(canonicalInputSchema("compare_javascript_export_shapes").examples);

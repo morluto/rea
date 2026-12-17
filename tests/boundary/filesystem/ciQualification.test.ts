@@ -488,7 +488,6 @@ it("records a fast-sweep receipt on scheduled fast runs without letting it satis
   );
   expect(receipt).toMatchObject({ schemaVersion: 1, tier: "fast" });
 
-  // A fast-sweep artifact must NOT satisfy a full qualification lookup.
   const fastArtifact = artifact({ name: "ci-fast-sweep-v1" });
   const fullLookup = await decide(fastArtifact, run());
   expect(fullLookup.decision).toMatchObject({ run_full: true });
@@ -548,7 +547,10 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     },
     repo,
   );
-  expect(missingBaseline.tier).toBe("fast");
+  expect(missingBaseline).toMatchObject({
+    tier: "fast",
+    reasons: ["No valid successful baseline ancestor"],
+  });
   for (const flag of CI_FLAGS) expect(missingBaseline[flag]).toBe(true);
 });
 

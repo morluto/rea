@@ -11,9 +11,6 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_PAGES = 10;
 const PAGE_SIZE = 100;
 
-// Keep the newest snapshots, not only the key just saved. A concurrent job may
-// still be restoring the previous generation; deleting that id fails its restore.
-// The following trusted run drops anything older than those two.
 const RETAINED_CACHE_GENERATIONS = 2;
 
 const PREFIX_PATTERNS = [
@@ -22,6 +19,7 @@ const PREFIX_PATTERNS = [
   /^rea-portable-build-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-windows-build-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
+  /^knip-meta-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
 ];
 
 /** Validate one family's selection scope before examining cache entries. */
@@ -31,7 +29,7 @@ function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
   )
     throw new Error(
-      "Cache retention prefix must be one Turbo family for one OS and architecture, or one Knip metadata family for one OS",
+      "Cache retention prefix must be one Turbo family or versioned Knip metadata family for one OS and architecture, or one legacy Knip family for one OS",
     );
   if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
     throw new Error("Cache retention must keep at least one generation");
@@ -63,11 +61,9 @@ function normalizeCache(cache, index) {
     );
   if (!Number.isSafeInteger(size) || size < 0)
     throw new Error(`Cache entry ${String(index + 1)} has an invalid size`);
-  // actions/cache restores a key only when this metadata hash matches.
   const version = cache.version;
   if (typeof version !== "string" || !/^[a-f0-9]{64}$/u.test(version))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid version`);
-  // The git ref is the cache's access scope. Another branch cannot use it.
   const ref = cache.ref;
   if (typeof ref !== "string" || !/^refs\/[^\s]+$/u.test(ref))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid ref`);
@@ -84,8 +80,6 @@ function sameStableIdentity(left, right) {
   );
 }
 
-// Adds and deletes can still shift page boundaries. Collapse a repeated id,
-// or abort when the pages disagree, before an id can be both kept and deleted.
 function uniqueById(entries) {
   const byId = new Map();
   for (const entry of entries) {
@@ -109,10 +103,6 @@ function byNewest(left, right) {
   return right.id - left.id;
 }
 
-/**
- * Choose Turbo snapshot ids to delete. `keepKey` is protected even when it is
- * older than the retained generations. Keys outside the prefix abort retention.
- */
 export function selectPrefixDeletions(
   caches,
   family = {},
@@ -131,8 +121,6 @@ function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
       throw new Error(
         `Refusing to evaluate a cache outside ${prefix}: ${entry.key}`,
       );
-  // A cache restore requires its version as well as a visible ref.
-  // Preserve fallbacks for jobs using either version during a transition.
   const newestByRestoreScope = new Map();
   for (const entry of entries.toSorted(byNewest)) {
     const scope = `${entry.ref}\n${entry.version}`;
@@ -148,11 +136,6 @@ function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
   return entries.filter((entry) => !protectedIds.has(entry.id));
 }
 
-/**
- * Drop extra copies of one npm restore target. Records that share a user key
- * but differ by cache version or git ref stay, because a workflow can restore
- * only a matching version inside its visible scope.
- */
 export function selectNpmDownloadDuplicateDeletions(caches) {
   const entries = uniqueById(caches.map(normalizeCache));
   for (const entry of entries)
@@ -201,7 +184,6 @@ export async function listAllCaches(request, repository, prefix) {
     if (!Number.isSafeInteger(count) || count < 0)
       throw new Error("GitHub cache list has a missing or invalid total_count");
     expected ??= count;
-    // GitHub may report zero on a page beyond the last matching cache.
     if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
       throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
@@ -216,10 +198,6 @@ export async function listAllCaches(request, repository, prefix) {
   );
 }
 
-/**
- * List every requested family before deleting. A malformed list or an unsafe
- * prefix leaves the repository caches unchanged.
- */
 export async function retainCaches({
   repository,
   request,
@@ -274,17 +252,26 @@ function familyWithKeepKey(env, prefixName, keepName) {
 
 function familiesFromEnv(env) {
   const families = [
+    familyWithKeepKey(
+      env,
+      "CACHE_DEEP_ARM64_PREFIX",
+      "CACHE_DEEP_ARM64_KEEP_KEY",
+    ),
     familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_DEEP_PREFIX", "CACHE_DEEP_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_KNIP_PREFIX", "CACHE_KNIP_KEEP_KEY"),
-    typeof env.CACHE_PORTABLE_PREFIX === "string" &&
-    env.CACHE_PORTABLE_PREFIX.length > 0
-      ? { prefix: env.CACHE_PORTABLE_PREFIX }
-      : undefined,
-    typeof env.CACHE_WINDOWS_BUILD_PREFIX === "string" &&
-    env.CACHE_WINDOWS_BUILD_PREFIX.length > 0
-      ? { prefix: env.CACHE_WINDOWS_BUILD_PREFIX }
-      : undefined,
+    familyWithKeepKey(
+      env,
+      "CACHE_KNIP_ARM64_PREFIX",
+      "CACHE_KNIP_ARM64_KEEP_KEY",
+    ),
+    ...[
+      env.CACHE_PORTABLE_PREFIX,
+      env.CACHE_PORTABLE_ARM64_PREFIX,
+      env.CACHE_WINDOWS_BUILD_PREFIX,
+    ]
+      .filter((prefix) => typeof prefix === "string" && prefix.length > 0)
+      .map((prefix) => ({ prefix })),
   ].filter((family) => family !== undefined);
   if (families.length === 0 && env.DEDUPE_NPM_DOWNLOADS !== "true")
     throw new Error(

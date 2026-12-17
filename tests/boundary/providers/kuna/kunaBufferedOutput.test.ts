@@ -13,7 +13,6 @@ import { withKunaResourceScope } from "./kunaResourceScope.js";
 const it = test.skipIf(process.platform === "win32");
 const MARKER = "KUNA_OUTPUT_MARKER";
 
-/** Emit selected actual bytes before the fixture executable is fingerprinted. */
 const fixture = async (
   mode:
     | "invalid"
@@ -121,7 +120,6 @@ it.each(["list_procedures", "procedure_pseudo_code", "xrefs"] as const)(
     if (result.ok) throw new Error("Expected malformed provider output");
     const output = result.error.capturedOutput;
     if (output === undefined) throw new Error("Expected captured diagnostics");
-    // The emitted 0xff occupies one byte; its display replacement occupies three.
     expect(output.stdout_bytes).toBe(Buffer.byteLength(output.stdout) - 2);
   },
 );
@@ -189,7 +187,6 @@ it("keeps a valid Unicode diagnostic tail intact through a physical failure", as
   if (result.ok) throw new Error("Expected physical command failure");
   const output = result.error.capturedOutput;
   if (output === undefined) throw new Error("Expected captured diagnostics");
-  // Encoding the decoded diagnostic must preserve every character.
   expect(Buffer.from(output.stdout).toString("utf8")).toBe(output.stdout);
   expect(output.stdout.length).toBeLessThanOrEqual(4096);
   expect(output.stdout).toBe("😀".repeat(2047) + "x");

@@ -52,8 +52,6 @@ const environment = () => ({
   ...(process.env._JAVA_OPTIONS === undefined
     ? {}
     : { _JAVA_OPTIONS: process.env._JAVA_OPTIONS }),
-  // Linux JVMs encode file names from the locale; without one they replace
-  // the non-ASCII runtime paths the socket boundary control selects.
   ...Object.fromEntries(
     ["LANG", "LC_ALL", "LC_CTYPE"]
       .filter((name) => process.env[name] !== undefined)
@@ -120,7 +118,6 @@ const verifyGraph = (
   return graph;
 };
 
-/** Every evidence_id a dependency graph cites, at any depth. */
 const graphEvidenceIds = (graph) => {
   const ids = [];
   JSON.stringify(graph, (key, value) => {
@@ -130,12 +127,6 @@ const graphEvidenceIds = (graph) => {
   return ids;
 };
 
-/**
- * Replace each cited upstream Evidence ID with the procedure it records. The
- * CLI and an MCP session record the same analysis with different envelopes
- * (caller input path, session limitations stated once), so their record IDs
- * differ while the graphs must cite the same procedures.
- */
 const graphByProcedureEvidence = (graph) => {
   const procedures = new Map(
     graph.procedures.map(({ evidence_id, address }) => [
@@ -150,7 +141,6 @@ const graphByProcedureEvidence = (graph) => {
   );
 };
 
-/** Verify real Ghidra dependency composition through production CLI and stdio MCP. */
 export async function verifyNativeValueE2e(
   target,
   procedure,
@@ -171,8 +161,6 @@ export async function verifyNativeValueE2e(
     cleanupConfirmed = true;
   };
   let workspaceRemoved = false;
-  // The parent lease owns both the remaining children and workspace removal.
-  // Retrying an individual child alone cannot retire the parent directory.
   const workspaceLease = new AnalysisCleanupLease(async () => {
     if (independentControlsStarted && !completed)
       throw new Error(
@@ -225,8 +213,6 @@ export async function verifyNativeValueE2e(
       };
     }, [
       async () => {
-        // Before SDK construction there are no native owners, but still require
-        // the scope's positive completion before retiring this workspace.
         if (!resources.hasPending) await workspaceLease.release();
       },
     ]);
@@ -594,7 +580,6 @@ async function verifyUnresolvedCallEvidence(client) {
   assert.equal(compared.normalized_result.status, "unknown");
 }
 
-/** Compare an already admitted function record without retransmitting its payload. */
 export async function compareRetainedFunctionEvidence(client, evidence) {
   const reference = {
     kind: "retained-evidence",

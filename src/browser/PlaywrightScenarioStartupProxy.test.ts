@@ -151,7 +151,6 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     await expect(once(badWs, "error")).resolves.toBeDefined();
     badWs.terminate();
 
-    // Plain HTTP request fails closed cleanly.
     const rawStatus = await new Promise<number | undefined>((resolve) => {
       const req = httpRequest(
         `http://127.0.0.1:${parsed.port}/json/list`,
@@ -213,10 +212,6 @@ describe("createPlaywrightScenarioStartupProxy", () => {
       clientReceived.push(JSON.parse(data.toString("utf8")));
     });
 
-    // Attach three targets before/after enabling coordination:
-    // 1. canAccessOpener=false popup (must never be held)
-    // 2. iframe with canAccessOpener=true (must never be held)
-    // 3. canAccessOpener=true page popup (must be held until releaseTarget)
     upstream.sendToClient({
       method: "Target.attachedToTarget",
       params: {
@@ -283,8 +278,6 @@ describe("createPlaywrightScenarioStartupProxy", () => {
       upstream.received.map((item) => (item as { id: number }).id),
     ).toEqual([1, 2, 3]);
 
-    // Now send Playwright's Runtime.runIfWaitingForDebugger followed by another
-    // command on s-opener; both must stay queued in FIFO order until releaseTarget.
     client.send(
       JSON.stringify({
         id: 4,
@@ -333,7 +326,6 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     });
     await waitForMessages(clientReceived, 1);
 
-    // REA finishes seeding and releases t-fast before Playwright sends resume.
     proxy.coordinator.releaseTarget("t-fast");
     client.send(
       JSON.stringify({

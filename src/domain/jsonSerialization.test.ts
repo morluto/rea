@@ -6,6 +6,7 @@ import {
   canonicalJsonParts,
   jsonParts,
   jsonByteLength,
+  jsonStringCodeUnits,
   jsonTextCodeUnits,
   equalJsonText,
 } from "./jsonSerialization.js";
@@ -29,6 +30,18 @@ const expectNativeJson = (value: unknown): void => {
     JSON.stringify(value, null, 2),
   );
 };
+
+it.each([
+  "a".repeat(31),
+  "a".repeat(32),
+  "a".repeat(64),
+  "中文😀".repeat(16),
+  '"\\\t\u0000' + "a".repeat(64),
+  "a".repeat(32) + "😀\ud800X\udc00😀",
+  "a".repeat(64) + "\ud800",
+])("matches native JSON string size for %j", (value) => {
+  expect(jsonStringCodeUnits(value)).toBe(JSON.stringify(value).length);
+});
 
 describe("streamed JSON representation", () => {
   it.each([

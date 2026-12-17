@@ -31,8 +31,6 @@ const expectNoTimingHistory = (root: string) =>
     code: "ENOENT",
   });
 
-// Each report invocation owns its CI state and summary destination. Inherited
-// workflow flags must not change fixture outcomes or append to the real job.
 const executeTimingReport = async (
   root: string,
   environment: NodeJS.ProcessEnv = {},
@@ -186,9 +184,27 @@ async function expectShardResults(
             SOURCE_RESULT: needsValue(gate.SOURCE_RESULT, needs),
           },
         });
-        if (shard === "success" && (!requireSource || source === "success"))
-          await expect(check, scenario).resolves.toMatchObject({ stderr: "" });
-        else await expect(check, scenario).rejects.toMatchObject({ code: 1 });
+        const annotations = [];
+        if (shard !== "success")
+          annotations.push(
+            `::error::Selected portable test shards ended with ${shard || "missing"}.\n`,
+          );
+        if (requireSource && source !== "success")
+          annotations.push(
+            `::error::Required source tests ended with ${source || "missing"}.\n`,
+          );
+        if (annotations.length === 0) {
+          await expect(check, scenario).resolves.toMatchObject({
+            stdout: "",
+            stderr: "",
+          });
+        } else {
+          await expect(check, scenario).rejects.toMatchObject({
+            code: 1,
+            stdout: annotations.join(""),
+            stderr: "",
+          });
+        }
       }
     }
   }
@@ -201,7 +217,7 @@ async function expectShardResults(
         SHARD_RESULT: "skipped",
       },
     }),
-  ).resolves.toMatchObject({ stderr: "" });
+  ).resolves.toMatchObject({ stdout: "", stderr: "" });
 }
 
 it("applies default success to step conditions without changing environment values", () => {
@@ -353,7 +369,7 @@ it("keeps diagnostics available after a failed merge when results exist", async 
 });
 
 it("publishes timing history only for complete runs on the default branch", async () => {
-  const { test, build } = await workflow();
+  const { test } = await workflow();
   const uploads = test.steps.filter(
     (step) =>
       step.with?.name === "test-timings-${{ needs.changes.outputs.tier }}",
@@ -427,8 +443,10 @@ it("publishes timing history only for complete runs on the default branch", asyn
     for (const tier of ["warm", "reused"])
       expect(publishes(tier), scenario).toBe(false);
   }
+});
 
-  const buildSteps = build.steps;
+it("downloads trusted reports into distinct paths and carries them to test shards", async () => {
+  const buildSteps = (await workflow()).build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
   );
@@ -438,14 +456,31 @@ it("publishes timing history only for complete runs on the default branch", asyn
     CI_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     CI_TIMING_TIER: "${{ needs.changes.outputs.tier }}",
   });
-  const download = buildSteps.find(
-    (step) => step.name === "Download previous timing report",
+  const downloads = buildSteps.filter(
+    (step) => step.with?.name === "${{ steps.history.outputs.artifact-name }}",
   );
-  expect(download?.with?.name).toBe(
-    "${{ steps.history.outputs.artifact-name }}",
+  expect(downloads).toHaveLength(3);
+  for (const [index, download] of downloads.entries()) {
+    const directory =
+      index === 0
+        ? ".cache/ci-test-history"
+        : `.cache/ci-test-history/previous-${index + 1}`;
+    expect(download.if).toBe(
+      `fromJSON(steps.history.outputs.run-ids || '[]')[${index}] != null`,
+    );
+    expect(download.with?.["run-id"]).toBe(
+      `\${{ fromJSON(steps.history.outputs.run-ids)[${index}] }}`,
+    );
+    expect(download.with?.path).toBe(directory);
+  }
+  const runtime = buildSteps.find(
+    (step) => step.with?.name === "rea-test-runtime",
   );
-  expect(download?.with?.["run-id"]).toBe(
-    "${{ steps.history.outputs.run-id }}",
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/test-results.json",
+  );
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/previous-*/test-results.json",
   );
 });
 

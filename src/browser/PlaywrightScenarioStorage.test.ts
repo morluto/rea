@@ -118,44 +118,45 @@ class FakeCdp extends EventEmitter {
   }
 }
 
-const scenario = () =>
-  browserScenarioSchema.parse({
-    browser: {
-      mode: "connect",
-      cdp_endpoint: "http://127.0.0.1:9222",
-      target_id: "root-target",
-    },
-    start_url: { url: "https://storage.example.test/" },
-    actions: [{ step_id: "wait", action: "wait_for_timeout", duration_ms: 1 }],
-    storage: {
-      local_storage: [
-        {
-          origin: "https://storage.example.test",
-          entries: [
-            {
-              name: "local-seed",
-              value: { source: "literal", value: "local-value" },
-            },
-          ],
-        },
-      ],
-      session_storage: [
-        {
-          origin: "https://storage.example.test",
-          entries: [
-            {
-              name: "session-seed",
-              value: { source: "literal", value: "session-value" },
-            },
-          ],
-        },
-      ],
-    },
-  });
+const scenarioInput = () => ({
+  browser: {
+    mode: "connect",
+    cdp_endpoint: "http://127.0.0.1:9222",
+    target_id: "root-target",
+  },
+  start_url: { url: "https://storage.example.test/" },
+  actions: [{ step_id: "wait", action: "wait_for_timeout", duration_ms: 1 }],
+  storage: {
+    local_storage: [
+      {
+        origin: "https://storage.example.test",
+        entries: [
+          {
+            name: "local-seed",
+            value: { source: "literal", value: "local-value" },
+          },
+        ],
+      },
+    ],
+    session_storage: [
+      {
+        origin: "https://storage.example.test",
+        entries: [
+          {
+            name: "session-seed",
+            value: { source: "literal", value: "session-value" },
+          },
+        ],
+      },
+    ],
+  },
+});
+
+const scenario = () => browserScenarioSchema.parse(scenarioInput());
 
 const launchScenario = () =>
   browserScenarioSchema.parse({
-    ...scenario(),
+    ...scenarioInput(),
     browser: { mode: "launch", executable_path: process.execPath },
   });
 
@@ -261,7 +262,7 @@ const emitSeedPause = (
 it("seeds each local partition and each top-level session before resuming its script", async () => {
   const cdp = new FakeCdp();
   const { page, contextApi } = fixture(cdp);
-  const base = scenario();
+  const base = scenarioInput();
   const origin = "https://storage.example.test";
   const sessionOnly = "https://session.example.test";
   const input = browserScenarioSchema.parse({
@@ -585,7 +586,7 @@ it.each(["command", "cleanup"] as const)(
     const cdp = new FakeCdp();
     const { page, contextApi } = fixture(cdp);
     const input = browserScenarioSchema.parse({
-      ...scenario(),
+      ...scenarioInput(),
       ...(phase === "command" ? { command_timeout_ms: 40 } : {}),
     });
     const owner = await createInitializedStorage(contextApi, page, input);
@@ -1021,12 +1022,10 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
     browserCdp.calls.some((c) => c.method === "Debugger.setBreakpointByUrl"),
   ).toBe(false);
 
-  // Root page seeds both local and session.
   browserCdp.storageKey = rootOrigin;
   emitFlatSeedPause(browserCdp, "root-session", rootOrigin);
   await owner.settle();
 
-  // Cross-origin popup must pipeline Page.enable..Target.setAutoAttach AND Runtime.runIfWaitingForDebugger together.
   browserCdp.holdMethod = "Page.enable";
   browserCdp.emitEvent("Target.attachedToTarget", {
     sessionId: "cross-popup-session",
@@ -1052,11 +1051,9 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
   emitFlatSeedPause(browserCdp, "cross-popup-session", crossOrigin);
   await owner.settle();
 
-  // Reloading cross-origin popup (same targetId/storageKey) does NOT re-seed even after clear().
   emitFlatSeedPause(browserCdp, "cross-popup-session", crossOrigin);
   await owner.settle();
 
-  // Same-origin popup gets NO local overwrite, but DOES get its own fresh sessionStorage seed.
   browserCdp.emitEvent("Target.attachedToTarget", {
     sessionId: "same-popup-session",
     waitingForDebugger: true,
@@ -1072,7 +1069,6 @@ it("seeds launch-mode popups and their OOPIFs before their first script with pip
   emitFlatSeedPause(browserCdp, "same-popup-session", rootOrigin);
   await owner.settle();
 
-  // OOPIF inside same-origin popup with partitioned storageKey gets its own local + session seed.
   browserCdp.emitEvent(
     "Target.attachedToTarget",
     {
@@ -1137,7 +1133,6 @@ it("reports unknown popup coverage in launch mode when a popup is unintercepted 
   const { owner, contextApi } = await createLaunchedStorage(browserCdp);
   if (owner === undefined) throw new Error("Expected storage owner");
 
-  // Foreign browserContextId target is resumed without instrumenting and does not affect scenario coverage.
   browserCdp.emitEvent("Target.attachedToTarget", {
     sessionId: "foreign-session",
     waitingForDebugger: true,
@@ -1159,7 +1154,6 @@ it("reports unknown popup coverage in launch mode when a popup is unintercepted 
   ]);
   expect(owner.limitations()).toEqual([]);
 
-  // Popup attached with waitingForDebugger: false marks coverage unknown immediately.
   browserCdp.emitEvent("Target.attachedToTarget", {
     sessionId: "late-popup-session",
     waitingForDebugger: false,
@@ -1450,8 +1444,6 @@ it.each([false, true])(
     expect(
       popupMethods.indexOf("Page.addScriptToEvaluateOnNewDocument"),
     ).toBeLessThan(popupMethods.indexOf("Runtime.runIfWaitingForDebugger"));
-    // The initial-document exemption names that document, so a reused window's
-    // later document still pauses for its own seed.
     const popupParams = (method: string) =>
       browserCdp.calls.find(
         (c) => c.sessionId === "wopen-popup-session" && c.method === method,
@@ -1471,7 +1463,6 @@ it.each([false, true])(
     );
     expect(owner.limitations()).toEqual([]);
 
-    // Reusing the same named window across origins triggers the installed new-document script.
     const secondOrigin = "https://reused-opener.example.test";
     const reusedInput = browserScenarioSchema.parse({
       browser: { mode: "launch", executable_path: process.execPath },

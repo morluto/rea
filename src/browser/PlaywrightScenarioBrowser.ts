@@ -25,7 +25,10 @@ import type {
 
 import type { BrowserScenario } from "../domain/browserScenario.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { isLiteralLoopbackHostname } from "../domain/browserObservation.js";
+import {
+  isLiteralLoopbackHostname,
+  type BrowserObservationEndpoint,
+} from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import {
   withPlaywrightExecutionBoundary,
@@ -274,13 +277,12 @@ const createAttachedScenarioRelease = (
 };
 
 export const attachedScenarioLeaseKey = (
-  endpoint: string,
+  endpoint: BrowserObservationEndpoint,
   targetId: string,
 ): string => {
-  const discovery = new URL("/json/version", endpoint);
-  if (isLiteralLoopbackHostname(discovery.hostname))
-    discovery.hostname = "127.0.0.1";
-  return JSON.stringify([discovery.href, targetId]);
+  const url = new URL(endpoint.url);
+  if (isLiteralLoopbackHostname(url.hostname)) url.hostname = "127.0.0.1";
+  return JSON.stringify([url.host, targetId]);
 };
 
 const acquireAttachedScenario = (
@@ -804,7 +806,7 @@ const openAttachedScenarioBrowser = async (
 
     const browser = await withScenarioCommandDeadline(
       () =>
-        launcher.connectOverCDP(browserRequest.cdp_endpoint, {
+        launcher.connectOverCDP(browserRequest.cdp_endpoint.url, {
           timeout: commandTimeoutMs,
           noDefaults: true,
           ...(artifactsDir === undefined ? {} : { artifactsDir }),
@@ -1214,7 +1216,6 @@ export const openPlaywrightScenarioBrowser = async (
     readonly retainCleanup?: (lease: AnalysisCleanupLease) => void;
     readonly platform?: NodeJS.Platform;
     readonly removeDirectory?: (path: string) => Promise<void>;
-    /** Override coordinated Chromium launcher in unit tests. */
     readonly launchCoordinatedBrowser?: (
       input: CoordinatedChromiumLaunchInput,
     ) => Promise<CoordinatedChromiumInstance>;
