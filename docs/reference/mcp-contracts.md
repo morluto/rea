@@ -1385,8 +1385,11 @@ missing from the complete inventory; it is not an implicit unavailable entry.
 For `analyze_javascript_application` and `capture_process_scenario`, discovery
 checks whether REA can supervise a child process. This can run `ps` on Linux,
 check the selected packaged helper or Swift toolchain on macOS, or inspect the
-Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
-application. A successful check cannot guarantee the next launch will work.
+Windows helper for the JavaScript worker. On Linux and macOS, capture also needs a loadable native
+terminal module. Discovery does not compile Swift, open a terminal or run the
+selected application. A successful check cannot guarantee the next launch will work.
+If only the terminal module is missing, static JavaScript analysis and
+`compare_process_captures` remain available.
 
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
