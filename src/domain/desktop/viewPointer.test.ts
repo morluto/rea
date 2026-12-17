@@ -150,8 +150,6 @@ describe("locatePointer", () => {
 });
 
 describe("selector field matching", () => {
-  const locateInView = (pointer: string) => locatePointer(VIEW, pointer, "xml");
-
   it("checks selector fields by value before asking whether a member owns the key", () => {
     const rows = Array.from({ length: 200 }, (_, index) =>
       element("row", { id: `r${String(index)}`, x: String(index) }),
@@ -179,20 +177,23 @@ describe("selector field matching", () => {
     expect(checks).toBeLessThan(300);
   });
 
-  it("keeps inherited object properties out of selector matches", () => {
-    expect(locateInView("/root/children/[constructor=x]")).toMatchObject({
-      kind: "none",
-    });
-    expect(locateInView("/root/children/[@constructor=x]")).toMatchObject({
-      kind: "none",
-    });
+  it("requires matching fields and their attributes container to be own properties", () => {
+    const match = (member: JsonValue, selector: string) =>
+      locatePointer({ members: [member] }, `/members/${selector}`, "xml").kind;
+    const inheritedId = {};
+    Object.setPrototypeOf(inheritedId, { id: "x" });
+    const inheritedAttributes = {};
+    Object.setPrototypeOf(inheritedAttributes, { attributes: { id: "x" } });
+
+    expect(match(inheritedId, "[id=x]")).toBe("none");
+    expect(match({ attributes: inheritedId }, "[@id=x]")).toBe("none");
+    expect(match(inheritedAttributes, "[@id=x]")).toBe("none");
     expect(
-      locatePointer(
-        { members: [element("row", { id: "constructor" })] },
-        "/members/[@id=constructor]",
-        "xml",
-      ),
-    ).toMatchObject({ kind: "value" });
+      match(element("row", { id: "constructor" }), "[@id=constructor]"),
+    ).toBe("value");
+    expect(match({ id: "x", attributes: { id: "x" } }, "[id=x][@id=x]")).toBe(
+      "value",
+    );
   });
 });
 
