@@ -1901,10 +1901,10 @@ version, runtime version, and platform, pass the JSON report to `jq`:
 rea --version --json | jq -r '[.version, .runtime.version, .platform] | @tsv'
 ```
 
-`--help` takes precedence. Adding `--filter-output` or `--full-output` to
-`--version --json` prints only the plain version. Invalid combinations still
-report their usual error, such as `UNSUPPORTED_OUTPUT_COMBINATION` for
-`--json` with `--token-limit`. Use `rea doctor` for provider and host readiness.
+`--help` takes precedence. Both `rea --version --json --filter-output version`
+and `rea --version --json --full-output` print the plain version.
+`rea --version --json --token-limit 5` returns
+`UNSUPPORTED_OUTPUT_COMBINATION`. Use `rea doctor` for provider and host readiness.
 
 ## Output and exit status
 
