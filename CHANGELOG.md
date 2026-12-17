@@ -415,6 +415,7 @@
 - Run both nightly reverse tools mutation sweeps on Linux ARM64.
 - Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
 - Keep the macOS ARM64 npm download cache scoped to the current lockfile.
+- Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
 - Run rolling Node.js SQLite compatibility checks on Linux ARM64 and keep the pinned Node.js check on Linux x64.
