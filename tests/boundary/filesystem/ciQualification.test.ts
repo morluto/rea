@@ -149,7 +149,13 @@ async function decide(
 }
 
 it("reuses only a recent trusted full qualification for the exact default-branch SHA", async () => {
-  const { decision, outputText } = await decide();
+  const { decision, outputText } = await decide(
+    undefined,
+    run({
+      repository: { id: 1, full_name: "Example/REA" },
+      head_repository: { id: 1, full_name: repository },
+    }),
+  );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
   expect(Object.keys(decision).sort()).toEqual([
     "reason",
@@ -184,6 +190,21 @@ const rejectedCandidates: Array<
     run,
   ],
   ["expired", () => artifact({ expired: true }), run],
+  [
+    "foreign run repository ID",
+    artifact,
+    () => run({ repository: { id: 2, full_name: repository } }),
+  ],
+  [
+    "foreign run repository name",
+    artifact,
+    () => run({ repository: { id: 1, full_name: "other/rea" } }),
+  ],
+  [
+    "foreign run head repository ID",
+    artifact,
+    () => run({ head_repository: { id: 2, full_name: repository } }),
+  ],
   [
     "foreign repository",
     () =>
