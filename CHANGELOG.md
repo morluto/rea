@@ -794,6 +794,8 @@
 
 - Reduce directory graph construction work on large artifact inventories.
 
+- Stop marking directories as executable in Linux and macOS folder inventories. [#20558](https://github.com/morluto/rea/pull/20558). Thanks @mvanhorn.
+
 - Resolve Node Worker filenames anchored to the source module in JavaScript artifact analysis, and keep bare or working-directory-relative filenames unresolved. [#9539](https://github.com/morluto/rea/pull/9539). Thanks @pedrocormann.
 
 - Default keyed-archive inspection to 256 objects per page and return the next offset when more objects are available. [#19393](https://github.com/morluto/rea/pull/19393). Thanks @FrosterDL.
