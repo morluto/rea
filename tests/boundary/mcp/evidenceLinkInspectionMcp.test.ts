@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
@@ -186,6 +186,33 @@ it.each(["compact"] as const)(
   },
 );
 
+it("reads exact direct links from the current ledger without a snapshot", async () => {
+  const { links, session } = await connect();
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    expect(await links(exactly(source))).toMatchObject({
+      total_retained_records: 4,
+      matching_records: 0,
+      examined_records: 0,
+      rows: [],
+    });
+    expect((await links(exactly(middle))).rows).toEqual(
+      expectedMissingSourceRows(),
+    );
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links(exactly(middle))).toMatchObject({
+      total_retained_records: 5,
+      matching_records: 1,
+      examined_records: 1,
+      links: { total: 1, retained: 1, missing: 0 },
+      rows: [],
+    });
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
+});
+
 it("follows retained links only when asked and leaves the rest unknown", async () => {
   const { links } = await connect();
   const walk = { traversal: "retained-closure" };
@@ -215,6 +242,48 @@ it("follows retained links only when asked and leaves the rest unknown", async (
     retained_closure: null,
     rows: [],
   });
+});
+
+it("pages a single-root closure through the ledger lookup", async () => {
+  const records = [
+    unrelated,
+    leaf,
+    top,
+    middle,
+    ...Array.from({ length: 8 }, (_, index) =>
+      record("unrelated_" + String(index)),
+    ),
+  ];
+  const { links, session } = await connect({ records });
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  const broad = await links({ ...walk, filters: { operation: top.operation } });
+  expect(broad.rows).toHaveLength(3);
+  const orderedScan = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    for (const [offset, row] of broad.rows.entries()) {
+      expect(
+        await links({ ...walk, ...exactly(top), offset, limit: 1 }),
+      ).toEqual({
+        ...broad,
+        filters: exactly(top).filters,
+        offset,
+        limit: 1,
+        next_offset: offset + 1 < broad.rows.length ? offset + 1 : null,
+        rows: [row],
+      });
+    }
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links({ ...walk, ...exactly(top) })).toMatchObject({
+      total_retained_records: records.length + 1,
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+      links: { total: 3, retained: 3, missing: 0 },
+    });
+    expect(orderedScan).not.toHaveBeenCalled();
+  } finally {
+    orderedScan.mockRestore();
+  }
 });
 
 it("pages reconvergent closures from overlapping roots without hiding a missing leaf", async () => {

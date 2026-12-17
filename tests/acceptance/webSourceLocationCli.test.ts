@@ -198,10 +198,6 @@ const expectColumnOutOfRange = (
   });
 };
 
-/**
- * The CLI renders native separators; MCP keeps the caller's spelling and still
- * selects the same manifest root from a forward-slash Windows path (#1078).
- */
 const expectForwardSlashManifestTrace = async (
   client: Client,
   input: { readonly manifest_path: string } & Record<string, unknown>,
@@ -224,7 +220,6 @@ const expectForwardSlashManifestTrace = async (
 
 cliTest(
   "accepts numeric UTF-16 coordinates and runs the actual owned source-map codec without a browser",
-  // Allow cold CLI and MCP ownership preparation across the full parity sequence.
   { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-source-map-cli-");
@@ -629,7 +624,6 @@ cliTest(
   { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-empty-source-root-");
-    // webpack 5 and tsc emit `"sourceRoot": ""` for map-relative sources.
     const text = JSON.stringify({
       version: 3,
       sourceRoot: "",

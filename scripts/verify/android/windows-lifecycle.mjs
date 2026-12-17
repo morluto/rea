@@ -19,7 +19,6 @@ import {
   completeEvidenceClient,
 } from "../../lib/complete-evidence.mjs";
 
-/** Verify real Windows cancellation, disconnect and abrupt CLI owner exit. */
 export async function verifyWindowsAndroidLifecycle(options) {
   assert.equal(process.platform, "win32");
   await verifyJavaSelection(options.environment);
@@ -51,14 +50,11 @@ async function verifyJavaSelection(environment) {
     environment,
     "inspect_android_package",
   );
-  // A plain directory, as before: the junction below is created in it.
   const rootFixture = await VerifierFixture.open({
     prefix: "rea-windows-java-selection-",
     private: false,
   });
   const alias = join(rootFixture.path, "JDK 路径 with spaces");
-  // Unlink the junction before the root is removed, so removal never follows
-  // it into the borrowed JDK.
   rootFixture.releaseAfter(() =>
     unlink(alias).catch((cause) => {
       if (cause.code !== "ENOENT") throw cause;
@@ -70,7 +66,6 @@ async function verifyJavaSelection(environment) {
     ),
   );
   await withVerifierFixture(rootFixture, async () => {
-    // The owned junction borrows the selected JDK directory without copying it.
     await symlink(dirname(selected.java), alias, "junction");
     pathEnvironment.Path = `"${alias}"`;
     const onPath = await resolveJadxConfigurationInputs(
@@ -206,8 +201,6 @@ async function verifyCliOwnerExit({
   const observer = observeJava(child.pid);
   try {
     await observer.acquired;
-    // Node's Windows SIGTERM terminates the retained child handle abruptly.
-    // The Java job must settle through kill-on-owner-close without JS cleanup.
     assert.equal(child.kill(), true);
     await deadline(exited, 15000);
     await observer.verifyExit();
@@ -255,8 +248,6 @@ async function verifyCliOwnerExit({
 
 function observeJava(ownerPid) {
   assert.ok(Number.isSafeInteger(ownerPid) && ownerPid > 0);
-  // Retain actual process handles and creation times. The process table only
-  // discovers the child; no PID or executable path grants termination authority.
   const source = `
     $ErrorActionPreference='Stop'
     $owner=Get-Process -Id ${ownerPid}

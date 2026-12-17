@@ -71,7 +71,6 @@ if (check) {
     sections.set(name, body.slice(1));
   }
   for (const entry of entries) {
-    // The direct build compiler emits helper code into the shipped bundles.
     if (entry.dev && entry.path !== "node_modules/rolldown") continue;
     const identity = `${entry.name}@${entry.version}`;
     const section = sections.get(identity);

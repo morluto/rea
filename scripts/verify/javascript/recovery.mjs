@@ -63,8 +63,6 @@ const call = async (name, args) => {
 const fingerprint = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const counts = [];
 let finalReport;
-// The MCP server reads the built fixtures and writes recovered output under
-// the root: the client and its transport close before the root is removed.
 rootFixture.releaseAfter(() => client.close());
 rootFixture.releaseAfter(() => transport.close());
 await withVerifierFixture(rootFixture, async () => {

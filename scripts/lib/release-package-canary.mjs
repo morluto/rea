@@ -11,7 +11,6 @@ import { mergeEnvironmentOverrides } from "../../dist/process/snapshotEnvironmen
 import { verifyCompleteToolCatalog } from "./verify-package-core.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Install the selected archive or registry specifier with an owned ten-minute deadline. */
 export async function installCanaryPackage(
   specifier,
   workspace,
@@ -40,7 +39,6 @@ export async function installCanaryPackage(
   return join(prefix, "node_modules", "rea-agents");
 }
 
-/** Exercise the same installed CLI/MCP contract before and after publication. */
 export async function verifyInstalledCanaryPackage(
   packageRoot,
   version,
@@ -65,7 +63,6 @@ export async function verifyInstalledCanaryPackage(
   return verifyCanaryMcp(launcher, workspace, { environment, commands });
 }
 
-/** Check the available target-free tool catalog through the installed launcher. */
 export async function verifyCanaryMcp(
   launcher,
   workspace,

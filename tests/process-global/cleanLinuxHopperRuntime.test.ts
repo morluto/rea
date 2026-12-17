@@ -105,7 +105,6 @@ it
           procRoot,
         ),
       ).rejects.toThrow("Clean Linux runner retained a Hopper demo process");
-      // Observation must not terminate the fixture, even though it resembles Xvfb.
       const { stdout: alive } = await execFileAsync("ps", [
         "-p",
         String(pid),
