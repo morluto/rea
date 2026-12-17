@@ -202,7 +202,6 @@ export const withheldSettings = (
             /_+(?=_)/gu,
             "",
           );
-    // A plain file name can already occupy the shortened, hash-suffixed name.
     let variable = candidate;
     for (let count = 2; taken.has(variable); count += 1) {
       const suffix = "_" + String(count);

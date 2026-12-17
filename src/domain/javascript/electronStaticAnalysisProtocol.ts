@@ -13,6 +13,7 @@ import {
 } from "./electronStaticAnalysisValues.js";
 import {
   isNullishJavaScriptSyntax,
+  readExactJavaScriptLiteral,
   staticObjectProperty,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -211,14 +212,24 @@ const enabledPrivileges = (
       context.accumulator.unknownFindings += 1;
       return null;
     }
-    const value = typeless(lookup.value);
-    if (!t.isBooleanLiteral(value)) {
+    const value = exactBoolean(lookup.value);
+    if (value === undefined) {
       context.accumulator.unknownFindings += 1;
       return null;
     }
-    if (value.value) enabled.push(name);
+    if (value) enabled.push(name);
   }
   return enabled.toSorted();
+};
+
+const exactBoolean = (node: t.Node | undefined): boolean | undefined => {
+  const value = typeless(node);
+  if (t.isBooleanLiteral(value)) return value.value;
+  if (!t.isUnaryExpression(value, { operator: "!" })) return undefined;
+  const operand = readExactJavaScriptLiteral(value.argument);
+  if (operand.found) return !operand.value;
+  const negated = exactBoolean(value.argument);
+  return negated === undefined ? undefined : !negated;
 };
 
 interface ProtocolInput {
