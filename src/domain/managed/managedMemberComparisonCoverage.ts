@@ -171,8 +171,6 @@ export type ManagedComparisonScope = ReturnType<typeof managedComparisonScope>;
 const resourceLimits = (
   issues: ManagedMemberInspection["coverage"]["issues"] | undefined,
 ): NonNullable<ManagedMemberComparisonResult["left"]["resource_limits"]> => {
-  // This list enumerates reported diagnostics, not observed layout facts.
-  // Historical evidence without a layout facet has no such diagnostic to copy.
   if (issues === undefined) return [];
   return issues.flatMap(({ code, scope, detail, offset, limit }) =>
     code === "resource-limit"

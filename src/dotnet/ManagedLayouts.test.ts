@@ -183,6 +183,29 @@ it("keeps duplicate physical declarations and reports their ambiguity", () => {
   });
 });
 
+it("reports a malformed field name once across duplicate physical rows", () => {
+  const result = inspect({
+    ...explicit,
+    fieldName: "",
+    fieldLayouts: [
+      [4, 1],
+      [8, 1],
+      [12, 1],
+    ],
+  }).layout_declarations;
+  expect(result?.fields).toMatchObject([
+    { offset_bytes: 4, field_name: null },
+    { offset_bytes: 8, field_name: null },
+    { offset_bytes: 12, field_name: null },
+  ]);
+  expect(
+    result?.issues.filter(
+      (issue) => issue.scope === "metadata.Field:0x04000001",
+    ),
+  ).toHaveLength(1);
+  expect(result?.issues).toHaveLength(3);
+});
+
 it("keeps unrelated source metadata changes unchanged when the layout declaration is equal", () => {
   const result = compare(
     { ...explicit, mvid: Buffer.alloc(16, 1) },
@@ -454,8 +477,6 @@ it("does not spend selected-layout capacity on unselected declaration rows", () 
   );
   const members = readTypeMemberListFacts(bytes, layout);
   const types = readTypeDefinitions(bytes, layout, [], members);
-  // Admit the layout facet with a bounded remaining allowance: the skipped
-  // rows alone would previously cost 256 * 256 bytes in row bookkeeping.
   attachManagedDecodeBudget(layout, new ManagedDecodeBudget(16 * 1024));
   expect(
     parseManagedLayoutDeclarations(

@@ -30,7 +30,6 @@ type LayoutDeclarations = NonNullable<
 >;
 const PACKING_SIZES = new Set([0, 1, 2, 4, 8, 16, 32, 64, 128]);
 
-/** Read declared layout coordinates only; do not compute runtime sizes or load types. */
 export const parseManagedLayoutDeclarations = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -44,7 +43,7 @@ export const parseManagedLayoutDeclarations = (
   const classes: LayoutDeclarations["classes"] = [];
   const fields: LayoutDeclarations["fields"] = [];
   const seenClasses = new Set<number>();
-  const seenFields = new Set<number>();
+  const fieldNames = new Map<number, string | null>();
   const reader = new BinaryReader(bytes, true, "managed-layout");
   const typeWidth = layout.tableIndexSize(2);
   const fieldWidth = layout.tableIndexSize(4);
@@ -56,28 +55,15 @@ export const parseManagedLayoutDeclarations = (
       ),
     );
   };
-  const duplicate = (
-    seen: Set<number>,
-    key: number,
-    scope: string,
-    offset: number,
-  ) => {
-    if (seen.has(key))
-      issue(
-        scope,
-        offset,
-        "Repeated layout declarations leave the declared layout ambiguous; all physical rows are retained.",
-      );
-    else {
-      budget.reserve(128, offset);
-      seen.add(key);
-    }
-  };
+  const duplicate = (scope: string, offset: number) =>
+    issue(
+      scope,
+      offset,
+      "Repeated layout declarations leave the declared layout ambiguous; all physical rows are retained.",
+    );
   for (let row = 1; row <= (layout.table(15)?.rowCount ?? 0); row += 1) {
     readManagedValue(() => {
       const start = metadataRowOffset(layout, 15, row);
-      // The admitted table bounds the owner coordinate. Defer row bookkeeping
-      // until selection is known; unrelated declarations retain no row facts.
       const parent =
         typeWidth === 2 ? reader.u16(start + 6) : reader.u32(start + 6);
       const source = memberLists.entries[parent - 1]?.source;
@@ -94,7 +80,11 @@ export const parseManagedLayoutDeclarations = (
           "ClassLayout.Parent does not reference an existing TypeDef row.",
         );
       else {
-        duplicate(seenClasses, parent, scope, cursor.start);
+        if (seenClasses.has(parent)) duplicate(scope, cursor.start);
+        else {
+          budget.reserve(128, cursor.start);
+          seenClasses.add(parent);
+        }
         const kind = source.flags & 0x18;
         if ((source.flags & 0x20) !== 0 || (kind !== 0x08 && kind !== 0x10))
           issue(
@@ -125,8 +115,6 @@ export const parseManagedLayoutDeclarations = (
       );
     }, issues);
   }
-  // The shared owner follows physical Field RIDs through FieldPtr when present.
-  // Avoid allocating it for the common case with no FieldLayout declarations.
   const owner =
     (layout.table(16)?.rowCount ?? 0) === 0
       ? undefined
@@ -163,13 +151,20 @@ export const parseManagedLayoutDeclarations = (
           "FieldLayout.Field does not reference an existing physical Field row.",
         );
       else {
-        duplicate(seenFields, field, scope, cursor.start);
         const definition = readFieldDefinitionRow(bytes, layout, field);
-        name =
-          readManagedValue(
-            () => readFieldDefinitionName(bytes, layout, definition),
-            issues,
-          ) ?? null;
+        const cached = fieldNames.get(field);
+        if (cached !== undefined) {
+          duplicate(scope, cursor.start);
+          name = cached;
+        } else {
+          budget.reserve(128, cursor.start);
+          name =
+            readManagedValue(
+              () => readFieldDefinitionName(bytes, layout, definition),
+              issues,
+            ) ?? null;
+          fieldNames.set(field, name);
+        }
         const type =
           parent === undefined || parent === 0
             ? undefined

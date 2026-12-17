@@ -14,7 +14,6 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 interface ManagedPeFixtureOptions {
   readonly additionalEmptyTypes?: number;
-  /** ClassLayout rows as [PackingSize, ClassSize, Parent TypeDef row]. */
   readonly classLayouts?: readonly (readonly [number, number, number])[];
   readonly customAttributeRowCount?: number;
   readonly cliFlags?: number;
@@ -30,7 +29,6 @@ interface ManagedPeFixtureOptions {
   }[];
   readonly fieldName?: string;
   readonly fieldFlags?: number;
-  /** FieldLayout rows as [Offset, Field row]. */
   readonly fieldLayouts?: readonly (readonly [number, number])[];
   readonly fieldSignature?: Buffer;
   readonly fieldRowCount?: number;
@@ -77,7 +75,6 @@ interface ManagedPeFixtureOptions {
   }[];
   readonly targetFramework?: string | null;
   readonly typeName?: string;
-  /** TypeDef flags in physical row order; omitted rows retain the defaults. */
   readonly typeFlags?: readonly number[];
   readonly typeNamespace?: string;
   readonly nestedTypes?: readonly (readonly [number, number])[];

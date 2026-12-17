@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { ManagedMemberInspection } from "./managedArtifact.js";
 
-/** Comparable declarations only: zero retains the platform-default/unspecified meaning. */
 export const managedFieldLayoutSchema = z.strictObject({
   state: z.enum(["known", "unknown"]),
   kind: z.enum(["auto", "sequential", "explicit"]).nullable(),
@@ -38,7 +37,6 @@ const groupsBy = <T>(rows: readonly T[], key: (row: T) => string | null) => {
   return result;
 };
 
-/** Index one immutable source inventory once for all compared fields. */
 export const managedFieldLayoutReader = (
   report: ManagedMemberInspection,
 ): ((field: Field) => ManagedFieldLayout) => {
