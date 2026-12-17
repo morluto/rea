@@ -102,6 +102,8 @@
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
+- Measure complete Evidence once when deciding whether it fits the agent result budget.
+
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
 
 - Name the type of failed GitHub request in release proposal logs.
