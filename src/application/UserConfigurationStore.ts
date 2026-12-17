@@ -6,6 +6,7 @@ import {
   parseUserConfig,
   parseUserConfigText,
   type PersistedSetting,
+  type RetiredSetting,
   type UserConfiguration,
   type UserSettings,
 } from "../config/userConfig.js";
@@ -302,13 +303,13 @@ const publishEdit = async (
 
 interface UserConfigEdit {
   readonly settings: UserSettings;
-  readonly removed: readonly PersistedSetting[];
+  readonly removed: readonly (PersistedSetting | RetiredSetting)[];
 }
 
 const reviseConfig = async (
   path: string,
   settings: UserSettings,
-  remove: readonly PersistedSetting[],
+  remove: readonly (PersistedSetting | RetiredSetting)[],
 ): Promise<Result<UserConfigEdit, ConfigurationError>> => {
   const input = await readConfigSnapshot(path, "reject");
   if (!input.ok) return input;
@@ -341,7 +342,7 @@ export const invalidUserConfigRequest = (
 export const updateUserConfig = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   settings: UserSettings,
-  remove: readonly PersistedSetting[],
+  remove: readonly (PersistedSetting | RetiredSetting)[],
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Promise<UserConfigEdit> => {
   const path = userConfigFilePath(environment, platform);

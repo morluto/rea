@@ -9,7 +9,7 @@ import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 
-export class WabtRuntime {
+export class WasmToolsRuntime {
   readonly lease: AnalysisCleanupLease;
   readonly path: string;
   readonly #commands = new Map<
@@ -27,12 +27,12 @@ export class WabtRuntime {
       if (pending.length > 0 || this.#unknownCommand !== undefined)
         throw new ArtifactReaderFailure(
           "unavailable",
-          "WABT commands must stop before runtime removal",
+          "wasm-tools commands must stop before runtime removal",
           {
             cleanup: {
               reason:
                 this.#unknownCommand ??
-                "WABT command cleanup remains incomplete",
+                "wasm-tools command cleanup remains incomplete",
               resources: [
                 ...new Set([
                   root.path,

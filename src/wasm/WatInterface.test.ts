@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
-import { parseWabtInterface } from "./WabtInterface.js";
-import { parseWabtWat } from "./WabtWat.js";
+import { parseWatInterface } from "./WatInterface.js";
+import { parseWatModule } from "./WatModule.js";
 
 it("resolves imported index spaces and decoded escaped names without depending on body/type numbering", () => {
   const imported = String.raw`(import "a\22b" "\ef\bb\bf\00\0a" (func (;0;) (type 0)))`;
   const exported = '(export "" (func 1))';
-  const report = parseWabtWat(`(module
+  const report = parseWatModule(`(module
     (type (;0;) (func (param i32) (result i64)))
     ${imported}
     (func (;1;) (type 0) (param i32) (result i64) local.get 0 i64.extend_i32_s)
@@ -30,7 +30,7 @@ it("resolves imported index spaces and decoded escaped names without depending o
 });
 
 it("retains exact memory/table/global/tag declarations and keeps unsupported references unknown", () => {
-  const report = parseWabtWat(`(module
+  const report = parseWatModule(`(module
     (type (func (param i32)))
     (type (struct (field i32)))
     (import "env" "table" (table 1 3 funcref))
@@ -66,7 +66,7 @@ it("retains exact memory/table/global/tag declarations and keeps unsupported ref
 });
 
 it("does not bind recursive-type index spaces by guessing their cardinality", () => {
-  const report = parseWabtWat(
+  const report = parseWatModule(
     `(module (rec (type (struct)) (type (func))) (func (type 1)) (export "f" (func 0)))`,
   ).interface;
   expect(report.entries).toMatchObject([
@@ -79,7 +79,7 @@ it.each(["\t", "\n", " (; outer (; nested ;) ;) "])(
   (separator) => {
     const imported = `(import "env" "f" (func (${separator}type${separator}$signature)))`;
     const global = `(global $g (${separator}mut${separator}i64) (i64.const 1))`;
-    const result = parseWabtWat(`(module
+    const result = parseWatModule(`(module
       (type $signature (func (param i32) (result i64)))
       ${imported}
       (func (${separator}type${separator}99))
@@ -113,14 +113,14 @@ it.each(["\t", "\n", " (; outer (; nested ;) ;) "])(
 );
 
 it("preserves custom memory page sizes and treats unadmitted nested declarations as unknown", () => {
-  const custom = parseWabtWat(
+  const custom = parseWatModule(
     '(module (memory 1 2 (pagesize 1)) (export "m" (memory 0)))',
   ).interface;
   expect(custom.entries[0]?.signature).toMatchObject({
     kind: "memory",
     page_size: "1",
   });
-  const unknown = parseWabtWat(
+  const unknown = parseWatModule(
     String.raw`(module (memory 1 (future-proposal "ignored\ff")) (export "m" (memory 0)))`,
   ).interface;
   expect(unknown.entries).toMatchObject([
@@ -131,14 +131,14 @@ it("preserves custom memory page sizes and treats unadmitted nested declarations
 it("recovers typed name expansion with a larger selected interface allowance", () => {
   const name = "x".repeat(500);
   const wat = `(module (import "${name}" "f" (func)))`;
-  expect(parseWabtWat(wat, 1024).interface).toMatchObject({
+  expect(parseWatModule(wat, 1024).interface).toMatchObject({
     state: "partial",
     entries: [],
     issues: expect.arrayContaining([
       expect.stringContaining("max_interface_bytes"),
     ]),
   });
-  expect(parseWabtWat(wat, 8192).interface).toMatchObject({
+  expect(parseWatModule(wat, 8192).interface).toMatchObject({
     state: "complete",
     entries: [{ direction: "import", module: name, name: "f" }],
     issues: [],
@@ -151,7 +151,7 @@ it("charges shared type signatures at every retained occurrence and preserves bo
     { length: 100 },
     (_, i) => `(export "f${i}" (func 0))`,
   ).join(" ");
-  const report = parseWabtWat(
+  const report = parseWatModule(
     `(module (type (func (param ${params}))) (import "e" "f" (func (type 0))) ${exports})`,
     16384,
   ).interface;
@@ -166,7 +166,7 @@ it("charges shared type signatures at every retained occurrence and preserves bo
 });
 
 it("keeps collided labels unknown in each index space and preserves numeric and unique identities", () => {
-  const report = parseWabtWat(`(module
+  const report = parseWatModule(`(module
     (type $duplicate (func (param i32)))
     (type $duplicate (func (param i64)))
     (import "env" "first" (func $same (type 0)))
@@ -208,7 +208,7 @@ it.each(["\n", "\r", "\r\n"])(
       (result i64)))
     (import "env" "f" (func (type 0)))
     (export "f" (func 0))) ;; trailing comment without newline`;
-    const result = parseWabtWat(source.replaceAll("\n", newline));
+    const result = parseWatModule(source.replaceAll("\n", newline));
     expect(result.imports).toEqual(['(import "env" "f" (func (type 0)))']);
     expect(result.exports).toEqual(['(export "f" (func 0))']);
     expect(result.interface.entries).toMatchObject([
@@ -229,18 +229,18 @@ it("rejects unfinished nested comments rather than projecting a truncated interf
     "(module (type (func (param (; unfinished ) i32))))",
     "(module) (; outer (; inner ;) still open",
   ])
-    expect(() => parseWabtWat(source)).toThrow(
+    expect(() => parseWatModule(source)).toThrow(
       expect.objectContaining({
-        _tag: "WabtAdmissionError",
+        _tag: "WasmAdmissionError",
         code: "incomplete_comment",
       }),
     );
 });
 
 it("rejects a second module after a CR-terminated line comment", () => {
-  expect(() => parseWabtWat("(module) ;; comment\r(module)")).toThrow(
+  expect(() => parseWatModule("(module) ;; comment\r(module)")).toThrow(
     expect.objectContaining({
-      _tag: "WabtAdmissionError",
+      _tag: "WasmAdmissionError",
       code: "unexpected_second_module",
     }),
   );
@@ -256,7 +256,7 @@ it("resolves repeated typed signatures across many functions while stopping at b
     { length: 200 },
     (_, i) => `(export "e${i}" (func $f${i}))`,
   ).join("\n");
-  const report = parseWabtWat(`(module
+  const report = parseWatModule(`(module
     (type $sig (func\u00a0(param i32) (result i64)))
     (import "env" "imp" (func (type $sig)))
     ${functions}
@@ -276,7 +276,7 @@ it("resolves repeated typed signatures across many functions while stopping at b
 });
 
 it("marks type index space unknown for commented rec forms and enforces tight interface budgets", () => {
-  const commentedRec = parseWabtInterface([
+  const commentedRec = parseWatInterface([
     "( (; block comment before head ;) rec (type $a (func)))",
     "(type (func (param i32)))",
     "(func $f (type 0))",
@@ -294,7 +294,7 @@ it("marks type index space unknown for commented rec forms and enforces tight in
     (_, i) =>
       `(func $f${i} (param i32) (result i64)) (export "e${i}" (func $f${i}))`,
   ).join("\n");
-  const budgeted = parseWabtWat(`(module ${manyFunctions})`, 512).interface;
+  const budgeted = parseWatModule(`(module ${manyFunctions})`, 512).interface;
   expect(budgeted.state).toBe("partial");
   expect(budgeted.entries.length).toBeLessThan(50);
   expect(
@@ -302,4 +302,33 @@ it("marks type index space unknown for commented rec forms and enforces tight in
       issue.includes("Pass a larger max_interface_bytes"),
     ),
   ).toBe(true);
+});
+
+it("resolves quoted identifiers whose text contains whitespace, parentheses and escapes", () => {
+  const report = parseWatModule(String.raw`(module
+  (type $t (;0;) (func (param i32)))
+  (import "env" "a b" (func $"a b" (;0;) (type $t) (param i32)))
+  (export "x" (func $dup))
+  (export "y" (func $"#func2 dup"))
+  (export "z" (func $"(paren) \u{22}q\u{22}"))
+  (export "w" (func $"a b"))
+  (func $dup (;1;) (type $t) (param i32))
+  (func $"#func2 dup" (@name "dup") (;2;) (type $t) (param i32))
+  (func $"(paren) \u{22}q\u{22}" (;3;) (type $t) (param i32))
+)`).interface;
+  expect(report.issues).toEqual([]);
+  expect(
+    report.entries.map(({ direction, name, index, signature }) => ({
+      direction,
+      name,
+      index,
+      params: signature?.kind === "func" ? signature.params : null,
+    })),
+  ).toEqual([
+    { direction: "import", name: "a b", index: 0, params: ["i32"] },
+    { direction: "export", name: "x", index: 1, params: ["i32"] },
+    { direction: "export", name: "y", index: 2, params: ["i32"] },
+    { direction: "export", name: "z", index: 3, params: ["i32"] },
+    { direction: "export", name: "w", index: 0, params: ["i32"] },
+  ]);
 });

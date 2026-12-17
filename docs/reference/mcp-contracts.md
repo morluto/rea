@@ -1163,7 +1163,7 @@ reports its issue at `source`.
 Completed `inspect_wasm_artifact` Evidence supports a summary and
 `view: {kind: "wasm", facet: "exports", offset: 0, limit: 64}`. Other facets
 are `sections`, `imports`, `candidates`, `glue`, `wat`, `headers`, `details`, and
-the singleton `tool_profile` (offset 0). Arrays retain original WABT forms and
+the singleton `tool_profile` (offset 0). Arrays retain original wasm-tools forms and
 records. Text facets page by UTF-16 code units and preserve complete Unicode
 characters. Summaries report the selected artifact's identity, validation,
 available counts, decoded WAT digest/length and exact tool profile. Runtime
@@ -1172,12 +1172,12 @@ is checked at the owning model boundary for current output and portable input.
 The original producer still returns complete Evidence by default. When its
 complete MCP reply exceeds the frame, use the exact reported retained
 reference with these views, or export the complete source. Views do not run
-WABT again and do not turn decoded WAT into original source.
+wasm-tools again and do not turn decoded WAT into original source.
 For counts, validation and WAT identity, select `detail: "summary"` on the first
 `inspect_wasm_artifact` call. It retains the original complete source without
 attempting oversized delivery, and returns the same summary with an exact
 `parent_evidence_id` for later export or facet reads. Delivery detail does not
-reach WABT or change the original source Evidence ID.
+reach wasm-tools or change the original source Evidence ID.
 
 Completed `inspect_macho` Evidence supports a summary and
 `view: {kind: "macho", facet: "exports", offset: 0, limit: 64}`. Facets are

@@ -9,17 +9,45 @@ import { constants as bufferConstants } from "node:buffer";
 
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
-export const WABT_VERSION = "1.0.42";
-export const WABT_ACCEPTED_RANGE = `>=${WABT_VERSION} <1.1.0`;
-export const WABT_RELEASE_LINE = `WABT ${WABT_ACCEPTED_RANGE} (verified with ${WABT_VERSION})`;
-const WABT_MINIMUM_PATCH = Number(WABT_VERSION.split(".")[2]);
-export const WABT_SOURCE_COMMIT = "ff0ef7e0009402740c805a9744c09b05be063e48";
-const wabtReleaseBanner = z
+export const WASM_TOOLS_VERSION = "1.264.0";
+export const WASM_TOOLS_ACCEPTED_RANGE = `>=${WASM_TOOLS_VERSION} <2.0.0`;
+export const WASM_TOOLS_RELEASE_LINE = `wasm-tools ${WASM_TOOLS_ACCEPTED_RANGE} (verified with ${WASM_TOOLS_VERSION})`;
+export const WASM_TOOLS_SOURCE_COMMIT =
+  "9929c14cfcaf56a0024eb43f7e41495bcda14cbc";
+export const WASM_TOOLS_SOURCE =
+  "https://github.com/bytecodealliance/wasm-tools";
+export const WASM_TOOLS_COMMAND_COUNT = 5;
+const WASM_TOOLS_MINIMUM_MINOR = Number(WASM_TOOLS_VERSION.split(".")[1]);
+const wasmToolsReleaseBanner = z
+  .string()
+  .regex(/^1\.\d+\.\d+$/u)
+  .refine(
+    (release) => Number(release.split(".")[1]) >= WASM_TOOLS_MINIMUM_MINOR,
+    {
+      message: `Expected one admitted wasm-tools release (^1.${String(WASM_TOOLS_MINIMUM_MINOR)}.0)`,
+    },
+  );
+
+const HISTORICAL_WABT_VERSION = "1.0.42";
+const HISTORICAL_WABT_SOURCE_COMMIT =
+  "ff0ef7e0009402740c805a9744c09b05be063e48";
+const HISTORICAL_WABT_MINIMUM_PATCH = Number(
+  HISTORICAL_WABT_VERSION.split(".")[2],
+);
+const historicalWabtReleaseBanner = z
   .string()
   .regex(/^1\.0\.\d+$/u)
-  .refine((release) => Number(release.split(".")[2]) >= WABT_MINIMUM_PATCH, {
-    message: `Expected one admitted WABT banner (^1.0.${String(WABT_MINIMUM_PATCH)})`,
-  });
+  .refine(
+    (release) => Number(release.split(".")[2]) >= HISTORICAL_WABT_MINIMUM_PATCH,
+    {
+      message: `Expected one admitted WABT banner (^1.0.${String(HISTORICAL_WABT_MINIMUM_PATCH)})`,
+    },
+  );
+const HISTORICAL_WABT_TOOLS = [
+  "wasm-validate",
+  "wasm-objdump",
+  "wasm2wat",
+] as const;
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const artifact = z.strictObject({
@@ -74,7 +102,7 @@ export const inspectWasmArtifactInputSchema = z.strictObject({
     .max(MAX_WASM_ARTIFACT_PATHS)
     .exactOptional()
     .describe(
-      `Maximum paths in each auxiliary glue/candidate selection (default ${String(DEFAULT_WASM_ARTIFACT_PATHS)}, range 1..${String(MAX_WASM_ARTIFACT_PATHS)}, the runtime Array-length ceiling). Admission occurs before reading files or starting WABT. Applies to the next inspection without restart; byte budgets remain independent.`,
+      `Maximum paths in each auxiliary glue/candidate selection (default ${String(DEFAULT_WASM_ARTIFACT_PATHS)}, range 1..${String(MAX_WASM_ARTIFACT_PATHS)}, the runtime Array-length ceiling). Admission occurs before reading files or starting wasm-tools. Applies to the next inspection without restart; byte budgets remain independent.`,
     ),
   max_interface_bytes: wasmInterfaceByteBudgetSchema,
   max_input_bytes: byteBudget(
@@ -83,19 +111,19 @@ export const inspectWasmArtifactInputSchema = z.strictObject({
     WASM_RESOURCE_MAXIMUMS.inputBytes,
   ),
   max_tool_bytes: byteBudget(
-    "Maximum bytes per caller-supplied WABT executable",
+    "Maximum bytes of the wasm-tools executable",
     WASM_RESOURCE_DEFAULTS.toolBytes,
     WASM_RESOURCE_MAXIMUMS.toolBytes,
   ),
   max_output_bytes: byteBudget(
-    "Combined retained stdout/stderr per WABT command",
+    "Combined retained stdout/stderr per wasm-tools command",
     WASM_RESOURCE_DEFAULTS.outputBytes,
     WASM_RESOURCE_MAXIMUMS.outputBytes,
   ),
   command_timeout_ms: timerDurationMsSchema
     .exactOptional()
     .describe(
-      `Deadline in milliseconds for each WABT version/analysis command (default ${String(DEFAULT_WASM_COMMAND_TIMEOUT_MS)}), not the whole inspection. Allow additional client time for all commands, file checks and cleanup. Does not raise max_input_bytes, max_tool_bytes or max_output_bytes.`,
+      `Deadline in milliseconds for each wasm-tools version/analysis command (default ${String(DEFAULT_WASM_COMMAND_TIMEOUT_MS)}), not the whole inspection. Allow additional client time for all commands, file checks and cleanup. Does not raise max_input_bytes, max_tool_bytes or max_output_bytes.`,
     ),
 });
 export const wasmResourceLimits = (
@@ -108,6 +136,91 @@ export const wasmResourceLimits = (
   toolBytes: input.max_tool_bytes ?? WASM_RESOURCE_DEFAULTS.toolBytes,
   outputBytes: input.max_output_bytes ?? WASM_RESOURCE_DEFAULTS.outputBytes,
 });
+const toolCommand = <Tool extends string>(tool: z.ZodType<Tool>) =>
+  z.strictObject({
+    tool,
+    path: z.string().min(1),
+    sha256: digest,
+    version_banner: z.string(),
+    arguments: z.array(z.string()),
+  });
+const wasmToolsProfileSchema = z.strictObject({
+  source: z.literal(WASM_TOOLS_SOURCE),
+  release: wasmToolsReleaseBanner,
+  source_commit: z.literal(WASM_TOOLS_SOURCE_COMMIT).nullable(),
+  commands: z
+    .array(toolCommand(z.literal("wasm-tools")))
+    .length(WASM_TOOLS_COMMAND_COUNT),
+  timeout_ms: z.int().positive(),
+  output_budget_bytes: z.int().positive(),
+});
+const historicalWabtProfileSchema = z.strictObject({
+  source: z.literal("https://github.com/WebAssembly/wabt"),
+  release: historicalWabtReleaseBanner,
+  source_commit: z.literal(HISTORICAL_WABT_SOURCE_COMMIT).nullable(),
+  commands: z
+    .array(toolCommand(z.enum(HISTORICAL_WABT_TOOLS)))
+    .length(HISTORICAL_WABT_TOOLS.length),
+  timeout_ms: z.int().positive(),
+  output_budget_bytes: z.int().positive(),
+});
+export const wasmToolProfileSchema = z.union([
+  wasmToolsProfileSchema,
+  historicalWabtProfileSchema,
+]);
+export type WasmToolsProfile = z.infer<typeof wasmToolsProfileSchema>;
+
+const toolProfileIssues = (
+  profile: z.infer<typeof wasmToolProfileSchema>,
+): { readonly path: (string | number)[]; readonly message: string }[] => {
+  const issues: { path: (string | number)[]; message: string }[] = [];
+  const historical = profile.source !== WASM_TOOLS_SOURCE;
+  const verified = historical ? HISTORICAL_WABT_VERSION : WASM_TOOLS_VERSION;
+  if (profile.source_commit !== null && profile.release !== verified)
+    issues.push({
+      path: ["source_commit"],
+      message:
+        "The known source revision applies only to its verified release; other releases require an unknown source commit.",
+    });
+  const first = profile.commands[0];
+  const tolerantCustomSections = first?.arguments.includes(
+    "--ignore-custom-section-errors",
+  );
+  const expectedHistoricalArguments = (tool: string): readonly string[] =>
+    tool === "wasm-objdump"
+      ? ["-h", "-x", "module.wasm"]
+      : tolerantCustomSections
+        ? ["--enable-all", "--ignore-custom-section-errors", "module.wasm"]
+        : ["--enable-all", "module.wasm"];
+  for (const [index, command] of profile.commands.entries()) {
+    const banner = historical
+      ? command.version_banner.trim()
+      : wasmToolsBannerRelease(command.version_banner);
+    const sameExecutable =
+      historical ||
+      first === undefined ||
+      (command.path === first.path &&
+        command.sha256 === first.sha256 &&
+        command.version_banner === first.version_banner);
+    if (
+      (historical && command.tool !== HISTORICAL_WABT_TOOLS[index]) ||
+      banner !== profile.release ||
+      !sameExecutable ||
+      (historical &&
+        JSON.stringify(command.arguments) !==
+          JSON.stringify(expectedHistoricalArguments(command.tool)))
+    )
+      issues.push({
+        path: ["commands", index],
+        message: "Unexpected tool command profile.",
+      });
+  }
+  return issues;
+};
+
+export const wasmToolsBannerRelease = (banner: string): string | undefined =>
+  /^wasm-tools (\S+)(?: \([^\n]*\))?\n?$/u.exec(banner)?.[1];
+
 export const wasmArtifactSchema = z
   .strictObject({
     artifact,
@@ -131,7 +244,7 @@ export const wasmArtifactSchema = z
     custom_section_warnings: z
       .array(
         z.strictObject({
-          tool: z.enum(["wasm-validate", "wasm-objdump", "wasm2wat"]),
+          tool: z.enum([...HISTORICAL_WABT_TOOLS, "wasm-tools"]),
           text: z.string().min(1),
         }),
       )
@@ -144,24 +257,7 @@ export const wasmArtifactSchema = z
       sha256: digest,
       representation: z.literal("decoded-wat"),
     }),
-    tool_profile: z.strictObject({
-      source: z.literal("https://github.com/WebAssembly/wabt"),
-      release: wabtReleaseBanner,
-      source_commit: z.literal(WABT_SOURCE_COMMIT).nullable(),
-      commands: z
-        .array(
-          z.strictObject({
-            tool: z.enum(["wasm-validate", "wasm-objdump", "wasm2wat"]),
-            path: z.string().min(1),
-            sha256: digest,
-            version_banner: z.string(),
-            arguments: z.array(z.string()),
-          }),
-        )
-        .length(3),
-      timeout_ms: z.int().positive(),
-      output_budget_bytes: z.int().positive(),
-    }),
+    tool_profile: wasmToolProfileSchema,
     candidates: z.array(artifact),
     glue: z.array(
       z.strictObject({
@@ -205,40 +301,12 @@ export const wasmArtifactSchema = z
         path: ["candidates"],
         message: "Selected candidate does not match artifact identity.",
       });
-    const tolerantCustomSections =
-      value.tool_profile.commands[0]?.arguments.includes(
-        "--ignore-custom-section-errors",
-      );
-    const releaseVersion = value.tool_profile.release;
-    if (
-      value.tool_profile.source_commit !== null &&
-      releaseVersion !== WABT_VERSION
-    )
+    for (const issue of toolProfileIssues(value.tool_profile))
       context.addIssue({
         code: "custom",
-        path: ["tool_profile", "source_commit"],
-        message:
-          "The known WABT source revision applies only to its verified release; other releases require an unknown source commit.",
+        path: ["tool_profile", ...issue.path],
+        message: issue.message,
       });
-    for (const [index, command] of value.tool_profile.commands.entries()) {
-      const expected = ["wasm-validate", "wasm-objdump", "wasm2wat"][index];
-      const argumentsExpected =
-        command.tool === "wasm-objdump"
-          ? ["-h", "-x", "module.wasm"]
-          : tolerantCustomSections
-            ? ["--enable-all", "--ignore-custom-section-errors", "module.wasm"]
-            : ["--enable-all", "module.wasm"];
-      if (
-        command.tool !== expected ||
-        command.version_banner.trim() !== releaseVersion ||
-        JSON.stringify(command.arguments) !== JSON.stringify(argumentsExpected)
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["tool_profile", "commands", index],
-          message: "Unexpected WABT command profile.",
-        });
-    }
     for (const [index, section] of value.sections.entries())
       if (
         section.end > value.artifact.bytes ||

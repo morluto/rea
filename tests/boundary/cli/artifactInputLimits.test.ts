@@ -49,19 +49,19 @@ for (const { command, limit, recovery, cliFlag } of [
       }
       const tools = join(root, "tools");
       await mkdir(tools);
-      for (const tool of ["wasm-validate", "wasm-objdump", "wasm2wat"])
-        await writeFile(
-          join(tools, tool),
-          `#!/bin/sh
-if [ "$1" = --version ]; then printf '1.0.42\\n'; exit 0; fi
+      const wasmTools = join(tools, "wasm-tools");
+      await writeFile(
+        wasmTools,
+        `#!/bin/sh
+if [ "$1" = --version ]; then printf 'wasm-tools 1.264.0\\n'; exit 0; fi
 printf 'Unexpected analysis command\\n' >&2
 exit 1
 `,
-          { mode: 0o700 },
-        );
+        { mode: 0o700 },
+      );
       const output = await cli.run({
         arguments: [command, selected, "--json"],
-        environment: { REA_WABT_BIN_DIRECTORY: tools },
+        environment: { REA_WASM_TOOLS_PATH: wasmTools },
       });
       expect(output.exitCode).toBe(1);
       const refusal = z

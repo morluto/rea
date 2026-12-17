@@ -21,6 +21,7 @@ import {
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
   DEFAULT_WASM_ARTIFACT_PATHS,
   MAX_WASM_ARTIFACT_PATHS,
+  WASM_TOOLS_SOURCE,
   wasmResourceLimits,
 } from "../../domain/wasm/wasmArtifact.js";
 import { err, type Result } from "../../domain/result.js";
@@ -114,6 +115,7 @@ export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPor
     const report = wasmArtifactSchema.safeParse(execution.result);
     if (
       !report.success ||
+      report.data.tool_profile.source !== WASM_TOOLS_SOURCE ||
       report.data.artifact.path !== input.value.path ||
       execution.subject.path !== input.value.path ||
       report.data.tool_profile.timeout_ms !== timeout.value ||
@@ -130,7 +132,7 @@ export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPor
       return err(
         new AnalysisOutputError(
           OPERATION,
-          "WABT adapter returned malformed data or changed the selected artifact identity.",
+          "wasm-tools adapter returned malformed data or changed the selected artifact identity.",
         ),
       );
     return completeProviderEvidence(

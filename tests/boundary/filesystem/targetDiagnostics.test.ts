@@ -10,7 +10,7 @@ import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { buildIso9660Image } from "../../../src/domain/iso9660/iso9660.fixture.js";
-import { WABT_RELEASE_LINE } from "../../../src/domain/wasm/wasmArtifact.js";
+import { WASM_TOOLS_RELEASE_LINE } from "../../../src/domain/wasm/wasmArtifact.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../../../src/domain/rawBinary.fixture.js";
 
@@ -179,8 +179,11 @@ describe("target route diagnostics", () => {
           related_operations: ["inspect_wasm_artifact"],
         },
       });
-      expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
-      expect(projected.remediation.action).toContain(WABT_RELEASE_LINE);
+      expect(projected.remediation.action).toContain("REA_WASM_TOOLS_PATH");
+      expect(projected.remediation.action).toContain(WASM_TOOLS_RELEASE_LINE);
+      expect(projected.remediation.action).not.toContain(
+        "REA_WABT_BIN_DIRECTORY",
+      );
       expect(await systemDoctorHost().inspectTarget(path)).toMatchObject({
         ok: false,
         classification: "unsupported_target",

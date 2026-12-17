@@ -4,12 +4,12 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
-import { WABT_WORKFLOW_TIMEOUT_MS } from "./lib/wabt-verifier-timeouts.mjs";
+import { WASM_TOOLS_WORKFLOW_TIMEOUT_MS } from "./lib/wasm-tools-verifier-timeouts.mjs";
 import { verifyPackagePack } from "./verify-package-pack.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const root = await VerifierFixture.open({
-  prefix: "rea-wabt-package-verifier-",
+  prefix: "rea-wasm-package-verifier-",
 });
 let commands;
 const verifiedOutput = await withVerifierCleanup(async () => {
@@ -63,7 +63,7 @@ const verifiedOutput = await withVerifierCleanup(async () => {
     {
       cwd: process.cwd(),
       env: environment,
-      timeout: WABT_WORKFLOW_TIMEOUT_MS,
+      timeout: WASM_TOOLS_WORKFLOW_TIMEOUT_MS,
       diagnosticBytes: 4 * 1024 * 1024,
     },
   );

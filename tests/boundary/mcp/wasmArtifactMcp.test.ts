@@ -91,7 +91,7 @@ const assertFirstSummaryDelivery = async (
 };
 
 it.each(["bin", "hop"])(
-  "directs rejected native WASM opening (%s suffix) to the advertised static tool while preserving missing-WABT diagnostics",
+  "directs rejected native WASM opening (%s suffix) to the advertised static tool while preserving unusable wasm-tools configuration diagnostics",
   async (extension) => {
     const directory = await createTestTempDirectory("rea-wasm-recovery-");
     const path = join(
@@ -108,7 +108,7 @@ it.each(["bin", "hop"])(
     const harness = await createApplicationMcpHarness({
       schemaValidator: schemaValidation,
       session,
-      serverOptions: { environment: {} },
+      serverOptions: { environment: { REA_WASM_TOOLS_PATH: "wasm-tools" } },
     });
     onTestFinished(harness.close);
     const { client } = harness;
@@ -156,10 +156,11 @@ it.each(["bin", "hop"])(
         code: "capability_unavailable",
         details: {
           operation: "inspect_wasm_artifact",
-          reason: "directory_not_absolute",
+          reason: "path_not_absolute",
           diagnostics: {
-            code: "directory_not_absolute",
-            setting: "REA_WABT_BIN_DIRECTORY",
+            code: "path_not_absolute",
+            setting: "REA_WASM_TOOLS_PATH",
+            configured: "wasm-tools",
           },
         },
       },
@@ -172,10 +173,11 @@ it.each(["bin", "hop"])(
       error: {
         code: "capability_unavailable",
         details: {
-          reason: "directory_not_absolute",
+          reason: "path_not_absolute",
           diagnostics: {
-            code: "directory_not_absolute",
-            setting: "REA_WABT_BIN_DIRECTORY",
+            code: "path_not_absolute",
+            setting: "REA_WASM_TOOLS_PATH",
+            configured: "wasm-tools",
           },
         },
       },
@@ -496,8 +498,8 @@ it("reads an oversized completed WASM result through its reported retained refer
     debug_name_metadata: "uninterpretable" as const,
     custom_section_warnings: [
       {
-        tool: "wasm-validate" as const,
-        text: "0000011: warning: invalid sub-section size: extends past end\n",
+        tool: "wasm-tools" as const,
+        text: "error: unexpected end-of-file (at offset 0x11)\n",
       },
     ],
     wat: {
@@ -615,7 +617,11 @@ it("rejects inconsistent decoded-WAT digests in portable Evidence without a prov
       sha256: value.artifact.sha256,
       format: "file",
     },
-    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      id: "portable-wasm-tools",
+      name: "Portable wasm-tools Evidence",
+      version: "1",
+    },
     {
       operation: "inspect_wasm_artifact",
       parameters: {},
@@ -671,7 +677,11 @@ it("checks WASM semantic identity while preserving rebound display paths", async
   ]) {
     const source = createEvidence(
       target,
-      { id: "historical-wabt", name: "Historical WABT", version: "1" },
+      {
+        id: "portable-wasm-tools",
+        name: "Portable wasm-tools Evidence",
+        version: "1",
+      },
       { operation: "inspect_wasm_artifact", parameters: {}, result: value },
     );
     for (const view of views) {
@@ -695,7 +705,11 @@ it("checks WASM semantic identity while preserving rebound display paths", async
       sha256: value.artifact.sha256,
       format: "file",
     },
-    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      id: "portable-wasm-tools",
+      name: "Portable wasm-tools Evidence",
+      version: "1",
+    },
     { operation: "inspect_wasm_artifact", parameters: {}, result: value },
   );
   for (const view of views) {
@@ -825,7 +839,11 @@ it("compares caller-owned complete inline WASM sources on a fixed server without
         sha256: report.artifact.sha256,
         format: "file",
       },
-      { id: "fixture-wabt", name: "Source-owned WABT seam", version: "1" },
+      {
+        id: "fixture-wasm-tools",
+        name: "Source-owned wasm-tools seam",
+        version: "1",
+      },
       {
         operation: "inspect_wasm_artifact",
         parameters: { path: report.artifact.path },
@@ -933,7 +951,11 @@ it("continues WASM export pages at the byte allowance", async () => {
       sha256: value.artifact.sha256,
       format: "file",
     },
-    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      id: "portable-wasm-tools",
+      name: "Portable wasm-tools Evidence",
+      version: "1",
+    },
     {
       operation: "inspect_wasm_artifact",
       parameters: {},
@@ -988,7 +1010,11 @@ it("delivers a single large WASM row and continues around it", async () => {
       sha256: value.artifact.sha256,
       format: "file",
     },
-    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      id: "portable-wasm-tools",
+      name: "Portable wasm-tools Evidence",
+      version: "1",
+    },
     {
       operation: "inspect_wasm_artifact",
       parameters: {},

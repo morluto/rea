@@ -127,5 +127,5 @@
   "src/sqlite/SqliteDatabaseSnapshot.ts": 1,
   "src/sqlite/SqliteDatabaseWorkerExecution.ts": 3,
   "src/v8/V8CodeCacheProvider.ts": 1,
-  "src/wasm/WabtFailures.ts": 2
+  "src/wasm/WasmToolsFailures.ts": 2
 }

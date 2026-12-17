@@ -587,9 +587,12 @@ failed close stays registered for retry.
 `scripts/lib/verifier-run.mjs` bracket the run. Call
 `assertVerifierCleanupComplete` on the completed lineage. It accepts only status
 `verified` with an empty descendant list, confirming that no owned process
-survived. An `unavailable` lineage fails the assertion. Windows reports this
-observation unavailable because the verifier has no retained Job Object lease
-for it; provider jobs are verified by their native owners. A verified lineage
+survived. On POSIX, an `unavailable` lineage fails the assertion. Windows reports
+this observation unavailable because the verifier has no retained Job Object
+lease for it; provider jobs are verified by their native owners. Direct callers
+of the assertion skip it on `win32`. `completeVerifierCommandCleanup` does the
+same, and on Windows its evidence is the command owner's close, which resolves
+only after every command it launched has confirmed stopped. A verified lineage
 has checked every live descendant's `REA_PROCESS_RUN_ID`. An empty descendant
 list means none were live during that observation. It does not prove that the
 verifier never launched children earlier in the run. A PID is not ownership
@@ -602,6 +605,11 @@ owner for the compiler, `readelf`, and the CLI, closes it through
 lineage condition. The script retains the workspace when close fails, the
 lineage is unverified, or the run fails, and releases the workspace only after
 those checks pass.
+
+A verifier with a second root that the same commands or clients use passes it
+as `companionFixtures` to `finalizeVerifierFixtureRun`. The companion is
+released only after a confirmed success. Any failure retains it and names it in
+the thrown error, so no root is removed unreported.
 
 Create the command owner before resolving or starting a tool, then start the
 tool with that owner's `exec`. `execFile`, `spawn`, `execFileSync`, and

@@ -68,7 +68,7 @@ const selectedProviderEnvironment = (home: string) => ({
   REA_GDB_COMMAND: join(home, "offline-gdb"),
   REA_RIZIN_COMMAND: join(home, "offline-rizin"),
   REA_CUTTER_BRIDGE_DIR: join(home, "cutter-bridge"),
-  REA_WABT_BIN_DIRECTORY: join(home, "wabt"),
+  REA_WASM_TOOLS_PATH: join(home, "offline-wasm-tools"),
   REA_WAKARU_COMMAND: join(home, "offline-wakaru"),
   REA_JAVASCRIPT_PRLIMIT_COMMAND: join(home, "javascript-prlimit"),
   REA_BINWALK_COMMAND: join(home, "offline-binwalk"),
@@ -135,6 +135,7 @@ cliTest(
           REA_PROCESS_RUN_ID: "do not copy",
           REA_TOKEN: "do not copy",
           HOPPER_TARGET_PATH: "do not copy",
+          REA_WABT_BIN_DIRECTORY: "do not copy",
         },
       });
     const setup = await run(selected);

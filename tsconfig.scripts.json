@@ -25,7 +25,7 @@
     "scripts/lib/verifier-fixture.mjs",
     "scripts/lib/verifier-run.mjs",
     "scripts/lib/verifier-source-loader.mjs",
-    "scripts/lib/wabt-verifier-timeouts.mjs",
+    "scripts/lib/wasm-tools-verifier-timeouts.mjs",
     "scripts/prepare-reverse-tools-mutation.mjs",
     "scripts/record-catalog-digests.mjs",
     "scripts/verify-package-evidence.mjs",

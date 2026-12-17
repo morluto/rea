@@ -126,7 +126,7 @@ import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProvider
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "../rust/RustBinaryProviderIdentity.js";
 import { SIGROK_PROVIDER_IDENTITY } from "../signals/SigrokProviderIdentity.js";
-import { WABT_PROVIDER_IDENTITY } from "../wasm/WabtRelease.js";
+import { WASM_TOOLS_PROVIDER_IDENTITY } from "../wasm/WasmToolsRelease.js";
 
 type CanonicalOperationName = (typeof TOOL_CONTRACTS)[number]["name"];
 
@@ -650,7 +650,7 @@ export const CAPABILITY_DECLARATIONS = {
     ],
   },
   wasmArtifact: singleOperation(
-    WABT_PROVIDER_IDENTITY,
+    WASM_TOOLS_PROVIDER_IDENTITY,
     "inspect_wasm_artifact",
   ),
   webModuleTrace: singleOperation(

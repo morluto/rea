@@ -545,7 +545,7 @@ duration.
 Setup also forwards explicitly selected input/output schema profiles,
 `REA_MCP_MAX_RESPONSE_BYTES`, `REA_MCP_MAX_INPUT_ELEMENTS`, the Windows ChangeTime runtime settings `windows.change_time_drift_ms` (`REA_WINDOWS_CHANGE_TIME_DRIFT_MS`), `windows.change_time_settle_poll_ms` (`REA_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS`), and `windows.change_time_settle_max_polls` (`REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS`), provider paths and supported Ghidra, JADX and Kuna
 settings. It also forwards explicit executable and resource selections for ADB,
-apktool, packet capture, GDB/Rizin/objdump, Cutter, WABT, Wakaru, firmware and
+apktool, packet capture, GDB/Rizin/objdump, Cutter, wasm-tools, Wakaru, firmware and
 signal tools, browser inspection, and pwntools/pwndbg. This includes their
 supported prlimit overrides, Darwin Swift compiler/SDK/module-cache selections,
 and compile timeout, logging level and explicitly configured reference-secret

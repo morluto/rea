@@ -5,15 +5,16 @@ import { describe, expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+import { wasmToolsInstallSteps } from "../../../src/process/wasmToolsCommand.js";
 
 cliTest(
-  "persists the WABT directory and reports configuration origins",
+  "persists the wasm-tools path and reports configuration origins",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-wabt-config-");
+    const home = await createTestTempDirectory("rea-wasm-tools-config-");
     const xdg = join(home, ".config");
-    const saved = join(home, "wabt", "bin");
-    const override = join(home, "override", "bin");
-    const run = (args: readonly string[], wabt?: string) =>
+    const saved = join(home, "saved", "wasm-tools");
+    const override = join(home, "override", "wasm-tools");
+    const run = (args: readonly string[], wasmTools?: string) =>
       cli.run({
         arguments: [...args, "--json"],
         cwd: home,
@@ -21,12 +22,13 @@ cliTest(
           HOME: home,
           USERPROFILE: home,
           XDG_CONFIG_HOME: xdg,
-          REA_WABT_BIN_DIRECTORY: wabt,
+          REA_WASM_TOOLS_PATH: wasmTools,
+          REA_WABT_BIN_DIRECTORY: undefined,
         },
         freshProcess: true,
       });
 
-    const setting = "REA_WABT_BIN_DIRECTORY";
+    const setting = "REA_WASM_TOOLS_PATH";
     const set = await run(["config", "--set", `${setting}=${saved}`]);
     expect(set.exitCode, set.stdout + set.stderr).toBe(0);
     const config = join(xdg, "rea", "rea.json");
@@ -34,7 +36,7 @@ cliTest(
       [setting]: saved,
     });
 
-    const invalid = await run(["config", "--set", `${setting}=relative/bin`]);
+    const invalid = await run(["config", "--set", `${setting}=bin/wasm-tools`]);
     expect(invalid.exitCode).toBe(1);
     expect(invalid.json).toMatchObject({
       code: "configuration_invalid",
@@ -44,18 +46,18 @@ cliTest(
         ],
       },
     });
-    for (const [wabt, value, source] of [
+    for (const [wasmTools, value, source] of [
       [undefined, saved, "config"],
       [override, override, "env"],
     ] as const) {
       expect(
-        (await run(["config", "--get", setting], wabt)).json,
+        (await run(["config", "--get", setting], wasmTools)).json,
       ).toMatchObject({
         setting,
         value,
         source,
       });
-      expect((await run(["doctor"], wabt)).json).toMatchObject({
+      expect((await run(["doctor"], wasmTools)).json).toMatchObject({
         staticProviderSettings: { [setting]: { value, source } },
       });
     }
@@ -108,6 +110,64 @@ cliTest(
         ]),
       });
     }
+  },
+);
+
+cliTest(
+  "keeps a saved retired WABT directory loading, reports it unused and lets it be removed",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-retired-wabt-config-");
+    const xdg = join(home, ".config");
+    const config = join(xdg, "rea", "rea.json");
+    const setting = "REA_WABT_BIN_DIRECTORY";
+    const saved = "/opt/homebrew/opt/wabt/bin";
+    const kuna = { REA_KUNA_COMMAND: join(home, "saved", "kuna") };
+    await mkdir(dirname(config), { recursive: true });
+    await writeFile(
+      config,
+      `${JSON.stringify({ [setting]: saved, ...kuna })}\n`,
+    );
+    const run = (args: readonly string[]) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          REA_WABT_BIN_DIRECTORY: undefined,
+          REA_KUNA_COMMAND: undefined,
+        },
+        freshProcess: true,
+      });
+
+    const get = await run(["config", "--get", setting]);
+    expect(get.exitCode, get.stdout + get.stderr).toBe(0);
+    expect(get.json).toMatchObject({
+      setting,
+      value: saved,
+      source: "config",
+      retired: expect.stringContaining("REA_WASM_TOOLS_PATH"),
+    });
+
+    const doctor = await run(["doctor"]);
+    expect(doctor.json).toMatchObject({
+      checks: expect.arrayContaining([
+        expect.objectContaining({
+          name: "wasm-tools-retired-wabt-setting",
+          ok: true,
+          detail: expect.stringContaining(`rea config --unset ${setting}`),
+        }),
+      ]),
+    });
+
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode).toBe(1);
+    expect(set.stdout + set.stderr).toContain(wasmToolsInstallSteps());
+
+    const unset = await run(["config", "--unset", setting]);
+    expect(unset.exitCode, unset.stdout + unset.stderr).toBe(0);
+    expect(JSON.parse(await readFile(config, "utf8"))).toEqual(kuna);
   },
 );
 

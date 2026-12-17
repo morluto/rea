@@ -103,7 +103,7 @@
     "bridge/pwntools/layout.py",
     "bridge/pwntools/layout_impl.py",
     "third_party/pwntools/README.md",
-    "third_party/wabt/README.md",
+    "third_party/wasm-tools/README.md",
     "third_party/evmole/README.md",
     "third_party/evmole/LICENSE",
     "bridge/pwntools/decoder_runtime.py",

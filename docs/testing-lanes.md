@@ -1414,20 +1414,23 @@ real device/server compatibility.
 
 ### Offline WASM artifacts
 
-`npm run verify:wasm:artifact -- --require-tools` uses an absolute
-`REA_WABT_BIN_DIRECTORY` containing WABT 1.0.42, including `wat2wasm` for fixture
-generation. It installs nothing. Without configuration, the default invocation
-reports a named skip; `--require-tools` makes missing configuration fail.
+`npm run verify:wasm:artifact -- --require-tools` uses the wasm-tools REA
+selects (absolute `REA_WASM_TOOLS_PATH`, else PATH, then the well-known
+package-manager locations), verified with 1.264.0; `wasm-tools parse` generates
+its fixtures. It installs nothing. Without wasm-tools, the default invocation
+reports a named skip; `--require-tools` makes a missing tool fail.
 
 The verifier creates and validates real modules with custom sections, multiple
 import/export kinds, escaped names, an empty module, and a bulk-memory
-DataCount section. Debug-name fixtures cover compiler-generated module names
-and preserved name-section payloads with empty, multiline, Unicode, long and
-NUL-containing names. It compares exact WAT,
-section output and selected/tool digests through the compiled CLI and real MCP
-SDK, validates advertised schemas, checks identical CLI/MCP Evidence IDs and
-session bundle readback, retains invalid/truncated module diagnostics, preserves
-all inputs and checks workspace cleanup.
+DataCount section. Debug-name fixtures cover module names and name-section
+payloads with empty, multiline, Unicode, long and NUL-containing names, and
+name sections that are truncated, end early or repeat. It runs REA's five
+wasm-tools commands directly as an oracle and compares exact WAT, skeleton,
+objdump output, custom-section warnings and selected/tool digests through the
+compiled CLI and real MCP SDK, validates advertised schemas, checks identical
+CLI/MCP Evidence IDs and session bundle readback, retains invalid/truncated
+module and component rejection diagnostics, rejects WebAssembly text before any
+command runs, preserves all inputs and checks workspace cleanup.
 The lane also injects one cleanup denial for exact private runtime roots and
 input descriptors, checks recovered CLI errors, and verifies retry on the same
 MCP connection after repeated runtime-removal denial. These are controlled
@@ -1436,7 +1439,7 @@ Pass an installed package's
 `scripts/rea.mjs` as the first argument to run the same lane against the package.
 `npm run verify:wasm:package` packs and installs REA into an isolated temporary
 prefix with lifecycle scripts disabled and runs the same required real-tool lane.
-It requires WABT configuration and makes no host tool installation.
+It requires wasm-tools and makes no host tool installation.
 
 Source-owned provider tests separately exercise cancellation, deadline propagation,
 malformed producer output and cleanup uncertainty; shared owned-command tests

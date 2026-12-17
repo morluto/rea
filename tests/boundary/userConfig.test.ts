@@ -21,6 +21,10 @@ import {
   applyUserConfigurationDefaults,
   parseUserConfig,
 } from "../../src/config/userConfig.js";
+import {
+  retiredWabtDirectoryGuidance,
+  wasmToolsInstallSteps,
+} from "../../src/process/wasmToolsCommand.js";
 import { userConfigFilePath } from "../../src/application/UserConfigurationLocation.js";
 import {
   loadUserConfiguration,
@@ -120,27 +124,52 @@ describe("parseUserConfig", () => {
     expect(parsed.ok).toBe(false);
   });
 
-  it("accepts REA_WABT_BIN_DIRECTORY like the other host-stable tool paths", () => {
+  it("accepts REA_WASM_TOOLS_PATH like the other host-stable tool paths", () => {
     expect(
-      parseUserConfig({ REA_WABT_BIN_DIRECTORY: "/opt/homebrew/opt/wabt/bin" }),
+      parseUserConfig({ REA_WASM_TOOLS_PATH: "/opt/homebrew/bin/wasm-tools" }),
     ).toEqual({
       ok: true,
-      value: { REA_WABT_BIN_DIRECTORY: "/opt/homebrew/opt/wabt/bin" },
+      value: { REA_WASM_TOOLS_PATH: "/opt/homebrew/bin/wasm-tools" },
     });
   });
 
-  it("refuses to save a relative REA_WABT_BIN_DIRECTORY that the WASM lane leaves to its own admission", () => {
-    expect(parseUserConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" })).toEqual({
+  it("refuses to save a relative REA_WASM_TOOLS_PATH that the WASM lane leaves to its own admission", () => {
+    expect(parseUserConfig({ REA_WASM_TOOLS_PATH: "bin/wasm-tools" })).toEqual({
       ok: false,
       error: expect.objectContaining({
         settings: [
           {
-            setting: "REA_WABT_BIN_DIRECTORY",
+            setting: "REA_WASM_TOOLS_PATH",
             constraint: "must be absolute",
           },
         ],
       }),
     });
+    expect(parseConfig({ REA_WASM_TOOLS_PATH: "bin/wasm-tools" }).ok).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { platform: "darwin", homebrew: true },
+    { platform: "linux", homebrew: false },
+    { platform: "win32", homebrew: false },
+  ] as const)(
+    "gives a retired REA_WABT_BIN_DIRECTORY the wasm-tools next step for $platform",
+    ({ platform, homebrew }) => {
+      const guidance = retiredWabtDirectoryGuidance(platform);
+      expect(guidance).toContain(wasmToolsInstallSteps(platform));
+      expect(guidance).toContain("rea config --unset REA_WABT_BIN_DIRECTORY");
+      expect(/brew install|\/opt\/homebrew/u.test(guidance)).toBe(homebrew);
+    },
+  );
+
+  it("keeps loading a saved retired REA_WABT_BIN_DIRECTORY, whatever its value", () => {
+    for (const value of ["/opt/homebrew/opt/wabt/bin", "wabt/bin"])
+      expect(parseUserConfig({ REA_WABT_BIN_DIRECTORY: value })).toEqual({
+        ok: true,
+        value: { REA_WABT_BIN_DIRECTORY: value },
+      });
     expect(parseConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" }).ok).toBe(true);
   });
 

@@ -398,7 +398,7 @@ export const ENTRY_FILES = Object.freeze(
       signals: ["SigrokProviderIdentity.ts", "SigrokRecordingProvider.ts"],
       sqlite: ["SqliteDatabaseProvider.ts"],
       v8: ["V8CodeCacheProvider.ts", "V8CodeCacheProviderIdentity.ts"],
-      wasm: ["WabtArtifactProvider.ts", "WabtRelease.ts"],
+      wasm: ["WasmToolsArtifactProvider.ts", "WasmToolsRelease.ts"],
       yara: ["YaraMatchesProvider.ts", "YaraProviderIdentity.ts"],
     }).map(([unit, files]) => [unit, Object.freeze(files)]),
   ),
