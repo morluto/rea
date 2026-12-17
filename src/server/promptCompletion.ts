@@ -42,6 +42,8 @@ export const createPromptCompletionSource = (
     const prefix = normalize(value);
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
+    if (kind === "unknown")
+      return session?.listUnresolvedUnknownIds(prefix) ?? [];
     const candidates = await completionCandidates(
       kind,
       analysis,
@@ -58,7 +60,7 @@ export const createPromptCompletionSource = (
 });
 
 const completionCandidates = async (
-  kind: Exclude<PromptCompletionKind, "evidence" | "capture">,
+  kind: Exclude<PromptCompletionKind, "evidence" | "capture" | "unknown">,
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
   context: CompletionContext | undefined,
@@ -77,8 +79,6 @@ const completionCandidates = async (
     case "manifest":
     case "occurrence":
       return inventoryCandidates(kind, session);
-    case "unknown":
-      return unknownCandidates(session);
   }
 };
 
@@ -215,16 +215,6 @@ const artifactInventoryValues = (
     throw cause;
   }
 };
-
-const unknownCandidates = (
-  session: BinarySessionPort | undefined,
-): readonly string[] =>
-  session === undefined
-    ? []
-    : session
-        .listUnknowns()
-        .filter(({ status }) => status !== "resolved")
-        .map(({ unknown_id: id }) => id);
 
 const normalize = (value: string): string =>
   value.normalize("NFKC").toLowerCase();

@@ -785,6 +785,16 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     expect(key).toContain(inputs);
     expect(key.endsWith("${{ github.sha }}")).toBe(true);
   }
+  expect(ci.jobs?.["static-deep"]).toHaveProperty(
+    "runs-on",
+    "ubuntu-24.04-arm",
+  );
+  const onDeepRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  expect(retentionEnv.CACHE_DEEP_ARM64_PREFIX).toBe(onDeepRunner(deepPrefix));
+  expect(retentionEnv.CACHE_DEEP_ARM64_KEEP_KEY).toBe(
+    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
+  );
   const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
   const windowsNativeKey = windowsNativeSteps.find(
     (step) => step.id === "windows-native-key",

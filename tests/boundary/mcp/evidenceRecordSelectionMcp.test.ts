@@ -153,6 +153,57 @@ it("looks up exact record pages without enumerating inspection records", async (
   }
 });
 
+it("reads only the requested unfiltered record page", async () => {
+  const { client, select, session } = await connect();
+  const snapshot = session.evidenceInspectionRecords();
+  const offset = canonical(LEDGER).findIndex(
+    (record) => record.evidence_id === trace.evidence_id,
+  );
+  const visited: number[] = [];
+  const records = new Proxy(snapshot.records, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key))
+        visited.push(Number(key));
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const inspection = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockReturnValue({ ...snapshot, records });
+  const hasEvidence = vi.spyOn(session, "hasEvidence");
+  try {
+    const { selection } = await select({ filters: {}, offset, limit: 1 });
+    expect(selection).toMatchObject({
+      filters: {},
+      total_retained_records: LEDGER.length,
+      matching_records: LEDGER.length,
+      offset,
+      limit: 1,
+      next_offset: offset + 1 < LEDGER.length ? offset + 1 : null,
+      records: [{ evidence_id: trace.evidence_id }],
+      missing_evidence_links: [unretainedSource.evidence_id],
+    });
+    expect(visited).toEqual([offset]);
+    expect(hasEvidence.mock.calls).toHaveLength(2);
+    expect(hasEvidence).toHaveBeenCalledWith(pseudocode.evidence_id);
+    expect(hasEvidence).toHaveBeenCalledWith(unretainedSource.evidence_id);
+    visited.length = 0;
+    hasEvidence.mockClear();
+    const pastEnd = await select({ offset: Number.MAX_SAFE_INTEGER, limit: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: LEDGER.length,
+      records: [],
+      next_offset: null,
+    });
+    expect(visited).toEqual([]);
+    expect(hasEvidence).not.toHaveBeenCalled();
+  } finally {
+    hasEvidence.mockRestore();
+    inspection.mockRestore();
+    await client.close();
+  }
+});
+
 it("inspects retained pages without constructing an Evidence bundle", async () => {
   const { client, session, reply } = await connect({
     records: [...LEDGER].reverse(),

@@ -34,13 +34,14 @@ permissions:
 
 jobs:
   real-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/prepare-provider-verification
         with:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
+      - uses: ./.github/actions/prepare-google-chrome
       # Own a fresh bus so Chromium never depends on an inherited session address.
       - run: dbus-run-session -- npm run verify:browser
         env:
