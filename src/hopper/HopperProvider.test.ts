@@ -429,6 +429,68 @@ describe("Hopper caller reconciliation failures", () => {
   });
 });
 
+it.each(["search_strings", "search_procedures"] as const)(
+  "reports the selected search mode limitations in Hopper %s results",
+  async (operation) => {
+    const config = parseConfig({});
+    if (!config.ok) throw config.error;
+    const rows = [{ address: "0x1000", value: "fixture" }];
+    const call = vi
+      .spyOn(HopperClient.prototype, "callTool")
+      .mockResolvedValue(ok(rows));
+    const provider = new HopperProvider(
+      config.value,
+      silentLogger,
+      {},
+      "linux",
+    );
+    const client = provider.createClient({
+      path: "/tmp/fixture.hop",
+      sha256: "a".repeat(64),
+      kind: "database",
+      format: "analysis-database",
+      databaseEngine: "hopper",
+    });
+    try {
+      const capability = provider
+        .capabilities()
+        .find((item) => item.operation === operation);
+      expect(capability?.limitations).toContainEqual(
+        expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+      );
+      const literal = await client.execute(operation, { pattern: "fixture" });
+      const regex = await client.execute(operation, {
+        pattern: "fixture|other",
+        mode: "regex",
+      });
+      if (!literal.ok) throw literal.error;
+      if (!regex.ok) throw regex.error;
+      expect(literal.value.result).toEqual(rows);
+      expect(regex.value.result).toEqual(rows);
+      expect(literal.value.limitations).toContain(
+        "Literal mode retains native casefold semantics.",
+      );
+      expect(literal.value.limitations).not.toContainEqual(
+        expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+      );
+      expect(regex.value.limitations).toContainEqual(
+        expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+      );
+      expect(regex.value.limitations).not.toContainEqual(
+        expect.stringContaining(
+          "Literal mode retains native casefold semantics",
+        ),
+      );
+    } finally {
+      try {
+        await client.close();
+      } finally {
+        call.mockRestore();
+      }
+    }
+  },
+);
+
 it("reports invalid regex configuration honestly without blocking capability discovery", () => {
   const environment = { REA_REGEX_MATCHING_DEADLINE_MS: "invalid" };
   const parsed = parseConfig(environment);

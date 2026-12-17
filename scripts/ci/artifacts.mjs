@@ -123,9 +123,9 @@ export function pullRequestBaseSha(run, repository) {
     run.pull_requests.length !== 1
   )
     return null;
-  const base = run.pull_requests[0].base;
+  const base = run.pull_requests[0]?.base;
   return sameGitHubRepository(base?.repo?.full_name, repository) &&
-    SHA.test(base?.sha ?? "")
+    safeSha(base?.sha) !== null
     ? base.sha
     : null;
 }
@@ -413,7 +413,7 @@ function isEligibleStaticRun(run) {
     isRecord(run) &&
     run.status === "completed" &&
     isFailedConclusion(run.conclusion) &&
-    SHA.test(run.head_sha ?? "") &&
+    safeSha(run.head_sha) !== null &&
     typeof run.repository?.full_name === "string" &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );

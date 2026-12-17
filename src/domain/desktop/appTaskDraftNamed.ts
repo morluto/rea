@@ -41,7 +41,11 @@ import {
   diffNamedMembers,
   type DesktopStateDifference,
 } from "./stateChanges.js";
-import { pairMembers, pairedAtSeed } from "./memberPairing.js";
+import {
+  pairMembers,
+  pairedAtSeed,
+  withSeedPairingCache,
+} from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import {
   ARCHIVE,
@@ -492,7 +496,7 @@ const attributeTexts = (
   return readsText(covered);
 };
 
-export const namedDraft = (
+const namedDraftWithin = (
   file: string,
   ends: AddedContext["ends"],
   tree: CheckTree,
@@ -617,6 +621,14 @@ export const namedDraft = (
     }),
   };
 };
+
+export const namedDraft = (
+  file: string,
+  ends: AddedContext["ends"],
+  tree: CheckTree,
+  options: NamedOptions,
+): NamedDraft =>
+  withSeedPairingCache(() => namedDraftWithin(file, ends, tree, options));
 
 const factsOf = (
   checks: Collected,

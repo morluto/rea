@@ -54,7 +54,7 @@ jobs:
   scope:
     # A repository administrator must disable default setup before enabling
     # this workflow; default setup rejects advanced CodeQL result uploads.
-    if: vars.REA_CODEQL_ADVANCED == 'true'
+    if: vars.REA_CODEQL_ADVANCED == 'true' && github.event_name == 'pull_request'
     name: Select production languages
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
@@ -64,8 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Keep the nonzero branch first: numeric 0 is falsy in Actions expressions.
-          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+          fetch-depth: 0
           filter: blob:none
           sparse-checkout: |
             /.nvmrc
@@ -85,7 +84,10 @@ jobs:
 
   analyze:
     needs: scope
-    if: vars.REA_CODEQL_ADVANCED == 'true' && needs.scope.outputs.run == 'true'
+    if: >-
+      vars.REA_CODEQL_ADVANCED == 'true' && !cancelled() &&
+      (github.event_name != 'pull_request' ||
+       (needs.scope.result == 'success' && needs.scope.outputs.run == 'true'))
     name: Analyze production (${{ matrix.language }})
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
@@ -96,7 +98,9 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        language: ${{ fromJSON(needs.scope.outputs.languages) }}
+        language: >-
+          ${{ fromJSON(github.event_name != 'pull_request' &&
+          '["javascript-typescript","python","actions"]' || needs.scope.outputs.languages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

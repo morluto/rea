@@ -758,7 +758,7 @@ const parseConfig = (
   charge(CONFIG_FACTS_BASE_BYTES);
   const defects: string[] = [];
   const config = configSubobject(
-    value.config,
+    value.config ?? undefined,
     "config is not a JSON object; its runtime facts are not modeled",
     defects,
   );

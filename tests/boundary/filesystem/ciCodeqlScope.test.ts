@@ -183,22 +183,11 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
   expect(workflowDocument.on.push["paths-ignore"]).toEqual(
     workflowDocument.on.pull_request["paths-ignore"],
   );
-  expect(workflowDocument.jobs.scope.if).toBe(
-    "vars.REA_CODEQL_ADVANCED == 'true'",
-  );
   const scopeCheckout = workflowDocument.jobs.scope.steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  expect(scopeCheckout?.with?.["fetch-depth"]).toBe(
-    "${{ github.event_name != 'pull_request' && 1 || 0 }}",
-  );
+  expect(scopeCheckout?.with?.["fetch-depth"]).toBe(0);
   const job = workflowDocument.jobs.analyze;
-  expect(job.if).toBe(
-    "vars.REA_CODEQL_ADVANCED == 'true' && needs.scope.outputs.run == 'true'",
-  );
-  expect(job.strategy.matrix.language).toBe(
-    "${{ fromJSON(needs.scope.outputs.languages) }}",
-  );
   const init = job.steps.find((step) =>
     step.uses.startsWith("github/codeql-action/init@"),
   );
@@ -217,6 +206,48 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
     ram: 4096,
   });
   expect(analyze?.with).not.toHaveProperty("upload");
+});
+
+it("allocates a language selector only for active pull requests", () => {
+  const { scope, analyze } = workflowDocument.jobs;
+  const evaluate = (
+    event: string,
+    result: string,
+    run: string,
+    enabled = "true",
+    cancelled = false,
+  ) => {
+    const context = {
+      github: { event_name: event },
+      vars: { REA_CODEQL_ADVANCED: enabled },
+      cancelled: () => cancelled,
+      needs: {
+        scope: {
+          result,
+          outputs: { run, languages: run === "true" ? '["python"]' : "" },
+        },
+      },
+      fromJSON: JSON.parse,
+    };
+    return [
+      conditionValue(scope.if, context),
+      conditionValue(analyze.if, context)
+        ? conditionValue(analyze.strategy.matrix.language, context)
+        : [],
+    ];
+  };
+
+  for (const event of ["push", "schedule", "workflow_dispatch"]) {
+    expect(evaluate(event, "skipped", "")).toEqual([false, CODEQL_LANGUAGES]);
+    expect(evaluate(event, "skipped", "", "false")).toEqual([false, []]);
+    expect(evaluate(event, "skipped", "", "true", true)).toEqual([false, []]);
+  }
+  const pr = "pull_request";
+  expect(evaluate(pr, "success", "true")).toEqual([true, ["python"]]);
+  expect(evaluate(pr, "success", "false")).toEqual([true, []]);
+  expect(evaluate(pr, "failure", "true")).toEqual([true, []]);
+  expect(evaluate(pr, "skipped", "", "false")).toEqual([false, []]);
+  expect(evaluate(pr, "success", "true", "true", true)).toEqual([true, []]);
 });
 
 const SHA_BASE = "a".repeat(40);

@@ -3439,7 +3439,24 @@ it("treats null config leaf fields as omitted", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
-it("keeps absent config and rootfs subobjects defect-free while reporting null subobjects", async () => {
+it("treats a null runtime config as omitted", async () => {
+  const root = await createTestTempDirectory("rea-oci-null-config-");
+  const written = await writeLayoutWithConfigPatch(root, (doc) => {
+    doc.config = null;
+  });
+  const report = await inspectLayout(root);
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.images[0]).toMatchObject({
+    user: null,
+    env: [],
+    entrypoint: null,
+    cmd: null,
+    rootfs_diff_ids: [written.layerDigest],
+  });
+});
+
+it("keeps absent config and rootfs subobjects defect-free while reporting a null rootfs", async () => {
   const absentRoot = await createTestTempDirectory("rea-oci-absent-subobject-");
   await writeLayoutWithConfigPatch(absentRoot, (doc) => {
     delete doc.config;
@@ -3462,7 +3479,6 @@ it("keeps absent config and rootfs subobjects defect-free while reporting null s
   });
   const nullReport = await inspectLayout(nullRoot);
   expect(nullReport.findings.map((finding) => finding.message)).toEqual([
-    `Config ${nullWritten.configDigest} config is not a JSON object; its runtime facts are not modeled.`,
     `Config ${nullWritten.configDigest} rootfs is not a JSON object; its diff IDs are not modeled.`,
   ]);
   expect(nullReport.coverage.status).toBe("partial");
