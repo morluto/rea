@@ -381,6 +381,29 @@ it("pages combined Unknown filters in ID order and sees revised heads", () => {
   expect(
     store.listUnknowns({ ...query, status: "investigating" }),
   ).toMatchObject([{ unknown_id: matches[0]!.unknown_id, revision: 2 }]);
+  expect(store.listUnknownsPage(query).total).toBe(3);
+
+  const other = ledger();
+  const added = other.recordUnknown(
+    input("Question imported into the current filter"),
+    mutation("page-import"),
+  );
+  if (!added.ok) throw added.error;
+  expect(store.import(other.export()).ok).toBe(true);
+  const afterImport = store.listUnknownsPage(query);
+  expect(afterImport.items.map(({ unknown_id }) => unknown_id)).toEqual(
+    [added.value, ...matches.slice(1)]
+      .map(({ unknown_id }) => unknown_id)
+      .sort(),
+  );
+  expect(afterImport.total).toBe(4);
+  store.clear();
+  expect(store.listUnknownsPage(query)).toEqual({
+    items: [],
+    total: 0,
+    offset: 0,
+    next_offset: null,
+  });
 });
 
 describe("residual unknown registry resolution and history", () => {

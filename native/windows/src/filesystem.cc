@@ -492,6 +492,19 @@ static void writeBytes(HANDLE file, const void* bytes, DWORD count, const std::w
   require(WriteFile(file, bytes, count, &written, nullptr) && written == count, "Write private file failed", path);
 }
 
+static Handle writeRuntimeFile(Runtime& root, const std::wstring& relative,
+                               const void* bytes, DWORD length) {
+  auto file = createPrivateFile(root, relative);
+  writeBytes(file.get(), bytes, length, root.path);
+  require(FlushFileBuffers(file.get()), "Flush private runtime file failed", root.path);
+  return file;
+}
+
+void verifyRuntimeFileWrite(Runtime& root) {
+  const char marker = 'x';
+  root.immutableFiles.push_back(writeRuntimeFile(root, L"write-probe", &marker, 1));
+}
+
 static void dispose(HANDLE handle, const std::wstring& path) {
   FILE_BASIC_INFO info{};
   require(GetFileInformationByHandleEx(handle, FileBasicInfo, &info, sizeof(info)), "Read cleanup attributes failed", path);
@@ -837,9 +850,7 @@ napi_value filesystemCall(napi_env env, const std::wstring& operation,
     require(isBuffer, "Private write requires a byte buffer", root.path, ERROR_INVALID_PARAMETER);
     void* bytes; size_t length; check(napi_get_buffer_info(env, args[2], &bytes, &length));
     require(length <= MAXDWORD, "Private write exceeds Win32 byte representation", root.path, ERROR_INVALID_PARAMETER);
-    auto file = createPrivateFile(root, wide(env, args[1]));
-    writeBytes(file.get(), bytes, static_cast<DWORD>(length), root.path);
-    require(FlushFileBuffers(file.get()), "Flush private runtime file failed", root.path);
+    auto file = writeRuntimeFile(root, wide(env, args[1]), bytes, static_cast<DWORD>(length));
     if (operation == L"runtime_write") {
       root.immutableFiles.push_back(std::move(file));
     } else {
