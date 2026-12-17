@@ -19,11 +19,7 @@ const projectScoped = (arguments_: readonly string[]): boolean =>
 describe("option values spelled like built-in flags", () => {
   const valuedFlags = {
     "instrument-with-frida": ["--argument"],
-    "capture-desktop-application": [
-      "--argument",
-      "--executable",
-      "--output",
-    ],
+    "capture-desktop-application": ["--argument", "--executable", "--output"],
     mcp: ["--agent", "--command"],
   };
 

@@ -60,9 +60,7 @@ export interface CliGlobalArguments {
   readonly timings: boolean;
 }
 
-export type CliCommandValuedFlags = Readonly<
-  Record<string, readonly string[]>
->;
+export type CliCommandValuedFlags = Readonly<Record<string, readonly string[]>>;
 
 const commandValuedFlags = (
   arguments_: readonly string[],

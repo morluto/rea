@@ -48,9 +48,7 @@ const valuedFlagsOf = (definition) => {
     if (valuedKeys.has(key)) flags.push(`--${flag}`);
   for (const [name, short] of Object.entries(definition.alias ?? {}))
     if (valuedKeys.has(name)) flags.push(`-${short}`);
-  return [...new Set(flags)]
-    .filter((flag) => !reservedFlags.has(flag))
-    .sort();
+  return [...new Set(flags)].filter((flag) => !reservedFlags.has(flag)).sort();
 };
 
 const home = await mkdtemp(join(tmpdir(), "rea-cli-commands-"));
