@@ -5,6 +5,8 @@ import {
   compareUtf16Strings,
   uniqueSorted,
 } from "../domain/canonicalOrdering.js";
+import type { Evidence } from "../domain/evidence.js";
+import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import {
@@ -201,24 +203,29 @@ const inventoryCandidates = (
       evidence.operation === "inventory_artifact" ||
       evidence.operation === "inspect_artifact"
     )
-      for (const value of artifactInventoryValues(kind, evidence))
-        candidates.push(value);
+      for (const value of inventoryIds[kind](evidence)) candidates.push(value);
   return candidates;
 };
 
-const artifactInventoryValues = (
-  kind: "manifest" | "occurrence",
-  evidence: unknown,
-): readonly string[] => {
-  try {
-    const { inventory } = parseArtifactInventoryEvidence(evidence);
-    return kind === "manifest"
-      ? [inventory.manifest.manifest_id]
-      : inventory.occurrences.map(({ occurrence_id: id }) => id);
-  } catch (cause: unknown) {
-    if (cause instanceof EvidenceIntegrityError) return [];
-    throw cause;
-  }
+const inventoryIdReader = (kind: "manifest" | "occurrence") => {
+  const read = (evidence: Evidence): readonly string[] => {
+    try {
+      const { inventory } = parseArtifactInventoryEvidence(evidence);
+      return kind === "manifest"
+        ? [inventory.manifest.manifest_id]
+        : inventory.occurrences.map(({ occurrence_id: id }) => id);
+    } catch (cause: unknown) {
+      if (cause instanceof EvidenceIntegrityError) return [];
+      throw cause;
+    }
+  };
+  const cached = cachedImmutableJsonIndex(read);
+  return (evidence: Evidence) => cached(evidence) ?? read(evidence);
+};
+
+const inventoryIds = {
+  manifest: inventoryIdReader("manifest"),
+  occurrence: inventoryIdReader("occurrence"),
 };
 
 const normalize = (value: string): string =>
