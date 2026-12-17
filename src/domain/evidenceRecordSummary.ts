@@ -509,6 +509,26 @@ const linkSource = (source: EvidenceRecordSource, evidenceId?: string) => {
   };
 };
 
+const followRetainedLinks = (
+  pending: Evidence[],
+  examined: Set<string>,
+  getEvidence: (id: string) => Evidence | undefined,
+  linkedRecords?: Evidence[],
+): void => {
+  while (pending.length > 0) {
+    const record = pending.pop();
+    if (record === undefined) break;
+    for (const link of record.evidence_links) {
+      if (examined.has(link)) continue;
+      const linked = getEvidence(link);
+      if (linked === undefined) continue;
+      examined.add(link);
+      pending.push(linked);
+      linkedRecords?.push(linked);
+    }
+  }
+};
+
 export const inspectEvidenceLinks = (
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
@@ -535,6 +555,9 @@ export const inspectEvidenceLinks = (
       ? source
       : undefined;
   const bundle = linkSource(source, evidenceId);
+  const allRoots =
+    traversal === "retained-closure" &&
+    Object.keys(selectedFilters(filters)).length === 0;
   const examined =
     traversal === "direct" && bundle.uniqueRecords()
       ? undefined
@@ -546,21 +569,16 @@ export const inspectEvidenceLinks = (
     for (const evidence of bundle.records) {
       if (matchEvidence(evidence, filters) === false) continue;
       examined.add(evidence.evidence_id);
-      if (traversal === "retained-closure") pending.push(evidence);
+      if (traversal === "retained-closure" && !allRoots) pending.push(evidence);
     }
     matching = examined.size;
-    while (pending.length > 0) {
-      const record = pending.pop();
-      if (record === undefined) break;
-      for (const link of record.evidence_links) {
-        if (examined.has(link)) continue;
-        const linked = bundle.getEvidence(link);
-        if (linked === undefined) continue;
-        examined.add(link);
-        pending.push(linked);
-        if (pointLookup !== undefined) linkedRecords.push(linked);
-      }
-    }
+    if (pending.length > 0)
+      followRetainedLinks(
+        pending,
+        examined,
+        bundle.getEvidence,
+        pointLookup === undefined ? undefined : linkedRecords,
+      );
   }
   const rows: EvidenceLinkInspection["rows"] = [];
   const counts = { total: 0, retained: 0, missing: 0 };
@@ -582,6 +600,13 @@ export const inspectEvidenceLinks = (
     } else if (!examined.has(id)) continue;
     const links = evidence.evidence_links;
     for (const link of links.length < 2 ? links : uniqueSorted(links)) {
+      if (allRoots && examined !== undefined && !examined.has(link)) {
+        const linked = bundle.getEvidence(link);
+        if (linked !== undefined) {
+          examined.add(link);
+          followRetainedLinks([linked], examined, bundle.getEvidence);
+        }
+      }
       const selected =
         linkedEvidenceId === undefined || link === linkedEvidenceId;
       if (!selected && traversal === "direct") continue;
