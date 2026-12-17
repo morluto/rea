@@ -12,7 +12,6 @@ const packedAgentEnvSources = Object.values(AGENTENV_BRIDGE_SOURCES).map(
   (url) => `package/${relative(root, fileURLToPath(url)).split(sep).join("/")}`,
 );
 
-/** Check shipped bridge files; real-provider lanes verify runtime behavior. */
 export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
   if (
     packedFiles.some(

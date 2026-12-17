@@ -27,14 +27,6 @@ type Bundle = ReturnType<typeof bundleResult>;
 const recordsWithPredicate = (bundle: Bundle, predicate: string) =>
   bundle.records.filter(({ predicate_type: actual }) => actual === predicate);
 
-/**
- * Assert the exact retained-record composition for one admitted target.
- *
- * Admitting `target` records one selection decision attributed to REA's
- * selection policy; the provider observations and the Unknown mutation history
- * are unchanged by it. The length is asserted together with each contributing
- * group so the count stays justified rather than a bare constant.
- */
 const expectRetainedRecords = (bundle: Bundle, target: string): void => {
   const selection = recordsWithPredicate(bundle, "rea.provider-selection");
   expect(selection).toHaveLength(1);
@@ -47,7 +39,6 @@ const expectRetainedRecords = (bundle: Bundle, target: string): void => {
   });
   const analysis = recordsWithPredicate(bundle, "rea.analysis");
   expect(analysis).toHaveLength(1);
-  // The decision describes the same target identity as that target's analysis.
   expect(selection[0]?.subject?.identity).toEqual(
     analysis[0]?.subject?.identity,
   );
@@ -57,7 +48,6 @@ const expectRetainedRecords = (bundle: Bundle, target: string): void => {
   expect(
     recordsWithPredicate(bundle, "rea.residual-unknown-mutation"),
   ).toHaveLength(2);
-  // One selection record plus the four investigation records above.
   expect(bundle.records).toHaveLength(5);
   expect(bundle.unknowns).toHaveLength(2);
 };
@@ -154,8 +144,6 @@ it.each(["switch", "restart"] as const)(
       await server.connect(serverTransport);
       await client.connect(clientTransport);
       await call("open_binary", { path: first });
-      // The cached primitive must be discarded when the provider is retired,
-      // independently of the investigation's Evidence and Unknown history.
       await call("address_name", query);
       const analyzed = await call("analyze_javascript_application", {
         detail: "complete",
@@ -195,12 +183,8 @@ it.each(["switch", "restart"] as const)(
       await call("open_binary", { path: nextTarget });
       const recovered = bundleResult(await call("get_evidence_bundle"));
       if (transition === "restart") {
-        // Restarting the same target resolves the same decision, whose Evidence
-        // identity already exists, so recovery adds no record at all.
         expect(recovered).toEqual(before);
       } else {
-        // A successful switch retains every record and adds exactly the new
-        // target's admitting decision, bound to that target.
         const retainedIds = new Set(
           before.records.map(({ evidence_id: id }) => id),
         );

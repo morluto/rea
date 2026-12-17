@@ -643,7 +643,6 @@ describe("function comparison ordering controls", () => {
       expect(
         comparison.dimensions.find((item) => item.dimension === dimension),
       ).toMatchObject({ status: "unchanged" });
-    // Unnamed endpoints in different artifacts have no stable identity.
     expect(
       comparison.dimensions.find((item) => item.dimension === "references"),
     ).toMatchObject({
@@ -1035,7 +1034,6 @@ describe("function comparison normalization and provenance", () => {
     expect(
       compareFunctions(left, at("0x0", "return 1;\n")).function_match,
     ).toMatchObject({ status: "matched", method: "same-entry" });
-    // The same bytes opened at another entry point do not share coordinates.
     expect(
       compareFunctions(left, at("0x100", "return 1;\n")).function_match.method,
     ).not.toBe("same-entry");
@@ -1126,8 +1124,6 @@ describe("function comparison raw-load coordinates", () => {
       basis: "vector-table",
     });
     const left = at(reset, "return 0;\n");
-    // Reset read from the vector table and an entry the caller named load the
-    // same bytes at the same base, so their addresses agree.
     expect(
       compareFunctions(
         left,
@@ -1325,7 +1321,6 @@ describe("function comparison Swift string literals", () => {
           { address: "0x9000", source_address: base, value },
         ],
       });
-    // A name read from below the procedure start has no function offset.
     const unplaced = functionDossierSchema.parse({
       ...withString("0x1000", "before"),
       referenced_names: [
@@ -1747,43 +1742,41 @@ describe("function call endpoint identity", () => {
 });
 
 describe("function comparison unnamed reference endpoints", () => {
+  const unnamed = (kind: "call" | "data", target?: string) => {
+    const dossier = dossierWithReference("0x1000", kind);
+    const edge = dossier.outgoing_references[0]!;
+    return functionDossierSchema.parse({
+      ...dossier,
+      outgoing_references: [
+        {
+          ...edge,
+          target_address: target ?? edge.target_address,
+          target_procedure: null,
+        },
+      ],
+    });
+  };
+
   it("distinguishes unnamed reference targets by address within one artifact", () => {
-    const unnamedTarget = (target: string) =>
-      functionDossierSchema.parse({
-        ...dossierWithReference("0x1000", "call"),
-        outgoing_references: [
-          {
-            ...dossierWithReference("0x1000", "call").outgoing_references[0],
-            target_address: target,
-            target_procedure: null,
-          },
-        ],
-      });
     const reference = (left: string, right: string, digits = ["a", "a"]) =>
       compareFunctions(
-        functionSnapshotFixture(observe(digits[0] ?? "a", unnamedTarget(left))),
         functionSnapshotFixture(
-          observe(digits[1] ?? "a", unnamedTarget(right)),
+          observe(digits[0] ?? "a", unnamed("call", left)),
+        ),
+        functionSnapshotFixture(
+          observe(digits[1] ?? "a", unnamed("call", right)),
         ),
       ).dimensions.find(({ dimension }) => dimension === "references");
     expect(reference("0x1010", "0x1020")).toMatchObject({ status: "changed" });
     expect(reference("0x1010", "0x1010")).toMatchObject({
       status: "unchanged",
     });
-    // Across artifacts the same address does not identify the same target.
     expect(reference("0x1010", "0x1010", ["a", "b"])).toMatchObject({
       status: "unknown",
     });
   });
 
   it("keeps known reference-kind changes beside unnamed endpoints", () => {
-    const unnamed = (kind: "call" | "data") => {
-      const edge = dossierWithReference("0x1000", kind).outgoing_references[0];
-      return functionDossierSchema.parse({
-        ...dossierWithReference("0x1000", kind),
-        outgoing_references: [{ ...edge, target_procedure: null }],
-      });
-    };
     expect(
       compareFunctions(
         functionSnapshotFixture(observe("a", unnamed("call"))),

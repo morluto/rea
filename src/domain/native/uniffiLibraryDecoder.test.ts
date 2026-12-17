@@ -2,13 +2,16 @@ import { expect, it } from "vitest";
 import { ParseFailureError } from "../parseFailure.js";
 import { peExportImage } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
 import {
+  x86Return16,
+  x86Return32,
+} from "../../../tests/fixtures/uniffiLibrary.js";
+import {
   decodeUniffiLibrary,
   readUniffiLibrary,
   type UniffiByteRead,
   type UniffiExport,
 } from "./uniffiLibraryDecoder.js";
 
-/** Lay out each export's bytes at its own address and serve reads from them. */
 const library = (
   rows: readonly { readonly name: string; readonly bytes?: Buffer }[],
 ) => {
@@ -23,25 +26,12 @@ const library = (
   return { exports, read };
 };
 
-/** `mov eax, imm32; ret` and `mov ax, imm16; ret`. */
-const x86Return32 = (value: number) => {
-  const bytes = Buffer.of(0xb8, 0, 0, 0, 0, 0xc3);
-  bytes.writeUInt32LE(value, 1);
-  return bytes;
-};
-const x86Return16 = (value: number) => {
-  const bytes = Buffer.of(0x66, 0xb8, 0, 0, 0xc3);
-  bytes.writeUInt16LE(value, 2);
-  return bytes;
-};
-/** `movz w0, #imm16; ret`. */
 const arm64Return = (value: number) => {
   const bytes = Buffer.alloc(8);
   bytes.writeUInt32LE((0x52800000 | (value << 5)) >>> 0, 0);
   bytes.writeUInt32LE(0xd65f03c0, 4);
   return bytes;
 };
-/** A uniffi_meta buffer: kind code, then one-byte-length strings. */
 const metadata = (code: number, ...fields: string[]) =>
   Buffer.concat([
     Buffer.of(code),
@@ -132,7 +122,6 @@ it("groups x86-64 scaffolding by namespace and reads constants from bodies", () 
       },
     },
   ]);
-  // Free and clone functions name the objects; each method finds its owner.
   expect(
     namespace?.objects.map(({ name, constructors, methods, free, clone }) => ({
       name,
@@ -284,7 +273,6 @@ it("lists a method that two object names could own under the longer one", () => 
 it("marks unreadable metadata and a partial export table as partial", () => {
   const { exports, read } = library([
     { name: "ffi_app_uniffi_contract_version", bytes: x86Return32(26) },
-    // A NAMESPACE symbol whose bytes are not mapped.
     { name: "UNIFFI_META_NAMESPACE_APP" },
   ]);
   const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20, [
@@ -298,7 +286,6 @@ it("marks unreadable metadata and a partial export table as partial", () => {
 });
 
 it("reads a constant whose body ends at its mapping's end", () => {
-  // SizeOfHeaders is 0x400: a six-byte body at 0x3fa ends with the mapping.
   const image = peExportImage({
     functions: [{ rva: 0x3fa }],
     names: [{ name: "ffi_app_uniffi_contract_version", index: 0 }],
@@ -410,7 +397,6 @@ it("carries the export reader's issues when its table is partial", () => {
 });
 
 it("finds the shaped namespace among any number of longer matches", () => {
-  // `app` plus five longer namespaces that also prefix `uniffi_app_fn_...`.
   const longer = [
     "app_fn",
     "app_fn_func",

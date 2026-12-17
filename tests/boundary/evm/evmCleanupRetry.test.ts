@@ -1,4 +1,5 @@
 import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -220,20 +221,7 @@ it.each([
         )
           await writeFile(request.reply_path, "malformed worker reply");
         else {
-          const bytes = Buffer.from("60006000f3", "hex");
-          await writeFile(
-            request.reply_path,
-            JSON.stringify({
-              ok: true,
-              version: EVMOLE_VERSION,
-              bytecode: {
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                bytes: bytes.length,
-                hex: bytes.toString("hex"),
-              },
-              raw: { functions: [] },
-            }),
-          );
+          await writeFile(request.reply_path, emptyEvmoleReplyJson());
         }
         return spawnOwnedProviderProcess({
           ...spawn,
@@ -486,20 +474,7 @@ it("releases a retained process independently while a root cleanup retry remains
       const request = JSON.parse(await readFile(requestPath, "utf8")) as {
         reply_path: string;
       };
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: EVMOLE_VERSION,
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw: { functions: [] },
-        }),
-      );
+      await writeFile(request.reply_path, emptyEvmoleReplyJson());
       const launched = await spawnOwnedProviderProcess({
         ...spawn,
         command: process.execPath,
@@ -745,7 +720,6 @@ it.each([
           replyPath,
           scenario === "malformed-cancel" ? "malformed" : JSON.stringify(reply),
         );
-        // Controlled worker output, with a real owned process and actual reply FD.
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -934,7 +908,6 @@ it.each([
             new Error("physical marker EIO"),
             { code: "EIO" },
           );
-        // The inert owned child authors a controlled marker; this does not run EVMole or target bytecode.
         const launched = await spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -1077,7 +1050,6 @@ it.each([
       { REA_EVM_PRLIMIT_COMMAND: process.execPath },
       async () => {
         controller.abort(callerReason);
-        // An abort error raised while the caller's signal is also aborted.
         throw thrown === "reasonless"
           ? new DOMException("Aborted elsewhere", "AbortError")
           : Object.assign(new Error("The operation was aborted"), {

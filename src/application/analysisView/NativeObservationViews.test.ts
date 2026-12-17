@@ -71,6 +71,12 @@ const project = async (source: Evidence, view: AnalysisViewRequest) => {
     value: analysisViewResultSchema.parse(result.value.normalized_result),
   };
 };
+const observationPage = (offset: number, limit: number) => ({
+  kind: "native-observation" as const,
+  offset,
+  limit,
+});
+
 const contextDigest = (value: AnalysisViewResult): string => {
   if (!("source_context" in value))
     throw new Error("Expected native source context");
@@ -155,11 +161,7 @@ it.each(["procedure_callees", "xrefs"])(
     expect(summary.evidence.relationship_coverage).toEqual(
       source.relationship_coverage,
     );
-    const page = await project(source, {
-      kind: "native-observation",
-      offset: 1,
-      limit: 1,
-    });
+    const page = await project(source, observationPage(1, 1));
     expect(page.value).toMatchObject({
       items: { rows: [{ source_index: 1, address: "ram:0x0010" }] },
       coverage: { total: 3, next_offset: 2, exhausted: false },
@@ -265,13 +267,8 @@ it("keeps absent profile and inapplicable result caveats distinct from observed 
     ]),
   });
   expect(
-    (
-      await project(parent("procedure_callers", []), {
-        kind: "native-observation",
-        offset: 0,
-        limit: 64,
-      })
-    ).value,
+    (await project(parent("procedure_callers", []), observationPage(0, 64)))
+      .value,
   ).toMatchObject({
     summary: { observations: 0 },
     items: { rows: [] },
@@ -310,11 +307,7 @@ it("reconstructs every graph field from dictionary pages without changing nulls,
   const source = parent("get_call_graph", report);
   const decoded: NativeCallGraph["graph"] = {};
   for (let offset = 0; offset < 3; offset++) {
-    const { value } = await project(source, {
-      kind: "native-observation",
-      offset,
-      limit: 1,
-    });
+    const { value } = await project(source, observationPage(offset, 1));
     if (
       value.kind !== "native-observation" ||
       value.parent_operation !== "get_call_graph"
@@ -396,7 +389,7 @@ it("rejects malformed unselected source facts and preserves exact source paths",
   };
   const result = await inspectAnalysisView({
     source: { kind: "inline", evidence: parent("get_call_graph", malformed) },
-    view: { kind: "native-observation", offset: 0, limit: 1 },
+    view: observationPage(0, 1),
   });
   expect(result).toMatchObject({
     ok: false,
@@ -425,11 +418,10 @@ it("retains failed graph nodes and rejects broken message references", async () 
     ),
   };
   source.graph.failure = [failure];
-  const result = await project(parent("get_call_graph", source), {
-    kind: "native-observation",
-    offset: 3,
-    limit: 1,
-  });
+  const result = await project(
+    parent("get_call_graph", source),
+    observationPage(3, 1),
+  );
   expect(result.value).toMatchObject({
     items: {
       type: "graph-nodes",
@@ -438,11 +430,10 @@ it("retains failed graph nodes and rejects broken message references", async () 
     },
     coverage: { total: 4, exhausted: true },
   });
-  const normal = await project(parent("get_call_graph", graph()), {
-    kind: "native-observation",
-    offset: 0,
-    limit: 1,
-  });
+  const normal = await project(
+    parent("get_call_graph", graph()),
+    observationPage(0, 1),
+  );
   if (
     normal.value.kind !== "native-observation" ||
     normal.value.parent_operation !== "get_call_graph"
@@ -468,14 +459,8 @@ it("keeps graph row identity stable when source object key insertion order chang
     Object.keys(Object.fromEntries(Object.entries(report.graph).reverse())),
   );
   expect(first.evidence_id).toBe(reversed.evidence_id);
-  expect(
-    await project(first, { kind: "native-observation", offset: 0, limit: 64 }),
-  ).toEqual(
-    await project(reversed, {
-      kind: "native-observation",
-      offset: 0,
-      limit: 64,
-    }),
+  expect(await project(first, observationPage(0, 64))).toEqual(
+    await project(reversed, observationPage(0, 64)),
   );
 });
 
@@ -496,11 +481,7 @@ it("orders canonical numeric graph depths before nonnumeric keys across pages", 
   });
   const pages = [];
   for (const offset of [0, 4]) {
-    const { value } = await project(source, {
-      kind: "native-observation",
-      offset,
-      limit: 4,
-    });
+    const { value } = await project(source, observationPage(offset, 4));
     if (
       value.kind !== "native-observation" ||
       value.parent_operation !== "get_call_graph"
@@ -588,11 +569,10 @@ it("keeps context identity across authenticated target path aliases while preser
 
 it("pages recorded empty graph levels without inventing nodes or dropping their identity", async () => {
   const report = { graph: { absent: [], empty: [] }, limitations: [] };
-  const result = await project(parent("get_call_graph", report), {
-    kind: "native-observation",
-    offset: 1,
-    limit: 1,
-  });
+  const result = await project(
+    parent("get_call_graph", report),
+    observationPage(1, 1),
+  );
   expect(result.value).toMatchObject({
     items: {
       messages: [],

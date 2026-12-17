@@ -56,7 +56,6 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { presentRootDiscriminator } from "../domain/schemaAnnotations.js";
 
 const listOutputSchema = evidenceResultOf(browserTargetListSchema);
-/** Page inspection with agent-budgeted delivery; detail never reaches the capture. */
 const inspectWebPageRequestSchema = inspectWebPageShapeSchema
   .extend({ detail: analysisDetailSchema })
   .superRefine(refineInspectWebPageInput);
@@ -188,7 +187,6 @@ const exampleScenarioCapture = () => ({
   ],
 });
 
-/** Passive browser reverse-engineering contracts. */
 export const BROWSER_TOOL_CONTRACTS = [
   {
     name: "list_browser_targets",
@@ -352,7 +350,7 @@ export const BROWSER_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("compare_web_screenshots", evidenceEffects),
     description:
-      "Compare two self-verifying PNG screenshot artifacts with local pixel metrics. Returns exact changed-pixel ratios and channel deltas without OCR or external services.",
+      "Compare two self-verifying PNG screenshot artifacts with local pixel metrics, changed-pixel bounds, and optional rectangular regions in PNG pixels. Returns whole-image and per-region ratios and channel deltas without OCR or external services.",
     availability: "standalone",
     kind: "browser-provider",
     inputSchema: compareWebScreenshotsInputSchema,
@@ -364,6 +362,7 @@ export const BROWSER_TOOL_CONTRACTS = [
           before: exampleScreenshot(),
           after: exampleScreenshot(),
           channel_threshold: 0,
+          regions: [{ x: 0, y: 0, width: 1, height: 1 }],
         },
       },
     ],

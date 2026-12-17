@@ -200,6 +200,15 @@ const VENDOR_DIRECTORY_NAMES = new Set([
   "external",
 ]);
 
+const TEST_DIRECTORY_NAMES = new Set([
+  "tests",
+  "test",
+  "__tests__",
+  "spec",
+  "specs",
+  "testing",
+]);
+
 const SOURCE_DIRECTORY_NAMES = new Set([
   "src",
   "source",
@@ -219,22 +228,8 @@ const SOURCE_DIRECTORY_NAMES = new Set([
   "server",
   "contracts",
   "hopper",
-  "tests",
-  "test",
-  "__tests__",
-  "spec",
-  "specs",
-  "testing",
+  ...TEST_DIRECTORY_NAMES,
   "fixtures",
-]);
-
-const TEST_DIRECTORY_NAMES = new Set([
-  "tests",
-  "test",
-  "__tests__",
-  "spec",
-  "specs",
-  "testing",
 ]);
 
 const DOCUMENTATION_DIRECTORY_NAMES = new Set([
@@ -248,39 +243,23 @@ const DOCUMENTATION_DIRECTORY_NAMES = new Set([
   "man",
 ]);
 
-const filenameIsTest = (filename: string): boolean => {
+const filenameIsTest = (filename: string, stem: string): boolean => {
   if (filename.includes(".test.") || filename.includes(".spec.")) return true;
   if (filename.startsWith("test_") || filename.startsWith("spec_")) return true;
   if (filename.endsWith("_test") || filename.endsWith("_spec")) return true;
-  const stem = basenameParts(filename).base;
   return stem.endsWith("_test") || stem.endsWith("_spec");
 };
 
-const filenameIsGenerated = (filename: string): boolean => {
-  if (filename.endsWith(".min.js") || filename.endsWith(".min.css"))
-    return true;
-  if (filename.endsWith(".map")) return true;
-  if (filename.endsWith(".lock")) return true;
-  if (filename.endsWith(".d.ts")) return true;
-  if (filename.endsWith(".d.mts")) return true;
-  if (filename.endsWith(".d.cts")) return true;
-  return false;
-};
+const GENERATED_FILENAME_SUFFIX = /\.(?:min\.(?:js|css)|map|lock|d\.[cm]?ts)$/u;
 
 const basenameParts = (filename: string): { base: string; ext: string } => {
   const lastDot = filename.lastIndexOf(".");
-  if (lastDot <= 0) return { base: filename, ext: "" };
-  return { base: filename.slice(0, lastDot), ext: filename.slice(lastDot + 1) };
-};
-
-/** A JavaScript suffix may itself be the complete basename, as in `.MJS`. */
-const sourceExtension = (filename: string): string => {
-  const { ext } = basenameParts(filename);
-  return ext === "" &&
-    filename.startsWith(".") &&
-    isJavaScriptSourcePath(filename)
-    ? filename.slice(1)
-    : ext;
+  const base = lastDot > 0 ? filename.slice(0, lastDot) : filename;
+  const ext =
+    lastDot > 0 || (lastDot === 0 && isJavaScriptSourcePath(filename))
+      ? filename.slice(lastDot + 1)
+      : "";
+  return { base, ext };
 };
 
 const isPathUnderAny = (
@@ -296,14 +275,13 @@ const containsDirectoryPath = (
     directory.every((segment, offset) => parts[start + offset] === segment),
   );
 
-/** Detect a source language from a POSIX path. */
 export const detectReferenceSourceLanguage = (path: string): string | null => {
   const filename = posix.basename(path);
   const lower = filename.toLowerCase();
   if (lower === "dockerfile" || lower.startsWith("dockerfile."))
     return "Dockerfile";
 
-  const extension = sourceExtension(filename);
+  const { ext: extension } = basenameParts(filename);
   if (extension === "C") return "C++";
   if (extension === "M") return "Objective-C++";
   const suffix = extension.toLowerCase();
@@ -314,7 +292,6 @@ export const detectReferenceSourceLanguage = (path: string): string | null => {
   );
 };
 
-/** Classify a reference source path deterministically. */
 export const classifyReferenceSourcePath = (
   path: string,
 ): ReferenceSourceClassification[] => {
@@ -372,9 +349,10 @@ const addFilenameClassifications = (
   filename: string,
   classifications: Set<ReferenceSourceClassification>,
 ): void => {
-  const extension = sourceExtension(filename);
-  if (filenameIsTest(filename)) classifications.add("test");
-  if (filenameIsGenerated(filename)) classifications.add("generated");
+  const { base, ext: extension } = basenameParts(filename);
+  if (filenameIsTest(filename, base)) classifications.add("test");
+  if (GENERATED_FILENAME_SUFFIX.test(filename))
+    classifications.add("generated");
   if (MANIFEST_FILENAMES.has(filename)) classifications.add("manifest");
   if (CONFIG_FILENAMES.has(filename)) classifications.add("config");
   if (DOCUMENTATION_EXTENSIONS.has(extension))

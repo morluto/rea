@@ -1,3 +1,4 @@
+import { concatBytes as concat } from "../../tests/fixtures/bufferConcat.js";
 import {
   uint32LE as u32,
   int32LE as i32,
@@ -7,9 +8,7 @@ import type { PythonPycCodeLayout } from "../domain/python/pythonPyc.js";
 const FLAG_REF = 0x80;
 
 const u8 = (value: number): Buffer => Buffer.from([value]);
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
-/** 16-byte CPython 3.7+ pyc header. Hash-based pycs store an 8-byte source hash. */
 export const pythonPycHeader = (
   magic: number,
   fields: {
@@ -44,6 +43,12 @@ export const signedInt64Constants = (): Buffer[] =>
     return Buffer.concat([Buffer.from([0x49]), payload]);
   });
 
+export const marshalInt32 = (value: number): Buffer =>
+  concat(u8(0x69), i32(value));
+
+export const marshalUnicode = (bytes: Buffer): Buffer =>
+  concat(u8(0x75), u32(bytes.length), bytes);
+
 const marshalNone = (): Buffer => u8(0x4e);
 const marshalBytes = (value: Buffer, flagged = false): Buffer =>
   concat(u8(0x73 | (flagged ? FLAG_REF : 0)), u32(value.length), value);
@@ -71,26 +76,20 @@ export type FixtureCodeFields = {
   cellvars?: string[];
   localsplusnames?: string[];
   localspluskinds?: Buffer;
-  /** Raw marshal object in place of the co_consts tuple. */
   constsObject?: Buffer;
   filename?: string;
   name?: string;
   qualname?: string;
-  /** Raw marshal object in place of co_name. */
   nameObject?: Buffer;
-  /** Raw marshal object in place of co_qualname. */
   qualnameObject?: Buffer;
   firstlineno?: number;
   linetable?: Buffer;
   exceptiontable?: Buffer;
-  /** Raw marshal object in place of the co_names tuple. */
   namesObject?: Buffer;
-  /** Raw marshal object in place of the co_exceptiontable bytes. */
   exceptiontableObject?: Buffer;
   flagged?: boolean;
 };
 
-/** Marshal TYPE_CODE matching CPython 3.7, 3.8–3.10, or 3.11+ field order. */
 export const marshalCode = (
   layout: PythonPycCodeLayout,
   fields: FixtureCodeFields = {},
@@ -153,14 +152,12 @@ export const marshalCode = (
   return concat(...parts);
 };
 
-/** A timestamp-header pyc with independently selected magic and code layout. */
 export const pythonPycWithCode = (
   magic: number,
   layout: PythonPycCodeLayout,
   fields: FixtureCodeFields = {},
 ): Buffer => concat(pythonPycHeader(magic), marshalCode(layout, fields));
 
-/** Complete pyc with a module code object and optional nested function. */
 export const pythonPycFixture = (
   layout: PythonPycCodeLayout = "py311",
   options: {

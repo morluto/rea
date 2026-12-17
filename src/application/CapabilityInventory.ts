@@ -47,7 +47,7 @@ import type {
   ToolAvailabilityDeclaration,
 } from "../contracts/toolAvailability.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { isMachOFormat } from "../domain/binaryTargetTypes.js";
+import { isMachOFormat, isPeFormat } from "../domain/binaryTargetTypes.js";
 import type {
   AnalysisOperation,
   ProviderAvailability,
@@ -71,6 +71,7 @@ const statusSchema = z.object({
   session_kind: z.literal("bundle_resources").optional(),
   kind: z.enum(["executable", "database", "archive", "artifact"]).optional(),
   format: z.string().optional(),
+  analysis_provider_binding: z.unknown().optional(),
   capabilities: z
     .array(providerCapabilitySet)
     .transform(expandProviderCapabilities),
@@ -89,17 +90,11 @@ const statusSchema = z.object({
     .optional(),
 });
 
-/** One eligible candidate and the operations it declared as available. */
 type SelectionCandidate = {
   readonly providerId: string;
   readonly operations: ReadonlySet<string>;
 };
 
-/**
- * Deep-provider selection facts that change what an unavailable deep operation
- * means. A target admitted without a binding must not be reported as a missing
- * provider installation: the providers exist and the caller only has to choose.
- */
 type SelectionContext = {
   readonly required: boolean;
   readonly eligible: readonly SelectionCandidate[];
@@ -111,7 +106,6 @@ type ProviderDescriptor = ReturnType<typeof expandProviderCapabilities>[number];
 type UnavailableDescriptor = Extract<ProviderDescriptor, { available: false }>;
 
 export type AvailabilityPolicy = {
-  /** Integrations this host cannot run, whatever their configuration. */
   readonly hostUnsupported?: Readonly<
     Partial<Record<HostRestrictedFeature, boolean>>
   >;
@@ -119,9 +113,11 @@ export type AvailabilityPolicy = {
   readonly signalRecordingEnabled?: boolean;
   readonly wasmArtifactEnabled?: boolean;
   readonly evmInterfaceEnabled?: boolean;
-  /** Fresh owner observation of the selected required EVM limiter. */
   readonly evmLimiterAvailability?: ProviderAvailability;
   readonly processCaptureEnabled: boolean;
+  readonly processCaptureHostRemediation?: string;
+  readonly ownedProcessAvailability?: ProviderAvailability;
+  readonly processCapturePtyFailure?: string;
   readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
   readonly commandProviderFailures?: CommandProviderLaunchFailures;
   readonly binaryLayoutEnabled?: boolean;
@@ -144,7 +140,6 @@ export type AvailabilityPolicy = {
 type AvailabilityFacts = {
   readonly defaultModeAvailable?: boolean;
   readonly modes?: readonly ToolAvailabilityMode[];
-  /** Advertised operations the current provider offers for part of the question. */
   readonly alternatives?: readonly AnalysisOperation[];
 };
 type Availability = AvailabilityFacts &
@@ -155,15 +150,6 @@ type Availability = AvailabilityFacts &
         readonly remediation: string | null;
       }
   );
-type AvailabilityModeResult =
-  | (Extract<ToolAvailabilityMode, { available: true }> & {
-      readonly reason: "available";
-    })
-  | (Extract<ToolAvailabilityMode, { available: false }> & {
-      readonly reason: ToolUnavailabilityReason;
-    });
-
-/** Recovery when unavailable modes require different actions. */
 export const MULTI_MODE_REMEDIATION =
   "No mode is currently advertised as available. Inspect each mode's missing operations and remediation.";
 type AvailabilityContext = {
@@ -179,6 +165,7 @@ type AvailabilityContext = {
     | "artifact"
     | undefined;
   readonly targetFormat: string | undefined;
+  readonly providerSelectionRecovery: string | undefined;
   readonly descriptors: ReadonlyMap<string, ProviderDescriptor>;
   readonly policy: AvailabilityPolicy;
   readonly selection: SelectionContext;
@@ -195,7 +182,6 @@ type RequiredCompositionSource =
 type CompositionSource =
   | RequiredCompositionSource
   | { readonly optional: AnalysisOperation };
-// Parallel stages are flat: every member dispatches before any sibling outcome is selected.
 type CompositionRequirements = readonly (
   | CompositionSource
   | { readonly parallel: readonly CompositionSource[] }
@@ -256,8 +242,6 @@ const NATIVE_UI_ACTION_COMPOSITION: ModeComposition = {
   ],
 };
 
-// Complete coverage is checked against canonical enhanced contracts, rather than
-// allowing a newly registered workflow to silently look like a missing provider.
 const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
   Object.entries({
     trace_native_values: ["analyze_function", "resolve_native_call_targets"],
@@ -279,7 +263,6 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
     get_call_graph: CALL_RELATIONSHIP_COMPOSITION,
     trace_call_path: CALL_RELATIONSHIP_COMPOSITION,
     analyze_swift_types: ["list_procedures", { optional: "list_names" }],
-    // Names resolve from the name inventory, then the procedure lookup.
     find_xrefs_to_name: [
       ["list_names", "procedure_address"],
       { optional: "procedure_address" },
@@ -307,14 +290,18 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
   } satisfies Readonly<Record<EnhancedContractName, ProviderComposition>>),
 );
 
-/** Native contracts defined only for an active Mach-O executable. */
 const MACHO_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_signature",
   "inspect_macho",
   "list_architectures",
   "observe_native_calls",
+]);
+const NATIVE_UI_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_ui",
   "capture_native_ui_scenario",
+]);
+const WINDOWS_PE_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
+  "sample_windows_process",
 ]);
 
 const NAVIGATION_CONTEXT_MODES = [
@@ -348,11 +335,6 @@ const ADDRESS_CONTEXT_EFFECT_COMPOSITION: ModeComposition = {
   ],
 };
 
-/**
- * Build stable per-operation availability for the caller's advertised tools.
- * Each tool's availability still derives from the complete provider facts;
- * advertisement narrows only the reported tools and the alternatives named.
- */
 export const buildCapabilityInventory = (
   sessionStatus: JsonValue,
   policy: AvailabilityPolicy,
@@ -360,12 +342,17 @@ export const buildCapabilityInventory = (
   pendingProviderCandidates?: readonly AnalysisProviderCandidateStatus[],
 ): readonly ToolAvailability[] => {
   const status = statusSchema.parse(sessionStatus);
+  const lane = sessionLane(status);
+  const providerSelectionRecovery =
+    lane.kind === "analysis" &&
+    (status.kind === "executable" || status.kind === "database") &&
+    status.analysis_provider_binding === null &&
+    (status.analysis_provider_candidates?.length ?? 0) > 0
+      ? "Check analysis_provider_candidates for provider readiness and target support. Use binary_session with refresh_candidates: true to check again after changes."
+      : undefined;
   const descriptors = new Map<string, ProviderDescriptor>(
     status.capabilities.map((descriptor) => [descriptor.operation, descriptor]),
   );
-  // An unbound target whose selection is pending has no deep descriptors, so
-  // every deep operation must distinguish "choose a provider" from "no provider",
-  // and must advise only providers that can run the operation being asked for.
   const selection: SelectionContext = {
     required: status.analysis_provider_selection_state === "selection_required",
     eligible: (
@@ -396,9 +383,10 @@ export const buildCapabilityInventory = (
       kind: contract.kind,
       declared: "availability" in contract ? contract.availability : undefined,
       targetOpen: status.open,
-      lane: sessionLane(status),
+      lane,
       targetKind: status.kind,
       targetFormat: status.format,
+      providerSelectionRecovery,
       descriptors,
       policy,
       selection,
@@ -470,7 +458,6 @@ export const buildCapabilityInventory = (
 
 type ClientRequirements = ToolAvailability["client_requirements"];
 
-// Current workflows do not require negotiated MCP client features.
 const emptyClientRequirements = (): ClientRequirements => ({
   required: [],
   optional: [],
@@ -478,11 +465,6 @@ const emptyClientRequirements = (): ClientRequirements => ({
   missing_optional: [],
 });
 
-/**
- * Group every operation's current availability inline. Complete detail also
- * groups by the static surface, effect, and annotation flags; summary omits
- * those flags so tools that share a status collapse into one group.
- */
 export function compactToolAvailability(
   availability: readonly ToolAvailability[],
   detail?: "complete",
@@ -549,7 +531,6 @@ export function compactToolAvailability(
     : toolAvailabilityInventory.parse(inventory);
 }
 
-/** What the reported session holds, as session admission reads it. */
 const sessionLane = (status: z.output<typeof statusSchema>): SessionLane =>
   status.session_kind === "bundle_resources"
     ? { kind: "bundle_resources" }
@@ -557,7 +538,6 @@ const sessionLane = (status: z.output<typeof statusSchema>): SessionLane =>
       ? { kind: "analysis", bindingId: undefined }
       : { kind: "none", cleanupRetry: status.cleanup_retry };
 
-/** The dispatch owner's refusal for a tool that acts on the open target. */
 const sessionAdmission = ({
   name,
   declared,
@@ -569,8 +549,11 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   const admission = sessionAdmission(context);
   if (admission?.stage === "lane")
     return { reason: admission.reason, remediation: admission.remediation };
-  // Standalone workflows take caller-selected input; they do not load an
-  // optional provider, so its load failure does not apply to them.
+  if (
+    context.name === "analyze_javascript_application" &&
+    context.policy.ownedProcessAvailability?.status === "unavailable"
+  )
+    return observedAvailability(context.policy.ownedProcessAvailability);
   if (context.declared === "standalone")
     return { reason: "available", remediation: null };
   if (context.name === "get_navigation_context") {
@@ -592,6 +575,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
       "current_selection",
       context.descriptors,
       context.selection,
+      context.providerSelectionRecovery,
     );
     return modes;
   }
@@ -708,11 +692,22 @@ const workflowAvailabilityFor = (
   }
   const browser = browserProviderAvailability(name, kind, policy);
   if (browser !== null) return browser;
-  if (name === "capture_process_scenario" && !policy.processCaptureEnabled)
-    return {
-      reason: "unsupported_host",
-      remediation: "Run process capture on a supported Linux or macOS host.",
-    };
+  if (name === "capture_process_scenario") {
+    if (!policy.processCaptureEnabled)
+      return {
+        reason: "unsupported_host",
+        remediation:
+          policy.processCaptureHostRemediation ??
+          "Run process capture on a supported Linux or macOS host.",
+      };
+    if (policy.ownedProcessAvailability?.status === "unavailable")
+      return observedAvailability(policy.ownedProcessAvailability);
+    if (policy.processCapturePtyFailure !== undefined)
+      return {
+        reason: "provider_unavailable",
+        remediation: policy.processCapturePtyFailure,
+      };
+  }
   if (kind === "application") return { reason: "available", remediation: null };
   if (kind === "pcap-provider" || kind === "flutter-provider")
     return { reason: "available", remediation: null };
@@ -730,10 +725,6 @@ const workflowAvailabilityFor = (
   return null;
 };
 
-/**
- * Repair when no Android JADX provider is configured. It names no release so
- * it cannot drift from the pinned engine the Android boundary reports.
- */
 export const UNCONFIGURED_JADX_REMEDIATION = toolSetupRemediation(
   "jadx",
   "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
@@ -755,7 +746,6 @@ const PWNTOOLS_REMEDIATION = toolSetupRemediation(
   "On Linux x64, set absolute REA_PWNTOOLS_PYTHON to caller-supplied Python with pwntools 4.15.0. No active binary target is required.",
 );
 
-/** Each host-restricted feature's configuration flag and setup remediation. */
 const HOST_FEATURES: Readonly<
   Record<
     HostRestrictedFeature,
@@ -789,7 +779,7 @@ const HOST_FEATURES: Readonly<
     enabled: (policy) => policy.packetCaptureEnabled,
     remediation: toolSetupRemediation(
       "tshark",
-      "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+      "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
     ),
   },
   signalRecording: {
@@ -829,7 +819,6 @@ const hostFeatureAvailability = (
     HOST_FEATURES[feature].remediation,
   );
 
-/** The EVM profile also needs a fresh observation of its required limiter. */
 const evmLimiterAvailability = (policy: AvailabilityPolicy): Availability => {
   const limiter = policy.evmLimiterAvailability;
   return limiter?.status === "unavailable"
@@ -837,7 +826,6 @@ const evmLimiterAvailability = (policy: AvailabilityPolicy): Availability => {
     : { reason: "available", remediation: null };
 };
 
-/** Literal-import resolution is a mode; source tracing alone is always available. */
 const webModuleImportAvailability = (
   policy: AvailabilityPolicy,
 ): Availability => ({
@@ -878,10 +866,6 @@ const configuredProviderAvailability = (
     ? { reason: "available", remediation: null }
     : { reason: "provider_missing", remediation };
 
-/**
- * An unsupported host takes precedence over configuration: no environment
- * setting lets these integrations pass their execution host checks here.
- */
 const hostRestrictedAvailability = (
   policy: AvailabilityPolicy,
   feature: HostRestrictedFeature,
@@ -899,6 +883,12 @@ const ownerProbeAvailability = (
 ): Availability => {
   if (observation === undefined)
     return { reason: "provider_missing", remediation: missingRemediation };
+  return observedAvailability(observation);
+};
+
+const observedAvailability = (
+  observation: ProviderAvailability,
+): Availability => {
   if (observation.status === "available")
     return { reason: "available", remediation: null };
   return {
@@ -918,14 +908,14 @@ const electronProviderAvailability = (
   policy: AvailabilityPolicy,
 ): Availability | null => {
   if (kind !== "electron-provider") return null;
-  if (name === "capture_electron_scenario")
-    return configuredProviderAvailability(
-      policy.electronAutomationEnabled,
-      "Start REA with the Electron scenario provider available.",
-    );
+  const scenario = name === "capture_electron_scenario";
   return configuredProviderAvailability(
-    policy.electronObservationEnabled,
-    "Start REA with its Electron observation provider available.",
+    scenario
+      ? policy.electronAutomationEnabled
+      : policy.electronObservationEnabled,
+    scenario
+      ? "Start REA with the Electron scenario provider available."
+      : "Start REA with its Electron observation provider available.",
   );
 };
 
@@ -934,23 +924,16 @@ const browserProviderAvailability = (
   kind: ToolKind,
   policy: AvailabilityPolicy,
 ): Availability | null => {
-  if (name === "capture_browser_scenario")
-    return configuredProviderAvailability(
-      policy.browserScenarioEnabled,
-      "Start REA with its browser scenario provider available.",
-    );
-  if (kind !== "browser-provider") return null;
+  const scenario = name === "capture_browser_scenario";
+  if (!scenario && kind !== "browser-provider") return null;
   return configuredProviderAvailability(
-    policy.browserObservationEnabled,
-    "Start REA with its browser observation provider available.",
+    scenario ? policy.browserScenarioEnabled : policy.browserObservationEnabled,
+    scenario
+      ? "Start REA with its browser scenario provider available."
+      : "Start REA with its browser observation provider available.",
   );
 };
 
-/**
- * Opening another target cannot make an operation run on an unsupported host.
- * Composed operations are decided by their requirements, which another
- * provider may satisfy.
- */
 const hostAvailability = ({
   descriptors,
   kind,
@@ -1018,6 +1001,26 @@ const targetAvailability = ({
       remediation:
         "Call open_binary with a Mach-O executable or an app bundle whose main executable is Mach-O.",
     };
+  if (
+    targetOpen &&
+    NATIVE_UI_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" ||
+      (!isMachOFormat(targetFormat) && !isPeFormat(targetFormat)))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation:
+        "Call open_binary with a Mach-O executable (macOS) or a PE executable (Windows).",
+    };
+  if (
+    targetOpen &&
+    WINDOWS_PE_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" || !isPeFormat(targetFormat))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation: "Call open_binary with a Windows PE executable target.",
+    };
   return null;
 };
 
@@ -1027,10 +1030,16 @@ const providerAvailability = ({
   name,
   selection,
   policy,
+  providerSelectionRecovery,
   isToolAdvertised,
 }: AvailabilityContext): Availability => {
   if (kind === "enhanced")
-    return composedAvailability(name, selection, descriptors);
+    return composedAvailability(
+      name,
+      selection,
+      descriptors,
+      providerSelectionRecovery,
+    );
   const launchFailure =
     policy.commandProviderFailures?.[name as ReverseEngineeringOperation];
   if (launchFailure !== undefined)
@@ -1060,6 +1069,7 @@ const providerAvailability = ({
     return {
       reason: "provider_missing",
       remediation:
+        (kind === "official-proxy" ? providerSelectionRecovery : undefined) ??
         "Install or configure a provider that declares this operation.",
       ...(offered === undefined ? {} : { alternatives: offered.operations }),
     };
@@ -1072,30 +1082,11 @@ const providerAvailability = ({
       };
 };
 
-/**
- * Prefer the readiness owner's repair instruction. A static capability fact
- * declares no separate repair, so its reason remains the only guidance.
- */
 const descriptorRemediation = (descriptor: UnavailableDescriptor): string =>
   descriptor.remediation ??
   descriptor.reason ??
   "Choose another target or configured provider.";
 
-/**
- * Report a pending deep-provider choice as its own reason.
- *
- * The providers are installed, available, and target-compatible; only the
- * binding is missing, so telling the caller to install or configure a provider
- * would send it to fix a condition that does not hold.
- *
- * Advice must also be resolvable. Callers pass the requirement groups the current
- * route cannot satisfy, and only candidates that declared a source for every one
- * of those groups are offered. A group the route already covers — including
- * through an auxiliary provider — needs nothing from the candidate. When no
- * eligible candidate can run what remains, the choice is not the blocker and
- * this returns `undefined` so the caller reports the missing capability instead
- * of sending the caller to pick a provider that cannot help.
- */
 const selectionRequiredAvailability = (
   { eligible }: SelectionContext,
   requirements: readonly (string | readonly string[])[],
@@ -1124,6 +1115,7 @@ const composedAvailability = (
   name: string,
   selection: SelectionContext,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
+  providerSelectionRecovery: string | undefined,
 ): Availability => {
   const aggregateAlternative =
     name === "binary_overview" ? BINARY_OVERVIEW_SOURCES.aggregate : undefined;
@@ -1145,11 +1137,13 @@ const composedAvailability = (
           requirements.defaultMode,
           descriptors,
           selection,
+          providerSelectionRecovery,
         )
       : composedAvailabilityFor(
           requirements,
           descriptors,
           selection,
+          providerSelectionRecovery,
           aggregateAlternative,
         ).availability;
   if (name !== "trace_native_values") return result;
@@ -1178,49 +1172,32 @@ const composedAvailability = (
   return result;
 };
 
-/** Evaluate source groups once so discovery and missing-operation facts agree. */
 const composedAvailabilityFor = (
   requirements: CompositionRequirements,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
-  selection?: SelectionContext,
+  selection: SelectionContext,
+  providerSelectionRecovery: string | undefined,
   aggregateAlternative?: AnalysisOperation,
 ): {
   readonly availability: Availability;
   readonly missingOperations: readonly AnalysisOperation[];
 } => {
-  const unmet = requirements
-    .flatMap(stageSources)
-    .filter(
-      (source): source is RequiredCompositionSource => !optionalSource(source),
-    )
-    .map((requirement) => {
-      const operations = sourceOperations(requirement);
-      const observations = operations.map((operation) =>
-        descriptors.get(operation),
-      );
-      return {
-        requirement,
-        operations,
-        available: observations.some(
-          (descriptor) => descriptor?.available === true,
-        ),
-        unavailable: observations.find(
-          (descriptor): descriptor is UnavailableDescriptor =>
-            descriptor?.available === false,
-        ),
-      };
-    })
-    .filter((group) => !group.available);
+  const unmet = requirements.flatMap(stageSources).flatMap((requirement) => {
+    if (optionalSource(requirement)) return [];
+    const operations = sourceOperations(requirement);
+    let unavailable: UnavailableDescriptor | undefined;
+    for (const operation of operations) {
+      const descriptor = descriptors.get(operation);
+      if (descriptor?.available === true) return [];
+      if (descriptor?.available === false) unavailable ??= descriptor;
+    }
+    return [{ requirement, operations, unavailable }];
+  });
   const missingOperations = [
     ...new Set(unmet.flatMap((group) => group.operations)),
   ];
-  // A pending choice is the actionable answer whenever one candidate supplies
-  // everything the current route cannot. Requirements the route already
-  // satisfies are not part of the ask, and an unavailable auxiliary declaration
-  // does not make the host incapable when a candidate offers an alternative
-  // source for that same requirement group.
   const pending =
-    selection?.required === true && unmet.length > 0
+    selection.required && unmet.length > 0
       ? selectionRequiredAvailability(
           selection,
           unmet.map(({ operations }) => operations),
@@ -1229,8 +1206,6 @@ const composedAvailabilityFor = (
       : undefined;
   if (pending !== undefined)
     return { availability: pending, missingOperations };
-  // Preserve the existing admission rule: report an undeclared prerequisite
-  // before an unhealthy declaration, in requirement order within each class.
   const undeclared = unmet.find((group) => group.unavailable === undefined);
   if (undeclared !== undefined)
     return {
@@ -1238,9 +1213,10 @@ const composedAvailabilityFor = (
       availability: {
         reason: "provider_missing",
         remediation:
-          typeof undeclared.requirement === "string"
+          providerSelectionRecovery ??
+          (typeof undeclared.requirement === "string"
             ? `Configure a provider for required operation ${undeclared.requirement}.`
-            : `Configure a provider for one of: ${undeclared.operations.join(", ")}.`,
+            : `Configure a provider for one of: ${undeclared.operations.join(", ")}.`),
       },
     };
   const unavailable = unmet[0]?.unavailable;
@@ -1265,44 +1241,38 @@ const availabilityForModes = (
   declarations: readonly AvailabilityMode[],
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
-  selection?: SelectionContext,
+  selection: SelectionContext,
+  providerSelectionRecovery: string | undefined,
 ): Availability => {
-  const modeResults: AvailabilityModeResult[] = declarations.map((mode) => {
+  const failures: Exclude<Availability, { reason: "available" }>[] = [];
+  const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
       selection,
+      providerSelectionRecovery,
     );
+    const name = mode.name;
+    const missing_operations = [...missingOperations];
     if (availability.reason === "available")
-      return {
-        name: mode.name,
-        available: true,
-        reason: availability.reason,
-        missing_operations: [],
-        remediation: null,
-      };
+      return { name, available: true, missing_operations, remediation: null };
+    failures.push(availability);
     return {
-      name: mode.name,
+      name,
       available: false,
-      reason: availability.reason,
-      missing_operations: [...missingOperations],
+      missing_operations,
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map(
-    ({ reason: _reason, ...mode }) => mode,
-  );
-  const availableMode = modeResults.find((mode) => mode.available);
-  const failures = modeResults.flatMap((mode) =>
-    mode.available ? [] : [mode],
-  );
   const failure = failures.sort(
     (left, right) =>
       availabilityFailurePriority(left.reason) -
       availabilityFailurePriority(right.reason),
   )[0];
   const specificFailureRemediation =
-    failure?.reason === "provider_missing" ? undefined : failure?.remediation;
+    failure?.reason === "provider_missing"
+      ? providerSelectionRecovery
+      : failure?.remediation;
   const distinctModeRemediations =
     defaultMode === undefined &&
     failures.length > 1 &&
@@ -1316,7 +1286,7 @@ const availabilityForModes = (
         }),
     modes,
   };
-  if (availableMode !== undefined)
+  if (modes.some((mode) => mode.available))
     return { ...facts, reason: "available", remediation: null };
   const missingOperations = [
     ...new Set(modes.flatMap((mode) => mode.missing_operations)),
@@ -1340,9 +1310,6 @@ const availabilityFailurePriority = (
     case "provider_unavailable":
       return 1;
     case "provider_missing":
-    // A pending choice is the same class as a missing provider for navigation:
-    // no descriptor exists for the current route. Its own remediation is
-    // preserved below, because the action the caller must take is different.
     case "provider_selection_required":
       return 2;
     default:
@@ -1350,7 +1317,6 @@ const availabilityFailurePriority = (
   }
 };
 
-/** Include operations the selected route can still dispatch, including runtime retries. */
 const reachableRequirements = (
   requirements: CompositionRequirements,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
@@ -1375,7 +1341,6 @@ const reachableRequirements = (
   return reached;
 };
 
-/** Use the same composition requirements as availability when exposing provider effects. */
 const composedEffects = (
   name: string,
   base: ToolEffects,

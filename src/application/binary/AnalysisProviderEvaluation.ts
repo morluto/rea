@@ -30,7 +30,6 @@ import {
 
 import { analysisErrorRemediationAction } from "../../domain/analysisErrorPresentation.js";
 
-/** Profile-resolution truth for one discovered provider candidate. */
 export interface AnalysisProviderCandidateEvaluation {
   readonly candidate: AnalysisProviderCandidate;
   readonly status: AnalysisProviderCandidateStatus;
@@ -41,7 +40,6 @@ export interface AnalysisProviderCandidateEvaluation {
   readonly profileError?: AnalysisError;
 }
 
-/** Resolve and validate one provider profile without starting its client. */
 export const evaluateAnalysisProviderCandidate = async (
   candidate: AnalysisProviderCandidate,
   status: AnalysisProviderCandidateStatus,
@@ -168,7 +166,6 @@ export const evaluateAnalysisProviderCandidate = async (
   }
 };
 
-/** Name doctor only for a provider whose installation it can check. */
 const profileRemediation = (candidate: AnalysisProviderCandidate): string => {
   const providerId = candidate.identity().id;
   return isDoctorProviderId(providerId)
@@ -176,16 +173,6 @@ const profileRemediation = (candidate: AnalysisProviderCandidate): string => {
     : `Check the ${providerId} provider's installation and version against its documented requirements, then reopen the target, or select another analysis provider.`;
 };
 
-/**
- * Attribute an eligible candidate to the identity its profile resolved.
- *
- * An adapter may declare an unresolved version and resolve the concrete one only
- * while probing. The profile is the fact that settled the identity, so every
- * eligible candidate must report that identity here — including the candidates
- * of a `selection_required` target, where no provider is bound yet and the
- * caller compares them. Every capability the provider published must carry the
- * same identity, because the reported route and its descriptors are one fact.
- */
 const eligibleStatus = (
   status: AnalysisProviderCandidateStatus,
   provider: ProviderIdentity,

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   ArtifactResourceScope,
   type ArtifactResourceOwner,
@@ -56,6 +57,7 @@ import {
   AnalysisProtocolError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
@@ -65,10 +67,8 @@ import {
   validateMcpHttpResponse,
 } from "../providers/Utf8McpResponse.js";
 
-/** A completed upstream tool reply that reported failure, as opposed to an unreadable or missing reply. */
 export class IdaToolRejection extends AnalysisProtocolError {}
 
-/** Injectable MCP boundary used by the provider and transport conformance tests. */
 export interface IdaMcpConnection {
   connect(): Promise<readonly string[]>;
   call(
@@ -85,25 +85,13 @@ export interface IdaMcpConnection {
   ): Promise<JsonValue>;
   serverInfo(): JsonValue;
   close(): Promise<void>;
-  /**
-   * Keep a connection retained after failed cleanup from holding the host
-   * process open. A long-lived MCP server can still retry through it; a
-   * one-shot CLI exits, and the upstream proxy observes end of input.
-   */
   detach(): void;
 }
 
 export type IdaMcpConnectionDependencies = Readonly<{
   createDiagnosticRedactor?: typeof createIdaDiagnosticRedactor;
-  /**
-   * Host platform that selects the Windows launch resolution and the
-   * environment-name semantics of the child's environment snapshot.
-   * Composition passes the running host.
-   */
   platform: NodeJS.Platform;
-  /** Owned process acquisition for a stdio registration. */
   launcher?: OwnedMcpLauncher;
-  /** Largest JSON-RPC message accepted from the upstream server, over stdio or HTTP. */
   maxMessageBytes?: number;
 }>;
 
@@ -125,12 +113,6 @@ const toolResultSchema = mcpToolResultSchema.extend({
 const IDA_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 const IDA_STDERR_TAIL_BYTES = 16_384;
 
-/**
- * Windows creates owned processes from an absolute drive-path executable only,
- * without appending an extension, and runs `.bat`/`.cmd` launchers only through
- * cmd.exe. Resolve the registration command against the child's PATH/PATHEXT
- * and route batch launchers through the shared non-AutoRun cmd.exe invocation.
- */
 const idaStdioLauncher =
   (
     platform: NodeJS.Platform,
@@ -144,9 +126,6 @@ const idaStdioLauncher =
       options.env ?? {},
       "win32",
     );
-    // The registration timeout bounds the PATH search, and the owned
-    // transport aborts its signal when it closes, so a lookup that stalls on
-    // an unreachable PATH directory holds neither connect nor shutdown open.
     const deadline = new ProviderStartupDeadline(timeoutMs, options.signal);
     const found = await findWindowsExecutable(options.command, environment, {
       signal: deadline.signal,
@@ -163,8 +142,6 @@ const idaStdioLauncher =
             new Error("IDA MCP command lookup was interrupted"));
     if (!found.ok) {
       const failure = found.error;
-      // An unreadable candidate is not a missing command: keep the path and
-      // filesystem code so a denied install is distinguishable from none.
       throw new Error(
         failure.kind === "invalid_extension"
           ? "Windows PATHEXT must contain filename extensions, not paths"
@@ -175,7 +152,6 @@ const idaStdioLauncher =
       );
     }
     const command = found.value;
-    // The owned Windows launcher creates processes from drive paths only.
     if (!/^[a-z]:\\/iu.test(command))
       throw new Error(
         `IDA MCP command ${JSON.stringify(command)} is not on a drive path; map its network share to a drive letter or install the server locally`,
@@ -199,10 +175,6 @@ const parseIdaTextReply = (text: string): JsonValue => {
   return decoded.value;
 };
 
-/**
- * Decode Python FastMCP's scalar wrapper without dropping structured
- * dictionaries. A text block is read as JSON.
- */
 export const decodeIdaToolResult = (
   input: unknown,
   protocol?: "native" | "hexrays",
@@ -229,8 +201,6 @@ export const decodeIdaToolResult = (
         ]),
       ),
     );
-  // Native MCP retains the complete JSON text while structuredContent may
-  // contain a shortened preview. Parse that producer-owned representation once.
   const text = blocks.length === 1 ? blocks[0] : undefined;
   if (protocol === "native") {
     if (text === undefined)
@@ -252,7 +222,6 @@ export const decodeIdaToolResult = (
   return parseIdaTextReply(text);
 };
 
-// Retain only producer-sanitized JSON diagnostics, never a native parser cause.
 class IdaHttpJsonError extends Error {
   constructor(text: string, redactor: IdaDiagnosticRedactor) {
     super(
@@ -328,8 +297,6 @@ const parseIdaContentType = (
     if (name === undefined || text[cursor++] !== "=") return err("malformed");
     const value = text[cursor] === '"' ? readQuoted() : readToken();
     if (value === undefined) return err("malformed");
-    // Repetition is ambiguous for this owner, even if both values agree.
-    // Keep parsing so syntax errors anywhere in the field cannot be discarded.
     if (parameters.has(name)) ambiguous = true;
     else parameters.set(name, value);
   }
@@ -369,7 +336,6 @@ const httpErrorBody = (
   return omitted;
 };
 
-/** Keep error-body materialization within the diagnostic source-byte budget. */
 const readBoundedResponseText = async (
   response: Response,
   responses: ResponseBodyCleanup,
@@ -391,15 +357,15 @@ const readBoundedResponseText = async (
       }
     });
   };
-  signal?.addEventListener("abort", cancel, { once: true });
+  const subscription = signal && addAbortListener(signal, cancel);
   try {
     for (;;) {
-      if (signal?.aborted) {
+      if (signal != null && isAborted(signal)) {
         cancel();
         throw signal.reason;
       }
       const { done, value } = await reader.read();
-      if (signal?.aborted) throw signal.reason;
+      if (signal != null && isAborted(signal)) throw signal.reason;
       if (done) return Buffer.concat(chunks, total).toString("utf8");
       total += value.byteLength;
       if (total > IDA_DIAGNOSTIC_SOURCE_BYTES) {
@@ -409,7 +375,7 @@ const readBoundedResponseText = async (
       chunks.push(Buffer.from(value));
     }
   } finally {
-    signal?.removeEventListener("abort", cancel);
+    subscription?.[Symbol.dispose]();
     if (!cancellationOwnsReader) reader.releaseLock();
   }
 };
@@ -441,7 +407,10 @@ const diagnosticFetch =
     acquisitions.retain(owner);
     try {
       const acquired = await fetch(input, init);
-      if (init?.signal?.aborted || (beganBeforeStop && stopped())) {
+      if (
+        isAborted(init?.signal ?? undefined) ||
+        (beganBeforeStop && stopped())
+      ) {
         if (acquired.body !== null)
           responses.cancel(() => acquired.body!.cancel());
         throw (
@@ -456,8 +425,6 @@ const diagnosticFetch =
       const readText = response.text.bind(response);
       let safeBody: string | undefined;
       if (!response.ok) {
-        // Normalize before the SDK can swallow a body-consumer failure or drop
-        // its format metadata. Both consumers use this one owned diagnostic.
         const sourceBody = await readBoundedResponseText(
           response,
           responses,
@@ -474,7 +441,6 @@ const diagnosticFetch =
           value: async (): Promise<string> => body,
         });
       }
-      // Successful JSON remains lazy, and SSE keeps its original body stream.
       Object.defineProperty(response, "json", {
         value: async (): Promise<unknown> => {
           const text = safeBody ?? (await readText());
@@ -482,7 +448,6 @@ const diagnosticFetch =
             const value: unknown = JSON.parse(text);
             return value;
           } catch {
-            // Parsing failure owns diagnostics even when the HTTP status succeeded.
             throw new IdaHttpJsonError(
               safeBody ?? httpErrorBody(response, text, redactor),
               redactor,
@@ -498,7 +463,6 @@ const diagnosticFetch =
   };
 
 const retainedTransportCause = (cause: unknown, message: string): Error => {
-  // Do not clone arbitrary upstream fields, stacks, data or nested causes.
   if (cause instanceof SdkHttpError)
     return new SdkHttpError(cause.code, message, {
       status: cause.data.status,
@@ -508,7 +472,6 @@ const retainedTransportCause = (cause: unknown, message: string): Error => {
     return new ProtocolError(cause.code, message);
   return new Error(message);
 };
-/** Create a standard SDK connection to an existing upstream registration. */
 export const createIdaMcpConnection = (
   config: IdaConfiguration,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -542,8 +505,6 @@ export const createIdaMcpConnection = (
       stderr_bytes: stderrBytes,
     };
   };
-  // SDK 2.3.1 returns an SdkError abort reason by identity. A fresh private
-  // reason distinguishes this caller abort from an already established failure.
   const requestWithCallerSignal = async <Value>(
     operation: string,
     signal: AbortSignal | undefined,
@@ -556,8 +517,9 @@ export const createIdaMcpConnection = (
       "REA caller cancelled this IDA MCP request",
     );
     const abort = () => controller.abort(cancellation);
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
+    let subscription: Disposable | undefined;
+    if (isAborted(signal)) abort();
+    else subscription = addAbortListener(signal, abort);
     try {
       return await request(controller.signal);
     } catch (cause: unknown) {
@@ -567,7 +529,7 @@ export const createIdaMcpConnection = (
         });
       throw cause;
     } finally {
-      signal.removeEventListener("abort", abort);
+      subscription?.[Symbol.dispose]();
     }
   };
   const transportFailure = (
@@ -575,8 +537,6 @@ export const createIdaMcpConnection = (
     operation = "ida_mcp_response",
     requestTimeoutMs = config.timeoutMs,
   ): never => {
-    // The owned transport records the exceeded output ceiling before it closes
-    // the connection, so the SDK's closed-request error is not the reason.
     const observed = stdio?.observedFailure();
     const httpFailure =
       cause instanceof McpHttpUtf8Error ||
@@ -594,7 +554,6 @@ export const createIdaMcpConnection = (
           : undefined;
     if (cause instanceof IdaDiagnosticResourceError) throw cause;
     if (httpFailure instanceof McpHttpUtf8Error) throw httpFailure;
-    // The Windows command lookup already classified its own deadline.
     if (cause instanceof AnalysisTimeoutError) throw cause;
     let failure: Error;
     if (cause instanceof IdaHttpJsonError)
@@ -605,16 +564,12 @@ export const createIdaMcpConnection = (
           ? cause.message
           : "Unknown IDA MCP transport failure";
       const body = cause instanceof SdkHttpError ? cause.data.text : undefined;
-      // Only the pinned SDK POST producer places this owned body at a known
-      // span. Equal substrings elsewhere remain untrusted SDK context.
       const prefix = "Error POSTing to endpoint: ";
       const ownedPostBody =
         cause instanceof SdkHttpError &&
         cause.code === SdkErrorCode.ClientHttpNotImplemented &&
         typeof body === "string" &&
         message === prefix + body;
-      // Normalized wire headers and supported decoded candidates have no LF.
-      // Separating owners prevents their concatenation from spelling a credential.
       const safeMessage = ownedPostBody
         ? redactor.message(prefix, body)
         : redactor.blocks([message]);
@@ -643,7 +598,6 @@ export const createIdaMcpConnection = (
         {
           cause: outputLimit.cause,
           capturedOutput,
-          // REA bounds each stdio or HTTP message at a fixed size with no runtime override.
           retryable: false,
           fixedAllowance: {
             ...outputLimit.ceiling,
@@ -660,7 +614,6 @@ export const createIdaMcpConnection = (
       capturedOutput,
     });
   };
-  // Keep a bounded diagnostic tail for genuine failures; never persist ambient variables.
   const retainStderr = (chunk: unknown): void => {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     stderrBytes += bytes.length;
@@ -690,7 +643,6 @@ export const createIdaMcpConnection = (
           {
             command: config.command,
             arguments: config.args,
-            // Only the selected snapshot reaches the child, never REA's ambient environment.
             hostEnvironment: snapshotEnvironment(
               environment,
               dependencies.platform,
@@ -699,7 +651,6 @@ export const createIdaMcpConnection = (
               IDA_MCP_MAX_WORKERS: "1",
               ...snapshotEnvironment(config.env, dependencies.platform),
             },
-            // Registrations commonly launch interpreter-driven scripts.
             expectedCommand: null,
           },
           {
@@ -707,13 +658,9 @@ export const createIdaMcpConnection = (
             operation: "ida_mcp_close",
             label: "IDA MCP",
             maxFrameBytes: maxMessageBytes,
-            // Upstream servers release IDA databases on end of input; keep the
-            // SDK's two-second grace before the owned group is stopped.
             gracefulInputCloseMs: 2_000,
-            // IDA keeps its own redacted tail; the supervisor retains none.
             maxDiagnosticBytes: { stdout: 0, stderr: 0 },
             onStderr: retainStderr,
-            // Cleanup failures carry the same redacted tail as other transport failures.
             capturedOutput: capturedTransportOutput,
           },
           idaStdioLauncher(
@@ -743,8 +690,6 @@ export const createIdaMcpConnection = (
       await client
         .connect(transport, { timeout: config.timeoutMs })
         .catch(async (cause: unknown) => {
-          // A launcher can close stdin before its diagnostic reaches stderr.
-          // Join the SDK's bounded teardown before taking the diagnostic snapshot.
           if (
             stdio !== undefined &&
             cause instanceof Error &&
@@ -809,8 +754,6 @@ export const createIdaMcpConnection = (
         const failures: unknown[] = [];
         if (!transportClosed) {
           try {
-            // Owned stdio teardown notifies the SDK client itself and reports
-            // incomplete process cleanup as its own ProviderCleanupError.
             if (stdio === undefined)
               await client.close().catch(transportFailure);
             else await stdio.close();
@@ -854,7 +797,6 @@ export const createIdaMcpConnection = (
   };
 };
 
-/** Resource metadata follows the SDK's optional media type; content/identity stay strict. */
 const decodeIdaJsonResource = (uri: string, response: unknown): JsonValue => {
   const resource = z
     .object({

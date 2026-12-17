@@ -1,8 +1,10 @@
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  javascriptAnalysisCoverage,
   sourceNodeFor,
   type JavaScriptArtifactGraphContext,
+  type JavaScriptArtifactGraphCoverage,
   type AstEdgeInput,
 } from "./JavaScriptArtifactGraphContext.js";
 import {
@@ -11,7 +13,24 @@ import {
 } from "./JavaScriptArtifactGraphEvidence.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** Values for one Electron syntax relationship retained in the graph. */
+export interface ElectronFindingInput<Value> {
+  readonly context: JavaScriptArtifactGraphContext;
+  readonly file: JavaScriptArtifactFile;
+  readonly value: Value;
+  readonly coverage: JavaScriptArtifactGraphCoverage;
+}
+
+export function* electronGraphFiles(context: JavaScriptArtifactGraphContext) {
+  for (const { file, javascript } of context.analysis.files) {
+    if (javascript === null) continue;
+    yield {
+      file,
+      javascript,
+      coverage: javascriptAnalysisCoverage(javascript),
+    };
+  }
+}
+
 export interface ElectronGraphEdgeInput extends AstEdgeInput {
   readonly relation:
     | "contains"
@@ -29,17 +48,13 @@ export interface ElectronGraphEdgeInput extends AstEdgeInput {
   readonly loaderAuthority?: "candidate" | undefined;
 }
 
-/** Candidate syntax does not establish that the receiver is Electron. */
 export const ELECTRON_CANDIDATE_LIMITATION =
   "The Electron module loader is unknown, so this relationship is only a candidate.";
 
-type ElectronEvidenceInput = Parameters<typeof astObservationEvidence>[0] &
-  Pick<Parameters<typeof staticInferenceEvidence>[0], "confidence">;
-
-const electronRelationshipEvidence = (
-  input: ElectronEvidenceInput,
+export const electronFindingEvidence = (
+  input: Parameters<typeof astObservationEvidence>[0],
   loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-  kind: "observation" | "inference",
+  kind: "observation" | "inference" = "observation",
 ) => {
   if (loaderAuthority === "candidate")
     return staticInferenceEvidence({
@@ -55,25 +70,21 @@ const electronRelationshipEvidence = (
     : staticInferenceEvidence(input);
 };
 
-/** Preserve syntax with uncertainty when its Electron receiver is unproven. */
-export const electronFindingEvidence = (
-  input: Parameters<typeof astObservationEvidence>[0],
-  loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-  kind: "observation" | "inference" = "observation",
-) => electronRelationshipEvidence(input, loaderAuthority, kind);
-
-/** Resolve the file or recovered bundle module that owns one finding. */
 export const electronFindingSourceNode = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,
-  moduleKey: string | null,
-  runtime?: string,
+  {
+    module_key: moduleKey,
+    module_runtime: runtime,
+  }: {
+    readonly module_key: string | null;
+    readonly module_runtime?: string | null | undefined;
+  },
 ): ApplicationNode | undefined =>
   moduleKey === null
     ? (context.assetNodes.get(file.path) ?? context.fileNodes.get(file.path))
-    : sourceNodeFor(context, file.path, moduleKey, runtime);
+    : sourceNodeFor(context, file.path, moduleKey, runtime ?? undefined);
 
-/** Observation-scoped identity shared safely across different artifact files. */
 export const electronObservationIdentity = (
   context: JavaScriptArtifactGraphContext,
   scope: string,
@@ -102,7 +113,7 @@ const addElectronEdge = (
         ? { loader_authority: "candidate" }
         : {}),
     },
-    evidence: electronRelationshipEvidence(
+    evidence: electronFindingEvidence(
       {
         sha256: input.file.sha256,
         path: input.file.path,
@@ -122,13 +133,11 @@ const addElectronEdge = (
   });
 };
 
-/** Add a direct AST syntax relationship. */
 export const addElectronAstEdge = (
   context: JavaScriptArtifactGraphContext,
   input: ElectronGraphEdgeInput,
 ): void => addElectronEdge(context, input, "observation");
 
-/** Add an Electron relationship that static syntax suggests but cannot prove. */
 export const addElectronInferenceEdge = (
   context: JavaScriptArtifactGraphContext,
   input: ElectronGraphEdgeInput,

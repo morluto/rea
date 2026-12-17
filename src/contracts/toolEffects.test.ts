@@ -5,12 +5,6 @@ import { describe, expect, it } from "vitest";
 import { TOOL_CONTRACTS } from "./toolContracts.js";
 import { annotationsFromEffects, type ToolEffects } from "./toolEffects.js";
 
-/**
- * Reviewed tools whose audited effects make them destructive. The derived set
- * may grow without an edit here, but a tool leaves only by removing its name
- * from this sorted file, so a dropped destructive effect is a deliberate,
- * reviewed change rather than a silent loss of the client's confirmation.
- */
 const REVIEWED_DESTRUCTIVE_TOOLS = JSON.parse(
   readFileSync(
     new URL("./destructiveTools.baseline.json", import.meta.url),
@@ -58,7 +52,6 @@ describe("tool effects", () => {
   });
 
   it("derives destructiveHint from each destructive effect alone", () => {
-    // Keep annotation algebra independent of any operation's audited effects.
     const base: ToolEffects = {
       mutatesTarget: false,
       mutatesSession: false,
@@ -188,4 +181,14 @@ it("advertises inspect_macho's temporary private operand filesystem writes", () 
     mutatesTarget: false,
     launchesProcess: true,
   });
+});
+
+it("advertises search_instructions with search_bytes' evidence-only effects", () => {
+  const contract = contractNamed("search_instructions");
+  expect(contract?.effects).toEqual(contractNamed("search_bytes")?.effects);
+  expect(contract?.effects).toMatchObject({
+    mutatesTarget: false,
+    mayDiscardData: false,
+  });
+  expect(contract?.annotations.destructiveHint).toBe(false);
 });

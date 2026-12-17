@@ -2,26 +2,23 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
+  expectedValueCheck as expectedFileValueCheck,
   jsonStateArchive,
+  passing as passingChecks,
   pointerOf,
   statePath,
 } from "./appTaskDraft.fixture.js";
 import { evaluateTaskChecks, type TaskFileView } from "./appTaskChecks.js";
-import { jsonCounts } from "./appTaskDraftJson.js";
+import { isLikeDefault, jsonCounts } from "./appTaskDraftJson.js";
 import { pairRecordsById } from "./jsonRecordPairing.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 
 const FILE = "Documents/reading-list.trln";
 
-const expectedValueCheck = (pointer: string, value: string) => ({
-  kind: "value_equals",
-  file: FILE,
-  pointer,
-  value,
-});
+const expectedValueCheck = expectedFileValueCheck.bind(undefined, FILE);
 
-/** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (
   books: readonly (readonly [string, string])[],
   title = "The Guns of August",
@@ -48,18 +45,10 @@ const outline = (
 };
 const GUNS = ["812403bed9f511f19fc4edd4f1920549", "Guns"] as const;
 const SPQR = ["84f27625d9f511f188ededd4f1920549", "SPQR"] as const;
-const drafted = (before: JsonValue, after: JsonValue) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "json", before, after),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: JsonValue, after: JsonValue) =>
+  draftFile(FILE, "json", before, after);
 const passing = (view: JsonValue, checks: readonly DesktopTaskCheckInput[]) =>
-  evaluateTaskChecks(
-    checks.map((check, index) => ({ ...check, id: `c${String(index)}` })),
-    new Map([[FILE, { format: "json" as const, view }]]),
-  ).map(({ passed }) => passed);
+  passingChecks(FILE, view, checks, "json");
 
 it("guards the count of a top-level JSON array when a member is edited", () => {
   const before = [
@@ -75,6 +64,32 @@ it("guards the count of a top-level JSON array when a member is edited", () => {
     equals: 2,
   });
   expect(passing(after, file.guards).every(Boolean)).toBe(true);
+});
+
+describe("defaults for an added JSON record", () => {
+  const added = new Set(["/entries/0"]);
+  const agrees = (...peers: JsonValue[]) =>
+    isLikeDefault(
+      {
+        baseline: { entries: [{ kind: "note", done: true }] },
+        final: { entries: [{ kind: "note", done: false }, ...peers] },
+      },
+      added,
+      "/entries/0/done",
+      false,
+    );
+  it("requires an actual sibling of the same kind", () => {
+    expect(agrees()).toBe(false);
+    expect(agrees({ kind: "folder", done: false })).toBe(false);
+    expect(
+      agrees({ kind: "folder", done: true }, { kind: "note", done: false }),
+    ).toBe(true);
+  });
+  it("keeps a distinguishing value when a later sibling disagrees or lacks the field", () => {
+    const first = { kind: "note", done: false };
+    expect(agrees(first, { kind: "note", done: true })).toBe(false);
+    expect(agrees(first, { kind: "note" })).toBe(false);
+  });
 });
 
 describe("draftTaskFiles for a root JSON array of records", () => {
@@ -126,7 +141,6 @@ describe("draftTaskFiles for a root JSON array of records", () => {
 
 describe("draftTaskFiles for records in a JSON array, as TreeLine saves its nodes", () => {
   it("names kept records by name fields of at most 64 kinds, each a pass over the records, and those past them by their uid", () => {
-    /** Seventy records with a generated uid, each with a name field of its own key and `done` as `edited` says. */
     const items = (edited: (index: number) => boolean) =>
       ({
         items: Array.from({ length: 70 }, (_, index) => ({
@@ -159,7 +173,6 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
     expect(file.guards).toEqual([
       { kind: "member_count", file: FILE, pointer: "/nodes", equals: 3 },
     ]);
-    // Another save lists the records in another order.
     const reordered = outline([SPQR, GUNS], "The Guns of August, revised");
     expect(passing(reordered, file.suggested)).toEqual([true]);
   });
@@ -192,7 +205,6 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
     expect(file.notes).toEqual([
       expect.objectContaining({ code: "generated_reference" }),
     ]);
-    // Another run of the edit generates another uid, which sorts the new record elsewhere.
     const rerun = outline([
       GUNS,
       SPQR,
@@ -234,7 +246,6 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 
   it("checks nothing the seed already holds, nor a removed record's place another record takes, when position alone reaches the records", () => {
     const seed = outline([GUNS, SPQR]);
-    // A uid sorting between the others puts the new book where SPQR was.
     const middle = ["830000aad9f511f19fc4edd4f1920549", "Silk"] as const;
     const added = drafted(seed, outline([GUNS, middle, SPQR]));
     const removed = drafted(outline([GUNS, middle, SPQR]), seed);
@@ -405,7 +416,6 @@ describe("draftTaskFiles for a new JSON record named by a field inside it", () =
       titled,
       { kind: "member_count", file: FILE, pointer: "/nodes", equals: 2 },
     ]);
-    // Another run gives the record another uid; a wrong title fails.
     const rerun = note("0a11808dd9f511f181b7edd4f1920549", "New");
     expect(passing(nodes(rerun), first.suggested)).toEqual([true]);
     expect(passing(nodes(OLD, note(NEW.uid, "Nwe")), joined.suggested)).toEqual(
@@ -449,7 +459,6 @@ type Book = readonly [
   copyright: string,
   plot?: string,
 ];
-/** The seed's categories and books, as the run's `reading-list.trln` held them. */
 const SEED: readonly (readonly [uid: string, name: string, books: Book[]])[] = [
   [
     "0b7bfb76959211e7a8357054d2175f18",
@@ -512,14 +521,12 @@ const SEED: readonly (readonly [uid: string, name: string, books: Book[]])[] = [
     ],
   ],
 ];
-/** The book the agent added under Science, with no plot. */
 const CLOCKWORK: Book = [
   "ae23424ada2511f1bbd43971baf6a808",
   "The Clockwork Ocean",
   "Priya Lindqvist",
   "2020",
 ];
-/** The outline's nodes sorted by uid, as TreeLine saves them, with `added` under Science and `rename` naming categories anew. */
 const outlineOf = (
   added: readonly Book[] = [],
   rename: Readonly<Record<string, string>> = {},
@@ -645,7 +652,6 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
   });
 
   it("reads at most the 16 nearest like books for a guard, so none further out guards the new one", () => {
-    /** Forty books in uid order, each authored as `author` says, and the new one after them. */
     const shelf = (author: (index: number) => string, added: boolean) =>
       ({
         nodes: [
@@ -666,7 +672,6 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
         ],
       }) as unknown as JsonValue;
     const author = (index: number) => `Author ${String(index)}`;
-    // The 15 nearest books were re-authored: the 16th nearest, Volume 24, guards, and Volume 23, past the 16, does not.
     const file = drafted(
       shelf(author, false),
       shelf(
@@ -824,6 +829,38 @@ describe("jsonCounts over many edited records", () => {
     expect(paired?.newer.partners).toEqual([0, 1]);
   });
 
+  it("keeps an _id record when its unique parent changes and the array is reordered", () => {
+    const before = {
+      items: [
+        { parent_id: "p1", _id: "one", name: "First", done: false },
+        { parent_id: "p2", _id: "two", name: "Second", done: false },
+      ],
+    };
+    const after = {
+      items: [
+        before.items[1]!,
+        { parent_id: "p3", _id: "one", name: "First", done: true },
+      ],
+    };
+    const file = drafted(before, after);
+
+    expect(file.change).toMatchObject({
+      added: [],
+      removed: [],
+      changed: ["/items/[_id=one]/parent_id", "/items/[_id=one]/done"],
+      changed_count: 2,
+    });
+    expect(file.suggested).toEqual([
+      expectedValueCheck("/items/[_id=one]/parent_id", "p3"),
+      expectedValueCheck("/items/[_id=one]/done", true),
+    ]);
+    expect(passing(before, file.suggested)).toEqual([false, false]);
+    expect(passing(after, file.suggested)).toEqual([true, true]);
+    expect(
+      passing({ items: after.items.toReversed() }, file.suggested),
+    ).toEqual([true, true]);
+  });
+
   it("does not pair records through a field whose name is a selector mark", () => {
     const records = (name: string) => [
       { "@record_id": "one", name },
@@ -833,5 +870,22 @@ describe("jsonCounts over many edited records", () => {
     expect(
       pairRecordsById(records("Ada Lane"), records("Ada")),
     ).toBeUndefined();
+  });
+});
+
+it("counts a large named array and preserves an unchanged sibling guard", () => {
+  const items = Array.from({ length: 100000 }, (_, i) => i);
+  const stable = [1, 2];
+  const result = jsonCounts(
+    "data.json",
+    { added: ["/items/100000"], removed: [], changed: ["/stable/1"] },
+    {
+      baseline: { items, stable },
+      final: { items: [...items, 100000], stable: [1, 3] },
+    },
+  );
+  expect(result).toMatchObject({
+    checks: [{ pointer: "/items", equals: 100001 }],
+    guards: [{ pointer: "/stable", equals: 2 }],
   });
 });

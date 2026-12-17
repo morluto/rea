@@ -6,6 +6,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import {
+  MUSE_SETTINGS_SCHEMA_VERSION,
   clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
@@ -30,15 +31,12 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
-/**
- * A parsed layer retains its path so rereading the write target replaces only
- * that layer. An inline layer has no path, so nothing can select it for writing.
- */
 export type ClientConfigurationSource = ClientConfigurationDocument &
   (
     | {
@@ -91,7 +89,6 @@ const invalidEnvironment = (
   };
 };
 
-/** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
   readonly kind:
     | "unreadable"
@@ -104,7 +101,6 @@ export interface ClientConfigurationFileError {
   readonly scope?: ClientRegistrationScope;
 }
 
-/** Without a scope, the original failure carries its retained descriptor out. */
 export const throwCleanupFailure = (
   error: ClientConfigurationFileError,
   resources?: ArtifactResourceScope,
@@ -158,7 +154,6 @@ const configurationEnvironmentFailure = (
     : invalidEnvironment(path, environment.error, overrides, platform);
 };
 
-/** Preserve named read failures and distinguish a missing source from an empty file. */
 export const readConfigurationText = async (
   path: string,
   resources?: ArtifactResourceScope,
@@ -183,7 +178,6 @@ export const readConfigurationText = async (
   }
 };
 
-/** Read and parse one configuration at its source boundary. */
 export const readConfigurationFile = async (
   path: string,
   format: ClientConfigurationFormat | undefined,
@@ -205,7 +199,6 @@ export const readConfigurationFile = async (
       });
 };
 
-/** Read each layer; setup may validate its writable layer with proposed overrides. */
 export const readClientConfigurationFiles = async (
   client: ClientConfigurationLocation,
   resources: ArtifactResourceScope | undefined,
@@ -233,7 +226,6 @@ export const readClientConfigurationFiles = async (
     deferFragmentValidation
       ? undefined
       : (path, document) =>
-          // Goose can replace the environment of a read-only lower layer as a whole map.
           path === client.configPath || client.readOnlyLowerLayers !== true
             ? validateFragment(path, document)
             : undefined,
@@ -247,8 +239,6 @@ export const readClientConfigurationFiles = async (
   const upperAmbiguity = ambiguousOpenCodeUpperRow(effective, documents.value);
   if (upperAmbiguity !== undefined) return err(upperAmbiguity);
   if (deferFragmentValidation) {
-    // A native row replaces its peers. Only a write target needs separate
-    // fragment validation in that dialect.
     const replacesRows =
       client.name === "kiro" || clientServerRowsReplace(effective?.dialect);
     const writing =
@@ -273,7 +263,6 @@ export const readClientConfigurationFiles = async (
   return failure === undefined ? documents : err(failure);
 };
 
-/** The read-only layers above a client's files, as merge sources. */
 export const inlineSources = ({
   inlineConfiguration,
 }: Pick<SetupClient, "inlineConfiguration">): readonly Extract<
@@ -288,7 +277,6 @@ export const inlineSources = ({
       : { caution: inlineConfiguration.caution }),
   })) ?? [];
 
-/** A sentence to follow a message that relies on the read-only layers. */
 export const inlineCaution = ({
   inlineConfiguration,
 }: Pick<SetupClient, "inlineConfiguration">): string =>
@@ -296,7 +284,6 @@ export const inlineCaution = ({
     ? ""
     : ` ${inlineConfiguration.caution}`;
 
-/** The first path that is, or links to, a file REA may only read. */
 export const reachedReadOnlyFile = async (
   paths: readonly string[],
   readOnlyFiles: readonly string[],
@@ -304,7 +291,6 @@ export const reachedReadOnlyFile = async (
 ): Promise<
   { readonly path: string; readonly readOnlyFile: string } | undefined
 > => {
-  // An unresolvable path keeps its spelling; reading it reports the cause.
   const destination = (path: string) =>
     canonicalCallerPath(path).catch(() => path);
   const identity = (path: string) =>
@@ -342,7 +328,6 @@ export const reachedReadOnlyFileDetail = ({
 }): string =>
   `${path} reaches the system configuration file ${readOnlyFile}, which REA does not edit. Select a file that does not reach it.`;
 
-/** The client with its file-backed upper layers as they are now. */
 export const currentUpperLayers = async <
   Client extends Pick<
     SetupClient,
@@ -404,14 +389,12 @@ const readUserConfigurationSources = async (
     if (failure !== undefined) return err(failure);
     documents.push({ ...document.value, sourcePath: path });
   }
-  // The inline layer is read-only and can replace lower file values.
   const upper = await currentUpperLayers(client, resources);
   if (!upper.ok) return upper;
   documents.push(...inlineSources(upper.value));
   return ok(documents);
 };
 
-/** Reuse admitted peers and substitute the candidate at every occurrence of the write target. */
 export const admitClientConfigurationCandidate = (
   client: ClientConfigurationLocation,
   sources: readonly ClientConfigurationSource[],
@@ -440,7 +423,6 @@ export const admitClientConfigurationCandidate = (
   return failure === undefined ? ok(effective) : err(failure);
 };
 
-/** Legacy layered configurations merge objects and replace arrays and scalars. */
 const mergeConfigurationValue = (previous: unknown, next: unknown): unknown => {
   if (!isRecord(previous) || !isRecord(next)) return next;
   return Object.fromEntries(
@@ -455,7 +437,6 @@ const mergeConfigurationValue = (previous: unknown, next: unknown): unknown => {
   );
 };
 
-/** Native OpenCode dialect applies across all selected configuration layers. */
 export const clientWriteDialect = (
   dialect: ClientRegistrationDialect,
   sources: readonly ClientConfigurationDocument[],
@@ -465,11 +446,22 @@ export const clientWriteDialect = (
     ? "opencode_v2"
     : dialect;
 
-/** Interpret the write fragment using the effective client dialect, preserving peers. */
 export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
 ): Result<ClientConfigurationDocument, ConfigurationError> => {
+  if (
+    parsed.dialect === "muse" &&
+    !Object.hasOwn(parsed.document, "schema_version")
+  )
+    return ok({
+      ...parsed,
+      requiresRewrite: true,
+      document: {
+        ...parsed.document,
+        schema_version: MUSE_SETTINGS_SCHEMA_VERSION,
+      },
+    });
   if (
     parsed.dialect !== "opencode" ||
     clientWriteDialect(parsed.dialect, sources) !== "opencode_v2"
@@ -487,10 +479,10 @@ export const clientConfigurationForWrite = (
     serversPath: ["mcp", "servers"],
     servers: {},
     legacyServers: parsed.servers,
+    legacyServersKey: "mcp",
   });
 };
 
-/** Project a client's effective user registration without modifying its source files. */
 export const effectiveClientConfiguration = (
   sources: readonly ClientConfigurationSource[],
   target:
@@ -519,7 +511,6 @@ export const effectiveClientConfiguration = (
   return mergeClientConfigurationDocuments(documents, platform);
 };
 
-/** The client's read-only inline layers that set REA's entry. */
 export const inlineRegistrationOrigins = (
   client: Pick<SetupClient, "inlineConfiguration">,
 ): readonly ClientInlineConfiguration["origin"][] => {
@@ -600,10 +591,6 @@ const declaresActivation = ({ entry }: ServerDeclaration): boolean =>
   isRecord(entry) &&
   ["disabled", "enabled", "enable"].some((key) => Object.hasOwn(entry, key));
 
-/**
- * The inline layer that would change the REA registration setup writes as
- * `desired` into the write target, which setup cannot edit around.
- */
 export const inlineRegistrationOverride = (
   client: Pick<SetupClient, "configPath" | "configPaths">,
   sources: readonly ClientConfigurationSource[],
@@ -651,10 +638,6 @@ export const inlineRegistrationOverride = (
     : declaring.inlineOrigin;
 };
 
-/**
- * The string settings the inline layer declares in REA's entry environment,
- * or an empty record when no inline layer sets REA's entry.
- */
 export const inlineRegistrationEnvironment = (
   sources: readonly ClientConfigurationSource[],
   platform: NodeJS.Platform,
@@ -678,10 +661,6 @@ export const inlineRegistrationEnvironment = (
     : {};
 };
 
-/**
- * An entry as the client launches it: Windows environment names are one name
- * whatever their case, so `PATH` and an equal `Path` start the same server.
- */
 export const launchedRegistrationEntry = (
   entry: unknown,
   environmentKey: string,
@@ -700,7 +679,6 @@ export const launchedRegistrationEntry = (
   };
 };
 
-/** Merge admitted layers without re-reading or changing their source documents. */
 export const mergeClientConfigurationDocuments = (
   documents: readonly ClientConfigurationDocument[],
   platform: NodeJS.Platform,
@@ -721,8 +699,6 @@ export const mergeClientConfigurationDocuments = (
     for (const name of names) {
       const previous = servers[name];
       const next = effectiveClientServer(document, name);
-      // Goose overlays each extension one field deep (`merge_nested_entries`),
-      // replacing nested values such as `envs` whole.
       const goose = document.dialect === "goose";
       const merged = goose
         ? isRecord(previous) && isRecord(next)
@@ -764,44 +740,32 @@ export interface EffectiveClientRegistrationConfiguration {
   readonly activationConfigPath?: string;
   readonly declarations: readonly ServerDeclaration[];
   readonly projectInspection?: "evaluated" | "untrusted";
-  /**
-   * The read-only file above the writable layers that sets REA's entry, so the
-   * client runs that definition rather than the one in `configPath`.
-   */
   readonly overridingConfigPath?: string;
   readonly overridingLauncherPath?: string;
   readonly overridingActivationPath?: string;
   readonly upperLayerCaution?: string;
-  /** One source per admitted project pathname, ordered by its final native occurrence. */
   readonly projectSources?: readonly ProjectConfigurationSource[];
-  /** Readiness can fail while parsed launcher identity remains available. */
   readonly environmentError?: ClientConfigurationFileError;
-  /** Project candidate spellings paired with their read-only user snapshots. */
   readonly projectUserAliases?: readonly {
     readonly path: string;
     readonly source: ClientConfigurationSource;
   }[];
-  /** Whether proposed project edits leave the original selected row in effect. */
   readonly preservesOriginalRegistration?: true;
 }
 
-/** Reading an effective registration does not authorize probes from project settings. */
 export const hasProjectRegistrationContribution = ({
   declarations,
 }: EffectiveClientRegistrationConfiguration): boolean =>
   declarations.some(({ source }) => source.scope === "project");
 
 export interface ProjectConfigurationReadOptions {
-  /** Directory selected by the client's native project location rule. */
   readonly projectDirectory: string;
-  /** The registration transaction must still select a native project source. */
   readonly writeTarget?: {
     readonly path: string;
     readonly transactionPath: string;
     readonly allowMissing: boolean;
   };
   readonly mode?: "ownership";
-  /** Original and proposed layers from the transaction owner's snapshots. */
   readonly candidates?: readonly {
     readonly path: string;
     readonly original: ClientConfigurationDocument;
@@ -809,7 +773,6 @@ export interface ProjectConfigurationReadOptions {
   }[];
 }
 
-/** Apply the same native location rule to discovery, registration and provider reads. */
 export const resolveClientProjectConfiguration = async (
   client: Pick<SetupClient, "format">,
   cwd: string | undefined,
@@ -824,7 +787,6 @@ export const resolveClientProjectConfiguration = async (
   return { projectDirectory };
 };
 
-/** Clients whose effective registration includes native project layers. */
 const supportsProjectConfigurationWalk = (
   client: Pick<SetupClient, "name" | "format">,
 ): boolean =>
@@ -838,7 +800,6 @@ const supportsProjectConfigurationWalk = (
   client.name === "codex" ||
   client.name === "kiro";
 
-/** Read actual user layers, with a project view only when a directory is expressly supplied. */
 export const readEffectiveClientRegistrationConfiguration = async (
   client: SetupClient,
   resources: ArtifactResourceScope | undefined,
@@ -912,9 +873,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   const userOverrides = new Set(client.openCodeUserOverridePaths);
   const layers = paths.value.filter(
-    // These clients also load a user file at its native project position.
-    // Kiro profile agent files are user files and still outrank workspace
-    // settings, which appear earlier in the same walk.
     ({ userPath }) =>
       userPath === undefined ||
       client.name === "devin" ||
@@ -957,7 +915,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
     target === undefined ? undefined : candidates.get(target.path);
   if (publication !== undefined)
     for (const { path, userPath, aliasesWriteTarget } of layers) {
-      // An atomic replacement updates what symlinks to the destination read.
       if (aliasesWriteTarget && userPath === undefined)
         candidates.set(path, publication);
     }
@@ -1035,8 +992,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
   >();
   for (const { path, userPath } of selectedLayers.value) {
     if (userPath !== undefined) {
-      // Preserve this occurrence in native order while retaining the user
-      // file's parsed snapshot and ownership.
       const source = userByPath.get(userPath);
       if (source?.sourcePath !== undefined)
         sources.push(
@@ -1066,8 +1021,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
           scope: "project",
         };
     }
-    // Read the pathname once, replay its snapshot in native order, and keep
-    // only the final occurrence for ownership and mutation.
     projectSources.delete(path);
     projectSources.set(path, source);
     if (source === undefined) continue;
@@ -1171,7 +1124,6 @@ export const readEffectiveClientRegistrationConfiguration = async (
   });
 };
 
-/** Resolve the native merge for a single set of parsed layers. */
 const projectRegistration = (
   sources: readonly ClientConfigurationSource[],
   client: Pick<SetupClient, "format">,
@@ -1196,8 +1148,6 @@ const projectRegistration = (
       ? ok({ document: withPiOverride(sources, active), active })
       : override;
   }
-  // OpenCode can overlay fields across layers. The other clients select
-  // one whole server definition per name.
   const document =
     client.format === "opencode"
       ? mergeClientConfigurationDocuments(sources, platform)
@@ -1237,7 +1187,6 @@ const projectViewOfUserRegistration = (
   };
 };
 
-/** Select the agent that defines REA, or report an ambiguous registration. */
 export const selectKiroAgentConfigurationPath = (
   sources: readonly ClientConfigurationSource[],
   client: Pick<SetupClient, "configPath">,
@@ -1363,7 +1312,6 @@ const codexProjectDirectory = (
   return paths.dirname(folder);
 };
 
-/** Directories the user Codex file marks trust_level = "trusted", in both spellings. */
 const codexTrustedDirectoryKeys = async (
   sources: readonly ClientConfigurationSource[],
   configPath: string,
@@ -1403,7 +1351,6 @@ const codexTrustedDirectoryKeys = async (
   return ok(trusted);
 };
 
-/** Keep Codex project files only for directories the user configuration trusts. */
 const codexTrustedProjectLayers = async (
   client: Pick<SetupClient, "name" | "configPath">,
   sources: readonly ClientConfigurationSource[],
@@ -1461,7 +1408,6 @@ interface PresentProjectSource {
   readonly aliasesWriteTarget?: true;
 }
 
-/** Project discovery cannot reclassify the current user's physical settings file. */
 const presentProjectSources = async (
   client: SetupClient,
   projectDirectory: string,
@@ -1488,8 +1434,6 @@ const presentProjectSources = async (
           key: filesystemPathKey(await physicalPath(path), platform),
         };
       } catch (cause: unknown) {
-        // A dangling user link might become active when the project file is
-        // created. A non-directory ancestor cannot lead to that destination.
         if (
           writeTarget?.allowMissing === true &&
           !(
@@ -1524,7 +1468,7 @@ const presentProjectSources = async (
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unreadable",
           path: candidate,
@@ -1583,8 +1527,6 @@ const isPiProjectTrusted = async (
   const trust = await readPiTrustDocument(settings.trustPath, resources);
   if (!trust.ok) return trust;
   const paths = platform === "win32" ? win32 : posix;
-  // Pi canonicalizes the current project and walks its physical ancestors.
-  // Persisted keys already use that identity and Windows compares case-insensitively.
   let current = await realpath(projectDirectory).catch(() => projectDirectory);
   if (trust.value !== undefined) {
     const records = Object.entries(trust.value);
@@ -1641,7 +1583,6 @@ const activeDeclarations = (
         ),
       );
 
-/** Report the active source of a registration schema failure. */
 export const contributingRegistrationSource = (
   { declarations }: EffectiveClientRegistrationConfiguration,
   error: ConfigurationError,

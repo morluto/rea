@@ -30,38 +30,34 @@ import {
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
+  amigaHunkPrefixDecision,
+  amigaHunkPrefixGrowth,
+} from "../domain/amigaHunk.js";
+import {
   createAsarHeaderSignatureProbe,
   type FinalAsarHeaderProbeObservation,
 } from "../resources/index.js";
 
-/** Initial bytes required by the other bounded format classifiers. */
 export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES =
   ANDROID_SUPER_RECOGNITION_BYTES;
-/** Final bytes kept for formats identified by a trailer: the DFU suffix. */
 const ARTIFACT_CLASSIFICATION_SUFFIX_BYTES = DFUSE_SUFFIX_BYTES;
 
-/** Retained prefix plus bounded format-specific observations from the stream. */
 export interface ArtifactClassificationEvidence {
   readonly prefix: Buffer;
-  /** The last bytes of the stream, when the producer observed its end. */
   readonly suffix?: Buffer;
   /** The first ISO 9660 descriptor signature, when the stream reached it. */
   readonly iso9660Descriptor?: Buffer;
-  /** Whether the candidate first JSON line is a Kubernetes audit event. */
   readonly kubernetesAuditEvent?: boolean;
-  /** The probe matched an XML plist prolog in the retained prefix. */
   readonly xmlPlistSignature: boolean;
   readonly asarHeader: FinalAsarHeaderProbeObservation;
-  /** The FAT header decided once for the finished stream size. */
   readonly fatHeader: FatContainerHeader;
-  /** Thin headers observed at slice offsets; empty unless `fatHeader` parsed. */
   readonly fatSliceHeadersByOffset: ReadonlyMap<number, MachoHeaderPrefixFacts>;
   readonly mzWindowsHeaderSignature?: MzWindowsHeaderSignatureEvidence;
   readonly mzWindowsHeaderRecord?: MzWindowsHeaderRecordEvidence;
 }
 
 const observeFatSliceHeaders = (input: {
-  readonly table: FatContainerTable | undefined;
+  readonly table: Extract<FatContainerTable, { state: "parsed" }>;
   readonly observedHeaders: Map<number, MachoHeaderPrefixFacts>;
   readonly partialHeaders: Map<
     number,
@@ -71,7 +67,6 @@ const observeFatSliceHeaders = (input: {
   readonly bytes: Uint8Array;
 }): void => {
   const { table, observedHeaders, partialHeaders, streamOffset, bytes } = input;
-  if (table?.state !== "parsed") return;
   for (const slice of table.slices) {
     if (observedHeaders.has(slice.offset) && !partialHeaders.has(slice.offset))
       continue;
@@ -86,8 +81,8 @@ const observeFatSliceHeaders = (input: {
       pending = { bytes: Buffer.alloc(12), count: 0 };
       partialHeaders.set(slice.offset, pending);
     }
-    Buffer.from(bytes.subarray(start - streamOffset, end - streamOffset)).copy(
-      pending.bytes,
+    pending.bytes.set(
+      bytes.subarray(start - streamOffset, end - streamOffset),
       start - slice.offset,
     );
     pending.count += end - start;
@@ -113,13 +108,14 @@ const finishClassificationEvidence = (
   xmlPlistSignature: boolean,
   archiveBytes: number,
   finishAsar: (archiveBytes: number) => FinalAsarHeaderProbeObservation,
-  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts>,
+  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined,
   mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined,
   mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined,
   kubernetesAuditEvent: boolean | undefined,
 ): ArtifactClassificationEvidence => {
   const finalHeader = readFatContainerHeader(prefix, archiveBytes);
   if (finalHeader.state === "parsed") {
+    sliceHeadersByOffset ??= new Map();
     for (let index = 0; index < finalHeader.slices.length; index += 1) {
       const slice = finalHeader.slices[index];
       if (slice === undefined || sliceHeadersByOffset.has(slice.offset))
@@ -147,7 +143,7 @@ const finishClassificationEvidence = (
     fatHeader: finalHeader,
     fatSliceHeadersByOffset:
       finalHeader.state === "parsed"
-        ? sliceHeadersByOffset
+        ? (sliceHeadersByOffset ?? NO_FAT_SLICE_HEADERS)
         : NO_FAT_SLICE_HEADERS,
     ...(mzWindowsHeaderSignature === undefined
       ? {}
@@ -156,7 +152,6 @@ const finishClassificationEvidence = (
   };
 };
 
-/** Share acquisition bounds and signature observations across files and streams. */
 export const createArtifactClassificationProbe = (
   asarHeaderAdmission?: AsarHeaderAdmission,
 ) => {
@@ -166,20 +161,19 @@ export const createArtifactClassificationProbe = (
   const blocks: Buffer[] = [];
   let retainedBytes = 0;
   let observedBytes = 0;
+  let amigaPrefixLimit = ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
   let fatTable: FatContainerTable | undefined;
-  const fatSliceHeadersByOffset = new Map<number, MachoHeaderPrefixFacts>();
-  const partialFatHeaders = new Map<
-    number,
-    { readonly bytes: Buffer; count: number }
-  >();
+  let fatSliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined;
+  let partialFatHeaders:
+    | Map<number, { readonly bytes: Buffer; count: number }>
+    | undefined;
   let mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined;
   let mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined;
   let mzWindowsHeaderOffset: number | undefined;
   let mzHeaderChecked = false;
   const suffixBuffer = Buffer.allocUnsafe(ARTIFACT_CLASSIFICATION_SUFFIX_BYTES);
   let suffixLength = 0;
-  // The descriptor lies past the retained prefix; keep its signature window.
-  const isoDescriptor = Buffer.alloc(ISO9660_SIGNATURE_BYTES);
+  let isoDescriptor: Buffer | undefined;
   let isoDescriptorBytes = 0;
   const observeIsoDescriptor = (
     sourceOffset: number,
@@ -194,7 +188,7 @@ export const createArtifactClassificationProbe = (
       sourceOffset + bytes.length,
     );
     if (start >= end) return;
-    isoDescriptor.set(
+    (isoDescriptor ??= Buffer.alloc(ISO9660_SIGNATURE_BYTES)).set(
       bytes.subarray(start - sourceOffset, end - sourceOffset),
       start - ISO9660_DESCRIPTOR_OFFSET,
     );
@@ -305,10 +299,21 @@ export const createArtifactClassificationProbe = (
   const signaturePrefixLimit = (): number => {
     if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
       return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
-    return (signatureLimit ??= Math.max(
-      ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
-      gzipTarProbePrefixBytes(blocks[0]!),
-    ));
+    if (amigaPrefixLimit !== 0 && retainedBytes >= amigaPrefixLimit) {
+      const fileSize = Number.MAX_SAFE_INTEGER;
+      const decision = amigaHunkPrefixDecision(retainedPrefix(), fileSize);
+      amigaPrefixLimit =
+        decision?.state === "needs-prefix"
+          ? amigaHunkPrefixGrowth(retainedBytes, decision.bytes, fileSize)
+          : 0;
+    }
+    return Math.max(
+      (signatureLimit ??= Math.max(
+        ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+        gzipTarProbePrefixBytes(blocks[0]!),
+      )),
+      amigaPrefixLimit,
+    );
   };
 
   return {
@@ -352,13 +357,14 @@ export const createArtifactClassificationProbe = (
         retainedBytes >= 8
       )
         fatTable = readFatContainerTable(retainedPrefix());
-      observeFatSliceHeaders({
-        table: fatTable,
-        observedHeaders: fatSliceHeadersByOffset,
-        partialHeaders: partialFatHeaders,
-        streamOffset,
-        bytes,
-      });
+      if (fatTable?.state === "parsed")
+        observeFatSliceHeaders({
+          table: fatTable,
+          observedHeaders: (fatSliceHeadersByOffset ??= new Map()),
+          partialHeaders: (partialFatHeaders ??= new Map()),
+          streamOffset,
+          bytes,
+        });
       if (!mzHeaderChecked && retainedBytes >= 64) {
         mzHeaderChecked = true;
         const prefix = retainedPrefix();
@@ -397,12 +403,11 @@ export const createArtifactClassificationProbe = (
     finish(archiveBytes: number): ArtifactClassificationEvidence {
       return finishClassificationEvidence(
         retainedPrefix(),
-        // Bytes the probe did not observe could still follow its last write.
         observedBytes === archiveBytes
           ? suffixBuffer.subarray(0, suffixLength)
           : undefined,
         isoDescriptorBytes === ISO9660_SIGNATURE_BYTES
-          ? Buffer.from(isoDescriptor)
+          ? Buffer.from(isoDescriptor!)
           : undefined,
         xml.state === "matched",
         archiveBytes,

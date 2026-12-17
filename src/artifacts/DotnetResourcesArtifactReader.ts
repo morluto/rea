@@ -18,13 +18,13 @@ import type {
   DotnetResourcesMetadata,
 } from "../domain/formatMetadata/dotnetResourcesMetadata.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   artifactParseFailure,
-  normalizeArtifactPath,
   type ArtifactEntry,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
@@ -32,6 +32,7 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+import { logicalResourcePath } from "./dotnet/DotnetResourcePath.js";
 
 const LIMIT_FIELDS = [
   "resource_count",
@@ -39,25 +40,11 @@ const LIMIT_FIELDS = [
   "header_bytes",
 ] as const satisfies readonly (keyof DotnetResourcesReaderLimits)[];
 
-/** First header read; larger headers grow the read up to `header_bytes`. */
 const INITIAL_HEADER_READ = 64 * 1024;
-/** Entry heads are read through windows of the data section this large. */
 const DATA_WINDOW_BYTES = 64 * 1024;
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
 
-/** A resource name as a logical path, or null when it is not a safe path. */
-const logicalResourcePath = (name: string): string | null => {
-  try {
-    return normalizeArtifactPath(name);
-  } catch (cause: unknown) {
-    if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
-      throw cause;
-    return null;
-  }
-};
-
-/** Serve entry heads from windows of the data section, read in offset order. */
 class DataWindow {
   #start = 0;
   #reader: BinaryReader | undefined;
@@ -68,7 +55,6 @@ class DataWindow {
     private readonly format: string,
   ) {}
 
-  /** A reader holding `[offset, offset + length)` and the offset within it. */
   async head(
     offset: number,
     length: number,
@@ -113,7 +99,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     super(path, ".NET resource set", admitted);
   }
 
-  formatMetadata(): DotnetResourcesMetadata | undefined {
+  override formatMetadata(): DotnetResourcesMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({
       ...metadata,
       type_names: [...metadata.type_names],
@@ -134,7 +120,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     );
   }
 
-  /** Read the headers, growing the prefix until they fit. */
   async #header(
     read: Read,
     fileSize: number,
@@ -155,7 +140,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       } catch (cause: unknown) {
         if (!(cause instanceof ParseFailureError)) throw cause;
         const { failure } = cause;
-        // The header continues past the prefix but inside the set: read more.
         if (
           failure.kind === "truncated" &&
           failure.extent !== undefined &&
@@ -203,8 +187,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       this.format,
     );
     const dataBytes = fileSize - header.dataSectionOffset;
-    // Every record with a data offset bounds its neighbors' data, whether or
-    // not its name decodes; names are decoded within the retained budget.
     const located: (DotnetResourceNameRecord & { readonly index: number })[] =
       [];
     let malformedNames = 0;
@@ -213,7 +195,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
         nameSection,
         header.namePositions[index]!,
       );
-      // An entry needs at least its type code inside the data section.
       if (
         !record.ok ||
         record.value.dataOffset < 0 ||
@@ -227,9 +208,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     const records: NamedRecord[] = [];
     let undecodableNames = 0;
     let hashMismatches = 0;
-    // Several table entries may share one stored name; each retains a copy,
-    // so the allowance counts every reference. The full need is known before
-    // any name is decoded.
     const requiredNameBytes = located.reduce(
       (total, { nameBytes }) => total + nameBytes.length,
       0,
@@ -255,7 +233,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       (hash, index) => index === 0 || header.nameHashes[index - 1]! <= hash,
     );
 
-    // An entry's data runs to the next entry's data or the end of the set.
     const starts = [
       ...new Set(located.map(({ dataOffset }) => dataOffset)),
     ].sort((left, right) => left - right);
@@ -267,6 +244,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
 
     const window = new DataWindow(read, fileSize, this.format);
     const entries: ArtifactEntry[] = [];
+    const consumed: { offset: number; size: number }[] = [];
     let malformedValues = 0;
     let unsafeNames = 0;
     let serialized = 0;
@@ -295,6 +273,10 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
         continue;
       }
       const facts = value.value;
+      consumed.push({
+        offset,
+        size: facts.payloadStart + facts.payloadLength,
+      });
       if (facts.valueKind === "serialized") serialized += 1;
       const formatMetadata: DotnetResourcesEntryMetadata = {
         kind: "dotnet-resources-entry",
@@ -317,7 +299,6 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
         kind: "file",
         declaredSize: facts.payloadLength,
         compressedSize: null,
-        // A resource set records no permission bits.
         executable: null,
         encrypted: false,
         byteOffset: offset + facts.payloadStart,
@@ -346,21 +327,29 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       limitations.push(
         "The name hash table is not sorted; ResourceReader binary searches can miss names.",
       );
-    if (malformedNames > 0)
+    const invalidRows = (
+      [
+        [
+          malformedNames,
+          "name table record(s) are malformed or point outside the data section.",
+        ],
+        [undecodableNames, "resource name(s) are not well-formed UTF-16."],
+        [
+          malformedValues,
+          "resource value(s) are malformed or overrun their data.",
+        ],
+        [unsafeNames, "resource name(s) cannot be represented as safe paths."],
+      ] as const
+    ).filter(([count]) => count > 0);
+    for (const [count, detail] of invalidRows)
+      limitations.push(`${String(count)} ${detail}`);
+    const unaccounted =
+      terminalFailure === undefined && invalidRows.length === 0
+        ? unaccountedBytes(header.dataSectionOffset, fileSize, consumed)
+        : null;
+    if (unaccounted !== null && unaccounted.bytes > 0)
       limitations.push(
-        `${String(malformedNames)} name table record(s) are malformed or point outside the data section.`,
-      );
-    if (undecodableNames > 0)
-      limitations.push(
-        `${String(undecodableNames)} resource name(s) are not well-formed UTF-16.`,
-      );
-    if (malformedValues > 0)
-      limitations.push(
-        `${String(malformedValues)} resource value(s) are malformed or overrun their data.`,
-      );
-    if (unsafeNames > 0)
-      limitations.push(
-        `${String(unsafeNames)} resource name(s) cannot be represented as safe paths.`,
+        `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside every resource value encoding and were not exposed as entries.`,
       );
     if (terminalFailure !== undefined)
       limitations.push(terminalFailure.message);
@@ -371,8 +360,8 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       coverage: {
         status:
           terminalFailure === undefined &&
-          malformedNames + undecodableNames + malformedValues + unsafeNames ===
-            0
+          invalidRows.length === 0 &&
+          (unaccounted?.bytes ?? 0) === 0
             ? "complete"
             : "unknown",
         limitations,

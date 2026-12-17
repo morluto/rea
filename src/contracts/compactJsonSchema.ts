@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { Budget } from "../domain/budget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
@@ -12,13 +13,10 @@ import {
   schemaPointerSteps,
 } from "./jsonSchemaKeywords.js";
 
-// Shared compact JSON Schema projection primitives; canonical validation stays separate.
-
-/** Annotation keys that carry guidance but no validation semantics. */
 const annotationKeys = new Set(["description", "examples", "default", "title"]);
 
 const definitionKeys = new Set(["$defs", "definitions"]);
-// An empty schema accepts every JSON value. Kimi otherwise infers string.
+const resourceMetadataKeys = new Set(["$id", "$anchor", "$schema"]);
 const jsonValueTypes = [
   "null",
   "boolean",
@@ -27,10 +25,6 @@ const jsonValueTypes = [
   "number",
   "string",
 ];
-// An empty item schema accepts every JSON value, including arbitrarily nested
-// arrays, while satisfying clients that require `items` for array types. The
-// portable advertised dialect has no any-value form, so a compact input that
-// needs this presentation is reduced instead.
 export const jsonValueSchema = () => ({ type: [...jsonValueTypes], items: {} });
 const EMPTY_SCHEMA_JSON = JSON.stringify(jsonValueSchema());
 
@@ -77,7 +71,6 @@ export const schemaDepth = (value: unknown, depth = 0): number => {
   return max;
 };
 
-/** Strict clients commonly reject advertised schemas deeper than ten nodes. */
 export const COMPACT_SCHEMA_MAX_DEPTH = 10;
 
 type SchemaPosition = "schema" | "map" | "data";
@@ -136,13 +129,7 @@ class BudgetedSchemaSerializer {
     if (position !== "schema") return false;
     if ((mode === "siblings" || mode === "root-siblings") && key === "$ref")
       return true;
-    if (
-      definitionKeys.has(key) ||
-      key === "$id" ||
-      key === "$anchor" ||
-      key === "$schema"
-    )
-      return true;
+    if (definitionKeys.has(key) || resourceMetadataKeys.has(key)) return true;
     const isRoot = mode === "root" || mode === "root-siblings";
     return this.isStrippedAnnotation(key, isRoot);
   }
@@ -156,10 +143,7 @@ class BudgetedSchemaSerializer {
       if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
       if (
         mode === "siblings" &&
-        (key === "$ref" ||
-          key === "$id" ||
-          key === "$anchor" ||
-          key === "$schema")
+        (key === "$ref" || resourceMetadataKeys.has(key))
       )
         continue;
       if (!this.isStrippedAnnotation(key, isRoot)) return true;
@@ -251,8 +235,6 @@ class BudgetedSchemaSerializer {
       return false;
     }
     const siblings = this.hasSchemaField(value, isRoot, "siblings");
-    // Draft 7 ignores siblings, while clients such as Ajv also apply them.
-    // Do not label either interpretation an equivalent inline advertisement.
     if (currentScope.dialect === "draft-07" && siblings) return false;
     if (scopeRefs === undefined) {
       scopeRefs = new Set();
@@ -292,9 +274,6 @@ class BudgetedSchemaSerializer {
       first = false;
       if (!this.emitText(JSON.stringify(key)) || !this.emitAscii(":"))
         return false;
-      // `not: {}` forbids a value; no client infers a type for a value it
-      // must omit, and the any-value list would place `items` beside a
-      // non-array type, which Gemini function declarations reject.
       if (
         position === "schema" &&
         key === "not" &&
@@ -322,8 +301,6 @@ const depthPlaceholder = (
       : Array.isArray(rawType)
         ? rawType.filter((type): type is string => typeof type === "string")
         : [];
-  // Declared types are preserved verbatim (integer included); widening an
-  // integer to number would also be sound, dropping it would not.
   const deep = depth > COMPACT_SCHEMA_MAX_DEPTH - 3;
   const arrayBranch = deep
     ? { type: "array", items: {} }
@@ -336,8 +313,6 @@ const depthPlaceholder = (
       anyOf: types.map((type) => (type === "array" ? arrayBranch : { type })),
     };
   else if (types.length === 0) {
-    // Untyped schemas accept every JSON value (properties/items alone do not
-    // imply object/array), so the only sound placeholder is unconstrained.
     placeholder = {};
   }
   return placeholder !== undefined &&
@@ -346,16 +321,6 @@ const depthPlaceholder = (
     : undefined;
 };
 
-/**
- * Replace only the sub-schemas that push past the advertised depth limit with
- * type-preserving placeholders, instead of reducing the whole schema. The walk
- * follows schema positions only (literal data such as `enum`, `const` and
- * `required` stays opaque), keeps branches that already fit, and returns
- * `undefined` when an over-depth branch sits under `not` or `oneOf`, where
- * widening a child can make its parent reject valid values — the caller then
- * keeps the whole-schema reduction. Every replacement widens acceptance, so
- * canonical validation is unaffected.
- */
 export const pruneSchemaBeyondDepth = (
   schema: Record<string, unknown>,
 ): Record<string, unknown> | undefined => {
@@ -371,8 +336,6 @@ export const pruneSchemaBeyondDepth = (
       unsafe = true;
       return node;
     }
-    // Only deep nodes are replaced. Shallow nodes recurse first so fitting
-    // branches and unsafe combinators below them are observed.
     if (depth >= COMPACT_SCHEMA_MAX_DEPTH - 3) {
       const placeholder = depthPlaceholder(node, depth);
       if (placeholder !== undefined) return placeholder;
@@ -395,7 +358,6 @@ export const pruneSchemaBeyondDepth = (
   return unsafe ? undefined : (pruned as Record<string, unknown>);
 };
 
-/** Stop serialization at the budget before allocating an expanded schema. */
 export const inlineWithinBudget = (
   root: Record<string, unknown>,
   budgetBytes: number,
@@ -410,7 +372,7 @@ export const inlineWithinBudget = (
   const references = options?.references ?? new JsonSchemaReferences(root);
   const identity: Record<string, unknown> = {};
   let hasIdentity = false;
-  for (const key of ["$id", "$anchor", "$schema"] as const) {
+  for (const key of resourceMetadataKeys) {
     if (Object.hasOwn(root, key) && root[key] !== undefined) {
       identity[key] = root[key];
       hasIdentity = true;
@@ -428,14 +390,11 @@ export const inlineWithinBudget = (
     return undefined;
   const expanded: unknown = JSON.parse(serializer.chunks.join(""));
   if (!isSchemaObject(expanded)) return undefined;
-  // Every emitted dependency is now static and reference-free. Nested resource
-  // identifiers/anchors can leave without duplicating identities at call sites.
   if (!hasIdentity) return expanded;
   const schema = { ...identity, ...expanded };
   return serializedBytes(schema) <= budgetBytes ? schema : undefined;
 };
 
-/** Resolve references and union branches without losing their source scopes. */
 const collectAlternatives = <Item>(
   observe: (
     schema: Record<string, unknown>,
@@ -459,7 +418,6 @@ const collectAlternatives = <Item>(
         ? collect(target.value, references, scope, new Set([...active, schema]))
         : undefined;
     }
-    // null asks to inspect the union; undefined is an unresolved result.
     const observed = observe(schema, scope);
     if (observed !== null) return observed;
     const alternatives = Array.isArray(schema.anyOf)
@@ -478,7 +436,6 @@ const collectAlternatives = <Item>(
   return collect;
 };
 
-/** Preserve every possible type, including referenced and nullable unions. */
 const detectedTypes = collectAlternatives<string>(
   (schema) => {
     if (typeof schema.type === "string") return [schema.type];
@@ -502,11 +459,6 @@ interface ScopedSchema {
   readonly scope: JsonSchemaScope;
 }
 
-/**
- * Collect the item schema of every array alternative. Tuples, boolean item
- * schemas and unresolved references are unknown because one item type would
- * not describe every accepted element.
- */
 const arrayItemAlternatives = collectAlternatives<ScopedSchema>(
   (schema, scope) => {
     const types =
@@ -523,22 +475,8 @@ const arrayItemAlternatives = collectAlternatives<ScopedSchema>(
   },
 );
 
-/** Nested arrays beyond this level advertise an unconstrained item schema. */
 const REDUCED_ITEM_MAX_DEPTH = 3;
 
-/**
- * Advertise the element types the canonical item schemas accept. Gemini
- * function declarations permit `items` only beside the single `array` type,
- * so an element that may be an array alongside other types, or whose type is
- * unknown, uses the empty schema: it accepts every element and still gives
- * clients that require `items` an item schema.
- */
-/**
- * One `type`, or `anyOf` typed branches for several. Gemini, Moonshot and Ark
- * reject type lists (#7103, #3800); `[T, "null"]` becomes the dialect's
- * nullable union, and other unions keep the typed branches every surveyed
- * target accepts below the root.
- */
 const typedAlternatives = (types: readonly string[]): Record<string, unknown> =>
   types.length === 1
     ? { type: types[0] }
@@ -559,7 +497,7 @@ const reducedItemSchema = (
   for (const { schema, scope } of alternatives) {
     const detected = detectedTypes(schema, references, scope);
     if (detected === undefined || detected.length === 0) return {};
-    types.push(...detected);
+    appendAll(types, detected);
   }
   const unique = [...new Set(types)];
   if (!unique.includes("array")) return typedAlternatives(unique);
@@ -568,7 +506,7 @@ const reducedItemSchema = (
   for (const { schema, scope } of alternatives) {
     const items = arrayItemAlternatives(schema, references, scope);
     if (items === undefined) return { type: "array", items: {} };
-    nested.push(...items);
+    appendAll(nested, items);
   }
   return {
     type: "array",
@@ -576,12 +514,6 @@ const reducedItemSchema = (
   };
 };
 
-/**
- * Present a reduced property's reference-resolved types. Reduced inputs omit
- * nested validation, but clients still require an item schema for an array
- * declaration, and Gemini accepts `items` only beside the single `array` type,
- * so a property that may be an array or another type lists typed branches.
- */
 const reducedPropertyTypes = (
   value: unknown,
   references: JsonSchemaReferences,
@@ -603,11 +535,6 @@ const reducedPropertyTypes = (
       };
 };
 
-/**
- * A root property's schema at the end of its reference chain, each reference
- * resolved in the scope of the schema that holds it, or undefined when one
- * does not resolve. The hop bound also ends a reference cycle.
- */
 export const resolveRootProperty = (
   value: unknown,
   references: JsonSchemaReferences,
@@ -624,7 +551,6 @@ export const resolveRootProperty = (
   return resolved;
 };
 
-/** Value rules a reduced scalar property keeps; each is a few bytes. */
 const SCALAR_RULE_KEYS = [
   "enum",
   "const",
@@ -650,10 +576,6 @@ const onlyScalarRules = (schema: unknown): schema is Record<string, unknown> =>
     (SCALAR_RULE_KEYS as readonly string[]).includes(key),
   );
 
-/**
- * The values of a union whose every member is a literal of one scalar type,
- * such as `anyOf: [{const: "complete"}, {const: "summary"}]`, or undefined.
- */
 const literalUnionValues = (
   schema: Record<string, unknown>,
   references: JsonSchemaReferences,
@@ -667,7 +589,7 @@ const literalUnionValues = (
     if (!isSchemaObject(resolved)) return undefined;
     types.add(resolved.type);
     if (Object.hasOwn(resolved, "const")) values.push(resolved.const);
-    else if (Array.isArray(resolved.enum)) values.push(...resolved.enum);
+    else if (Array.isArray(resolved.enum)) appendAll(values, resolved.enum);
     else return undefined;
   }
   const [type] = types;
@@ -676,13 +598,6 @@ const literalUnionValues = (
     : undefined;
 };
 
-/**
- * The value rules of a scalar root property: its enum, pattern and bounds,
- * including `allOf` members that hold only such rules, or the values of a
- * union of literals. A reduced schema keeps
- * them because an agent cannot discover them from the type alone; object and
- * array structure is what the reduction omits.
- */
 const scalarRules = (
   value: unknown,
   references: JsonSchemaReferences,
@@ -703,14 +618,6 @@ const scalarRules = (
   return rules;
 };
 
-/**
- * Present only the root property shape with per-property guidance. Used for
- * schemas whose validation structure alone exceeds the compact budget; the
- * canonical schema still rejects malformed calls server-side. Without
- * `keepScalarRules`, properties keep only their types, for a schema whose
- * scalar rules alone would not fit. `keepDescription` selects the property
- * descriptions that are kept.
- */
 export const reduceToShallowProperties = (
   schema: Record<string, unknown>,
   reducedAnnotation: string,
@@ -754,8 +661,6 @@ export const reduceToShallowProperties = (
     ...(typeof schema.minProperties === "number"
       ? { minProperties: schema.minProperties }
       : {}),
-    // The reduced form drops `patternProperties`; closing it would then reject
-    // names those patterns admitted.
     ...(schema.additionalProperties === false &&
     !(
       isSchemaObject(schema.patternProperties) &&
@@ -763,8 +668,6 @@ export const reduceToShallowProperties = (
     )
       ? { additionalProperties: false }
       : {}),
-    // Root property dependencies still apply to the shallow properties; a
-    // dialect projection states them as tool guidance.
     ...Object.fromEntries(
       ["dependentRequired", "dependencies"].flatMap((key) =>
         isSchemaObject(schema[key]) ? [[key, schema[key]]] : [],

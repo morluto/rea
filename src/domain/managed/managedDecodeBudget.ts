@@ -1,17 +1,24 @@
 import { createHash } from "node:crypto";
 import { Budget } from "../budget.js";
 import { invariantViolation } from "../internalInvariant.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unsupportedInput,
+} from "../parseFailure.js";
 
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 
 import type { ManagedMetadataLayout } from "./managedMetadataLayout.js";
-import { ManagedReaderFailure } from "./managedReaderFailure.js";
+import {
+  ManagedReaderFailure,
+  managedIssueTargetFailure,
+} from "./managedReaderFailure.js";
 import {
   DEFAULT_MANAGED_REPRESENTATION_BYTES,
   managedRepresentationLimit,
 } from "./managedInspectionLimits.js";
 
-/** The capacity owner's diagnostic, also used to admit a recovery envelope. */
 export class ManagedRepresentationFailure extends ManagedReaderFailure {
   constructor(offset: number | null, maximumBytes: number) {
     super({
@@ -24,10 +31,40 @@ export class ManagedRepresentationFailure extends ManagedReaderFailure {
   }
 }
 
-/** The layout owns decoding capacity and heap identity for all of its consumers. */
+export const throwManagedReaderParseFailure = (
+  format: string,
+  cause: unknown,
+  input: { readonly max_metadata_representation_bytes?: number | undefined },
+): never => {
+  if (cause instanceof ManagedRepresentationFailure)
+    throw decodeLimit(
+      format,
+      cause.message,
+      {
+        name: "max_metadata_representation_bytes",
+        maximum:
+          input.max_metadata_representation_bytes ??
+          DEFAULT_MANAGED_REPRESENTATION_BYTES,
+      },
+      { cause },
+    );
+  if (!(cause instanceof ManagedReaderFailure)) throw cause;
+  const failure = managedIssueTargetFailure(cause.issue);
+  const site = {
+    cause,
+    field: cause.issue.scope,
+    ...(cause.issue.offset === null ? {} : { offset: cause.issue.offset }),
+  };
+  if (failure?.kind === "unsupported")
+    throw unsupportedInput(format, cause.message, {
+      ...site,
+      undecodedContent: true,
+    });
+  throw malformedInput(format, cause.message, site);
+};
+
 export class ManagedDecodeBudget {
   readonly #bytes: Budget;
-  /** Part of the charge that `releaseTransient` refunds. */
   #transient = 0;
   readonly #rows = new Map<number, Set<number>>();
   readonly #strings = new Map<number, string>();
@@ -49,7 +86,6 @@ export class ManagedDecodeBudget {
     );
   }
 
-  /** Retain one bookkeeping reservation per physical row, independently of lookup replay. */
   reserveRow(table: number, row: number, offset: number): void {
     let rows = this.#rows.get(table);
     if (rows?.has(row) === true) return;
@@ -61,22 +97,16 @@ export class ManagedDecodeBudget {
     rows.add(row);
   }
 
-  /** Bound a decoding allocation that stays live until `releaseTransient`; only retained output is reserved. */
   admitTransient(bytes: number, offset: number | null): void {
     this.reserve(bytes, offset);
     this.#transient += bytes;
   }
 
-  /** End the current item's decoding; its bookkeeping is unreachable and only reserved output remains. */
   releaseTransient(): void {
     this.#bytes.refund(this.#transient);
     this.#transient = 0;
   }
 
-  /**
-   * Run a nested transient decode in its own refund scope so releasing it does
-   * not refund transient allocations still live in the caller.
-   */
   withTransientScope<Value>(run: () => Value): Value {
     const outer = this.#transient;
     this.#transient = 0;
@@ -88,12 +118,10 @@ export class ManagedDecodeBudget {
     }
   }
 
-  /** UTF-8 cannot decode to more UTF-16 units than bytes; JSON uses at most six bytes per unit. */
   reserveString(encodedBytes: number, offset: number | null): void {
     this.reserve(encodedBytes * 6 + 2, offset);
   }
 
-  /** Snapshot buffers are immutable within a layout; cache exact backing-buffer ranges. */
   digest(bytes: Buffer, algorithm: "sha256" | "sha1"): string {
     let ranges = this.#digests.get(bytes.buffer);
     if (ranges === undefined) {
@@ -109,12 +137,10 @@ export class ManagedDecodeBudget {
     return digest;
   }
 
-  /** Record an admitted projection; its next serialized occurrence is already charged. */
   prepay(value: object): void {
     this.#prepaid.add(value);
   }
 
-  /** Spend an admitted projection's charge once; repeated occurrences pay again. */
   consumePrepaid(value: object): boolean {
     return this.#prepaid.delete(value);
   }
@@ -130,7 +156,6 @@ export class ManagedDecodeBudget {
 
 const budgets = new WeakMap<ManagedMetadataLayout, ManagedDecodeBudget>();
 
-/** Transfer metadata-root admission capacity to its completed immutable layout. */
 export const attachManagedDecodeBudget = (
   layout: ManagedMetadataLayout,
   budget: ManagedDecodeBudget,
@@ -138,7 +163,6 @@ export const attachManagedDecodeBudget = (
   budgets.set(layout, budget);
 };
 
-/** Share one owner for the lifetime of the admitted layout, including all inspection facets. */
 export const managedDecodeBudget = (
   layout: ManagedMetadataLayout,
 ): ManagedDecodeBudget => {
@@ -150,18 +174,11 @@ export const managedDecodeBudget = (
   return budget;
 };
 
-/** Exact UTF-8 JSON bytes of a decoded scalar or key, including escapes. */
 const jsonBytes = (item: unknown): number =>
   typeof item === "string"
     ? jsonStringByteLength(item)
     : Buffer.byteLength(JSON.stringify(item) ?? "null");
 
-/**
- * Admit repeated values too: shared heap strings still expand at the JSON
- * boundary. An object admitted earlier was charged for one occurrence, so a
- * containing projection spends that charge instead of counting it again.
- * Admitted values must stay unmodified.
- */
 export const admitManagedProjection = <Value>(
   value: Value,
   budget: ManagedDecodeBudget = new ManagedDecodeBudget(),

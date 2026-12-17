@@ -49,8 +49,6 @@ describe("target-bound provider routing", () => {
   it("admits a multi-candidate target without binding or starting an engine", async () => {
     const { session, target, alpha, beta } = await overlappingSession();
 
-    // Two eligible providers: the target is admitted without binding or
-    // starting an arbitrary engine, and the decision is reported instead.
     expect((await session.open(target)).ok).toBe(true);
     expect(alpha.clients).toHaveLength(0);
     expect(beta.clients).toHaveLength(0);
@@ -66,7 +64,6 @@ describe("target-bound provider routing", () => {
       ],
     });
 
-    // A deep operation before the caller decides stays typed and actionable.
     const undecided = await session.execute("address_name", {
       address: "0x1",
     });
@@ -81,7 +78,6 @@ describe("target-bound provider routing", () => {
     expect(alpha.clients).toHaveLength(0);
     expect(beta.clients).toHaveLength(0);
 
-    // Disjoint auxiliary families keep working on a selection-required target.
     const auxiliaryResult = await session.execute("inspect_macho", {});
     expect(auxiliaryResult.ok && auxiliaryResult.value.provider.id).toBe(
       "auxiliary",
@@ -127,7 +123,6 @@ describe("target-bound provider routing", () => {
     expect(alpha.clients).toHaveLength(1);
     expect(beta.clients).toHaveLength(0);
 
-    // Reopening the same target and profile retains the live client.
     expect((await session.open(target, { providerId: "alpha" })).ok).toBe(true);
     expect(alpha.clients).toHaveLength(1);
     expect(alpha.clients[0]?.closed).toBe(false);
@@ -143,8 +138,6 @@ describe("target-bound provider routing", () => {
     const { session, target, alpha, beta } = await overlappingSession();
     expect((await session.open(target, { providerId: "alpha" })).ok).toBe(true);
 
-    // A later auto request keeps the bound provider when no alternative is
-    // eligible, and an unknown choice never disturbs the active binding.
     alpha.available = false;
     expect((await session.open(target)).ok).toBe(true);
     expect(await bindingStatus(session)).toMatchObject({
@@ -160,7 +153,6 @@ describe("target-bound provider routing", () => {
     });
 
     expect((await session.open(target, { providerId: "beta" })).ok).toBe(true);
-    // alpha was bound but never asked to analyze, so it has no client to retire.
     expect(alpha.clients).toHaveLength(0);
     beta.fail = true;
     const failed = await session.execute("address_name", { address: "0x2" });
@@ -181,7 +173,6 @@ describe("target-bound provider routing", () => {
     const beta = deepProvider("beta");
     const session = selectableSession([beta.provider, alpha.provider]);
 
-    // The first provider actually runs, so a fallback would be observable here.
     expect((await session.open(target, { providerId: "alpha" })).ok).toBe(true);
     expect((await session.execute("address_name", { address: "0x1" })).ok).toBe(
       true,
@@ -194,8 +185,6 @@ describe("target-bound provider routing", () => {
     const failed = await session.execute("address_name", { address: "0x2" });
     expect(failed.ok).toBe(false);
     if (!failed.ok) expect(failed.error._tag).toBe("ProviderAdapterError");
-    // The failure stays with the selected provider: the retired provider is not
-    // restarted and no provider is silently substituted.
     expect(alpha.clients[0]?.calls).toEqual(["address_name"]);
     expect(await bindingStatus(session)).toMatchObject({
       analysis_provider_binding: { provider: { id: "beta" } },
@@ -300,8 +289,6 @@ describe("selection-required session lifecycle", () => {
       },
     });
 
-    // Reopening the same target without a selector keeps the retained route,
-    // so the equivalent decision is not recorded again.
     expect((await session.open(target)).ok).toBe(true);
     expect(selectionRecords(session)).toHaveLength(1);
     expect(await bindingStatus(session)).toMatchObject({
@@ -310,7 +297,6 @@ describe("selection-required session lifecycle", () => {
     expect(alpha.clients).toHaveLength(0);
     expect(beta.clients).toHaveLength(0);
 
-    // Choosing a provider records the new, different decision.
     expect((await session.open(target, { providerId: "beta" })).ok).toBe(true);
     const decided = selectionRecords(session);
     expect(decided).toHaveLength(2);
@@ -333,8 +319,6 @@ describe("selection-required session lifecycle", () => {
     expect(alpha.clients).toHaveLength(0);
     expect(beta.clients).toHaveLength(1);
 
-    // Selection Evidence is not provider-produced analysis and is never
-    // replayed as a snapshot binding.
     expect(
       session.exportAnalysisSnapshot().ok &&
         selectionRecords(session).every(
@@ -391,9 +375,6 @@ describe("automatic re-selection on an unchanged target", () => {
     expect(alpha.clients).toHaveLength(1);
     const resolutions = alpha.profileResolutions;
 
-    // A second provider becomes eligible and the caller repeats `auto`. The
-    // same deterministic policy already answered for these bytes, so the live
-    // binding, its client, and its snapshot are not torn down for a tie.
     beta.available = true;
     expect((await session.open(target, { providerId: "auto" })).ok).toBe(true);
     expect(await bindingStatus(session)).toMatchObject({
@@ -430,7 +411,6 @@ describe("automatic re-selection on an unchanged target", () => {
     beta.available = false;
     const session = selectableSession([alpha.provider, beta.provider]);
 
-    // Automatic selection binds the only eligible provider and records it.
     expect((await session.open(target)).ok).toBe(true);
     expect(await bindingStatus(session)).toMatchObject({
       analysis_provider_binding: {
@@ -447,10 +427,6 @@ describe("automatic re-selection on an unchanged target", () => {
     expect(automatic.map(selectionRuleOf)).toEqual(["auto-single-candidate"]);
     const callsAfterAnalysis = [...(alpha.clients[0]?.calls ?? [])];
 
-    // Asking explicitly for the provider already bound changes no engine work,
-    // so the live client is retained; the caller's choice must still be adopted
-    // and recorded instead of leaving `selection_source` on the earlier
-    // automatic decision.
     expect((await session.open(target, { providerId: "alpha" })).ok).toBe(true);
     expect(alpha.clients).toHaveLength(1);
     expect(alpha.clients[0]?.closed).toBe(false);
@@ -468,14 +444,11 @@ describe("automatic re-selection on an unchanged target", () => {
       "explicit-provider",
     ]);
 
-    // Repeating the same explicit choice is the same decision, so it adds no
-    // record and does not disturb the retained client.
     expect((await session.open(target, { providerId: "alpha" })).ok).toBe(true);
     expect(selectionRecords(session)).toHaveLength(2);
     expect(alpha.clients).toHaveLength(1);
     expect(alpha.clients[0]?.closed).toBe(false);
 
-    // The retained client still serves analysis after the adoption.
     expect((await session.execute("address_name", { address: "0x2" })).ok).toBe(
       true,
     );
@@ -497,8 +470,6 @@ describe("automatic re-selection on an unchanged target", () => {
     );
     expect(beta.clients).toHaveLength(1);
 
-    // The caller explicitly leaves a concrete binding for automatic selection,
-    // so REA re-resolves and reports the tie instead of keeping that binding.
     expect((await session.open(target, { providerId: "auto" })).ok).toBe(true);
     expect(await bindingStatus(session)).toMatchObject({
       analysis_provider_selection_state: "selection_required",
@@ -593,7 +564,6 @@ interface DeepProviderFixture {
   fail: boolean;
   profileResolutions: number;
   onProfile: (() => void) | undefined;
-  /** Holds each call while set. */
   pending: (() => Promise<ReturnType<typeof successfulExecution>>) | undefined;
 }
 
@@ -722,7 +692,6 @@ const selectableSession = (
     auxiliary === undefined ? [] : [auxiliary],
   );
 
-/** One parsed database target with two eligible deep providers and an auxiliary. */
 const overlappingSession = async () => {
   const target = await databaseTarget();
   const alpha = deepProvider("alpha");
@@ -773,7 +742,6 @@ const bindingStatus = async (session: BinarySession) =>
     .passthrough()
     .parse(await session.status());
 
-/** Session-owned records for deterministic selection decisions only. */
 const selectionRecords = (session: BinarySession) =>
   session
     .exportEvidenceBundle()
@@ -781,7 +749,6 @@ const selectionRecords = (session: BinarySession) =>
       ({ predicate_type: predicate }) => predicate === "rea.provider-selection",
     );
 
-/** Deterministic rule reported by one selection record. */
 const selectionRuleOf = (record: {
   readonly normalized_result: unknown;
 }): string =>

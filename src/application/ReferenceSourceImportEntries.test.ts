@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { parseReferenceSourceEntries } from "./ReferenceSourceImportEntries.js";
 import {
   historicalSourceInventoryHasPartialFacts,
-  historicalSourceLanguages,
+  historicalSourceIndexes,
 } from "../domain/referenceSourceGraph.js";
 import type { ReferenceSourceRead } from "../reference/ReferenceSourceReaderTypes.js";
 
@@ -232,7 +232,10 @@ it("retains Kotlin source identity and language across the inventory projection"
       content_state: "hashed",
       limitations: [],
     });
-  expect(historicalSourceLanguages(parsed.entries)).toEqual(["Java", "Kotlin"]);
+  expect(historicalSourceIndexes(parsed.entries)).toEqual({
+    languages: ["Java", "Kotlin"],
+    manifests: ["build.gradle.kts"],
+  });
   expect(parsed.parseFailures).toEqual([]);
   expect(parsed.relationships).toEqual([]);
 });

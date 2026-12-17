@@ -3,7 +3,7 @@ import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import {
   chmod,
@@ -33,18 +33,13 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 
-const inspectionOwner = () => {
-  const resources = createInspectionResources();
-  onTestFinished(() => resources.close());
-  return resources.owner;
-};
 const inspectJadxAvailability = (
   environment: Parameters<typeof inspectAvailability>[0],
   signal?: AbortSignal,
 ) =>
   inspectAvailability(environment, {
     host: HOST_PLATFORM,
-    resourceOwner: inspectionOwner(),
+    resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
     signal,
   });
 
@@ -60,7 +55,7 @@ const resolveConfiguration = async (
     HOST_PLATFORM,
   );
   await validateJadxConfiguration(configuration, environment, operation, {
-    resourceOwner: inspectionOwner(),
+    resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
   });
   return configuration;
 };
@@ -432,7 +427,6 @@ test("keeps the JAR repair on an unconfigured analysis error", async () => {
   ).catch((cause: unknown) => cause);
   expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
   const projected = projectAnalysisError(failure as AnalysisError);
-  // The observation and the repair stay separate fields.
   expect(projected.message).toContain("REA_JADX_MCP_JAR is not set.");
   expect(projected.remediation.action).toContain(
     "set REA_JADX_MCP_JAR to its absolute path",
@@ -470,7 +464,6 @@ it("reports the effective operation deadline and rejects unusable values", async
       status: "available",
       diagnostics: { operation_timeout_ms: expected },
     });
-  // Node clamps timer delays above the signed 32-bit range to 1 ms.
   for (const value of ["", "0", "-1", "1.5", "1e3", " 5", "abc", "2147483648"])
     await expect(
       inspectJadxAvailability({
@@ -546,8 +539,6 @@ fs.renameSync(ready + ".pending", ready);
     caller.abort({ caller: "readiness cancellation" });
     const outcome = await pending;
     expect(outcome).toMatchObject({ error: { cause: caller.signal.reason } });
-    // Process observation never grants cleanup authority; only the fixture's
-    // release file requests exit.
     expect(await absent()).toBe(true);
   } finally {
     caller.abort();

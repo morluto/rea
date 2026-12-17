@@ -64,8 +64,9 @@ Decoded scalars keep JSON-safe forms: 64-bit integers, `Decimal` values and
 `TimeSpan` ticks are decimal text; a `DateTime` is ISO 8601 text with its
 100-nanosecond ticks and `date_time_kind`. `ToBinary` stores a `utc` or
 `local` value as its UTC instant, so that text ends with `Z`; an
-`unspecified` value has no instant and no suffix. JSON
-cannot carry non-finite or negative-zero floating values, or a lone surrogate
+`unspecified` value has no instant and no suffix. Near the calendar boundaries,
+a Local value's stored UTC instant can fall in year 0000 or 10000; year 10000
+uses the expanded ISO spelling `+010000`. JSON cannot carry non-finite or negative-zero floating values, or a lone surrogate
 `Char`, faithfully, so those `value`s are null; the member bytes keep the
 stored value. Serialized objects are never deserialized: the entry names the
 type from the set's type table and the bytes stay as stored. A version 1 set
@@ -89,7 +90,14 @@ both exist: inventory lists both, and extraction refuses to write them
 together; select one at a time. A name that is not a safe relative path,
 such as one that is absolute or contains `..`, is omitted and counted in the
 coverage limitations, as are names that are not well-formed UTF-16 and values
-that overrun their data. Coverage is then unknown.
+that overrun their data. Coverage is then unknown. Bytes in the data section
+outside every resource value encoding also leave coverage unknown, with their
+count and first offset reported when every name and value could be checked.
+Malformed rows and reader-budget failures retain their own limitations.
+ResourceReader may still read the values;
+REA treats those extra bytes as unexplained. Header alignment is unchanged,
+and serialized values retain their entire opaque payload through the next
+value or end of file.
 
 Reader admission uses `artifact_limits.dotnet_resources`: `resource_count`
 (100,000 by default), `type_count` (4,096), `header_bytes` (16 MiB for the

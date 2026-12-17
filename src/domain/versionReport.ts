@@ -2,15 +2,11 @@ import { z } from "zod";
 
 import {
   javaScriptRuntime,
+  reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_RANGE,
   supportsJavaScriptRuntime,
 } from "./runtimeVersion.js";
 
-/**
- * Machine-readable `rea --version` report for support requests. Every field
- * comes from package metadata or the runtime's own identity; it never carries
- * a path, an environment value, or a user or host name.
- */
 export const versionReportSchema = z.strictObject({
   name: z.string(),
   version: z.string(),
@@ -32,7 +28,6 @@ export const versionReportSchema = z.strictObject({
 
 export type VersionReport = z.infer<typeof versionReportSchema>;
 
-/** Facts the report is built from, injected so it is independent of globals. */
 export interface VersionReportHost {
   readonly packageName: string;
   readonly packageVersion: string;
@@ -41,20 +36,12 @@ export interface VersionReportHost {
   readonly architecture: string;
 }
 
-/** Build the report; runtime support uses the same rule as `rea doctor`. */
 export const versionReport = (host: VersionReportHost): VersionReport => {
   const runtime = javaScriptRuntime(host.versions);
   return {
     name: host.packageName,
     version: host.packageVersion,
-    runtime:
-      runtime.id === "node"
-        ? { id: "node", version: runtime.version }
-        : {
-            id: "bun",
-            version: runtime.version,
-            node_compatibility_version: runtime.nodeCompatibilityVersion,
-          },
+    runtime: reportedRuntimeVersion(runtime),
     platform: host.platform,
     architecture: host.architecture,
     supported_runtime: {

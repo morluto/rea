@@ -26,10 +26,6 @@ import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment
 
 import { jsonClientRegistrationContract } from "../../support/jsonClientRegistrationContract.js";
 
-/**
- * The registration command setup writes on the host running the tests. Windows
- * wraps it in `cmd.exe /d /c`, so the expected entry follows the host too.
- */
 const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
@@ -65,7 +61,6 @@ describe("FreeBuff configuration paths", () => {
 
   it("stays undetected when only the shared agents skill directory exists", async () => {
     const home = await createTestTempDirectory("rea-freebuff-shared-");
-    // REA's own skill installs create this directory for every client.
     await mkdir(join(home, ".agents", "skills"), { recursive: true });
     await writeFile(
       join(home, ".agents", "mcp.json"),
@@ -167,21 +162,12 @@ jsonClientRegistrationContract({
 });
 
 describe("FreeBuff shared-row activation", () => {
-  const freebuffClient = async () => {
+  const clientWithDisabledRegistration = async () => {
     const home = await createTestTempDirectory("rea-freebuff-");
     const client = freebuffPath(home, process.platform);
     if (client === undefined) throw new Error("missing FreeBuff client");
     await mkdir(dirname(client.configPath), { recursive: true });
     await mkdir(client.markerPath!, { recursive: true });
-    return { home, client };
-  };
-
-  it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
-    // The shared file doubles as ZCode's fallback: its `enable: false` binds
-    // every reader, so a FreeBuff repair must not silently re-enable the row
-    // it does not own. Doctor reports the disabled row as stale for FreeBuff;
-    // the repair rewrites the registration but keeps the activation fact.
-    const { client } = await freebuffClient();
     await writeFile(
       client.configPath,
       JSON.stringify(
@@ -194,6 +180,11 @@ describe("FreeBuff shared-row activation", () => {
         2,
       ),
     );
+    return { home, client };
+  };
+
+  it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
+    const { client } = await clientWithDisabledRegistration();
     expect(["configured", "unchanged"]).toContain(
       (await configureClientConfiguration(client, {}, command)).status,
     );
@@ -206,22 +197,7 @@ describe("FreeBuff shared-row activation", () => {
   });
 
   it("reports a preserved shared disable as a manual conflict, not a setup repair", async () => {
-    // The shared row's `enable: false` survives repair, so a stale doctor
-    // result must not point at an endlessly ineffective setup run: the
-    // status names the manual conflict instead.
-    const { home, client } = await freebuffClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify(
-        {
-          mcpServers: {
-            rea: { command: command[0], args: command.slice(1), enable: false },
-          },
-        },
-        null,
-        2,
-      ),
-    );
+    const { home } = await clientWithDisabledRegistration();
     const status = (
       await readClientRegistrationStatuses(home, undefined, {
         platform: process.platform,
@@ -287,8 +263,6 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
   });
 
   it("fails closed when a denied product profile leaves a client config unreadable", async () => {
-    // ZCode reads product-local storage, so an unreadable profile directory
-    // leaves an unknown registration state rather than an absent one.
     const home = await createTestTempDirectory("rea-zcode-denied-");
     const zcode = supportedClients(home, process.platform, {}).find(
       ({ name }) => name === "zcode",
@@ -312,9 +286,6 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     expect(result.status).toBe("failed");
     const zcodeItem = result.items.find(({ name }) => name === "zcode");
     expect(zcodeItem).toMatchObject({ status: "failed" });
-    // The denied product-local read stays blocking, and the shared fallback
-    // is now inspected fail-closed too, so its malformed data is reported
-    // beside the denied read in the same collapsed item.
     expect(zcodeItem?.detail).toContain(
       "Configuration could not be read. Check file permissions, then rerun uninstall.",
     );
@@ -346,10 +317,6 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
   });
 
   it("keeps an unresolved profile probe from softening shared failures", async () => {
-    // A denied profile probe is not absence: when the shared file also
-    // cannot be read, uninstall must block instead of treating applicability
-    // as unproven and purging data while an installed FreeBuff may still hold
-    // an active REA registration.
     const home = await createTestTempDirectory("rea-freebuff-denied-probe-");
     const client = freebuffPath(home, process.platform)!;
     const profile = client.discoveryPaths?.[0];

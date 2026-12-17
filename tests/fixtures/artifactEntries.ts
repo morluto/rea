@@ -3,18 +3,28 @@ import type {
   ArtifactEntry,
   ArtifactReader,
   ArtifactReaderTraversal,
+  ArtifactTraversalOptions,
 } from "../../src/resources/ArtifactReader.js";
 
-/** Collect the entries a reader yields, in their original order. */
-export async function collectEntries(
-  reader: ArtifactReader,
-): Promise<ArtifactEntry[]> {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries()) entries.push(entry);
-  return entries;
+export async function collectArtifactTraversal<Value>(
+  source: AsyncIterable<Value>,
+): Promise<Value[]> {
+  const values: Value[] = [];
+  for await (const value of source) values.push(value);
+  return values;
 }
 
-/** Collect ordered entries and coverage from a caller-owned reader. */
+export async function collectEntries(
+  reader: ArtifactReader,
+  options?: ArtifactTraversalOptions,
+): Promise<ArtifactEntry[]> {
+  const traversal =
+    options === undefined
+      ? reader.entries()
+      : reader.entries(undefined, options);
+  return collectArtifactTraversal(traversal);
+}
+
 export async function collectEntriesWithCoverage(
   reader: Pick<ArtifactReader, "entries">,
   onIterationFailure?: (cause: unknown) => void,
@@ -40,7 +50,6 @@ type ArtifactReaderWithMetadata<Metadata> = Pick<
   formatMetadata(): Metadata;
 };
 
-/** Capture a reader's ordered entries, coverage and bytes, then close it. */
 export async function readArtifactEntries<Metadata>(
   reader: ArtifactReaderWithMetadata<Metadata>,
   onIterationFailure?: (cause: unknown) => void,
@@ -59,7 +68,6 @@ export async function readArtifactEntries<Metadata>(
   }
 }
 
-/** Keep entries yielded before traversal fails, alongside the failure. */
 export async function readArtifactEntriesWithFailure<Metadata>(
   reader: ArtifactReaderWithMetadata<Metadata>,
 ) {

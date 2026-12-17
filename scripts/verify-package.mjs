@@ -36,7 +36,6 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 const root = process.cwd();
 const retentionDirectory = process.env.REA_VERIFIED_PACKAGE_DIRECTORY;
 const verifierRun = createVerifierRun();
-// npm and the package's children write beneath the root, as under the former mkdtemp.
 const fixture = await VerifierFixture.open({
   prefix: "rea-package-",
   private: false,
@@ -53,7 +52,6 @@ let report;
 let retainedPackage;
 let retentionMetadata;
 let commands;
-// The package command owner releases the fixture after its commands close.
 const releaseWorkspace = () =>
   runStage("workspace cleanup", () => fixture.release());
 
@@ -86,9 +84,11 @@ await withVerifierCleanup(async () => {
     });
     await mkdir(retentionDirectory, { recursive: true });
     await unlink(join(retentionDirectory, "manifest.json")).catch((cause) => {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     });
   }
@@ -227,8 +227,6 @@ await withVerifierCleanup(async () => {
   const extractedDirectory = join(workspace, "extracted-plugin");
   await mkdir(extractedDirectory);
   await commands.exec("tar", ["-xzf", tarball, "-C", extractedDirectory]);
-  // Codex extracts npm plugins without installing dependencies. Run the real
-  // catalog/Evidence workflow from that isolated tree so npm cannot repair it.
   await runStage("extracted plugin MCP tools and evidence", () =>
     verifyPackageMcp({
       commands,

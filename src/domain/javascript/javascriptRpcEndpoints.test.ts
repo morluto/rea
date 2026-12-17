@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
 
-import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-
-const endpoints = (source: string) =>
-  analyzeJavaScriptStaticSource(source).endpoints.map(
-    ({ kind, value, mechanism }) => ({ kind, value, mechanism }),
-  );
+import { endpoints } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 const rpcEndpoints = (source: string) =>
   endpoints(source).filter(
@@ -168,7 +163,6 @@ describe("tRPC procedure recognition", () => {
   });
 
   it("requires corroboration for request methods shared with Apollo, RxJS and stores", () => {
-    // The source carries a tRPC marker, so only the call shape can decide.
     expect(
       rpcEndpoints(`
         class TRPCClientError extends Error {}

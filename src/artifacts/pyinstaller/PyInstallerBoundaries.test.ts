@@ -5,6 +5,7 @@ import { getEventListeners, once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { observeOutcome } from "../../../tests/support/lifecycleHarness.js";
 import { randomBytes } from "node:crypto";
 import { sha256 as hash } from "../../../tests/support/sha256.js";
 import { rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -85,7 +86,6 @@ it.each(
             retired,
             "PyInstaller writable finish",
           );
-          // The pipeline's completion callbacks have settled; no consumer has read.
           await setImmediate();
           expect(stream.readableLength).toBe(payload.length);
           expect(stream.closed).toBe(false);
@@ -117,6 +117,14 @@ it.each(
     const payload = Buffer.from("buffered");
     const stored = compressed ? deflateSync(payload) : payload;
     const controller = new AbortController();
+    if (stop === "cancel")
+      controller.signal.addEventListener(
+        "abort",
+        (event) => {
+          event.stopImmediatePropagation();
+        },
+        { once: true },
+      );
     const member = pyInstallerMemberStream(
       Readable.from([stored], { objectMode: false }),
       {
@@ -145,7 +153,9 @@ it.each(
       );
       await setImmediate();
       expect(settled).toBe(false);
-      expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(
+        stop === "cancel" ? 2 : 1,
+      );
       if (stop === "consume") {
         expect((await buffer(member.output)).equals(payload)).toBe(true);
         await member.completion;
@@ -227,7 +237,6 @@ it.each([false, true])(
     const consumed = buffer(member.output);
     void consumed.catch(() => undefined);
     source.destroy(io);
-    // destroyed/errored are already established; the error event has not fired.
     controller.abort({ stage: "before error forwarding" });
     try {
       await expect(consumed).rejects.toMatchObject({ reason: "io", cause: io });
@@ -252,7 +261,6 @@ it("forwards an established native inflate failure before cancellation", async (
       const result = nativeDestroy.call(this, error);
       if (error !== undefined && !controller.signal.aborted) {
         compressionFailure = error;
-        // Native zlib has failed; its error event has not forwarded the cause.
         controller.abort({ stage: "inflate error forwarding" });
       }
       return result;
@@ -329,7 +337,6 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
           .mockImplementation(async (...args: unknown[]) => {
             if (prefixSignal !== undefined) {
               memberReads++;
-              // Inflate can deliver this prefix while the next native read is pending.
               if (memberReads === 1) args[2] = 64;
               requestedMemberBytes += Number(args[2]);
               if (memberReads === 2) {
@@ -505,8 +512,6 @@ it("binds materialization to the inventoried digest and checks cached carrier fr
     );
     await reader.prepareContainer(hash(bytes));
     await reader.prepareContainer(hash(bytes));
-    // A same-length rewrite can keep the previous timestamp, which the
-    // cached carrier treats as unchanged. The replacement has to change size.
     await writeFile(path, archive(Buffer.from("other-content")));
     await expect(reader.prepareContainer(hash(bytes))).rejects.toMatchObject({
       reason: "integrity",
@@ -940,10 +945,7 @@ for (const cancel of [false, true]) {
             await nativeClose.call(this);
           });
         const output = await reader.open(entry, signal.signal);
-        const reading = buffer(output).then(
-          (value) => ({ ok: true as const, value }),
-          (cause: unknown) => ({ ok: false as const, cause }),
-        );
+        const reading = observeOutcome(buffer(output));
         try {
           await awaitAcknowledgement(
             entered.promise,
@@ -1257,7 +1259,6 @@ it("does not charge a cancelled namespace projection against the next parse", as
       .spyOn(artifactPaths, "normalizeArtifactPath")
       .mockImplementation((path) => {
         const result = normalize(path);
-        // The projection yields at its next batch after reserving this deep path.
         if (path === name && !scheduled) {
           scheduled = true;
           globalThis.setImmediate(() => caller.abort(reason));

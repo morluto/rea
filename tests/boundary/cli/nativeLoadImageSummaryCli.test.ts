@@ -67,7 +67,6 @@ it.each([
       ),
       createClient,
     }) satisfies AnalysisProviderCandidate;
-  // Keep capability declarations real while controlling local readiness and profiles.
   const ghidra = makeCandidate(GHIDRA_PROVIDER_IDENTITY, ghidraCapabilities);
   const hopper = makeCandidate(HOPPER_PROVIDER_IDENTITY, hopperCapabilities());
   const createSession = () =>

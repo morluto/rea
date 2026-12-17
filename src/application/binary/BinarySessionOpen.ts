@@ -26,7 +26,6 @@ import {
 } from "./ProfilelessNativeWorkflowSnapshot.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 
-/** Read a staged snapshot once the open holds its place in the session order. */
 export type AnalysisSnapshotLoader = () => Promise<
   Result<AnalysisSnapshot, AnalysisError>
 >;
@@ -35,13 +34,8 @@ export interface BinarySessionOpenOptions {
   readonly signal?: AbortSignal;
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
-  /** Inputs for format=esp-flash-image. */
   readonly espFlash?: EspFlashSelection;
   readonly snapshot?: AnalysisSnapshot;
-  /**
-   * Load the snapshot inside the open's turn instead of before it, so calls
-   * dispatched after the open cannot overtake its file read.
-   */
   readonly loadSnapshot?: AnalysisSnapshotLoader;
   readonly providerId?: AnalysisProviderSelector;
 }
@@ -81,7 +75,6 @@ interface ResolveSessionTargetInput {
   ) => SnapshotBindingMismatch | undefined;
 }
 
-/** Parse a target, resolve its provider route, and validate snapshot binding. */
 export const resolveSessionOpen = async (
   input: ResolveSessionOpenInput,
 ): Promise<Result<ResolvedSessionOpen, AnalysisError>> => {
@@ -101,7 +94,6 @@ export const resolveSessionOpen = async (
   return resolveSessionTarget({ ...input, target: parsed.value });
 };
 
-/** Resolve a known target's provider route and validate snapshot binding. */
 export const resolveSessionTarget = async (
   input: ResolveSessionTargetInput,
 ): Promise<Result<ResolvedSessionOpen, AnalysisError>> => {
@@ -118,17 +110,6 @@ export const resolveSessionTarget = async (
   });
 };
 
-/**
- * Decide whether an already-resolved route still answers this request.
- *
- * An omitted selector keeps the active route, which preserves the live binding
- * and its retained snapshot. An explicit `auto` keeps it only when that route
- * was itself produced by `auto`: re-resolving the same deterministic policy for
- * unchanged target bytes cannot pick a different engine, and with several
- * eligible providers it would instead tear down a working binding for a target
- * the caller already opened. A concrete selector, or an `auto` request against a
- * concrete binding, always re-resolves.
- */
 const keepsResolvedRoute = (
   current: CurrentOpenBinding,
   options: BinarySessionOpenOptions,
@@ -137,7 +118,6 @@ const keepsResolvedRoute = (
   (options.providerId === "auto" &&
     current.route.selection?.requestedProviderId === "auto");
 
-/** Revalidate a previewed route against the current session and snapshot binding. */
 export const validateResolvedSessionTarget = (
   input: Omit<ResolveSessionTargetInput, "router"> & {
     readonly route: SessionProviderRoute;
@@ -163,9 +143,7 @@ const sameSessionTarget = (
 ): boolean =>
   current !== undefined &&
   current.path === target.path &&
-  // Native admission is bound to the requested path, not just its realpath.
   (current.sourcePath ?? current.path) === (target.sourcePath ?? target.path) &&
-  // Artifact name hints and companions depend on the selected spelling.
   artifactTargetSelectedPath(current) === artifactTargetSelectedPath(target) &&
   snapshotMatchesTarget(snapshotTarget(current), target);
 

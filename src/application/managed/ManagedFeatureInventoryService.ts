@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ManagedFeatureInventoryPort } from "../../ports/managed/ManagedFeatureInventoryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -7,19 +8,12 @@ import {
   managedFeatureInventorySchema,
 } from "../../domain/managed/managedFeatureInventory.js";
 import type { Result } from "../../domain/result.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inventory_managed_features";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class ManagedFeatureInventoryService {
-  constructor(readonly provider: ManagedFeatureInventoryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class ManagedFeatureInventoryService extends ArtifactProviderService<ManagedFeatureInventoryPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -32,7 +26,6 @@ export class ManagedFeatureInventoryService {
         provider: this.provider,
         invalidOutputMessage:
           "Managed feature inventory provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.enums.reduce(
@@ -42,8 +35,7 @@ export class ManagedFeatureInventoryService {
             report.enum_arguments.length +
             report.guid_literals.length <=
             parameters.max_entries,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(value, identity, OPERATION, parameters),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,

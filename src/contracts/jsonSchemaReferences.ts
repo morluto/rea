@@ -1,4 +1,5 @@
 import { unescapeJsonPointerToken } from "../domain/jsonPointer.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   schemaArrays,
   schemaChildren,
@@ -9,7 +10,6 @@ type SchemaObject = Readonly<Record<string, unknown>>;
 type Dialect = "draft-07" | "draft-2020-12";
 const referenceKeywords = ["$ref", "$dynamicRef", "$recursiveRef"] as const;
 
-/** A fragment's resource and URI base are distinct facts. */
 export interface JsonSchemaScope {
   readonly root: SchemaObject;
   readonly baseUri: string | undefined;
@@ -35,9 +35,6 @@ type LocalReference =
         | "dynamic";
     };
 
-const isObject = (value: unknown): value is SchemaObject =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 const dialectOf = (
   schema: SchemaObject,
   inherited: Dialect | undefined,
@@ -51,11 +48,6 @@ const dialectOf = (
         ? "draft-2020-12"
         : undefined;
 
-/**
- * The fragment of a reference into the current resource: a bare fragment, or
- * a URI whose resolution against the resource's absolute base names that same
- * resource. Other resources are external.
- */
 const sameResourceFragment = (
   reference: string,
   baseUri: string | undefined,
@@ -79,7 +71,7 @@ const pushObjectChildren = (
 ): void => {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (isObject(item)) pending.push({ value: item, scope });
+    if (isRecord(item)) pending.push({ value: item, scope });
   }
 };
 
@@ -92,22 +84,21 @@ const enqueueSchemaChildren = (
     if (!Object.hasOwn(value, key)) continue;
     const child = value[key];
     if (schemaMaps.has(key)) {
-      if (!isObject(child)) continue;
+      if (!isRecord(child)) continue;
       for (const name in child) {
         if (!Object.hasOwn(child, name)) continue;
         const item = child[name];
-        if (isObject(item)) pending.push({ value: item, scope });
+        if (isRecord(item)) pending.push({ value: item, scope });
       }
     } else if (schemaArrays.has(key)) {
       if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
     } else if (schemaChildren.has(key)) {
       if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
-      else if (isObject(child)) pending.push({ value: child, scope });
+      else if (isRecord(child)) pending.push({ value: child, scope });
     }
   }
 };
 
-/** Per-projection scope ownership; no external resource loading or dynamic-reference evaluation. */
 export class JsonSchemaReferences {
   readonly rootScope: JsonSchemaScope;
   readonly #scopes = new WeakMap<
@@ -143,15 +134,13 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
-    // Index resources before consumers resolve anything, so later duplicate IDs
-    // cannot invalidate facts that have already escaped from the owner.
     const pending: { value: unknown; scope: JsonSchemaScope }[] = [
       { value: root as unknown, scope: this.rootScope },
     ];
     const visited = new WeakMap<JsonSchemaScope, WeakSet<object>>();
     while (pending.length > 0) {
       const { value, scope: parent } = pending.pop()!;
-      if (!isObject(value)) continue;
+      if (!isRecord(value)) continue;
       const scope = this.#scope(value, parent);
       if (scope === undefined) continue;
       let seen = visited.get(scope);
@@ -178,7 +167,7 @@ export class JsonSchemaReferences {
       this.#referenceSites.push({ scope, reference, keyword });
       if (keyword !== "$ref") continue;
       const target = this.resolve(scope, reference);
-      if (target.kind === "target" && isObject(target.value))
+      if (target.kind === "target" && isRecord(target.value))
         pending.push({ value: target.value, scope });
     }
   }
@@ -247,8 +236,6 @@ export class JsonSchemaReferences {
         // An opaque or unknown URI base must not be replaced with a guessed scope.
       }
     }
-    // Empty/fragment IDs can alias a resource or be legacy anchors. Keep them
-    // unresolved rather than resetting the pointer root to that subschema.
     cached.set(parent, scope);
     return scope;
   }
@@ -271,8 +258,6 @@ export class JsonSchemaReferences {
     scope: JsonSchemaScope | undefined,
     reference: string,
   ): LocalReference {
-    // Re-check ambiguity before reading #resolved: a scope resolved during
-    // construction may later be marked ambiguous when a sibling ID collides.
     if (scope === undefined || this.enter(scope.root, scope) === undefined)
       return { kind: "unresolved", reason: "scope" };
     let cachedByRef = this.#resolved.get(scope);
@@ -316,7 +301,7 @@ const resolveLocalReference = (
       (Array.isArray(value) && !/^(?:0|[1-9][0-9]*)$/u.test(key))
     )
       return { kind: "unresolved", reason: "pointer" };
-    if (value !== scope.root && isObject(value) && "$id" in value)
+    if (value !== scope.root && isRecord(value) && "$id" in value)
       return { kind: "unresolved", reason: "resource-boundary" };
     path.push(key);
     value = Reflect.get(value, key);

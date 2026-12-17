@@ -27,10 +27,6 @@ import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
-/**
- * The registration command setup writes on the host running the tests. Windows
- * wraps it in `cmd.exe /d /c`, so the expected entry follows the host too.
- */
 const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
@@ -149,7 +145,6 @@ describe("DeepSeek Harness configuration paths", () => {
       markerPath: resolve("/home/a", ".dsh"),
       format: "dsh",
     });
-    // The home patch applies to every profile; DSH_HOME relocates it.
     expect(dshClient({ DSH_HOME: "/custom/harness" })?.configPath).toBe(
       resolve("/custom/harness", "cordis.patch.yml"),
     );
@@ -274,8 +269,6 @@ describe("DeepSeek Harness caller-selected platform", () => {
           CALLER: keep
 `),
       );
-      // Windows names match case-insensitively, so the caller's row is
-      // renamed in place; elsewhere the names are distinct settings.
       expect(
         (
           await configureClientConfiguration(
@@ -653,7 +646,6 @@ describe("DeepSeek Harness registration state", () => {
     expect(patches[0]?.insert[0]?.config.cwd).toBe("/custom/workdir");
     expect(patches[0]?.insert[0]?.config.command).toBe(command[0]);
 
-    // An otherwise-matching row with caller fields is current, not stale.
     expect((await configureDsh(client)).status).toBe("unchanged");
   });
 });
@@ -1074,8 +1066,6 @@ describe("DeepSeek Harness entry ownership", () => {
 `),
     );
 
-    // The expression is not a literal path, so doctor can still classify the
-    // row instead of rejecting the file.
     expect(await registration(home)).toMatchObject({ state: "stale" });
     expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
@@ -1109,9 +1099,6 @@ describe("DeepSeek Harness budget resolver expressions", () => {
 `),
     );
     const resolver = budgetResolver(45_000);
-    // A declared read set keeps the budget gate fail-closed only for settings
-    // the resolver may read, so the unrelated expression stays preserved and
-    // the row is still classified instead of rejected.
     expect(
       await readClientRegistrationStatuses(home, undefined, {
         platform: process.platform,
@@ -1138,8 +1125,6 @@ describe("DeepSeek Harness budget resolver expressions", () => {
       (await configureClientConfiguration(client, {}, command, resolver))
         .status,
     ).toBe("configured");
-    // The 900000 ms upstream request budget joins the allowance instead of
-    // leaving the written deadline at the startup-only estimate.
     expect(
       cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
         ?.config?.toolCallTimeoutMs,
@@ -1162,8 +1147,6 @@ describe("DeepSeek Harness budget resolver expressions", () => {
 `);
     await writeFile(client.configPath, initial);
     const resolver = budgetResolver(900_000);
-    // The resolver may read REA_IDA_MCP_CONFIG, so an unresolved expression
-    // there blocks budget derivation instead of treating it as absent.
     expect(
       (await configureClientConfiguration(client, {}, command, resolver))
         .status,
@@ -1758,7 +1741,6 @@ describe("DeepSeek Harness alias anchors", () => {
   });
 });
 
-/** Same tagged expression representation as Harness's entry-list schema. */
 const cordisPatches = (text: string) =>
   parseYaml(text, {
     customTags: [
@@ -2464,8 +2446,6 @@ describe("DeepSeek Harness uninstall of a shared operation", () => {
   });
 
   it("keeps an operation's own fields when setup removes a second REA row from it", async () => {
-    // Setup refuses a REA row in a group patch, so the setup path meets the
-    // keep rule only on an operation without a selector.
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
     const row = (launcher: string) => `    - id: rea-mcp

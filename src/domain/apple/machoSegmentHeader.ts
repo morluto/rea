@@ -4,11 +4,9 @@ import { err, ok } from "../result.js";
 
 const SG_HIGHVM = 0x1;
 
-/** Fixed byte widths of Apple's segment_command and segment_command_64 records. */
 export const machoSegmentHeaderSize = (wide: boolean): 56 | 72 =>
   wide ? 72 : 56;
 
-/** Decode a fixed LC_SEGMENT/LC_SEGMENT_64 record; callers own command and mapping admission. */
 export const readMachoSegmentHeader = (
   bytes: Uint8Array,
   wide: boolean,
@@ -20,11 +18,7 @@ export const readMachoSegmentHeader = (
       kind: "malformed" as const,
       message: "Mach-O segment header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+  const reader = BinaryReader.fromView(bytes, littleEndian, "macho");
   const bits = wide ? 64 : 32;
   return ok({
     headerSize,
@@ -47,7 +41,6 @@ interface MachoSegmentMemoryFields {
   readonly flags: number;
 }
 
-/** VM address of a segment's first file byte after its extents are admitted. */
 const machoSegmentFileAddress = ({
   address,
   memorySize,
@@ -70,7 +63,6 @@ const malformedSegment = <Code extends keyof typeof segmentMessages>(
   code: Code,
 ) => err({ kind: "malformed" as const, code, message: segmentMessages[code] });
 
-/** Admit VM extents and locate the file-backed and zero-filled spans. */
 export const admitMachoSegmentMapping = (
   segment: MachoSegmentMemoryFields & { readonly protection: number },
   bits: 32 | 64,
@@ -96,7 +88,6 @@ export const admitMachoSegmentMapping = (
   });
 };
 
-/** Check that the segment's fixed sections fit inside its declared cmdsize. */
 export const machoSegmentSectionTableFits = (
   segment: { readonly headerSize: number; readonly sectionCount: number },
   commandBytes: number,
@@ -107,7 +98,6 @@ export const machoSegmentSectionTableFits = (
     (commandBytes - segment.headerSize) / machoSectionHeaderSize(wide),
   );
 
-/** Admit one segment command against its cmdsize and the image that holds it. */
 export const admitMachoSegmentCommand = (
   segment: Parameters<typeof admitMachoSegmentMapping>[0] & {
     readonly headerSize: number;

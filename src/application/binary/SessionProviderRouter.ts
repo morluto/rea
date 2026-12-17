@@ -23,8 +23,11 @@ import {
   type AnalysisProviderSelection,
 } from "./AnalysisProviderRegistry.js";
 import { CompositeProvider } from "./CompositeProvider.js";
+import {
+  alternativeProviderFor,
+  type ProviderAlternative,
+} from "../OperationAlternatives.js";
 
-/** Immutable operation routes and binding metadata for one target transition. */
 export interface SessionProviderRoute {
   readonly identity: ProviderIdentity;
   readonly capabilities: ReadonlyMap<string, CapabilityDescriptor>;
@@ -38,7 +41,6 @@ export interface SessionProviderRoute {
   ): AnalysisClient;
 }
 
-/** Resolve one registry-selected deep provider and disjoint auxiliary families. */
 export class SessionProviderRouter {
   private constructor(
     private readonly registry: AnalysisProviderRegistry,
@@ -46,7 +48,6 @@ export class SessionProviderRouter {
     private readonly route: SessionProviderRoute,
   ) {}
 
-  /** Create selection-aware routing while keeping auxiliary families disjoint. */
   static selectable(
     registry: AnalysisProviderRegistry,
     auxiliaryProviders: readonly AnalysisProvider[],
@@ -70,12 +71,10 @@ export class SessionProviderRouter {
     );
   }
 
-  /** Target-free routes and discovery metadata. */
   initialRoute(): SessionProviderRoute {
     return this.route;
   }
 
-  /** Auxiliary-only router for target-selected operations that do not select a deep provider. */
   auxiliaryOnly(): SessionProviderRouter {
     return new SessionProviderRouter(
       new AnalysisProviderRegistry([]),
@@ -84,17 +83,14 @@ export class SessionProviderRouter {
     );
   }
 
-  /** Close provider owners not represented by the currently bound client. */
   closeOwnedResources() {
     return this.registry.closeOwnedResources();
   }
 
-  /** Report retained candidate cleanup without performing cleanup work. */
   hasPendingOwnedResources(): boolean {
     return this.registry.hasPendingOwnedResources();
   }
 
-  /** Resolve target routes before any provider client is created. */
   async resolve(
     target: BinaryTarget,
     providerId?: AnalysisProviderSelector,
@@ -111,7 +107,6 @@ export class SessionProviderRouter {
       : selected;
   }
 
-  /** Refresh only provider selections whose state can be published by close. */
   async refreshAfterRetirement(
     route: SessionProviderRoute,
     target: BinaryTarget,
@@ -142,7 +137,6 @@ export class SessionProviderRouter {
     );
   }
 
-  /** Preserve selection observations unless a caller requests a fresh inspection. */
   async candidateStatuses(
     route: SessionProviderRoute,
     options: {
@@ -175,15 +169,31 @@ export class SessionProviderRouter {
     });
   }
 
-  /** Produce exact candidate rejections for an intentionally unbound route. */
+  alternativeProviderFor(
+    route: SessionProviderRoute,
+    operation: string,
+  ): ProviderAlternative | undefined {
+    const binding = route.binding;
+    if (binding === null) return undefined;
+    return alternativeProviderFor(
+      operation,
+      (route.selection?.candidates ?? [])
+        .filter((candidate) => candidate.provider.id !== binding.identity.id)
+        .map((candidate) => ({
+          provider: candidate.provider,
+          available: candidate.availability.status === "available",
+          targetSupported: candidate.targetSupport.status === "supported",
+          operations: candidate.capabilities,
+        })),
+    );
+  }
+
   unboundOperationError(
     operation: string,
     route: SessionProviderRoute,
   ): ProviderSelectionError | undefined {
     if (route.binding !== null || route.selection === undefined)
       return undefined;
-    // The private aggregate probe is the first read of the public overview.
-    // A pending provider choice must cover the full workflow.
     if (
       operation === BINARY_OVERVIEW_SOURCES.aggregate &&
       route.selection.selectionState === "selection_required"
@@ -227,7 +237,6 @@ const selectableRoute = (
               : new Map([[binding.identity.id, binding.createClient]]),
           );
   const identity = provider?.identity() ?? emptyProviderIdentity();
-  // The binding attributes deep-provider capabilities to the resolved version.
   const capabilities = capabilityMap([
     ...auxiliaryProviders.flatMap((auxiliary) => auxiliary.capabilities()),
     ...(binding?.capabilities ?? []),

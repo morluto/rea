@@ -6,15 +6,25 @@ import { artifactInspectionResultSchema } from "../../src/domain/artifactInspect
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { evtxArchiveSchema } from "../../src/domain/evtxArchive/evtxArchive.js";
-import { evtxLog } from "../fixtures/evtxLog.js";
+import { evtxChunkChecksum, evtxLog } from "../fixtures/evtxLog.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-cliTest(
-  "publishes a selected EVTX page as a summary with its page facts and full parent Evidence",
-  async ({ cli }) => {
+cliTest.for(["complete-within-scope", "partial"] as const)(
+  "publishes an EVTX summary and full parent Evidence with %s coverage",
+  async (coverage, { cli }) => {
     const root = await createTestTempDirectory("rea-evtx-summary-");
     const bytes = evtxLog(3);
+    const hasGap = coverage === "partial";
+    if (hasGap) {
+      const chunk = bytes.subarray(bytes.readUInt16LE(0x28));
+      const firstRecordOffset = 0x200;
+      const secondRecordOffset =
+        firstRecordOffset + chunk.readUInt32LE(firstRecordOffset + 4);
+      chunk.writeBigUInt64LE(2n, 0x20);
+      chunk.writeUInt32LE(secondRecordOffset, 0x2c);
+      chunk.writeUInt32LE(evtxChunkChecksum(chunk), 0x7c);
+    }
     const path = join(root, "input.evtx");
     const output = join(root, "evidence.json");
     await writeFile(path, bytes);
@@ -72,11 +82,14 @@ cliTest(
       offset: 1,
       limit: 1,
       returned: 1,
-      total: 3,
-      next_offset: 2,
+      total: hasGap ? 2 : 3,
+      next_offset: hasGap ? null : 2,
     });
-    // The page omits records by selection, not by parse loss.
-    expect(report.source_coverage.status).toBe("complete-within-scope");
+    expect(report.source_coverage.status).toBe(coverage);
+    expect(report.diagnostics.map(({ code }) => code)).toEqual(
+      hasGap ? ["invalid-chunk"] : ["record-limit-reached"],
+    );
+    expect(report.chunks[0]?.last_event_record_id).toBe(hasGap ? null : "3");
     expect(summary).toMatchObject({
       kind: "summary",
       parent_evidence_id: parent.evidence_id,

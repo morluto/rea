@@ -83,7 +83,7 @@ import {
 import {
   fittedClockFormat,
   noteFixedWidths,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   mergedCreatePlan,
   noteAmpersands,
@@ -98,9 +98,8 @@ import {
   startedSequence,
   sequenceNumber,
   spelledLike,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
-/** The id a response names alone: a scalar body, or an object's id field or single scalar member. */
 const respondedId = (
   body: JsonValue | undefined,
   idField: string,
@@ -112,12 +111,6 @@ const respondedId = (
   return members.length === 1 ? scalarText(members[0]) : undefined;
 };
 
-/**
- * A create's answer with the first read of its entity before the next write over it, when that read shows fields the
- * answer lacks or spells its clocks to another precision: the state holds what reads show. An item read that agrees
- * with the answer otherwise lends it its fields and then observes rather than checks; one that disagrees still checks
- * the create. A list read, which may show fewer keys of an object, only adds fields the answer lacks and still checks.
- */
 const withReadBack = (
   context: EffectContext,
   step: WriteStep,
@@ -155,7 +148,6 @@ const withReadBack = (
   const object = withRead(own.object, later.object, shape);
   if (same(object, own.object)) return own;
   if (shape === "item") context.observed(later.ordinal);
-  // Answers keep the values the response had not loaded, which the state holds as the item read shows them.
   const unloaded =
     shape === "item" ? unloadedPointers(own.object, later.object) : [];
   return {
@@ -170,10 +162,6 @@ const withReadBack = (
   };
 };
 
-/**
- * The written entity a create's response or a later read shows. A linked create's read must name an
- * id its response returned, as the read that linked it did, envelopes included.
- */
 const createdObservation = (
   context: EffectContext,
   step: WriteStep,
@@ -192,7 +180,6 @@ const createdObservation = (
   if (own !== undefined) return withReadBack(context, step, target, own);
   const { id, ids } = context.io.withBody(step.record.ordinal, (body) => {
     const returned = target.linked ? respondedIds(body) : [];
-    // A response that names the created id alone ties the later read to that id.
     const named =
       respondedId(body, target.idField) ??
       (returned.length === 1 ? returned[0] : undefined);
@@ -206,7 +193,6 @@ const createdObservation = (
     held,
     isWrite: context.isWrite,
   });
-  // A read named by the id is tied already; otherwise a linked create's read must name a returned id.
   if (
     later === undefined ||
     (target.linked && id === undefined && !ids.includes(later.id))
@@ -219,7 +205,6 @@ const createdObservation = (
 const fieldsOf = (entities: readonly StateEntity[]): JsonObject[] =>
   entities.map((entity) => entity.fields);
 
-/** Whether a created field holds a generated token or integer that another field holds too, which no rule rebuilds. */
 const linkedGenerated = (
   field: string,
   entity: JsonObject,
@@ -228,14 +213,12 @@ const linkedGenerated = (
   createdToken(field, entity, type) === "linked" ||
   createdInteger(field, entity, type) === "linked";
 
-/** Whether a field's rule rebuilds it from `source`, as a template or a composition does. */
 const rebuiltFrom = (rule: FieldRule | undefined, source: string): boolean =>
   rule?.rule === "template"
     ? rule.from === source
     : rule?.rule === "composed" &&
       rule.parts.some((part) => "from" in part && part.from === source);
 
-/** Whether a unique integer's digits show in another string whose rule does not rebuild them from it, which seeding would leave behind. */
 const strandedInteger = (
   rules: readonly FieldRule[],
   entity: JsonObject,
@@ -260,7 +243,6 @@ const strandedInteger = (
     );
   });
 
-/** Whether a created field no rule explains holds a generated value another field links to, or a unique integer another string strands, which serving cannot keep consistent. */
 const linkedUnexplained = (
   rules: readonly FieldRule[],
   entity: JsonObject,
@@ -274,7 +256,6 @@ const linkedUnexplained = (
   );
 };
 
-/** Widen a create plan by a later call, when that call explained on its own agrees with it; whether it did. */
 const refineCreate = (
   context: EffectContext,
   draft: WriteDraft,
@@ -309,7 +290,9 @@ const refineCreate = (
   return true;
 };
 
-/** What the plan's earlier calls showed, for merging a later one. */
+const sequenceKey = (field: string, collection?: string): string =>
+  JSON.stringify(["sequence", field, collection]);
+
 const earlierOf = (draft: WriteDraft, collection: string) => ({
   kept: draft.kept,
   clockOf: (field: string) => clockEvidence(draft, field),
@@ -317,12 +300,11 @@ const earlierOf = (draft: WriteDraft, collection: string) => ({
   createCollections: draft.createCollections,
   sentLargest: (field: string, scope: "collection" | "type") =>
     draft.sentLargest.get(
-      scope === "collection" ? `${field} ${collection}` : field,
+      sequenceKey(field, scope === "collection" ? collection : undefined),
     ),
   ampersands: draft.ampersands,
 });
 
-/** A later create as the plan merge reads it. */
 const laterOf = (
   evidence: CreateCallEvidence,
   explained: ReturnType<typeof explainCreate>,
@@ -336,11 +318,6 @@ const laterOf = (
   },
 });
 
-/**
- * The plan its exemplar gives again with the composed rules a later call learned for fields the exemplar left
- * unexplained, such as an address spelled from an id that equals the title's slug, merged with that call. Undefined
- * once a later call widened the plan, or unless the rules spell the exemplar's own values.
- */
 const reexplained = (
   draft: WriteDraft,
   learned: readonly FieldRule[],
@@ -379,7 +356,6 @@ type CreateCallEvidence = {
   readonly envelope: string | undefined;
 };
 
-/** Explain one recorded create on its own, against the entities its collection and type held before it. */
 const explainedCall = (
   context: EffectContext,
   draft: WriteDraft,
@@ -401,7 +377,6 @@ const explainedCall = (
   return { explained: explainCreate(input), members, held, input };
 };
 
-/** Build a create plan from its exemplar's observation. */
 const buildCreate = (
   context: EffectContext,
   draft: WriteDraft,
@@ -423,7 +398,6 @@ const buildCreate = (
   const clocks = explained.rules.flatMap((rule) =>
     rule.rule === "clock" ? [rule.field] : [],
   );
-  // Identity and clock orders first, then any other scalar field the collection may be sorted by.
   const scalars = Object.keys(members[0] ?? {}).filter((field) =>
     members.every((member) =>
       ["string", "number"].includes(typeof ownMember(member, field)),
@@ -497,7 +471,6 @@ const buildCreate = (
 
 type SequenceRule = Extract<FieldRule, { rule: "sequence" }>;
 
-/** The sequences a create's plan generates, each with the key serving counts it under. */
 const sequencesOf = (
   draft: WriteDraft,
   collection: string,
@@ -507,10 +480,10 @@ const sequencesOf = (
       ? [
           {
             rule,
-            key:
-              rule.scope === "collection"
-                ? `${rule.field} ${collection}`
-                : rule.field,
+            key: sequenceKey(
+              rule.field,
+              rule.scope === "collection" ? collection : undefined,
+            ),
           },
         ]
       : [],
@@ -525,7 +498,6 @@ interface LaterCreateEvidence extends Pick<
   readonly startMs: number | undefined;
 }
 
-/** Whether a later call's sequences hold what serving generates: one past the largest value their scope holds or started with and past the plan's last, spelled as the exemplar spells it; or, for one that takes a sent value, the value the call sent. */
 const followsSequences = (
   context: EffectContext,
   draft: WriteDraft,
@@ -561,7 +533,6 @@ const followsSequences = (
     );
   });
 
-/** Whether a later call's rules reproduce its observed fields and its omitted members agree with the learned defaults. */
 const agreesLater = (
   context: EffectContext,
   draft: WriteDraft,
@@ -574,7 +545,6 @@ const agreesLater = (
     volatile: context.volatileOf(created.type),
   });
 
-/** Whether the call stored a field no rule writes and no read leaves unchecked otherwise than the plan keeps it, as the exemplar stored it. */
 const unruledDiffers = (
   rules: readonly FieldRule[],
   observed: JsonObject,
@@ -594,7 +564,6 @@ const unruledDiffers = (
   );
 };
 
-/** Whether an echoed member the call left out was stored otherwise than its learned default. */
 const contradictsDefault = (
   rules: readonly FieldRule[],
   call: { readonly body: JsonObject; readonly observed: JsonObject },
@@ -608,7 +577,6 @@ const contradictsDefault = (
       !same(call.observed[rule.field], ownMember(written, rule.field)),
   );
 
-/** Whether a later create preserves generation shapes and its derived fields reproduce the captured observation. */
 const followsCreateRules = (
   context: EffectContext,
   draft: WriteDraft,
@@ -617,7 +585,6 @@ const followsCreateRules = (
   draft.plan.rules.every((rule) => {
     const value = ownMember(created.fields, rule.field);
     const exemplar = ownMember(draft.observed, rule.field);
-    // Serving always rebuilds a composed or templated field, so a response that leaves it out contradicts the plan.
     if (rule.rule === "composed" || rule.rule === "template")
       return value === ownMember(created.observed, rule.field);
     if (rule.rule === "reference")
@@ -651,10 +618,9 @@ const followsCreateRules = (
   followsSequences(context, draft, created) &&
   followsMadeObjects(context, draft, created);
 
-/** The key a made object's count is taken under in a plan's sequences. */
-const madeKey = (field: string, member: string): string => `${field}/${member}`;
+const madeKey = (field: string, member: string): string =>
+  JSON.stringify(["made", field, member]);
 
-/** Whether a later call's recorded made objects hold what serving makes: the exemplar's members, the entity's identity, clocks, and each count one past what held objects show or started with, past the plan's last. */
 const followsMadeObjects = (
   context: EffectContext,
   draft: WriteDraft,
@@ -695,7 +661,6 @@ const followsMadeObjects = (
     );
   });
 
-/** Widen the plan's clock formats to the trimmed spelling a later call showed, and its other clocks with them unless a value the plan saw shows them at a fixed width. */
 const fitClocks = (draft: WriteDraft, fields: JsonObject): void => {
   const fitted = draft.plan.rules.map((rule) => {
     if (rule.rule !== "clock") return rule;
@@ -717,7 +682,6 @@ const fitClocks = (draft: WriteDraft, fields: JsonObject): void => {
   noteFixedWidths(draft.fixedWidth, fields);
 };
 
-/** Record the values a create's sequences took, which the next call follows; as serving does, the largest stays, so a lower sent value does not lower it. */
 const takeSequences = (
   draft: WriteDraft,
   created: Pick<StateEntity, "collection" | "fields">,
@@ -751,8 +715,10 @@ const takeSequences = (
   for (const rule of draft.plan.rules) {
     if (rule.rule !== "echo") continue;
     const value = sequenceNumber(ownMember(created.fields, rule.field));
-    // By type and by collection, as a sequence adopted later may count either.
-    for (const key of [rule.field, `${rule.field} ${created.collection}`]) {
+    for (const key of [
+      sequenceKey(rule.field),
+      sequenceKey(rule.field, created.collection),
+    ]) {
       const held = draft.sentLargest.get(key);
       if (value !== undefined && (held === undefined || value > held))
         draft.sentLargest.set(key, value);
@@ -760,7 +726,6 @@ const takeSequences = (
   }
 };
 
-/** Segments of a recorded path as a create call supplies them: template literals, and each parameter's recorded spelling. */
 const recordedSegments = (
   template: string,
   path: string,
@@ -782,7 +747,6 @@ const recordedSegments = (
   return segments;
 };
 
-/** Collections a create may join, in serving's order: held ones, then emptied ones as first known, then checked list lines. */
 const createCandidates = (context: EffectContext, type: string): string[] => {
   const candidates: string[] = [];
   const seen = new Set<string>();
@@ -794,19 +758,21 @@ const createCandidates = (context: EffectContext, type: string): string[] => {
   for (const entity of context.state.ofType(type)) add(entity.collection);
   for (const collection of context.state.knownCollections(type))
     add(collection);
+  const checked = new Map<readonly number[], Set<number>>();
   for (const record of context.records) {
     const view = context.viewOf(record.ordinal);
-    if (
-      view?.shape === "list" &&
-      view.type === type &&
-      view.checked_record_ordinals.includes(record.ordinal)
-    )
-      add(collectionPathOf(record, false));
+    if (view?.shape !== "list" || view.type !== type) continue;
+    const ordinals = view.checked_record_ordinals;
+    let members = checked.get(ordinals);
+    if (members === undefined) {
+      members = new Set(ordinals);
+      checked.set(ordinals, members);
+    }
+    if (members.has(record.ordinal)) add(collectionPathOf(record, false));
   }
   return candidates;
 };
 
-/** The collection serving would write this recorded create into, when the path instantiates the tool. */
 const servedCollection = (
   context: EffectContext,
   step: WriteStep,
@@ -818,22 +784,22 @@ const servedCollection = (
     : selectedCollection(segments, createCandidates(context, type));
 };
 
-/** Whether a linked create's call sends the source path values its exemplar did, the only ones its link holds for. */
 const fromLinkedSource = (
   context: EffectContext,
   draft: WriteDraft,
   step: WriteStep,
-): boolean =>
-  anyLinkedSource(draft.plan, step.tool.path_template) ||
-  sameLinkedSource(
+): boolean => {
+  if (anyLinkedSource(draft.plan, step.tool.path_template)) return true;
+  const ordinal = draft.plan.exemplar_ordinal;
+  const index =
+    ordinal === null ? undefined : context.chronology.positions.get(ordinal);
+  return sameLinkedSource(
     step.tool.path_template,
-    context.records.find(
-      (record) => record.ordinal === draft.plan.exemplar_ordinal,
-    )?.path,
+    index === undefined ? undefined : context.records[index]!.path,
     recordedPathValues(step.tool.path_template, step.record.path),
   );
+};
 
-/** Add a created entity to the state at the plan's insert position, or last before the plan has one. */
 const insertCreated = (
   context: EffectContext,
   draft: WriteDraft,
@@ -852,7 +818,6 @@ const insertCreated = (
   return entityTarget(entity.type, entity.collection, entity.id);
 };
 
-/** Apply a recorded create, with the values it recorded for generated fields; an unexplained create adds what it recorded. */
 export const applyCreate = (
   context: EffectContext,
   draft: WriteDraft,
@@ -861,10 +826,8 @@ export const applyCreate = (
   const type = draft.plan.target!;
   const idField = context.idField(type);
   const spelled = normalizedPath(step.record.path);
-  // Serving writes a create into the collection it chooses for the path, and a tied plan refuses any other, so a create there is not counted.
   const collection =
     draft.linked ?? servedCollection(context, step, type) ?? spelled;
-  // A linked plan's collection holds only for its exemplar's source path, so serving refuses any other.
   if (
     built(draft) &&
     ((draft.plan.collection !== null && draft.plan.collection !== collection) ||
@@ -908,7 +871,6 @@ export const applyCreate = (
     return recorded();
   }
   const call = { ...callOf(step, body), body };
-  // The exemplar defines the plan's sequences; each later call must follow them.
   const later = built(draft);
   if (
     later &&
@@ -936,7 +898,6 @@ export const applyCreate = (
     })
   )
     return recorded();
-  // Rules learn from the recorded path; serving fills path fields from the collection it selects.
   const created = {
     ...call,
     pathValues:
@@ -956,8 +917,6 @@ export const applyCreate = (
       referencedIn(context),
       idField,
     );
-  // A later call that agrees with the plan widens it, as a later update does: to members it alone sent or left out, an
-  // array it showed sorted, or a clock spelling. One that disagrees leaves the plan as it was.
   if (later)
     refineCreate(context, draft, step, {
       observed,
@@ -988,7 +947,6 @@ export const applyCreate = (
   }
   takeSequences(draft, { collection, fields: fields.value });
   fitClocks(draft, fields.value);
-  // The call's own values follow the forms serving generates; the state holds a nested clock as the read-back restamped it, as an update's.
   const stored = restampedFields(
     searchFrom(context, step),
     itemReads(context, { type, idField, collection, id }),

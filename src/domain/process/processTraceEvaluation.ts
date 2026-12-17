@@ -1,4 +1,5 @@
-import { countValues } from "../valueCounts.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { consumeCount, countValues } from "../valueCounts.js";
 import { z } from "zod";
 
 import type { JsonValue } from "../jsonValue.js";
@@ -57,7 +58,6 @@ const diagnosticSchema = z.strictObject({
   locations: z.array(processObservationLocationSchema),
 });
 
-/** Structured verdict for one declared process trace language. */
 export const processTraceComparisonResultSchema = z.strictObject({
   verdict: z.enum(["equivalent", "different", "nonconforming", "unknown"]),
   left: sideResultSchema,
@@ -132,7 +132,6 @@ type FiniteTraceEvaluation =
       readonly locationIndexes: readonly number[];
     };
 
-/** Distinguish pure omissions from displaced successors, without relaxing the language. */
 const finiteTraceOmissions = (
   ids: readonly string[],
   tokens: Extract<
@@ -148,10 +147,7 @@ const finiteTraceOmissions = (
     );
     while (observed < ids.length) {
       const id = ids[observed];
-      const count = id === undefined ? 0 : (remaining.get(id) ?? 0);
-      if (id === undefined || count === 0) break;
-      if (count === 1) remaining.delete(id);
-      else remaining.set(id, count - 1);
+      if (id === undefined || !consumeCount(remaining, id)) break;
       observed++;
     }
     for (const [id, count] of remaining)
@@ -160,7 +156,6 @@ const finiteTraceOmissions = (
   return observed === ids.length && missing.length > 0 ? missing : undefined;
 };
 
-/** Match variants once, retaining the best-prefix mismatch for attribution. */
 const evaluateFiniteTrace = (
   ids: readonly string[],
   language: Extract<
@@ -199,13 +194,9 @@ const evaluateFiniteTrace = (
       const remaining = countValues(expected);
       const unexpected: Array<{ readonly id: string; readonly index: number }> =
         [];
-      for (const [index, eventId] of actual.entries()) {
-        const count = remaining.get(eventId) ?? 0;
-        if (count === 0)
+      for (const [index, eventId] of actual.entries())
+        if (!consumeCount(remaining, eventId))
           unexpected.push({ id: eventId, index: offset + index });
-        else if (count === 1) remaining.delete(eventId);
-        else remaining.set(eventId, count - 1);
-      }
       const missing = [...remaining].flatMap(([eventId, count]) =>
         Array.from({ length: count }, () => eventId),
       );
@@ -307,9 +298,7 @@ const matchRecords = (
         rawTrace,
       });
     rawTrace.push({ event_id: match.id, location: record.location });
-    const locations = locationsById.get(match.id) ?? [];
-    locations.push(record.location);
-    locationsById.set(match.id, locations);
+    appendToMapList(locationsById, match.id, record.location);
   }
   return { rawTrace, locationsById };
 };

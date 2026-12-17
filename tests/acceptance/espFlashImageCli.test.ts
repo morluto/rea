@@ -1,6 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { capturedImageExtent } from "../../src/artifacts/EspFlashImageArtifactReader.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import type { CliResult } from "../support/cli/cliResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -15,19 +18,14 @@ import {
   otaRecord,
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
-const rootMetadata = (json: unknown) => {
-  const graph = artifactInventoryResultSchema.parse(
-    artifactInspectionResultSchema.parse(parseEvidence(json).normalized_result)
-      .substeps[0]?.evidence.normalized_result,
-  );
+const rootMetadata = (response: CliResult) => {
+  const parsed = readArtifactInspection(response);
   return {
-    graph,
-    root: graph.occurrences.find(({ logical_path }) => logical_path === ".")
-      ?.format_metadata,
+    ...parsed,
+    root: parsed.graph.occurrences.find(
+      ({ logical_path }) => logical_path === ".",
+    )?.format_metadata,
   };
 };
 
@@ -52,8 +50,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const { graph, root } = rootMetadata(inspected.json);
+    const { graph, root } = rootMetadata(inspected);
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -110,20 +107,15 @@ cliTest(
     expect(unpaired.stdout + unpaired.stderr).toMatch(
       /flash_offset.*only with format=esp-flash-image/iu,
     );
-    // Without the format, the bootloader is read as one ESP image, and the
-    // table at file offset 0x7000 says how to reopen the dump.
     const automatic = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(automatic.exitCode, automatic.stdout + automatic.stderr).toBe(0);
-    const guessed = rootMetadata(automatic.json);
+    const guessed = rootMetadata(automatic);
     expect(guessed.graph.manifest.root_format).toBe("esp-image");
     expect(guessed.root).toMatchObject({
       flash_dump: { flash_offset: 0x1000, table_file_offset: 0x7000 },
     });
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(automatic.json).normalized_result,
-    );
+    const { inspection } = guessed;
     expect(inspection.next_probes).toEqual([
       expect.objectContaining({
         operation: "open_binary",
@@ -149,8 +141,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(rootMetadata(inspected.json).root).toMatchObject({
+    expect(rootMetadata(inspected).root).toMatchObject({
       flash_offset: { value: 0x1000, source: "caller" },
       chip: { target: "esp32" },
       bootloader: { flash_address: 0x1000 },
@@ -197,8 +188,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const { graph, root } = rootMetadata(inspected.json);
+    const { graph, root } = rootMetadata(inspected);
     expect(graph.coverage).toEqual({
       scope: "container-entries",
       status: "unknown",
@@ -212,5 +202,68 @@ cliTest(
     expect(graph.limitations).toContain(
       "The partition table at 0x0 does not follow the bootloader at 0x1000; the bootloader region is not described.",
     );
+  },
+);
+
+cliTest(
+  "distinguishes a missing partition tail from a short ESP image digest",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-image-end-");
+    const path = join(directory, "download.bin");
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
+    const plain = espImage({
+      segments: ESP32C3_APP_SEGMENTS,
+      hashAppended: false,
+    });
+    const slot = "partitions/factory.bin";
+    for (const [image, held, digest] of [
+      [app, app.length - 1, "unavailable"],
+      [app, app.length, "valid"],
+      [plain, plain.length + 8, "not-appended"],
+      [app, 0x1_0000, "valid"],
+    ] as const) {
+      const dump = espFlashDump({
+        bootloader: {
+          at: 0,
+          bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+        },
+        parts: [{ at: 0x1_0000, bytes: image }],
+      });
+      await writeFile(path, dump.subarray(0, 0x1_0000 + held));
+      const { inspection, root, graph } = rootMetadata(
+        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+      );
+      expect(root).toMatchObject({
+        kind: "esp-flash-image",
+        apps: expect.arrayContaining([
+          expect.objectContaining({
+            path: slot,
+            facts: expect.objectContaining({
+              status: "esp-image",
+              image: expect.objectContaining({
+                image_end: held < image.length ? null : image.length,
+                appended_sha256: expect.objectContaining({ status: digest }),
+              }),
+            }),
+          }),
+        ]),
+      });
+      expect(
+        graph.occurrences.find((row) => row.logical_path === slot)
+          ?.source_location,
+      ).toMatchObject({ offset: 0x1_0000, length: held });
+      const missing = 0x1_0000 - held;
+      const note = capturedImageExtent(
+        slot,
+        image.length,
+        missing,
+        digest === "not-appended"
+          ? "checksum"
+          : "checksum and appended SHA-256",
+      );
+      expect(inspection.limitations.includes(note)).toBe(
+        held >= image.length && missing > 0,
+      );
+    }
   },
 );

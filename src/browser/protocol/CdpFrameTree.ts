@@ -16,28 +16,21 @@ import {
   type CdpFrameFacts,
 } from "../CdpFrameIdentity.js";
 
-/** One frame of a `Page.getFrameTree` reply, parsed once for every consumer. */
 export interface CdpFrameTreeNode {
-  /** The tree that listed this frame as a child; undefined only for the reply root. */
   readonly enclosing: CdpFrameTreeNode | undefined;
   readonly facts: CdpFrameFacts;
   readonly url: CdpFrameUrlObservation;
+  readonly unreachableUrl: string | undefined;
   readonly securityOrigin: string | undefined;
   readonly children: readonly CdpFrameTreeNode[];
 }
 
-/**
- * A parsed frame tree. Malformed frame fields stay in each node's facts; an
- * unreadable `childFrames` list or entry hides an unknown number of frames.
- */
 export interface CdpFrameTree {
   readonly root: CdpFrameTreeNode;
-  /** Every readable frame in document preorder, root first. */
   readonly frames: readonly CdpFrameTreeNode[];
   readonly omittedFrames: boolean;
 }
 
-/** One `Page.getResourceTree` resource entry. */
 export interface CdpFrameResource {
   readonly url: string | undefined;
   readonly type: string | undefined;
@@ -45,11 +38,6 @@ export interface CdpFrameResource {
   readonly contentSize: ReturnType<typeof resourceContentSize>;
 }
 
-/**
- * Resources from every readable frame of a `Page.getResourceTree` reply. A
- * missing resource list or unreadable child frame hides an unknown number of
- * resources; a non-object entry hides exactly one.
- */
 export interface CdpResourceTree {
   readonly resources: readonly CdpFrameResource[];
   readonly omittedResources: boolean;
@@ -77,7 +65,6 @@ const readChildren = (
   return { children, omitted: children.length !== raw.length };
 };
 
-/** Walk iteratively so a deep producer tree cannot exhaust the call stack. */
 const walkTrees = (
   root: UnknownRecord,
   visit: (tree: UnknownRecord, node: MutableNode) => void,
@@ -94,6 +81,7 @@ const walkTrees = (
       enclosing,
       facts: cdpFrameRecordFacts(frame),
       url: observeCdpFrameUrl(frame),
+      unreachableUrl: cdpStringValue(frame?.unreachableUrl),
       securityOrigin: cdpStringValue(frame?.securityOrigin),
       children: [],
     };
@@ -109,12 +97,10 @@ const walkTrees = (
   return { root: rootNode!, frames, omittedFrames };
 };
 
-/** `Page.getFrameTree`: only a missing or non-object tree rejects the reply. */
 export const cdpFrameTreeReplySchema = z
   .object({ frameTree: treeRecord })
   .transform(({ frameTree }) => walkTrees(frameTree, () => undefined));
 
-/** `Page.getResourceTree`: resource facts from every readable frame. */
 export const cdpResourceTreeReplySchema = z
   .object({ frameTree: treeRecord })
   .transform(({ frameTree }): CdpResourceTree => {
@@ -147,16 +133,11 @@ export const cdpResourceTreeReplySchema = z
     };
   });
 
-/**
- * The URL member the producer reported, before fragment handling; undefined
- * only when it is missing. Scope checks of the raw report read this.
- */
 export const reportedFrameUrl = (
   observation: CdpFrameUrlObservation,
 ): string | undefined =>
   observation.kind === "missing" ? undefined : observation.scopeUrl;
 
-/** The readable URL of an observed frame; malformed or missing identity is undefined. */
 export const observedFrameUrl = (
   observation: CdpFrameUrlObservation,
 ): string | undefined =>

@@ -1,4 +1,6 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
@@ -13,33 +15,24 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
-  malformedArtifact,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-/** Stored bytes of the body or a resource, whose encoding REA does not decode. */
 const OPAQUE_ENTRY =
   "Stored bytes as found in the file. REA does not decode, decompress or decrypt them, and their encoding is unknown.";
+const GAP_SCAN_CHUNK_BYTES = 64 * 1024;
 
-/**
- * MetaTrader 4 (`.ex4`) or MetaTrader 5 (`.ex5`) compiled program: header
- * facts, `#property` slots, and the opaque body and resource payloads as
- * stored byte ranges. Nothing is decrypted, decompressed or executed.
- */
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
+  protected override readonly malformedEntryLabel = "MQL program region";
 
   readonly #expandedBytes: number | undefined;
 
-  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -47,19 +40,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ) {
     super(path, "MQL program", admitted);
     this.#expandedBytes = expandedBytes;
-  }
-
-  formatMetadata(): MqlProgramMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "mql-program",
-      `MQL program region ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(
@@ -100,21 +80,49 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         );
       throw artifactParseFailure(cause, signal);
     }
-    // Resource records may share one payload range, but every entry is hashed
-    // and can be extracted separately, so charge each occurrence.
     const expansionBudget =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     const declaredBytes = layout.regions.reduce(
       (total, region) => total + region.length,
       0,
     );
-    if (declaredBytes > expansionBudget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
+    admitArtifactExpansion(declaredBytes, expansionBudget);
+    let remainingScan = expansionBudget;
+    let nonzeroBytes = 0;
+    let firstNonzero: number | undefined;
+    let uncheckedBytes = 0;
+    let firstUnchecked: number | undefined;
+    for (const range of layout.unclaimedRanges) {
+      let cursor = range.offset;
+      const end = cursor + range.length;
+      while (cursor < end && remainingScan > 0) {
+        const chunk = await read(
+          cursor,
+          Math.min(end - cursor, remainingScan, GAP_SCAN_CHUNK_BYTES),
+        );
+        this.assertOpen(signal);
+        for (let index = 0; index < chunk.length; index += 1) {
+          if (chunk[index] !== 0) {
+            nonzeroBytes += 1;
+            firstNonzero ??= cursor + index;
+          }
+        }
+        cursor += chunk.length;
+        remainingScan -= chunk.length;
+      }
+      if (cursor < end) {
+        uncheckedBytes += end - cursor;
+        firstUnchecked ??= cursor;
+      }
+    }
+    const limitations = [...layout.limitations];
+    if (nonzeroBytes > 0)
+      limitations.push(
+        `${String(nonzeroBytes)} non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
+      );
+    if (uncheckedBytes > 0)
+      limitations.push(
+        `${String(uncheckedBytes)} byte(s) outside the MQL resource slots, the first at offset ${String(firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
       );
     return {
       entries: layout.regions.map((region) =>
@@ -122,10 +130,7 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
           OPAQUE_ENTRY,
         ]),
       ),
-      coverage: {
-        status: layout.limitations.length === 0 ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
+      coverage: readerCoverageFromLimitations(limitations),
       formatMetadata: layout.metadata,
     };
   }

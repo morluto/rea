@@ -1,7 +1,7 @@
 # Packet capture summaries
 
 REA summarizes already saved pcap/pcapng files through caller-selected Wireshark
-4.x `tshark` and `capinfos`. Use `inspect_packet_capture` for selected fields,
+4.x or 5.x `tshark` and `capinfos`. Use `inspect_packet_capture` for selected fields,
 filters and decode-as rules; use this family for address, DNS, SNI, protocol-stack
 and URI inventories. It does not acquire traffic or fetch recorded targets.
 
@@ -20,10 +20,12 @@ Without explicit tool commands, this family resolves them through PATH and
 records that selection source. On Linux and macOS it runs the tool found in the
 first absolute PATH entry holding an executable file, the same selection the
 [packet capture tools](packet-captures.md) make; relative PATH entries are
-skipped. Windows keeps PATH/PATHEXT resolution in the process launcher. Client
-inspection reads no capture file; on hosts where PATH/PATHEXT does not expose
-an absolute candidate, its executable digest and resolved path are reported as
-unresolved. Otherwise the canonical executable path and SHA-256 are reported.
+skipped. On Windows, REA uses `PATH` and `PATHEXT` to find the first
+`.exe` or `.com` match in an absolute `PATH` entry and passes that path to the
+launcher. When no matching tool is found, the call returns a capability
+refusal naming the missing tool and its `REA_TSHARK_COMMAND` or
+`REA_CAPINFOS_COMMAND` setting. A successful `inspect_pcap_client` reports the
+canonical executable path and SHA-256 for both tools. It reads no capture file.
 The pcap provider and packet tools share the selected-tool identity check, and
 changes to a resolved executable during a run fail with artifact-changed
 Evidence. Capture
@@ -134,7 +136,11 @@ are streamed into a read-only owned snapshot bounded by
 capture commands enforce Linux address-space ceilings of at most 1 GiB,
 300 CPU seconds, 64 MiB per file and no core dumps, preserving stricter inherited
 limits. Windows uses a 1 GiB committed-memory limit for each owned tool tree.
-These are not aggregate machine or filesystem quotas.
+These are not aggregate machine or filesystem quotas. On Linux this family and
+the [packet capture tools](packet-captures.md) admit the selected limiter the
+same way: an absolute regular executable that reports util-linux prlimit and
+advertises `--as`, `--fsize`, `--cpu` and `--core`. Only the ceilings differ;
+packet inspection defaults to 30 CPU seconds.
 
 Each TShark JSON pass is bounded by `producer_limits.output_bytes`, which counts its stdout and stderr together (default
 8 MiB, at most 128 MiB). Its known five-level selected-field shape and the fixed

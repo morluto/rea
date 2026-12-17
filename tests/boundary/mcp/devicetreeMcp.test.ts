@@ -73,15 +73,20 @@ mcpTest(
       ).normalized_result;
       if (!("parent_evidence_id" in result))
         throw new Error("Expected summary view");
-      expect(result.summary.unresolved_reference_count).toBe(1);
+      expect(result.summary).toMatchObject({
+        reservation_count: 1,
+        reference_count: 2,
+        unresolved_reference_count: 1,
+      });
       await unlink(path);
+      const source = {
+        kind: "retained-evidence",
+        evidence_id: result.parent_evidence_id,
+      } as const;
       const page = await client.callTool({
         name: "inspect_analysis_view",
         arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: result.parent_evidence_id,
-          },
+          source,
           view: {
             kind: "devicetree",
             collection: "properties",
@@ -107,6 +112,47 @@ mcpTest(
           ],
         },
       });
+      const reservations = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source,
+          view: { kind: "devicetree", collection: "reservations", limit: 1 },
+        },
+      });
+      expect(reservations.isError, JSON.stringify(reservations)).not.toBe(true);
+      expect(reservations.structuredContent).toMatchObject({
+        normalized_result: {
+          kind: "devicetree",
+          items: [{ address: "0x80000000", size: "0x1000", source_index: 0 }],
+          coverage: { total: 1, next_offset: null },
+        },
+      });
+
+      for (const [selection, message] of [
+        [
+          { collection: "properties" },
+          "A properties page requires an exact node path.",
+        ],
+        [
+          { collection: "properties", path: "/missing" },
+          "The selected node path is absent from this Evidence.",
+        ],
+        [
+          { collection: "reservations", path: "/" },
+          "path selects only nodes or properties.",
+        ],
+      ] as const) {
+        const refused = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: { source, view: { kind: "devicetree", ...selection } },
+        });
+        expect(parseMcpToolError(refused).error).toMatchObject({
+          code: "invalid_request",
+          details: {
+            issues: [{ path: ["view"], reason: "invalid_value", message }],
+          },
+        });
+      }
     } finally {
       await session.close();
     }
@@ -122,7 +168,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-dtb-mcp-bootargs-");
       const path = join(root, "board.dtb");
-      // Quotes double under JSON escaping; the value must not ride on every page.
       const bootargs = '"'.repeat(3 * 1024 * 1024);
       await writeFile(
         path,
@@ -137,8 +182,6 @@ mcpTest(
         name: "inspect_devicetree",
         arguments: { path, detail: "summary", max_file_bytes: 16777216 },
       });
-      // The complete summary exceeds the response budget; its retained parent
-      // must still page, so pages cannot repeat the summary strings.
       const { error } = parseMcpToolError(response);
       expect(error.code).toBe("resource_constraint");
       const receipt = session.evidenceById(
@@ -338,8 +381,6 @@ mcpTest(
           arguments: { path: deepPath, max_depth: 256, detail: "summary" },
         }),
       ).error;
-      // At the schema maximum the reason states the fact only, so it cannot
-      // contradict the remediation that says the limit cannot be raised.
       expect(atCeiling).toMatchObject({
         code: "resource_constraint",
         message: "Devicetree exceeds max_depth (256).",
@@ -457,3 +498,116 @@ for (const { textLength, pageLengths } of [
     },
   );
 }
+
+mcpTest(
+  "continues byte-bounded devicetree node and reference pages",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("DTB inspection must not start an engine");
+    });
+    const client = await mcp.connect(createDtbServer(session));
+    try {
+      const path = join(
+        await createTestTempDirectory("rea-dtb-paths-"),
+        "board.dtb",
+      );
+      const count = 256;
+      const leaves: FixtureNode[] = Array.from(
+        { length: count },
+        (_, index) => ({
+          name: `device-${String(index)}`,
+          properties: { "interrupt-parent": cells(1) },
+        }),
+      );
+      leaves.unshift({ name: "controller", properties: { phandle: cells(1) } });
+      const segment = "bus-" + "a".repeat(26);
+      const depth = 80;
+      let branch: FixtureNode = { name: segment, children: leaves };
+      for (let level = 1; level < depth; level++)
+        branch = { name: segment, children: [branch] };
+      await writeFile(
+        path,
+        devicetreeFixture({ name: "", children: [branch] }),
+      );
+      const response = await client.callTool({
+        name: "inspect_devicetree",
+        arguments: { path, detail: "summary", max_depth: depth + 2 },
+      });
+      expect(response.isError, JSON.stringify(response).slice(0, 400)).not.toBe(
+        true,
+      );
+      const summary = toolContract("inspect_devicetree").outputSchema.parse(
+        response.structuredContent,
+      ).normalized_result;
+      if (!("parent_evidence_id" in summary))
+        throw new Error("Expected summary");
+      await unlink(path);
+
+      const prefix = `/${segment}`.repeat(depth);
+      const rowSchema = z.object({
+        source_index: z.number(),
+        path: z.string().optional(),
+        source: z.string().optional(),
+        target: z.string().optional(),
+      });
+      const collections = [
+        { collection: "nodes", start: depth + 2 },
+        { collection: "references", start: 0 },
+      ] as const;
+      for (const { collection, start } of collections) {
+        let offset: number | null = start;
+        let seen = 0;
+        while (offset !== null) {
+          const reply = await client.callTool({
+            name: "inspect_analysis_view",
+            arguments: {
+              source: {
+                kind: "retained-evidence",
+                evidence_id: summary.parent_evidence_id,
+              },
+              view: { kind: "devicetree", collection, limit: count, offset },
+            },
+          });
+          expect(
+            reply.isError,
+            JSON.stringify(reply.structuredContent).slice(0, 400),
+          ).not.toBe(true);
+          const page = z
+            .object({
+              normalized_result: z.object({
+                items: z.array(rowSchema),
+                coverage: z.object({
+                  total: z.number(),
+                  next_offset: z.number().nullable(),
+                }),
+              }),
+            })
+            .parse(reply.structuredContent).normalized_result;
+          expect
+            .soft(
+              Buffer.byteLength(JSON.stringify(reply.structuredContent)),
+              collection,
+            )
+            .toBeLessThanOrEqual(1024 * 1024);
+          expect(page.coverage.total).toBe(start + count);
+          expect(page.items.length).toBeGreaterThan(0);
+          for (const [index, row] of page.items.entries()) {
+            expect(row.source_index).toBe(offset + index);
+            const expected = `${prefix}/device-${String(seen + index)}`;
+            if (collection === "references") {
+              expect(row.source).toBe(expected);
+              expect(row.target).toBe(`${prefix}/controller`);
+            } else expect(row.path).toBe(expected);
+          }
+          seen += page.items.length;
+          const next: number | null = page.coverage.next_offset;
+          expect(next).toBe(seen === count ? null : start + seen);
+          offset = next;
+        }
+        expect(seen).toBe(count);
+      }
+    } finally {
+      await session.close();
+    }
+  },
+);

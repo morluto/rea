@@ -29,12 +29,13 @@ import {
   decompileJournalLineSchema,
   isDecompileFunctionRelativePath,
   type DecompileDirectoryFunctionRecord,
+  type DecompileDirectoryIndex,
   type DecompileJournalHeader,
 } from "../../contracts/decompileDirectory.js";
 import {
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  occupiedHostCapacityConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
@@ -64,7 +65,20 @@ export type OutputPlacement =
   | { readonly mode: "create"; readonly root: string }
   | { readonly mode: "resume"; readonly root: string };
 
-/** Refuse a bad path before provider work. This does not create a directory. */
+const outputDirectoryAccessError = (message: string): AnalysisInputError =>
+  decompileInputError(
+    "output_directory",
+    message,
+    "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
+  );
+
+const functionsDirectoryIdentityError = (): AnalysisInputError =>
+  decompileInputError(
+    "output_directory",
+    "The functions directory is not a real directory.",
+    "Choose a new output_directory to start a fresh export.",
+  );
+
 export const classifyOutputPath = async (
   requested: string,
   resume: boolean,
@@ -112,14 +126,11 @@ export const classifyOutputPath = async (
       );
 };
 
-/** Retained records whose body ranges are unknown. */
 export interface UnknownBodies {
   readonly count: number;
-  /** The reason every such record gives, or undefined when they differ. */
   readonly sharedReason: string | undefined;
 }
 
-/** Owns one export directory and its append-only journal. */
 export class DecompileExport {
   private constructor(
     readonly root: string,
@@ -149,26 +160,14 @@ export class DecompileExport {
         );
   }
 
-  /** The latest journal outcome for an address. */
   record(address: string): DecompileDirectoryFunctionRecord | undefined {
     return this.records.get(address);
   }
 
-  /**
-   * The last successful write for an address. A later failure, such as a
-   * transient read error, does not erase the checksum that verifies the file.
-   */
   lastWritten(address: string): DecompileDirectoryFunctionRecord | undefined {
     return this.written.get(address);
   }
 
-  /**
-   * Retained non-external records whose body ranges are unknown, with their
-   * reason when every such record shares one. The index lists every retained
-   * record, so its summary must come from these records rather than from the
-   * functions the latest call attempted. External records have no file for a
-   * body caveat to qualify.
-   */
   unknownBodies(): UnknownBodies {
     let count = 0;
     let sharedReason: string | undefined;
@@ -183,10 +182,6 @@ export class DecompileExport {
     return { count, sharedReason };
   }
 
-  /**
-   * Stable relative path for an address. The first path the journal gave this
-   * address wins, even when a later failure record names no path.
-   */
   pathFor(address: string): string {
     const owned = this.paths.byAddress.get(address);
     if (owned !== undefined) return owned;
@@ -198,11 +193,6 @@ export class DecompileExport {
     return relativePath;
   }
 
-  /**
-   * Append records in order with one write and one sync. A caller publishes
-   * each record's file before appending, so no journal line, synced or not,
-   * names content that was not synced first.
-   */
   async append(
     records: readonly DecompileDirectoryFunctionRecord[],
   ): Promise<Result<void, AnalysisError>> {
@@ -214,8 +204,6 @@ export class DecompileExport {
         kind: "function",
         ...record,
       });
-      // Records before an invalid one are still appended, as they were when
-      // each record was appended on its own.
       if (!line.success || line.data.kind !== "function") {
         invalid = new AnalysisOutputError(
           "decompile_all",
@@ -224,8 +212,6 @@ export class DecompileExport {
         break;
       }
       text += `${JSON.stringify(line.data)}\n`;
-      // The journal schema owns the parsed snapshot, including nested fields;
-      // the caller may change its input while the append is pending.
       const { kind: _kind, ...committed } = line.data;
       lines.push(committed);
     }
@@ -242,7 +228,6 @@ export class DecompileExport {
           "decompile_all",
           "decompile journal could not be updated",
         );
-        // The records before the invalid one failed first; it stays behind.
         if (invalid !== undefined) failure.retainSecondaryFailure(invalid);
         return err(failure);
       }
@@ -274,8 +259,6 @@ export class DecompileExport {
       readonly inventoryLimitations: readonly string[];
     };
   }): Promise<Result<void, AnalysisError>> {
-    // Appends update this owner only after journal sync; resume parses once.
-    // Reuse those committed facts instead of re-reading and reinterpreting them.
     const index = decompileDirectoryIndexSchema.safeParse({
       version: 1,
       target_sha256: this.identity.targetSha256,
@@ -300,17 +283,9 @@ export class DecompileExport {
           "decompile index could not be built",
         ),
       );
-    return writeOwnedIndex(
-      this.root,
-      `${JSON.stringify(index.data, null, 2)}\n`,
-      this.resources,
-    );
+    return writeOwnedIndex(this.root, formatIndex(index.data), this.resources);
   }
 
-  /**
-   * Write and sync a function file's bytes in staging. Nothing appears under
-   * a final name until `commitFunctionFile`. Never rejects.
-   */
   stageFunctionFile(bytes: Buffer): Promise<StagedExportFile> {
     return this.resources.stage(bytes);
   }
@@ -319,6 +294,7 @@ export class DecompileExport {
     relativePath: string,
     bytes: Buffer,
     staged: StagedExportFile,
+    legacyDigest?: () => string,
   ): Promise<FileCommit> {
     return commitFunctionFile(
       this.root,
@@ -326,10 +302,10 @@ export class DecompileExport {
       bytes,
       staged,
       this.resources,
+      legacyDigest,
     );
   }
 
-  /** Drop staged bytes whose function this run will not record. */
   discardStaged(staged: StagedExportFile): Promise<void> {
     return this.resources.discardStaged(staged);
   }
@@ -338,7 +314,6 @@ export class DecompileExport {
     return this.resources.hashFile(join(this.root, relativePath), signal);
   }
 
-  /** Failed cleanup retains the same files and lease for a later session retry. */
   close(): Promise<Result<void, AnalysisError>> {
     return this.resources.close();
   }
@@ -350,11 +325,7 @@ export class DecompileExport {
   ): Promise<Result<DecompileExport, AnalysisError>> {
     const created = await createPrivateDirectory(root);
     if (!created.ok) return created;
-    // The directory exists before its journal, so a resume that starts in
-    // between takes the same lease and cannot write alongside this export.
     const lease = await acquireExportLease(root, scope);
-    // Even an empty directory may now have another lease holder preparing its
-    // journal. Without the lease, preserve it rather than disrupting that run.
     if (!lease.ok) {
       lease.error.retainDiagnostics({ created_output_directory: root });
       return lease;
@@ -387,8 +358,6 @@ export class DecompileExport {
     identity: ExportIdentity,
     scope: RetainedResourceScope | undefined,
   ): Promise<Result<DecompileExport, AnalysisError>> {
-    // The lease is held before the journal is read, so no other run appends
-    // between this read and this run's own appends, repair or index.
     const lease = await acquireExportLease(root, scope);
     if (!lease.ok) return lease;
     const resources = new ExportResources(
@@ -438,7 +407,6 @@ const openResumedJournal = async (
   if (!opened.ok) return opened;
   const functions = await prepareFunctionsDirectory(root, resources);
   if (!functions.ok) return functions;
-  // Drop a torn final line left by a crash so the next append starts a line.
   const repaired =
     opened.value.committedBytes === opened.value.journalBytes ||
     (await truncateJournal(root, opened.value.committedBytes, resources));
@@ -461,10 +429,6 @@ const openResumedJournal = async (
   return ok({ handle: handle.value, journal: opened.value });
 };
 
-/**
- * Truncate through a write handle opened without O_APPEND. Windows opens an
- * append handle with FILE_APPEND_DATA only, and SetEndOfFile refuses it.
- */
 const truncateJournal = async (
   root: string,
   bytes: number,
@@ -485,21 +449,22 @@ const truncateJournal = async (
 
 export type FileCommit =
   | { readonly status: "written"; readonly sha256: string }
-  | { readonly status: "matched"; readonly sha256: string }
+  | {
+      readonly status: "matched";
+      readonly sha256: string;
+      readonly format: "current" | "legacy";
+    }
   | { readonly status: "conflict" }
   | { readonly status: "io" }
   | { readonly status: "error"; readonly error: AnalysisError };
 
-/**
- * Publish staged bytes with `link`, which fails when the final name exists.
- * A matching existing file is adopted. A different file is left unchanged.
- */
 const commitFunctionFile = async (
   root: string,
   relativePath: string,
   bytes: Buffer,
   staged: StagedExportFile,
   resources: ExportResources,
+  legacyDigest: (() => string) | undefined,
 ): Promise<FileCommit> => {
   const finalPath = join(root, relativePath);
   if (
@@ -539,9 +504,11 @@ const commitFunctionFile = async (
       ),
     };
   if (typeof existing !== "string") return { status: "io" };
-  return existing === digest
-    ? { status: "matched", sha256: digest }
-    : { status: "conflict" };
+  if (existing === digest)
+    return { status: "matched", sha256: existing, format: "current" };
+  if (existing === legacyDigest?.())
+    return { status: "matched", sha256: existing, format: "legacy" };
+  return { status: "conflict" };
 };
 
 const missingOrRejected = async (
@@ -566,10 +533,8 @@ const missingOrRejected = async (
     );
   if (reportedSystemCode(listed) !== "ENOENT")
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The output directory could not be inspected.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const parent = await realpath(dirname(stripped)).catch(
@@ -600,20 +565,12 @@ const createPrivateDirectory = async (
             "Output directory already exists. Pass resume to continue an export that matches this target and analysis profile.",
             "Pass resume to continue the export, or choose a new output_directory.",
           )
-        : decompileInputError(
-            "output_directory",
+        : outputDirectoryAccessError(
             "The output directory could not be created.",
-            "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
           ),
     );
-  // This call created the directory, so it owns removing it when the
-  // directory cannot be made private. Leaving it would block a fresh export
-  // and a resume alike, because no journal exists yet.
   const secured = await chmod(root, 0o700).catch((cause: unknown) => cause);
   if (secured === undefined) return ok(undefined);
-  // The directory is still empty, so a non-recursive removal fails closed on
-  // a path that another process filled meanwhile or replaced with a file or
-  // symlink.
   const removed = await rmdir(root).then(
     () => true,
     () => false,
@@ -641,40 +598,24 @@ const prepareFunctionsDirectory = async (
   );
   if (created !== undefined && reportedSystemCode(created) !== "EEXIST")
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The functions directory could not be created.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const stat = await lstat(directory, { bigint: true }).catch(
     (cause: unknown) => cause,
   );
   if (!isDirectoryStat(stat) || !hasFileIdentity(stat))
-    return err(
-      decompileInputError(
-        "output_directory",
-        "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export.",
-      ),
-    );
+    return err(functionsDirectoryIdentityError());
   resources.ownFunctionsDirectory(stat);
-  // umask can clear bits, and a parent setgid bit is inherited, so mkdir's
-  // 0700 is not always the mode on disk. macOS virtiofs shares assign a new
-  // inode when chmod changes that mode. Cleanup compares the owned identity,
-  // so a repair records the post-chmod directory only when it is still a real
-  // directory on this device. A symlink or a different device keeps the
-  // pre-chmod identity and is not removed.
   if (directoryPermissionMode(stat) === 0o700n) return ok(undefined);
   const secured = await chmod(directory, 0o700).catch(
     (cause: unknown) => cause,
   );
   if (secured !== undefined)
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The functions directory could not be secured.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const repaired = await lstat(directory, { bigint: true }).catch(
@@ -685,13 +626,7 @@ const prepareFunctionsDirectory = async (
     !hasFileIdentity(repaired) ||
     repaired.dev !== stat.dev
   )
-    return err(
-      decompileInputError(
-        "output_directory",
-        "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export.",
-      ),
-    );
+    return err(functionsDirectoryIdentityError());
   resources.ownFunctionsDirectory(repaired);
   return ok(undefined);
 };
@@ -733,15 +668,10 @@ const seedJournal = async (
     );
   if (seeded) return opened;
   return err(
-    decompileInputError(
-      "output_directory",
-      "The decompile journal could not be created.",
-      "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
-    ),
+    outputDirectoryAccessError("The decompile journal could not be created."),
   );
 };
 
-/** Absent on Windows, where the journal's lstat check is the only guard. */
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 
 const JOURNAL_FLAGS = {
@@ -749,7 +679,6 @@ const JOURNAL_FLAGS = {
   a: constants.O_WRONLY | constants.O_APPEND | NO_FOLLOW,
 } as const;
 
-/** The journal is never opened through a symlink: resume appends to it. */
 const openJournal = async (
   root: string,
   flag: "wx" | "a",
@@ -762,10 +691,8 @@ const openJournal = async (
   return isFileHandle(handle)
     ? ok(handle)
     : err(
-        decompileInputError(
-          "output_directory",
+        outputDirectoryAccessError(
           "The decompile journal could not be opened.",
-          "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
         ),
       );
 };
@@ -774,9 +701,7 @@ interface OpenedJournal {
   readonly records: Map<string, DecompileDirectoryFunctionRecord>;
   readonly written: Map<string, DecompileDirectoryFunctionRecord>;
   readonly paths: PathReservations;
-  /** Byte length of the newline-terminated lines. */
   readonly committedBytes: number;
-  /** Byte length of the journal file as read. */
   readonly journalBytes: number;
 }
 
@@ -789,11 +714,7 @@ const journalReadError = (cause: unknown): AnalysisInputError =>
         "Resume requires decompile-journal.jsonl in the output directory. An export stopped before its journal was written has no functions to keep; choose a new output directory, or remove this one if it is yours.",
         "Choose a new output_directory, or remove this one if it is yours, then retry.",
       )
-    : decompileInputError(
-        "output_directory",
-        "The decompile journal could not be read.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
-      );
+    : outputDirectoryAccessError("The decompile journal could not be read.");
 
 const readJournal = async (
   root: string,
@@ -834,7 +755,6 @@ const readJournalChunk = async (
   return bytes;
 };
 
-/** Bytes after the last newline belong to an interrupted append. */
 const findCommittedJournalBytes = async (
   handle: FileHandle,
   size: number,
@@ -864,14 +784,10 @@ const readOpenedJournal = async (
   const committedBytes = await findCommittedJournalBytes(handle, journalBytes);
   const records = new Map<string, DecompileDirectoryFunctionRecord>();
   const written = new Map<string, DecompileDirectoryFunctionRecord>();
-  // A path stays reserved by the first address that used it, even when that
-  // address's latest record no longer names it.
   const paths: PathReservations = {
     byPortablePath: new Map(),
     byAddress: new Map(),
   };
-  // Keep at most the committed record in progress and a read window. The
-  // writer has no journal-wide size bound; the framer uses Node's buffer limit.
   const lines = new Utf8NdjsonLineBuffer(() => bufferConstants.MAX_LENGTH);
   let header: DecompileJournalHeader | undefined;
   for (
@@ -912,7 +828,6 @@ const readOpenedJournal = async (
   return ok({ header, records, written, paths, committedBytes, journalBytes });
 };
 
-/** Resume needs both identities known. Two unknown digests are not a match. */
 const unknownIdentity = (
   header: DecompileJournalHeader,
   identity: ExportIdentity,
@@ -935,7 +850,6 @@ const unknownIdentity = (
   return undefined;
 };
 
-/** Identity components in the order presented to the caller. */
 const identityMismatches = (
   header: DecompileJournalHeader,
   identity: ExportIdentity,
@@ -952,10 +866,6 @@ const identityMismatches = (
     : ["provider version"]),
 ];
 
-/**
- * Report the concrete resume identity that differs. The request is valid, so
- * generic input-schema recovery would send the caller to the wrong boundary.
- */
 const journalIdentityMismatch = (
   header: DecompileJournalHeader,
   identity: ExportIdentity,
@@ -1014,13 +924,11 @@ const parseJson = (line: string): unknown => {
   }
 };
 
-/** Function file paths: each path has one owning address, each address keeps its first path. */
 interface PathReservations {
   readonly byPortablePath: Map<string, string>;
   readonly byAddress: Map<string, string>;
 }
 
-/** Generated and admitted function paths are ASCII; fold only their lookup key. */
 const portablePathKey = (path: string): string => path.toLowerCase();
 
 const reservePath = (
@@ -1044,7 +952,6 @@ const allocateFunctionPath = (
   const suffix = sha256Hex(address).slice(0, 8);
   let candidate = `${directory}/${base}-${suffix}.c`;
   let discriminator = 0;
-  // Terminates: `used` is finite.
   while (used.has(portablePathKey(candidate))) {
     discriminator += 1;
     candidate = `${directory}/${base}-${suffix}-${discriminator.toString(16)}.c`;
@@ -1060,17 +967,11 @@ const sanitizeAddress = (address: string): string => {
   return cleaned.length === 0 ? "function" : cleaned;
 };
 
-/** Private per-user parent of export lease sockets; it outlives individual runs. */
 const DECOMPILE_EXPORT_LEASE_DIRECTORY = join(
   "/tmp",
   `rea-decompile-${(process.getuid?.() ?? 0).toString()}`,
 );
 
-/**
- * Hold the output directory for this run. The lease names the directory by
- * device and inode, so two spellings of one directory share it, and it ends
- * when this process exits, so a crashed run leaves no lock behind.
- */
 const acquireExportLease = async (
   root: string,
   scope: RetainedResourceScope | undefined,
@@ -1088,10 +989,8 @@ const acquireExportLease = async (
   );
   if (!isDirectoryStat(stat) || !hasFileIdentity(stat))
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The output directory could not be inspected.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const leaseResources = new ArtifactResourceScope();
@@ -1110,13 +1009,11 @@ const acquireExportLease = async (
     return acquisition.acquired
       ? ok({ lease: acquisition.lease, identity: stat })
       : err(
-          new AnalysisResourceConstraintError(
+          occupiedHostCapacityConstraint(
             "decompile_all",
-            "capacity",
             `another decompile_all run (process ${acquisition.owner.processId.toString()}) is using this output directory`,
             { holder_process_id: acquisition.owner.processId },
             {
-              retryable: true,
               remediationAction:
                 "Wait for the other decompile_all run on this output directory to finish, then retry with resume.",
             },
@@ -1211,9 +1108,29 @@ const hasFileIdentity = (
   typeof value.dev === "bigint" &&
   typeof value.ino === "bigint";
 
+export const INDEX_CHUNK_CHARACTERS = 1 << 20;
+
+function* formatIndex(index: DecompileDirectoryIndex): Generator<string> {
+  const { functions, ...rest } = index;
+  const head = JSON.stringify({ ...rest, functions: [] }, null, 2);
+  if (functions.length === 0) {
+    yield `${head}\n`;
+    return;
+  }
+  let chunk = `${head.slice(0, -"[]\n}".length)}[\n`;
+  for (const [position, record] of functions.entries()) {
+    const text = JSON.stringify(record, null, 2).replaceAll("\n", "\n    ");
+    chunk += `${position === 0 ? "" : ",\n"}    ${text}`;
+    if (chunk.length < INDEX_CHUNK_CHARACTERS) continue;
+    yield chunk;
+    chunk = "";
+  }
+  yield `${chunk}\n  ]\n}\n`;
+}
+
 const writeOwnedIndex = async (
   root: string,
-  text: string,
+  text: Iterable<string>,
   resources: ExportResources,
 ): Promise<Result<void, AnalysisError>> => {
   try {
@@ -1235,7 +1152,6 @@ const writeOwnedIndex = async (
   }
 };
 
-/** Preserve the publisher's parsed failure and exact cleanup authority. */
 export const exportOutputFailure = (
   message: string,
   cause: unknown,
@@ -1260,7 +1176,6 @@ const isFileHandle = (value: unknown): value is FileHandle =>
 const isDirectoryStat = (value: unknown): boolean =>
   isStat(value) && value.isDirectory() && !value.isSymbolicLink();
 
-/** Permission bits, including set-id and sticky, from a bigint lstat. */
 const directoryPermissionMode = (value: unknown): bigint | undefined => {
   if (typeof value !== "object" || value === null || !("mode" in value))
     return undefined;

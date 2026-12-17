@@ -5,7 +5,6 @@ export const elfRecordFormats = [
   { bits: 64, littleEndian: true },
 ] as const;
 
-/** Prepare a header view with padding on both sides and six unsigned values. */
 export const elfHeaderRecordFixture = (length: number, wide: boolean) => {
   const backing = Buffer.alloc(length + 19, 0xa5);
   const bytes = new Uint8Array(backing.buffer, backing.byteOffset + 7, length);
@@ -28,4 +27,33 @@ export const elfHeaderRecordFixture = (length: number, wide: boolean) => {
         0x77777777n,
       ];
   return { backing, bytes, view, values };
+};
+
+export const alignTo = (value: number, alignment: number): number =>
+  Math.ceil(value / alignment) * alignment;
+
+export const notePadding = (declared: number): number =>
+  declared === 8 ? 8 : 4;
+
+export const elfNote = (
+  owner: string,
+  type: number,
+  descriptor: Buffer,
+  little = true,
+  alignment = 4,
+): Buffer => {
+  const name = Buffer.from(`${owner}\0`, "latin1");
+  const pad = notePadding(alignment);
+  const descOff = alignTo(12 + name.length, pad);
+  const bytes = Buffer.alloc(alignTo(descOff + descriptor.length, pad));
+  const write = (value: number, offset: number) =>
+    little
+      ? bytes.writeUInt32LE(value, offset)
+      : bytes.writeUInt32BE(value, offset);
+  write(name.length, 0);
+  write(descriptor.length, 4);
+  write(type, 8);
+  name.copy(bytes, 12);
+  descriptor.copy(bytes, descOff);
+  return bytes;
 };

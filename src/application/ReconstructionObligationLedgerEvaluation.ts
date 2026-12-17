@@ -1,4 +1,4 @@
-import { appendToMapList } from "../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../domain/appendToMapList.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { ReconstructionObligationSources } from "./ReconstructionObligationLedgerRequest.js";
 import {
@@ -42,13 +42,7 @@ type Binding = NonNullable<ReconstructionObligation["binding"]>;
 
 const groupByObligation = <T extends { readonly obligation_id: string }>(
   entries: readonly T[],
-): ReadonlyMap<string, readonly T[]> => {
-  const groups = new Map<string, T[]>();
-  for (const entry of entries) {
-    appendToMapList(groups, entry.obligation_id, entry);
-  }
-  return groups;
-};
+) => groupByNonNullKey(entries, ({ obligation_id }) => obligation_id);
 
 interface EvaluationContext {
   readonly candidates: ReadonlyMap<string, ReconstructionObligationCandidate>;
@@ -264,8 +258,6 @@ const evaluateBinding = (
       "missing-parser-type",
       "This boundary requires an explicit parser, schema, and domain type.",
     );
-  // Optional fixture kinds are retained and linked too, so their Evidence
-  // references must resolve even though only required kinds close the claim.
   for (const fixture of binding.fixtures)
     for (const evidenceId of fixture.evidence_ids)
       if (!context.evidence.has(evidenceId))

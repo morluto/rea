@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { isUtf8 } from "node:buffer";
 
@@ -13,6 +14,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
@@ -37,7 +39,6 @@ const endpointVersionSchema = z.object({
   webSocketDebuggerUrl: z.string().min(1),
 });
 
-/** Default per-response bounds for loopback CDP discovery documents. The byte budget has no runtime override. */
 const CDP_DISCOVERY_RESPONSE_LIMITS = {
   bytes: 8 * 1024 * 1024,
   timeoutMs: CDP_DISCOVERY_RESPONSE_TIMEOUT_MS,
@@ -61,8 +62,12 @@ const discoveryTimeout = (
   );
   return new BrowserObservationError(operation, "timeout", {
     detail: recovery.userMessage,
-    remediationAction: recovery.remediationAction,
-    limit: recovery.limit,
+    ...(recovery.limit !== undefined
+      ? {
+          limit: recovery.limit,
+          deadlineRecoveryContext: recovery.deadlineRecoveryContext,
+        }
+      : { remediationAction: recovery.remediationAction }),
   });
 };
 
@@ -71,19 +76,16 @@ interface CdpDiscoveryResponseLimits {
   readonly timeoutMs: number;
 }
 
-/** Validated direct CDP WebSocket bound to one discovered page target. */
 interface CdpPageWebSocketEndpoint {
   readonly scope: "page";
   readonly targetId: string;
   readonly url: string;
 }
 
-/** Validated CDP discovery socket and its command-routing scope. */
 export type CdpWebSocketEndpoint =
   | { readonly scope: "browser"; readonly url: string }
   | CdpPageWebSocketEndpoint;
 
-/** Bounded discovery target with an optional validated direct transport. */
 export interface CdpEndpointTarget {
   readonly id: string;
   readonly type: string;
@@ -107,7 +109,6 @@ export interface CdpEndpointDiscovery {
   readonly targets: readonly CdpEndpointTarget[];
 }
 
-/** Read CDP discovery endpoints without following redirects. */
 export const discoverCdpEndpoint = async (
   endpoint: string,
   operation: BrowserObservationOperation,
@@ -165,11 +166,6 @@ export const discoverCdpEndpoint = async (
   };
 };
 
-/**
- * Run browser-socket discovery work, including its WebSocket handshake, under
- * the HTTP discovery deadline. Reaching the deadline is a timeout, not a
- * caller cancellation, so the internal abort is not carried as its cause.
- */
 export const withCdpDiscoveryDeadline = async <T>(
   operation: BrowserObservationOperation,
   signal: AbortSignal | undefined,
@@ -186,13 +182,14 @@ export const withCdpDiscoveryDeadline = async <T>(
     deadline.abort(reason);
   };
   const onCallerAbort = (): void => {
-    if (signal?.aborted === true) abort("caller", signal.reason);
+    if (isAborted(signal)) abort("caller", signal.reason);
   };
   const timer = setTimeout(
     () => abort("deadline", new Error("CDP discovery deadline exceeded")),
     timeoutMs,
   );
-  signal?.addEventListener("abort", onCallerAbort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, onCallerAbort);
   onCallerAbort();
   try {
     return await work(deadline.signal);
@@ -203,7 +200,6 @@ export const withCdpDiscoveryDeadline = async <T>(
       if (abortSource === "deadline")
         throw discoveryTimeout(operation, timeoutMs, "browser-socket");
     }
-    // A concrete failure produced before cancellation remains authoritative.
     if (cause instanceof AnalysisError) {
       if (
         abortSource === "deadline" &&
@@ -216,15 +212,10 @@ export const withCdpDiscoveryDeadline = async <T>(
     throw cause;
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", onCallerAbort);
+    listener?.[Symbol.dispose]();
   }
 };
 
-/**
- * Read discovery facts over a browser socket that has no HTTP discovery.
- * Each reply is bounded by the connection's protocol message limit; callers
- * apply the discovery deadline through `signal`.
- */
 export const discoverCdpBrowserSocket = async (
   connection: Pick<CdpConnection, "send">,
   url: string,
@@ -265,10 +256,6 @@ export const discoverCdpBrowserSocket = async (
   };
 };
 
-/**
- * Discovery answers the same question over HTTP and over a browser socket, so
- * a malformed discovery reply is an invalid endpoint response on both paths.
- */
 const discoveryReply = async <Reply>(
   reply: Promise<Reply>,
   operation: BrowserObservationOperation,
@@ -289,7 +276,6 @@ const sanitizeTargetTitle = (value: string, targetUrl: string): string => {
   try {
     url = new URL(value);
   } catch (cause: unknown) {
-    // Non-URL titles fall back to alias redaction.
     void cause;
     return sanitizeTargetUrlAlias(value, targetUrl);
   }
@@ -303,7 +289,6 @@ const sanitizeTargetUrlAlias = (value: string, targetUrl: string): string => {
   try {
     parsed = new URL(targetUrl);
   } catch (cause: unknown) {
-    // Without a parseable target URL there is nothing to redact.
     void cause;
     return value;
   }
@@ -327,7 +312,6 @@ const sanitizeSameOriginTitleUrl = (candidate: string, target: URL): string => {
         ? new URL(`${target.protocol}//${candidate}`)
         : new URL(candidate, target.origin);
   } catch (cause: unknown) {
-    // Unparseable candidates are preserved verbatim.
     void cause;
     return candidate;
   }
@@ -340,7 +324,6 @@ const sanitizeSameOriginTitleUrl = (candidate: string, target: URL): string => {
 const escapeRegExp = (value: string): string =>
   value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
-/** Select a browser attachment socket or a direct socket for one page target. */
 export const cdpTargetWebSocket = (
   discovery: CdpEndpointDiscovery,
   target: CdpEndpointTarget,
@@ -351,7 +334,6 @@ export const cdpTargetWebSocket = (
   throw new BrowserObservationError(operation, "invalid_endpoint_response");
 };
 
-/** Report whether discovery contains a validated transport for one target. */
 export const hasCdpTargetWebSocket = (
   discovery: CdpEndpointDiscovery,
   target: CdpEndpointTarget,
@@ -368,7 +350,6 @@ const availableCdpTargetWebSocket = (
     : undefined;
 };
 
-/** Parse one CDP discovery value through its exact boundary schema. */
 export const parseCdpEndpointValue = <Output>(
   schema: z.ZodType<Output>,
   input: unknown,
@@ -455,13 +436,11 @@ const targetWebSocket = (
       ? { webSocket }
       : {};
   } catch (cause: unknown) {
-    // Endpoint validation failures mean no validated transport exists.
     void cause;
     return {};
   }
 };
 
-/** Read one loopback CDP discovery document without redirects. */
 export const readCdpJson = async (
   url: URL,
   operation: BrowserObservationOperation,
@@ -469,7 +448,7 @@ export const readCdpJson = async (
   limits: CdpDiscoveryResponseLimits = CDP_DISCOVERY_RESPONSE_LIMITS,
 ): Promise<unknown> =>
   await new Promise((resolve, reject) => {
-    if (signal?.aborted === true) {
+    if (isAborted(signal)) {
       reject(cancelledBy(operation, signal));
       return;
     }
@@ -477,13 +456,12 @@ export const readCdpJson = async (
     let request_: ClientRequest | undefined;
     let timer: NodeJS.Timeout | undefined;
     let settled = false;
-    const removeAbort = (): void =>
-      signal?.removeEventListener("abort", onAbort);
+    let subscription: ReturnType<typeof addAbortListener> | undefined;
     const finish = (error?: Error, value?: unknown): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
-      removeAbort();
+      subscription?.[Symbol.dispose]();
       if (error !== undefined) {
         reject(error);
         response?.destroy();
@@ -491,7 +469,7 @@ export const readCdpJson = async (
       } else resolve(value);
     };
     const onAbort = (): void => {
-      if (signal?.aborted === true) finish(cancelledBy(operation, signal));
+      if (isAborted(signal)) finish(cancelledBy(operation, signal));
     };
     request_ = request(
       url,
@@ -573,7 +551,7 @@ export const readCdpJson = async (
     request_.on("error", (cause: unknown) =>
       finish(endpointFailure(cause, operation, signal)),
     );
-    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal !== undefined) subscription = addAbortListener(signal, onAbort);
     onAbort();
     if (settled) return;
     timer = setTimeout(
@@ -589,7 +567,7 @@ const endpointFailure = (
   signal?: AbortSignal,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
-  if (signal?.aborted === true) return cancelledBy(operation, signal);
+  if (isAborted(signal)) return cancelledBy(operation, signal);
   return new BrowserObservationError(operation, "endpoint_unreachable", {
     cause,
   });

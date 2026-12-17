@@ -6,7 +6,6 @@ import { AndroidAnalysisService } from "../../../src/application/android/Android
 import type { ProviderProcessHandle } from "../../../src/process/ProviderProcess.js";
 import { createJadxProtocolFixture } from "./jadx.js";
 
-/** Simulated process events around the real SDK, provider, admission and workspace owners. */
 class StartupProcess extends EventEmitter implements ProviderProcessHandle {
   readonly pid = 1;
   readonly stdout = new PassThrough();

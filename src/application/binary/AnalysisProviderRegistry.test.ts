@@ -123,7 +123,6 @@ it("reports a missing Linux ps as one candidate's unavailability and keeps the o
   const gamma = candidate("gamma").provider;
   const refused: AnalysisProviderCandidate = {
     ...base,
-    // Mirrors a provider adapter re-attributing the refusal to its own operation.
     inspectReadinessSnapshot: () => {
       throw new AnalysisCapabilityUnavailableError(
         "process-ownership",
@@ -224,7 +223,6 @@ describe("inspection without deep binding", () => {
       value: {
         binding: null,
         selectionState: "unbound",
-        // No deep profile was resolved, so the record must say why.
         unboundReason: "auxiliary-inspection",
       },
     });
@@ -240,8 +238,6 @@ describe("inspection without deep binding", () => {
       "auto",
       () => false,
     );
-    // Two eligible providers: the target is admitted without a binding and the
-    // tie is reported as a pending choice rather than rejected as ambiguity.
     expect(await registry.select(DATABASE_TARGET)).toMatchObject({
       ok: true,
       value: {
@@ -281,8 +277,6 @@ describe("analysis provider registry: selection failures", () => {
 
     const pending = await registry.select(DATABASE_TARGET);
     if (!pending.ok) throw pending.error;
-    // The tie is admitted without a binding; unconfigured engines stay
-    // ineligible instead of being offered as choices.
     expect(pending.value).toMatchObject({
       requestedProviderId: "auto",
       selectionState: "selection_required",
@@ -294,8 +288,6 @@ describe("analysis provider registry: selection failures", () => {
         { provider: { id: "kuna" }, eligibility: "ineligible" },
       ],
     });
-    // The typed deep-operation error keeps the admitted choices and the
-    // unconfigured rejections apart.
     expect(
       projectAnalysisError(
         registry.unboundOperationError("address_name", pending.value),
@@ -721,7 +713,6 @@ describe("analysis provider registry: rejection diagnostics", () => {
                 providerId: "alpha",
                 origin: "availability",
                 code: "version_unresolved",
-                // doctor cannot check this provider, so it is not offered.
                 remediation: expect.not.stringContaining(
                   "rea doctor",
                 ) as unknown,
@@ -857,7 +848,6 @@ describe("analysis provider registry: rejection origins", () => {
     expect(projected.message).toBe(
       "No analysis tool that can open this file is set up on this computer yet.",
     );
-    // The recovery offers only providers this host can run, and asks first.
     const action = projected.remediation.action ?? "";
     expect(action).toContain(
       "Providers that can run on this host: alpha: Repair the fixture provider. gamma: Repair the fixture provider.",
@@ -978,7 +968,6 @@ describe("analysis provider registry: rejection origins", () => {
         origin: string;
         code: string;
       }[];
-      // Setting up a provider that refuses this file cannot help.
       const action = projected.remediation.action ?? "";
       expect(action).toContain("Providers that can run on this host: alpha:");
       expect(action).not.toContain("gamma:");
@@ -1104,7 +1093,6 @@ describe("analysis provider registry: profile and cleanup failures", () => {
 
 describe("analysis provider registry: agent-driven selection", () => {
   it("admits a target for explicit selection when two providers are eligible", async () => {
-    // Registration order must not affect the admitted state or the reporting.
     for (const providers of [
       [candidate("beta"), candidate("alpha")],
       [candidate("alpha"), candidate("beta")],
@@ -1214,7 +1202,6 @@ describe("analysis provider registry: agent-driven selection", () => {
     for (const fixture of [unavailable, unresolved, invalid])
       expect(fixture.created).toEqual([]);
 
-    // A prerequisite or profile failure is not the same as awaiting a choice.
     expect(
       registry.unboundOperationError("address_name", selected.value),
     ).toMatchObject({ reason: "provider_unavailable" });
@@ -1250,7 +1237,6 @@ describe("analysis provider registry: selection precedence", () => {
       "beta",
     );
 
-    // An explicit concrete request wins over the configured preference.
     expect(await registry.select(DATABASE_TARGET, "alpha")).toMatchObject({
       ok: true,
       value: {
@@ -1261,7 +1247,6 @@ describe("analysis provider registry: selection precedence", () => {
         },
       },
     });
-    // The configured preference wins when the request omits a selector.
     expect(await registry.select(DATABASE_TARGET)).toMatchObject({
       ok: true,
       value: {
@@ -1272,7 +1257,6 @@ describe("analysis provider registry: selection precedence", () => {
         },
       },
     });
-    // An explicit `auto` still asks REA to decide, so it reports the tie.
     expect(await registry.select(DATABASE_TARGET, "auto")).toMatchObject({
       ok: true,
       value: {
@@ -1477,8 +1461,6 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
       message: refusal.message,
-      // The refusal's recovery comes from the target-failure table and names
-      // the operation the refusing provider points to.
       remediation: {
         action: expect.stringContaining("Use open_binary for this target."),
       },

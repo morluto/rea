@@ -2,11 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
-import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
@@ -56,9 +55,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       document = response.structuredContent;
     }
-    const { graph } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(document).normalized_result;
+    const { graph } = parseApplicationResult(document);
     expect(
       graph.nodes
         .filter(({ node_id }) => graph.root_node_ids.includes(node_id))
@@ -98,9 +95,7 @@ cliTest(
       arguments: ["analyze-javascript-application", root, "--json"],
     });
     expect(response.exitCode, response.stderr).toBe(0);
-    const { graph } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(response.json).normalized_result;
+    const { graph } = parseApplicationResult(response.json);
     expect(
       graph.nodes
         .filter(({ node_id }) => graph.root_node_ids.includes(node_id))

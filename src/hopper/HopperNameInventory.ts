@@ -11,10 +11,6 @@ const isLegacyObjcClassObjectLabel = (value: string): boolean =>
     LEGACY_OBJC_CLASS_LABEL_PREFIX.length +
       LEGACY_OBJC_CLASS_LABEL_SUFFIX.length;
 
-/**
- * Tag Hopper's stripped class-object labels while retaining their exact text.
- * The rows are a `list_names` reply already validated by its reply contract.
- */
 export const projectHopperNameInventory = (
   rows: HopperReply<"list_names">,
 ): { readonly result: JsonValue; readonly changed: boolean } => {

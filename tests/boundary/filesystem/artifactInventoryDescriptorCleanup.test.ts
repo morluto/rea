@@ -19,14 +19,9 @@ const injected = vi.hoisted(() => ({
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      injected.opened?.(args[0], handle);
-      return handle;
-    },
-  };
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
+  return withObservedOpens(actual, injected);
 });
 
 it.each(
@@ -243,7 +238,6 @@ it("classifies root ASAR, UDIF and raw DMG signatures across controlled short re
     [dmgPath, dmgBytes, "dmg"],
     [rawDmgPath, rawDmgBytes, "dmg"],
   ] as const) {
-    // Target admission opens the canonical path; inventory opens the input.
     openedPaths = [path, await realpath(path)];
     descriptors.length = 0;
     largestActualRead = 0;
@@ -258,7 +252,6 @@ it("classifies root ASAR, UDIF and raw DMG signatures across controlled short re
     expect(descriptors).toHaveLength(1);
     expect(descriptors[0]?.fd).toBe(-1);
 
-    // Target admission must observe the same signature under short reads.
     descriptors.length = 0;
     largestActualRead = 0;
     expect(await parseBinaryTarget(path)).toMatchObject({

@@ -1,6 +1,7 @@
-import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import {
   DT_FLAGS,
   DT_FLAGS_1,
@@ -15,8 +16,11 @@ import {
   DT_SYMTAB,
   walkElfDynamicTable,
 } from "../../domain/elfDynamicEntry.js";
-import { validateElfSectionTableFields } from "../../domain/elfDeclaredRanges.js";
-import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
+import {
+  elfHeaderTableBatches,
+  readElfTableDeclarations,
+} from "../../domain/elfDeclaredRanges.js";
+import { requireElfMagic } from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -30,7 +34,6 @@ import {
   readElfProgramHeader,
   type ElfLoadMappings,
 } from "../../domain/elfProgramHeader.js";
-import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclarations.js";
 import { readElfSectionHeader } from "../../domain/elfSectionHeader.js";
 import {
   elfStringTableText,
@@ -63,6 +66,7 @@ import {
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as fail,
   BinaryMappingFailure,
   BinaryReader,
   createFileMappingIndex,
@@ -85,6 +89,7 @@ const ET_REL = 1;
 const ET_EXEC = 2;
 const ET_DYN = 3;
 const ET_CORE = 4;
+const SHT_HASH = 5;
 const SHT_DYNSYM = 11;
 const SHT_GNU_HASH = 0x6ffffff6;
 const SHT_GNU_VERDEF = 0x6ffffffd;
@@ -98,10 +103,6 @@ const DT_VERNEED = 0x6ffffffen;
 const DT_VERNEEDNUM = 0x6fffffffn;
 const VER_FLG_BASE = 1;
 const VER_FLG_WEAK = 2;
-/**
- * Tags whose value is a virtual address. ELF64 addresses may exceed
- * Number.MAX_SAFE_INTEGER, so they stay bigint until a PT_LOAD maps them.
- */
 const ADDRESS_DYNAMIC_TAGS = new Set([
   DT_HASH,
   DT_STRTAB,
@@ -163,12 +164,6 @@ interface SectionFacts {
   readonly info: number;
   readonly entrySize: number;
 }
-
-const fail = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
-
-const hex = (value: number | bigint): string => `0x${value.toString(16)}`;
 
 const asNumber = (value: bigint, label: string): number => {
   if (value > BigInt(Number.MAX_SAFE_INTEGER))
@@ -283,10 +278,6 @@ type CString =
       readonly location: null;
     };
 
-/**
- * Longest ELF string scanned for its terminator. Each string is hashed and
- * serialized as one JSON value, so this also bounds its escaped expansion.
- */
 const ELF_STRING_SCAN_BYTES = 65536;
 
 const unreadString = (limited: boolean): string =>
@@ -310,11 +301,6 @@ const unreadDynamicString = (
   return `${field} ${unreadString(observed.state === "scan-limit")}${table}`;
 };
 
-/**
- * Dynamic string table reads share one scan and retained-text budget fixed by
- * the admitted image length. Each offset is scanned and decoded once; every
- * retained reference is charged, because each one is serialized again.
- */
 class DynamicStrings {
   readonly #cache = new Map<number, CString>();
   readonly #scanned: Budget;
@@ -339,7 +325,6 @@ class DynamicStrings {
     );
   }
 
-  /** Charge text a report row repeats from an already decoded string. */
   retain(...values: readonly (string | null)[]): void {
     for (const value of values)
       if (value !== null) this.#charge("retained", value.length);
@@ -414,7 +399,6 @@ const searchPath = function* (
     });
     return null;
   }
-  // The split entries repeat the raw string's bytes in the report.
   strings.retain(observed.name);
   return {
     raw: observed.name,
@@ -441,7 +425,6 @@ const mapAddress = (
   }
 };
 
-/** File-offset end of the PT_LOAD mapping that contains a virtual address. */
 const startingLoadFileEnd = (
   mappings: ElfLoadMappings,
   address: bigint,
@@ -459,10 +442,6 @@ interface SectionAdmission {
   readonly table: SectionFacts | undefined;
 }
 
-/**
- * Admit the section declaration at the agreed start, then check its table
- * extent. A conflicting extent does not invalidate the section header's links.
- */
 const agreedSection = (
   section: SectionFacts | undefined,
   declared: bigint | undefined,
@@ -488,7 +467,6 @@ const agreedSection = (
         mapped.ok ||
         (mapped.error.reason === "unmapped" && !mapped.error.overlapsZeroFill)
       )
-        // A plain gap still allows recovery from the section's file bytes.
         return { declaration, table: section };
     }
   }
@@ -522,11 +500,6 @@ const hashSectionInFile = (
   return false;
 };
 
-/**
- * Section headers are optional and can declare bytes the file does not hold.
- * Only the part inside the file is a table or a report location. A table that
- * starts past the end has no usable part, so its dynamic declaration is used.
- */
 const tableFromSection = (
   section: SectionFacts | undefined,
   fileBytes: number,
@@ -564,7 +537,6 @@ const tableFromVirtual = (
 
 const GNU_VERSYM_SLOT_BYTES = 2;
 
-/** Keep complete leading slots in one proven file translation. */
 const tableFromMappedVersym = (
   mappings: IndexedElfLoadMappings,
   address: bigint | undefined,
@@ -607,13 +579,7 @@ const checkElfRange = (
   size: number,
   label: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
-    offset > fileSize
-  )
+  if (!isSafeByteRange(offset, size) || offset > fileSize)
     throw new BinaryFormatFailure(
       "malformed",
       `${label} range is truncated or outside the file`,
@@ -768,7 +734,11 @@ const readHashCount = function* (
     if (next.value === undefined) {
       yield { kind: "yield" };
       next = steps.next(checkpoint);
-    } else next = steps.next(yield* read(next.value));
+    } else {
+      const offset =
+        typeof next.value === "object" ? next.value.offset : next.value;
+      next = steps.next(yield* read(offset));
+    }
   }
   const count = next.value;
   if (count.ok) return count.value;
@@ -819,8 +789,6 @@ const prepareVersionTable = (
     if (address === undefined) return null;
     const offset = mapAddress(mappings, address, 16);
     if (offset === null) return null;
-    // Without a section header the table extent is unknown; keep every later
-    // record read inside the PT_LOAD mapping that admitted the table start.
     const end = startingLoadFileEnd(mappings, address);
     if (end === null) return null;
     const prefix = mappings
@@ -904,7 +872,6 @@ const emptyInventory = (
   limitations: [...STATIC_LIMITATIONS],
 });
 
-/** Decode PT_DYNAMIC, GNU versions, and undefined .dynsym imports from one ELF image. */
 const parseElfDependenciesCore = function* (
   fileSize: number,
   artifact: Artifact,
@@ -916,9 +883,17 @@ const parseElfDependenciesCore = function* (
     Math.min(fileSize, 64),
     "ELF header",
   );
-  const fixed = readElfFixedHeader(headerBytes, fileSize);
-  if (!fixed.ok) return fail(fixed.error);
-  const header = fixed.value;
+  requireElfMagic(headerBytes);
+  const declarations = readElfTableDeclarations(headerBytes, fileSize);
+  let declaration = declarations.next();
+  while (!declaration.done) {
+    const { offset, size } = declaration.value;
+    declaration = declarations.next(
+      yield* readElfRange(fileSize, offset, size, "ELF extended section zero"),
+    );
+  }
+  if (!declaration.value.ok) return fail(declaration.value.error);
+  const { header, programs, sections } = declaration.value.value;
   const type = header.type;
   if (type === ET_REL)
     fail(
@@ -930,28 +905,16 @@ const parseElfDependenciesCore = function* (
     );
   if (type !== ET_EXEC && type !== ET_DYN)
     fail(`ELF type ${String(type)} is not a loadable ET_EXEC or ET_DYN image.`);
-  const raw = readElfRawTableDeclarations(headerBytes, header);
-  if (!raw.ok) return fail(raw.error.message);
-  const sectionTable = validateElfSectionTableFields(raw.value);
-  if (!sectionTable.ok) return fail(sectionTable.error);
-  const { programs, sections } = raw.value;
   if (
     programs.offset > BigInt(Number.MAX_SAFE_INTEGER) ||
     sections.offset > BigInt(Number.MAX_SAFE_INTEGER)
   )
-    fail("ELF offset or size exceeds a safe integer.");
-  const phoff = Number(programs.offset);
+    return fail("ELF offset or size exceeds a safe integer.");
   const shoff = Number(sections.offset);
   const phentsize = programs.width;
   const phnum = programs.count;
   const shentsize = sections.width;
   const shnum = sections.count;
-  const shstrndx = sections.namesIndex;
-  if (phnum === 0xffff || shstrndx === 0xffff)
-    throw new BinaryFormatFailure(
-      "unsupported",
-      "ELF extended numbering is unsupported.",
-    );
   const bits = header.elfClass;
   const little = header.byteOrder === "little";
   const window = createElfWindowReader(fileSize, little);
@@ -964,45 +927,50 @@ const parseElfDependenciesCore = function* (
     type_name: elfObjectTypeName(type),
   };
   if (phnum === 0) fail("ELF image has no program headers.");
-  if (phentsize < (bits === 64 ? 56 : 32))
-    fail("ELF program header width is invalid.");
-  const programHeaders = yield* readElfRange(
-    fileSize,
-    phoff,
-    phnum * phentsize,
-    "ELF program headers",
-  );
   const fileBacked: FileMapping[] = [];
   const zeroFills: ZeroFillMapping[] = [];
   let interp: Range | null = null;
   let dynamic: Range | null = null;
-  for (let index = 0; index < phnum; index += 1) {
-    const parsedProgram = readElfProgramHeader(
-      programHeaders.subarray(index * phentsize, index * phentsize + phentsize),
-      bits,
-      little,
+  for (const batch of elfHeaderTableBatches(programs)) {
+    if (batch.index !== 0) yield { kind: "yield" };
+    const programHeaders = yield* readElfRange(
+      fileSize,
+      batch.offset,
+      batch.size,
+      "ELF program headers",
     );
-    if (!parsedProgram.ok) return fail(parsedProgram.error.message);
-    const program = parsedProgram.value;
-    if (program.type === PT_INTERP) {
-      if (interp !== null) fail("Multiple PT_INTERP segments are ambiguous");
-      interp = fileRange(program.offset, program.fileSize, "PT_INTERP");
-      continue;
+    for (let index = 0; index < batch.count; index += 1) {
+      const parsedProgram = readElfProgramHeader(
+        programHeaders.subarray(
+          index * phentsize,
+          index * phentsize + phentsize,
+        ),
+        bits,
+        little,
+      );
+      if (!parsedProgram.ok) return fail(parsedProgram.error.message);
+      const program = parsedProgram.value;
+      if (program.type === PT_INTERP) {
+        if (interp !== null) fail("Multiple PT_INTERP segments are ambiguous");
+        interp = fileRange(program.offset, program.fileSize, "PT_INTERP");
+        continue;
+      }
+      if (program.type === PT_DYNAMIC) {
+        if (dynamic !== null)
+          fail("Multiple PT_DYNAMIC segments are ambiguous");
+        dynamic = fileRange(program.offset, program.fileSize, "PT_DYNAMIC");
+        continue;
+      }
+      if (program.type !== PT_LOAD) continue;
+      const admitted = admitElfLoadSegment(program, bits);
+      if (!admitted.ok) return fail(admitted.error.message);
+      const range = fileRange(program.offset, program.fileSize, "PT_LOAD");
+      if (range.bytes > 0)
+        checkElfRange(fileSize, range.offset, range.bytes, "PT_LOAD");
+      const spans = elfLoadSpans(program);
+      if (spans.fileBacked !== undefined) fileBacked.push(spans.fileBacked);
+      if (spans.zeroFill !== undefined) zeroFills.push(spans.zeroFill);
     }
-    if (program.type === PT_DYNAMIC) {
-      if (dynamic !== null) fail("Multiple PT_DYNAMIC segments are ambiguous");
-      dynamic = fileRange(program.offset, program.fileSize, "PT_DYNAMIC");
-      continue;
-    }
-    if (program.type !== PT_LOAD) continue;
-    const admitted = admitElfLoadSegment(program, bits);
-    if (!admitted.ok) return fail(admitted.error.message);
-    const range = fileRange(program.offset, program.fileSize, "PT_LOAD");
-    if (range.bytes > 0)
-      checkElfRange(fileSize, range.offset, range.bytes, "PT_LOAD");
-    const spans = elfLoadSpans(program);
-    if (spans.fileBacked !== undefined) fileBacked.push(spans.fileBacked);
-    if (spans.zeroFill !== undefined) zeroFills.push(spans.zeroFill);
   }
   let mappingIndex: FileMappingIndex | undefined;
   const mappings: IndexedElfLoadMappings = {
@@ -1076,12 +1044,9 @@ const parseElfDependenciesCore = function* (
     shnum,
     shentsize,
   );
-  const sectionsByType = keyedBy(sectionFacts, (section) => section.type);
-  // A repeated section type names no single table; like a disagreeing
-  // header, it leaves the dynamic-table declaration in charge.
   const sectionOfType = (type: number, label: string) => {
-    const selected = uniqueKeyed(sectionsByType, type);
-    if (selected.ok) return selected.value;
+    const selected = sectionFacts.get(type);
+    if (selected !== null) return selected;
     issues.push({
       code: "malformed_entry",
       location: hex(shoff),
@@ -1112,9 +1077,18 @@ const parseElfDependenciesCore = function* (
     );
   const strsz = unique.get(DT_STRSZ);
   const linkedStrings =
-    symbolDeclaration === undefined
+    symbolDeclaration === undefined || symbolDeclaration.link >= shnum
       ? undefined
-      : sectionFacts[symbolDeclaration.link];
+      : readSectionFacts(
+          yield* readElfRange(
+            fileSize,
+            shoff + symbolDeclaration.link * shentsize,
+            shentsize,
+            "ELF linked string-table header",
+          ),
+          bits,
+          little,
+        );
   const stringSection = linkedStrings?.type === 3 ? linkedStrings : undefined;
   const { table: dynstrSection } = agreedSection(
     stringSection,
@@ -1131,7 +1105,7 @@ const parseElfDependenciesCore = function* (
     ".gnu.version_r",
   );
   const verdefSection = sectionOf(SHT_GNU_VERDEF, DT_VERDEF, ".gnu.version_d");
-  const hashSection = sectionOf(5, DT_HASH, ".hash");
+  const hashSection = sectionOf(SHT_HASH, DT_HASH, ".hash");
   const gnuHashSection = sectionOf(SHT_GNU_HASH, DT_GNU_HASH, ".gnu.hash");
   const strtab = addresses.get(DT_STRTAB);
   const mappedStrings =
@@ -1145,8 +1119,6 @@ const parseElfDependenciesCore = function* (
         );
   const mappingFailure =
     mappedStrings?.ok === false ? mappedStrings.error : undefined;
-  // A section can recover an unmapped span, but cannot provide file bytes
-  // where the load mapping supplies zeros or conflicts.
   const ambiguousStrings =
     mappingFailure?.reason === "ambiguous" ||
     (mappingFailure?.reason === "unmapped" &&
@@ -1253,8 +1225,6 @@ const parseElfDependenciesCore = function* (
     issues,
     chargeVersion,
   );
-  // Elf32_Sym and Elf64_Sym have fixed widths, so a DT_SYMENT or .dynsym
-  // sh_entsize that disagrees is reported and never used to stride the table.
   const symbolEntrySize = elfSymbolSize(bits);
   if (syment !== undefined && syment !== symbolEntrySize)
     issues.push({
@@ -1390,7 +1360,6 @@ const parseElfDependenciesCore = function* (
   };
 };
 
-/** Decode PT_DYNAMIC, GNU versions, and undefined .dynsym imports positionally over a handle. */
 export const parseElfDependenciesFromHandle = async (
   source: PrefixedByteSource,
   artifact: Artifact,
@@ -1481,11 +1450,35 @@ const parseInterpreter = function* (
         location: hex(interp.offset),
         message: cause.message,
       });
-      // The declared range is outside the file, so it is not a report location.
       return { status: "unreadable", path: null, location: null };
     }
     throw cause;
   }
+};
+
+const readSectionFacts = (
+  bytes: Buffer,
+  bits: 32 | 64,
+  little: boolean,
+): SectionFacts => {
+  const parsed = readElfSectionHeader(bytes, bits, little);
+  if (!parsed.ok) return fail(parsed.error.message);
+  const section = parsed.value;
+  if (
+    section.offset > BigInt(Number.MAX_SAFE_INTEGER) ||
+    section.size > BigInt(Number.MAX_SAFE_INTEGER) ||
+    section.entrySize > BigInt(Number.MAX_SAFE_INTEGER)
+  )
+    fail("ELF section offset or size exceeds a safe integer.");
+  return {
+    type: section.type,
+    offset: Number(section.offset),
+    size: Number(section.size),
+    address: section.address,
+    link: section.link,
+    info: section.info,
+    entrySize: Number(section.entrySize),
+  };
 };
 
 const readSections = function* (
@@ -1495,40 +1488,42 @@ const readSections = function* (
   shoff: number,
   shnum: number,
   shentsize: number,
-): ElfDependencySteps<SectionFacts[]> {
-  if (shnum === 0) return [];
-  if (shentsize < (bits === 64 ? 64 : 40))
-    fail("ELF section header width is invalid.");
-  const sectionHeaders = yield* readElfRange(
-    fileSize,
-    shoff,
-    shnum * shentsize,
-    "ELF section headers",
-  );
-  const found: SectionFacts[] = [];
-  for (let index = 0; index < shnum; index += 1) {
-    const parsed = readElfSectionHeader(
-      sectionHeaders.subarray(index * shentsize, index * shentsize + shentsize),
-      bits,
-      little,
+): ElfDependencySteps<Map<number, SectionFacts | null>> {
+  // Keep only consumed table kinds. A null records ambiguity without retaining
+  // every duplicate; linked strings keep their original section index.
+  const kinds = new Set([
+    SHT_HASH,
+    SHT_DYNSYM,
+    SHT_GNU_HASH,
+    SHT_GNU_VERDEF,
+    SHT_GNU_VERNEED,
+    SHT_GNU_VERSYM,
+  ]);
+  const found = new Map<number, SectionFacts | null>();
+  for (const batch of elfHeaderTableBatches({
+    offset: BigInt(shoff),
+    count: shnum,
+    width: shentsize,
+  })) {
+    if (batch.index !== 0) yield { kind: "yield" };
+    const sectionHeaders = yield* readElfRange(
+      fileSize,
+      batch.offset,
+      batch.size,
+      "ELF section headers",
     );
-    if (!parsed.ok) return fail(parsed.error.message);
-    const section = parsed.value;
-    if (
-      section.offset > BigInt(Number.MAX_SAFE_INTEGER) ||
-      section.size > BigInt(Number.MAX_SAFE_INTEGER) ||
-      section.entrySize > BigInt(Number.MAX_SAFE_INTEGER)
-    )
-      fail("ELF section offset or size exceeds a safe integer.");
-    found.push({
-      type: section.type,
-      offset: Number(section.offset),
-      size: Number(section.size),
-      address: section.address,
-      link: section.link,
-      info: section.info,
-      entrySize: Number(section.entrySize),
-    });
+    for (let index = 0; index < batch.count; index += 1) {
+      const section = readSectionFacts(
+        sectionHeaders.subarray(
+          index * shentsize,
+          index * shentsize + shentsize,
+        ),
+        bits,
+        little,
+      );
+      if (kinds.has(section.type))
+        found.set(section.type, found.has(section.type) ? null : section);
+    }
   }
   return found;
 };
@@ -1562,7 +1557,6 @@ const locateSymbolCount = function* (
     sectionInsideFile(dynsym, window.fileSize)
   ) {
     const sectionCount = dynsym.size / entrySize;
-    // Displacing a usable section requires the full mapped DT_HASH span.
     const declaredCount = yield* dynamicCount("prefix");
     if (declaredCount === null) return sectionCount;
     if (sectionCount > declaredCount)
@@ -1609,11 +1603,6 @@ const locateSymbolCount = function* (
   return null;
 };
 
-/**
- * Moves along a GNU version chain. The declared count and the links must end
- * together: the dynamic loader follows the links, so a count that stops first
- * would leave records it reads out of this report.
- */
 const followVersionLink = (
   chain: string,
   offset: number,
@@ -1625,8 +1614,6 @@ const followVersionLink = (
     if (link !== 0) fail(`${chain} chain continues past its declared count`);
     return offset;
   }
-  // A zero link ends the chain early, as it does for the loader. Links are
-  // unsigned and at least one record long, so the walk only moves forward.
   if (link < recordSize) fail(`${chain} chain ends before its declared count`);
   return offset + link;
 };
@@ -1716,7 +1703,6 @@ const parseVerneed = function* (
           flags: { weak: (flags & VER_FLG_WEAK) !== 0 },
           index,
         });
-        // A structurally observed index participates even without either string.
         pending.push([index, { name, file }]);
         auxiliary = followVersionLink(
           "GNU version requirement auxiliary",
@@ -1727,7 +1713,6 @@ const parseVerneed = function* (
         );
       }
       files.push({ file, versions });
-      // Join imports only against records whose whole file entry was read.
       for (const [index, entry] of pending) {
         if (versionNames.has(index)) conflicts.add(index);
         else versionNames.set(index, entry);
@@ -1751,8 +1736,6 @@ const parseVerneed = function* (
       location: hex(table.offset),
       message: `GNU version requirements: ${errorMessage(cause)}`,
     });
-    // Keep the records read before the failure; versionNames already joins
-    // imports against exactly this prefix.
     return { status: "unreadable", location: table.location, files };
   }
 };
@@ -1804,8 +1787,6 @@ const parseVerdef = function* (
       if (aux < 20 || offset + aux + 8 > table.size)
         fail("GNU version definition name entry leaves its table");
       const nameOffset = yield* window.u32(table.offset + offset + aux);
-      // The first auxiliary record names the definition; the rest name its
-      // parents. Walk them all so a count and link mismatch is reported.
       let auxiliary = offset + aux;
       for (let item = 0; item < auxiliaryCount; item += 1) {
         if (auxiliary + 8 > table.size)
@@ -1845,11 +1826,6 @@ const parseVerdef = function* (
   }
 };
 
-/**
- * On SPARC (EM_SPARC, EM_SPARC32PLUS, EM_SPARCV9) symbol type 13 is
- * STT_SPARC_REGISTER: an undefined entry declares use of the global register
- * in st_value and may have an empty name (SPARC V9 ABI). It is not an import.
- */
 const SPARC_MACHINES: ReadonlySet<number> = new Set([2, 18, 43]);
 const STT_SPARC_REGISTER = 13;
 
@@ -1871,8 +1847,6 @@ const parseImports = function* (
   issues: ElfDependencyIssue[],
 ): ElfDependencySteps<ElfDependencyImport[]> {
   if (dynsym === null || declaredCount === null) return [];
-  // The count can come from a hash table while the located table is a shorter
-  // section; bytes past the table belong to its neighbors, not to .dynsym.
   const tableCount = Math.floor(dynsym.size / entrySize);
   const symbolCount = Math.min(declaredCount, tableCount);
   if (symbolCount < declaredCount)

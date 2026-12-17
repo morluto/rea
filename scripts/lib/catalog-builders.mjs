@@ -1,6 +1,5 @@
 import { names } from "./catalog-core.mjs";
 
-/** Build tool-family counts and sorted tool-name lists. */
 export const toolFamilyCatalog = (sources) => {
   const families = sources.toolFamilies.TOOL_FAMILY_DEFINITIONS.map(
     ({ id, surface, contracts }) => ({
@@ -23,7 +22,6 @@ export const toolFamilyCatalog = (sources) => {
   return { total: familyTotal, families };
 };
 
-/** Derive provider capabilities from the same static declarations used by composition. */
 export const providerCatalog = (sources) => {
   const contractNames = new Set(
     sources.toolContracts.TOOL_CONTRACTS.map(({ name }) => name),

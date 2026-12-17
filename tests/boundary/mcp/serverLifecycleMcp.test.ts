@@ -1,12 +1,11 @@
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
 import { structured, text } from "../../support/mcp/toolResult.js";
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
 import { err } from "../../../src/domain/result.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
@@ -113,7 +112,6 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         normalized_result: { rows: { columns: ["id"], returned_rows: 3 } },
       });
       expect(await closing).toMatchObject({ ok: true });
-      // Engine cleanup waits for admission but preserves the completed fact.
       expect(session.evidenceById(evidenceId)?.evidence_id).toBe(evidenceId);
       expect(closed).toBe(true);
     } finally {
@@ -544,17 +542,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  return connectFixtureClient(
-    server,
-    {
-      name: "integration-test",
-      version: "1.0.0",
-    },
-    resources,
-  );
-};
+const connect = fixedAnalysisMcpConnector(resources, "integration-test");
 
 it("projects remote failures without provider or bridge details", async () => {
   const client = await connect({

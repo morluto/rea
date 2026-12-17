@@ -32,6 +32,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
@@ -106,10 +107,13 @@ import {
 } from "../kuna/KunaProviderMetadata.js";
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "../model/ModelArtifactProviderIdentity.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "../native/NativeMacosProviderIdentity.js";
+import { NATIVE_UI_PROVIDER_IDENTITY } from "../native/NativeUiProviderIdentity.js";
+import { NATIVE_WINDOWS_PROVIDER_IDENTITY } from "../native/NativeWindowsProviderIdentity.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../native/pwntools/PwntoolsProviderIdentity.js";
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
 import { NUGET_NUPKG_PROVIDER_IDENTITY } from "../nuget/NugetNupkgProviderIdentity.js";
+import { PYTHON_WHEEL_PROVIDER_IDENTITY } from "../python/PythonWheelProviderIdentity.js";
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "../vsix/VsixPackageProviderIdentity.js";
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProviderIdentity.js";
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
@@ -126,12 +130,10 @@ import { WABT_PROVIDER_IDENTITY } from "../wasm/WabtRelease.js";
 
 type CanonicalOperationName = (typeof TOOL_CONTRACTS)[number]["name"];
 
-/** Whole source groups grow with their canonical contracts; provider subsets stay explicit. */
 export type CapabilityOperationSelection =
   | readonly CanonicalOperationName[]
   | { readonly group: ToolContractGroupId };
 
-/** Static provenance bindings; host availability belongs to runtime inspection. */
 export interface CapabilityDeclaration {
   readonly providers: readonly {
     readonly identity: ProviderIdentity;
@@ -149,7 +151,6 @@ const singleOperation = <const Operation extends CanonicalOperationName>(
   operation: Operation,
 ) => ({ providers: [providerBinding(identity, [operation])] }) as const;
 
-/** Shared source facts, with no factory, schema or generated-catalog imports. */
 export const CAPABILITY_DECLARATIONS = {
   adbDevice: {
     providers: [
@@ -236,6 +237,7 @@ export const CAPABILITY_DECLARATIONS = {
     ],
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
+  fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {
@@ -446,9 +448,29 @@ export const CAPABILITY_DECLARATIONS = {
   ),
   nativeMacOS: {
     providers: [
-      providerBinding(NATIVE_MACOS_PROVIDER_IDENTITY, {
-        group: "NATIVE_TOOL_CONTRACTS",
-      }),
+      providerBinding(NATIVE_MACOS_PROVIDER_IDENTITY, [
+        "observe_native_calls",
+        "inspect_macho",
+        "inspect_signature",
+        "inspect_plist",
+        "list_architectures",
+        "demangle_swift",
+      ]),
+    ],
+  },
+  nativeUi: {
+    providers: [
+      providerBinding(NATIVE_UI_PROVIDER_IDENTITY, [
+        "observe_native_ui",
+        "capture_native_ui_scenario",
+      ]),
+    ],
+  },
+  nativeWindows: {
+    providers: [
+      providerBinding(NATIVE_WINDOWS_PROVIDER_IDENTITY, [
+        "sample_windows_process",
+      ]),
     ],
   },
   packetCapture: {
@@ -537,6 +559,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(NUGET_NUPKG_PROVIDER_IDENTITY, {
         group: "NUGET_NUPKG_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  pythonWheel: {
+    providers: [
+      providerBinding(PYTHON_WHEEL_PROVIDER_IDENTITY, {
+        group: "PYTHON_WHEEL_TOOL_CONTRACTS",
       }),
     ],
   },

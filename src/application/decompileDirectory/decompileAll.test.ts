@@ -28,7 +28,7 @@ import {
   OUTPUT_IO_STREAK_LIMIT,
   FUNCTION_WAIT_REPORT_INTERVAL_MS,
 } from "./decompileAll.js";
-import { DecompileExport } from "./exportTree.js";
+import { DecompileExport, INDEX_CHUNK_CHARACTERS } from "./exportTree.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -131,7 +131,6 @@ const infoFor = (
   };
 };
 
-/** procedure_info for an import: Ghidra reports an observed body with no ranges. */
 const externalInfoFor = (address: string) => ({
   ...infoFor(address),
   basicblock_count: 0,
@@ -165,9 +164,7 @@ const harness = (options?: {
   readonly mismatch?: string;
   readonly unprofiled?: string;
   readonly foreignTarget?: string;
-  /** Per-address caveats, as Ghidra reports terminal calls. */
   readonly addressCaveats?: boolean;
-  /** Addresses procedure_info classifies as external, as Ghidra does for imports. */
   readonly external?: readonly string[];
   readonly exportMetadata?: readonly string[];
 }) => {
@@ -397,6 +394,75 @@ describe("decompile_all manifest", () => {
     ).toBe(true);
   });
 
+  it("writes an index whose JSON is longer than one string can hold", async () => {
+    const nameLength = 8192;
+    const count = Math.ceil((3 * INDEX_CHUNK_CHARACTERS) / nameLength);
+    const procedures = Array.from({ length: count }, (_, index) => ({
+      address: `0x${(0x1000 + index * 0x10).toString(16)}`,
+      name: `Foo::fn${index.toString()}_`.padEnd(nameLength, "x"),
+    }));
+    const { tools } = harness({ procedures });
+    const stage = ExportResources.prototype.stage;
+    const indexChunks: number[][] = [];
+    const staging = vi
+      .spyOn(ExportResources.prototype, "stage")
+      .mockImplementation(function (
+        this: ExportResources,
+        bytes: Parameters<typeof stage>[0],
+      ) {
+        if (typeof bytes === "string" || Buffer.isBuffer(bytes))
+          return stage.call(this, bytes);
+        const chunks = [...bytes];
+        indexChunks.push(chunks.map((chunk) => chunk.length));
+        return stage.call(this, chunks);
+      });
+    const stringify = JSON.stringify.bind(JSON);
+    const maxIndexStringLength = 8192;
+    const limit = vi
+      .spyOn(JSON, "stringify")
+      .mockImplementation((...args: Parameters<typeof JSON.stringify>) => {
+        const [value] = args;
+        const text = stringify(...args);
+        if (
+          typeof value === "object" &&
+          value !== null &&
+          "functions" in value &&
+          text.length > maxIndexStringLength
+        )
+          throw new RangeError("Invalid string length");
+        return text;
+      });
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(tools, directory());
+    } finally {
+      limit.mockRestore();
+      staging.mockRestore();
+    }
+
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      counts: { written: count, failed: 0 },
+    });
+    const text = await readFile(
+      join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
+      "utf8",
+    );
+    expect(text.length).toBeGreaterThan(2 * INDEX_CHUNK_CHARACTERS);
+    expect(indexChunks).toHaveLength(1);
+    const [chunks = []] = indexChunks;
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(Math.max(...chunks)).toBeLessThan(
+      INDEX_CHUNK_CHARACTERS + 2 * nameLength,
+    );
+    expect(chunks.reduce((sum, length) => sum + length, 0)).toBe(text.length);
+    const index = decompileDirectoryIndexSchema.parse(JSON.parse(text));
+    expect(text).toBe(`${JSON.stringify(index, null, 2)}\n`);
+    expect(index.functions.map((record) => record.address)).toEqual(
+      procedures.map((procedure) => procedure.address),
+    );
+  });
+
   it("attributes failures and continues writing later functions", async () => {
     const { tools } = harness({
       fail: { "0x1000": "timeout", "0x2000": "error" },
@@ -573,7 +639,6 @@ describe("decompile_all external functions", () => {
 
     expect(resumed.ok).toBe(true);
     if (!resumed.ok) return;
-    // A limit below the external count still finishes: nothing remains.
     expect(resumed.value).toMatchObject({
       counts: { requested: 0, skipped: 3, remaining: 0, external: 0 },
     });
@@ -587,7 +652,6 @@ describe("decompile_all external functions", () => {
     const journal = join(directory(), DECOMPILE_DIRECTORY_JOURNAL_NAME);
     const text = await readFile(journal, "utf8");
     expect(text).toContain('"no_pseudocode"');
-    // The journal an earlier version wrote for the same import.
     await writeFile(
       journal,
       text.replace(
@@ -684,7 +748,6 @@ describe("decompile_all pseudocode absence", () => {
         address: "0x2000",
         code: "no_pseudocode",
       });
-      // Name goes first, then the reason; the index always keeps both.
       if (reason.length < 100)
         expect(failure).toMatchObject({
           name: "Foo::helper",
@@ -837,7 +900,6 @@ describe("decompile_all retained body coverage", () => {
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const createdLimitations = limitationsOf(created.value);
-    // One caveat counts the retained records and repeats their shared reason.
     expect(createdLimitations).toHaveLength(1);
     const createdReason = unavailableReasons(await readIndex(directory()))[0];
     expect(createdReason).toBeDefined();
@@ -882,7 +944,6 @@ describe("decompile_all retained body coverage", () => {
     expect(mixed.value).toMatchObject({
       counts: { written: 1, skipped: 2 },
     });
-    // Differing reasons are counted together without naming either one.
     const reasons = new Set(unavailableReasons(await readIndex(directory())));
     expect(reasons.size).toBe(2);
     const mixedCaveats = limitationsOf(mixed.value).filter((limitation) =>
@@ -934,7 +995,6 @@ describe("decompile_all filters and layout", () => {
   it("names the functions it will decompile next on the first request of a window", async () => {
     const first = harness();
     expect((await run(first.tools, directory(), { limit: 1 })).ok).toBe(true);
-    // One function is not a batch, so the limit leaves nothing to prepare.
     expect(
       of(first.calls, "procedure_pseudo_code").map((call) => call.upcoming),
     ).toEqual([undefined]);
@@ -943,8 +1003,6 @@ describe("decompile_all filters and layout", () => {
     expect((await run(second.tools, directory(), { resume: true })).ok).toBe(
       true,
     );
-    // The verified file is skipped; the remaining functions form one window,
-    // named once, in the order they will be requested.
     expect(
       of(second.calls, "procedure_pseudo_code").map((call) => [
         call.procedure,
@@ -962,8 +1020,6 @@ describe("decompile_all filters and layout", () => {
     );
     const first = harness({ procedures });
     expect((await run(first.tools, directory(), { limit: 2 })).ok).toBe(true);
-    // Both journaled writes lose their files, so the resume requests them
-    // again and its limit is spent before the unwritten functions.
     await rm(join(directory(), "functions/0x1000.c"));
     await rm(join(directory(), "functions/0x2000.c"));
 
@@ -1000,7 +1056,6 @@ describe("decompile_all filters and layout", () => {
       [addresses[32], addresses.slice(32)],
     ]);
 
-    // The caller's limit ends the second window, not a full window size.
     const limited = harness({ procedures });
     expect(
       (await run(limited.tools, `${directory()}-limited`, { limit: 34 })).ok,
@@ -1010,8 +1065,6 @@ describe("decompile_all filters and layout", () => {
       [addresses[32], addresses.slice(32, 34)],
     ]);
 
-    // A function found to be external sends no decompile request, so the
-    // next request carries the rest of its window, naming itself first.
     const external = harness({ procedures, external: [addresses[0]!] });
     expect((await run(external.tools, `${directory()}-external`)).ok).toBe(
       true,
@@ -1226,7 +1279,6 @@ describe("decompile_all partial results", () => {
     try {
       await withVerifierCleanup(async () => {
         await decompiling.reached(running, "slow function decompile");
-        // The quick function settled before one interval and reported nothing.
         expect(updates).toEqual([]);
         await vi.advanceTimersByTimeAsync(FUNCTION_WAIT_REPORT_INTERVAL_MS * 2);
         expect(updates).toEqual([
@@ -1241,13 +1293,11 @@ describe("decompile_all partial results", () => {
           expect.objectContaining({ phase: "decompile_all", completed: 1 }),
         ]);
         decompiling.release();
-        // A slow output volume is the export's own wait, not the provider's.
         await committing.reached(running, "slow function file commit");
         await vi.advanceTimersByTimeAsync(FUNCTION_WAIT_REPORT_INTERVAL_MS * 2);
         expect(updates).toHaveLength(2);
         committing.release();
         const result = await running;
-        // A failing observer does not change the export.
         expect(result.ok ? result.value : result.error).toMatchObject({
           counts: { written: 2, failed: 0 },
         });
@@ -1550,14 +1600,11 @@ describe("decompile_all identity and recovery", () => {
     );
     if (record.kind !== "function")
       throw new Error("Expected a function record");
-    // Resume must decode a committed record even when it spans read windows.
     const longRecord = JSON.stringify({ ...record, name: "é".repeat(40_000) });
     await writeFile(
       journalPath,
       `${original}${longRecord}\n{"kind":"function","name":"éé`,
     );
-    // A sparse unfinished append crosses the former whole-file read cap
-    // without requiring the test to materialize the discarded bytes.
     await truncate(journalPath, 129 * 1024 * 1024);
     const stray = join(directory(), ".tmp-0123456789abcdef.c");
     await writeFile(stray, "not owned by this run");
@@ -1573,7 +1620,6 @@ describe("decompile_all identity and recovery", () => {
       expect(
         decompileJournalLineSchema.safeParse(JSON.parse(line)).success,
       ).toBe(true);
-    // A file is not this export's just because its name looks like a temporary.
     await expect(readFile(stray, "utf8")).resolves.toBe(
       "not owned by this run",
     );
@@ -1655,7 +1701,6 @@ describe("decompile_all journal recovery", () => {
     const file = join(directory(), "functions/0x1000.c");
     const original = await readFile(file);
     const written = await indexRecord("0x1000");
-    // A directory in the file's place makes the read fail without being absent.
     await rm(file);
     await mkdir(file);
     const blocked = await run(harness().tools, directory(), { resume: true });
@@ -1699,7 +1744,6 @@ describe("decompile_all journal recovery", () => {
     expect(composed.ok).toBe(true);
     if (!composed.ok) return;
     const { limitations } = composed.value;
-    // The shared caveat is kept; 39 per-address caveats collapse to a count.
     expect(limitations).toHaveLength(9);
     expect(limitations).toContainEqual(
       expect.stringContaining("terminal call may cut the body"),
@@ -1724,7 +1768,6 @@ describe("decompile_all journal recovery", () => {
     expect((await indexRecord("0x1000"))?.limitations).toEqual([
       "info caveat at 0x1000",
     ]);
-    // The fixture's empty pseudocode observation reports no caveats.
     expect((await indexRecord("0x2000"))?.limitations).toEqual([
       "info caveat at 0x2000",
     ]);
@@ -1814,7 +1857,6 @@ describe("decompile_all late cancellation", () => {
         index_path: join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
       },
     });
-    // Finalization still completed, so the export resumes without new work.
     vi.restoreAllMocks();
     const next = harness();
     const resumed = await run(next.tools, directory(), { resume: true });
@@ -1847,7 +1889,6 @@ describe("decompile_all cancelled publish loop", () => {
 
   const stopReason = new Error("caller stopped");
 
-  /** A port that aborts the caller's signal once the first function is decompiled. */
   const abortAfterFirst = (controller: AbortController) => {
     const { port } = harness();
     const stopping: AnalysisOperationPort = {
@@ -1996,7 +2037,16 @@ describe("decompile_all output directory lease", () => {
         resource: "capacity",
         retryable: true,
         reportedLimits: { holder_process_id: process.pid },
+        recovery: expect.objectContaining({ measuredExhaustion: true }),
       });
+      const projected = projectAnalysisError(refused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: true,
+        details: { operation: "decompile_all", resource: "capacity" },
+      });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
       expect(of(competing.calls, "procedure_pseudo_code")).toHaveLength(0);
     }, [
       async () => {
@@ -2017,7 +2067,6 @@ describe("decompile_all output directory lease", () => {
       .split("\n");
     expect(journal).toHaveLength(4);
 
-    // The lease ends with the run, and the next run sees every record.
     const next = harness();
     const resumed = await run(next.tools, directory(), { resume: true });
     expect(resumed.ok).toBe(true);
@@ -2049,7 +2098,6 @@ describe("decompile_all repeated output failures", () => {
     name: `${"long-name".repeat(400)}_${index.toString()}`,
   }));
 
-  /** Put a directory where each listed function's file was, so reading it fails. */
   const blockFiles = async (addresses: readonly string[]) => {
     for (const address of addresses) {
       const file = join(directory(), `functions/${address}.c`);
@@ -2079,8 +2127,6 @@ describe("decompile_all repeated output failures", () => {
     expect(
       Buffer.byteLength(JSON.stringify(stopped.error.diagnostics)),
     ).toBeLessThan(4_096);
-    // The index was still written and records the five failures; the sixth
-    // and seventh blocked functions were not attempted.
     const index = await readIndex(directory());
     expect(
       index.functions
@@ -2104,7 +2150,6 @@ describe("decompile_all repeated output failures", () => {
     expect(
       (await run(harness({ procedures: mixed }).tools, directory())).ok,
     ).toBe(true);
-    // Locals cannot be read back; externals have no file to resume from.
     await blockFiles(at(0).map(({ address }) => address));
     for (const { address } of at(1))
       await rm(join(directory(), `functions/${address}.c`));
@@ -2130,7 +2175,6 @@ describe("decompile_all repeated output failures", () => {
     expect((await run(harness({ procedures }).tools, directory())).ok).toBe(
       true,
     );
-    // Four failures, one verified file, then three more failures.
     await blockFiles(
       [0, 1, 2, 3, 5, 6, 7].map((index) => procedures[index]?.address ?? ""),
     );
@@ -2356,7 +2400,6 @@ describe("decompile_all publication cleanup", () => {
       );
       let selected = false;
       let failed = false;
-      // Function files and the index both leave staging through this step.
       vi.spyOn(ExportResources.prototype, "publishStaged").mockImplementation(
         async function (this: ExportResources, staged, path, mode) {
           selected = path === destination;
@@ -2559,7 +2602,6 @@ describe("decompile_all settled function outcome precedence", () => {
           const result = Promise.resolve(
             err(typedCancellation ? providerStop : physical),
           );
-          // This observer runs only after the provider's typed outcome has settled.
           void result.then(() => controller.abort(reason));
           return result;
         },
@@ -2667,8 +2709,6 @@ it("keeps a settled null failure but starts no independent retry after caller ab
 
 describe("decompile_all grouped commits", () => {
   const directory = useOutputDirectory();
-  // Group sizes are asserted exactly, so the clock that bounds how long a
-  // group stays open moves only when a test advances it.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["performance"] });
   });
@@ -2709,7 +2749,6 @@ describe("decompile_all grouped commits", () => {
       name.startsWith(".decompile-stage-"),
     );
 
-  /** Sizes of the journal appends a run makes, in order. */
   const observeAppends = () => {
     const sizes: number[] = [];
     const append = DecompileExport.prototype.append;
@@ -2793,7 +2832,6 @@ describe("decompile_all grouped commits", () => {
     );
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    // One full group, then the two functions pending when the caller aborted.
     expect(appends).toEqual([COMMIT_GROUP_SIZE, 2]);
     const kept = addresses(procedures.slice(0, COMMIT_GROUP_SIZE + 2));
     expect((await journalRecords()).map((record) => record.address)).toEqual(
@@ -2819,7 +2857,6 @@ describe("decompile_all grouped commits", () => {
 
   it("records a write failure and a conflict inside a group and keeps its other functions", async () => {
     const procedures = numbered(COMMIT_GROUP_SIZE);
-    // Create the directory, then occupy two final names of the next group.
     const seeded = await run(harness({ procedures }).tools, directory(), {
       limit: 1,
     });
@@ -2844,7 +2881,6 @@ describe("decompile_all grouped commits", () => {
         { address: conflicting, code: "output_exists" },
       ],
     });
-    // Records keep visit order, failures included.
     expect(
       (await journalRecords())
         .slice(1)
@@ -2887,7 +2923,6 @@ describe("decompile_all grouped commits", () => {
     expect(
       (await journalRecords()).slice(1).map((record) => record.address),
     ).toEqual(blocked);
-    // Functions decompiled in the same group after the stop leave nothing.
     for (const address of later)
       await expect(stat(fileOf(address))).rejects.toMatchObject({
         code: "ENOENT",
@@ -2910,8 +2945,6 @@ describe("decompile_all grouped commits", () => {
     expect(first.ok).toBe(true);
     const journalPath = join(directory(), DECOMPILE_DIRECTORY_JOURNAL_NAME);
     const lines = (await readFile(journalPath, "utf8")).trimEnd().split("\n");
-    // The last group's files reached the directory, but of its records the
-    // journal holds only a torn first line. One file lost its name as well.
     const lost = addresses(procedures.slice(COMMIT_GROUP_SIZE));
     const torn = (lines[1 + COMMIT_GROUP_SIZE] ?? "").slice(0, 40);
     expect(torn).toHaveLength(40);
@@ -2929,7 +2962,6 @@ describe("decompile_all grouped commits", () => {
       ),
     );
     await rm(fileOf(unnamed));
-    // A stopped process also leaves the staging of files it had not published.
     const orphan = join(directory(), ".decompile-stage-orphan");
     await mkdir(orphan);
     await writeFile(join(orphan, "content"), "staged by the stopped run");
@@ -2945,7 +2977,6 @@ describe("decompile_all grouped commits", () => {
       },
       failures: [],
     });
-    // Only the functions whose records were lost are decompiled again.
     expect(
       of(next.calls, "procedure_pseudo_code").map((call) => call.procedure),
     ).toEqual(lost);
@@ -2956,7 +2987,6 @@ describe("decompile_all grouped commits", () => {
       addresses(procedures),
     );
     expect(records.every((record) => record.status === "written")).toBe(true);
-    // A file found in place matches by content; its producer is unknown.
     expect(
       records
         .filter(
@@ -2973,7 +3003,6 @@ describe("decompile_all grouped commits", () => {
     expect(settled.value).toMatchObject({
       counts: { written: 0, skipped: procedures.length, failed: 0 },
     });
-    // Resume neither uses nor removes staging it does not own.
     expect(await stagingDirectories()).toEqual([".decompile-stage-orphan"]);
     await expect(readFile(join(orphan, "content"), "utf8")).resolves.toBe(
       "staged by the stopped run",
@@ -3015,7 +3044,6 @@ describe("decompile_all grouped commits", () => {
       if (result.ok) throw new Error("Expected cancellation");
       expect(result.error).toBeInstanceOf(AnalysisCancelledError);
       expect(result.error.cleanupIncomplete).toBe(false);
-      // The group in progress is whole: every file and every record.
       const kept = addresses(procedures.slice(0, COMMIT_GROUP_SIZE));
       const records = await journalRecords();
       expect(records.map((record) => record.address)).toEqual(kept);
@@ -3023,7 +3051,6 @@ describe("decompile_all grouped commits", () => {
         expect(sha256Hex(await readFile(fileOf(record.address)))).toBe(
           record.sha256,
         );
-      // Nothing after the group was requested or left behind.
       expect(
         of(next.calls, "procedure_pseudo_code").map((call) => call.procedure),
       ).toEqual(kept);
@@ -3112,7 +3139,6 @@ describe("decompile_all grouped commits", () => {
     const appends = observeAppends();
     const result = await run(new EnhancedTools(paced), directory());
     if (!result.ok) throw result.error;
-    // Two functions settle per interval, so no group reaches its full size.
     expect(appends).toEqual([2, 2, 2, 2]);
     expect((await journalRecords()).map((record) => record.address)).toEqual(
       addresses(procedures),
@@ -3136,7 +3162,6 @@ describe("decompile_all grouped commits", () => {
         return discard.call(this, staged);
       },
     );
-    // Removal fails for the discard and for the retry when the export closes.
     vi.spyOn(OwnedStagedOutput.prototype, "close").mockImplementation(function (
       this: OwnedStagedOutput,
     ) {
@@ -3159,8 +3184,6 @@ describe("decompile_all grouped commits", () => {
     const left = (await stagingDirectories()).map((name) =>
       join(directory(), name),
     );
-    // The functions decompiled after the stop: their staging is still there
-    // and the failure names exactly those directories as owed cleanup.
     expect(left).toHaveLength(COMMIT_GROUP_SIZE - OUTPUT_IO_STREAK_LIMIT);
     expect(stopped.error.cleanupIncomplete).toBe(true);
     expect(stopped.error.cleanupResources).toEqual(
@@ -3169,8 +3192,6 @@ describe("decompile_all grouped commits", () => {
     expect(projectAnalysisError(stopped.error).message).toContain(
       "Stopped after 5 function files in a row",
     );
-    // The session's scope holds the export until its cleanup succeeds. The
-    // retry removes the staging and releases the directory lease.
     expect(retained).toHaveLength(1);
     discarding = false;
     await retained[0]?.close();
@@ -3266,7 +3287,6 @@ describe("decompile_all grouped commits", () => {
       resume: true,
     });
     if (stopped.ok) throw new Error("Expected the export to stop");
-    // The write failures stopped the group first, so they stay primary.
     expect(projectAnalysisError(stopped.error).message).toContain(
       "Stopped after 5 function files in a row",
     );
@@ -3416,5 +3436,562 @@ describe("directory export selection order", () => {
       "unresolved:a",
       "unresolved:b",
     ]);
+  });
+});
+
+describe("decompile_all pseudocode representation", () => {
+  const directory = useOutputDirectory();
+
+  it("discloses resume-stable .c naming and unavailable language facts in function headers without reading rawResult", async () => {
+    const procedures = [{ address: "0x1000", name: "_audit_compute" }];
+    const { port } = harness({ procedures });
+    const rustBody =
+      "unsafe fn _audit_compute(a: i32, b: i32) -> i32 { a.wrapping_add(b) }";
+    const reporting: AnalysisOperationPort = {
+      execute: (operation, parameters, options) =>
+        operation === "procedure_pseudo_code"
+          ? Promise.resolve(
+              ok(
+                createAnalysisExecution(rustBody, provider, {
+                  analysisProfile: profile,
+                  sourceDescriptor: { kind: "single-function-decompile" },
+                  rawResult: {
+                    language: "rust-language",
+                    representation: "raw-only-should-be-ignored",
+                    source: { kind: "raw-only-source" },
+                  },
+                }),
+              ),
+            )
+          : port.execute(operation, parameters, options),
+    };
+    const result = await run(new EnhancedTools(reporting), directory());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const text = await readFile(
+      join(directory(), "functions/0x1000.c"),
+      "utf8",
+    );
+    expect(text).toContain("// pseudocode_language: unavailable");
+    expect(text).toContain("// pseudocode_representation: unavailable");
+    expect(text).toContain("// pseudocode_source: single-function-decompile");
+    expect(text).toContain(
+      "// pseudocode: provider-specific; not original source; .c extension is resume-stable path naming only and does not establish C syntax",
+    );
+    expect(text.slice(text.indexOf("\n\n") + 2)).toBe(rustBody);
+
+    const index = await readIndex(directory());
+    const entry = index.functions.find(({ address }) => address === "0x1000");
+    expect(entry).toMatchObject({
+      status: "written",
+      provider_source: {
+        status: "reported",
+        source: { kind: "single-function-decompile" },
+      },
+    });
+    expect(entry).not.toHaveProperty("pseudocode_language");
+    expect(entry).not.toHaveProperty("pseudocode_representation");
+  });
+
+  it("retains typed provider representation facts in headers, index, and journal across cold/warm exports and resume", async () => {
+    const procedures = [{ address: "0x1000", name: "_audit_compute" }];
+    const rustBody =
+      "unsafe fn _audit_compute(a: i32, b: i32) -> i32 { a.wrapping_add(b) }";
+    const cBody = "int _audit_compute(int a, int b) { return a + b; }";
+    const exportPath = "/tmp/kuna-cache/project/functions.c";
+    const exportSha = "cd".repeat(32);
+
+    const coldPort = harness({ procedures }).port;
+    const cold: AnalysisOperationPort = {
+      execute: (operation, parameters, options) =>
+        operation === "procedure_pseudo_code"
+          ? Promise.resolve(
+              ok(
+                createAnalysisExecution(rustBody, provider, {
+                  analysisProfile: profile,
+                  sourceDescriptor: { kind: "single-function-decompile" },
+                  pseudocodeRepresentation: {
+                    language: "rust-language",
+                    representation: "decompiled-pseudocode",
+                  },
+                }),
+              ),
+            )
+          : coldPort.execute(operation, parameters, options),
+    };
+    const coldOut = directory();
+    const first = await run(new EnhancedTools(cold), coldOut);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const coldFile = await readFile(
+      join(coldOut, "functions/0x1000.c"),
+      "utf8",
+    );
+    expect(coldFile).toContain("// pseudocode_language: rust-language");
+    expect(coldFile).toContain(
+      "// pseudocode_representation: decompiled-pseudocode",
+    );
+    expect(coldFile).toContain(
+      "// pseudocode_source: single-function-decompile",
+    );
+    expect(coldFile.slice(coldFile.indexOf("\n\n") + 2)).toBe(rustBody);
+
+    const coldIndex = await readIndex(coldOut);
+    expect(coldIndex.functions).toMatchObject([
+      {
+        address: "0x1000",
+        status: "written",
+        pseudocode_language: "rust-language",
+        pseudocode_representation: "decompiled-pseudocode",
+        provider_source: {
+          status: "reported",
+          source: { kind: "single-function-decompile" },
+        },
+      },
+    ]);
+
+    const warmPort = harness({ procedures }).port;
+    const warm: AnalysisOperationPort = {
+      execute: (operation, parameters, options) =>
+        operation === "procedure_pseudo_code"
+          ? Promise.resolve(
+              ok(
+                createAnalysisExecution(cBody, provider, {
+                  analysisProfile: profile,
+                  sourceDescriptor: {
+                    kind: "file-range",
+                    path: exportPath,
+                    sha256: exportSha,
+                    byte_offset: 64,
+                    byte_length: 128,
+                  },
+                  pseudocodeRepresentation: {
+                    language: "c-language",
+                  },
+                }),
+              ),
+            )
+          : warmPort.execute(operation, parameters, options),
+    };
+
+    const resumed = await run(new EnhancedTools(warm), coldOut, {
+      resume: true,
+    });
+    expect(resumed.ok).toBe(true);
+    if (!resumed.ok) return;
+    expect(resumed.value).toMatchObject({
+      counts: { written: 0, skipped: 1, failed: 0 },
+    });
+    expect((await readIndex(coldOut)).functions).toEqual(coldIndex.functions);
+
+    const warmOut = `${coldOut}-warm`;
+    const second = await run(new EnhancedTools(warm), warmOut);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const warmFile = await readFile(
+      join(warmOut, "functions/0x1000.c"),
+      "utf8",
+    );
+    expect(warmFile).toContain("// pseudocode_language: c-language");
+    expect(warmFile).toContain("// pseudocode_representation: unavailable");
+    expect(warmFile).toContain("// pseudocode_source: file-range");
+    expect(warmFile.slice(warmFile.indexOf("\n\n") + 2)).toBe(cBody);
+    const warmIndex = await readIndex(warmOut);
+    expect(warmIndex.functions).toMatchObject([
+      {
+        address: "0x1000",
+        status: "written",
+        pseudocode_language: "c-language",
+        provider_source: {
+          status: "reported",
+          source: {
+            kind: "file-range",
+            path: exportPath,
+            sha256: exportSha,
+            byte_offset: 64,
+            byte_length: 128,
+          },
+        },
+      },
+    ]);
+    expect(warmIndex.functions[0]).not.toHaveProperty(
+      "pseudocode_representation",
+    );
+  });
+
+  it("preserves representation facts on null failures and on the pre-retry failure record under independent_fresh", async () => {
+    const procedures = [
+      { address: "0x1000", name: "retry_target" },
+      { address: "0x2000", name: "empty_target" },
+    ];
+    const { port } = harness({ procedures });
+    const exportPath = "/tmp/kuna-cache/project/functions.c";
+    const exportSha = "ef".repeat(32);
+    const reporting: AnalysisOperationPort = {
+      execute: (operation, parameters, options) => {
+        if (operation !== "procedure_pseudo_code")
+          return port.execute(operation, parameters, options);
+        if (parameters.procedure === "0x2000")
+          return Promise.resolve(
+            ok(
+              createAnalysisExecution("", provider, {
+                analysisProfile: profile,
+                sourceDescriptor: { kind: "single-function-decompile" },
+                pseudocodeRepresentation: {
+                  language: "rust-language",
+                  representation: "empty-text",
+                },
+              }),
+            ),
+          );
+        if (parameters.analysis === "independent_fresh")
+          return Promise.resolve(
+            ok(
+              createAnalysisExecution("unsafe fn retry_target() {}", provider, {
+                analysisProfile: profile,
+                sourceDescriptor: { kind: "single-function-decompile" },
+                pseudocodeRepresentation: {
+                  language: "rust-language",
+                  representation: "standalone-decompile",
+                },
+              }),
+            ),
+          );
+        return Promise.resolve(
+          ok(
+            createAnalysisExecution(null, provider, {
+              analysisProfile: profile,
+              sourceDescriptor: {
+                kind: "file-range",
+                path: exportPath,
+                sha256: exportSha,
+                byte_offset: 0,
+                byte_length: 48,
+              },
+              pseudocodeAbsence: {
+                kind: "provider-failure",
+                reason: "project decompile failed",
+              },
+              pseudocodeRepresentation: {
+                language: "c-language",
+                representation: "project-export-block",
+              },
+            }),
+          ),
+        );
+      },
+    };
+    const out = directory();
+    const result = await run(new EnhancedTools(reporting), out, {
+      retry_failed: "independent_fresh",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toMatchObject({
+      counts: { written: 1, failed: 1 },
+    });
+
+    const journal = (
+      await readFile(join(out, DECOMPILE_DIRECTORY_JOURNAL_NAME), "utf8")
+    )
+      .trimEnd()
+      .split("\n")
+      .slice(1)
+      .map((line) => decompileJournalLineSchema.parse(JSON.parse(line)));
+    const retryAttempts = journal.filter(
+      (row) => row.kind === "function" && row.address === "0x1000",
+    );
+    expect(retryAttempts).toMatchObject([
+      {
+        address: "0x1000",
+        status: "failed",
+        pseudocode_language: "c-language",
+        pseudocode_representation: "project-export-block",
+        pseudocode_absence: {
+          kind: "provider-failure",
+          reason: "project decompile failed",
+        },
+        provider_source: {
+          status: "reported",
+          source: {
+            kind: "file-range",
+            path: exportPath,
+            sha256: exportSha,
+            byte_offset: 0,
+            byte_length: 48,
+          },
+        },
+      },
+      {
+        address: "0x1000",
+        status: "written",
+        pseudocode_language: "rust-language",
+        pseudocode_representation: "standalone-decompile",
+        provider_source: {
+          status: "reported",
+          source: { kind: "single-function-decompile" },
+        },
+      },
+    ]);
+
+    const index = await readIndex(out);
+    expect(
+      index.functions.find(({ address }) => address === "0x2000"),
+    ).toMatchObject({
+      address: "0x2000",
+      status: "failed",
+      failure: { code: "empty_pseudocode" },
+      pseudocode_language: "rust-language",
+      pseudocode_representation: "empty-text",
+      provider_source: {
+        status: "reported",
+        source: { kind: "single-function-decompile" },
+      },
+    });
+  });
+
+  it.each(["recorded", "unrecorded", "edited before resume"] as const)(
+    "resumes a legacy function file (%s)",
+    async (legacyState) => {
+      const procedures = [
+        { address: "0x1000", name: "existing-é" },
+        { address: "0x2000", name: "pending" },
+      ];
+      const out = directory();
+      const first = harness({ procedures });
+      const created = await run(first.tools, out, { limit: 1 });
+      expect(created.ok).toBe(true);
+
+      const legacyPath = join(out, "functions/0x1000.c");
+      const legacyFile = (await readFile(legacyPath, "utf8"))
+        .split("\n")
+        .filter(
+          (line) =>
+            !line.startsWith("// pseudocode_language:") &&
+            !line.startsWith("// pseudocode_representation:") &&
+            !line.startsWith("// pseudocode_source:"),
+        )
+        .map((line) =>
+          line.startsWith("// pseudocode: ")
+            ? "// pseudocode: provider-specific; not original source"
+            : line,
+        )
+        .join("\n");
+      expect(legacyFile).toContain(
+        "// pseudocode: provider-specific; not original source\n",
+      );
+      expect(legacyFile).not.toContain("resume-stable");
+      const existingText =
+        legacyState === "edited before resume"
+          ? `${legacyFile}\n// user edit`
+          : legacyFile;
+      await writeFile(legacyPath, existingText, "utf8");
+      const journalPath = join(out, DECOMPILE_DIRECTORY_JOURNAL_NAME);
+      const lines = (await readFile(journalPath, "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          delete parsed.pseudocode_language;
+          delete parsed.pseudocode_representation;
+          if (parsed.address === "0x1000")
+            parsed.sha256 = sha256Hex(Buffer.from(legacyFile, "utf8"));
+          return JSON.stringify(parsed);
+        });
+      const retainedLines =
+        legacyState === "recorded" ? lines : lines.slice(0, 1);
+      await writeFile(journalPath, `${retainedLines.join("\n")}\n`, "utf8");
+
+      const nextPort = harness({ procedures }).port;
+      const next: AnalysisOperationPort = {
+        execute: (operation, parameters, options) =>
+          operation === "procedure_pseudo_code"
+            ? nextPort.execute(operation, parameters, options).then((result) =>
+                result.ok
+                  ? ok({
+                      ...result.value,
+                      pseudocodeRepresentation: {
+                        language: "rust-language",
+                        representation: "standalone-decompile",
+                      },
+                    })
+                  : result,
+              )
+            : nextPort.execute(operation, parameters, options),
+      };
+      const resumed = await run(new EnhancedTools(next), out, { resume: true });
+      expect(resumed.ok).toBe(true);
+      if (!resumed.ok) return;
+      const edited = legacyState === "edited before resume";
+      expect(resumed.value).toMatchObject({
+        counts: { written: 1, skipped: edited ? 0 : 1, failed: edited ? 1 : 0 },
+      });
+      expect(await readFile(legacyPath, "utf8")).toBe(existingText);
+      const index = await readIndex(out);
+      const existing = index.functions.find(
+        ({ address }) => address === "0x1000",
+      );
+      const pending = index.functions.find(
+        ({ address }) => address === "0x2000",
+      );
+      if (edited) {
+        expect(existing).toMatchObject({
+          status: "failed",
+          failure: { code: "output_exists" },
+        });
+      } else {
+        expect(existing).toMatchObject({
+          status: "written",
+          sha256: sha256Hex(legacyFile),
+        });
+        expect(existing).not.toHaveProperty("pseudocode_language");
+        expect(existing).not.toHaveProperty("pseudocode_representation");
+      }
+      if (legacyState === "unrecorded")
+        expect(existing).toMatchObject({
+          provider_source: {
+            status: "unknown",
+            reason: "existing_file_origin_unknown",
+          },
+        });
+      expect(pending).toMatchObject({
+        status: "written",
+        pseudocode_language: "rust-language",
+      });
+      expect(await readFile(join(out, "functions/0x2000.c"), "utf8")).toContain(
+        "// pseudocode_language: rust-language",
+      );
+    },
+  );
+
+  it("keeps representation facts on the pre-retry record when the independent retry fails with a deadline", async () => {
+    const procedures = [{ address: "0x1000", name: "retry_target" }];
+    const { port } = harness({ procedures });
+    const reporting: AnalysisOperationPort = {
+      execute: (operation, parameters, options) => {
+        if (operation !== "procedure_pseudo_code")
+          return port.execute(operation, parameters, options);
+        if (parameters.analysis === "independent_fresh")
+          return Promise.resolve(err(new AnalysisTimeoutError(operation, 1)));
+        return Promise.resolve(
+          ok(
+            createAnalysisExecution(null, provider, {
+              analysisProfile: profile,
+              pseudocodeAbsence: {
+                kind: "provider-failure",
+                reason: "initial failure before timeout",
+              },
+              sourceDescriptor: { kind: "single-function-decompile" },
+              pseudocodeRepresentation: {
+                language: "rust-language",
+                representation: "single-function-text",
+              },
+            }),
+          ),
+        );
+      },
+    };
+    const out = directory();
+    await run(new EnhancedTools(reporting), out, {
+      retry_failed: "independent_fresh",
+    });
+    const journal = (
+      await readFile(join(out, DECOMPILE_DIRECTORY_JOURNAL_NAME), "utf8")
+    )
+      .trimEnd()
+      .split("\n")
+      .slice(1)
+      .map((line) => decompileJournalLineSchema.parse(JSON.parse(line)));
+    expect(
+      journal.filter(
+        (row) => row.kind === "function" && row.address === "0x1000",
+      ),
+    ).toMatchObject([
+      {
+        status: "failed",
+        pseudocode_language: "rust-language",
+        pseudocode_representation: "single-function-text",
+        pseudocode_absence: {
+          kind: "provider-failure",
+          reason: "initial failure before timeout",
+        },
+        provider_source: {
+          status: "reported",
+          source: { kind: "single-function-decompile" },
+        },
+      },
+      { status: "failed", failure: { code: "deadline" } },
+    ]);
+  });
+
+  it("keeps representation facts on an output_exists failure after a conflicting file appears during the provider call", async () => {
+    const procedures = [{ address: "0x2000", name: "conflicted" }];
+    const { port } = harness({ procedures });
+    const out = directory();
+    const conflicting: AnalysisOperationPort = {
+      execute: async (operation, parameters, options) => {
+        if (operation !== "procedure_pseudo_code")
+          return port.execute(operation, parameters, options);
+        await mkdir(join(out, "functions"), { recursive: true });
+        await writeFile(join(out, "functions/0x2000.c"), "not this export");
+        return ok(
+          createAnalysisExecution("fn conflicted() {}", provider, {
+            analysisProfile: profile,
+            sourceDescriptor: { kind: "single-function-decompile" },
+            pseudocodeRepresentation: {
+              language: "rust-language",
+              representation: "standalone-decompile",
+            },
+          }),
+        );
+      },
+    };
+    const result = await run(new EnhancedTools(conflicting), out);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toMatchObject({
+      failures: [{ address: "0x2000", code: "output_exists" }],
+    });
+    expect(await readFile(join(out, "functions/0x2000.c"), "utf8")).toBe(
+      "not this export",
+    );
+    expect((await readIndex(out)).functions).toMatchObject([
+      {
+        address: "0x2000",
+        status: "failed",
+        failure: { code: "output_exists" },
+        pseudocode_language: "rust-language",
+        pseudocode_representation: "standalone-decompile",
+        provider_source: {
+          status: "reported",
+          source: { kind: "single-function-decompile" },
+        },
+      },
+    ]);
+  });
+
+  it("rejects pseudocode representation facts on an external journal record", () => {
+    const base = {
+      kind: "function",
+      address: "0x1000",
+      name: "imported",
+      status: "external",
+      body: { available: true, ranges: [], non_contiguous: false },
+    };
+    expect(decompileJournalLineSchema.safeParse(base).success).toBe(true);
+    expect(
+      decompileJournalLineSchema.safeParse({
+        ...base,
+        pseudocode_language: "c-language",
+      }).success,
+    ).toBe(false);
+    expect(
+      decompileJournalLineSchema.safeParse({
+        ...base,
+        pseudocode_representation: "decompiled-pseudocode",
+      }).success,
+    ).toBe(false);
   });
 });

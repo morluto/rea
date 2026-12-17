@@ -4,7 +4,6 @@ export const BINARY_OVERVIEW_SOURCES = {
   inventories: ["list_procedures", "list_strings"],
 } as const;
 
-/** An overview needs either the aggregate or all required fallback reads. */
 export const supportsBinaryOverview = (
   hasOperation: (operation: string) => boolean,
 ): boolean =>

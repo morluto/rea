@@ -1,11 +1,11 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import { evtxLog } from "../../fixtures/evtxLog.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -20,8 +20,7 @@ it("reports the selected path and cause when it cannot resolve the event log", a
   const root = await createTestTempDirectory("rea-evtx-missing-");
   const blocker = join(root, "file");
   await writeFile(blocker, "x");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   for (const [path, code] of [
     [join(root, "missing.evtx"), "ENOENT"],
     [join(blocker, "child.evtx"), "ENOTDIR"],
@@ -30,8 +29,6 @@ it("reports the selected path and cause when it cannot resolve the event log", a
     expect(result.ok).toBe(false);
     if (result.ok || !(result.error instanceof AnalysisInputError))
       throw new Error("Expected input refusal");
-    // The path is well formed; the host refused it as a regular file, so the
-    // refusal names its own next step instead of the input schema.
     expect(result.error.conformsToInputContract).toBe(true);
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
@@ -56,8 +53,7 @@ it("names max_file_bytes as adjustable when the log exceeds the caller budget", 
   const root = await createTestTempDirectory("rea-evtx-budget-");
   const path = join(root, "events.evtx");
   await writeFile(path, "ElfFile\0");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence(
     { path, max_file_bytes: 4 },
     resources,
@@ -65,9 +61,6 @@ it("names max_file_bytes as adjustable when the log exceeds the caller budget", 
   expect(result.ok).toBe(false);
   if (result.ok || !(result.error instanceof AnalysisResourceConstraintError))
     throw new Error("Expected a resource-constraint refusal");
-  // Recovery is derived by the shared adjustable-budget formatter from the
-  // typed limit, so it names the per-call control rather than a bolt-on
-  // sentence, and the CLI adapter can spell it as --max-file-bytes.
   expect(projectAnalysisError(result.error).remediation.action).toContain(
     "max_file_bytes",
   );
@@ -77,17 +70,13 @@ it("binds the refused max_file_bytes as an adjustable budget that names the need
   const root = await createTestTempDirectory("rea-evtx-budget-limit-");
   const path = join(root, "events.evtx");
   await writeFile(path, "ElfFile\0");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence(
     { path, max_file_bytes: 4 },
     resources,
   );
   if (result.ok || !(result.error instanceof AnalysisResourceConstraintError))
     throw new Error("Expected a resource-constraint refusal");
-  // The public refusal must be an adjustable budget, not a bolt-on sentence:
-  // without a bound parameter limit the caller learns neither the control nor
-  // the value that would admit the log.
   expect(analysisErrorRefusal(result.error)).toEqual({
     kind: "adjustable_budget",
     operation: "inspect_evtx_archive",
@@ -109,12 +98,9 @@ it("keeps budget fields the caller omitted out of Evidence parameters", async ()
   const root = await createTestTempDirectory("rea-evtx-evidence-parameters-");
   const path = join(root, "events.evtx");
   await writeFile(path, "ElfFile\0");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence({ path }, resources);
   if (!result.ok) throw new Error(result.error.message);
-  // A caller that selected only the path must not read back REA's resolved
-  // budgets as their own selection.
   expect(result.value.evidence.parameters).toEqual({ path });
 });
 
@@ -127,8 +113,7 @@ it("reports a fixed ceiling when a complete log cannot fit any valid file budget
   } finally {
     await file.close();
   }
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence({ path }, resources);
   if (result.ok) throw new Error("Expected size refusal");
   expect(analysisErrorRefusal(result.error)).toMatchObject({
@@ -144,8 +129,7 @@ const inventory = async (bytes: Buffer, input: object = {}) => {
   const root = await createTestTempDirectory("rea-evtx-inventory-");
   const path = join(root, "exported.evtx");
   await writeFile(path, bytes);
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence(
     { path, ...input },
     resources,
@@ -166,13 +150,16 @@ it("treats all-zero slots after the declared chunk count as unused space", async
     chunk_count: 1,
     physical_chunk_count: 3,
   });
-  expect(archive.summary).toEqual({ chunks: 1, events: 1, diagnostics: 0 });
+  expect(archive.summary).toEqual({
+    chunks: 1,
+    events: 1,
+    events_without_xml: 1,
+    diagnostics: 0,
+  });
   expect(archive.source_coverage.status).toBe("complete-within-scope");
 });
 
 it("keeps a nonzero slot after the declared chunk count visible", async () => {
-  // Bytes past the declared chunks may hold recoverable records, so only an
-  // all-zero slot is unused space.
   const dirty = Buffer.alloc(65_536);
   dirty[65_535] = 1;
   const { archive } = await inventory(
@@ -190,7 +177,6 @@ it("keeps a nonzero slot after the declared chunk count visible", async () => {
 it("reaches the newest records of a log larger than one page through total and offset", async () => {
   const log = evtxLog(25_000);
   const first = await inventory(log);
-  // The default page is the 20,000-record ceiling; the rest is counted, not lost.
   expect(first.archive.page).toEqual({
     offset: 0,
     limit: 20_000,
@@ -199,6 +185,7 @@ it("reaches the newest records of a log larger than one page through total and o
     next_offset: 20_000,
   });
   expect(first.archive.source_coverage.status).toBe("complete-within-scope");
+  expect(first.archive.summary.events).toBe(25_000);
   expect(
     first.archive.diagnostics.map(({ code, message }) => ({ code, message })),
   ).toEqual([
@@ -229,7 +216,6 @@ it("reaches the newest records of a log larger than one page through total and o
   });
   expect(newest.archive.diagnostics).toEqual([]);
   expect(newest.archive.source_coverage.status).toBe("complete-within-scope");
-  // The selected window is part of the request, so each page is its own Evidence.
   expect(newest.parameters).toEqual({
     path: newest.path,
     offset: 24_990,

@@ -14,7 +14,6 @@ const project = (properties: Record<string, unknown>, root = {}) =>
     ...root,
   });
 
-/** Every canonical-valid value stays valid; the projection only widens. */
 const expectWidening = (
   canonical: Record<string, unknown>,
   values: readonly unknown[],
@@ -50,7 +49,6 @@ it("does not move a closed allOf member's property scope onto another member", (
 });
 
 it("does not join negated classes into a range neither member declared", () => {
-  // `[^a-]` and `[^z]` both admit `b`; joined raw they would form `[^a-z]`.
   const properties = expectWidening(
     {
       type: "string",
@@ -256,7 +254,6 @@ describe("portable advertised dialect projection", () => {
       },
       limit: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] },
     });
-    // A nullable value is a typed branch or null, within the dialect.
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
     ).toEqual([]);
@@ -313,6 +310,35 @@ it("names constraints the dialect cannot carry in tool guidance", () => {
     "`query` must have at most 8192 characters.",
     "`budget` must be greater than 0.",
   ]);
+});
+
+it("names the literals of a dropped enum or const in tool guidance", () => {
+  const projection = project({
+    bits: { type: "number", enum: [4, 8, 16, 32, 64] },
+    level: { enum: [1, 2] },
+    confirm: { type: "boolean", const: true },
+    separator: { type: "string", enum: ["", ","] },
+    options: {
+      type: "object",
+      properties: { mode: { type: "integer", const: 0 } },
+    },
+    kind: { type: "string", enum: ["a", "b"] },
+  });
+  expect(projection.guidance).toEqual([
+    "`bits` must be 4, 8, 16, 32 or 64.",
+    "`level` must be 1 or 2.",
+    "`confirm` must be true.",
+    '`separator` must be "" or ",".',
+    "`options.mode` must be 0.",
+  ]);
+  expect(projection.schema.properties).toMatchObject({
+    bits: { type: "number" },
+    level: { type: "integer" },
+    kind: { type: "string", enum: ["a", "b"] },
+  });
+  expect(
+    (projection.schema.properties as Record<string, unknown>).bits,
+  ).not.toHaveProperty("enum");
 });
 
 it("bounds nested descriptions without splitting a surrogate pair", () => {

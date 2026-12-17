@@ -115,7 +115,6 @@ const boundSelection = (): AnalysisProviderSelection => {
   };
 };
 
-/** The binding profile a deep workflow would offer for this selection. */
 const boundProfile = (): AnalysisProfileCommitment | undefined =>
   boundSelection().binding?.profile;
 
@@ -140,8 +139,6 @@ describe("provider selection Evidence", () => {
       name: "REA deep-provider selection policy",
       version: "1",
     });
-    // A selection decision is not provider-produced analysis, so it never
-    // carries an analysis profile or claims a snapshot replay binding.
     expect(evidence.analysis_profile).toBeNull();
     expect(
       workflowSnapshotRecord(evidence, "analyze_function", boundProfile()),
@@ -163,16 +160,9 @@ describe("provider selection Evidence", () => {
       }),
     ]) {
       const evidence = observation(value);
-      // The decision reports REA's own provider policy over local availability
-      // and the parsed target; it is not a read of the artifact's contents.
-      // `shipped-artifact` is what static reconstruction and snapshot logic
-      // treat as an artifact observation, so claiming it would misrepresent the
-      // record as engine-derived evidence about the binary.
       expect(evidence.authority).not.toBe("shipped-artifact");
       expect(evidence.authority).toBe("analyst-inference");
       expect(evidence.confidence).toBe("derived");
-      // The artifact-keyed consumers additionally require this predicate and a
-      // concrete analysis profile, neither of which a decision record has.
       expect(evidence.predicate_type).not.toBe("rea.analysis");
       expect(evidence.analysis_profile).toBeNull();
     }
@@ -310,8 +300,6 @@ describe("auxiliary-inspection admission", () => {
       candidates: [candidate("alpha", "unevaluated")],
     });
 
-    // Deep profile checks were skipped, so the decision is its own fact rather
-    // than the evaluated "no provider was eligible" outcome.
     expect(rule(admitted)).toBe("auto-auxiliary-inspection");
 
     const limitations = observation(admitted).limitations.join(" ");

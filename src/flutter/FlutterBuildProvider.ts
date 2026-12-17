@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
 import {
@@ -16,6 +17,7 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
+import { addAbortListener } from "node:events";
 import { createHash } from "node:crypto";
 import { chmod, mkdtemp, open as openFile, rm, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -52,6 +54,7 @@ import {
   AnalysisProtocolError,
   cancelledBy,
   carriedReason,
+  isAborted,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { isAbortWithReason } from "../process/SignalAbort.js";
@@ -88,11 +91,6 @@ import {
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
-/**
- * Refuse an APK admission at its `apk_limits` field. ABI projections are
- * bounded (two libraries each, with bounded hashes and engine labels), so the
- * defaults keep expanded result metadata small for ordinary ABI names.
- */
 const apkLimitRefusal = (
   operation: string,
   field: FlutterApkLimitField,
@@ -104,13 +102,8 @@ const apkLimitRefusal = (
   new AnalysisResourceConstraintError(operation, boundary, message, reported, {
     retryable: false,
     limit: flutterApkLimit(field, limits),
-    remediationAction: flutterApkLimitRecovery(field, limits),
   });
 
-/**
- * Stream a local file digest without retaining large files in memory.
- * Aborts between chunks so a cancellation cannot run a digest to completion.
- */
 const sha256File = async (
   operation: string,
   path: string,
@@ -121,11 +114,12 @@ const sha256File = async (
   const owner = new AbortController();
   const marker = {};
   const abort = () => owner.abort(marker);
-  signal?.addEventListener("abort", abort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, abort);
   try {
     const stream = createReadStream(path, { signal: owner.signal });
     for await (const chunk of stream) {
-      if (signal?.aborted === true) throw cancelledBy(operation, signal);
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
       hash.update(chunk as Buffer);
     }
     return hash.digest("hex");
@@ -134,11 +128,10 @@ const sha256File = async (
       throw cancelledBy(operation, carriedReason(signal?.reason));
     throw cause;
   } finally {
-    signal?.removeEventListener("abort", abort);
+    listener?.[Symbol.dispose]();
   }
 };
 
-/** One owned snapshot root: a read-only copy of the admitted input. */
 interface OwnedSnapshot {
   readonly root: string;
   readonly path: string;
@@ -177,7 +170,6 @@ const emptyFacts = (): LibraryFacts => ({
   },
 });
 
-/** Use the producing reader's cancellation facts rather than its wrapper error. */
 const observedCancellation = (
   cause: unknown,
 ): { readonly reason: unknown } | undefined => {
@@ -218,14 +210,6 @@ const mapInputFailure = (
   ]);
 };
 
-/**
- * Report the ZIP reader ceiling that refused the APK. A ceiling the reader
- * names (the Zstandard decoder window) keeps its name. Member count stays a
- * count and names `artifact.member_count`. The archive expansion budget is
- * derived from the APK's size, and Flutter offers no control that raises it,
- * so it is fixed for this request. Any other ZIP limit is the metadata read
- * budget this provider selects.
- */
 const readerLimitFailure = (
   operation: string,
   cause: ArtifactReaderFailure,
@@ -269,19 +253,12 @@ const readerLimitFailure = (
       cause,
       retryable: false,
       limit: flutterApkLimit("metadata_read_bytes", limits),
-      remediationAction: flutterApkLimitRecovery("metadata_read_bytes", limits),
     },
   );
 };
 
-/** Name a missing or non-file selection instead of blaming package bytes. */
 const inputFailureMessage = (path: string, cause: unknown): string => {
-  if (
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-  )
-    return `Selected APK does not exist: ${path}`;
+  if (isMissingPathError(cause)) return `Selected APK does not exist: ${path}`;
   if (cause instanceof NonRegularFileReadError)
     return `Selected APK is not a regular file: ${path}`;
   const message = errorMessage(cause);
@@ -316,11 +293,6 @@ const mapOwnedIoFailure = (
   return new AnalysisProtocolError(operation, { cause });
 };
 
-/**
- * ZIP format failures describe caller bytes. A system error comes from the
- * provider-owned snapshot descriptor, so it propagates unchanged to the
- * snapshot owner, which maps it against the owned workspace.
- */
 const mapPackageFailure = (
   operation: string,
   path: string,
@@ -338,7 +310,6 @@ interface FlutterLibrary {
   readonly kind: "libapp" | "libflutter";
 }
 
-/** One inventory owns occurrence ambiguity and metadata expansion for both tools. */
 const collectFlutterLibraries = async (
   reader: ZipArtifactReader,
   operation: string,
@@ -399,7 +370,6 @@ const collectFlutterLibraries = async (
   }
 };
 
-/** The generator owns iterator closure, including early extraction failures. */
 async function* openEntrySafely(
   reader: ZipArtifactReader,
   entry: ArtifactEntry,
@@ -432,12 +402,6 @@ const checkApkSize = (
     );
 };
 
-/**
- * Flutter build identification by pure parsing: reads `lib/<abi>/libapp.so`
- * and `libflutter.so` through the hardened ZIP reader and reports the Dart
- * snapshot hash, GNU build-id, and any labeled version strings verbatim.
- * Runs no engine, installs nothing, and performs no external lookups.
- */
 export class FlutterBuildProvider {
   private readonly ownedRoots = new Map<
     string,
@@ -456,12 +420,6 @@ export class FlutterBuildProvider {
     this.operations.addCloseHook(() => this.closeRoots());
   }
 
-  /**
-   * Snapshot the admitted input into a provider-owned, read-only copy so a
-   * concurrently modified original cannot mix into one observation. The
-   * digest is taken from the snapshot, and every later read uses the
-   * snapshot path.
-   */
   private async ownSnapshot(
     operation: string,
     path: string,
@@ -473,7 +431,6 @@ export class FlutterBuildProvider {
     try {
       root = await mkdtemp(join(tmpdir(), "rea-flutter-"));
     } catch (cause) {
-      // No workspace exists yet; the errno path names the attempted template.
       throw mapOwnedIoFailure(operation, cause, null);
     }
     this.ownedRoots.set(root, new Set());
@@ -493,11 +450,6 @@ export class FlutterBuildProvider {
       }
     };
     try {
-      // Pin the admitted source: capture its identity before the copy and
-      // revalidate after, so an in-place replacement or swap mid-copy is
-      // refused instead of publishing mixed bytes under the original path.
-      // The copy itself is streamed and abort-checked so cancellation
-      // stops the write promptly instead of draining the whole file.
       let source: OwnedFileHandle;
       try {
         const { handle } = await openRegularFile(path, {
@@ -629,7 +581,6 @@ export class FlutterBuildProvider {
     this.ownedRoots.get(root)?.delete(resource);
   }
 
-  /** Close every owned handle before removing its root; retain any failure. */
   private async discardRoot(root: string): Promise<boolean> {
     const lease = this.rootLeases.get(root);
     if (lease === undefined) return true;
@@ -666,7 +617,6 @@ export class FlutterBuildProvider {
     }
   }
 
-  /** Pure parsing; the provider is always available. */
   async inspectAvailability(): Promise<ProviderAvailability> {
     return {
       status: "available",
@@ -713,7 +663,6 @@ export class FlutterBuildProvider {
     return error;
   }
 
-  /** Stop admission and drain active snapshots before attempting retained cleanup. */
   async close(): Promise<void> {
     await this.operations.close();
   }
@@ -763,13 +712,11 @@ export class FlutterBuildProvider {
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const cancellation = (): AnalysisCancelledError | undefined =>
-      options?.signal?.aborted === true
+      isAborted(options?.signal)
         ? cancelledBy(request.operation, options.signal)
         : undefined;
     const beforeCleanup = cancellation();
     if (beforeCleanup !== undefined) return err(beforeCleanup);
-    // Only failed roots are safe to retry here: concurrent admitted snapshots
-    // retain their own live resources until their operations finish.
     try {
       await this.closeRoots(
         [...this.cleanupFailures.keys()],
@@ -854,9 +801,7 @@ export class FlutterBuildProvider {
               : undefined,
           )
         : undefined;
-    // Cancellation observed after the awaited snapshot removal still keeps
-    // the completed facts, composed exactly as the uncancelled Evidence.
-    if (signal?.aborted === true && result.ok) {
+    if (isAborted(signal) && result.ok) {
       result = err(
         cancelledBy(request.operation, signal, {
           partialObservation: createAnalysisExecutionEvidence(
@@ -868,7 +813,7 @@ export class FlutterBuildProvider {
         }),
       );
     }
-    if (signal?.aborted === true && !result.ok)
+    if (isAborted(signal) && !result.ok)
       result = err(
         analysisErrorWithCancellation(
           result.error,
@@ -927,9 +872,6 @@ export class FlutterBuildProvider {
           ),
         );
     }
-    // Preflight: refuse before any I/O when the declared entry sizes
-    // already exceed the cumulative budget, even though streaming might
-    // discover smaller actual sizes.
     const declaredTotal = flutterEntries.reduce(
       (total, { entry }) => total + (entry.declaredSize ?? 0),
       0,
@@ -983,8 +925,7 @@ export class FlutterBuildProvider {
       const headerPrefix = Buffer.alloc(ELF_HEADER_MAX_BYTES);
       let headerBytes = 0;
       for await (const chunk of stream) {
-        if (signal?.aborted === true)
-          return err(cancelledBy(operation, signal));
+        if (isAborted(signal)) return err(cancelledBy(operation, signal));
         const view = chunk as Buffer;
         headerBytes += view.copy(
           headerPrefix,
@@ -1013,8 +954,6 @@ export class FlutterBuildProvider {
           labeledScanner.push(view);
           await engineFile!.handle.writeFile(view);
         }
-        // Enforce the cumulative cap inside the chunk loop so refusal
-        // happens before the remaining bytes are streamed and hashed.
         if (extractedTotal + bytes > limits.extraction_bytes)
           return err(
             apkLimitRefusal(
@@ -1251,7 +1190,7 @@ export class FlutterBuildProvider {
       );
       let total = 0;
       for await (const chunk of stream) {
-        if (signal?.aborted === true)
+        if (isAborted(signal))
           return err(cancelledBy("inspect_dart_aot", signal));
         const view = chunk as Buffer;
         total += view.byteLength;
@@ -1272,8 +1211,6 @@ export class FlutterBuildProvider {
     }
     await this.releaseResource(snapshot.root, imageWriter);
     const imageSha256 = imageHash.digest("hex");
-    // Allocate exactly the budget-checked size before reading, so the
-    // buffer cannot exceed the declared library size plus one byte.
     const image = Buffer.alloc(declared + 1);
     let imageLength = 0;
     {
@@ -1282,7 +1219,7 @@ export class FlutterBuildProvider {
         new OwnedFileHandle(await openFile(imagePath, "r")),
       );
       while (imageLength < image.length) {
-        if (signal?.aborted === true)
+        if (isAborted(signal))
           return err(cancelledBy("inspect_dart_aot", signal));
         const result = await file.handle.read(
           image,
@@ -1407,13 +1344,6 @@ export class FlutterBuildProvider {
   }
 }
 
-/**
- * Categorize printable runs from one snapshot data section. Collection stops
- * admitting new distinct entries once each category reaches its projection
- * bound times a slack factor, so allocation and sorting stay proportional to
- * the response rather than to an adversarial payload; counts still reflect
- * how far scanning proceeded before the collection cap tripped.
- */
 const projectStringPool = async (
   section: Buffer | null,
   signal: AbortSignal | undefined,
@@ -1435,8 +1365,6 @@ const projectStringPool = async (
   let runCount = 0;
   const limitsReached = new Set<DartPoolBudget>();
   const COLLECTION_SLACK = 2;
-  // Input bytes bound useful capacity before slack multiplication; large safe
-  // integer requests never overflow the collection-budget arithmetic.
   const packageBudget =
     Math.min(poolPolicy.uri_limit, section?.length ?? 0) * COLLECTION_SLACK;
   const dartBudget = packageBudget;
@@ -1486,10 +1414,6 @@ const projectStringPool = async (
       for (let index = start; index < end; index += 1) {
         const byte = section[index]!;
         if (byte >= 0x20 && byte < 0x7f) {
-          // A single unbounded run (an adversarial NUL-free section) never
-          // materializes: growth stops at the cap and the entire run is
-          // discarded at its delimiter, since a truncated prefix would be
-          // fabricated evidence rather than an observation.
           if (runStart < 0) {
             runStart = index;
             runLength = 1;

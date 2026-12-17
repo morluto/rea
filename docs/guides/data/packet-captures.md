@@ -6,11 +6,14 @@ field/filter interface when the installed TShark supports their encapsulation
 and dissectors. This tool does not acquire traffic, open an interface or control
 a device. HAR/SAZ/mitmproxy web-capture workflows remain separate.
 
-Supply an existing TShark 4.x installation **on Linux**, with util-linux
+Supply an existing TShark 4.x or 5.x installation **on Linux**, with util-linux
 `prlimit` available at `/usr/bin/prlimit`. Override its absolute path with
-`REA_TSHARK_PRLIMIT_COMMAND` if required. Unsupported hosts, including macOS
-and Windows, are refused before inspection because this integration requires
-an enforced address-space limit.
+`REA_TSHARK_PRLIMIT_COMMAND` if required. Each call admits the selected limiter
+only when it is an absolute regular executable whose `--version` reports
+`<name> from util-linux <version>` and whose `--help` lists `--as`, `--fsize`,
+`--cpu` and `--core`; otherwise inspection is refused as a capability gap.
+Unsupported hosts, including macOS and Windows, are refused before inspection
+because this integration requires an enforced address-space limit.
 
 TShark selection follows the same rule as [`inspect_pcap_capture`](pcap-analysis.md):
 an absolute `REA_TSHARK_COMMAND`, otherwise `tshark` from the first absolute
@@ -23,7 +26,7 @@ hashed and rechecked after each run, and Evidence records its
 export REA_TSHARK_COMMAND=/absolute/path/to/tshark   # optional when tshark is on PATH
 rea inspect-packet-capture /artifacts/device.pcapng \
   --fields ip.addr --fields udp.port --fields data.data \
-  --display_filter 'udp' --format json
+  --display-filter 'udp' --format json
 ```
 
 The corresponding MCP call is:
@@ -55,7 +58,7 @@ Output is paged after filtering: `match_limit` defaults to 50 and `match_offset`
 to 0. The result retains original frame numbers and reports `output_window`
 with the matching count within the input read scope, returned count and
 `has_more`. Request later pages with the offset, or explicit `match_limit: null`
-(CLI `--all_matches`) for all remaining matches. Paging does not shorten
+(CLI `--all-matches`) for all remaining matches. Paging does not shorten
 input reading or change two-pass reassembly. Producer output must still fit its
 resource limit; use selected fields, a display filter or an input-packet limit
 when dissection output is too large. Each call checks the recording's current
@@ -74,14 +77,15 @@ bounded question and must not be used to infer whole-capture absence.
 Discover unfamiliar field names with `inspect_packet_fields`, using an exact
 protocol and a narrow query. If the installed names are already established,
 direct field selection avoids an additional glossary probe. Count discovery
-and any retries when comparing investigation cost; a small page alone does
-not establish a faster workflow.
+and any retries when comparing investigation cost. When a glossary dump is
+cacheable, later pages for the same tool reuse its parsed records. The first
+page still runs the dump.
 
 Additional selections:
 
 - `display_filter`: Wireshark display-filter syntax; omitted means no filter.
 - `decode_as`: explicit dissector overrides, such as `["udp.port==5555,dns"]`.
-  Repeat `--decode_as` in the CLI for multiple overrides.
+  Repeat `--decode-as` in the CLI for multiple overrides.
 - `packet_limit`: optional maximum **input packets read before filtering**.
   A limit of 1 can therefore yield zero matching packets even when later frames
   match. Omitted means read to EOF within resource limits. The report records
@@ -101,7 +105,8 @@ the report preserves the exact requested selection and the producer's output key
 Evidence includes source path/digest/size, exact selections, typed packet fields,
 configured and resolved executable paths/digests/full version banner, arguments and stderr. Warnings remain
 visible even on exit zero. `tool.version_diagnostics` also retains warnings from
-the separate version probe. Post-run identity failures identify the affected
+the separate version probe, and field discovery retains the plugin probe's
+warnings in `tool.plugins_diagnostics` on every request, including cache hits. Post-run identity failures identify the affected
 private copy, executable or limiter; resource-signal errors retain the signal
 and effective ceilings. Two-pass mode cannot recover missing capture bytes.
 
@@ -170,7 +175,7 @@ fields, filtering, decode-as, both pass modes, a packet limit before matching
 frames, Evidence persistence, failure diagnostics, source identity and cleanup.
 An optional positional REA entrypoint verifies an installed package.
 
-The real-tool lane requires Linux and TShark 4.x. A separate kernel-limit
+The real-tool lane requires Linux and TShark 4.x or 5.x. A separate kernel-limit
 regression checks the inherited soft/hard limits and verifies an oversized
 allocation is refused before it can consume memory. The Ubuntu workflow uses
 its distribution package; check its outcome before claiming that build verified.
@@ -213,10 +218,13 @@ The adapter uses the documented `tshark -G fields` grammar under its existing
 private empty profile and Linux process limits. TShark 4.6.9's full glossary was
 measured at 22,303,197 bytes; discovery defaults to **32 MiB** combined command
 output (capture inspection defaults to **4 MiB**); `producer_limits.output_bytes`
-can change either request budget. Parsing walks lines once and
-constructs objects only for the selected page. Returned strings are copied so
-retained pages do not retain the complete glossary string. Before constructing a selected
-record it charges six times the source UTF-8 bytes plus 512 bytes against an
+can change either request budget. Parsing walks lines once and builds detached
+records for the whole glossary, bounded by the cache retention caps (**64 MiB**
+source bytes, **1,000,000** records); a glossary over those caps is not retained
+and instead falls back to a single-pass selection that constructs objects only
+for the selected page. Returned strings are copied so retained pages do not
+retain the complete glossary string. Before constructing a selected record it
+charges six times the source UTF-8 bytes plus 512 bytes against an
 **8 MiB** page record budget, covering JSON escaping and record bookkeeping.
 A page whose next record would exceed it ends there with `has_more: true` and
 `record_budget_reached: true`; continue with `offset` set to the previous
@@ -227,8 +235,14 @@ distinct.
 
 Tool/limiter identity, version, stderr and selected arguments are retained in
 Evidence. No capture, interface or device is opened. Discovery shares capture
-analysis's admission slot and cleanup owner. Each call rereads the glossary;
-installed plugins, libraries and global configuration remain trusted and are not
-fully fingerprinted. There is no cache or snapshot-consistent pagination claim.
+analysis's admission slot and cleanup owner. The parsed glossary is cached in
+memory for the provider session, keyed by the selected tool identity (executable
+path, digest, version banner, installed plugin list from `tshark -G plugins`);
+pages from the same snapshot are consistent. The snapshot refreshes when any
+identity fact changes — including installing, removing, or upgrading a dissector
+plugin mid-session — or when the provider closes. Each request runs a fresh
+dump when the previous dump wrote to stderr or exceeded the retention caps.
+Installed libraries, global
+configuration and plugin contents remain trusted and are not fully fingerprinted.
 The real Linux lane checks public CLI/MCP queries against the direct glossary,
 including USB vendor-ID typing, negative queries and paging.

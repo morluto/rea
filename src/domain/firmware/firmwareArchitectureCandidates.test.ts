@@ -49,7 +49,6 @@ const buildMinimalElfHeader = (options: {
 const buildCortexMImage = (options?: {
   readonly baseAddress?: number;
   readonly headerPadBytes?: number;
-  /** Fill reserved slots 7-10 with a handler, as the Pico SDK does. */
   readonly reservedHandler?: boolean;
 }): Buffer => {
   const base = options?.baseAddress ?? 0x08000000;
@@ -57,17 +56,16 @@ const buildCortexMImage = (options?: {
   const image = Buffer.alloc(pad + 512, 0);
   if (pad > 0) image.fill(0xaa, 0, pad);
   const vt = pad;
-  image.writeUInt32LE(0x20020000, vt + 0); // Initial SP in SRAM
-  image.writeUInt32LE((base + vt + 0x100) | 1, vt + 4); // Reset
+  image.writeUInt32LE(0x20020000, vt + 0);
+  image.writeUInt32LE((base + vt + 0x100) | 1, vt + 4);
   image.writeUInt32LE((base + vt + 0x120) | 1, vt + 8); // NMI
-  image.writeUInt32LE((base + vt + 0x124) | 1, vt + 12); // HardFault
-  image.writeUInt32LE((base + vt + 0x130) | 1, vt + 44); // SVCall
-  image.writeUInt32LE((base + vt + 0x138) | 1, vt + 56); // PendSV
-  image.writeUInt32LE((base + vt + 0x140) | 1, vt + 60); // SysTick
+  image.writeUInt32LE((base + vt + 0x124) | 1, vt + 12);
+  image.writeUInt32LE((base + vt + 0x130) | 1, vt + 44);
+  image.writeUInt32LE((base + vt + 0x138) | 1, vt + 56);
+  image.writeUInt32LE((base + vt + 0x140) | 1, vt + 60);
   if (options?.reservedHandler === true)
     for (const slot of [7, 8, 9, 10])
       image.writeUInt32LE((base + vt + 0x144) | 1, vt + slot * 4);
-  // Emit a few Thumb functions: push {r4, lr} (0xb510), nop (0xbf00), pop {r4, pc} (0xbd10), bx lr (0x4770)
   for (let i = 0; i < 6; i += 1) {
     const fnOff = vt + 0x100 + i * 8;
     image.writeUInt16LE(0xb510, fnOff);
@@ -91,7 +89,6 @@ const scanFixture = (path: string, digestDigit: string, prefixBytes: Buffer) =>
 describe("scanFirmwareArchitectureCandidates", () => {
   it("parses embedded U-Boot uImage headers at non-zero offsets and qualifies payload-relative addresses", async () => {
     const prefix = Buffer.alloc(256, 0xff);
-    // arch=5 (mips), compression=3 (lzma)
     const uimage = buildUImage({
       arch: 5,
       compression: 3,
@@ -186,7 +183,6 @@ describe("scanFirmwareArchitectureCandidates", () => {
       tiedReport.limitations.some((l) => l.includes("no strict majority")),
     ).toBe(true);
 
-    // x32 ABI (ELFCLASS32 + EM_X86_64 = 62) retains elf_class 32 in tallies while deriving 64-bit decoder hints.
     const x32Elf = buildMinimalElfHeader({
       elfClass: 32,
       littleEndian: true,
@@ -211,7 +207,6 @@ describe("scanFirmwareArchitectureCandidates", () => {
     });
     expect(x32Report.candidates[0]?.rationale).toContain("ELFCLASS32");
 
-    // Distinct ELF e_machine buckets beyond MAX_RETAINED_ELF_TALLIES remain bounded inline while preserving full consensus counts.
     const distinctBuckets = MAX_RETAINED_ELF_TALLIES + 18;
     const manyElfParts: Buffer[] = [];
     for (let m = 1; m <= distinctBuckets; m += 1) {
@@ -276,7 +271,7 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
 
     const rp2040 = buildCortexMImage({
       baseAddress: 0x10000000,
-      headerPadBytes: 0x100, // 256-byte boot2 stage
+      headerPadBytes: 0x100,
       reservedHandler: true,
     });
     const rpReport = await scanFixture("/tmp/rp2040.bin", "e", rp2040);
@@ -293,7 +288,6 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
       vector_table_address: "0x10000100",
     });
 
-    // A reserved slot outside the Reset region is not an M-profile table.
     const foreign = buildCortexMImage({ baseAddress: 0x08000000 });
     foreign.writeUInt32LE(0x20000001, 32);
     const foreignReport = await scanFixture(
@@ -309,18 +303,17 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
   });
 });
 
-/** An ESP-IDF image: header, one segment header and 16 bytes of data. */
 const buildEspImage = (chipId: number, entry: number): Buffer => {
   const image = Buffer.alloc(24 + 8 + 16, 0);
-  image[0] = 0xe9; // magic
-  image[1] = 1; // segment count
+  image[0] = 0xe9;
+  image[1] = 1;
   image[2] = 2; // DIO
-  image[3] = 0x20; // 4 MiB, 40 MHz
+  image[3] = 0x20;
   image.writeUInt32LE(entry, 4);
-  image[8] = 0xee; // wp_pin
+  image[8] = 0xee;
   image.writeUInt16LE(chipId, 12);
-  image.writeUInt32LE(0x3fff0000, 24); // load address
-  image.writeUInt32LE(16, 28); // segment length
+  image.writeUInt32LE(0x3fff0000, 24);
+  image.writeUInt32LE(16, 28);
   return image;
 };
 
@@ -376,9 +369,9 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
     const aarch64 = Buffer.alloc(128, 0);
     for (let i = 0; i < 5; i += 1) {
       const base = i * 16;
-      aarch64.writeUInt32LE(0xa9bf7bfd, base); // stp x29, x30, [sp, #-16]!
-      aarch64.writeUInt32LE(0xd503233f, base + 4); // paciasp
-      aarch64.writeUInt32LE(0xd65f03c0, base + 8); // ret
+      aarch64.writeUInt32LE(0xa9bf7bfd, base);
+      aarch64.writeUInt32LE(0xd503233f, base + 4);
+      aarch64.writeUInt32LE(0xd65f03c0, base + 8);
     }
     const arm64Report = await scanFixture("/tmp/bl31.bin", "1", aarch64);
     expect(arm64Report.instruction_census.leader_profile_id).toBe("arm64-le");
@@ -404,9 +397,9 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
     const ppc = Buffer.alloc(128, 0);
     for (let i = 0; i < 4; i += 1) {
       const base = i * 16;
-      ppc.writeUInt32BE(0x9421ffe0, base); // stwu r1, -32(r1)
-      ppc.writeUInt32BE(0x7c0802a6, base + 4); // mflr r0
-      ppc.writeUInt32BE(0x4e800020, base + 8); // blr
+      ppc.writeUInt32BE(0x9421ffe0, base);
+      ppc.writeUInt32BE(0x7c0802a6, base + 4);
+      ppc.writeUInt32BE(0x4e800020, base + 8);
     }
     const ppcReport = await scanFixture("/tmp/uboot-ppc.bin", "2", ppc);
     expect(ppcReport.instruction_census.leader_profile_id).toBe("powerpc-be");
@@ -420,13 +413,12 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
       },
     });
 
-    // Shared PPC32/PPC64 mflr r0 + blr sequences keep word_size unknown rather than claiming 32-bit PPC.
     const ppc64Shared = Buffer.alloc(128, 0);
     for (let i = 0; i < 6; i += 1) {
       const base = i * 16;
-      ppc64Shared.writeUInt32BE(0xf821ffe1, base); // stdu r1, -32(r1)
-      ppc64Shared.writeUInt32BE(0x7c0802a6, base + 4); // mflr r0
-      ppc64Shared.writeUInt32BE(0x4e800020, base + 8); // blr
+      ppc64Shared.writeUInt32BE(0xf821ffe1, base);
+      ppc64Shared.writeUInt32BE(0x7c0802a6, base + 4);
+      ppc64Shared.writeUInt32BE(0x4e800020, base + 8);
     }
     const ppc64Report = await scanFixture(
       "/tmp/skiboot-ppc64.bin",
@@ -497,16 +489,14 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
 
   it("keeps census margins non-negative when an unqualified single-opcode run has more raw hits than a qualified profile", async () => {
     const blob = Buffer.alloc(128, 0);
-    // 20 AArch64 `ret` words (single signature family -> unqualified)
     for (let i = 0; i < 20; i += 1) {
       blob.writeUInt32LE(0xd65f03c0, i * 4);
     }
-    // 4 PowerPC prologue/return groups = 12 qualifying hits across 3 signature families
     for (let g = 0; g < 4; g += 1) {
       const base = 80 + g * 12;
-      blob.writeUInt32BE(0x9421ffe0, base); // stwu r1, -32(r1)
-      blob.writeUInt32BE(0x7c0802a6, base + 4); // mflr r0
-      blob.writeUInt32BE(0x4e800020, base + 8); // blr
+      blob.writeUInt32BE(0x9421ffe0, base);
+      blob.writeUInt32BE(0x7c0802a6, base + 4);
+      blob.writeUInt32BE(0x4e800020, base + 8);
     }
 
     const report = await scanFixture(
@@ -535,10 +525,10 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
     const thumbOnly = Buffer.alloc(128, 0);
     for (let i = 0; i < 8; i += 1) {
       const off = i * 8;
-      thumbOnly.writeUInt16LE(0xb510, off); // push {r4, lr}
-      thumbOnly.writeUInt16LE(0xbf00, off + 2); // nop
-      thumbOnly.writeUInt16LE(0xbd10, off + 4); // pop {r4, pc}
-      thumbOnly.writeUInt16LE(0x4770, off + 6); // bx lr
+      thumbOnly.writeUInt16LE(0xb510, off);
+      thumbOnly.writeUInt16LE(0xbf00, off + 2);
+      thumbOnly.writeUInt16LE(0xbd10, off + 4);
+      thumbOnly.writeUInt16LE(0x4770, off + 6);
     }
 
     const report = await scanFixture("/tmp/thumb-fragment.bin", "4", thumbOnly);
@@ -560,8 +550,8 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
     const rvCompressed = Buffer.alloc(128, 0);
     for (let i = 0; i < 10; i += 1) {
       const off = i * 4;
-      rvCompressed.writeUInt16LE(0x7179, off); // c.addi16sp sp, -32 (valid in RV32C and RV64C)
-      rvCompressed.writeUInt16LE(0x8082, off + 2); // c.jr ra (valid in RV32C and RV64C)
+      rvCompressed.writeUInt16LE(0x7179, off);
+      rvCompressed.writeUInt16LE(0x8082, off + 2);
     }
 
     const report = await scanFixture(
@@ -606,7 +596,7 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
 describe("scanFirmwareArchitectureCandidates bounded window and sampling invariants", () => {
   it("detects headers straddling 1 MiB scan windows without scanning unbounded buffer suffixes", async () => {
     const uimage = buildUImage({
-      arch: 2, // arm
+      arch: 2,
       compression: 0,
       loadAddress: 0x80008000,
       entryPoint: 0x80008000,
@@ -619,10 +609,8 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     });
 
     const buf = Buffer.alloc(2 * HEADER_SCAN_WINDOW_BYTES + 256, 0xff);
-    // Place 4-byte uImage magic across window 0 -> window 1 boundary (3 bytes in window 0, 1 byte in window 1)
     const straddleUImageOffset = HEADER_SCAN_WINDOW_BYTES - 3;
     uimage.copy(buf, straddleUImageOffset);
-    // Place 4-byte ELF magic across window 1 -> window 2 boundary (1 byte in window 1, 3 bytes in window 2)
     const straddleElfOffset = 2 * HEADER_SCAN_WINDOW_BYTES - 1;
     elf.copy(buf, straddleElfOffset);
 
@@ -657,14 +645,14 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
 
   it("proposes CPU families declared past the 64-item uImage display sample and reports omitted vector-table locations honestly", async () => {
     const armUImage = buildUImage({
-      arch: 2, // arm
+      arch: 2,
       compression: 0,
       loadAddress: 0x80008000,
       entryPoint: 0x80008000,
       payload: Buffer.alloc(0),
     });
     const mipsUImage = buildUImage({
-      arch: 5, // mips
+      arch: 5,
       compression: 0,
       loadAddress: 0x80010000,
       entryPoint: 0x80010000,
@@ -675,7 +663,7 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     for (let i = 0; i < MAX_RETAINED_UIMAGE_HEADERS; i += 1) {
       parts.push(armUImage);
     }
-    parts.push(mipsUImage); // Header #65 with a distinct CPU family
+    parts.push(mipsUImage);
     const multiUImageBlob = Buffer.concat(parts);
 
     const uimageReport = await scanFixture(
@@ -701,15 +689,14 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       MAX_RETAINED_UIMAGE_HEADERS - 16,
     );
 
-    // Build 10 valid 128-byte aligned Cortex-M vector tables within a 4 KiB image
     const totalTables = MAX_RETAINED_VECTOR_TABLES + 2;
     const vtImage = Buffer.alloc(4096, 0);
     for (let t = 0; t < totalTables; t += 1) {
       const vt = t * 128;
-      vtImage.writeUInt32LE(0x20020000, vt + 0); // Initial SP
-      vtImage.writeUInt32LE((0x08000800 + t * 16) | 1, vt + 4); // Reset
+      vtImage.writeUInt32LE(0x20020000, vt + 0);
+      vtImage.writeUInt32LE((0x08000800 + t * 16) | 1, vt + 4);
       vtImage.writeUInt32LE((0x08000804 + t * 16) | 1, vt + 8); // NMI
-      vtImage.writeUInt32LE((0x08000808 + t * 16) | 1, vt + 12); // HardFault
+      vtImage.writeUInt32LE((0x08000808 + t * 16) | 1, vt + 12);
     }
 
     const vtReport = await scanFixture("/tmp/multi-vt.bin", "9", vtImage);
@@ -734,7 +721,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
   });
 
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
-    // 1. Headerless x86_64 functions using `push rbp; mov rbp, rsp` (55 48 89 e5) + `leave; ret` (c9 c3)
     const x64LeaveBlob = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 5; i += 1) {
       const fn = i * 16;
@@ -761,7 +747,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       meets_threshold: false,
     });
 
-    // Shared epilogues (`leave; ret` + `pop rbp/ebp; ret`) without width-specific prologues stay unknown.
     const endingsOnly = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 6; i += 1) {
       Buffer.from([0xc9, 0xc3, 0x5d, 0xc3]).copy(endingsOnly, i * 8);
@@ -773,7 +758,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     );
     expect(endingsReport.status).toBe("unknown");
 
-    // 2. U-Boot uImage with ih_arch = 7 (ppc) preserves unknown word_size rather than guessing 32-bit PowerPC.
     const ppcUImage = buildUImage({
       arch: 7, // IH_ARCH_PPC
       compression: 0,
@@ -797,7 +781,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       },
     });
 
-    // 3. ELFCLASS32 MIPS n32 (EF_MIPS_ARCH_64R2 | EF_MIPS_ABI2 = 0x80000020) derives 64-bit ISA width and buckets separately from o32.
     const mipsN32 = buildMinimalElfHeader({
       elfClass: 32,
       littleEndian: false,
@@ -850,7 +833,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       ),
     ).toBe(false);
 
-    // Contradictory ELF32 MIPS flags (EF_MIPS_ARCH_32 | EF_MIPS_ABI2) leave word_size unknown.
     const badMipsFlags = buildMinimalElfHeader({
       elfClass: 32,
       littleEndian: false,
@@ -870,13 +852,12 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
   });
 
   it("keeps MIPS instruction-census word_size unknown and separates ARM header ambiguity from A32 census mode", async () => {
-    // 1. Shared MIPS32/MIPS64 prologue/return encodings (`addiu $sp, $sp, -32` + `jr $ra`) keep word_size unknown.
     const mipsBeCode = Buffer.alloc(128, 0);
     const mipsLeCode = Buffer.alloc(128, 0);
     for (let i = 0; i < 6; i += 1) {
       const off = i * 12;
-      mipsBeCode.writeUInt32BE(0x27bdffe0, off); // addiu $sp, $sp, -32
-      mipsBeCode.writeUInt32BE(0x03e00008, off + 4); // jr $ra
+      mipsBeCode.writeUInt32BE(0x27bdffe0, off);
+      mipsBeCode.writeUInt32BE(0x03e00008, off + 4);
       mipsLeCode.writeUInt32LE(0x27bdffe0, off);
       mipsLeCode.writeUInt32LE(0x03e00008, off + 4);
     }
@@ -909,7 +890,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       raw_binary_support: { rizin_decoder_hint: null },
     });
 
-    // 2. Little-endian EM_ARM ELF headers and arm uImage headers do not distinguish ARM-state vs Thumb-state.
     const armLeElf = buildMinimalElfHeader({
       elfClass: 32,
       littleEndian: true,
@@ -956,13 +936,12 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       },
     });
 
-    // 3. Explicit 32-bit ARM-state opcode censuses (`arm-a32-le`) still propose ARM-state raw-binary admission.
     const armA32Code = Buffer.alloc(128, 0);
     for (let i = 0; i < 5; i += 1) {
       const off = i * 12;
-      armA32Code.writeUInt32LE(0xe92d4010, off); // push {r4, lr}
-      armA32Code.writeUInt32LE(0xe8bd8010, off + 4); // pop {r4, pc}
-      armA32Code.writeUInt32LE(0xe12fff1e, off + 8); // bx lr
+      armA32Code.writeUInt32LE(0xe92d4010, off);
+      armA32Code.writeUInt32LE(0xe8bd8010, off + 4);
+      armA32Code.writeUInt32LE(0xe12fff1e, off + 8);
     }
     const armA32Report = await scanFixture("/tmp/a32.bin", "5", armA32Code);
     expect(armA32Report.instruction_census.leader_profile_id).toBe(
@@ -984,7 +963,6 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       },
     });
 
-    // 4. MIPS16 ELF headers (e_flags = 0x74001000) preserve isa_encoding: "mips16", bucket separately from standard 0x70001000, and leave isa_mode unknown
     const mips16Elf = buildMinimalElfHeader({
       elfClass: 32,
       littleEndian: false,

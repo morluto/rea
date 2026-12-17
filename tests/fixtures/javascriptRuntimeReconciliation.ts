@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { createElectronEvidence } from "../../src/application/javascript/ElectronEvidence.js";
 import { inspectElectronPageInputSchema } from "../../src/domain/javascript/electronObservation.js";
 import { createWebTextArtifact } from "../../src/domain/webContentArtifact.js";
-import { analyzeJavaScriptApplication } from "../support/javascriptApplicationScope.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 export const SOURCE = `const worker = new Worker(new URL("./worker.js", import.meta.url));\nexport const observed = worker;\n`;
@@ -30,13 +29,7 @@ export const applicationFixture = async (): Promise<string> => {
   return root;
 };
 
-export const analyzeFixture = async (root: string) => {
-  const result = await analyzeJavaScriptApplication({
-    input_path: root,
-  });
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+export { analyzeJavaScriptFixture as analyzeFixture } from "../support/javascriptApplicationScope.js";
 
 export const electronRuntimeEvidence = (
   root: string,

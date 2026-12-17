@@ -239,7 +239,6 @@ it("tags nonretainable native output only when it is materialized, without extra
     if (!executed.ok) throw executed.error;
     expect(executed.value.evidenceId).toBeUndefined();
     expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
-    // Materialize after the active route is gone: provenance belongs to the dispatch.
     expect((await session.close()).ok).toBe(true);
     const materialized = completedOperationEvidence(
       "read_bytes",
@@ -717,7 +716,6 @@ it("retries selection Evidence retention on a reopen after memory pressure clear
   }
 });
 
-/** Allow the existing payload, but no unaccounted-for selection copy. */
 const admitPayloadOnly: RecoveryAdmission = (input, operation, additional) => {
   const payload = { ...(input as Record<string, unknown>) };
   delete payload.provider_selection;
