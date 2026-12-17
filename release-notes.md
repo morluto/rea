@@ -530,6 +530,7 @@
 * **model:** preserve Python 2 OrderedDict tensor names ([#18637](https://github.com/morluto/rea/issues/18637)) ([35c2a12](https://github.com/morluto/rea/commit/35c2a122655e282aa98eefb27e520df677f37452))
 * **model:** read legacy torch.save storage counts little-endian regardless of sys_info ([#19761](https://github.com/morluto/rea/issues/19761)) ([8c70c91](https://github.com/morluto/rea/commit/8c70c91219d370c0693b6fd8228380e1dcc7a123))
 * **model:** read tensors PyTorch writes through _rebuild_tensor_v3 ([1daa36f](https://github.com/morluto/rea/commit/1daa36f8534a4a454bc8bb65d651cbdb6550ee3a))
+* **model:** replace equal integer and float keys when walking pickle dictionaries ([#20522](https://github.com/morluto/rea/issues/20522)) ([f3cd065](https://github.com/morluto/rea/commit/f3cd0654df5601e9b74b88df99e63666c5101303))
 * **model:** report model capacity refusals as typed fixed allowances ([#18902](https://github.com/morluto/rea/issues/18902)) ([2eed7f7](https://github.com/morluto/rea/commit/2eed7f75551c1680b321f51fe5494259bfbbd630))
 * **native:** attach Objective-C methods to the class object that lists them ([#18652](https://github.com/morluto/rea/issues/18652)) ([81b3948](https://github.com/morluto/rea/commit/81b39487837ceac56cba7c3873a206d12c972eb8))
 * **native:** bound native-exports pages by bytes ([#19042](https://github.com/morluto/rea/issues/19042)) ([7f69825](https://github.com/morluto/rea/commit/7f69825a10d17d84f18f6a1a4450289c82457063))
