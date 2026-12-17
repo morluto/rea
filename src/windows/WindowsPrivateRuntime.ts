@@ -278,10 +278,6 @@ export class WindowsPrivateRuntime {
     return attempt;
   }
 
-  /**
-   * Release native handles and drop this runtime from the owner map without
-   * deleting the directory. A later close is a no-op.
-   */
   keepFiles(): Promise<void> {
     if (!this.#keepRequested && this.#activeClose !== undefined)
       return this.#activeClose;

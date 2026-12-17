@@ -324,17 +324,13 @@ export class IdaSessionClient implements AnalysisClient {
   #openAttempted = false;
   #openOutcome: "unverified" | "reply_received" | "no_worker" = "unverified";
   #ready = false;
-  /** True once a verified headless health read reported auto_analysis_ready. */
   #analysisCompleted = false;
-  /** Set when a later tool call fails after #analysisCompleted in headless mode. */
   #retainCompletedDatabase = false;
-  /** True only after the latest health observation verified current identity. */
   #databaseIdentityCurrent = false;
   #completedDatabasePath: string | undefined;
   #retainedDatabaseFailure: AnalysisError | undefined;
   #databaseSaveOutcome: "pending" | "saved" | "not_requested" | "unknown" =
     "pending";
-  /** True when a retained close requested `save: true` on the supervisor. */
   #savedCloseRequested = false;
   #blockingSessions: readonly UpstreamSession[] | undefined;
   #callGraphAdvertised = false;
@@ -701,11 +697,6 @@ export class IdaSessionClient implements AnalysisClient {
     return err(failure);
   }
 
-  /**
-   * After auto-analysis has completed, a later tool-call failure must not
-   * discard the expensive private database. Record the workspace path on the
-   * failure and keep the directory on close.
-   */
   #noteCompletedDatabaseRetention(failure: AnalysisError): void {
     if (
       !this.#analysisCompleted ||
@@ -1017,9 +1008,6 @@ export class IdaSessionClient implements AnalysisClient {
     options?: ExecutionOptions,
     onObserved?: (metadata: JsonValue) => void,
   ): Promise<JsonValue> {
-    // A later health timeout or malformed payload must not leave a previous
-    // verification in place; restore eligibility only after this observation
-    // completes every identity check.
     if (this.config.mode === "headless") this.#databaseIdentityCurrent = false;
     let identity: string;
     let completedDatabasePath: string | undefined;
@@ -1194,8 +1182,6 @@ export class IdaSessionClient implements AnalysisClient {
     if (!closed.success) {
       if (!absentDatabaseCloseSchema(database).safeParse(response).success)
         throw closed.error;
-      // The worker is gone, so inventory can confirm release. A requested
-      // save is unconfirmed because this close never received a saved receipt.
       if (save) this.#databaseSaveOutcome = "unknown";
       return true;
     }

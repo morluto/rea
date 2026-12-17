@@ -79,10 +79,6 @@ export class PrivateRuntimeRoot {
     return this.#closePromise;
   }
 
-  /**
-   * Release owner handles and registration, leaving the directory in place.
-   * A later close is a no-op so retained files are not deleted.
-   */
   keepFiles(): Promise<void> {
     if (!this.#keepRequested && this.#closePromise !== undefined)
       return this.#closePromise;
