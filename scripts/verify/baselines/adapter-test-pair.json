@@ -1,7 +1,6 @@
 {
   "tests/acceptance/androidSuperImageCli.test.ts + tests/boundary/mcp/androidSuperImageMcp.test.ts": 1,
   "tests/acceptance/devicetreeCli.test.ts + tests/boundary/mcp/devicetreeMcp.test.ts": 1,
-  "tests/acceptance/elfDebugLinkCli.test.ts + tests/boundary/mcp/elfDebugLinkMcp.test.ts": 1,
   "tests/acceptance/elfDependenciesCli.test.ts + tests/boundary/mcp/elfDependenciesMcp.test.ts": 1,
   "tests/acceptance/espFlashImageCli.test.ts + tests/boundary/mcp/espFlashImageMcp.test.ts": 1,
   "tests/acceptance/goBinaryCli.test.ts + tests/boundary/mcp/goBinaryMcp.test.ts": 1,
