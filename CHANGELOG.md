@@ -205,6 +205,8 @@
 
 - Read unfiltered Evidence record pages directly from the retained ID order while preserving totals and missing links.
 
+- Reuse link totals across pages of the same retained Evidence summary.
+
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
 
 - Speed up octal metadata parsing for tar archives and Debian package members while preserving exact values.
@@ -589,6 +591,8 @@
 
 - Reject out-of-range provider reply timers before they can expire immediately. [#19599](https://github.com/morluto/rea/pull/19599). Thanks @ShuaixinHuang. Validate Ghidra request timeouts before transferring admission and reply-limit ownership.
 
+- Balance full CI test shards using median file timings from up to three successful runs.
+
 - Point JSON authentication heap failures to the REA process heap and its Node.js launch options. [#10153](https://github.com/morluto/rea/pull/10153). Thanks @box-grok.
 
 - Skip JSON text sizing for retained investigation storage and when conservative bounds prove Evidence authentication fits memory and serialization limits.
@@ -607,6 +611,7 @@
 
 - Preserve browser network completions and reported durations when the request start is outside the supported timestamp range.
 
+- Run real browser, runtime, and source-map verification on Linux ARM64 using Google's signed Chrome package.
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
 
 - Remove URL credentials from scheme-relative JavaScript endpoints while preserving explicit ports and retaining ambiguous references as unresolved. [#19327](https://github.com/morluto/rea/pull/19327). Thanks @pedrocormann.

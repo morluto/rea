@@ -476,7 +476,7 @@ jobs:
         # The merge job prints per-file coverage from all shard blobs.
         run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Run built-dependent tests for fast feedback
         id: built
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
@@ -488,7 +488,7 @@ jobs:
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Upload shard progress artifact
         if: failure() && steps.built.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -504,7 +504,7 @@ jobs:
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -646,14 +646,32 @@ jobs:
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
         run: node scripts/ci/test-history.mjs
       - name: Download previous timing report
-        if: needs.changes.outputs.tier != 'warm' && steps.history.outputs.run-id != ''
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.history.outputs.artifact-name }}
-          run-id: ${{ steps.history.outputs.run-id }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[0] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history
+      - name: Download second timing artifact
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[1] != null
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.history.outputs.artifact-name }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[1] }}
+          github-token: ${{ github.token }}
+          path: .cache/ci-test-history/previous-2
+      - name: Download third timing artifact
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[2] != null
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.history.outputs.artifact-name }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
+          github-token: ${{ github.token }}
+          path: .cache/ci-test-history/previous-3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: >-
           (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm') ||
@@ -665,6 +683,7 @@ jobs:
             dist/
             skills/
             .cache/ci-test-history/test-results.json
+            .cache/ci-test-history/previous-*/test-results.json
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true
