@@ -76,10 +76,7 @@ import {
 } from "./ProcessCaptureJournal.js";
 import { makeProcessCaptureEnvironment } from "./ProcessCaptureEnvironment.js";
 import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
-import {
-  loadProcessCapturePty,
-  processCaptureHostRefusal,
-} from "./ProcessCaptureCapability.js";
+import { processCaptureHostRefusal } from "./ProcessCaptureCapability.js";
 import {
   createProcessCaptureProgressTracker,
   type ProcessCaptureProgress,
@@ -383,9 +380,7 @@ const startCaptureRuntime = async (
     const privacy = createProcessSensitiveOutput(scenario);
     if (!privacy.ok) throw privacy.error;
     const sensitiveOutput = privacy.value;
-    const backend = await loadProcessCapturePty();
-    if (!backend.ok) throw backend.error;
-    const { spawn } = backend.value;
+    const { spawn } = await import("@lydell/node-pty");
     const selectedExecutable = await observeSelectedExecutable(
       scenario.executable,
       options.signal,

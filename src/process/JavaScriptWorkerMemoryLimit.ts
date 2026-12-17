@@ -24,12 +24,6 @@ export interface JavaScriptWorkerHost {
   };
 }
 
-/** Only Windows Bun workers need an explicit Job Object commit limit. */
-export const javaScriptWorkerNeedsJobMemoryLimit = (
-  host: JavaScriptWorkerHost = process,
-): boolean =>
-  host.platform === "win32" && javaScriptRuntime(host.versions).id === "bun";
-
 /**
  * Process commit limit for a JavaScript worker launched on `process.execPath`.
  *
@@ -42,6 +36,6 @@ export const javaScriptWorkerMemoryLimitBytes = (
   heapBudgetMiB: number,
   host: JavaScriptWorkerHost = process,
 ): number | null =>
-  javaScriptWorkerNeedsJobMemoryLimit(host)
+  host.platform === "win32" && javaScriptRuntime(host.versions).id === "bun"
     ? heapBudgetMiB * MIB + BUN_WORKER_RUNTIME_RESERVE_BYTES
     : null;

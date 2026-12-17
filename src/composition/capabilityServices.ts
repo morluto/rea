@@ -1,5 +1,4 @@
 import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
-import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { FlutterRequest } from "../domain/flutter/flutterBuildAnalysis.js";
 import type { PcapRequest } from "../domain/pcap/pcapAnalysis.js";
@@ -65,11 +64,6 @@ import { createWebRuntimeService } from "./webRuntime.js";
 import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
 import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
-import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
-import {
-  loadProcessCapturePty,
-  processCaptureHostRefusal,
-} from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
   ReverseEngineeringService,
@@ -242,7 +236,6 @@ export interface CapabilityHostContext {
   readonly providerEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly settings: AnalysisSettingsReader;
   readonly options: CapabilityServiceOptions;
-  readonly host: HostPlatform;
   readonly platform: NodeJS.Platform;
   readonly arch: NodeJS.Architecture;
 }
@@ -524,36 +517,7 @@ const modules = {
       },
     }),
   ),
-  artifactResources: service(
-    () => new ArtifactResourceScope(),
-    ({ host }, resources) => ({
-      probes: {
-        processPrerequisites: async (signal, tools) => {
-          const capture =
-            tools.capture &&
-            processCaptureHostRefusal(host.platform) === undefined;
-          if (!capture && !tools.javascript) return {};
-          const ownedProcessAvailability =
-            await inspectOwnedProcessPrerequisites(
-              host,
-              resources,
-              signal,
-              "binary_session",
-            );
-          if (ownedProcessAvailability !== undefined)
-            return { ownedProcessAvailability };
-          if (!capture) return {};
-          const pty = await loadProcessCapturePty();
-          return pty.ok
-            ? {}
-            : {
-                processCapturePtyFailure:
-                  pty.error.remediationAction ?? pty.error.reason,
-              };
-        },
-      },
-    }),
-  ),
+  artifactResources: service(() => new ArtifactResourceScope()),
   reverseEngineering: service(
     ({ providerEnvironment, options }) =>
       options.reverseEngineering ??
@@ -831,14 +795,7 @@ export type CapabilityServices = {
 };
 
 /** Compose every service and its cleanup together, retaining precise typed ports. */
-export const createCapabilityServices = (
-  hostContext: Omit<CapabilityHostContext, "platform" | "arch">,
-) => {
-  const context: CapabilityHostContext = {
-    ...hostContext,
-    platform: hostContext.host.platform,
-    arch: hostContext.host.architecture,
-  };
+export const createCapabilityServices = (context: CapabilityHostContext) => {
   const scope = new CapabilityScope();
   const hostUnsupported: NonNullable<
     CapabilityAvailabilityFacts["hostUnsupported"]

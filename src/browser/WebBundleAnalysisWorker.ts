@@ -76,7 +76,6 @@ import {
 } from "../domain/runtimeControlUnavailableError.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
-import { darwinOwnershipPrerequisite } from "../providers/ownedProcessAvailability.js";
 import { prepareProcessOwnershipInspection } from "../process/ProcessOwnershipObservation.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../process/JavaScriptWorkerMemoryLimit.js";
 import {
@@ -719,7 +718,7 @@ export class WebBundleAnalysisWorker {
             : new AnalysisOutputError(
                 OPERATION,
                 "Process ownership inspection or worker startup failed",
-                { cause, ...darwinOwnershipPrerequisite(cause)?.details },
+                { cause },
               );
     return retainProcessInspectionCleanup(
       cause,

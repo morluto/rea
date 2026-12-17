@@ -185,16 +185,11 @@ export type ProcessLineageObservation =
       readonly reason: string;
     };
 
-export type ProcessInspectionPurpose = "launch" | "discovery";
-
 /** Narrow operating-system seam used to inspect processes and signal groups. */
 export interface ProcessOwnershipHost {
   readonly platform?: NodeJS.Platform;
-  /** Launch prepares the reader. Discovery checks tools without compiling it. */
-  prepare?(
-    signal?: AbortSignal,
-    purpose?: ProcessInspectionPurpose,
-  ): Promise<void>;
+  /** Prepare required native identity inspection before launching a child. */
+  prepare?(signal?: AbortSignal): Promise<void>;
   /** Release owned native inspection helpers and their temporary files. */
   close?(): Promise<void>;
   /** List current processes; startup inspection may be cancelled by the caller. */

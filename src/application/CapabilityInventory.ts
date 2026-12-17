@@ -91,9 +91,6 @@ export type AvailabilityPolicy = {
   /** Fresh owner observation of the selected required EVM limiter. */
   readonly evmLimiterAvailability?: ProviderAvailability;
   readonly processCaptureEnabled: boolean;
-  readonly processCaptureHostRemediation?: string;
-  readonly ownedProcessAvailability?: ProviderAvailability;
-  readonly processCapturePtyFailure?: string;
   readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
   readonly commandProviderFailures?: CommandProviderLaunchFailures;
   readonly binaryLayoutEnabled?: boolean;
@@ -513,12 +510,6 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   const admission = sessionAdmission(context);
   if (admission?.stage === "lane")
     return { reason: admission.reason, remediation: admission.remediation };
-  // Static JavaScript analysis starts an owned parser even without an open target.
-  if (
-    context.name === "analyze_javascript_application" &&
-    context.policy.ownedProcessAvailability?.status === "unavailable"
-  )
-    return observedAvailability(context.policy.ownedProcessAvailability);
   // Standalone workflows take caller-selected input; they do not load an
   // optional provider, so its load failure does not apply to them.
   if (context.declared === "standalone")
@@ -657,22 +648,11 @@ const workflowAvailabilityFor = (
   }
   const browser = browserProviderAvailability(name, kind, policy);
   if (browser !== null) return browser;
-  if (name === "capture_process_scenario") {
-    if (!policy.processCaptureEnabled)
-      return {
-        reason: "unsupported_host",
-        remediation:
-          policy.processCaptureHostRemediation ??
-          "Run process capture on a supported Linux or macOS host.",
-      };
-    if (policy.ownedProcessAvailability?.status === "unavailable")
-      return observedAvailability(policy.ownedProcessAvailability);
-    if (policy.processCapturePtyFailure !== undefined)
-      return {
-        reason: "provider_unavailable",
-        remediation: policy.processCapturePtyFailure,
-      };
-  }
+  if (name === "capture_process_scenario" && !policy.processCaptureEnabled)
+    return {
+      reason: "unsupported_host",
+      remediation: "Run process capture on a supported Linux or macOS host.",
+    };
   if (kind === "application") return { reason: "available", remediation: null };
   if (kind === "pcap-provider" || kind === "flutter-provider")
     return { reason: "available", remediation: null };
@@ -859,12 +839,6 @@ const ownerProbeAvailability = (
 ): Availability => {
   if (observation === undefined)
     return { reason: "provider_missing", remediation: missingRemediation };
-  return observedAvailability(observation);
-};
-
-const observedAvailability = (
-  observation: ProviderAvailability,
-): Availability => {
   if (observation.status === "available")
     return { reason: "available", remediation: null };
   return {
