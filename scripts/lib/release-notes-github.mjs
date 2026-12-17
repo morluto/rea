@@ -55,6 +55,8 @@ async function remainingPages(run, repository, selection, field) {
       throw new Error(`GitHub returned a non-advancing ${field.name} cursor`);
     cursors.add(cursor);
     const response = await query(run, repository, selection, cursor);
+    if (response.item?.[field.key] !== field.owner)
+      throw new Error(`GitHub returned an unexpected ${field.name} owner`);
     page = field.schema.parse(response.item?.[field.name]);
     nodes.push(...page.nodes);
   }
@@ -83,9 +85,11 @@ export async function collectGitHubCredits(run, repository, commits) {
         })
         .parse(response[`c${index}`]);
       const select = (fields) =>
-        `item: object(oid:${JSON.stringify(commit.sha)}) { ... on Commit { ${fields} } }`;
+        `item: object(oid:${JSON.stringify(commit.sha)}) { ... on Commit { oid ${fields} } }`;
       const authors = await remainingPages(run, repository, select(AUTHORS), {
         name: "authors",
+        key: "oid",
+        owner: commit.sha,
         schema: connection(author),
         initial: value.authors,
       });
@@ -95,6 +99,8 @@ export async function collectGitHubCredits(run, repository, commits) {
         select(ASSOCIATED),
         {
           name: "associatedPullRequests",
+          key: "oid",
+          owner: commit.sha,
           schema: connection(associated),
           initial: value.associatedPullRequests,
         },
@@ -132,9 +138,11 @@ export async function collectGitHubCredits(run, repository, commits) {
       const issues = await remainingPages(
         run,
         repository,
-        `item: pullRequest(number:${number}) { ${ISSUES} }`,
+        `item: pullRequest(number:${number}) { number ${ISSUES} }`,
         {
           name: "closingIssuesReferences",
+          key: "number",
+          owner: number,
           schema: connection(issue),
           initial: value.closingIssuesReferences,
         },

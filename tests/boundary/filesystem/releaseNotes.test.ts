@@ -220,13 +220,18 @@ beforeAll(async () => {
       },
     },
     continuations: {
-      "authors-2": { authors: page([author("bob"), author(null)]) },
+      "authors-2": {
+        oid: feature,
+        authors: page([author("bob"), author(null)]),
+      },
       "prs-2": {
+        oid: feature,
         associatedPullRequests: page([
           { number: 101, mergeCommit: { oid: target } },
         ]),
       },
       "issues-2": {
+        number: 101,
         closingIssuesReferences: page([issue(52, "second-reporter")]),
       },
     },
@@ -782,10 +787,27 @@ it("fails closed on partial GitHub errors and non-advancing pagination without s
     stderr: expect.stringContaining("quota exceeded"),
   });
   await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  const feature = await git(f.directory, ["rev-parse", f.target + "^2"]);
+  const shifted = {
+    ...metadata,
+    continuations: {
+      "authors-2": { oid: f.target, authors: page([author("wrong")]) },
+      "prs-2": { oid: feature, associatedPullRequests: page([]) },
+      "issues-2": { number: 101, closingIssuesReferences: page([]) },
+    },
+  };
+  await writeFile(metadataFile, JSON.stringify(shifted));
+  await expect(f.invoke(args)).rejects.toMatchObject({
+    stderr: expect.stringContaining("unexpected authors owner"),
+  });
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   const cyclic = {
     ...metadata,
     continuations: {
-      "authors-2": { authors: page([author("bob")], "authors-2") },
+      "authors-2": {
+        oid: feature,
+        authors: page([author("bob")], "authors-2"),
+      },
     },
   };
   await writeFile(metadataFile, JSON.stringify(cyclic));
