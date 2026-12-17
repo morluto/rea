@@ -629,14 +629,11 @@ jobs:
         with:
           path: node_modules/.cache/knip
           key: ${{ steps.knip-cache.outputs.cache-primary-key }}
-      # Only portable tests consume history. A single selected file has one
-      # possible assignment; larger selections use their own tier's timings.
       - name: Find available trusted timing history
         id: history
         if: >-
           needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' &&
-          (needs.changes.outputs.test_mode != 'selected' ||
-           fromJSON(needs.changes.outputs.test_selection).files[1] != null)
+          fromJSON(needs.changes.outputs.test_shards)[1] != null
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
