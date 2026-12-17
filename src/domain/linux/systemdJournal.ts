@@ -438,14 +438,15 @@ class JournalScanner {
       !header.overflowed_fields.includes("arena_size")
         ? declared + header.arena_size
         : null;
+    const rawTailObjectOffset = view.word(HEADER.tailObjectOffset, 64);
     this.#offset = declared;
     this.#lastObjectEnd = declared;
     this.#emptyChainDeclared =
-      header.n_objects === 0 && header.tail_object_offset === 0;
+      header.n_objects === 0 && rawTailObjectOffset === 0n;
     this.#tailObjectOffset =
-      this.#emptyChainDeclared || header.tail_object_offset === 0
+      this.#emptyChainDeclared || rawTailObjectOffset === 0n
         ? null
-        : BigInt(header.tail_object_offset);
+        : rawTailObjectOffset;
     const unknownFlags = header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN;
     if (unknownFlags !== 0) {
       this.#refusal = unsupported(
@@ -566,7 +567,7 @@ class JournalScanner {
       this.#tailObjectOffset !== null &&
       this.#tailObjectOffset <= BigInt(Number.MAX_SAFE_INTEGER) &&
       !this.#tailReached &&
-      Number(this.#tailObjectOffset) > this.#lastObjectEnd;
+      Number(this.#tailObjectOffset) >= this.#lastObjectEnd;
 
     if (header.header_size > 0) {
       if (this.#objectCount !== header.n_objects)

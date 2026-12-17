@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   evidenceLocalTarget,
@@ -192,7 +192,7 @@ export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
   investigationStatistics(): InvestigationStatistics;
-  evidenceInspectionRecords(): EvidenceInspectionRecords;
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
 
 type EvidenceRecordSource =
@@ -200,12 +200,21 @@ type EvidenceRecordSource =
   | Pick<EvidenceBundle, "records" | "unknowns">
   | EvidenceRecordLookup;
 
-const recordSource = (source: EvidenceRecordSource, id?: string) => {
+const recordSource = (
+  source: EvidenceRecordSource,
+  id?: string,
+  operation?: string,
+) => {
   if ("evidenceForAnalysis" in source) {
     const hasEvidence = (link: string) => source.hasEvidence(link);
     if (id === undefined) {
-      const { records, unknownRevisions } = source.evidenceInspectionRecords();
-      return { records, total: records.length, unknownRevisions, hasEvidence };
+      const { records, unknownRevisions } =
+        source.evidenceInspectionRecords(operation);
+      const total =
+        operation === undefined
+          ? records.length
+          : source.investigationStatistics().evidence_records;
+      return { records, total, unknownRevisions, hasEvidence };
     }
     const record = source.evidenceForAnalysis(id);
     const statistics = source.investigationStatistics();
@@ -238,7 +247,7 @@ export const summarizeEvidenceBundle = (
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_SUMMARY_SELECTION_LIMIT;
   const records: EvidenceBundleSummary["records"] = [];
-  const bundle = recordSource(source, filters.evidence_id);
+  const bundle = recordSource(source, filters.evidence_id, filters.operation);
   let matchingRecords = 0;
   let directLinks = 0;
   let missingDirectLinks = 0;
@@ -321,7 +330,7 @@ export const selectEvidenceRecords = (
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
   const records: Evidence[] = [];
-  const bundle = recordSource(source, filters.evidence_id);
+  const bundle = recordSource(source, filters.evidence_id, filters.operation);
   let matching = 0;
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     if (matching >= offset && records.length < limit) records.push(evidence);
@@ -404,10 +413,10 @@ export type EvidenceLinkInspection = z.infer<
   typeof evidenceLinkInspectionSchema
 >;
 
-const linkSource = (source: EvidenceRecordSource, directId?: string) => {
+const linkSource = (source: EvidenceRecordSource, evidenceId?: string) => {
   if ("evidenceForAnalysis" in source)
     return {
-      ...recordSource(source, directId),
+      ...recordSource(source, evidenceId),
       getEvidence: (id: string) => source.evidenceForAnalysis(id),
     };
   const retained = indexEvidenceById(source.records);
@@ -439,13 +448,15 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  // Closure rows follow the full canonical order, including nonmatching records.
-  const bundle = linkSource(
-    source,
-    traversal === "direct" ? filters.evidence_id : undefined,
-  );
+  const evidenceId = filters.evidence_id;
+  const pointLookup =
+    evidenceId !== undefined && "evidenceForAnalysis" in source
+      ? source
+      : undefined;
+  const bundle = linkSource(source, evidenceId);
   const examined = new Set<string>();
   const pending: Evidence[] = [];
+  const linkedRecords: Evidence[] = [];
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     examined.add(evidence.evidence_id);
     if (traversal === "retained-closure") pending.push(evidence);
@@ -460,13 +471,20 @@ export const inspectEvidenceLinks = (
       if (linked === undefined) continue;
       examined.add(link);
       pending.push(linked);
+      if (pointLookup !== undefined) linkedRecords.push(linked);
     }
   }
   const rows: EvidenceLinkInspection["rows"] = [];
   const counts = { total: 0, retained: 0, missing: 0 };
   let hasMissingLink = false;
   let matchingLinks = 0;
-  for (const evidence of bundle.records) {
+  const ordered =
+    pointLookup === undefined || linkedRecords.length === 0
+      ? bundle.records
+      : examined.size * 2 >= bundle.total
+        ? pointLookup.evidenceInspectionRecords().records
+        : sortByStringKey([...bundle.records, ...linkedRecords], "evidence_id");
+  for (const evidence of ordered) {
     const id = evidence.evidence_id;
     if (!examined.has(id)) continue;
     for (const link of uniqueSorted(evidence.evidence_links)) {
