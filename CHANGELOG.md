@@ -295,6 +295,8 @@
 
 - Run pull-request title validation on Linux ARM64 to reduce time waiting for a runner.
 
+- Avoid a redundant hdiutil checksum command when setting up the caller-owned image in the macOS DMG recovery test.
+
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
 - Include older failed CI attempts in failure diagnostics when the timing sample has filled with newer runs.
