@@ -478,6 +478,7 @@ export const updatedFields = (
     return err(
       `The call sends none of the members an update applies (${bodyContract(plan.body)}).`,
     );
+  let suppliedReferences: Set<string> | undefined;
   const written: JsonObject = { ...before };
   for (const rule of plan.rules) {
     const stated = statedValue(rule, sent);
@@ -488,6 +489,8 @@ export const updatedFields = (
         return err(`The entity holds no flag ${rule.field} to flip.`);
       setOwnMember(written, rule.field, !was);
     } else if (rule.rule === "reference" && Object.hasOwn(sent, rule.member)) {
+      if (plan.body.defaults?.length)
+        (suppliedReferences ??= new Set<string>()).add(rule.field);
       const value = referencedValue(rule, sent, referenced, plan.body.blank);
       if (!value.ok) return value;
       if (value.value !== undefined)
@@ -511,15 +514,7 @@ export const updatedFields = (
     }
   }
   for (const { member, value } of plan.body.defaults ?? [])
-    if (
-      !Object.hasOwn(sent, member) &&
-      !plan.rules.some(
-        (rule) =>
-          rule.rule === "reference" &&
-          rule.field === member &&
-          Object.hasOwn(sent, rule.member),
-      )
-    )
+    if (!Object.hasOwn(sent, member) && !suppliedReferences?.has(member))
       setOwnMember(written, member, value);
   return derive(plan.rules, observed, written, sent);
 };
