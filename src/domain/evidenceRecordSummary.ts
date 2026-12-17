@@ -192,7 +192,7 @@ export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
   investigationStatistics(): InvestigationStatistics;
-  evidenceInspectionRecords(): EvidenceInspectionRecords;
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
 
 type EvidenceRecordSource =
@@ -200,12 +200,21 @@ type EvidenceRecordSource =
   | Pick<EvidenceBundle, "records" | "unknowns">
   | EvidenceRecordLookup;
 
-const recordSource = (source: EvidenceRecordSource, id?: string) => {
+const recordSource = (
+  source: EvidenceRecordSource,
+  id?: string,
+  operation?: string,
+) => {
   if ("evidenceForAnalysis" in source) {
     const hasEvidence = (link: string) => source.hasEvidence(link);
     if (id === undefined) {
-      const { records, unknownRevisions } = source.evidenceInspectionRecords();
-      return { records, total: records.length, unknownRevisions, hasEvidence };
+      const { records, unknownRevisions } =
+        source.evidenceInspectionRecords(operation);
+      const total =
+        operation === undefined
+          ? records.length
+          : source.investigationStatistics().evidence_records;
+      return { records, total, unknownRevisions, hasEvidence };
     }
     const record = source.evidenceForAnalysis(id);
     const statistics = source.investigationStatistics();
@@ -238,7 +247,7 @@ export const summarizeEvidenceBundle = (
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_SUMMARY_SELECTION_LIMIT;
   const records: EvidenceBundleSummary["records"] = [];
-  const bundle = recordSource(source, filters.evidence_id);
+  const bundle = recordSource(source, filters.evidence_id, filters.operation);
   let matchingRecords = 0;
   let directLinks = 0;
   let missingDirectLinks = 0;
@@ -321,7 +330,7 @@ export const selectEvidenceRecords = (
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
   const records: Evidence[] = [];
-  const bundle = recordSource(source, filters.evidence_id);
+  const bundle = recordSource(source, filters.evidence_id, filters.operation);
   let matching = 0;
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     if (matching >= offset && records.length < limit) records.push(evidence);

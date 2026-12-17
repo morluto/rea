@@ -67,6 +67,13 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
     }, true);
     expect(tarHeaderChecksumMatches(signed)).toBe(true);
 
+    const binaryChecksum = Buffer.from(signed);
+    const checksum = parseTarNumber(signed.subarray(148, 156));
+    if (checksum === undefined) throw new Error("Missing fixture checksum");
+    binaryChecksum.writeBigInt64BE(checksum, 148);
+    binaryChecksum[148] = binaryChecksum[148]! | 0x80;
+    expect(tarHeaderChecksumMatches(binaryChecksum)).toBe(true);
+
     const bad = Buffer.from(ustar);
     bad[0] = (bad[0] ?? 0) ^ 1;
     expect(tarHeaderChecksumMatches(bad)).toBe(false);
