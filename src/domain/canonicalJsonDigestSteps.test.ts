@@ -38,6 +38,8 @@ describe("cooperative canonical JSON digest", () => {
     null,
     [true, false, 0, -0, 1e-7, 1e21, "\ud800", '𐀀\n"'],
     { z: null, a: { b: 2, a: 1 } },
+    { a: 1, 𐀀: 2, "\uE000": 3 },
+    { "10": "ten", "2": "two", "\uE000": 3, 𐀀: 2 },
     jsonValueSchema.parse(
       JSON.parse('{"__proto__":{"x":1},"constructor":2,"toJSON":"text"}'),
     ),
