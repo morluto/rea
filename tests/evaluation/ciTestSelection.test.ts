@@ -68,6 +68,35 @@ it("follows test and verifier imports and directory scans, not production import
   ]);
 });
 
+it("selects the policy tests for changes to the pull request title workflow", () => {
+  const workflow = ".github/workflows/pr-title.yml";
+  const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";
+  const sources = {
+    "tests/boundary/filesystem/ciChangeScope.test.ts": "",
+    [titles]: "",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts": "",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts": "",
+    "tests/boundary/filesystem/unrelated.test.ts": "",
+  };
+  const result = plan([workflow], sources);
+  expect(result).toMatchObject({ mode: "selected", shards: 1 });
+  expect(selectedFiles(result)).toEqual([
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    titles,
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ]);
+  const { [titles]: _missing, ...withoutTitleTest } = sources;
+  expectFullPlan(
+    plan([workflow], withoutTitleTest),
+    `Missing test owner ${titles} for ${workflow}`,
+  );
+  expectFullPlan(
+    plan([workflow, ".github/workflows/ci.yml"], sources),
+    "Input is not traced to tests: .github/workflows/ci.yml",
+  );
+});
+
 it("selects a registry guard when a named test changes or moves", () => {
   const registered =
     "tests/boundary/providers/sampleRegistryProviderCatalog.test.ts";
