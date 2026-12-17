@@ -1,8 +1,3 @@
-// Each catalog tool is bound once, in the shared binding table
-// (serviceToolBindings.ts / contractToolBindings.ts), so its admission,
-// logging, progress and delivery come from one loop. A bespoke
-// `server.registerTool` call, typed or not, re-implements that wiring for one
-// family.
 const toolRegistration = /\.registerTool\b(?:\s*<[^;{}()]*>)?\s*\(/gu;
 
 /**

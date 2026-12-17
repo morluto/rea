@@ -3,8 +3,6 @@ import { parse, relative, resolve, sep } from "node:path";
 
 import { createVitest, parseCLI } from "vitest/node";
 
-// CLI file filters are substring matches. Select discovered specifications by
-// identity instead, retaining each project's include/exclude and runner settings.
 const args = process.argv.slice(2);
 const ciSelected = args[0] === "ci-selected";
 if (ciSelected) args[0] = "run";
@@ -105,7 +103,6 @@ try {
         throw new Error(
           `Cannot run ${shard.count} shards for ${specifications.length} selected test specifications`,
         );
-      // runTestSpecifications takes the final inventory for this shard.
       specifications = await new sequence.sequencer(vitest).shard(
         specifications,
       );
@@ -144,7 +141,6 @@ async function hasMismatchedSymlinkComponent(selected, candidate) {
         lstat(selectedPath),
         lstat(candidatePath),
       ]);
-      // Matching inode/realpath does not make an excluded symlink a discovered path.
       if (selectedEntry.isSymbolicLink() || candidateEntry.isSymbolicLink())
         return true;
     }

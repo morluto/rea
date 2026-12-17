@@ -1,8 +1,8 @@
 import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -10,7 +10,7 @@ import {
   inspectRetainedOccurrences,
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-import { evidenceResult } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import {
   INTEL_HEX_I32_GAP,
   intelHexRecord,
@@ -42,6 +42,20 @@ const occurrenceFacts = (inventory: ArtifactInventoryResult) =>
     .toSorted((left, right) =>
       left.logical_path.localeCompare(right.logical_path),
     );
+
+const extractCliRegions = async (
+  cli: TestCli,
+  source: string,
+  directory: string,
+) => {
+  const extracted = await cli.run({
+    arguments: ["extract-artifact", source, "--json"],
+    environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+  });
+  const result = readTemporaryArtifactExtraction(extracted);
+  expect(result.containment_verified).toBe(true);
+  return result.output_root;
+};
 
 const cases = [
   {
@@ -90,7 +104,7 @@ const cases = [
 ] as const;
 
 cliTest.for(cases)(
-  "inventories and extracts $encoding regions through the compiled CLI",
+  "compares $name regions across CLI, MCP extraction and retained evidence",
   async ({ encoding, name, text, root, regions }, { cli }) => {
     const directory = await createTestTempDirectory("rea-hex-cli-");
     const source = join(directory, name);
@@ -101,15 +115,16 @@ cliTest.for(cases)(
     const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe(encoding);
     expect(graph.coverage.status).toBe("complete");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ kind: "hex-records", encoding, ...root });
-    expect(
-      graph.occurrences
-        .filter((row) => row.logical_path !== ".")
-        .map((row) => row.logical_path),
-    ).toEqual(Object.keys(regions));
+    const metadata = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(metadata).toMatchObject({ kind: "hex-records", encoding, ...root });
+    const children = graph.occurrences.filter(
+      (row) => row.logical_path !== ".",
+    );
+    expect(children.map((row) => row.logical_path)).toEqual(
+      Object.keys(regions),
+    );
     if (encoding === "intel-hex") {
       expect(graph.coverage.scope).toBe("container-entries");
       const limitation = artifactFormatDescriptor(encoding)?.readerLimitation;
@@ -129,13 +144,11 @@ cliTest.for(cases)(
         format_metadata: { region_count: 2 },
       });
       expect(
-        graph.occurrences
-          .filter((row) => row.logical_path !== ".")
-          .map((row) => [
-            row.logical_path,
-            row.declared_size,
-            row.format_metadata,
-          ]),
+        children.map((row) => [
+          row.logical_path,
+          row.declared_size,
+          row.format_metadata,
+        ]),
       ).toEqual([
         [
           "0x08000000-0x0800001f.bin",
@@ -168,22 +181,49 @@ cliTest.for(cases)(
     expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
       "open_binary",
     ]);
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
-    });
-    const result = readTemporaryArtifactExtraction(extracted);
-    expect(result.containment_verified).toBe(true);
-    for (const [path, bytes] of Object.entries(regions))
-      expect(
-        Buffer.compare(await readFile(join(result.output_root, path)), bytes),
-      ).toBe(0);
-    expect((await readFile(source)).equals(Buffer.from(text))).toBe(true);
+    const cliRoot = await extractCliRegions(cli, source, directory);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const { summary, parent_evidence_id } =
+        await inspectInventorySummary(call);
+      expect(summary.manifest.root_format).toBe(graph.manifest.root_format);
+      expect(summary.root_format_metadata).toEqual(metadata);
+      const mcp = evidenceResult(
+        await call("extract_artifact", {}),
+        artifactExtractionResultSchema,
+      );
+      onTestFinished(() =>
+        rm(mcp.output_root, { recursive: true, force: true }),
+      );
+      expect(mcp.containment_verified).toBe(true);
+      for (const [path, bytes] of Object.entries(regions)) {
+        const cliBytes = await readFile(join(cliRoot, path));
+        expect(cliBytes.equals(bytes)).toBe(true);
+        const mcpBytes = await readFile(join(mcp.output_root, path));
+        expect(mcpBytes.equals(cliBytes)).toBe(true);
+      }
+      expect((await readFile(source)).equals(Buffer.from(text))).toBe(true);
+      await unlink(source);
+      const view = await inspectRetainedOccurrences(call, parent_evidence_id, {
+        logical_paths: Object.keys(regions),
+        fields: ["logical_path", "format_metadata"],
+      });
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: children.map(({ logical_path, format_metadata }) => ({
+          logical_path,
+          format_metadata,
+        })),
+      });
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );
 
 cliTest(
-  "retains and extracts a high-address S28 region and reports a reserved record type through packaged MCP",
+  "retains and extracts a high-address S28 region and rejects a reserved S4 record through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-s28-mcp-");
     const path = join(root, "firmware.s28");
@@ -193,6 +233,7 @@ cliTest(
       arguments: ["inspect-artifact", path, "--json"],
     });
     const { graph } = readArtifactInspection(cliInspected);
+    const cliRoot = await extractCliRegions(cli, path, root);
     const call = await cli.sharedMcpCall!();
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
@@ -228,11 +269,10 @@ cliTest(
       const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(result.containment_verified).toBe(true);
-      expect(
-        (await readFile(join(result.output_root, region))).equals(
-          Buffer.from("deadbeef", "hex"),
-        ),
-      ).toBe(true);
+      const cliBytes = await readFile(join(cliRoot, region));
+      expect(cliBytes.equals(Buffer.from("deadbeef", "hex"))).toBe(true);
+      const mcpBytes = await readFile(join(outputRoot, region));
+      expect(mcpBytes.equals(cliBytes)).toBe(true);
       expect((await readFile(path)).equals(bytes)).toBe(true);
       await unlink(path);
 
@@ -257,12 +297,7 @@ cliTest(
 
       const invalidPath = join(root, "reserved.srec");
       await writeFile(invalidPath, "S208FEDCBADEADBEEF2B\nS4030000FC\n");
-      const invalidTarget = await call("open_binary", { path: invalidPath });
-      expect(invalidTarget.isError, JSON.stringify(invalidTarget)).not.toBe(
-        true,
-      );
-      const invalid = parseMcpToolError(await call("inspect_artifact", {}));
-      expect(invalid.error).toMatchObject({
+      const rejection = {
         code: "unsupported_target",
         details: {
           operation: "inspect_artifact",
@@ -270,7 +305,18 @@ cliTest(
           reason: expect.stringContaining("line 2: reserved record type S4"),
           failure_kind: "malformed",
         },
+      };
+      const rejected = await cli.run({
+        arguments: ["inspect-artifact", invalidPath, "--json"],
       });
+      expect(rejected.exitCode).toBe(1);
+      expect(rejected.json).toMatchObject(rejection);
+      const invalidTarget = await call("open_binary", { path: invalidPath });
+      expect(invalidTarget.isError, JSON.stringify(invalidTarget)).not.toBe(
+        true,
+      );
+      const invalid = parseMcpToolError(await call("inspect_artifact", {}));
+      expect(invalid.error).toMatchObject(rejection);
       expect(JSON.stringify(invalid)).toContain(
         "line 2: reserved record type S4",
       );

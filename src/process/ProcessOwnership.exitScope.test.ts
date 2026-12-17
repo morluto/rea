@@ -200,8 +200,6 @@ it("shares native exit waiting before signaling healthy groups in one cleanup at
     );
     expect(result.cleaned).toBe(false);
     expect(firstSignalAt).toBeDefined();
-    // Controlled native-observation time, not a wall-clock timeout: three
-    // stuck helpers must not each add another full second before root signal.
     expect(firstSignalAt).toBeLessThan(2_000);
   } finally {
     nativeClock.mockRestore();

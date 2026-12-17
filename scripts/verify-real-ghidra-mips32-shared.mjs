@@ -31,8 +31,6 @@ import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
 import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
-// Optional cross-target lane for plain MIPS32 PIC shared libraries (ET_DYN).
-// No tool acquisition, no dynamic loading and no target execution.
 if (process.argv.length > 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-mips32-shared.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -42,21 +40,17 @@ if (!["linux", "darwin"].includes(process.platform))
 const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything. The
-// fixtures need the same Clang/LLD and GNU readelf as the mips lane.
 await requireLaneToolchain("mips");
 const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
   "rea-mips32-shared-proof-",
   installation,
   run.run_id,
 );
-// The public CLI launch uses this command owner. A timeout stops its process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
 const { untilInterrupted, throwIfInterrupted } = commandInterruption;
 
-/** Read every word the oracle checks through the public read_bytes operation. */
 async function loadedWords(call, independent, delta, byteOrder) {
   const addresses = new Set();
   for (const relocation of independent.relocations)
@@ -118,7 +112,6 @@ async function verifyFixture(byteOrder, softFloat) {
     ).length,
     prelinkBase: null,
   });
-  // Every PT_LOAD, in header order; the fixture has fewer than 20 headers.
   assert.deepEqual(
     loadAddresses.map((load) => load.virtualAddress),
     independent.loads.map((load) => load.address),
@@ -157,7 +150,6 @@ async function verifyFixture(byteOrder, softFloat) {
     const names = await call("list_names");
     const fileBytes = await readFile(fixture.path);
     const delta = mipsSharedPlacementDelta(independent, image.mappings);
-    // The lane loads at the ELF link base: addresses equal readelf's.
     assert.equal(delta, 0n, "Placement at the ELF link addresses");
     const coverage = assertMipsSharedLoad({
       facts: independent,
@@ -168,11 +160,9 @@ async function verifyFixture(byteOrder, softFloat) {
       names,
       byteOrder,
     });
-    // The fixture's relocation and GOT shapes must all be exercised.
     assert.equal(coverage.rel32_local, 1, "Local REL32");
     assert.equal(coverage.rel32_defined, 1, "REL32 to an exported function");
     assert.equal(coverage.rel32_external, 1, "REL32 to an import");
-    // Each slot is checked UNSUPPORTED with unchanged bytes by the oracle.
     assert.equal(coverage.tls, 3, "TLS DTPMOD32/DTPREL32/TPREL32 slots");
     assert.deepEqual(
       [
@@ -187,7 +177,6 @@ async function verifyFixture(byteOrder, softFloat) {
     );
     assert.ok(coverage.got_defined > 0, "Global GOT entry for a definition");
     assert.ok(coverage.got_external >= 3, "Global GOT entries for imports");
-    // Page entries for .text (zero in the file) and for the data segment.
     assert.equal(coverage.got_local, 2, "Local GOT page entries");
     assert.ok(
       coverage.got_local_zero > 0,
@@ -203,20 +192,15 @@ async function verifyFixture(byteOrder, softFloat) {
     const dossier = functionDossierSchema.parse(
       await call("analyze_function", { procedure: entry, detail: "complete" }),
     );
-    // Calls through global GOT entries and the REL32 import pointer are named;
-    // TLS goes through __tls_get_addr with the unapplied DTPMOD32 slot.
     assert.equal(
       dossier.pseudocode.match(/\brea_mips_so_external\(/gu)?.length,
       2,
       "Calls to the import through the GOT and through its REL32 pointer",
     );
-    // The static call adds %lo to a zero-valued local GOT page entry.
     assert.match(dossier.pseudocode, /\brea_mips_so_local\(/u);
-    // Ghidra prefixes "_" to globals that overlap smaller symbols.
     assert.match(dossier.pseudocode, /\b_?rea_mips_so_external_data\b/u);
     assert.match(dossier.pseudocode, /\b__tls_get_addr\(/u);
     assert.doesNotMatch(dossier.pseudocode, /\(\*\(code \*\)PTR_/u);
-    // The pre-fix form: a call to the unrebased page entry plus %lo.
     assert.doesNotMatch(dossier.pseudocode, /\(\*\(code \*\)0x/u);
     assert.doesNotMatch(dossier.pseudocode, /\bin_f\d+\b/u);
     await call("close_binary", { snapshot_path: snapshotPath });
@@ -239,7 +223,6 @@ async function verifyFixture(byteOrder, softFloat) {
       softFloat ? "o32-soft-float-prototype-v1" : undefined,
     );
     await assertReplay(call, fixture.path, snapshotPath, procedures);
-    // Same public operation through CLI, not a private injected provider.
     const cli = await execOwned(
       process.execPath,
       [
