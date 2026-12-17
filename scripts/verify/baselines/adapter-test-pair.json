@@ -1,7 +1,6 @@
 {
   "tests/acceptance/androidSuperImageCli.test.ts + tests/boundary/mcp/androidSuperImageMcp.test.ts": 1,
   "tests/acceptance/elfDependenciesCli.test.ts + tests/boundary/mcp/elfDependenciesMcp.test.ts": 1,
-  "tests/acceptance/espFlashImageCli.test.ts + tests/boundary/mcp/espFlashImageMcp.test.ts": 1,
   "tests/acceptance/kernelModuleCli.test.ts + tests/boundary/mcp/kernelModuleMcp.test.ts": 1,
   "tests/acceptance/nativeInitializersCli.test.ts + tests/boundary/mcp/nativeInitializersMcp.test.ts": 1,
   "tests/acceptance/nodeSeaCli.test.ts + tests/boundary/mcp/nodeSeaMcp.test.ts": 1,
