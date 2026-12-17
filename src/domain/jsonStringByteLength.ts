@@ -31,6 +31,13 @@ export const jsonStringCharacterByteLength = (
   return 3;
 };
 
+export const JSON_STRING_CHUNK_CODE_UNITS = 8192;
+
+export const jsonStringChunkEnd = (value: string, start: number): number => {
+  const end = Math.min(start + JSON_STRING_CHUNK_CODE_UNITS, value.length);
+  return splitsSurrogatePair(value, end) ? end - 1 : end;
+};
+
 export const jsonStringByteLength = (
   value: string,
   budget = Number.POSITIVE_INFINITY,
@@ -46,6 +53,17 @@ export const jsonStringByteLength = (
       index = prefixEnd;
       bytes = prefixBytes;
     }
+  }
+  while (value.length - index >= 1024) {
+    const end = jsonStringChunkEnd(value, index);
+    const remaining = budget - bytes;
+    if (!(end - index <= remaining)) break;
+    const part = value.slice(index, end);
+    if (/[\u0000-\u001f]/.test(part)) break;
+    const escaped = Buffer.byteLength(JSON.stringify(part), "utf8") - 2;
+    if (escaped > remaining) break;
+    bytes += escaped;
+    index = end;
   }
   for (; index < value.length && bytes <= budget; index++) {
     const charBytes = jsonStringCharacterByteLength(value, index);

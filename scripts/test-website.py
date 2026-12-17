@@ -54,8 +54,6 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
     """Check GitHub transport and URL classification without live network access."""
 
     def test_github_json_is_decoded_as_utf8_under_a_legacy_locale(self):
-        # Exercise real subprocess pipe decoding with UTF-8 mode disabled. Only
-        # the external gh executable and the default locale are substituted.
         program = dedent('''\
             import importlib.util
             import json
@@ -389,7 +387,6 @@ class WebsiteSearchChecks(unittest.TestCase):
                     self.assertIn(f"{name}: {message}", diagnostics)
             self.assertIn("Social preview PNG is missing", diagnostics)
 
-            # Changing the indexable set would also invalidate the sitemap.
             example = site / "examples/notes-electron/index.html"
             source = example.read_text()
             self.assertIn('content="noindex"', source)
@@ -711,7 +708,6 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "robots.txt").write_text("User-agent: *\nAllow: /\nSitemap: https://rea.tools/sitemap.xml\n")
             alias = Path(directory) / "site-alias"
             alias.symlink_to(site, target_is_directory=True)
-            # The tiny link fixture intentionally omits the social preview.
             expected = ["Social preview PNG is missing: assets/rea-social-card.png; run scripts/prepare-website.py"]
             self.assertEqual(VERIFY.check_site(site)[3], expected)
             self.assertEqual(VERIFY.check_site(alias)[3], expected)
@@ -811,7 +807,10 @@ class WebsiteTranslationChecks(unittest.TestCase):
             canonical, = [node.attrs["href"] for node in nodes if node.attrs.get("rel") == "canonical"]
             picker = next(node for node in nodes if node.attrs.get("data-language") == "zh-CN")
             alternate = next(node for node in nodes if node.attrs.get("hreflang") == "zh-CN")
-            encoded = "guides/Notes%20%231%3F%2523%20caf%C3%A9/"
+            stored, = path.parent.parent.iterdir()
+            suffix = stored.name.removeprefix("Notes #1?%23 ")
+            self.assertIn(suffix, ("café", "cafe\u0301"))
+            encoded = "guides/Notes%20%231%3F%2523%20" + quote(suffix, safe="") + "/"
             self.assertEqual(canonical, "https://rea.tools/" + encoded)
             self.assertEqual(alternate.attrs["href"], "https://rea.tools/zh-CN/" + encoded)
             for prefix in ("/", "/rea/"):
@@ -832,8 +831,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
         links = {node.attrs["data-language"]: node.attrs for node in Document(selector).nodes if "data-language" in node.attrs}
         self.assertEqual(links["pt-BR"]["data-offer"], 'Ver "esta" página')
         self.assertEqual(links["pt-BR"]["data-dismiss"], "Fechar")
-        self.assertNotIn("data-offer", links["bg"])  # English fallback edition
-        self.assertNotIn("data-offer", links["de"])  # no label supplied
+        self.assertNotIn("data-offer", links["bg"])
+        self.assertNotIn("data-offer", links["de"])
 
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -856,7 +855,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     def test_completed_script_tag_pages_pass_search_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
-            # check_site canonicalizes its root before collecting page keys.
             site = Path(directory).resolve()
             (site / "assets").mkdir()
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
@@ -1103,7 +1101,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
                         self.assertEqual(len(toggle), 1)
                         self.assertEqual(toggle[0].tag, "button")
-                        # Shown from the first paint; the stylesheet hides it without scripts.
                         self.assertNotIn("hidden", toggle[0].attrs)
 
 

@@ -380,6 +380,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "psx-exe" ||
     inventory.manifest.root_format === "qualcomm-mbn" ||
     inventory.manifest.root_format === "apple-img4" ||
+    inventory.manifest.root_format === "apple-pef" ||
     inventory.manifest.root_format === "mql-program" ||
     inventory.manifest.root_format === "esp8266-image" ||
     inventory.manifest.root_format === "android-ota-payload" ||
@@ -387,6 +388,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "android-dtbo" ||
     inventory.manifest.root_format === "android-sparse-image" ||
     inventory.manifest.root_format === "ubi-image" ||
+    inventory.manifest.root_format === "windows-prefetch" ||
     inventory.manifest.root_format === "romfs";
   const counts = inventoryCounts(source);
   const limitations = uniqueSorted([

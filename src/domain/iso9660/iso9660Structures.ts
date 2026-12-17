@@ -24,6 +24,7 @@ import {
  */
 export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
+const ISO9660_ZERO_SECTOR = Buffer.alloc(ISO9660_SECTOR_BYTES);
 export const ISO9660_DESCRIPTOR_OFFSET = 16 * ISO9660_SECTOR_BYTES;
 export const ISO9660_SIGNATURE_BYTES = 7;
 export const ISO9660_RECOGNITION_BYTES =
@@ -381,15 +382,19 @@ export function* parseIso9660DirectoryExtent(
     if (length === 0) {
       if (index < ISO9660_MANDATORY_RECORDS)
         throw missingMandatoryRecord(index, base + at);
-      const discrepancy = bytes
-        .subarray(at, sectorEnd)
-        .findIndex((byte) => byte !== 0);
-      if (discrepancy !== -1)
+      if (
+        bytes.compare(ISO9660_ZERO_SECTOR, 0, sectorEnd - at, at, sectorEnd) !==
+        0
+      ) {
+        const discrepancy = bytes
+          .subarray(at, sectorEnd)
+          .findIndex((byte) => byte !== 0);
         throw iso9660Malformed(
           "nonzero byte in directory sector padding",
           base + at + discrepancy,
           "directory_padding",
         );
+      }
       yield { kind: "padding", offset: base + at, length: sectorEnd - at };
       at = sectorEnd;
       continue;

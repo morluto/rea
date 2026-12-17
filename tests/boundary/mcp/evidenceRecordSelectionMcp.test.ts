@@ -173,6 +173,28 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   expect(unknown.isError).not.toBe(true);
   const canonicalBundle = session.immutableEvidenceBundle();
   expect(canonicalBundle.unknowns).toHaveLength(1);
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    for (const selection of [
+      { filters },
+      { filters, offset: 1 },
+      { filters: { ...filters, operation: "procedure_pseudo_code" } },
+      { filters: { evidence_id: unretainedSource.evidence_id } },
+    ]) {
+      const options = { detail: "summary" as const, ...selection };
+      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      if (!expected.ok) throw expected.error;
+      const result = await reply(options);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        result: expected.value,
+      });
+    }
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
   const snapshot = session.evidenceInspectionRecords();
   expect(snapshot).toBe(session.evidenceInspectionRecords());
   expect(Object.isFrozen(snapshot.records)).toBe(true);
@@ -196,6 +218,19 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     expect(builder).toHaveBeenCalledOnce();
     expect(session.evidenceInspectionRecords()).toBe(snapshot);
     expect(session.recordEvidence(unretainedSource).ok).toBe(true);
+    const updated = await reply({
+      detail: "summary",
+      filters: { evidence_id: trace.evidence_id },
+    });
+    expect(updated.structuredContent).toMatchObject({
+      result: {
+        total_retained_records: canonicalBundle.records.length + 1,
+        unknown_revisions: 1,
+        matching_records: 1,
+        direct_links: 2,
+        missing_direct_links: 0,
+      },
+    });
     expect(session.evidenceInspectionRecords()).not.toBe(snapshot);
     const page = await reply({
       detail: "records",

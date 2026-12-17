@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JsonObject } from "./environmentStateRules.js";
@@ -19,6 +19,7 @@ import {
   callRenewal,
   unexplainedRenewals,
   renewedUuids,
+  renewedRule,
 } from "./environmentStateWriteGenerated.js";
 import {
   classifyWrite,
@@ -1352,3 +1353,60 @@ it.each([
     expect(body.accepted.includes("dateEnd")).toBe(editable);
   },
 );
+
+it("checks peer ownership only for a possible UUID renewal", () => {
+  let reads = 0;
+  const peer = {
+    get tasks() {
+      reads++;
+      return steps(2);
+    },
+  };
+  expect(
+    renewedRule("tasks", { before: steps(1), after: [] }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBe(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(2) }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBeGreaterThan(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(3) }, [peer]),
+  ).toMatchObject({ rule: "renewed", field: "tasks" });
+});
+
+it("keeps the first matching composed hint per field for wide creates", () => {
+  const hints: FieldRule[] = [];
+  const entity: JsonObject = { id: 1 };
+  for (let i = 0; i < 3000; i += 1) {
+    const field = "label" + i;
+    const text = "item:" + i;
+    entity[field] = text;
+    hints.push(
+      { field, rule: "composed", parts: [{ text: "wrong" }] },
+      { field, rule: "composed", parts: [{ text }] },
+      {
+        field,
+        rule: "composed",
+        parts: [{ text: "item:" }, { text: String(i) }],
+      },
+    );
+  }
+  const { rules } = explainCreate(created(entity, {}, { hints }));
+  expect(rules.filter((rule) => rule.rule === "composed")).toEqual(
+    hints.filter((_, i) => i % 3 === 1),
+  );
+});
+
+it("scans composed hints directly when only one field is unexplained", () => {
+  const hints: FieldRule[] = [
+    { field: "title", rule: "composed", parts: [{ text: "label" }] },
+    { field: "other", rule: "composed", parts: [{ text: "unused" }] },
+  ];
+  const iterateHints = vi.spyOn(hints, Symbol.iterator);
+  const { rules } = explainCreate(
+    created({ id: 1, title: "label" }, {}, { hints }),
+  );
+  expect(rules).toContain(hints[0]);
+  expect(iterateHints).not.toHaveBeenCalled();
+});

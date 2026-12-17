@@ -151,7 +151,7 @@ export class ProgressiveToolCatalog {
       if (registered.enabled) loadedCount += 1;
     }
     for (let i = 0; i < selected.length; i++) {
-      if (!selected[i]!.registered.enabled) loadedCount += 1;
+      if (input.load && !selected[i]!.registered.enabled) loadedCount += 1;
     }
     const result: z.infer<typeof DISCOVER_TOOLS.outputSchema> = {
       profile: "hot-cold",
@@ -166,7 +166,9 @@ export class ProgressiveToolCatalog {
         ({ name, description, fullDescription, registered }) => ({
           name,
           description: names !== undefined ? fullDescription : description,
-          input_schema: this.inputSchemaFor(registered),
+          ...(input.load
+            ? { input_schema: this.inputSchemaFor(registered) }
+            : {}),
         }),
       ),
       next_step:
@@ -174,7 +176,9 @@ export class ProgressiveToolCatalog {
           ? matches.length === 0
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
-          : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
+          : !input.load
+            ? "Use discover_tools with the exact names of the tools you want to load."
+            : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
     };
     const payload = ownedJsonObjectSchema.parse(result);
     const delivery = this.delivery();
@@ -202,11 +206,12 @@ export class ProgressiveToolCatalog {
         ),
         false,
       );
-    this.batchChanges(() => {
-      for (const { registered } of selected) {
-        if (!registered.enabled) registered.enable();
-      }
-    });
+    if (input.load)
+      this.batchChanges(() => {
+        for (const { registered } of selected) {
+          if (!registered.enabled) registered.enable();
+        }
+      });
     return {
       content: [{ type: "text" as const, text: encoded.text }],
       structuredContent: payload,

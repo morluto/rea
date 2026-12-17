@@ -1,4 +1,3 @@
-/** Tiny well-formed Maven POM with parent, properties, BOM import, and ranges. */
 export const mavenPomFixture = `<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -54,7 +53,6 @@ export const mavenPomFixture = `<?xml version="1.0" encoding="UTF-8"?>
 </project>
 `;
 
-/** Maven property keys keep their prefixes even when XML namespace URIs agree. */
 export const qualifiedMavenPropertiesFixture = `<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:a="urn:revisions" xmlns:b="urn:revisions">
   <modelVersion>4.0.0</modelVersion>
   <groupId>example</groupId>
@@ -75,7 +73,6 @@ export const qualifiedMavenPropertiesFixture = `<project xmlns="http://maven.apa
 </project>
 `;
 
-/** Maven trims ASCII padding but keeps non-ASCII property value characters. */
 export const mavenPropertyValuesFixture = `<project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>example</groupId>
@@ -98,7 +95,6 @@ export const mavenPropertyValuesFixture = `<project xmlns="http://maven.apache.o
 </project>
 `;
 
-/** Tiny Gradle Module Metadata 1.1 document with library and platform variants. */
 export const gradleModuleFixture = `{
   "formatVersion": "1.1",
   "component": {
@@ -163,12 +159,6 @@ export const gradleModuleFixture = `{
 }
 `;
 
-/**
- * A runtime variant in the format Gradle 9.8.1 publishes for dependencies declared as
- * `g:m:v:classifier`, `g:m:v@aar` and `g:m:v:classifier@zip`, with the POM it
- * publishes alongside. Only the selected artifacts and their exclusions differ
- * from plain dependencies.
- */
 export const gradleArtifactSelectorFixtures = {
   module: `{
   "formatVersion": "1.1",

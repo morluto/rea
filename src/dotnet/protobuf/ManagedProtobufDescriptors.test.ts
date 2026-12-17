@@ -9,7 +9,9 @@ import { ParseFailureError } from "../../domain/parseFailure.js";
 import { buildNativePeFixture } from "../ManagedPe.fixture.js";
 import {
   assembly,
+  assemblyWithDescriptors,
   descriptor,
+  namedDescriptor,
   splitBase64,
 } from "../../../tests/fixtures/protobufAssembly.js";
 import { recoverProtobufDescriptors } from "./ManagedProtobufDescriptors.js";
@@ -85,6 +87,90 @@ it("adds well-known imports and names imports it cannot supply", () => {
   ]);
   expect(result.missing_dependencies).toEqual(["vendor/extra.proto"]);
   expect(result.coverage.status).toBe("partial");
+});
+
+it.each([
+  [false, false],
+  [true, false],
+  [true, true],
+] as const)(
+  "retains the first same-name descriptor with conflict %s and reverse order %s",
+  (conflict, reverse) => {
+    const first = namedDescriptor("shared.proto", "First");
+    const second = conflict
+      ? namedDescriptor("shared.proto", "Other")
+      : Buffer.from(first);
+    expect(second.length).toBe(first.length);
+    const inputs = reverse ? [second, first] : [first, second];
+    const independent = namedDescriptor("independent.proto", "Independent");
+    const result = recover(assemblyWithDescriptors([...inputs, independent]));
+    expect(result.coverage).toEqual({
+      status: conflict ? "partial" : "complete",
+      static_constructors: 1,
+      decode_sites: 3,
+    });
+    expect(result.descriptors.map(({ file }) => file)).toEqual([
+      "shared.proto",
+      "independent.proto",
+    ]);
+    expect(result.descriptors[0]).toMatchObject({
+      message_types: [reverse ? "Other" : "First"],
+      sha256: createHash("sha256").update(inputs[0]!).digest("hex"),
+    });
+    const set = fromBinary(
+      FileDescriptorSetSchema,
+      Buffer.from(result.descriptor_set!.base64, "base64"),
+    );
+    for (const [index, bytes] of [inputs[0]!, independent].entries())
+      expect(
+        Buffer.from(
+          toBinary(FileDescriptorProtoSchema, set.file[index]!),
+        ).equals(bytes),
+      ).toBe(true);
+    expect(result.rejected).toEqual([]);
+    expect(result.missing_dependencies).toEqual([]);
+    expect(result.limitations).toEqual([
+      "1 descriptor(s) repeat an earlier file name; only the first is listed.",
+      ...(conflict
+        ? [
+            "1 descriptor(s) repeat an earlier file name with different bytes; only the first is listed.",
+          ]
+        : []),
+    ]);
+  },
+);
+
+it("counts conflicting copies separately from identical repeated descriptors", () => {
+  const first = namedDescriptor("shared.proto", "First");
+  const other = namedDescriptor("shared.proto", "Other");
+  const result = recover(
+    assemblyWithDescriptors([first, other, other, Buffer.from(first)]),
+  );
+  expect(result.coverage).toMatchObject({ status: "partial", decode_sites: 4 });
+  expect(result.descriptors).toHaveLength(1);
+  expect(result.descriptors[0]?.message_types).toEqual(["First"]);
+  expect(result.limitations).toEqual([
+    "3 descriptor(s) repeat an earlier file name; only the first is listed.",
+    "2 descriptor(s) repeat an earlier file name with different bytes; only the first is listed.",
+  ]);
+});
+
+it("preserves case-sensitive descriptor file names", () => {
+  const result = recover(
+    assemblyWithDescriptors([
+      namedDescriptor("shared.proto", "First"),
+      namedDescriptor("Shared.proto", "Other"),
+    ]),
+  );
+  expect(result.coverage).toMatchObject({
+    status: "complete",
+    decode_sites: 2,
+  });
+  expect(result.descriptors.map(({ file }) => file)).toEqual([
+    "shared.proto",
+    "Shared.proto",
+  ]);
+  expect(result.limitations).toEqual([]);
 });
 
 it("lists decode sites that are not descriptors as rejected", () => {

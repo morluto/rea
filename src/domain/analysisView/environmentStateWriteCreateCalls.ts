@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   isObject,
@@ -515,13 +516,15 @@ const joinedBlanks = (
   added: readonly Blank[],
 ): Blank[] => {
   const blank = [...held];
-  for (const entry of added)
-    if (
-      !blank.some(
-        ({ member, sent }) => member === entry.member && same(sent, entry.sent),
-      )
-    )
-      blank.push(entry);
+  if (added.length === 0) return blank;
+  const byMember = new Map<string, Blank[]>();
+  for (const entry of held) appendToMapList(byMember, entry.member, entry);
+  for (const entry of added) {
+    if (byMember.get(entry.member)?.some(({ sent }) => same(sent, entry.sent)))
+      continue;
+    blank.push(entry);
+    appendToMapList(byMember, entry.member, entry);
+  }
   return blank;
 };
 
@@ -530,20 +533,21 @@ const released = (body: WriteBody, read: ReadonlySet<string>): WriteBody => {
     ({ member, sent }) => read.has(member) && emptyReference(sent, sent),
   );
   if (freed.length === 0) return body;
+  const releasedEntries = new Set(freed);
+  const blankMembers = new Set(body.blank?.map(({ member }) => member));
+  const acceptedMembers = new Set(body.accepted);
   return {
     ...body,
-    fixed: body.fixed.filter((entry) => !freed.includes(entry)),
+    fixed: body.fixed.filter((entry) => !releasedEntries.has(entry)),
     blank: [
       ...(body.blank ?? []),
-      ...freed.filter(
-        ({ member }) => !body.blank?.some((entry) => entry.member === member),
-      ),
+      ...freed.filter(({ member }) => !blankMembers.has(member)),
     ],
     accepted: [
       ...body.accepted,
       ...freed
         .map(({ member }) => member)
-        .filter((member) => !body.accepted.includes(member)),
+        .filter((member) => !acceptedMembers.has(member)),
     ],
   };
 };

@@ -483,8 +483,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("keeps heap presence unknown for a direct RSRC container", async () => {
     const root = await createTestTempDirectory("rea-labview-direct-");
-    // The name does not establish the format: a renamed archive must not
-    // become a proven absence.
     const path = join(root, "fixture.vi");
     await writeFile(path, labviewContainer());
     const provider = new LabviewArtifactProvider();

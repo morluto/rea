@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import {
   artifactContainerIntegrityDetails,
@@ -45,7 +46,6 @@ import {
   createArtifactNode,
   createOccurrence,
   noteUnreadContainerSuffix,
-  indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
 } from "./ArtifactGraphConstruction.js";
@@ -186,10 +186,8 @@ export const scanReader = async (
   const terminalLimit = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
   const { occurrences } = entries;
-  const byPath = indexDestinationOccurrencesByPath(occurrences);
   const parentResolution = resolveOccurrenceParents(
     occurrences,
-    byPath,
     context.expandedContainerIds,
   );
   return {
@@ -597,7 +595,7 @@ const digestArtifactEntry = async (
           cause,
           `signing explanation for ${logicalPath}`,
         );
-        if (context.signal?.aborted === true)
+        if (isAborted(context.signal))
           throw ArtifactReaderFailure.withCleanup(
             new ArtifactReaderFailure(
               "cancelled",
