@@ -472,7 +472,6 @@ const managedParseIssueSchema = z.object({
   limit: analysisParameterLimitSchema.exactOptional(),
 });
 
-/** A raw MethodSemantics relationship; names describe rows, not runtime binding. */
 const managedAccessorDeclarationSchema = z.object({
   token: managedMetadataTokenSchema,
   row_offset: offsetSchema,

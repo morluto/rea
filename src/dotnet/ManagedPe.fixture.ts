@@ -1235,7 +1235,6 @@ export const buildManagedPeFixture = (
     buildManagedFixtureMetadata(options, methodRva),
   );
 
-/** Property/event relationships use physical MethodDef rows, including in #- metadata. */
 export const buildManagedAccessorFixture = (
   options: {
     readonly semantics?: readonly (readonly [number, number, number])[];

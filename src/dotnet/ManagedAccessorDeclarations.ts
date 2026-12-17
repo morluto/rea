@@ -72,8 +72,6 @@ const readDeclarations = (
   try {
     for (let row = 1; row <= (table?.rowCount ?? 0); row += 1) {
       const offset = table!.offset + (row - 1) * table!.rowSize;
-      // The admitted table bounds this prefix. Skip unselected rows before reserving
-      // a decoded record or following their property/event heap references.
       const methodRaw =
         methodWidth === 2 ? reader.u16(offset + 2) : reader.u32(offset + 2);
       if (methodRaw < 1 || methodRaw > methodCount) {
@@ -113,8 +111,6 @@ const readDeclarations = (
       if (association.kind === "valid") {
         let facts = associations.get(association.token);
         if (facts === undefined) {
-          // Reserve the cache entry before following the heap reference. Even
-          // malformed names are a single physical-row observation.
           budget.admitTransient(128, associationOffset);
           const target = metadataRowCursor(
             bytes,
@@ -154,7 +150,6 @@ const readDeclarations = (
           detail: `MethodSemantics Association coded index 0x${associationRaw.toString(16)} does not identify a Property or Event row: ${association.kind === "null" ? "null index" : association.reason}`,
         });
       }
-      // Charge the array entry and its full projection before retaining it.
       budget.reserve(1, offset);
       declarations.push(
         admitManagedProjection(
@@ -196,7 +191,6 @@ const readDeclarations = (
   }
 };
 
-/** Read an independently bounded facet after original members and literals were admitted. */
 export const readManagedAccessorDeclarations = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -211,9 +205,6 @@ export const readManagedAccessorDeclarations = (
     scope: "metadata.MethodSemantics",
   };
   try {
-    // Prepay the envelope, longest state and capacity diagnostic. Each
-    // retained row or issue pays its own projection and array entry before
-    // it is appended, so recovery needs no further representation allowance.
     admitManagedProjection(
       { state: "complete", declarations: [], issues: [capacityIssue] },
       budget,
