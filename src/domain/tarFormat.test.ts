@@ -160,4 +160,21 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       reason: "pax record length exceeds its extended header",
     });
   });
+  it("lets a later hdrcharset record override an earlier BINARY declaration", () => {
+    const payload = Buffer.from(
+      "21 hdrcharset=BINARY\n20 hdrcharset=UTF-8\n12 path=abc\n",
+    );
+    expect(parsePaxRecords(payload)).toEqual({
+      records: new Map([
+        ["hdrcharset", "UTF-8"],
+        ["path", "abc"],
+      ]),
+      latin1: [],
+      binary: false,
+    });
+    const binaryLast = Buffer.from(
+      "20 hdrcharset=UTF-8\n21 hdrcharset=BINARY\n12 path=abc\n",
+    );
+    expect(parsePaxRecords(binaryLast)).toMatchObject({ binary: true });
+  });
 });

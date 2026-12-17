@@ -371,7 +371,7 @@ export const parsePaxRecords = (
     records.set(keyword, text);
     if (utf8) latin1.delete(keyword);
     else latin1.add(keyword);
-    binary ||= keyword === "hdrcharset" && text === "BINARY";
+    if (keyword === "hdrcharset") binary = text === "BINARY";
   });
   if (error !== undefined) return { reason: error.reason };
   if (invalidValue) return { reason: "pax record value is not UTF-8" };
