@@ -151,7 +151,10 @@ export const retainedEvidenceLink = (
   budgetBytes: number,
 ): ResourceLink | undefined =>
   completeBytes <= budgetBytes &&
-  retainedEvidenceReadFits(evidence, budgetBytes)
+  (completeBytes <=
+    (Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT) - READ_ENVELOPE_BYTES) /
+      2 ||
+    retainedEvidenceReadFits(evidence, budgetBytes))
     ? {
         type: "resource_link",
         uri: retainedEvidenceUri(evidence.evidence_id),
