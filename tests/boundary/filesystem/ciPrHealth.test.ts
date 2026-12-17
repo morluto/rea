@@ -1065,6 +1065,95 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "an exact association with an invalid base ID",
+    { associatedSha: headSha, baseId: "0x47" },
+  ],
+  ["a partial association with an invalid base ID", { baseId: "0x47" }],
+  ["a partial association with an invalid head ID", { headId: "0x47" }],
+  [
+    "a stale explicit head SHA",
+    { associatedSha: mergeSha, baseId: "0x47", excluded: true },
+  ],
+  [
+    "a known foreign exact run repository",
+    { associatedSha: headSha, baseId: "0x47", runHeadId: 999, excluded: true },
+  ],
+  [
+    "a known foreign fallback run repository",
+    { baseId: "0x47", runHeadId: 999, excluded: true },
+  ],
+] as const)(
+  "classifies a malformed association with %s",
+  async (
+    _,
+    scenario: {
+      associatedSha?: string;
+      baseId?: string | number;
+      headId?: string | number;
+      runHeadId?: number;
+      excluded?: boolean;
+    },
+  ) => {
+    const {
+      associatedSha,
+      baseId = 11,
+      headId = 73,
+      runHeadId = 73,
+      excluded = false,
+    } = scenario;
+    const previousFailure = {
+      ...run({
+        id: 76,
+        run_attempt: 1,
+        created_at: "2026-10-13T21:00:00Z",
+        head_sha: mergeSha,
+        conclusion: "failure",
+      }),
+      pull_requests: [
+        {
+          number: 62,
+          head: { sha: headSha, repo: { id: 73 } },
+          base: { ref: "main", repo: { id: 11 } },
+        },
+      ],
+    };
+    const latest = {
+      ...run({
+        run_attempt: 1,
+        created_at: "2026-10-13T22:00:00Z",
+        head_branch: "feature-62",
+        head_sha: associatedSha === undefined ? headSha : mergeSha,
+        head_repository: { id: runHeadId },
+      }),
+      pull_requests: [
+        {
+          number: 62,
+          head: { sha: associatedSha, repo: { id: headId } },
+          base: { ref: "main", repo: { id: baseId } },
+        },
+      ],
+    };
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return { total_count: 2, workflow_runs: [latest, previousFailure] };
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(true);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: excluded ? "completed_failure" : "unknown",
+      reason: excluded ? "workflow_failure" : "workflow_run_identity_ambiguous",
+      runs: [
+        { id: 76, identityBasis: "event_pr_number_and_head_sha" },
+        ...(excluded
+          ? []
+          : [{ id: 77, identityBasis: "ambiguous_head_identity" }]),
+      ],
+    });
+  },
+);
+
 it("keeps workflow run pagination stable when a new run arrives after page one", async () => {
   const firstCreatedAt = "2026-10-13T23:00:00Z";
   const firstPage = Array.from({ length: 100 }, (_, index) =>
