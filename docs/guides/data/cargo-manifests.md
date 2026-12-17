@@ -38,6 +38,11 @@ Each dependency keeps the manifest text that produced it:
 | `target`           | the `cfg(...)` or target triple from the containing table                                                                     |
 | `source_pointer`   | JSON Pointer into the parsed manifest                                                                                         |
 
+[Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
+allows a member to inherit a dependency with `workspace = true, optional = true`,
+but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
+the declaration and reports `invalid-dependency-declaration` at its source pointer.
+
 For editions through 2021, the legacy `[project]` table also declares a package.
 The source pointer stays `/project`. If both tables appear, `[package]` takes
 precedence. Edition 2024 and later reject the alias. When the edition is
@@ -48,6 +53,13 @@ A package setting that is present but is neither a string nor a
 diagnostic and kept as absent, so a malformed `edition` never silently becomes a
 pre-2024 default: edition-dependent interpretation such as `default_features`
 stays unknown while that diagnostic is present.
+
+For [edition 2024 or later](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-table-key-names.html),
+Cargo rejects `dev_dependencies` and `build_dependencies`, including in
+target-specific tables. REA keeps the declarations and records an
+`invalid-dependency-table` diagnostic at the original table's pointer.
+Earlier editions can still use the underscore spellings; an inherited or
+unknown package edition does not establish that the spelling is invalid.
 
 `source_coverage` states what was not examined (`lockfile`, `resolution`,
 `workspace_member_manifests`) and its `status` is `partial` whenever a

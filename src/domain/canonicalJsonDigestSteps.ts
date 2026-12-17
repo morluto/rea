@@ -4,7 +4,8 @@ import {
   CanonicalDigestError,
 } from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
-import { JsonKeyEncoder, jsonStringChunkEnd } from "./jsonSerialization.js";
+import { jsonStringChunkEnd } from "./jsonStringByteLength.js";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
 
 type DigestFrame =
   | { readonly kind: "separator" }
@@ -138,10 +139,16 @@ export function* canonicalJsonDigestSteps(
           });
         } else {
           emit("{");
+          const keys = Object.keys(item);
+          for (let index = 1; index < keys.length; index++) {
+            if (keys[index - 1]! <= keys[index]!) continue;
+            keys.sort();
+            break;
+          }
           stack.push({
             kind: "object",
             value: item,
-            keys: Object.keys(item).sort(),
+            keys,
             index: 0,
             written: 0,
           });

@@ -15,7 +15,11 @@ import {
   staticCheckArtifactName,
   validRepoPath,
 } from "./artifacts.mjs";
-import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
+import {
+  createGhApiRequest,
+  sameGitHubRepository,
+  parseGitHubTimestamp,
+} from "./github-api.mjs";
 import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
 import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
@@ -390,7 +394,7 @@ export function createGitHubApi({
   return {
     async listRecentFailures(repository, createdAfter) {
       validateRepository(repository);
-      const cutoff = Date.parse(createdAfter);
+      const cutoff = parseGitHubTimestamp(createdAfter);
       if (!Number.isFinite(cutoff))
         throw new Error("invalid_failure_index_cutoff");
       const runs = [];
@@ -422,7 +426,7 @@ export function createGitHubApi({
               run.conclusion !== conclusion ||
               !isGitHubId(run.id) ||
               !isGitHubId(run.run_attempt) ||
-              !(Date.parse(run.created_at) >= cutoff)
+              !(parseGitHubTimestamp(run.created_at) >= cutoff)
             ) {
               truncated = true;
               continue;

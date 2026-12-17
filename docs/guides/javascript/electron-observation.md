@@ -117,7 +117,9 @@ and reports counted `resource_budget_exhausted` script omissions; a later
 smaller record may still fit. This allowance adds no script-count cap and is
 separate from script-source bytes.
 Script-source collection retains at most 32 MiB of UTF-8 text across scripts
-and shares a 20-second collection deadline. Omitted sources retain their script
+and shares one collection deadline set by the request's `command_timeout_ms`
+(default 20000 ms). Raising it does not raise the 32 MiB source budget, which
+has no runtime override. Omitted sources retain their script
 metadata and an explicit reason; later smaller sources may still fit after an
 oversized source is omitted. The separate 64 MiB CDP response limit bounds one
 wire message before retention admission, rather than total transient memory.
