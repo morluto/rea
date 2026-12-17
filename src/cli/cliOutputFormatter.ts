@@ -309,8 +309,6 @@ const escapeTableCell = (value: string): string =>
         `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
     )
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
-    // Encode renderer-extension introducers at the same boundary as HTML
-    // characters. Generated entities must not themselves be re-escaped.
     .replace(
       /[&<>:]|;(?=-?[)(])/g,
       (character) => markdownTableEntities[character] ?? "&#59;",

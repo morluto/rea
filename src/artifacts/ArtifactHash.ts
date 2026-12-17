@@ -16,6 +16,20 @@ import {
 
 export type HashResult = ArtifactClassificationEvidence & StreamDigest;
 
+let emptyClassification: ArtifactClassificationEvidence | undefined;
+
+const classifyEmptyStream = (): ArtifactClassificationEvidence => {
+  const facts = (emptyClassification ??=
+    createArtifactClassificationProbe().finish(0));
+  return {
+    ...facts,
+    prefix: Buffer.alloc(0),
+    suffix: Buffer.alloc(0),
+    asarHeader: { ...facts.asarHeader },
+    fatHeader: { ...facts.fatHeader },
+  };
+};
+
 export const hashReadable = async (
   stream: Readable,
   signal?: AbortSignal,
@@ -41,17 +55,22 @@ export const hashReadableToCompletion = async (
   asarHeaderAdmission?: AsarHeaderAdmission,
   observeChunk?: (chunk: Buffer) => void,
 ): Promise<HashResult> => {
-  const probe = createArtifactClassificationProbe(asarHeaderAdmission);
+  let probe: ReturnType<typeof createArtifactClassificationProbe> | undefined;
   const digest = await digestReadableToCompletion(
     stream,
     signal,
     integrityAlgorithm,
     (chunk) => {
       observeChunk?.(chunk);
-      probe.write(chunk);
+      if (chunk.length > 0)
+        (probe ??=
+          createArtifactClassificationProbe(asarHeaderAdmission)).write(chunk);
     },
   );
-  return { ...digest, ...probe.finish(digest.bytes) };
+  return {
+    ...digest,
+    ...(probe?.finish(digest.bytes) ?? classifyEmptyStream()),
+  };
 };
 
 export const classifyStableRootArtifactHandle = async (
