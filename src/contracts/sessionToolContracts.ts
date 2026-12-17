@@ -188,7 +188,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_bundles",
     toolEffects({ mutatesSession: true }),
-    "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline.",
+    "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline. Detail summary returns status, counts, bundle digests and a parent_evidence_id. Page retained changes with inspect_analysis_view kind bundle-comparison, offset, and limit.",
     bundleComparisonMcpInputSchema,
   ),
   session(
