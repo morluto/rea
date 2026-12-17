@@ -1,10 +1,12 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as serialization from "../jsonSerialization.js";
 import { numberedUuid as RENEW_ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 import {
   bodyProblem,
+  shownValue,
   optionalFields,
   storedKinds,
   createdFields,
@@ -189,6 +191,30 @@ const NEW_ITEM = {
   title: "New Title!",
   meta: { notes: ["a", "the new summary"] },
 };
+
+it("omits large request values and keeps complete JSON at the exact display limit", () => {
+  const exact = ["a".repeat(116)];
+  expect(shownValue(exact)).toBe(JSON.stringify(exact));
+  expect(shownValue(["a".repeat(117)])).toBeUndefined();
+  expect(shownValue(["a\nb"])).toBe(JSON.stringify(["a\nb"]));
+  expect(shownValue([Array<number>(200000).fill(1)])).toBeUndefined();
+});
+
+it("stops requesting JSON parts at the first overflow", () => {
+  const parts = vi
+    .spyOn(serialization, "jsonParts")
+    .mockImplementation(function* () {
+      yield "x".repeat(120);
+      yield "y";
+      throw new Error("read past overflow");
+    });
+  try {
+    expect(shownValue({})).toBeUndefined();
+    expect(parts).toHaveBeenCalledTimes(1);
+  } finally {
+    parts.mockRestore();
+  }
+});
 
 it("creates an entity from generated values, the call and the observed constants", () => {
   const { asked, generate } = generator();
