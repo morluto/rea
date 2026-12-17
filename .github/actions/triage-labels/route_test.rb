@@ -8,6 +8,102 @@ class TriageLabelsTest < Minitest::Test
     @config = YAML.safe_load_file(TriageLabels::CONFIG)
   end
 
+  def test_retries_a_connection_failure_and_discards_incomplete_output
+    calls = []
+    waits = []
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    passed = Struct.new(:success?, :exitstatus).new(true, 0)
+    replies = [
+      ["incomplete page\n", "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n", failed],
+      ["current page\n", "", passed]
+    ]
+    capture = ->(*args) { calls << args; replies.shift }
+    stdout, stderr = capture_io do
+      result = TriageLabels.api("repos/example/rea/pulls", "--method", "GET", "--paginate",
+                                retry_connection: true, capture: capture, wait: waits.method(:<<))
+      assert_equal "current page\n", result
+    end
+    assert_empty stdout
+    assert_includes stderr, "error connecting to api.github.com"
+    assert_includes stderr, "Retrying GitHub API read"
+    assert_equal [["gh", "api", "repos/example/rea/pulls", "--method", "GET", "--paginate"]] * 2, calls
+    assert_equal [1], waits
+    assert_empty replies
+  end
+
+  def test_retry_is_bounded_and_label_writes_are_not_replayed
+    error_message = "error connecting to api.github.com\n"
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    [true, false].each do |read|
+      calls = []
+      waits = []
+      args = read ? ["repos/example/rea/pulls", "--method", "GET"] :
+                    ["repos/example/rea/issues/12/labels", "--method", "POST", "-f", "labels[]=bug"]
+      capture = ->(*command) { calls << command; ["", error_message, failed] }
+      _, stderr = capture_io do
+        error = assert_raises(RuntimeError) do
+          TriageLabels.api(*args, retry_connection: read, capture: capture, wait: waits.method(:<<))
+        end
+        assert_equal "GitHub API request failed (exit 1)", error.message
+      end
+      attempts = read ? 2 : 1
+      assert_equal [["gh", "api", *args]] * attempts, calls
+      assert_equal(read ? [1] : [], waits)
+      assert_equal attempts, stderr.lines.count { |line| line == error_message }
+    end
+  end
+
+  def test_http_failures_stop_without_a_connection_retry
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    ["gh: Resource not accessible by integration (HTTP 403)", "gh: API rate limit exceeded (HTTP 429)"].each do |message|
+      calls = 0
+      capture = ->(*) { calls += 1; ["", "#{message}\n", failed] }
+      _, stderr = capture_io do
+        assert_raises(RuntimeError) do
+          TriageLabels.api("repos/example/rea/pulls", "--method", "GET", retry_connection: true,
+                            capture: capture, wait: ->(*) { flunk("HTTP errors must not trigger a connection retry") })
+        end
+      end
+      assert_equal "#{message}\n", stderr
+      assert_equal 1, calls
+    end
+  end
+
+  def test_apply_retries_default_reads_without_replaying_label_posts
+    original_capture3 = Open3.method(:capture3)
+    original_sleep = Kernel.method(:sleep)
+    calls = []
+    waits = []
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    passed = Struct.new(:success?, :exitstatus).new(true, 0)
+    connection_error = "error connecting to api.github.com\n"
+    issue = JSON.generate(state: "open", title: "[Bug] parser fails", body: nil, labels: [])
+    Open3.define_singleton_method(:capture3) do |*args|
+      calls << args
+      calls.length == 2 ? [issue, "", passed] : ["", connection_error, failed]
+    end
+    Kernel.define_singleton_method(:sleep) { |seconds| waits << seconds }
+
+    stdout, stderr = capture_io do
+      error = assert_raises(RuntimeError) do
+        TriageLabels.apply(repo: "example/rea", number: 12, is_pr: false)
+      end
+      assert_equal "GitHub API request failed (exit 1)", error.message
+    end
+
+    assert_equal [
+      ["gh", "api", "repos/example/rea/issues/12"],
+      ["gh", "api", "repos/example/rea/issues/12"],
+      ["gh", "api", "repos/example/rea/issues/12/labels", "--method", "POST", "-f", "labels[]=bug"]
+    ], calls
+    assert_equal [1], waits
+    assert_equal 1, stderr.lines.count { |line| line.include?("Retrying GitHub API read") }
+    assert_empty stdout
+  ensure
+    Open3.define_singleton_method(:capture3, original_capture3)
+    Kernel.define_singleton_method(:sleep, original_sleep)
+  end
+
   def test_issue_areas_cover_each_routable_form_option
     %w[bug_report feature_request].each do |form|
       template = YAML.safe_load_file(File.expand_path("../../ISSUE_TEMPLATE/#{form}.yml", __dir__))
