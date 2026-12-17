@@ -461,7 +461,11 @@ Selected bounded text is then parsed as inert data to recover:
   AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
   tables written as sparse arrays (an element's index, plus any
   `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
-  tables; standalone bootstrap tables are recovered only in object form.
+  tables; standalone bootstrap tables are recovered only in object form, and
+  only when a parameterless function called with no arguments declares the
+  table in its own body, as webpack 5 emits. A webpack 4 bootstrap receives its
+  table as the argument, `!function(modules){...}({...})`, so its table is not
+  recovered.
   Array offsets require unchanged native `Array` intrinsics and prototype
   chains; unknown bindings, visible hook changes and invalid array lengths
   remain unresolved.
@@ -482,6 +486,18 @@ Selected bounded text is then parsed as inert data to recover:
   inferred-anchor limitation. When a Node Worker's options may set `eval` to
   a truthy value, which runs a string as code and rejects a URL, both forms
   keep their expression; omitted or provably falsy `eval` still resolves);
+- worklet modules loaded through `addModule` on `CSS.paintWorklet`,
+  `CSS.layoutWorklet`, `CSS.animationWorklet`, or the `audioWorklet` of a
+  context that an unmodified `AudioContext` or `OfflineAudioContext`
+  constructor created, directly or through stable bindings. As for service
+  workers, only a `new URL(path, import.meta.url)` argument resolves, and a
+  string keeps its expression. A context of unproven origin, such as a
+  parameter or a `this` property, records no reference. Neither does a load
+  after an earlier call that receives the bound context or its `audioWorklet`,
+  including a previous `addModule`, or after `eval` or `Function` code, because
+  that code may have replaced the method. A source that visibly writes to, or
+  passes on, the `Worklet` or `AudioWorklet` prototype or the global object
+  (as an argument or a method receiver) records none either;
 - Vite preload dependency tables (`__vite__mapDeps`): `./` entries resolve
   relative to the importing chunk; base-relative entries such as
   `assets/chunk.js` carry a `vite-output:` specifier and resolve under the one

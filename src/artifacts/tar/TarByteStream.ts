@@ -16,6 +16,14 @@ import {
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
 
+export const countNonZeroBytes = (bytes: Buffer): number => {
+  let count = 0;
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] !== 0) count += 1;
+  }
+  return count;
+};
+
 export interface TrailingCarrierBytes {
   readonly offset: number;
   readonly nonZeroBytes: number;
@@ -398,7 +406,7 @@ export class GzipTarStream implements TarByteStream {
         signal,
       );
       if (chunk.length === 0) break;
-      for (const byte of chunk) if (byte !== 0) nonZeroBytes++;
+      nonZeroBytes += countNonZeroBytes(chunk);
       position += chunk.length;
     }
     return { offset, nonZeroBytes };
