@@ -197,7 +197,7 @@ msgstr ""
 #: website/public/get-started/index.html:1937
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
-#: website/public/guides/index.html:366 website/public/guides/javascript/index.html:547
+#: website/public/guides/index.html:366 website/public/guides/javascript/index.html:551
 #: website/public/guides/native/index.html:548
 #: website/public/guides/new-to-ai-agents/index.html:469
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
@@ -223,7 +223,7 @@ msgstr ""
 #: website/public/get-started/index.html:1940
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
-#: website/public/guides/index.html:369 website/public/guides/javascript/index.html:550
+#: website/public/guides/index.html:369 website/public/guides/javascript/index.html:554
 #: website/public/guides/native/index.html:551
 #: website/public/guides/new-to-ai-agents/index.html:472
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
@@ -249,7 +249,7 @@ msgstr ""
 #: website/public/get-started/index.html:1942
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
-#: website/public/guides/index.html:371 website/public/guides/javascript/index.html:552
+#: website/public/guides/index.html:371 website/public/guides/javascript/index.html:556
 #: website/public/guides/native/index.html:553
 #: website/public/guides/new-to-ai-agents/index.html:474
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
@@ -276,7 +276,7 @@ msgstr ""
 #: website/public/get-started/index.html:1943
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
-#: website/public/guides/index.html:372 website/public/guides/javascript/index.html:553
+#: website/public/guides/index.html:372 website/public/guides/javascript/index.html:557
 #: website/public/guides/native/index.html:554
 #: website/public/guides/new-to-ai-agents/index.html:475
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
@@ -303,7 +303,7 @@ msgstr ""
 #: website/public/get-started/index.html:1944
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
-#: website/public/guides/index.html:373 website/public/guides/javascript/index.html:554
+#: website/public/guides/index.html:373 website/public/guides/javascript/index.html:558
 #: website/public/guides/native/index.html:555
 #: website/public/guides/new-to-ai-agents/index.html:476
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
@@ -330,7 +330,7 @@ msgstr ""
 #: website/public/get-started/index.html:1946
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
-#: website/public/guides/index.html:375 website/public/guides/javascript/index.html:556
+#: website/public/guides/index.html:375 website/public/guides/javascript/index.html:560
 #: website/public/guides/native/index.html:557
 #: website/public/guides/new-to-ai-agents/index.html:478
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
@@ -355,7 +355,7 @@ msgstr ""
 #: website/public/get-started/index.html:1950
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
-#: website/public/guides/index.html:379 website/public/guides/javascript/index.html:560
+#: website/public/guides/index.html:379 website/public/guides/javascript/index.html:564
 #: website/public/guides/native/index.html:561
 #: website/public/guides/new-to-ai-agents/index.html:482
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
@@ -381,7 +381,7 @@ msgstr ""
 #: website/public/get-started/index.html:1954
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
-#: website/public/guides/index.html:383 website/public/guides/javascript/index.html:564
+#: website/public/guides/index.html:383 website/public/guides/javascript/index.html:568
 #: website/public/guides/native/index.html:565
 #: website/public/guides/new-to-ai-agents/index.html:486
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
@@ -408,7 +408,7 @@ msgstr ""
 #: website/public/get-started/index.html:1955
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
-#: website/public/guides/index.html:384 website/public/guides/javascript/index.html:565
+#: website/public/guides/index.html:384 website/public/guides/javascript/index.html:569
 #: website/public/guides/native/index.html:566
 #: website/public/guides/new-to-ai-agents/index.html:487
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
@@ -435,7 +435,7 @@ msgstr ""
 #: website/public/get-started/index.html:1959
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
-#: website/public/guides/index.html:388 website/public/guides/javascript/index.html:569
+#: website/public/guides/index.html:388 website/public/guides/javascript/index.html:573
 #: website/public/guides/native/index.html:570
 #: website/public/guides/new-to-ai-agents/index.html:491
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
@@ -462,7 +462,7 @@ msgstr ""
 #: website/public/get-started/index.html:1963
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
-#: website/public/guides/index.html:392 website/public/guides/javascript/index.html:573
+#: website/public/guides/index.html:392 website/public/guides/javascript/index.html:577
 #: website/public/guides/native/index.html:574
 #: website/public/guides/new-to-ai-agents/index.html:495
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
@@ -7633,7 +7633,7 @@ msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr ""
 
 #: website/public/guides/javascript/index.html:317
-#: website/public/guides/javascript/index.html:474
+#: website/public/guides/javascript/index.html:478
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy"
 msgstr ""
@@ -7732,7 +7732,8 @@ msgid "Analyze the example yourself"
 msgstr ""
 
 #. {ph0}: <code>notes-example</code>
-#. {ph1}: <span translate="no">Node.js</span>
+#. {ph1}: <a href="https://github.com/morluto/rea/blob/main/docs/reference/supported-
+#. targets.md#host-compatibility" translate="no" >Node.js</a >
 #: website/public/guides/javascript/index.html:422
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
@@ -7744,25 +7745,25 @@ msgstr ""
 #. {ph0}: <a class="button" href="../../examples/notes-example.zip" download="notes-
 #. example.zip" >
 #. {ph1}: </a >
-#: website/public/guides/javascript/index.html:428
+#: website/public/guides/javascript/index.html:432
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:437
+#: website/public/guides/javascript/index.html:441
 msgctxt "page:guides/javascript/index.html"
 msgid "Browse the six source files"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:473
+#: website/public/guides/javascript/index.html:477
 msgctxt "page:guides/javascript/index.html"
 msgid "Static application analysis"
 msgstr ""
 
 #. {ph0}: <code>normalized_result.summary.ipc</code>
 #. {ph1}: <code>normalized_result.graph</code>
-#: website/public/guides/javascript/index.html:486
+#: website/public/guides/javascript/index.html:490
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7770,20 +7771,20 @@ msgid ""
 " matching handler in {ph0}. Source locations are in {ph1}."
 msgstr ""
 
-#: website/public/guides/javascript/index.html:492
+#: website/public/guides/javascript/index.html:496
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "For your own app, use the same command with its directory or ASAR path. An agent can "
 "follow a literal string, API name or IPC channel with REA's feature tracing tools."
 msgstr ""
 
-#: website/public/guides/javascript/index.html:499
+#: website/public/guides/javascript/index.html:503
 msgctxt "page:guides/javascript/index.html"
 msgid "Inspect the CSV writer"
 msgstr ""
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:501
+#: website/public/guides/javascript/index.html:505
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7791,7 +7792,7 @@ msgid ""
 "writing the file fails?"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:511
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "Use the source locations to inspect those details. Computed channel names and "
@@ -7803,7 +7804,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/javascript/index.html:513
+#: website/public/guides/javascript/index.html:517
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7815,7 +7816,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:519
+#: website/public/guides/javascript/index.html:523
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7827,7 +7828,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:529
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7864,12 +7865,12 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Copy example prompt"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:474
+#: website/public/guides/javascript/index.html:478
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr ""
 
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:577
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr ""
