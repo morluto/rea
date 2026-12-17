@@ -2,5 +2,4 @@ self-hosted-runner:
   labels:
     - hopper
     - ghidra-12-1-2
-    # GitHub added this hosted label after the pinned Actionlint release.
     - ubuntu-26.04-arm
