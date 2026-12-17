@@ -95,7 +95,10 @@ const listReferenceRule = (
     const held = id === undefined ? [] : named(id);
     const match = held.filter((entity) => projects(element, entity.fields));
     if (match.length !== 1) return undefined;
-    types.add(match[0]!.type);
+    const type = match[0]!.type;
+    if (held.filter((entity) => entity.type === type).length !== 1)
+      return undefined;
+    types.add(type);
   }
   if (types.size !== 1) return undefined;
   return {

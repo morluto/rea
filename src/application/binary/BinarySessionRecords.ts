@@ -170,8 +170,8 @@ export abstract class BinarySessionRecords {
     return this.#records.exportEvidenceBundle();
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return this.#records.evidenceInspectionRecords();
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords(operation);
   }
 
   immutableEvidenceBundle(): EvidenceBundle {
@@ -241,7 +241,9 @@ export abstract class BinarySessionRecords {
 
   protected abstract activeAnalysisBinding(): ActiveAnalysisBinding | undefined;
 
-  exportAnalysisSnapshot(): Result<AnalysisSnapshot, AnalysisError> {
+  exportAnalysisSnapshot(
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError> {
     const active = this.activeAnalysisBinding();
     if (this.#snapshotInvalidated)
       return err(
@@ -283,6 +285,7 @@ export abstract class BinarySessionRecords {
             this.#records.immutableEvidenceBundle(),
             target.sha256,
           ),
+      ownership,
     );
   }
 

@@ -6,6 +6,12 @@ import { expect, it } from "vitest";
 import { minVersion, subset } from "semver";
 import { parse } from "yaml";
 import { z } from "zod";
+import {
+  linuxX64TestShards,
+  planFastBuiltShard,
+  testShards,
+  type TestSelectionPlan,
+} from "../../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -419,12 +425,23 @@ it("keeps every SQLite runtime selector inside the published package engine rang
     .parse(JSON.parse(await readRepoFile("../../../package.json")));
   const { strategy } = z
     .object({
-      strategy: z.object({ matrix: z.object({ node: z.array(z.string()) }) }),
+      "runs-on": z.literal("${{ matrix.runner }}"),
+      strategy: z.object({
+        matrix: z.object({
+          include: z.array(z.object({ node: z.string(), runner: z.string() })),
+        }),
+      }),
     })
     .parse((await workflow("sqlite-runtime.yml")).jobs.sqlite);
-  const selectors = strategy.matrix.node;
+  const matrix = strategy.matrix.include;
   const pinned = (await readRepoFile("../../../.nvmrc")).trim();
-  expect(selectors).toContain(pinned);
+  expect(matrix.filter(({ runner }) => runner === "ubuntu-latest")).toEqual([
+    { node: pinned, runner: "ubuntu-latest" },
+  ]);
+  const rolling = matrix.filter(({ node }) => node !== pinned);
+  expect(rolling).toHaveLength(3);
+  for (const { runner } of rolling) expect(runner).toBe("ubuntu-24.04-arm");
+  const selectors = matrix.map(({ node }) => node);
   expect(
     new Set(selectors.map((selector) => minVersion(selector)?.major)),
   ).toEqual(new Set([22, 24, 26]));
@@ -737,6 +754,28 @@ async function assertProviderCacheCallers(
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
 
+it("requires both Apple verification rows and keeps their work independent", async () => {
+  const { jobs } = await workflow();
+  const apple = jobs["apple-artifacts"];
+  expect(apple?.strategy).toEqual({
+    "fail-fast": false,
+    matrix: { suite: ["tests", "formats"] },
+  });
+  expect(jobs.required?.needs).toContain("apple-artifacts");
+  const steps = stepsSchema.parse(apple?.steps);
+  const condition = (name: string) =>
+    steps.find((step) => step.name === name)?.if;
+  expect(condition("Verify Apple artifact formats and metadata")).toBe(
+    "matrix.suite == 'formats'",
+  );
+  expect(
+    condition("Run native Apple, iNES, and process boundary regressions"),
+  ).toBe("matrix.suite == 'tests'");
+  expect(condition("Run every macOS-gated test")).toBe(
+    "matrix.suite == 'tests'",
+  );
+});
+
 it("binds provider build reuse to the current run while keeping standalone dispatches independent", async () => {
   const { jobs } = await workflow();
   const buildSteps = z
@@ -988,7 +1027,11 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
   expect(ci.jobs.required?.if).toBe("${{ !cancelled() }}");
   const shards = ci.jobs["test-shard"]?.steps ?? [];
-  const fast = shards.find((step) => step.run?.includes("npm run test:built"));
+  const fast = shards.find((step) =>
+    step.run?.includes(
+      'node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"',
+    ),
+  );
   const full = shards.find((step) => step.run?.includes("test:ci:shard:run"));
   expect(fast?.if).toBe(
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
@@ -1342,6 +1385,67 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
       code: 1,
       stderr: expect.stringContaining("valid test mode"),
     });
+});
+
+it("routes fast portable shards while preserving Linux x64 test coverage", async () => {
+  const { jobs } = await workflow();
+  const full: TestSelectionPlan = {
+    version: 3,
+    mode: "full",
+    reason: "full inventory",
+  };
+  const portable: TestSelectionPlan = {
+    version: 3,
+    mode: "selected",
+    reason: "affected files",
+    files: ["tests/boundary/filesystem/ciRequiredLanes.test.ts"],
+    shards: 1,
+  };
+  const x64: TestSelectionPlan = {
+    ...portable,
+    files: [
+      ...portable.files,
+      "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+    ],
+    shards: 2,
+  };
+  const broadShards = testShards("fast", full);
+  expect(linuxX64TestShards("fast", full)).toEqual(broadShards.slice(-1));
+  expect(broadShards.map(planFastBuiltShard)).toEqual([
+    ...broadShards.slice(0, -1).map((_, index) => ({
+      architecture: "arm64",
+      shard: `${index + 1}/${broadShards.length - 1}`,
+    })),
+    { architecture: "x64" },
+  ]);
+  expect(linuxX64TestShards("fast", portable)).toEqual([]);
+  expect(linuxX64TestShards("fast", x64)).toEqual(testShards("fast", x64));
+  for (const job of ["test-shard", "test-shard-broad"]) {
+    const runner = z.string().parse(jobs[job]?.["runs-on"]);
+    const context = (tier: string, shard: string, x64Shards: string) => ({
+      needs: { changes: { outputs: { tier, test_x64_shards: x64Shards } } },
+      matrix: { shard },
+      fromJSON: JSON.parse,
+      contains: (shards: string[], expected: string) =>
+        shards.includes(expected),
+    });
+    const host = (tier: string, plan: TestSelectionPlan, shard: string) =>
+      conditionValue(
+        runner,
+        context(tier, shard, JSON.stringify(linuxX64TestShards(tier, plan))),
+      );
+    for (const [index, shard] of broadShards.entries())
+      expect(host("fast", full, shard), job).toBe(
+        index === broadShards.length - 1 ? "ubuntu-latest" : "ubuntu-24.04-arm",
+      );
+    expect(host("fast", portable, "1/1"), job).toBe("ubuntu-24.04-arm");
+    expect(host("fast", x64, "1/2"), job).toBe("ubuntu-latest");
+    expect(host("fast", x64, "2/2"), job).toBe("ubuntu-latest");
+    expect(host("full", full, "1/12"), job).toBe("ubuntu-latest");
+    expect(conditionValue(runner, context("fast", "1/12", "")), job).toBe(
+      "ubuntu-latest",
+    );
+  }
 });
 
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
