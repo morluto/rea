@@ -387,19 +387,23 @@ try {
     mode: 0o700,
   });
   const signalLimiter = join(root.path, "signal-limiter");
-  await writeFile(signalLimiter, '#!/bin/sh\nulimit -c 0\nkill -XCPU "$$"\n', {
-    mode: 0o700,
-  });
+  await writeFile(
+    signalLimiter,
+    '#!/bin/sh\ncase "$1" in --version) printf "%s from util-linux 2.40\\n" "${0##*/}"; exit 0;; --help) printf " --as\\n --fsize\\n --cpu\\n --core\\n"; exit 0;; esac\nulimit -c 0\nkill -XCPU "$$"\n',
+    {
+      mode: 0o700,
+    },
+  );
   const fileLimiter = join(root.path, "file-size-limiter");
   const unmarkedLimiter = join(root.path, "unmarked-file-size-limiter");
   await writeFile(
     unmarkedLimiter,
-    '#!/bin/sh\nprintf "launcher exit 76\\n" >&2\nexit 76\n',
+    '#!/bin/sh\ncase "$1" in --version) printf "%s from util-linux 2.40\\n" "${0##*/}"; exit 0;; --help) printf " --as\\n --fsize\\n --cpu\\n --core\\n"; exit 0;; esac\nprintf "launcher exit 76\\n" >&2\nexit 76\n',
     { mode: 0o700 },
   );
   await writeFile(
     fileLimiter,
-    '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\n[ "$#" -gt 0 ] || exit 64\nshift\nexec /usr/bin/prlimit --as=3221225472: --cpu=30: --fsize=1: --core=0: -- "$@"\n',
+    '#!/bin/sh\ncase "$1" in --version) printf "%s from util-linux 2.40\\n" "${0##*/}"; exit 0;; --help) printf " --as\\n --fsize\\n --cpu\\n --core\\n"; exit 0;; esac\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\n[ "$#" -gt 0 ] || exit 64\nshift\nexec /usr/bin/prlimit --as=3221225472: --cpu=30: --fsize=1: --core=0: -- "$@"\n',
     { mode: 0o700 },
   );
   for (const [limiter, category, resource] of [
