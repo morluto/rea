@@ -211,7 +211,7 @@ export class PickleWalker {
   #stack: PickleNode[] = [];
   readonly #marks: number[] = [];
   readonly #memo = new Map<number, PickleNode>();
-  readonly #entryKeys = new WeakMap<object, Map<string, number>>();
+  readonly #entryKeys = new WeakMap<object, Map<string | PickleNode, number>>();
   readonly #orderedPairs = new WeakMap<PickleNode, OrderedDictState>();
   readonly #pairOwners = new WeakMap<PickleNode, Set<OrderedDictState>>();
   #buffer: Buffer = Buffer.alloc(0);
@@ -1041,7 +1041,7 @@ const PYTHON_STRING_ESCAPES: Readonly<Record<string, string>> = {
 
 const entryIdentities = new WeakMap<PickleNode, string>();
 
-const entryIdentity = (key: PickleNode): string | undefined => {
+const entryIdentity = (key: PickleNode): string | PickleNode | undefined => {
   switch (key.kind) {
     case "str": {
       let identity = entryIdentities.get(key);
@@ -1058,7 +1058,7 @@ const entryIdentity = (key: PickleNode): string | undefined => {
     case "float":
       if (Number.isInteger(key.value))
         return `i${BigInt(key.value).toString()}`;
-      return Number.isNaN(key.value) ? undefined : `f${key.value.toString()}`;
+      return Number.isNaN(key.value) ? key : `f${key.value.toString()}`;
     case "none":
       return "n";
     default:

@@ -60,6 +60,20 @@ describe("PickleWalker dictionary keys", () => {
     },
   );
 
+  it("replaces a reused NaN key and keeps a distinct NaN key", () => {
+    const result = entries(
+      dict(
+        [Buffer.concat([text("Fnan"), text("p0")]), "first"],
+        [text("g0"), "replacement"],
+        [binfloat(Number.NaN), "distinct"],
+      ),
+    );
+    expect(result).toEqual([
+      [{ kind: "float", value: Number.NaN }, "replacement"],
+      [{ kind: "float", value: Number.NaN }, "distinct"],
+    ]);
+  });
+
   it("replaces equal float keys and keeps unequal and NaN float keys distinct", () => {
     const result = entries(
       dict(
