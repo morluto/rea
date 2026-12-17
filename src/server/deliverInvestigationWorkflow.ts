@@ -31,20 +31,6 @@ export const deliverInvestigationWorkflow = (
       contract.returnsTargetContent,
       record,
     );
-  if (view !== undefined)
-    return deliverApplicationExecution(
-      server.delivery,
-      {
-        evidenceById: session.evidenceForAnalysis.bind(session),
-        recordEvidence: record,
-        recordEvidenceWithUnknown:
-          session.recordEvidenceWithUnknown.bind(session),
-      },
-      contract,
-      completed.value,
-      view,
-      signal,
-    );
   const { evidence, sources, unknown } = completed.value;
   const retained = recordEvidenceSources(record, sources, {
     evidence,
@@ -55,6 +41,21 @@ export const deliverInvestigationWorkflow = (
     unknown === undefined
       ? session.recordEvidence(evidence)
       : session.recordEvidenceWithUnknown(evidence, unknown);
+  if (view !== undefined) {
+    if (!recorded.ok)
+      return server.delivery.toCallToolResult(recorded, contract);
+    return deliverApplicationExecution(
+      server.delivery,
+      {
+        evidenceById: session.evidenceForAnalysis.bind(session),
+        recordEvidence: record,
+      },
+      contract,
+      { retainedEvidence: evidence },
+      view,
+      signal,
+    );
+  }
   return server.delivery.toEvidenceToolResult(
     evidence,
     contract,
