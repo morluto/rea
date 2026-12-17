@@ -14,6 +14,7 @@ import {
   executePortableBatchHelp,
   executePortableCommand as execute,
 } from "./lib/portable-command.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
@@ -320,8 +321,8 @@ try {
     "stdin %REA_PORTABLE_PROBE% & !NAME! 中文",
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
-  const pipelineScript = join(workspace, "portable-pipeline.ps1");
-  const runPipelineProbe = async (source) => {
+  const runPipelineProbe = async (name, source) => {
+    const pipelineScript = join(workspace, `portable-pipeline-${name}.ps1`);
     await writeFile(
       pipelineScript,
       `\uFEFF${source}\nexit $LASTEXITCODE\n`,
@@ -357,29 +358,42 @@ try {
     return observed;
   };
   const quotedProbe = pipelineCapture.replaceAll("'", "''");
-  for (const input of [
-    { expression: "'from-pipeline'", expected: "from-pipeline" },
-    { expression: "@()", expected: "" },
+  const pipelineInputs = [
     {
+      name: "single",
+      expression: "'from-pipeline'",
+      expected: "from-pipeline",
+    },
+    { name: "empty", expression: "@()", expected: "" },
+    {
+      name: "unicode",
       expression: "@('first-中文', 'second-é')",
       expected: "first-中文\r\nsecond-é",
     },
-    { expression: "@(0, $false)", expected: "0\r\nFalse" },
-  ]) {
-    const observed = await runPipelineProbe(
-      `${input.expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
-    );
-    assert.deepEqual(observed, {
-      args: ["inspect", "-"],
-      npm: null,
-      stdin: input.expected,
-    });
-  }
+    { name: "falsy", expression: "@(0, $false)", expected: "0\r\nFalse" },
+  ];
+  await runSettledConcurrent(
+    pipelineInputs,
+    2,
+    async ({ name, expression, expected }) => {
+      const observed = await runPipelineProbe(
+        name,
+        `${expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
+      );
+      assert.deepEqual(observed, {
+        args: ["inspect", "-"],
+        npm: null,
+        stdin: expected,
+      });
+    },
+  );
   const atomicInput = "Write-Output -NoEnumerate @('first-中文', 'second-é')";
   const direct = await runPipelineProbe(
+    "atomic-direct",
     `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
   );
   const wrapped = await runPipelineProbe(
+    "atomic-wrapper",
     `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
   );
   assert.deepEqual(wrapped, direct);

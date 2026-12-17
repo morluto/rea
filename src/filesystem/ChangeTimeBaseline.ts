@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Stats } from "node:fs";
 
 import {
@@ -31,7 +32,7 @@ const limitsFrom = (
 };
 
 const throwIfAborted = (seams: ChangeTimeSettleSeams): void => {
-  if (seams.signal?.aborted !== true) return;
+  if (!isAborted(seams.signal)) return;
   const reason = seams.signal.reason;
   throw seams.cancellationError ? seams.cancellationError(reason) : reason;
 };

@@ -44,16 +44,20 @@ export interface ArHeader {
   readonly mode: number | null;
 }
 
-export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
-  "/",
-  "/SYM64/",
+export const AR_BSD_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF",
   "__.SYMDEF SORTED",
   "__.SYMDEF_64",
   "__.SYMDEF_64 SORTED",
 ]);
 
-const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
+  "/",
+  "/SYM64/",
+  ...AR_BSD_SYMBOL_NAMES,
+]);
+
+export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
 
 export const readArHeader = (
   bytes: Uint8Array,
@@ -68,7 +72,7 @@ export const readArHeader = (
   )
     return err("header");
   const field = (start: number, end: number): string =>
-    header.toString("latin1", start, end).trim();
+    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
   const size = numberField(field(48, 58), 10);
   if (size === null) return err("size");
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");

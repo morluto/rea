@@ -211,7 +211,7 @@ sdkInfo:
 });
 
 describe("parseApktoolYml Apktool 2.9+ metadata dialect", () => {
-  const yml = (version: string, versionName: string) =>
+  const yml = (version: string, versionName: string, versionCode = "7") =>
     [
       `version: ${version}`,
       "apkFileName: app-release.apk",
@@ -227,7 +227,7 @@ describe("parseApktoolYml Apktool 2.9+ metadata dialect", () => {
       "  forcedPackageId: 127",
       "  renameManifestPackage: null",
       "versionInfo:",
-      "  versionCode: 7",
+      `  versionCode: ${versionCode}`,
       `  versionName: ${versionName}`,
       "sharedLibrary: false",
       "sparseResources: false",
@@ -253,6 +253,37 @@ describe("parseApktoolYml Apktool 2.9+ metadata dialect", () => {
       });
     },
   );
+
+  it.each(["2.9.0", "2.9.3", "2.10.0", "2.11.1"])(
+    "reads the null that Apktool %s writes for absent version facts as absent",
+    (version) => {
+      expect(parseApktoolYml(yml(version, "null", "null"))).toEqual({
+        packageName: null,
+        versionName: null,
+        versionCode: null,
+        minSdkVersion: "24",
+        targetSdkVersion: "34",
+      });
+    },
+  );
+
+  it("keeps the text null from Apktool 2.12+, which omits absent version facts", () => {
+    expect(parseApktoolYml(yml("2.12.1", "null", "null"))).toEqual({
+      packageName: null,
+      versionName: "null",
+      versionCode: "null",
+      minSdkVersion: "24",
+      targetSdkVersion: "34",
+    });
+  });
+
+  it("rejects a repeated absent version fact", () => {
+    expect(() =>
+      parseApktoolYml(
+        "version: 2.11.1\nversionInfo:\n  versionCode: null\n  versionCode: null\n",
+      ),
+    ).toThrow("apktool.yml has a duplicate versionInfo.versionCode field");
+  });
 });
 
 describe("parseManifestPackage", () => {

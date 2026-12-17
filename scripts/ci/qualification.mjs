@@ -151,6 +151,11 @@ function admit() {
           ["schedule", "workflow_dispatch"].includes(run.event) &&
           run.head_sha === head &&
           run.head_branch === branch &&
+          (run.repository === undefined ||
+            (run.repository?.id === repositoryId &&
+              sameGitHubRepository(run.repository?.full_name, repository))) &&
+          (run.head_repository?.id === undefined ||
+            run.head_repository.id === repositoryId) &&
           sameGitHubRepository(run.head_repository?.full_name, repository)
         ) {
           return {

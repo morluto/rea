@@ -15,8 +15,14 @@ or change session state.
 The list contains workflow identifiers, descriptions, and argument requirements;
 render returns only the selected workflow's text. Unknown argument names and
 non-string values are rejected with field paths. `action: "list"` accepts no
-workflow identifier or arguments. The MCP adapter respects the same
-`REA_MCP_TOOL_FAMILIES` scope as native prompts, including render requests.
+workflow identifier or arguments.
+
+If you restrict [tool families](../reference/mcp-contracts.md#tool-family-advertising-scope),
+include `application` for the `guided_workflows` tool and keep the families
+required by the workflow. For example, `REA_MCP_TOOL_FAMILIES=session` exposes
+`audit_residual_unknowns` as a native prompt but disables `guided_workflows`.
+Use `session,application` to list and render that workflow through the tool.
+
 If a well-formed render request selects an unavailable workflow or needs
 workflow-specific argument corrections, the error directs you to list the
 available workflows and their argument requirements.
@@ -191,12 +197,15 @@ unreachable when more than 100 matches share its normalized prefix.
 
 ## Lifecycle and safety
 
-Completion has no cache in REA. Opening or switching a target changes document
-and procedure suggestions on the next request. Closing the binary clears its
-Evidence ledger and residual-unknown registry, so identifiers from the closed
-session are no longer suggested. Provider errors, unsupported operations, and
-malformed provider output produce an empty completion list rather than an
-unverified identifier.
+Document and procedure suggestions reflect the active target on each request.
+Provider errors, unsupported operations, and malformed provider output produce
+an empty completion list.
+
+On the same MCP connection, `close_binary` preserves the investigation.
+Retained Evidence IDs and unresolved Unknown IDs can still appear in
+`audit_residual_unknowns` completions after the target closes. A successful
+`reset_investigation` clears those records and their suggestions. Use
+`save_path` with the reset to save a bundle before clearing them.
 
 Suggestions are starting points, not tool calls. A tool acts on the target,
 operation, and lifecycle fields in its own request; selecting a suggestion does

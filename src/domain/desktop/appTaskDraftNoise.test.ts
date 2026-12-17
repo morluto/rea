@@ -821,3 +821,44 @@ it("keeps changed display text when its matching label belongs to another XML ar
     true,
   );
 });
+
+it("classifies each pointer once and reuses ancestor lookups within one draft pass", () => {
+  const rows = (dx: number) =>
+    `<doc><group width="${100 + dx}">${Array.from({ length: 12 }, (_, i) => `<row id="r${i}" x="${i + dx}" y="${i * 2 + dx}"/>`).join("")}</group></doc>`;
+  const before = xml(rows(0));
+  const after = xml(rows(5));
+  let reads = 0;
+  const countReads = (node: JsonValue): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) countReads(item);
+      return;
+    }
+    if (node === null || typeof node !== "object") return;
+    const element = node as Record<string, JsonValue>;
+    const attributes = element.attributes;
+    if (
+      attributes !== null &&
+      typeof attributes === "object" &&
+      !Array.isArray(attributes)
+    ) {
+      for (const [key, value] of Object.entries(attributes)) {
+        delete (attributes as Record<string, JsonValue>)[key];
+        Object.defineProperty(attributes, key, {
+          enumerable: true,
+          get: () => {
+            reads += 1;
+            return value;
+          },
+        });
+      }
+    }
+    for (const value of Object.values(element)) countReads(value);
+  };
+  countReads(before);
+  countReads(after);
+  const file = draftFile("Documents/doc.xml", "xml", before, after);
+  expect(
+    file.suggested.length + file.values.length + file.guards.length,
+  ).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(19131);
+});

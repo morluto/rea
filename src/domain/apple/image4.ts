@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { Image4Metadata } from "../formatMetadata/firmwareMetadata.js";
 import {
   ASN1_MAX_TAG_NUMBER_OCTETS,
@@ -115,16 +117,11 @@ export const IMAGE4_PREFIX_BYTES = 16;
 export const image4PrefixMagic = (
   prefix: Uint8Array,
 ): Image4Magic | undefined => {
+  if (prefix.length < 8 || prefix[0] !== 0x30) return undefined;
   let outer: Asn1BerHeader;
   let inner: Asn1BerHeader;
   try {
     outer = readAsn1BerHeader(prefix, 0, prefix.length);
-    if (
-      outer.tagClass !== "universal" ||
-      outer.tagNumber !== UNIVERSAL_SEQUENCE ||
-      !outer.constructed
-    )
-      return undefined;
     inner = readAsn1BerHeader(prefix, outer.headerLength, prefix.length);
   } catch (cause: unknown) {
     if (cause instanceof Asn1BerFailure) return undefined;
@@ -1474,6 +1471,7 @@ const wrappedSequence = async (
 
 interface Img4Slots {
   readonly payloadKids: readonly DerValue[] | undefined;
+  readonly payloadRange: ByteRange | undefined;
   readonly manifest:
     | { readonly facts: Image4ManifestFacts; readonly range: ByteRange }
     | undefined;
@@ -1534,13 +1532,16 @@ const img4Slots = async (
 ): Promise<Img4Slots> => {
   const { slots, extras } = assignSlots(kids.slice(1), IMG4_LAYOUT);
   let payloadKids: readonly DerValue[] | undefined;
+  let payloadRange: ByteRange | undefined;
   const payloadSlot = slots.get("payload");
   if (payloadSlot !== undefined) {
     const inner = isSequence(payloadSlot)
       ? await walk.childrenOf(payloadSlot, 1)
       : [];
-    if (ia5Text(inner[0], notes) === "IM4P") payloadKids = inner;
-    else unknownTag(payloadSlot, notes);
+    if (ia5Text(inner[0], notes) === "IM4P") {
+      payloadKids = inner;
+      if (!isIndefinite(payloadSlot)) payloadRange = encodedRange(payloadSlot);
+    } else unknownTag(payloadSlot, notes);
   }
   let manifest: Img4Slots["manifest"];
   const manifestSlot = slots.get("manifest");
@@ -1570,13 +1571,100 @@ const img4Slots = async (
     else unknownTag(restoreSlot, notes);
   }
   for (const extra of extras) unknownTag(extra, notes);
-  return { payloadKids, manifest, restore };
+  return { payloadKids, payloadRange, manifest, restore };
 };
+
+const isIndefinite = (value: DerValue): boolean =>
+  value.kind === "span"
+    ? value.header.indefinite
+    : value.kind === "node" && value.node.lengthForm === "indefinite";
 
 const isContextWrapper = (value: DerValue): boolean =>
   value.kind !== "stopped" &&
   tagClassOf(value) === "context" &&
   isConstructed(value);
+
+const PAYLOAD_DIGEST_CHUNK_BYTES = 64 * 1024;
+
+const dgstAlgorithm = (
+  hexLength: number,
+): { readonly name: "sha1" | "sha384"; readonly label: string } | undefined =>
+  hexLength === 40
+    ? { name: "sha1", label: "SHA-1" }
+    : hexLength === 96
+      ? { name: "sha384", label: "SHA-384" }
+      : undefined;
+
+const im4pDigestHex = async (
+  source: Image4ByteSource,
+  range: ByteRange,
+  algorithm: "sha1" | "sha384",
+): Promise<string> => {
+  const hash = createHash(algorithm);
+  for (
+    let offset = range.offset;
+    offset < range.offset + range.length;
+    offset += PAYLOAD_DIGEST_CHUNK_BYTES
+  )
+    hash.update(
+      await readExact(
+        source,
+        offset,
+        Math.min(
+          PAYLOAD_DIGEST_CHUNK_BYTES,
+          range.offset + range.length - offset,
+        ),
+      ),
+    );
+  return hash.digest("hex");
+};
+
+const checkManifestDigest = async (
+  source: Image4ByteSource,
+  payload: Image4PayloadFacts | null,
+  payloadRange: ByteRange | undefined,
+  manifest: Image4ManifestFacts | null,
+  notes: Notes,
+): Promise<void> => {
+  if (payload === null || manifest === null) return;
+  const computed = new Map<string, string>();
+  for (const object of manifest.objects) {
+    if (object.name !== payload.type) continue;
+    for (const property of object.properties) {
+      if (property.name !== "DGST") continue;
+      if (property.value.type !== "octet") {
+        notes.add(
+          property.value.type === "omitted"
+            ? "Image4 manifest DGST value was omitted; it was not compared to the payload."
+            : "Image4 manifest DGST is not an octet string; it was not compared to the payload.",
+        );
+        continue;
+      }
+      const algorithm = dgstAlgorithm(property.value.hex.length);
+      if (algorithm === undefined) {
+        notes.add(
+          `Image4 manifest DGST is ${property.value.hex.length / 2} bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.`,
+        );
+        continue;
+      }
+      if (payloadRange === undefined) {
+        notes.add(
+          "Image4 manifest DGST was not compared because the IM4P element was not bounded.",
+        );
+        continue;
+      }
+      let digest = computed.get(algorithm.name);
+      if (digest === undefined) {
+        digest = await im4pDigestHex(source, payloadRange, algorithm.name);
+        computed.set(algorithm.name, digest);
+      }
+      if (digest !== property.value.hex)
+        notes.add(
+          `Image4 manifest DGST does not match the ${algorithm.label} digest of the encoded IM4P element.`,
+        );
+    }
+  }
+};
 
 export const inspectImage4 = async (
   source: Image4ByteSource,
@@ -1660,6 +1748,13 @@ export const inspectImage4 = async (
       payload = built.payload;
       if (built.entry !== null) entries.unshift(built.entry);
     }
+    await checkManifestDigest(
+      source,
+      payload,
+      slots.payloadRange,
+      manifest,
+      notes,
+    );
   }
   return {
     kind: "image4",

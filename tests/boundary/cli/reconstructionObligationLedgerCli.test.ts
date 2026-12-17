@@ -177,7 +177,6 @@ describe("reconstruction obligation ledger CLI contradictions", () => {
       obligation_id: obligationId,
       evidence_ids: [present, absent],
     };
-    // Each entry is its own claim; entry order must not decide the outcome.
     for (const contradictions of [
       [complete, incomplete],
       [incomplete, complete],

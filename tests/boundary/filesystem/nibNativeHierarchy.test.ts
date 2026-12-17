@@ -61,6 +61,7 @@ const compileNestedViews = async (
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
+  { concurrent: false },
   () => {
     it("includes the ibtool exit code and diagnostic plist when compilation fails", async () => {
       const root = await createTestTempDirectory("rea-nib-invalid-source-");
@@ -223,6 +224,80 @@ describe.skipIf(!xcodeIbtoolAvailable)(
         );
       },
     );
+
+    it("decodes an Xcode-compiled storyboard NIB and recovers its UI routes", async () => {
+      const root = await createTestTempDirectory("rea-ib-compiled-test-");
+      const bundle = join(root, "Example.app");
+      const resources = join(bundle, "Contents", "Resources");
+      const source = join(
+        process.cwd(),
+        "tests",
+        "fixtures",
+        "interface-builder",
+        "MacFixture.storyboard",
+      );
+      await mkdir(resources, { recursive: true });
+      await compileIbtoolFixture(
+        source,
+        join(resources, "MacFixture.storyboardc"),
+      );
+
+      const analysis = await analyzeInterfaceBuilderBundle({
+        bundlePath: bundle,
+        targetSha256: "d".repeat(64),
+      });
+      const names = analysis.graph.nodes.map(({ name }) => name);
+      expect(names).toContain("BuildViewController");
+      expect(names).toContain("Button");
+      expect(names).toContain("buildTapped:");
+      expect(
+        analysis.graph.edges.some(
+          ({ relation }) => relation === "target_action",
+        ),
+      ).toBe(true);
+      const action = analysis.graph.nodes.find(
+        ({ kind, name }) => kind === "action" && name === "buildTapped:",
+      );
+      expect(action).toBeDefined();
+      const actionSource = analysis.graph.edges.find(
+        ({ from, relation, to }) =>
+          relation === "target_action" &&
+          to === action?.id &&
+          analysis.graph.nodes.find(({ id }) => id === from)?.kind ===
+            "control",
+      );
+      const describeNode = (id: string | null) => {
+        const node = analysis.graph.nodes.find((item) => item.id === id);
+        return node === undefined ? String(id) : `${node.kind}:${node.name}`;
+      };
+      const actionRoutes = analysis.graph.edges
+        .filter(
+          ({ relation, from, to }) =>
+            relation === "target_action" &&
+            (from === action?.id || to === action?.id),
+        )
+        .map(({ from, to }) => `${describeNode(from)} -> ${describeNode(to)}`);
+      expect(actionSource, actionRoutes.join("; ")).toBeDefined();
+      expect(
+        analysis.graph.edges.some(
+          ({ from, relation, to }) =>
+            from === action?.id &&
+            relation === "target_action" &&
+            to !== null &&
+            analysis.graph.nodes.find(({ id }) => id === to)?.kind ===
+              "placeholder",
+        ),
+      ).toBe(true);
+      expect(
+        analysis.graph.edges.some(({ relation }) => relation === "contains"),
+      ).toBe(true);
+      expect(analysis.graph.coverage).toContainEqual(
+        expect.objectContaining({
+          facet: "archive_decode",
+          status: "complete",
+        }),
+      );
+    });
   },
 );
 

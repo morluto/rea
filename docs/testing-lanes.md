@@ -889,6 +889,12 @@ classification job records its selection and broad-fallback reasons in the run
 summary. Representative Git-diff cases live in
 `tests/boundary/filesystem/ciChangeScope.test.ts`.
 
+Fast built tests use Linux ARM64 for portable files and one Linux x64 shard for
+files with x64-only cases. Register these files in
+`LINUX_X64_BUILT_TEST_FILES` in `scripts/lib/test-projects.mjs` when adding or
+moving such cases. A selected plan with any registered file uses x64 for its
+shards. Full qualification uses x64 for the complete suite.
+
 `CI required` checks classification and every selected lane,
 rejecting failed, cancelled, or unexpectedly skipped work. It rejects missing or
 unknown tiers and requires every canonical scope to be explicitly `true` or
@@ -977,8 +983,8 @@ renamed test, is weighted at the median recorded duration until a published
 artifact records it. Each file keeps its full duration on one worker. Extra
 workers overlap other files in the same sequence group, and `process-boundary`
 runs after that group. Every discovered file still belongs to exactly one shard;
-worker limits and project ordering remain unchanged. Fast qualification keeps
-twelve built shards without coverage. The merge job rejects successful reports
+worker limits and project ordering remain unchanged. Fast qualification runs
+the built shards without coverage. The merge job rejects successful reports
 with missing, unexpected, or duplicate portable files. Coverage instrumentation
 and aggregate thresholds remain enforced in full qualification.
 Missing or unusable history falls back to Vitest's default assignment. Only
@@ -1011,18 +1017,19 @@ root lockfiles, and `.npmrc`. An exact-key miss restores the newest cache for
 that OS and architecture, so a lockfile change reuses unchanged tarballs while
 `npm ci` still verifies the lockfile. Only push, schedule, and manual events on
 the repository's default branch may save shared npm caches, and only from the
-opted-in writer for that host: Static checks for Linux x64, the package matrix
-for every other included host, and the Windows curated lane. Every other job
-restores without saving, so parallel jobs do not publish duplicate copies.
+opted-in writer for that host. Static checks saves Linux ARM64 downloads,
+Build package saves Linux x64 downloads, the package matrix saves macOS
+downloads, and the curated lane saves Windows downloads. Other jobs restore
+without saving.
 Pull requests restore only. Static snapshots are saved only after the static
 job's validation succeeds. Cache deletion is a
 separate workflow, because reusable qualification calls this workflow and
 cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
-is cancelled, that workflow runs on `ubuntu-latest` and deletes older
-`rea-static-v1`, `rea-static-deep-v1`, and `rea-portable-build-v2` entries for
-that runner's OS and architecture, plus older `knip-meta-v1` entries for that
-OS. It keeps two generations plus the key that run saved. A fast run that did
+is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
+`rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
+two generations plus the key that run saved. A fast run that did
 not publish a deep or Knip snapshot still leaves the two newest entries in
 those families. It
 deletes an npm download record only when another record has the same key, cache

@@ -21,12 +21,13 @@ verified ZIP bytes and is deferred with an explicit limitation.
 
 ## Usage
 
-No external SDK, toolchain, or engine is required. Inventory the package and
-project the graph; CLI and MCP use the same workflow and return
-artifact-bound Evidence inline:
+No external SDK, toolchain, or engine is required. CLI and MCP use the same
+workflow to inventory the package and project the graph from artifact-bound
+Evidence. Use `--detail complete` to save the full inspection record that
+`inventory_evidence` requires, even for a large package.
 
 ```sh
-rea inspect-artifact /path/to/Example.hap --format json > inspection.json
+rea inspect-artifact /path/to/Example.hap --detail complete --format json > inspection.json
 node --input-type=module -e 'import { readFileSync } from "node:fs"; console.log(JSON.stringify({ inventory_evidence: [JSON.parse(readFileSync("inspection.json", "utf8"))] }));' > projection-input.json
 rea project-harmony-application-graph projection-input.json --format json
 ```

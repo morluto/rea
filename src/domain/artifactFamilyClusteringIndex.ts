@@ -70,7 +70,7 @@ export const buildMemberIndex = (input: {
     string,
     {
       readonly node: ArtifactNode;
-      readonly formats: Set<string>;
+      formats?: Set<string>;
       readonly observations: MemberObservation[];
     }
   >();
@@ -94,49 +94,51 @@ export const buildMemberIndex = (input: {
         if (existing === undefined)
           index.set(node.artifact_id, {
             node,
-            formats: new Set([node.format]),
             observations: [observation],
           });
         else {
-          existing.formats.add(node.format);
+          if (node.format !== existing.node.format)
+            (existing.formats ??= new Set([existing.node.format])).add(
+              node.format,
+            );
           existing.observations.push(observation);
         }
       }
-  const rows: MemberIndexRow[] = [];
+  const shared: MemberIndexRow[] = [];
+  const partiallyShared: MemberIndexRow[] = [];
+  const singletons: MemberIndexRow[] = [];
   for (const entry of index.values()) {
     const row: MemberIndexRow = {
       artifact_id: entry.node.artifact_id,
       sha256: entry.node.sha256,
-      formats: [...entry.formats].sort(compareUnicodeCodePoints),
-      observations: [...entry.observations].sort(
+      formats:
+        entry.formats === undefined
+          ? [entry.node.format]
+          : [...entry.formats].sort(compareUnicodeCodePoints),
+      observations: entry.observations.sort(
         (left, right) =>
           compareUnicodeCodePoints(left.label, right.label) ||
           compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
       ),
       member_count: entry.observations.length,
     };
-    rows.push(row);
+    if (row.member_count === 1) singletons.push(row);
+    else if (row.member_count >= input.minimum) shared.push(row);
+    else partiallyShared.push(row);
   }
-  rows.sort(
-    (left, right) =>
-      right.member_count - left.member_count ||
-      compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
+  for (const rows of [shared, partiallyShared, singletons])
+    rows.sort(
+      (left, right) =>
+        right.member_count - left.member_count ||
+        compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
+    );
   return {
     nodesExamined,
     nodesWithoutByteIdentity,
-    shared: rows.filter(
-      (row) => row.member_count > 1 && row.member_count >= input.minimum,
-    ),
-    partiallyShared: rows.filter(
-      (row) => row.member_count > 1 && row.member_count < input.minimum,
-    ),
-    unique: !input.uniquenessComplete
-      ? []
-      : rows.filter((row) => row.member_count === 1),
-    unresolved: input.uniquenessComplete
-      ? []
-      : rows.filter((row) => row.member_count === 1),
+    shared,
+    partiallyShared,
+    unique: input.uniquenessComplete ? singletons : [],
+    unresolved: input.uniquenessComplete ? [] : singletons,
     uniquenessComplete: input.uniquenessComplete,
   };
 };
