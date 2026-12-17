@@ -2413,13 +2413,18 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     }
                 }
                 if (field != null) {
-                    Address address = field.getMinAddress();
-                    recordListingTypeReference(rows, address, null, scope, fieldName);
-                    ReferenceIterator incoming = currentProgram.getReferenceManager().getReferencesTo(address);
-                    while (incoming.hasNext()) {
+                    recordListingTypeReference(rows, field.getMinAddress(), null, scope, fieldName);
+                    ghidra.program.model.symbol.ReferenceManager references = currentProgram.getReferenceManager();
+                    AddressIterator targets = references.getReferenceDestinationIterator(
+                        new AddressSet(field.getMinAddress(), field.getMaxAddress()), true);
+                    while (targets.hasNext()) {
                         monitor.checkCancelled();
-                        Reference reference = incoming.next();
-                        recordListingTypeReference(rows, reference.getFromAddress(), reference, scope, fieldName);
+                        ReferenceIterator incoming = references.getReferencesTo(targets.next());
+                        while (incoming.hasNext()) {
+                            monitor.checkCancelled();
+                            Reference reference = incoming.next();
+                            recordListingTypeReference(rows, reference.getFromAddress(), reference, scope, fieldName);
+                        }
                     }
                 }
             }

@@ -74,6 +74,9 @@ struct Pair pair = { 3, 9 };
 typedef struct Pair PairAlias;
 PairAlias alias_pair = { 3, 9 };
 __attribute__((noinline)) int read_alias_second(void) { return alias_pair.second; }
+struct Named { unsigned id; char name[32]; };
+struct Named named = { 1, "abcdefghij" };
+__attribute__((noinline)) char read_named_interior(void) { return named.name[5]; }
 __attribute__((noinline)) unsigned read_low(struct Bits *s) { return s->low; }
 __attribute__((noinline)) void write_low(struct Bits *s, unsigned v) { s->low=v; }
 __attribute__((noinline)) unsigned read_high(struct Bits *s) { return s->high; }
@@ -278,6 +281,21 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     ),
     "incoming nonzero field reference survives",
   );
+  const namedType = await call("inspect_native_data_type", {
+    address: address("named"),
+  });
+  const interior = await call("find_native_type_references", {
+    type: namedType.id,
+    field: "name",
+  });
+  assert.ok(
+    interior.references.some(
+      (row) =>
+        row.procedure?.name.endsWith("read_named_interior") &&
+        row.source === "listing-typed-data",
+    ),
+    "incoming field interior reference survives",
+  );
   const nested = await call("inspect_native_data_type", {
     address: address("nested_alias"),
   });
@@ -387,6 +405,7 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     pointerExcluded: true,
     arrayRepresentative: true,
     nonzeroFieldOffset: true,
+    fieldInteriorReference: true,
     nestedAddress: true,
     nestedArrayRepresentative: true,
     multidimensionalArrayRepresentative: true,
