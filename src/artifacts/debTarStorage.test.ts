@@ -12,12 +12,12 @@ it("reads across retained decoded chunks by position", async () => {
     await storage.append(Buffer.from("umen"));
     await storage.append(Buffer.from("t"));
     const { stream, read } = storage.view();
-    expect(await stream.read(4)).toEqual(Buffer.from("docu"));
-    expect(await stream.read(4)).toEqual(Buffer.from("ment"));
-    expect(await stream.read(1)).toEqual(Buffer.alloc(0));
+    expect((await stream.read(4)).equals(Buffer.from("docu"))).toBe(true);
+    expect((await stream.read(4)).equals(Buffer.from("ment"))).toBe(true);
+    expect((await stream.read(1)).length).toBe(0);
     stream.close();
-    expect(await read(2, 5)).toEqual(Buffer.from("cumen"));
-    expect(await read(3, 4)).toEqual(Buffer.from("umen"));
+    expect((await read(2, 5)).equals(Buffer.from("cumen"))).toBe(true);
+    expect((await read(3, 4)).equals(Buffer.from("umen"))).toBe(true);
   } finally {
     await storage.close();
   }
@@ -34,11 +34,11 @@ it("keeps spilled bytes readable and retries removal of the same storage", async
     expect(create).toHaveBeenCalledTimes(1);
     const tail = { offset: 28, nonZeroBytes: 2 };
     const { stream, read } = storage.view(tail);
-    expect(await stream.read(4)).toEqual(Buffer.from("docs"));
+    expect((await stream.read(4)).equals(Buffer.from("docs"))).toBe(true);
     expect(await stream.trailingCarrierNonZero()).toEqual(tail);
     stream.close();
-    expect(await read(3, 4)).toEqual(Buffer.from("s ta"));
-    expect(await read(3, 4)).toEqual(Buffer.from("s ta"));
+    expect((await read(3, 4)).equals(Buffer.from("s ta"))).toBe(true);
+    expect((await read(3, 4)).equals(Buffer.from("s ta"))).toBe(true);
 
     const closeError = new Error("workspace close failed");
     const close = vi.spyOn(root, "close").mockRejectedValueOnce(closeError);

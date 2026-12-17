@@ -297,7 +297,7 @@ it("lists a large stored tar and reads only the selected member", async () => {
     const stream = await reader.open(entries[0]!);
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(chunk as Buffer);
-    expect(Buffer.concat(chunks)).toEqual(sample);
+    expect(Buffer.compare(Buffer.concat(chunks), sample)).toBe(0);
   } finally {
     await reader.close();
   }
@@ -478,7 +478,7 @@ it("charges decoded tar bytes equally across compressed encodings", async () => 
         const chunks: Buffer[] = [];
         for await (const chunk of await reader.open(entries[0]!))
           chunks.push(chunk as Buffer);
-        expect(Buffer.concat(chunks)).toEqual(payload);
+        expect(Buffer.compare(Buffer.concat(chunks), payload)).toBe(0);
       }
     } finally {
       await reader.close();
@@ -534,7 +534,7 @@ it("uses the shared default to read an entry from a larger decoded tar", async (
     const chunks: Buffer[] = [];
     for await (const chunk of await reader.open(entries[0]!))
       chunks.push(chunk as Buffer);
-    expect(Buffer.concat(chunks)).toEqual(payload);
+    expect(Buffer.compare(Buffer.concat(chunks), payload)).toBe(0);
   } finally {
     await reader.close();
   }
