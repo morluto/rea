@@ -1,3 +1,5 @@
+import type { PackageVerifierCommands } from "./verify-package-commands.mjs";
+
 interface PackageManifest {
   name: string;
   version: string;
@@ -43,3 +45,9 @@ export interface PluginPlatformPackage {
 export function pluginPlatformPackages(
   shrinkwrap: PackageLock,
 ): PluginPlatformPackage[];
+
+export function packPluginPlatforms(
+  packages: readonly PluginPlatformPackage[],
+  directory: string,
+  commands: Pick<PackageVerifierCommands, "execNpm">,
+): Promise<{ path: string; filename: string }[]>;

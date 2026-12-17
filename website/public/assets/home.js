@@ -151,7 +151,9 @@ function initializeHomeNavigation() {
 function initializeShowcaseTabs() {
   const root = document.querySelector("[data-showcase-tabs]");
   if (root === null) return;
-  const tabs = [...root.querySelectorAll('[role="tab"]')];
+  const tablist = root.querySelector('[role="tablist"]');
+  if (tablist === null) return;
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   const progress = root.querySelector(".showcase-progress");
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   const duration = 7000;
@@ -194,9 +196,10 @@ function initializeShowcaseTabs() {
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
       const target = {
-        ArrowRight: current + 1,
-        ArrowLeft: current - 1,
+        ArrowRight: current + rightStep,
+        ArrowLeft: current - rightStep,
         Home: 0,
         End: tabs.length - 1,
       }[event.key];
@@ -212,7 +215,7 @@ function initializeShowcaseTabs() {
   still.addEventListener("change", () => {
     if (still.matches) stop();
   });
-  root.querySelector('[role="tablist"]').hidden = false;
+  tablist.hidden = false;
   play();
 }
 

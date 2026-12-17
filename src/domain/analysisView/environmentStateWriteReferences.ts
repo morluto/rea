@@ -1,3 +1,4 @@
+import { countValues } from "../valueCounts.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -35,19 +36,16 @@ export const referenceRule = (
 ): ReferenceRule | undefined => {
   if (Array.isArray(value)) return listReferenceRule(field, value, body, named);
   if (!isObject(value) || Object.keys(value).length < 2) return undefined;
-  const matches = new Map<string, { member: string; type: string }>();
+  const candidates: { member: string; type: string }[] = [];
   for (const [member, sent] of Object.entries(body)) {
     const id = scalarText(sent);
     if (id === undefined || id.length === 0) continue;
     const held = named(id);
+    const counts = countValues(held.map((entity) => entity.type));
     for (const entity of held)
-      if (
-        projects(value, entity.fields) &&
-        held.filter((other) => other.type === entity.type).length === 1
-      )
-        matches.set(`${member} ${entity.type}`, { member, type: entity.type });
+      if (counts.get(entity.type) === 1 && projects(value, entity.fields))
+        candidates.push({ member, type: entity.type });
   }
-  const candidates = [...matches.values()];
   const chosen =
     candidates.length === 1
       ? candidates
@@ -97,7 +95,10 @@ const listReferenceRule = (
     const held = id === undefined ? [] : named(id);
     const match = held.filter((entity) => projects(element, entity.fields));
     if (match.length !== 1) return undefined;
-    types.add(match[0]!.type);
+    const type = match[0]!.type;
+    if (held.filter((entity) => entity.type === type).length !== 1)
+      return undefined;
+    types.add(type);
   }
   if (types.size !== 1) return undefined;
   return {

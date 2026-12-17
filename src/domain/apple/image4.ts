@@ -115,16 +115,11 @@ export const IMAGE4_PREFIX_BYTES = 16;
 export const image4PrefixMagic = (
   prefix: Uint8Array,
 ): Image4Magic | undefined => {
+  if (prefix.length < 8 || prefix[0] !== 0x30) return undefined;
   let outer: Asn1BerHeader;
   let inner: Asn1BerHeader;
   try {
     outer = readAsn1BerHeader(prefix, 0, prefix.length);
-    if (
-      outer.tagClass !== "universal" ||
-      outer.tagNumber !== UNIVERSAL_SEQUENCE ||
-      !outer.constructed
-    )
-      return undefined;
     inner = readAsn1BerHeader(prefix, outer.headerLength, prefix.length);
   } catch (cause: unknown) {
     if (cause instanceof Asn1BerFailure) return undefined;
