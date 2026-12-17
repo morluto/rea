@@ -43,6 +43,17 @@ describe("parseTarNumber", () => {
     ).toBe(-1n);
     expect(parseTarNumber(Buffer.from("07x5\0"))).toBeUndefined();
   });
+
+  it.each([17, 18, 36])(
+    "parses %i octal digits exactly and rejects digits after a terminator",
+    (width) => {
+      const digits = "7".repeat(width);
+      expect(parseTarNumber(Buffer.from(`  ${digits}\0 `))).toBe(
+        (1n << BigInt(width * 3)) - 1n,
+      );
+      expect(parseTarNumber(Buffer.from(`${digits}\0 1`))).toBeUndefined();
+    },
+  );
 });
 
 describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
@@ -55,6 +66,13 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
       block[0] = 0xff;
     }, true);
     expect(tarHeaderChecksumMatches(signed)).toBe(true);
+
+    const binaryChecksum = Buffer.from(signed);
+    const checksum = parseTarNumber(signed.subarray(148, 156));
+    if (checksum === undefined) throw new Error("Missing fixture checksum");
+    binaryChecksum.writeBigInt64BE(checksum, 148);
+    binaryChecksum[148] = binaryChecksum[148]! | 0x80;
+    expect(tarHeaderChecksumMatches(binaryChecksum)).toBe(true);
 
     const bad = Buffer.from(ustar);
     bad[0] = (bad[0] ?? 0) ^ 1;

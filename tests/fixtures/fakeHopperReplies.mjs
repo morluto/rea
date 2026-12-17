@@ -1,10 +1,3 @@
-/**
- * Successful bridge replies the fake Hopper serves. Each must satisfy the
- * reply contract REA applies to the real bridge
- * (src/hopper/HopperReplyContracts.ts).
- */
-
-/** The one procedure the fake reports, in the bridge's identity shape. */
 const FIXTURE_PROCEDURE = Object.freeze({
   address: "0x1000",
   name: "fixture",
@@ -25,19 +18,12 @@ const searchFixtureRows = (params) =>
     ? fixtureRows()
     : [];
 
-/**
- * Reply factories keyed by bridge method. The keys are the single list of
- * methods the fake answers, so the contract test covers every reply. A
- * factory may read the request's params; without them it answers the
- * default request.
- */
 export const FAKE_HOPPER_REPLIES = Object.freeze({
   list_segments: () => [
     {
       name: "__TEXT",
       start: "0x1000",
       end: "0x2000",
-      // The real bridge cannot read permissions from Hopper's public API.
       readable: null,
       writable: null,
       executable: null,
@@ -122,7 +108,6 @@ export const fakeHopperReply = (method, params = {}) =>
     ? FAKE_HOPPER_REPLIES[method](params)
     : undefined;
 
-/** Every method fakeHopperReply answers, derived from the factories. */
 export const FAKE_HOPPER_REPLY_METHODS = Object.freeze(
   Object.keys(FAKE_HOPPER_REPLIES),
 );
