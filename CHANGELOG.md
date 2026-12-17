@@ -1017,6 +1017,7 @@
 
 - Declare a local-only build cache for on-demand Android verification so its CI audit passes. [#19720](https://github.com/morluto/rea/issues/19720).
 
+- Report DSA and encrypted PKCS#8 PEM private-key markers in release-exposure audits, preserving the file and line without including the matched text. [#19726](https://github.com/morluto/rea/pull/19726). Thanks @mvanhorn.
 - Normalize Nintendo 64 ROM byte order with native swaps and reuse each owned reader buffer.
 
 - Keep JADX Java launches from leaving JVM performance data in REA's runtime temporary directory. [#3772](https://github.com/morluto/rea/pull/3772). Thanks @FabioLima77.
