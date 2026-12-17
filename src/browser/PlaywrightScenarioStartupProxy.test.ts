@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
+import { connect } from "node:net";
 
 import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -201,6 +202,45 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     });
     await expect(once(browserOriginWs, "error")).resolves.toBeDefined();
     browserOriginWs.terminate();
+  });
+
+  it("survives a client that resets a forbidden WebSocket upgrade", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const parsed = new URL(proxy.endpoint);
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const socket = connect(Number(parsed.port), "127.0.0.1");
+      await once(socket, "connect");
+      socket.write(
+        [
+          `GET ${parsed.pathname} HTTP/1.1`,
+          `Host: 127.0.0.1:${parsed.port}`,
+          "Origin: https://evil.test",
+          "Connection: Upgrade",
+          "Upgrade: websocket",
+          "Sec-WebSocket-Version: 13",
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+          "",
+          "",
+        ].join("\r\n"),
+      );
+      await once(socket, "data");
+      socket.resetAndDestroy();
+      await once(socket, "close");
+    }
+
+    const status = await new Promise<number | undefined>((resolve) => {
+      const req = httpRequest(
+        `http://127.0.0.1:${parsed.port}/json/version`,
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.end();
+    });
+    expect(status).toBe(200);
   });
 
   it("holds Runtime.runIfWaitingForDebugger and subsequent session messages only for enabled canAccessOpener page targets", async () => {

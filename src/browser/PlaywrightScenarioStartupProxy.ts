@@ -23,6 +23,7 @@ import {
   type ProcessOwnershipBaseline,
 } from "../process/ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEvidence.js";
+import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
 import {
   prepareProcessOwnershipInspection,
   systemProcessOwnershipHost,
@@ -36,6 +37,7 @@ const MAX_WEBSOCKET_PAYLOAD_BYTES = 0x7fff_ffff;
 const DEVTOOLS_POLL_INTERVAL_MS = 25;
 const GRACEFUL_BROWSER_CLOSE_WAIT_MS = 300;
 const STDERR_DIAGNOSTIC_LINE_LIMIT = 16;
+const STDERR_DIAGNOSTIC_LINE_CHARS = 2_048;
 
 const CHROMIUM_DISABLED_FEATURES = [
   "AvoidUnnecessaryBeforeUnloadCheckSync",
@@ -219,8 +221,11 @@ export const createPlaywrightScenarioStartupProxy = async (
   });
 
   httpServer.on("upgrade", (request, socket, head) => {
+    socket.on("error", () => socket.destroy());
     if (!isAllowedLoopbackRequest(request, expectedHost)) {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () =>
+        socket.destroy(),
+      );
       return;
     }
     const requestPath = new URL(request.url ?? "/", "http://127.0.0.1")
@@ -561,17 +566,19 @@ export const launchCoordinatedScenarioChromium = async (
   const stderrLines: string[] = [];
   let stderrRemainder = "";
   let settled = false;
+  const keepStderrLine = (line: string): void => {
+    stderrLines.push(line.slice(0, STDERR_DIAGNOSTIC_LINE_CHARS));
+    if (stderrLines.length > STDERR_DIAGNOSTIC_LINE_LIMIT) stderrLines.shift();
+  };
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => {
     if (settled) return;
-    const text = stderrRemainder + chunk;
-    const parts = text.split(/\r?\n/u);
-    stderrRemainder = parts.pop() ?? "";
-    for (const line of parts) {
-      stderrLines.push(line);
-      if (stderrLines.length > STDERR_DIAGNOSTIC_LINE_LIMIT)
-        stderrLines.shift();
-    }
+    const parts = (stderrRemainder + chunk).split(/\r?\n/u);
+    stderrRemainder = (parts.pop() ?? "").slice(
+      0,
+      STDERR_DIAGNOSTIC_LINE_CHARS,
+    );
+    for (const line of parts) keepStderrLine(line);
   });
 
   let exited = false;
@@ -590,10 +597,8 @@ export const launchCoordinatedScenarioChromium = async (
   child.once("exit", (code, exitSignal) => {
     exited = true;
     if (stderrRemainder.length > 0) {
-      stderrLines.push(stderrRemainder);
+      keepStderrLine(stderrRemainder);
       stderrRemainder = "";
-      if (stderrLines.length > STDERR_DIAGNOSTIC_LINE_LIMIT)
-        stderrLines.shift();
     }
     exitDetail =
       exitSignal !== null
@@ -604,6 +609,17 @@ export const launchCoordinatedScenarioChromium = async (
 
   const hasExited = (): boolean =>
     exited || child.exitCode !== null || child.signalCode !== null;
+  const waitForExitWithin = async (milliseconds: number): Promise<void> => {
+    const exitSettled = new AbortController();
+    try {
+      await Promise.race([
+        exitPromise,
+        waitForAbortableDelay(milliseconds, exitSettled.signal),
+      ]);
+    } finally {
+      exitSettled.abort();
+    }
+  };
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
   const terminateLaunchedProcess = async (): Promise<void> =>
     terminateCoordinatedChromiumProcess({
@@ -613,12 +629,8 @@ export const launchCoordinatedScenarioChromium = async (
       evidenceOwner,
       captureBaseline,
       hasExited,
-      waitForExit: async () => {
-        await Promise.race([
-          exitPromise,
-          delay(PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS),
-        ]);
-      },
+      waitForExit: () =>
+        waitForExitWithin(PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS),
     });
 
   let chromeWsEndpoint: string | undefined;
@@ -632,11 +644,7 @@ export const launchCoordinatedScenarioChromium = async (
         chromeWsEndpoint,
         GRACEFUL_BROWSER_CLOSE_WAIT_MS,
       );
-      if (!hasExited())
-        await Promise.race([
-          exitPromise,
-          delay(GRACEFUL_BROWSER_CLOSE_WAIT_MS),
-        ]);
+      if (!hasExited()) await waitForExitWithin(GRACEFUL_BROWSER_CLOSE_WAIT_MS);
     }
     await terminateLaunchedProcess();
     processClosed = true;
