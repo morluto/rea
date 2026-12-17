@@ -11,8 +11,7 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
-import { jsonParts, jsonStringCodeUnits } from "../domain/jsonSerialization.js";
-import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
+import { jsonParts } from "../domain/jsonSerialization.js";
 import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
 import {
   MCP_RESULT_STRING_LIMIT,
@@ -47,8 +46,9 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    bytes += jsonStringByteLength(part, budgetBytes - bytes + 2) - 2;
-    codeUnits += jsonStringCodeUnits(part) - 2;
+    const escaped = JSON.stringify(part);
+    bytes += Buffer.byteLength(escaped, "utf8") - 2;
+    codeUnits += escaped.length - 2;
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
@@ -103,6 +103,19 @@ export const readRetainedEvidenceResource = (
   return { contents: [{ uri: uri.href, mimeType: MIME_TYPE, text }] };
 };
 
+const decodeEvidenceId = (uri: URL, raw: string): string => {
+  try {
+    return decodeURIComponent(raw);
+  } catch (cause: unknown) {
+    if (!(cause instanceof URIError)) throw cause;
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      `Resource URI ${uri.href} is not valid percent-encoding.`,
+      { uri: uri.href, reason: "invalid_uri" },
+    );
+  }
+};
+
 export const registerRetainedEvidenceResource = (
   server: McpServer,
   read: () => {
@@ -124,7 +137,7 @@ export const registerRetainedEvidenceResource = (
       const id = variables.evidence_id;
       return readRetainedEvidenceResource(
         uri,
-        typeof id === "string" ? decodeURIComponent(id) : "",
+        typeof id === "string" ? decodeEvidenceId(uri, id) : "",
         lookup,
         budgetBytes,
       );
@@ -138,7 +151,10 @@ export const retainedEvidenceLink = (
   budgetBytes: number,
 ): ResourceLink | undefined =>
   completeBytes <= budgetBytes &&
-  retainedEvidenceReadFits(evidence, budgetBytes)
+  (completeBytes <=
+    (Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT) - READ_ENVELOPE_BYTES) /
+      2 ||
+    retainedEvidenceReadFits(evidence, budgetBytes))
     ? {
         type: "resource_link",
         uri: retainedEvidenceUri(evidence.evidence_id),
