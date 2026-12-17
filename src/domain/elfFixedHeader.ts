@@ -9,13 +9,11 @@ import type {
 } from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 
-/** CPU families an ELF e_machine can name; arm64_32 is a Mach-O-only CPU type. */
 type ElfArchitecture = Exclude<
   BinaryArchitecture,
   RawOnlyArchitecture | "arm64_32"
 >;
 
-/** Fixed declarations after common ELF framing, before consumer admission. */
 export interface ElfHeaderFacts {
   readonly elfClass: 32 | 64;
   readonly byteOrder: "little" | "big";
@@ -38,7 +36,6 @@ export const elfFixedHeaderWidth = (bits: 32 | 64): 52 | 64 =>
 const elfMagicMismatch = (bytes: Buffer): string | undefined =>
   bytes.length >= 4 && !hasElfMagic(bytes) ? "not an ELF image" : undefined;
 
-/** Only a complete signature can rule out ELF before decoding the header. */
 export const requireElfMagic = (
   bytes: Buffer,
   format = "native-binary",
@@ -48,13 +45,6 @@ export const requireElfMagic = (
     throw new BinaryFormatFailure("unrecognized", mismatch, { format });
 };
 
-/**
- * Decode common ELF framing and fixed fields; version and declared-size admission belong to consumers.
- *
- * `bytes` may be a bounded prefix. `totalBytes` is the containing file size;
- * common framing requires a complete fixed header in both. The declared
- * headerSize is retained without requiring or admitting that entire extent.
- */
 export const readElfHeaderFacts = (
   bytes: Buffer,
   totalBytes = bytes.length,
@@ -97,7 +87,6 @@ export const readElfHeaderFacts = (
   });
 };
 
-/** Admit the ELF version and declared header extent for general analysis. */
 export const readElfFixedHeader = (
   bytes: Buffer,
   totalBytes = bytes.length,
@@ -108,12 +97,10 @@ export const readElfFixedHeader = (
     : parsed;
 };
 
-/** Admit decoded facts without rereading or discarding their identity on failure. */
 export const admitElfFixedHeaderFacts = (
   facts: ElfHeaderFacts,
   totalBytes: number,
 ): Result<ElfFixedHeader, string> => {
-  // NVIDIA CUBIN uses ELFOSABI_CUDA and a vendor ABI version in e_version.
   if (facts.version !== 1 && !(facts.machine === 190 && facts.osAbi === 0x33))
     return err("unsupported ELF header version");
   const minimumSize = elfFixedHeaderWidth(facts.elfClass);
@@ -132,10 +119,6 @@ export const admitElfFixedHeaderFacts = (
   });
 };
 
-/**
- * The CPU family an ELF machine names, with class checks where required.
- * Callers that read only the machine retain their historical inventory labels.
- */
 export const elfArchitecture = (
   machine: number,
   elfClass?: 32 | 64,
@@ -145,23 +128,21 @@ export const elfArchitecture = (
       return "x86";
     case 62:
       return "x86_64";
-    case 8: // EM_MIPS: ISA, ABI and byte order remain separate ELF facts.
+    case 8:
       return "mips";
     case 20: // EM_PPC is the 32-bit machine. Preserve machine-only inventory labels.
       return elfClass === 64 ? undefined : "powerpc";
     case 21:
-      // EM_PPC64 objects are ELF64. An ELF32 header that claims it would pass
-      // for EM_PPC downstream, where only class and byte order remain.
       return elfClass === 64 ? "powerpc" : undefined;
     case 40:
       return "arm";
-    case 164: // EM_HEXAGON: Qualcomm Hexagon DSP (QDSP6).
+    case 164:
       return "hexagon";
-    case 94: // EM_XTENSA: Tensilica Xtensa.
+    case 94:
       return "xtensa";
     case 183:
       return "arm64";
-    case 243: // EM_RISCV: XLEN, byte order and e_flags remain separate ELF facts.
+    case 243:
       return "riscv";
   }
   return undefined;

@@ -198,7 +198,10 @@ also does not assert that the page's background work has finished.
 The browser boundary is part of the contract. Launch mode requires a
 caller-selected executable and always uses a provider-owned temporary profile
 that is closed and deleted during cleanup. Connect mode accepts only an
-explicit-port loopback CDP endpoint. The Playwright driver preserves this
+explicit-port loopback CDP endpoint: HTTP discovery such as
+`http://127.0.0.1:9222`, or a browser socket such as
+`ws://127.0.0.1:9222/devtools/browser/<id>`, which Evidence records with its
+`<id>` redacted. The Playwright driver preserves this
 distinction: it closes and deletes provider-owned profiles, but only disconnects
 from an external CDP browser. Real-browser verification checks both outcomes and
 confirms that an attached external browser remains alive.

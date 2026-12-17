@@ -98,8 +98,6 @@ await withVerifierCleanup(async () => {
       USERPROFILE: account,
       TMPDIR: join(lab, "tmp"),
       CMD_LOCAL_ONLY: "1",
-      // Native print mode checks for an account key even with a keyless BYOK model.
-      // This synthetic value is never a real credential; local-only refuses hosted API calls.
       COMMAND_CODE_API_KEY: "local-fixture-only",
       COMMANDCODE_SKIP_UPDATES: "1",
       COMMANDCODE_DISABLE_CRON: "1",
