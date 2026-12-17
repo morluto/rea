@@ -23,19 +23,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Give an executable section that a NOBITS reservation shares addresses with the default address
- * space before auto-analysis (docs/providers/ghidra-riscv.md). Ghidra 12.2's ELF loader resolves the
- * overlap in favour of the later section, so ESP-IDF's .flash_rodata_dummy keeps the default space
- * and .flash.text lands in an overlay, which DWARF import, call-frame entries and default-space
- * references never reach. REA's TypeScript admission commits both sections, and the script refuses
- * any other memory map, and then turns off headless auto-analysis, since REA discards the session.
- * The file bytes and their offsets do not change.
- */
 public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
     static final String POLICY = "nobits-reservation-overlay-v1";
     static final String REPORT_KEY = "REA ELF load preparation";
-    /** The handshake bounds a refusal; this leaves room for the context around a failure. */
     private static final int FAILURE_DETAIL_MAX = 512;
 
     private record Label(String name, long offset, Namespace namespace, SourceType source) {}
@@ -78,9 +68,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
                 code = block;
                 codeCandidates++;
             }
-            // Ghidra 12.2 gives a section the permissions of the first PT_LOAD that contains its
-            // address, so a reservation sharing the code's addresses can be executable: only its
-            // missing bytes tell it from the code. The displaced reservation is never executable.
             if (!block.isInitialized() && blockSpace == space && block.getSize() == reservationSize) {
                 reservation = block;
             }
@@ -104,7 +91,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
                 : " in the default space beside a reservation block"));
             return;
         }
-        // The code's whole overlay space moves with it and then becomes the reservation's.
         for (MemoryBlock block : memory.getBlocks()) {
             if (block != code && block.getStart().getAddressSpace().equals(code.getStart().getAddressSpace())) {
                 refuse("Ghidra placed block " + block.getName() + " in the overlay space of the committed " + committed);
@@ -125,12 +111,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         if (moved != null) report("moved", moved);
     }
 
-    /**
-     * Ghidra 12.1.4 constraints: Memory.moveBlock keeps a block in its address space, and the
-     * native decompiler stops registering programs once any overlay space is removed. The code
-     * therefore moves by re-creating its block and moving program content, and its overlay space
-     * becomes the reservation's. Returns null after a refusal.
-     */
     private JsonObject swap(MemoryBlock code, MemoryBlock reservation, FileBytes file, long fileOffset,
             String committed) throws Exception {
         Memory memory = currentProgram.getMemory();
@@ -142,12 +122,9 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         String reservationName = reservation.getName();
         AddressSpace overlaySpace = code.getStart().getAddressSpace();
         String overlayName = overlaySpace.getName();
-        // Everything in the code's overlay space belongs to the code, including labels past its
-        // end, such as ESP-IDF's section-relative _etext.
         AddressSet old = new AddressSet(overlaySpace.getMinAddress(), overlaySpace.getMaxAddress());
         List<Label> labels = new ArrayList<>();
         for (Symbol symbol : symbols.getSymbols(range(reservation), SymbolType.LABEL, true)) {
-            // Ghidra pins absolute ELF symbols: they keep their default-space address.
             if (symbol.isPinned()) continue;
             labels.add(new Label(
                 symbol.getName(),
@@ -160,7 +137,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         boolean reservationWrite = reservation.isWrite();
         String reservationComment = reservation.getComment();
         String reservationSource = reservation.getSourceName();
-        // Removing a block keeps the references into its range, entry points included.
         memory.removeBlock(reservation, monitor);
         MemoryBlock canonical = memory.createInitializedBlock(
             unusedBlockName(codeName, codeName, reservationName), space.getAddress(code.getStart().getOffset()), file, fileOffset, size, false
@@ -170,8 +146,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         canonical.setComment(code.getComment());
         canonical.setSourceName(code.getSourceName());
         ((ProgramDB) currentProgram).moveAddressRange(code.getStart(), canonical.getStart(), size, monitor);
-        // The move takes symbols, functions and the references from the range, not the references
-        // into it, such as entry points and the loader's section-header reference: retarget them.
         ReferenceManager references = currentProgram.getReferenceManager();
         List<Reference> into = new ArrayList<>();
         for (Address target : references.getReferenceDestinationIterator(old, true)) {
@@ -191,7 +165,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
                     reference.isPrimary());
             }
         }
-        // The move covers the block; labels outside it are created again at the same offsets.
         List<Symbol> outside = new ArrayList<>();
         for (Symbol symbol : symbols.getSymbols(old, SymbolType.LABEL, true)) outside.add(symbol);
         for (Symbol symbol : outside) {
@@ -199,14 +172,12 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
                 symbol.getParentNamespace(), symbol.getSource());
             symbol.delete();
         }
-        // Any other kind of reference stays behind, as would a symbol the move missed: refuse both.
         boolean symbolsLeft = symbols.getPrimarySymbolIterator(old, true).hasNext();
         if (symbolsLeft || references.getReferenceDestinationIterator(old, true).hasNext()) {
             refuse("Ghidra left " + (symbolsLeft ? "symbols" : "references") + " in overlay space " + overlayName +
                 " after moving the committed " + committed);
             return null;
         }
-        // The emptied overlay block becomes the reservation: no bytes and no file mapping.
         MemoryBlock displaced = memory.convertToUninitialized(code);
         if (reservationSize > size) {
             MemoryBlock rest = memory.createUninitializedBlock(
@@ -222,8 +193,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         if (!reservationSpace.equals(overlayName)) currentProgram.renameOverlaySpace(overlayName, reservationSpace);
         canonical.setName(codeName);
         AddressSpace overlay = displaced.getStart().getAddressSpace();
-        // The reservation holds no code, so its labels mark no entry points. An entry mark the
-        // loader gave one of them stays at its default-space address (docs/providers/ghidra-riscv.md).
         for (Label label : labels) {
             symbols.createLabel(overlay.getAddress(label.offset()), label.name(), label.namespace(), label.source());
         }
@@ -236,12 +205,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         return outcome;
     }
 
-    /**
-     * The overlay space name Ghidra 12.1.4's memory map derives from a block name, as for an
-     * overlay block it creates: `:` and characters up to space become `_`, and a name another
-     * address space has gains `.1`, `.2` and so on. Section names are display labels, so a
-     * reservation named like another address space, or with characters Ghidra rejects, still loads.
-     */
     private String overlaySpaceName(String blockName, String current) {
         StringBuilder fixed = new StringBuilder(blockName.length());
         for (char c : blockName.toCharArray()) fixed.append(c == ':' || c <= 0x20 ? '_' : c);
@@ -253,7 +216,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         return name;
     }
 
-    /** A block as the script left it, for the client to compare with the committed section. */
     private static JsonObject echo(MemoryBlock block, String spaceBefore) {
         JsonObject result = new JsonObject();
         result.addProperty("name", block.getName());
@@ -281,10 +243,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         println("REA ELF load preparation: " + result);
     }
 
-    /**
-     * Written instead of an outcome: REA refuses the session with this reason, so the program is
-     * not analyzed. Later scripts still run, and the bridge reports the refusal.
-     */
     private void refuse(String reason) throws ImproperUseException {
         JsonObject result = new JsonObject();
         result.addProperty("policy", POLICY);
@@ -307,7 +265,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         AddressIterator entries = currentProgram.getSymbolTable().getExternalEntryPointIterator();
         while (entries.hasNext()) {
             Address entry = entries.next();
-            // An overlay block also contains its base space's addresses at the same offsets.
             if (entry.getAddressSpace().equals(block.getStart().getAddressSpace()) && block.contains(entry)) {
                 found.add(entry);
             }

@@ -34,7 +34,6 @@ const commandUnavailable = (
     },
   );
 
-/** Why a command could not be resolved: absent, or refused outright. */
 type CommandResolution = Result<
   string,
   | { readonly kind: "not_found" }
@@ -72,7 +71,6 @@ const resolvePosixYaraCommand = (
   return notFound;
 };
 
-/** Resolve one command for the host, as the launch would find it. */
 const resolveYaraCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,

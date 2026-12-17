@@ -1,6 +1,7 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
+import { isImmutableEvidence } from "./evidence.js";
 import { z } from "zod";
 
 import {
@@ -17,6 +18,7 @@ import {
   hasCompleteInventoryCoverage,
   parseArtifactInventoryEvidence,
   type InventorySet,
+  type ParsedInventorySet,
 } from "./artifactInventoryEvidence.js";
 import {
   formatMetadataDeclaration,
@@ -122,9 +124,24 @@ type ArtifactChange = z.infer<typeof artifactChangeSchema>;
 const FORMAT_DECLARATION_UNKNOWN_LIMITATION =
   "Format metadata declarations are missing on one side or differ in kind for matching paths; omitted metadata may be a legacy or non-container observation and leaves the complete declaration unavailable.";
 
+const checkedComparisonInventories = new WeakMap<object, ParsedInventorySet>();
+
+const parsedComparisonInventory = (input: unknown): ParsedInventorySet => {
+  const cached =
+    typeof input === "object" && input !== null
+      ? checkedComparisonInventories.get(input)
+      : undefined;
+  if (cached !== undefined) return cached;
+  const parsed = parseArtifactInventoryEvidence(input);
+  const source = parsed.evidence[0];
+  if (source !== undefined && source === input && isImmutableEvidence(source))
+    checkedComparisonInventories.set(source, parsed);
+  return parsed;
+};
+
 const comparisonInventory = (input: unknown, side: "left" | "right") => {
   try {
-    return parseArtifactInventoryEvidence(input);
+    return parsedComparisonInventory(input);
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactInventoryCarrierError)) throw cause;
     throw new AnalysisInputError(
@@ -302,7 +319,7 @@ export const prepareUnreportedArtifactPaths = (
 
 const retainedComparisonInventory = (input: unknown): InventorySet => {
   try {
-    return parseArtifactInventoryEvidence(input).inventory;
+    return parsedComparisonInventory(input).inventory;
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactInventoryCarrierError)) throw cause;
     throw new EvidenceIntegrityError(cause.message, {
@@ -800,16 +817,13 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const projection = canonicalJson({
-      parent_logical_path: parent?.logical_path ?? null,
-      mapped_artifact_id:
-        edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      child_artifact_id:
-        edge.relation === "contains" ? null : occurrence.artifact_id,
-      relation: edge.relation,
-      logical_path: occurrence.logical_path,
-      producer: edge.producer,
-    });
+    const projection = JSON.stringify([
+      parent?.logical_path ?? null,
+      edge.relation === "maps-source" ? edge.parent_artifact_id : null,
+      edge.relation === "contains" ? null : occurrence.artifact_id,
+      edge.relation,
+      edge.producer === null ? null : canonicalJson(edge.producer),
+    ]);
     appendToMapList(output, path, projection);
   }
   for (const values of output.values()) values.sort(compareUnicodeCodePoints);

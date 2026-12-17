@@ -9,21 +9,12 @@ type ElfClass = 32 | 64;
 interface ImageOptions {
   readonly elfClass: ElfClass;
   readonly little: boolean;
-  /** Address of file offset 0. */
   readonly base: bigint;
-  /** Name the symbol count with a DT_HASH table instead of the table gap. */
   readonly hash?: boolean;
-  /** Bytes of another section, such as .gnu.version, before .dynstr. */
   readonly gap?: number;
-  /** More dynamic entries, written before the terminator. */
   readonly extra?: readonly [number, bigint][];
 }
 
-/**
- * Build the bytes `objcopy -O binary` keeps from a small PIE: the dynamic
- * symbol and string tables, relocations, code, the dynamic table and a GOT
- * slot that holds the dynamic table's address. `.bss` lies past the end.
- */
 const image = ({
   elfClass,
   little,
@@ -89,7 +80,6 @@ const image = ({
     put32(hashAt, 1);
     put32(hashAt + 4, names.length);
   }
-  // Two relative relocations into the GOT and .bss.
   const relocations = [
     { offset: base + BigInt(got), type: wide ? 1027 : 23, addend: 0x40n },
     { offset: bss + 8n, type: wide ? 1027 : 23, addend: -8n },
@@ -155,11 +145,8 @@ describe("scanElfDynamicTables", () => {
         file_offset: dynamic,
         elf_class: elfClass,
         byte_order: little ? "little" : "big",
-        // The ELF64 fixtures exhaust placement attempts, leaving the total unknown.
         omitted_load_base_candidates: elfClass === 64 ? null : 0,
       });
-      // Other placements may decode a shorter run of symbols; they fail
-      // checks the true base passes and rank after it.
       const [candidate, ...others] = table!.load_base_candidates;
       for (const other of others)
         expect(other.checks.filter(({ passed }) => !passed)).not.toEqual([]);
@@ -283,7 +270,7 @@ describe("scanElfDynamicTables", () => {
       little: true,
       base: 0x40000n,
     });
-    bytes[symSize + 4] = 0x16; // _start: global, STT_TLS
+    bytes[symSize + 4] = 0x16;
     const [candidate] = (await scanElfDynamicTables(bytes, bytes.length))
       .items[0]!.load_base_candidates;
     expect(candidate!.symbols.items[0]).toMatchObject({
@@ -362,7 +349,6 @@ describe("scanElfDynamicTables", () => {
           : [],
       });
       if (!mixed) {
-        // Reuse the relocation declarations, leaving no RELA table.
         built.bytes.writeBigUInt64LE(36n, built.dynamic + 5 * 16);
         built.bytes.writeBigUInt64LE(35n, built.dynamic + 6 * 16);
         built.bytes.writeBigUInt64LE(37n, built.dynamic + 7 * 16);
@@ -406,8 +392,6 @@ describe("scanElfDynamicTables", () => {
   });
 
   it("bounds the work for many look-alike symbol table placements", async () => {
-    // 64-byte cells of a null symbol, one named symbol and a 3-byte string
-    // table each decode as a placement 48 bytes from its string table.
     const cells = 16_384;
     const bytes = Buffer.alloc(cells * 64 + 0x100);
     for (let cell = 0; cell < cells; cell += 1) {
@@ -547,7 +531,6 @@ it("counts failed placement attempts and leaves later candidates unknown", async
   const report = await scanElfDynamicTables(bytes, bytes.length);
   expect(report.items[0]?.load_base_candidates).toEqual([]);
   expect(report.items[0]?.omitted_load_base_candidates).toBeNull();
-  // The same valid placement remains discoverable before the attempt allowance.
   bytes[49] = 65;
   const control = await scanElfDynamicTables(bytes, bytes.length);
   expect(control.items[0]?.load_base_candidates.length).toBeGreaterThan(0);
@@ -659,12 +642,9 @@ it("validates shared long string suffixes without rescanning them per symbol", a
   expect(candidate?.symbols.items.every((symbol) => symbol.name_cut)).toBe(
     true,
   );
-  // Input windows are visited a bounded number of times, independent of how
-  // many symbol offsets refer into the same long printable suffix.
   expect(checkpoints).toBeLessThan(10 * (Math.ceil(bytes.length / 65536) + 1));
 });
 
-/** Literal dynamic entries with addresses too far apart for a decoded load base. */
 const rawDynamicTable = (
   elfClass: 32 | 64,
   little: boolean,

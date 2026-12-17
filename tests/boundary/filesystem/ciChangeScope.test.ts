@@ -22,10 +22,8 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
-import {
-  gitRepository,
-  planChanges,
-} from "../../../scripts/ci/change-plan.mjs";
+import { planChanges } from "../../../scripts/ci/change-plan.mjs";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
@@ -34,6 +32,10 @@ import {
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
+  return commitIndex(directory);
+}
+
+async function commitIndex(directory: string) {
   // Git names the full commit in its summary line ("[main 0123…] subject"),
   // so the case needs no separate rev-parse process.
   const summary = await git(directory, [
@@ -849,13 +851,31 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       reason: "No test imports, names or sits beside a changed path",
     },
   });
-  // Above the cap, selection gives way to the complete suite.
+});
+
+it("records an over-cap prediction separately and shards a smaller change", async () => {
+  const { directory, base } = await fixture();
+  // The classifier reads committed trees. Stage one blob at many paths so
+  // both revisions exercise Git without writing hundreds of identical files.
+  const commitTests = async (paths: readonly string[], content: string) => {
+    const source = join(directory, ".git", "test-content");
+    await writeFile(source, content);
+    const blob = (await git(directory, ["hash-object", "-w", source])).trim();
+    const stage = execFileAsync("git", ["update-index", "--index-info"], {
+      cwd: directory,
+    });
+    stage.child.stdin?.end(
+      paths.map((path) => `100644 ${blob}\t${path}\n`).join(""),
+    );
+    await stage;
+    return commitIndex(directory);
+  };
   const many = Array.from(
     { length: 401 },
     (_, index) => `tests/composition/many${String(index)}.test.ts`,
   );
-  const wide = await change(directory, many);
-  const widePlan = await runPlanScript(directory, isolated, wide);
+  const wide = await commitTests(many, "// initial\n");
+  const widePlan = await runPlanScript(directory, base, wide);
   const activeSelection = {
     version: 3,
     mode: "full",
@@ -879,7 +899,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     sha: wide,
     files: [...many].sort(),
   });
-  const capped = await change(directory, many.slice(0, 101), "// edited\n");
+  const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
@@ -1488,6 +1508,7 @@ it.each([
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
+  ["src/domain/safeNonNegativeInteger.ts", { website: true }],
   [
     "docs/readme/README_ja.md",
     { code: false, docs: true, website: true, package: false },

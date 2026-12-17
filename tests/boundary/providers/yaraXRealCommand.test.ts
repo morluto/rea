@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { expect, it, type TestContext } from "vitest";
 
 import { YaraMatchesService } from "../../../src/application/yara/YaraMatchesService.js";
+import { resolveWindowsProviderExecutable } from "../../../src/composition/resolveWindowsProviderExecutable.js";
 import { createYaraMatchesService } from "../../../src/composition/yara.js";
 import { ok } from "../../../src/domain/result.js";
 import { yaraMatchesSchema } from "../../../src/domain/yara/yaraMatches.js";
@@ -26,7 +27,10 @@ import {
 } from "../../support/process/processFixture.js";
 
 const findYr = (): string | undefined => {
-  if (process.platform === "win32") return undefined;
+  if (process.platform === "win32") {
+    const resolved = resolveWindowsProviderExecutable("yr", process.env);
+    return resolved.ok ? resolved.value : undefined;
+  }
   try {
     const path = execFileSync("which", ["yr"], { encoding: "utf8" }).trim();
     return path === "" ? undefined : path;
@@ -47,7 +51,6 @@ const findYara = (): string | undefined => {
   }
 };
 
-/** The installed yr, or a named skip: these cases need the real YARA-X. */
 const requireYr = (context: Pick<TestContext, "skip">): string => {
   if (yr === undefined)
     context.skip(
@@ -201,6 +204,10 @@ it("returns the installed yr's compile error as an input error", async (context)
 });
 
 it("compiles a rule file whose path contains a colon", async (context) => {
+  if (process.platform === "win32")
+    context.skip(
+      "Requires a file system that allows colons in directory names; Windows does not.",
+    );
   const command = requireYr(context);
   const { root, sample } = await sampleFile();
   const directory = join(root, "rea-yara-ns:rea-yara-split");
@@ -221,13 +228,16 @@ it("compiles a rule file whose path contains a colon", async (context) => {
 });
 
 it("fails a scan the installed yr could not complete although it exits 0", async (context) => {
+  if (process.platform === "win32")
+    context.skip(
+      "Requires POSIX permission bits so chmod 000 makes the rule unreadable; Windows ignores them.",
+    );
   const command = requireYr(context);
   if (userInfo().uid === 0)
     context.skip(
       "Running as root, so removing read permission denies nothing.",
     );
   const { sample, rule } = await sampleFile();
-  // The target snapshot becomes unreadable between hashing and launch.
   const launcher: YaraLauncher = async (spawn) => {
     await chmod(spawn.arguments.at(-1)!, 0o000);
     return spawnOwnedProviderProcess(spawn);
@@ -250,7 +260,9 @@ it("selects yr from PATH when no yara is installed", async (context) => {
   const { root, sample, rule } = await sampleFile();
   const bin = join(root, "bin");
   await mkdir(bin);
-  await symlink(command, join(bin, "yr"));
+  if (process.platform === "win32")
+    await copyFile(command, join(bin, "yr.exe"));
+  else await symlink(command, join(bin, "yr"));
   const service = createYaraMatchesService({ PATH: bin });
   const result = await service.inspect({ path: sample, rule_paths: [rule] });
   expect(result.ok, JSON.stringify(result)).toBe(true);
@@ -261,13 +273,6 @@ it("selects yr from PATH when no yara is installed", async (context) => {
   await service.close();
 });
 
-/**
- * The include paths the installed yr tries to open for `text`, run under the
- * test's process registry so a hung yr is stopped at the test deadline. Only
- * a clean exit or yr's compile-failure exit counts as an observation; a
- * signal, another exit code, or a failure without yr's error summary throws,
- * so a broken run cannot read as "opened nothing".
- */
 const yrOpens = async (
   processes: TestProcesses,
   command: string,
@@ -301,10 +306,6 @@ const yrOpens = async (
   };
 };
 
-// The YARA-X include scanner against the installed yr: no included file
-// exists, so yr reports each include it acts on as missing. yr's observations
-// must match those recorded from yr 1.25.0, so a changed message or a run that
-// opened nothing cannot pass as agreement.
 processTest.for([
   ...YARA_X_INCLUDE_LEXER_CASES,
   ...YARA_INCLUDE_LEXER_CASES.map(({ name, text }) => ({
@@ -335,7 +336,6 @@ processTest.for([
   },
 );
 
-/** Rules exercising every fact both implementations report. */
 const PARITY_RULES = [
   String.raw`import "hash"
 rule Meta : alpha beta_2 {
@@ -393,10 +393,6 @@ const PARITY_SAMPLE = Buffer.concat([
   Buffer.from(` ${"hello".repeat(3)}ENDMARK`),
 ]);
 
-// The same rules and file through REA with each installed implementation.
-// Every fact agrees except the documented differences: yara 4.x reports a
-// match longer than 512 bytes as 512 long, and prints hex patterns as spaced
-// hex where yr escapes them.
 it("reports the facts the installed yara reports for the same rules and file", async (context) => {
   const command = requireYr(context);
   const classic = findYara();
@@ -487,9 +483,6 @@ it("reports the facts the installed yara reports for the same rules and file", a
   ).toMatchObject({ length: 7, data: "4D 5A 90 00 01 50 45" });
 });
 
-// yr recovers from a syntax error and still opens includes after it, where
-// the scanner, which follows only rule files that compile, may lose its
-// place. Such a file still fails as a compile error with no matches.
 it("never reports matches for a rule file the include scanner cannot follow", async (context) => {
   const command = requireYr(context);
   const { root, sample } = await sampleFile();
@@ -499,7 +492,7 @@ it("never reports matches for a rule file the include scanner cannot follow", as
     'rule FromInclude { strings: $t = "hello" condition: $t }\n',
   );
   const rule = join(root, "malformed.yar");
-  const text = `rule A { meta: d = """x "" y""" condition: true }\ninclude ${JSON.stringify(included)}\n`;
+  const text = `rule A { meta: d = """x "" y""" condition: true }\ninclude ${JSON.stringify(included.replaceAll(sep, "/"))}\n`;
   await writeFile(rule, text);
   const scanner = createYaraIncludeScanner("yara-x");
   scanner.push(Buffer.from(text, "utf8"));

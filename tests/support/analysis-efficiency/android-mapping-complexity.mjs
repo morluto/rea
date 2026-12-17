@@ -1,5 +1,3 @@
-// Reproducible parser/query stress diagnostic; no providers or target execution.
-// Run under a process-family resource guard; --parser selects a built revision.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";

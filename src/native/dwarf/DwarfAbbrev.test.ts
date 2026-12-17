@@ -124,7 +124,7 @@ describe("DWARF abbreviation tables", () => {
   it("bounds aggregate parsing work when overlapping tables evict each other", () => {
     const full = abbrevTableOfSize(MAX_DWARF_ABBREV_ENTRIES);
     const tables = cache(full);
-    const secondOffset = 5; // First entry: code, tag, children, and two zeroes.
+    const secondOffset = 5;
     expect(tables.get(0).kind).toBe("ok");
     let exhausted = false;
     for (let index = 0; index < 256; index += 1) {

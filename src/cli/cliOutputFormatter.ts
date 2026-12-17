@@ -418,24 +418,50 @@ const formatObjectTable = (
   );
 };
 
-const formatMarkdown = (
-  value: unknown,
-  path: readonly string[] = [],
-): string => {
-  const section = (text: string): string =>
-    path.length === 0 ? text : `${markdownHeading(path)}${text}`;
-  if (value === undefined && path.length === 0) return "";
-  if (isScalar(value)) return section(escapeMarkdownText(String(value)));
-  if (Array.isArray(value)) {
-    if (isObjectArray(value)) return section(formatObjectTable(value));
-    const cell = markdownCell(value);
-    return path.length === 0
-      ? formatMarkdown(cell)
-      : section(escapeMarkdownText(cell));
+const formatMarkdown = (value: unknown): string => {
+  if (value === undefined) return "";
+  const sections: string[] = [];
+  const path: string[] = [];
+  const ancestors = new Set<object>();
+  const frames: {
+    object: Record<string, unknown>;
+    entries: Iterator<[string, unknown]>;
+  }[] = [];
+
+  const visit = (current: unknown): void => {
+    let text: string;
+    if (isScalar(current)) text = escapeMarkdownText(String(current));
+    else if (Array.isArray(current))
+      text = isObjectArray(current)
+        ? formatObjectTable(current)
+        : escapeMarkdownText(markdownCell(current));
+    else {
+      const object = current as Record<string, unknown>;
+      if (!isFlatObject(object)) {
+        if (ancestors.has(object))
+          throw new TypeError("Cannot render a circular Markdown section");
+        ancestors.add(object);
+        frames.push({ object, entries: Object.entries(object).values() });
+        return;
+      }
+      text = formatKeyValueTable(object);
+    }
+    sections.push(path.length === 0 ? text : `${markdownHeading(path)}${text}`);
+  };
+
+  visit(value);
+  while (frames.length > 0) {
+    const frame = frames.at(-1)!;
+    const next = frame.entries.next();
+    if (next.done === true) {
+      ancestors.delete(frame.object);
+      frames.pop();
+      continue;
+    }
+    const [key, child] = next.value;
+    path.length = frames.length - 1;
+    path.push(key);
+    visit(child);
   }
-  const object = value as Record<string, unknown>;
-  if (isFlatObject(object)) return section(formatKeyValueTable(object));
-  return Object.entries(object)
-    .map(([key, child]) => formatMarkdown(child, [...path, key]))
-    .join("\n\n");
+  return sections.join("\n\n");
 };

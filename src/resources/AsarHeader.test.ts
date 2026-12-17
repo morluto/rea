@@ -113,8 +113,6 @@ it("admits the fixed prefix and decodes JSON across short reads without consumin
       extents,
     ),
   ).rejects.toMatchObject({
-    // The extents were checked against the file size: a short read is a
-    // file that changed during the read, not a truncated archive.
     reason: "integrity",
     integrityCheck: "read-coverage",
   });

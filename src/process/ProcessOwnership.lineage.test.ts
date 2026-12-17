@@ -210,8 +210,6 @@ it.each(
     const retained = evidenceOwner.candidates;
     observing = false;
 
-    // The child remains alive with readable foreign identity/token evidence
-    // after the reused launcher exits. Its stale relation must not block cleanup.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -807,8 +805,6 @@ it.each(["none", "unresolved", "known"] as const)(
     const retained = evidenceOwner.candidates;
     phase = "cleanup";
 
-    // The unrelated replacement stays alive and listed. Its foreign token
-    // must not keep the exited generation's cleanup pending or authorize a signal.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -1084,8 +1080,6 @@ it.each(
     const tokenReadsAfterAbsence = [...tokenReads];
     phase = "reused";
 
-    // The replacement remains alive with a foreign token after table omission.
-    // Cleanup must not wait for its exit or acquire authority from the stale row.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,

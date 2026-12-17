@@ -33,7 +33,6 @@ if (process.platform === "win32")
     "Owned Ghidra checkpoints currently support Linux/macOS only.",
   );
 const run = createVerifierRun();
-// Ghidra children use the root as HOME and TMPDIR; a plain root admits them on every host.
 const workspace = await VerifierFixture.open({
   prefix: "rea-ghidra-checkpoints-",
   private: false,
@@ -72,7 +71,6 @@ async function cli(procedure, flags = [], path = target) {
     );
     return JSON.parse(stdout);
   } catch (cause) {
-    // The checkpoint refusal helper reads the execFile-shaped stdout and stderr.
     if (cause instanceof Error && cause.snapshot?.stdout?.text !== undefined) {
       cause.stdout = cause.snapshot.stdout.text;
       cause.stderr = cause.snapshot.stderr.text;
@@ -99,10 +97,6 @@ __attribute__((noinline)) int rea_checkpoint_leaf(CheckpointRecord *record) { re
 int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf(&record); }
 `,
   );
-  // The name and type checks read the fixture's DWARF. A linked Mach-O keeps
-  // DWARF only in its objects or a dSYM beside it, and REA imports an
-  // immutable copy of the selected file alone, so on macOS the target is the
-  // object itself, which carries its DWARF.
   await commands.exec(
     "cc",
     [
@@ -242,8 +236,6 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
             path: target,
             provider_id: "ghidra",
           });
-          // Both sessions restore the same generation into private
-          // projects and answer queries while the other is live.
           const shared = await other.call("procedure_pseudo_code", {
             detail: "complete",
             procedure: "rea_checkpoint_leaf",
@@ -269,8 +261,6 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
           await active.call("close_binary");
           const published = await manifest();
           assert.notDeepEqual(published, initialManifest);
-          // The later session started from the superseded generation: its
-          // save is refused rather than overwriting the first session's.
           const refused = requireMcpToolError(await other.raw("close_binary"));
           assert.equal(refused.code, "cleanup_incomplete");
           assert.deepEqual(refused.recovery, {
@@ -279,7 +269,6 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
           });
           assert.match(refused.remediation.action, /edits were not saved/);
           assert.deepEqual(await manifest(), published);
-          // The refusal is permanent, so the next close discards and releases.
           await other.call("close_binary");
           assert.deepEqual(await manifest(), published);
         } finally {

@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildSecretHandleSchema,
@@ -92,7 +92,6 @@ describe("build secrets", () => {
       expect(found(text)).toContain("licence");
       expect(found(gzipSync(Buffer.from(text)))).toContain("licence");
     }
-    // A UTF-8 signature must not hide the JSON strings from the scan.
     const signed = Buffer.from(`﻿{"password":"${encoded}"}`);
     expect(found(signed)).toContain("licence");
     expect(found(gzipSync(signed))).toContain("licence");
@@ -171,6 +170,34 @@ describe("build secrets", () => {
     );
     expect(redacted).not.toContain(VALUE);
     expect(redacted).not.toContain(ACCENTED);
+  });
+
+  it("derives each secret's spellings once for a wide JSON value", () => {
+    const wide = Object.fromEntries(
+      Array.from({ length: 200 }, (_, index) => [
+        `key-${String(index)}`,
+        [`value ${String(index)}`, index, null],
+      ]),
+    );
+    const secrets = [{ handle: "master", value: VALUE }];
+    const encodeCalls = (run: () => unknown) => {
+      const spy = vi.spyOn(globalThis, "encodeURIComponent");
+      let calls = 0;
+      try {
+        run();
+        calls = spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+      return calls;
+    };
+    const single = encodeCalls(() => redactSecrets("x", secrets));
+    const result = encodeCalls(() => redactSecretsInJson(wide, secrets));
+    expect(single).toBeGreaterThan(0);
+    expect(result).toBe(single);
+    expect(
+      redactSecretsInJson({ [`k-${VALUE}`]: `${VALUE}` }, secrets),
+    ).toEqual({ "k-<secret:master>": "<secret:master>" });
   });
 });
 
