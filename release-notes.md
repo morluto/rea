@@ -576,6 +576,7 @@
 * **python:** bound python-pyc pages by bytes ([#18599](https://github.com/morluto/rea/issues/18599)) ([b652fc5](https://github.com/morluto/rea/commit/b652fc54b592ce547365123de3a927dfcd09ca53))
 * **python:** deliver caller cancellation to active wheel decompression ([#19919](https://github.com/morluto/rea/issues/19919)) ([754664a](https://github.com/morluto/rea/commit/754664a0144cdb1c2c8be39d8b0203096ecd6297))
 * **release-exposure:** keep absence of exposure unknown without assessed checks ([#15133](https://github.com/morluto/rea/issues/15133)) ([a1b63c5](https://github.com/morluto/rea/commit/a1b63c5d867ca4452592bdd1ed6b0f5aa4e16c9f))
+* **release-exposure:** percent-decode inline data: source maps the way Fetch does ([#20465](https://github.com/morluto/rea/issues/20465)) ([3a86dc8](https://github.com/morluto/rea/commit/3a86dc821d8ec626a263d60ab76378190bdce09f))
 * **release:** bind publication evidence to the selected PR number ([#19935](https://github.com/morluto/rea/issues/19935)) ([3a51245](https://github.com/morluto/rea/commit/3a51245b53a430cbe5e05877b36fc58b86d7def3))
 * **release:** bind recovery evidence to the requested workflow run ([#19817](https://github.com/morluto/rea/issues/19817)) ([6766679](https://github.com/morluto/rea/commit/67666792969ac0924c541e2decfc28baf9c2b630))
 * **release:** compare migration diagram labels as rendered text ([#19357](https://github.com/morluto/rea/issues/19357)) ([4e01201](https://github.com/morluto/rea/commit/4e0120100f7213ce324cc91c22c11a22cc166e9c))
@@ -890,6 +891,7 @@
 * **javascript:** intersect rest exclusions during mutation selection in linear time ([#20003](https://github.com/morluto/rea/issues/20003)) ([6ec6b32](https://github.com/morluto/rea/commit/6ec6b3269ce7f1d0e07d1011b54123a6fc36d636))
 * **javascript:** reuse graph and module coverage projections ([#19832](https://github.com/morluto/rea/issues/19832)) ([5d6f10b](https://github.com/morluto/rea/commit/5d6f10b19009c0e245b9d07e4675a084e3bd374a))
 * **javascript:** schedule each SDK re-export binding once ([#19875](https://github.com/morluto/rea/issues/19875)) ([6ab31d4](https://github.com/morluto/rea/commit/6ab31d4354cdc247ea24bef5191efa1d91ba3e04))
+* **javascript:** select the shallowest application manifest in one pass ([#20541](https://github.com/morluto/rea/issues/20541)) ([6d594be](https://github.com/morluto/rea/commit/6d594bed44751c02e959e37ee60005d509beabba))
 * **javascript:** skip primitive leaves in returned array traversal ([#19869](https://github.com/morluto/rea/issues/19869)) ([bd6168f](https://github.com/morluto/rea/commit/bd6168f4f442a1fa64f1719bd903a5107679c776))
 * **javascript:** validate result evidence links in a single envelope pass ([#19891](https://github.com/morluto/rea/issues/19891)) ([7b7e91c](https://github.com/morluto/rea/commit/7b7e91cf5af67ae0bd66a6bec6348c2e7792ef2c))
 * **json:** reuse encoded keys across object rows ([#19586](https://github.com/morluto/rea/issues/19586)) ([b081472](https://github.com/morluto/rea/commit/b081472df7de5042edb6292d5efa7367db98e84b))
@@ -898,6 +900,7 @@
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
 * **mcp:** defer retained analysis views during discovery ([#20437](https://github.com/morluto/rea/issues/20437)) ([7ce68c6](https://github.com/morluto/rea/commit/7ce68c638b08a4bcc73675c30f8b00317e267020))
+* **mcp:** filter canonical inventory IDs before collecting suggestions ([#20566](https://github.com/morluto/rea/issues/20566)) ([0879f75](https://github.com/morluto/rea/commit/0879f75663533f72b67085d5cb231afff06437d4))
 * **mcp:** narrow Evidence ID suggestions before capture validation ([#20420](https://github.com/morluto/rea/issues/20420)) ([b93eb0c](https://github.com/morluto/rea/commit/b93eb0c2db7af6552ef7563685f1f0193162f63b))
 * **mcp:** omit unused code from runtime bundles ([#20103](https://github.com/morluto/rea/issues/20103)) ([068cb58](https://github.com/morluto/rea/commit/068cb588f383bf02281ecaa691966e89598784ee))
 * **mcp:** prepare progressive catalog search on demand ([#20438](https://github.com/morluto/rea/issues/20438)) ([d5e957e](https://github.com/morluto/rea/commit/d5e957e8c6d982307f82a234cc423621c44172d3))
@@ -1551,6 +1554,7 @@
 * **uefi:** state that flash admission accepts any aligned firmware volume ([#19328](https://github.com/morluto/rea/issues/19328)) ([d02cee1](https://github.com/morluto/rea/commit/d02cee1fac0b3d0dc4d445de3afbc4c23a63f53a))
 * **website:** clarify macOS Node and Notes example requirements ([#19549](https://github.com/morluto/rea/issues/19549)) ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
 * **website:** explain REA host prerequisites ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
+* **website:** reflect populated website catalogs for ml, ur-Latn, ro and bg ([#20554](https://github.com/morluto/rea/issues/20554)) ([e9353d4](https://github.com/morluto/rea/commit/e9353d494bfe17c6fa5886281557a50c401bcc40))
 * **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
 
 
