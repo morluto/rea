@@ -1464,10 +1464,6 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
     },
     package: { fast: ["windows-curated"], full: ["windows-curated"] },
     apple: { fast: ["apple-artifacts"], full: ["apple-artifacts"] },
-    fixtures: {
-      fast: ["conformance-fixtures"],
-      full: ["conformance-fixtures"],
-    },
     readiness: {
       fast: ["reconstruction-readiness"],
       full: ["reconstruction-readiness"],

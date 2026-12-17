@@ -218,10 +218,11 @@ export function planChanges(request, repository) {
       compilerScripts.some(lifecycleChanged);
     // The metadata fallback selects only code and runtime on fast PRs.
     selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
-    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
-      lifecycleChanged,
-    );
-    selected.readiness ||= lifecycleChanged("verify:readiness");
+    selected.readiness ||= [
+      "build:fixtures",
+      "verify:fixtures",
+      "verify:readiness",
+    ].some(lifecycleChanged);
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
       selectRuntime("Package metadata or dependencies changed");
       return;
@@ -413,7 +414,7 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.readiness = true;
     if (file.startsWith("tests/")) return;
     if (owners.length) {
       if (file.startsWith("src/") || file.startsWith("bridge/"))
@@ -510,8 +511,6 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
-  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
-  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
