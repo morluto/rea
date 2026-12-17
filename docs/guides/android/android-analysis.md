@@ -638,18 +638,27 @@ observed, because such a ZIP may not be an APK. Nested members take a ZIP or
 ASAR family from their bytes; an unread member keeps an unknown format.
 Inventory keeps ZIP names that differ only in case and records that a
 case-insensitive destination cannot store both spellings. Extraction fails
-only when that destination directory cannot keep both names. Project that
-Evidence with the execution-free inventory tool:
+only when that destination directory cannot keep both names. Project the
+inspection with the CLI and `jq`. The `inventory_evidence` array takes complete
+Evidence objects:
 
 ```sh
-rea project-android-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.apk --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-android-application-graph projection-input.json --json
 ```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_android_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```

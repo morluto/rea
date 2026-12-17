@@ -7,6 +7,8 @@ import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
 
 import {
   classifyFailure,
+  isEligibleMainRun,
+  pullRequestBaseSha,
   readStaticCheckArtifact,
   selectStaticCheckArtifact,
   type CiRun,
@@ -58,6 +60,23 @@ const run = (overrides: Partial<CiRun> = {}) =>
     ],
     ...overrides,
   });
+it("requires string commit identities for main and pull request attribution", () => {
+  const main = { ...run({ event: "push", head_branch: "main" }) };
+  expect(isEligibleMainRun(main, "main", "owner/rea")).toBe(true);
+  expect(
+    isEligibleMainRun({ ...main, head_sha: [sha("a")] }, "main", "owner/rea"),
+  ).toBe(false);
+  const pull = { ...run() };
+  expect(pullRequestBaseSha(pull, "owner/rea")).toBe(sha("b"));
+  const base = { repo: { full_name: "owner/rea" }, sha: [sha("b")] };
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [{ base }] }, "owner/rea"),
+  ).toBeNull();
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [null] }, "owner/rea"),
+  ).toBeNull();
+});
+
 const job = (overrides: Partial<CiJob> = {}) => ({
   name: "Static checks",
   status: "completed",
@@ -281,6 +300,61 @@ it("reuses complete collector pages for the requested attempt and falls back to 
   expect(requests).toEqual([
     "repos/owner/rea/actions/runs/10/attempts/3/jobs?per_page=100&page=1",
   ]);
+});
+
+it("shares immutable blob reads within a failure report without spending the request budget twice", async () => {
+  const calls: string[] = [];
+  const client = () =>
+    createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        calls.push(endpoint);
+        return {
+          type: "file",
+          sha: endpoint.includes(sha("c")) ? sha("e") : sha("d"),
+        };
+      },
+    });
+  const api = client();
+  const paths = Array.from({ length: 50 }, (_, i) => `src/file-${i}.ts`);
+  for (let i = 0; i < 3; i++) {
+    const result = await api.getBlobIdentity(
+      "owner/rea",
+      sha("a"),
+      sha("b"),
+      paths,
+    );
+    expect(Object.values(result)).toEqual(paths.map(() => true));
+  }
+  expect(calls).toHaveLength(100);
+  const path = "src/file-0.ts";
+  expect(
+    await api.getBlobIdentity("owner/rea", sha("a"), sha("c"), [path]),
+  ).toEqual({ [path]: false });
+  expect(calls).toHaveLength(101);
+  await api.getBlobIdentity("other/rea", sha("a"), sha("b"), [path]);
+  await client().getBlobIdentity("owner/rea", sha("a"), sha("b"), [path]);
+  expect(calls).toHaveLength(105);
+});
+
+it("retries failed blob reads and never caches mutable refs", async () => {
+  let calls = 0;
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest() {
+      calls++;
+      if (calls === 1) throw new Error("temporary failure");
+      return { type: "file", sha: sha("a") };
+    },
+  });
+  const compare = (ref: string) =>
+    api.getBlobIdentity("owner/rea", ref, ref, ["src/example.ts"]);
+  await expect(compare(sha("a"))).rejects.toThrow("temporary failure");
+  await expect(compare(sha("a"))).resolves.toEqual({ "src/example.ts": true });
+  expect(calls).toBe(2);
+  await compare("main");
+  await compare("main");
+  expect(calls).toBe(6);
 });
 
 it("writes informational JSON and Markdown from the supplied manifest using only read API calls", async () => {
