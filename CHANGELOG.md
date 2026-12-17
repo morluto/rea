@@ -231,6 +231,8 @@
 
 - Classify fields in generated create-result objects with one membership index. [#19949](https://github.com/morluto/rea/pull/19949). Thanks @ShuaixinHuang.
 
+- Reuse parsed byte-entropy pages when creating retained Evidence to reduce copies on large results.
+
 - Render wide recorded environment write responses with indexed field membership while preserving field order, blanks and clock spelling. [#20074](https://github.com/morluto/rea/pull/20074). Thanks @ShuaixinHuang01.
 
 - Keep counters independent when replaying captured creates whose field names contain slashes or collection paths. [#20032](https://github.com/morluto/rea/pull/20032). Thanks @ShuaixinHuang01.

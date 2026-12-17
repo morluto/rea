@@ -50,6 +50,7 @@ import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPa
 import { translateArtifactFailure } from "../../resources/index.js";
 import type { AnalysisViewResult } from "../../domain/analysisView/analysisViewResult.js";
 import {
+  freezeOwnedJsonTreeSnapshot,
   immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "../../domain/immutableJson.js";
@@ -589,7 +590,10 @@ const createAnalysisViewEvidence = (
         parent_evidence_id: parent.evidence_id,
         view: input.view,
       },
-      result,
+      result:
+        result.kind === "byte-entropy"
+          ? freezeOwnedJsonTreeSnapshot(result)
+          : result,
       rawResult: null,
       confidence:
         parent.confidence === "inferred" ||
