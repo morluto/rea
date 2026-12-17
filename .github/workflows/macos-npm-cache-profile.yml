@@ -31,8 +31,8 @@ jobs:
       - name: Verify host and initial cache state
         run: |
           test "$(node -p 'process.platform + "-" + process.arch')" = darwin-arm64
-          test "$(npm config get cache)" = "$npm_config_cache"
           test ! -e "$npm_config_cache"
+          test "$(npm config get cache)" = "$npm_config_cache"
       - name: Install locked dependencies with an empty cache
         run: |
           /usr/bin/time -lp npm ci
