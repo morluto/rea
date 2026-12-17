@@ -212,7 +212,16 @@ const fieldBlame = (
     (name) => !writes.partial.has(name),
   );
   if (writes.partial.size === 0 || whole.length === 0) return undefined;
-  const written = new Set([...writes.partial.values()].flat());
+  const written = new Map<string, string | null>();
+  for (const [writer, fields] of writes.partial) {
+    for (const field of fields) {
+      const previous = written.get(field);
+      written.set(
+        field,
+        previous === undefined || previous === writer ? writer : null,
+      );
+    }
+  }
   const shown = renderStateEntity(read.entity, read.view, read.volatile);
   if (
     Object.keys(read.object).some(
@@ -230,18 +239,13 @@ const fieldBlame = (
   });
   const answered = (name: string): boolean => {
     const response = writes.responses.get(name);
-    const others = new Set(
-      [...writes.partial]
-        .filter(([other]) => other !== name)
-        .flatMap(([, fields]) => fields),
-    );
     return (
       response === undefined ||
       Object.keys(response).every(
         (field) =>
           !Object.hasOwn(read.object, field) ||
           read.volatile.has(field) ||
-          others.has(field) ||
+          (written.has(field) && written.get(field) !== name) ||
           same(response[field], ownMember(read.object, field)),
       )
     );
