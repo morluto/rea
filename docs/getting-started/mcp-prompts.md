@@ -197,12 +197,15 @@ unreachable when more than 100 matches share its normalized prefix.
 
 ## Lifecycle and safety
 
-Completion has no cache in REA. Opening or switching a target changes document
-and procedure suggestions on the next request. Closing the binary clears its
-Evidence ledger and residual-unknown registry, so identifiers from the closed
-session are no longer suggested. Provider errors, unsupported operations, and
-malformed provider output produce an empty completion list rather than an
-unverified identifier.
+Document and procedure suggestions reflect the active target on each request.
+Provider errors, unsupported operations, and malformed provider output produce
+an empty completion list.
+
+On the same MCP connection, `close_binary` preserves the investigation.
+Retained Evidence IDs and unresolved Unknown IDs can still appear in
+`audit_residual_unknowns` completions after the target closes. A successful
+`reset_investigation` clears those records and their suggestions. Use
+`save_path` with the reset to save a bundle before clearing them.
 
 Suggestions are starting points, not tool calls. A tool acts on the target,
 operation, and lifecycle fields in its own request; selecting a suggestion does
