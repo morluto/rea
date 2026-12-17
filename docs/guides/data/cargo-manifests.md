@@ -54,6 +54,13 @@ diagnostic and kept as absent, so a malformed `edition` never silently becomes a
 pre-2024 default: edition-dependent interpretation such as `default_features`
 stays unknown while that diagnostic is present.
 
+For [edition 2024 or later](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-table-key-names.html),
+Cargo rejects `dev_dependencies` and `build_dependencies`, including in
+target-specific tables. REA keeps the declarations and records an
+`invalid-dependency-table` diagnostic at the original table's pointer.
+Earlier editions can still use the underscore spellings; an inherited or
+unknown package edition does not establish that the spelling is invalid.
+
 `source_coverage` states what was not examined (`lockfile`, `resolution`,
 `workspace_member_manifests`) and its `status` is `partial` whenever a
 diagnostic was recorded.
