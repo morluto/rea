@@ -641,6 +641,8 @@
 
 - Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
 
+- Format only the reported EVTX record IDs and timestamps while keeping full-log validation and chunk facts.
+
 - Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.
 
 - Size automatically budgeted Evidence JSON pages before computing their view and Evidence digests.
