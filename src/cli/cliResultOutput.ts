@@ -331,8 +331,6 @@ export const createCliResultOutput = (
       : format === "jsonl" || options.fullOutput || filterPaths !== undefined
         ? outcome.failurePayload
         : undefined;
-    // These presentations own complete documents. A terminal notice must not
-    // become part of their selected view, retained envelope or token count.
     const ownsDocument =
       operationFailure !== undefined ||
       (filterPaths !== undefined && filterPaths.length > 0) ||
@@ -463,8 +461,6 @@ export const createCliResultOutput = (
       !ownsFilteredOutput
     )
       return false;
-    // Suppressed human presentation must never erase
-    // the typed failure that this boundary already owns.
     if (
       !failureReported &&
       metadata.renderOutput === false &&
@@ -738,7 +734,6 @@ export const createCliResultOutput = (
       );
       return true;
     }
-    // Once writing starts, a failed destination must not receive another document.
     const formattedText =
       format === "json" ? undefined : formatCliOutput(document, format);
     if (
