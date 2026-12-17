@@ -262,6 +262,8 @@
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
 
+- Speed up desktop draft guard generation by reusing sibling pairings across checks on the same XML list. [#20608](https://github.com/morluto/rea/pull/20608). Thanks @2SinceJuly.
+
 - Keep authenticated Evidence when a target snapshot includes the entire retained bundle, saving repeated validation during export.
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
