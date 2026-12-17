@@ -81,6 +81,7 @@
 ### Bug Fixes
 
 * **adb:** read wireless serials that contain spaces ([#19334](https://github.com/morluto/rea/issues/19334)) ([bbbd7db](https://github.com/morluto/rea/commit/bbbd7dbc10145233485328bda879eb2fb1d67ab3))
+* **adb:** report Debian/Ubuntu adb build versions that carry an epoch or tilde ([#20550](https://github.com/morluto/rea/issues/20550)) ([6c5695c](https://github.com/morluto/rea/commit/6c5695c7100ea50ad161ce889b4a504bca3ff659))
 * **agentenv:** distinguish incorrect guest file size reports ([#19363](https://github.com/morluto/rea/issues/19363)) ([111d543](https://github.com/morluto/rea/commit/111d543db4e31c6e37607a3099ac960ab3740804))
 * **agentenv:** type the guest file wire ceiling refusal ([#19497](https://github.com/morluto/rea/issues/19497)) ([13554ce](https://github.com/morluto/rea/commit/13554ce0c3f8c725f459c8460f1bb598a364bc81))
 * **amiga:** accept trailing debug symbol groups ([#19470](https://github.com/morluto/rea/issues/19470)) ([4460acb](https://github.com/morluto/rea/commit/4460acb734ce001c57f8c3de40953b683a34390b))
@@ -1919,6 +1920,7 @@
 * **windows:** share native observation fixtures ([b5311aa](https://github.com/morluto/rea/commit/b5311aa5ee24cdce84fb93364bb07abd719fcc31))
 * **windows:** use retrying cleanup for the portable launcher fixture ([#19387](https://github.com/morluto/rea/issues/19387)) ([368434b](https://github.com/morluto/rea/commit/368434b1770b1993fdc5c7f77c1297f9c06b453f))
 * **windows:** verify Bun worker discovery controls ([#19573](https://github.com/morluto/rea/issues/19573)) ([1884efa](https://github.com/morluto/rea/commit/1884efa0e879cc82ba057352883f8d9e59c60ce6))
+* **yara:** mark the CLI and MCP boundary suites as distinct adapters ([#20643](https://github.com/morluto/rea/issues/20643)) ([518a5f4](https://github.com/morluto/rea/commit/518a5f4ecc2000d7e1f45706c31c59cbf4138887))
 * **yara:** run real YARA-X provider cases on Windows ([#20419](https://github.com/morluto/rea/issues/20419)) ([c872741](https://github.com/morluto/rea/commit/c8727419e23c770b475270f54039d2fbefa5dc3d))
 * **zcode:** share the fallback status fixture ([#19369](https://github.com/morluto/rea/issues/19369)) ([3010ea3](https://github.com/morluto/rea/commit/3010ea325ffaf0b001e42b200db8458503905cf8))
 
