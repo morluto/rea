@@ -47,6 +47,7 @@ import {
   jsonObjectSchema,
   jsonValueSchema,
   ownedJsonObjectSchema,
+  ownedJsonValueSchema,
   type JsonValue,
 } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
@@ -137,7 +138,7 @@ const bindingSchema = z
       });
   });
 const createEntrySchema = (
-  valueSchema: typeof jsonValueSchema,
+  valueSchema: z.ZodType<JsonValue>,
   objectSchema: typeof jsonObjectSchema,
 ) =>
   z.object({
@@ -238,21 +239,40 @@ const prepareEntry = <Entry extends AnalysisSnapshotEntry>(entry: Entry) => {
   };
 };
 
-export const prepareSnapshotEntry = (
-  input: unknown,
-  kind: "provider" | "workflow",
-): PreparedSnapshotEntry => {
-  const handle: PreparedSnapshotEntry = Object.freeze({
-    [preparedEntryBrand]: true as const,
-  });
-  preparedEntries.set(
-    handle,
-    kind === "provider"
-      ? { kind, ...prepareEntry(entrySchema.parse(input)) }
-      : { kind, ...prepareEntry(workflowEntrySchema.parse(input)) },
-  );
-  return handle;
-};
+const snapshotEntryPreparer = (
+  providerSchema: typeof entrySchema,
+  workflowSchema: typeof workflowEntrySchema,
+) =>
+  function prepareSnapshotEntry(
+    input: unknown,
+    kind: "provider" | "workflow",
+  ): PreparedSnapshotEntry {
+    const handle: PreparedSnapshotEntry = Object.freeze({
+      [preparedEntryBrand]: true as const,
+    });
+    preparedEntries.set(
+      handle,
+      kind === "provider"
+        ? { kind, ...prepareEntry(providerSchema.parse(input)) }
+        : { kind, ...prepareEntry(workflowSchema.parse(input)) },
+    );
+    return handle;
+  };
+
+export const prepareSnapshotEntry = snapshotEntryPreparer(
+  entrySchema,
+  workflowEntrySchema,
+);
+
+const ownedEntrySchema = createEntrySchema(
+  ownedJsonValueSchema,
+  jsonObjectSchema,
+);
+
+export const prepareOwnedSnapshotEntry = snapshotEntryPreparer(
+  ownedEntrySchema,
+  createWorkflowEntrySchema(ownedEntrySchema),
+);
 
 const snapshotFileHeaderSchema = z.object({
   target: targetSchema,
