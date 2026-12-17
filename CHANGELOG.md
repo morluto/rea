@@ -691,6 +691,8 @@
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
 
+- Reuse sorted endpoint positions when building ELF unwind interval indexes.
+
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
 - Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
