@@ -21,6 +21,7 @@ const nativeDossier = (fields: Record<string, unknown>) =>
 it("preserves native identity independently of missing or incompatible value-flow metadata", () => {
   const records = [
     undefined,
+    null,
     {
       available: true,
       truncated: true,
@@ -36,14 +37,16 @@ it("preserves native identity independently of missing or incompatible value-flo
   const summary = summarizeEvidenceBundle(createEvidenceBundle(records), {
     procedure_address: "space:0x10",
   });
-  expect(summary.matching_records).toBe(4);
+  expect(summary.matching_records).toBe(records.length);
   const native = summary.records.map((r) => r.native_dossier);
   expect(
     native.every((r) => r.available && r.procedure_address === "space:0x10"),
   ).toBe(true);
+  expect(
+    native.filter((r) => r.available && r.value_flow.status === "not-recorded"),
+  ).toHaveLength(2);
   expect(native).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ value_flow: { status: "not-recorded" } }),
       expect.objectContaining({
         value_flow: {
           status: "observed",
