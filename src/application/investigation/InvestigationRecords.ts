@@ -177,6 +177,10 @@ export class InvestigationRecords
     return this.#evidence.listUnknownsPage(query);
   }
 
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    return this.#evidence.listUnresolvedUnknownIds(prefix);
+  }
+
   verifyUnknownResolution(unknownId: string) {
     return this.#evidence.verifyUnknownResolution(unknownId);
   }

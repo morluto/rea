@@ -23,7 +23,7 @@ env:
 jobs:
   mutation:
     name: Mutation sweep (${{ matrix.suite }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The complete reverse-tools sweep hit the previous 60-minute job limit.
     timeout-minutes: 90
     strategy:
