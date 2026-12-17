@@ -5,6 +5,7 @@ import { isStrictUtf8 } from "./strictUtf8.js";
 export const TAR_BLOCK_BYTES = 512;
 
 const TAR_MAGIC_OFFSET = 257;
+const TAR_MAGIC = "ustar";
 const TAR_CHECKSUM_OFFSET = 148;
 const TAR_CHECKSUM_BYTES = 8;
 const SAFE_OCTAL_PREFIX_DIGITS = 17;
@@ -22,14 +23,18 @@ export const tarHeaderDialect = (
   block: Uint8Array,
 ): TarHeaderDialect | undefined => {
   if (block.length < TAR_MAGIC_OFFSET + 8) return undefined;
-  const magic = Buffer.from(
-    block.buffer,
-    block.byteOffset + TAR_MAGIC_OFFSET,
-    8,
-  ).toString("latin1");
-  if (magic === "ustar\u000000") return "ustar";
-  if (magic.startsWith("ustar\u0000")) return "ustar";
-  if (magic === "ustar  \u0000") return "gnu";
+  for (let index = 0; index < TAR_MAGIC.length; index++) {
+    if (block[TAR_MAGIC_OFFSET + index] !== TAR_MAGIC.charCodeAt(index))
+      return undefined;
+  }
+  const suffix = TAR_MAGIC_OFFSET + TAR_MAGIC.length;
+  if (block[suffix] === 0) return "ustar";
+  if (
+    block[suffix] === 0x20 &&
+    block[suffix + 1] === 0x20 &&
+    block[suffix + 2] === 0
+  )
+    return "gnu";
   return undefined;
 };
 
@@ -45,17 +50,23 @@ export const tarHeaderChecksumMatches = (block: Uint8Array): boolean => {
     ),
   );
   if (declared === undefined) return false;
-  let unsigned = 0;
-  let signed = 0;
-  for (let index = 0; index < TAR_BLOCK_BYTES; index++) {
-    const byte =
-      index >= TAR_CHECKSUM_OFFSET &&
-      index < TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_BYTES
-        ? 0x20
-        : block[index]!;
+  let unsigned = TAR_CHECKSUM_BYTES * 0x20;
+  let highBitBytes = 0;
+  for (let index = 0; index < TAR_CHECKSUM_OFFSET; index++) {
+    const byte = block[index]!;
     unsigned += byte;
-    signed += byte >= 0x80 ? byte - 0x100 : byte;
+    highBitBytes += byte >>> 7;
   }
+  for (
+    let index = TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_BYTES;
+    index < TAR_BLOCK_BYTES;
+    index++
+  ) {
+    const byte = block[index]!;
+    unsigned += byte;
+    highBitBytes += byte >>> 7;
+  }
+  const signed = unsigned - highBitBytes * 0x100;
   return declared === BigInt(unsigned) || declared === BigInt(signed);
 };
 

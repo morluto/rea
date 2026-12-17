@@ -173,6 +173,24 @@ const n64AlignmentFailure = (
   );
 };
 
+const assertN64SwapAlignment = (length: number, order: N64ByteOrder): void => {
+  const alignment = n64AlignmentFailure(length, order);
+  if (alignment !== undefined) throw alignment;
+};
+
+const swapN64Words = (
+  bytes: Buffer,
+  order: Exclude<N64ByteOrder, "z64">,
+): Buffer => (order === "v64" ? bytes.swap16() : bytes.swap32());
+
+export const swapOwnedN64Bytes = (
+  bytes: Buffer,
+  order: N64ByteOrder,
+): Buffer => {
+  assertN64SwapAlignment(bytes.length, order);
+  return order === "z64" ? bytes : swapN64Words(bytes, order);
+};
+
 /**
  * Return `bytes` in big-endian order. z64 is already big-endian and is
  * returned as-is, so callers must not mutate the result. v64 swaps each pair
@@ -183,23 +201,10 @@ export const swapN64Bytes = (
   bytes: Uint8Array,
   order: N64ByteOrder,
 ): Uint8Array => {
-  const alignment = n64AlignmentFailure(bytes.length, order);
-  if (alignment !== undefined) throw alignment;
+  assertN64SwapAlignment(bytes.length, order);
   if (order === "z64") return bytes;
-  const out = new Uint8Array(bytes.length);
-  if (order === "v64") {
-    for (let index = 0; index < bytes.length; index += 2) {
-      out[index] = bytes[index + 1] ?? 0;
-      out[index + 1] = bytes[index] ?? 0;
-    }
-    return out;
-  }
-  for (let index = 0; index < bytes.length; index += 4) {
-    out[index] = bytes[index + 3] ?? 0;
-    out[index + 1] = bytes[index + 2] ?? 0;
-    out[index + 2] = bytes[index + 1] ?? 0;
-    out[index + 3] = bytes[index] ?? 0;
-  }
+  const out = new Uint8Array(bytes);
+  swapN64Words(Buffer.from(out.buffer), order);
   return out;
 };
 
