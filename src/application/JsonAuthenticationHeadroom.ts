@@ -1,4 +1,7 @@
-import { jsonStringCodeUnits } from "../domain/jsonSerialization.js";
+import {
+  JsonKeyEncoder,
+  jsonStringCodeUnits,
+} from "../domain/jsonSerialization.js";
 import { getHeapStatistics } from "node:v8";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -41,6 +44,7 @@ export const estimateJsonStorage = (
   const serialized = options.includeSerialized !== false;
   let valueBytes = 0;
   let serializedCharacters = 0;
+  let encodedKeys: JsonKeyEncoder | undefined;
   const stack: StorageFrame[] = [];
   const visit = (item: unknown): void => {
     if (typeof item === "string") {
@@ -94,9 +98,11 @@ export const estimateJsonStorage = (
       const isFirst = frame.index === 0;
       frame.index += 1;
       valueBytes += 64 + key.length * 2;
-      if (serialized && valueBytes <= maximum)
+      if (serialized && valueBytes <= maximum) {
+        const encoded = (encodedKeys ??= new JsonKeyEncoder()).encode(key);
         serializedCharacters +=
-          jsonStringCodeUnits(key) + 1 + (isFirst ? 0 : 1);
+          (encoded?.length ?? jsonStringCodeUnits(key)) + 1 + (isFirst ? 0 : 1);
+      }
       visit(frame.value[key]);
     }
   }
