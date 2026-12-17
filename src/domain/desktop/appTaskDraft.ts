@@ -40,7 +40,7 @@ import {
   keyEntryPointer,
 } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
-import { resolvePointer } from "./viewPointer.js";
+import { resolvePointer, withPointerCache } from "./viewPointer.js";
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
@@ -423,27 +423,29 @@ export const draftTaskFiles = (
     ? "document"
     : "application_state";
   return withinDraftBudget(
-    changed.map(({ home, path, baseline, final, change }) => {
-      const drafted = path.role === role && !isLeftOut(home);
-      const shape = changeShape(change, final);
-      const draft: FileDraft =
-        drafted && shape.kind !== "unreadable" && shape.kind !== "format"
-          ? suggestedChecks(home, baseline, final, role === "document")
-          : { suggested: [], ...NO_VALUES };
-      return {
-        file: home,
-        role: path.role,
-        baseline: draftVersion(baseline, drafted),
-        final: draftVersion(final, drafted),
-        change,
-        suggested: draft.suggested,
-        values: draft.values,
-        values_cut: draft.valuesCut,
-        guards: draft.guards,
-        notes: drafted
-          ? [...fileNotes(home, shape, draft.facts), ...(draft.notes ?? [])]
-          : [],
-      };
-    }),
+    withPointerCache(() =>
+      changed.map(({ home, path, baseline, final, change }) => {
+        const drafted = path.role === role && !isLeftOut(home);
+        const shape = changeShape(change, final);
+        const draft: FileDraft =
+          drafted && shape.kind !== "unreadable" && shape.kind !== "format"
+            ? suggestedChecks(home, baseline, final, role === "document")
+            : { suggested: [], ...NO_VALUES };
+        return {
+          file: home,
+          role: path.role,
+          baseline: draftVersion(baseline, drafted),
+          final: draftVersion(final, drafted),
+          change,
+          suggested: draft.suggested,
+          values: draft.values,
+          values_cut: draft.valuesCut,
+          guards: draft.guards,
+          notes: drafted
+            ? [...fileNotes(home, shape, draft.facts), ...(draft.notes ?? [])]
+            : [],
+        };
+      }),
+    ),
   );
 };

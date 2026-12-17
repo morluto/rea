@@ -150,7 +150,45 @@ export const selectorTest = (
  * `Hole`, wherever it sits among its siblings. A step is decoded before it is
  * read as a selector, so a path's `/` is written `~1`.
  */
+let activePointerCache: WeakMap<object, Map<string, Located>> | undefined;
+
+export const withPointerCache = <T>(callback: () => T): T => {
+  const previous = activePointerCache;
+  activePointerCache = new WeakMap();
+  try {
+    return callback();
+  } finally {
+    activePointerCache = previous;
+  }
+};
+
 export const locatePointer = (
+  view: JsonValue | null,
+  pointer: string,
+  format: string | null | undefined,
+): Located => {
+  const cache = activePointerCache;
+  if (
+    cache === undefined ||
+    view === null ||
+    typeof view !== "object" ||
+    pointer === ""
+  )
+    return locatePointerUncached(view, pointer, format);
+  let byKey = cache.get(view);
+  if (byKey === undefined) {
+    byKey = new Map();
+    cache.set(view, byKey);
+  }
+  const key = `${String(format)}\u0000${pointer}`;
+  const cached = byKey.get(key);
+  if (cached !== undefined) return cached;
+  const located = locatePointerUncached(view, pointer, format);
+  byKey.set(key, located);
+  return located;
+};
+
+const locatePointerUncached = (
   view: JsonValue | null,
   pointer: string,
   format: string | null | undefined,
