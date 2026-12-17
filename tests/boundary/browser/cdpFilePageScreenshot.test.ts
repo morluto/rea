@@ -114,6 +114,7 @@ describe("file: page listing", () => {
       const result = await new CdpBrowserProvider().listTargets(
         listBrowserTargetsInputSchema.parse({
           cdp_endpoint: browser.endpoint,
+          allowed_origins: [browser.allowedOrigin],
           allowed_file_paths: allowed,
         }),
       );
@@ -135,6 +136,9 @@ describe("file: page listing", () => {
         url: page.url,
         origin: "file://",
       }),
+    );
+    expect(allowed.limitations).toContain(
+      "HTTP(S) page targets are listed only when their current URL matches an explicitly requested exact origin and they have a validated CDP transport.",
     );
     expect(allowed.excluded.unsupported_url).toBe(
       without.excluded.unsupported_url - 1,

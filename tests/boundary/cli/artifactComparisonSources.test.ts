@@ -99,7 +99,12 @@ cliTest.for(["compact"] as const)(
       path: bundle,
       evidence_id: right.evidence_id,
     };
+    const sameBundle = {
+      left: { ...rightInBundle, evidence_id: left.evidence_id },
+      right: rightInBundle,
+    };
     for (const input of [
+      sameBundle,
       { left: retained(left.evidence_id), right: retained(right.evidence_id) },
       { left: { kind: "evidence-file", path: leftFile }, right: rightInBundle },
       { left: retained(left.evidence_id), right: rightInBundle },
@@ -143,6 +148,7 @@ cliTest.for(["compact"] as const)(
         inline.evidence_id,
       ],
       [{ left, right: rightInBundle }, inline.evidence_id],
+      [sameBundle, inline.evidence_id],
       [fileSummary, viaSummary.evidence_id],
     ] as const) {
       const request = join(root, "request.json");
@@ -208,7 +214,11 @@ cliTest(
     const exported = await call("export_evidence_bundle", { path: bundle });
     expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
     const absent = await call("compare_artifacts", {
-      left: retained(right.evidence_id),
+      left: {
+        kind: "evidence-file",
+        path: bundle,
+        evidence_id: right.evidence_id,
+      },
       right: {
         kind: "evidence-file",
         path: bundle,

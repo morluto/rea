@@ -616,10 +616,35 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [184, 16],
 ];
 
-const ktx2LevelAlignment = (vkFormat: number): number | undefined =>
-  vkFormat === 0
-    ? undefined
-    : KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
+const ktx2LevelAlignment = async (
+  vkFormat: number,
+  dfd: { readonly offset: number; readonly length: number },
+  read: AssetRead,
+): Promise<number | undefined> => {
+  if (vkFormat !== 0)
+    return KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
+  const sizeWordBytes = 4;
+  const basicHeaderBytes = 24;
+  const prefixBytes = sizeWordBytes + basicHeaderBytes;
+  if (dfd.length < prefixBytes) return undefined;
+  const block = await read(dfd.offset, prefixBytes);
+  if (block.length < prefixBytes) return undefined;
+  const fields = new BinaryReader(block, true, "ktx2");
+  const blockBytes = fields.u16(10);
+  const texelBlockBytes = fields.u8(20);
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 ||
+    fields.u16(8) !== 2 ||
+    blockBytes < basicHeaderBytes ||
+    blockBytes > dfd.length - sizeWordBytes ||
+    texelBlockBytes === 0
+  )
+    return undefined;
+  return texelBlockBytes % 4 === 0
+    ? texelBlockBytes
+    : texelBlockBytes * (texelBlockBytes % 2 === 0 ? 2 : 4);
+};
 
 const ktx2ExtentLimitations = async (
   headerEnd: number,
@@ -755,7 +780,9 @@ export const ktx2Layout = async (
     headerEnd,
     fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
     fileSize,
-    scheme === 0 ? ktx2LevelAlignment(fields.u32(12)) : undefined,
+    scheme === 0
+      ? await ktx2LevelAlignment(fields.u32(12), dfd, read)
+      : undefined,
     regions,
     read,
   );

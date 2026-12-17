@@ -33,6 +33,7 @@ export async function reportCiFailures({
   repository,
   defaultBranch,
   batchManifest,
+  failureIndex,
   api,
   outputDirectory = OUTPUT_DIRECTORY,
   summaryPath,
@@ -48,11 +49,21 @@ export async function reportCiFailures({
   )
     throw new Error("timing manifest repository or runs are invalid");
 
-  const failedRuns = batchManifest.runs.filter(
+  const sampledFailures = batchManifest.runs.filter(
     (entry) =>
       entry.workflow === "CI" &&
       entry.status === "collected" &&
       isFailedConclusion(entry.conclusion),
+  );
+  const failuresByAttempt = new Map();
+  for (const entry of [...sampledFailures, ...(failureIndex?.runs ?? [])]) {
+    const key = `${entry.id}:${entry.runAttempt}`;
+    if (!failuresByAttempt.has(key)) failuresByAttempt.set(key, entry);
+  }
+  const failedRuns = [...failuresByAttempt.values()].sort(
+    (left, right) =>
+      (Date.parse(right.createdAt ?? "") || 0) -
+      (Date.parse(left.createdAt ?? "") || 0),
   );
   const prRuns = failedRuns.filter((entry) => entry.event === "pull_request");
   const candidates = prRuns.slice(0, MAX_FAILED_RUNS);
@@ -111,6 +122,13 @@ export async function reportCiFailures({
       mainCandidateLimit: MAX_MAIN_CANDIDATES,
       mainCandidateRuns: mainCandidates.length,
       mainRunLookupLimit: MAX_MAIN_RUN_LOOKUPS,
+      failureIndex: failureIndex
+        ? {
+            indexedRuns: failureIndex.runs.length,
+            truncated: failureIndex.truncated,
+            errors: failureIndex.errors,
+          }
+        : null,
       manifestTruncated:
         prRuns.length > MAX_FAILED_RUNS ||
         batchManifest.truncation?.length > 0 ||
@@ -326,7 +344,7 @@ function verifiedRunLookup(repository, api) {
         key,
         Promise.resolve().then(async () => {
           const run = normalizeWorkflowRun(
-            await api.getRun(repository, entry.id),
+            await api.getRun(repository, entry.id, entry.runAttempt),
           );
           if (!hasRunIdentity(run, entry))
             throw new Error("workflow_run_identity_mismatch");
@@ -370,9 +388,67 @@ export function createGitHubApi({
     return await apiRequest("GET", endpoint, budget);
   };
   return {
-    async getRun(repository, id) {
+    async listRecentFailures(repository, createdAfter) {
+      validateRepository(repository);
+      const cutoff = Date.parse(createdAfter);
+      if (!Number.isFinite(cutoff))
+        throw new Error("invalid_failure_index_cutoff");
+      const runs = [];
+      const errors = [];
+      let truncated = false;
+      const filter = encodeURIComponent(`>=${new Date(cutoff).toISOString()}`);
+      for (const conclusion of ["failure", "timed_out"]) {
+        try {
+          const page = await request(
+            `repos/${repository}/actions/workflows/ci.yml/runs?status=${conclusion}&created=${filter}&exclude_pull_requests=true&per_page=100&page=1`,
+          );
+          if (!Array.isArray(page.workflow_runs))
+            throw new Error("failure_listing_malformed");
+          if (
+            page.workflow_runs.length >= 100 ||
+            page.total_count > page.workflow_runs.length
+          )
+            truncated = true;
+          for (const raw of page.workflow_runs.slice(0, 100)) {
+            if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+              truncated = true;
+              continue;
+            }
+            const run = normalizeWorkflowRun(raw);
+            if (
+              run.workflowPath?.file !== ".github/workflows/ci.yml" ||
+              !sameGitHubRepository(run.repository?.full_name, repository) ||
+              run.status !== "completed" ||
+              run.conclusion !== conclusion ||
+              !isGitHubId(run.id) ||
+              !isGitHubId(run.run_attempt) ||
+              !(Date.parse(run.created_at) >= cutoff)
+            ) {
+              truncated = true;
+              continue;
+            }
+            runs.push({
+              id: run.id,
+              runAttempt: Number(run.run_attempt),
+              workflow: "CI",
+              event: typeof run.event === "string" ? run.event : null,
+              headBranch:
+                typeof run.head_branch === "string" ? run.head_branch : null,
+              conclusion,
+              status: "indexed",
+              createdAt: run.created_at,
+            });
+          }
+        } catch (error) {
+          errors.push({ conclusion, reason: errorCode(error) });
+          truncated = true;
+        }
+      }
+      return { runs, truncated, errors };
+    },
+    async getRun(repository, id, attempt) {
       return await request(
-        `repos/${repository}/actions/runs/${positiveId(id)}`,
+        `repos/${repository}/actions/runs/${positiveId(id)}/attempts/${positiveId(attempt)}`,
       );
     },
     async getJobs(repository, id, attempt) {
@@ -532,14 +608,23 @@ async function writeFailureReport(
     `Observed ${report.observedAt}; ${String(matchedDiagnostics.length)} of ${String(report.failures.length)} failure reports contain supported diagnostics matching a failed static task on an ancestor main revision. This does not attribute other failures in the same job. Unknown means evidence was incomplete or did not match.`,
     "",
   ];
+  const index = report.boundedInput.failureIndex;
+  if (index) {
+    lines.push(
+      `Live failure listing selected ${String(index.indexedRuns)} attempts.${index.truncated ? " The live listing was partial." : ""}`,
+      ...index.errors.map(
+        ({ conclusion, reason }) =>
+          `- Failure listing (${conclusion}): ${reason}.`,
+      ),
+      "",
+    );
+  }
   for (const item of report.failures)
     lines.push(
       `- Run ${item.runId} attempt ${item.runAttempt}${item.job ? `, ${item.job}` : ""}: **${item.classification}** — ${item.reason}.`,
     );
   if (report.failures.length === 0)
-    lines.push(
-      "- No completed failed CI attempts were present in the supplied timing snapshot.",
-    );
+    lines.push("- No eligible failed CI attempts reached analysis.");
   await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   await writeFile(markdownPath, `${lines.join("\n")}\n`, "utf8");
   if (summaryPath)
@@ -557,10 +642,17 @@ async function main() {
   const api = createGitHubApi({
     collectedJobsDirectory: process.env.CI_COLLECTED_JOBS_DIRECTORY,
   });
+  const createdAfter = batchManifest.selection?.createdAfter;
+  const failureIndex =
+    typeof createdAfter === "string" &&
+    Number.isFinite(Date.parse(createdAfter))
+      ? await api.listRecentFailures(repository, createdAfter)
+      : undefined;
   await reportCiFailures({
     repository,
     defaultBranch,
     batchManifest,
+    failureIndex,
     api,
     outputDirectory: process.env.CI_FAILURES_DIRECTORY ?? OUTPUT_DIRECTORY,
     summaryPath: process.env.GITHUB_STEP_SUMMARY,
