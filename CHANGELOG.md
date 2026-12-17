@@ -762,6 +762,8 @@
 
 - Classify JavaScript parent result-budget refusals as observed exhaustion so callers can distinguish them from adjustable budgets. [#19412](https://github.com/morluto/rea/pull/19412). Thanks @sx4im.
 
+- Avoid validating and hashing freshly created file-window Evidence twice.
+
 - Explain hidden-window throttling limits in passive browser observations and use a foreground control before drawing timing conclusions. [#3124](https://github.com/morluto/rea/pull/3124). Thanks @lumatic2.
 
 - Preserve caller cancellation in the CDP execution window when another listener stops the abort event. [#19659](https://github.com/morluto/rea/pull/19659). Thanks @ShuaixinHuang.
