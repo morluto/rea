@@ -25,9 +25,16 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-For build identity and counts, select `detail: "summary"`. MCP retains the same
-complete Evidence and returns `normalized_result.parent_evidence_id`. Read
-selected dependency versions without reopening the file:
+If the MCP session retained the complete Evidence, you can query dependency
+versions without reopening the file. Set `source.evidence_id` in
+`inspect_analysis_view` according to the shape of the `inspect_go_binary`
+reply from that session.
+
+- For complete Evidence, use `evidence_id`.
+- For an explicit `detail: "summary"` request for build identity and counts,
+  use `normalized_result.parent_evidence_id`.
+- If you omit `detail` and the complete result exceeds the agent result budget,
+  use `delivery.evidence_id`. The summary is nested under `summary` in this reply.
 
 ```json
 {
