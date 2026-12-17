@@ -837,16 +837,21 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const projection = JSON.stringify([
-      parent?.logical_path ?? null,
-      edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      edge.relation === "contains" ? null : occurrence.artifact_id,
-      edge.relation,
-      edge.producer === null ? null : canonicalJson(edge.producer),
-    ]);
+    const parentPath = parent?.logical_path ?? null;
+    const projection =
+      edge.relation === "contains" && edge.producer === null
+        ? JSON.stringify(parentPath)
+        : JSON.stringify([
+            parentPath,
+            edge.relation === "maps-source" ? edge.parent_artifact_id : null,
+            edge.relation === "contains" ? null : occurrence.artifact_id,
+            edge.relation,
+            edge.producer === null ? null : canonicalJson(edge.producer),
+          ]);
     appendToMapList(output, path, projection);
   }
-  for (const values of output.values()) values.sort(compareUnicodeCodePoints);
+  for (const values of output.values())
+    if (values.length > 1) values.sort(compareUnicodeCodePoints);
   return (occurrence) => {
     if (occurrence?.artifact_id == null) return undefined;
     if (artifactOccurrenceRelationshipCoverage(occurrence) === "unknown")
