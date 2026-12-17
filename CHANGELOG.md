@@ -463,6 +463,8 @@
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
 
+- Skip the timing history lookup and download when all selected portable tests run in one shard.
+
 - Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
 
