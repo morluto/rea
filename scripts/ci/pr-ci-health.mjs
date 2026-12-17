@@ -511,37 +511,25 @@ function matchExplicitPullAssociation(run, pull) {
   );
   if (matchingNumber.length === 0) return "other";
   if (matchingNumber.length > 1) return "ambiguous";
-  const associatedRepo = positiveInteger(matchingNumber[0].head?.repo?.id);
-  if (associatedRepo !== null && associatedRepo !== pull.head.repositoryId)
-    return "other";
-  const exactHead = matchingNumber.find(
-    (item) =>
-      isSha(item?.head?.sha) && item.head.sha.toLowerCase() === pull.head.sha,
-  );
-  if (exactHead === undefined) {
-    return matchingNumber.some(
-      (item) =>
-        typeof item?.head?.sha === "string" && item.head.sha !== pull.head.sha,
-    )
-      ? "other"
-      : "absent";
-  }
-  const associatedHeadRepositoryId = positiveInteger(exactHead.head?.repo?.id);
-  const runHeadRepositoryId = positiveInteger(run.head_repository?.id);
-  if (associatedHeadRepositoryId === null || runHeadRepositoryId === null)
-    return "ambiguous";
+  const [association] = matchingNumber;
+  const headRepositoryId = positiveInteger(association.head?.repo?.id);
+  const baseRepositoryId = positiveInteger(association.base?.repo?.id);
+  const baseRef = association.base?.ref;
   if (
-    associatedHeadRepositoryId !== pull.head.repositoryId ||
-    runHeadRepositoryId !== pull.head.repositoryId
+    (headRepositoryId !== null &&
+      headRepositoryId !== pull.head.repositoryId) ||
+    (baseRepositoryId !== null &&
+      baseRepositoryId !== pull.base.repositoryId) ||
+    (typeof baseRef === "string" && baseRef !== pull.base.ref)
   )
     return "other";
-  const baseRefMatches =
-    typeof exactHead.base?.ref !== "string" ||
-    exactHead.base.ref === pull.base.ref;
-  const baseRepositoryId = positiveInteger(exactHead.base?.repo?.id);
-  const baseRepositoryMatches =
-    baseRepositoryId === null || baseRepositoryId === pull.base.repositoryId;
-  return baseRefMatches && baseRepositoryMatches ? "match" : "other";
+  const sha = association.head?.sha;
+  if (typeof sha !== "string") return "absent";
+  if (!isSha(sha) || sha.toLowerCase() !== pull.head.sha) return "other";
+  const runHeadRepositoryId = positiveInteger(run.head_repository?.id);
+  if (headRepositoryId === null || runHeadRepositoryId === null)
+    return "ambiguous";
+  return runHeadRepositoryId === pull.head.repositoryId ? "match" : "other";
 }
 
 function sameHeadRepositoryAndRef(run, pull) {
