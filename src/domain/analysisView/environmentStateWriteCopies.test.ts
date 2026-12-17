@@ -233,7 +233,7 @@ it("accepts an update's re-sent reference with any value, as the entity it names
   expect(body.accepted).toEqual(["title", "parentId"]);
 });
 
-it("matches many disjoint dates and both edges of the derived window", () => {
+it("bounds work for disjoint dates and includes both edges of the derived window", () => {
   const day = 86400000;
   const date = (n: number) =>
     new Date(Date.UTC(2001, 0, 1) + n * day).toISOString();
@@ -243,8 +243,19 @@ it("matches many disjoint dates and both edges of the derived window", () => {
   const body = Object.fromEntries(
     Array.from({ length: 4096 }, (_, i) => ["absent" + i, date(i + 5000)]),
   );
-  expect([
-    ...instantMembers(
+  const distanceBudget = Object.keys(body).length + Object.keys(entity).length;
+  const abs = Math.abs;
+  let distanceChecks = 0;
+  const distance = vi.spyOn(Math, "abs").mockImplementation((delta) => {
+    if (++distanceChecks > distanceBudget)
+      throw new Error(
+        "Derived date matching exceeded the distance-check budget",
+      );
+    return abs(delta);
+  });
+  let matched: Set<string>;
+  try {
+    matched = instantMembers(
       {
         ...body,
         event0Start: date(-2),
@@ -254,6 +265,9 @@ it("matches many disjoint dates and both edges of the derived window", () => {
       },
       entity,
       Object.keys(entity).reverse(),
-    ),
-  ]).toEqual(["event0Start", "event4095End"]);
+    );
+  } finally {
+    distance.mockRestore();
+  }
+  expect([...matched]).toEqual(["event0Start", "event4095End"]);
 });
