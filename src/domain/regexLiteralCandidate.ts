@@ -425,7 +425,11 @@ const longestCommonLiteral = (
   let probes = 0;
   for (const run of first) {
     // generation-cap: candidate search work is bounded; longer runs still yield a valid shorter common literal.
-    const points = Array.from(run).slice(0, MAX_COMMON_LITERAL_CODE_POINTS);
+    const points: string[] = [];
+    for (const point of run) {
+      points.push(point);
+      if (points.length === MAX_COMMON_LITERAL_CODE_POINTS) break;
+    }
     for (let length = points.length; length > bestLength; length -= 1) {
       let found: string | undefined;
       for (let offset = 0; offset + length <= points.length; offset += 1) {
