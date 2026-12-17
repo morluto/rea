@@ -33,7 +33,10 @@ import {
   artifactSelectedPathErrno,
 } from "../../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
-import { regularFileState, sameRegularFileState } from "../../filesystem/RegularFile.js";
+import {
+  regularFileState,
+  sameRegularFileState,
+} from "../../filesystem/RegularFile.js";
 import { DEFAULT_RASTER_FILE_BYTES } from "../../domain/native/rasterFileReadBudget.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 
@@ -68,11 +71,21 @@ export class SelectedRasterSnapshotReader {
     operation: string,
     consume: (snapshot: SelectedRasterSnapshot) => T | Promise<T>,
     options: SnapshotReadOptions = {},
+    admittedScope?: ArtifactResourceScope,
   ): Promise<Result<T, AnalysisError>> {
     try {
-      return await this.resources.run(() =>
-        this.#readOwned(input, operation, consume, options),
-      );
+      const read = () =>
+        this.#readOwned(
+          input,
+          operation,
+          consume,
+          options,
+          admittedScope ?? this.resources,
+        );
+      // Composed workflows hold admission for the entire operation.
+      return await (admittedScope === undefined
+        ? this.resources.run(read)
+        : read());
     } catch (cause: unknown) {
       const failure = new AnalysisOutputError(
         operation,
@@ -98,6 +111,7 @@ export class SelectedRasterSnapshotReader {
     operation: string,
     consume: (snapshot: SelectedRasterSnapshot) => T | Promise<T>,
     options: SnapshotReadOptions,
+    resources: ArtifactResourceScope,
   ): Promise<Result<T, AnalysisError>> {
     let input = { ...selection, path: absoluteCallerPath(selection.path) };
     const invalid = (field: string, message: string) =>
@@ -165,7 +179,7 @@ export class SelectedRasterSnapshotReader {
       }
       const report = await withArtifactRegularFile(
         input.path,
-        this.resources,
+        resources,
         options.signal,
         async ({ handle: file, initial }) => {
           const changed = () =>
@@ -263,10 +277,7 @@ export class SelectedRasterSnapshotReader {
           }
           if (
             !sameRegularFileState(initial, await file.stat()) ||
-            !sameRegularFileState(
-              initial,
-              await this.files.stat(input.path),
-            )
+            !sameRegularFileState(initial, await this.files.stat(input.path))
           )
             throw changed();
           const artifact = {

@@ -8,6 +8,7 @@ export interface ChangePlanRequest {
   readonly scheduleFast?: boolean | undefined;
   readonly base: string | undefined;
   readonly head: string | undefined;
+  readonly commentMerge?: string | undefined;
   readonly baselineReason?: string | undefined;
 }
 
@@ -39,6 +40,7 @@ export type ChangePlan = Readonly<Record<string, unknown>> & {
   readonly files: readonly string[];
   readonly reasons: readonly string[];
   readonly testSelection: TestSelectionPlan;
+  readonly advertisedSchemaChecks: boolean;
   readonly confirmAppleTests: boolean;
   readonly testShards: readonly string[];
   /** null requests full typed lint when the file list exceeds the output bound. */
@@ -49,5 +51,3 @@ export function planChanges(
   request: ChangePlanRequest,
   repository: ChangePlanRepository,
 ): ChangePlan;
-
-export function gitRepository(cwd?: string): ChangePlanRepository;

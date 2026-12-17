@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { referenceRasterLogicalSegments } from "../../domain/rasterLogicalSegments.js";
 import { selectRasterRegistries } from "./RasterRenderingSelection.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
@@ -113,48 +114,73 @@ export function selectExportRegistries(
     );
   return chosen;
 }
-function validateSelections(
-  prepared: Prepared,
-  input: StructuredRasterExportInput,
-  registries: RasterRegistryCandidate[],
+const hypothesisKey = (bits: number, unit: number) => `${bits}:${unit}`;
+
+function indexSelections(
+  resources: StructuredRasterResource[],
+  logicalBase: number,
+  selections: StructuredRasterExportInput["selections"],
+  bindings: ReadonlyMap<number, readonly FamilyAlternative[]> | undefined,
 ) {
-  const resources = prepared.report.tables.flatMap((t) => t.resources),
-    seen = new Set<string>();
-  for (const selection of input.selections ?? []) {
+  if (selections === undefined) return undefined;
+  const resourcesByOffset = new Map<number, StructuredRasterResource>();
+  for (const resource of resources) {
+    const offset = resource.descriptorOffset + logicalBase;
+    if (!resourcesByOffset.has(offset)) resourcesByOffset.set(offset, resource);
+  }
+  const indexed = new Map<number, Set<string>>();
+  const admittedHypotheses = new Map<number, Set<string>>();
+  const seen = new Set<string>();
+  for (const selection of selections) {
     const key = JSON.stringify(selection);
     if (seen.has(key))
       throw invalid("selections", "Duplicate resource selection.");
     seen.add(key);
-    const r = resources.find(
-      (r) =>
-        r.descriptorOffset + prepared.logical.logicalBase ===
-        selection.descriptor_offset,
-    );
-    if (!r)
+    const resource = resourcesByOffset.get(selection.descriptor_offset);
+    if (!resource)
       throw invalid(
         "selections",
         "Descriptor selection is not an admitted resource.",
       );
-    if (selection.hypothesis) {
-      const h = selection.hypothesis;
-      const alternatives = prepared.family
-        ? registries.flatMap((c) =>
-            c.bindings.filter((b) => b.descriptorOffset === r.descriptorOffset),
-          )
-        : r.hypotheses;
-      if (
-        !alternatives.some(
-          (a) =>
-            a.bitsPerPixel === h.bits_per_pixel &&
-            a.offsetUnit === h.offset_unit,
-        )
-      )
-        throw invalid(
-          "selections",
-          "Hypothesis selection is not an admitted alternative.",
-        );
+    let explicit = indexed.get(selection.descriptor_offset);
+    if (explicit === undefined) {
+      explicit = new Set<string>();
+      indexed.set(selection.descriptor_offset, explicit);
     }
+    const h = selection.hypothesis;
+    if (h === undefined) continue;
+    let admitted = admittedHypotheses.get(resource.descriptorOffset);
+    if (admitted === undefined) {
+      const alternatives =
+        bindings === undefined
+          ? resource.hypotheses
+          : (bindings.get(resource.descriptorOffset) ?? []).map(({ b }) => b);
+      admitted = new Set(
+        alternatives.map((a) => hypothesisKey(a.bitsPerPixel, a.offsetUnit)),
+      );
+      admittedHypotheses.set(resource.descriptorOffset, admitted);
+    }
+    const selectedHypothesis = hypothesisKey(h.bits_per_pixel, h.offset_unit);
+    if (!admitted.has(selectedHypothesis))
+      throw invalid(
+        "selections",
+        "Hypothesis selection is not an admitted alternative.",
+      );
+    explicit.add(selectedHypothesis);
   }
+  return indexed;
+}
+
+type FamilyAlternative = {
+  c: RasterRegistryCandidate;
+  b: RasterRegistryCandidate["bindings"][number];
+};
+function indexFamilyBindings(registries: RasterRegistryCandidate[]) {
+  const indexed = new Map<number, FamilyAlternative[]>();
+  for (const c of registries)
+    for (const b of c.bindings)
+      appendToMapList(indexed, b.descriptorOffset, { c, b });
+  return indexed;
 }
 function genericPlan(
   r: StructuredRasterResource,
@@ -246,7 +272,16 @@ export function planExport(
       "Requested family analysis is unavailable; generic inference is not a substitute.",
     );
   const registries = selectExportRegistries(prepared, input);
-  validateSelections(prepared, input, registries);
+  const resources = prepared.report.tables.flatMap((table) => table.resources);
+  const bindings = prepared.family
+    ? indexFamilyBindings(registries)
+    : undefined;
+  const selections = indexSelections(
+    resources,
+    prepared.logical.logicalBase,
+    input.selections,
+    bindings,
+  );
   const plans: Plan[] = [];
   const push = (plan: Plan) => {
     if (plans.length >= RASTER_EXPORT_LIMITS.resource_outcomes)
@@ -256,20 +291,14 @@ export function planExport(
       );
     plans.push(plan);
   };
-  for (const r of prepared.report.tables.flatMap((t) => t.resources)) {
-    const offset = r.descriptorOffset + prepared.logical.logicalBase,
-      selections = input.selections?.filter(
-        (s) => s.descriptor_offset === offset,
-      );
-    if (input.selections && !selections?.length) continue;
-    const explicit =
-      selections?.flatMap((s) => (s.hypothesis ? [s.hypothesis] : [])) ?? [];
+  for (const r of resources) {
+    const offset = r.descriptorOffset + prepared.logical.logicalBase;
+    const explicit = selections?.get(offset);
+    if (selections !== undefined && explicit === undefined) continue;
     const matches = (a: { bitsPerPixel: number; offsetUnit: number }) =>
-      explicit.length === 0 ||
-      explicit.some(
-        (h) =>
-          h.bits_per_pixel === a.bitsPerPixel && h.offset_unit === a.offsetUnit,
-      );
+      explicit === undefined ||
+      explicit.size === 0 ||
+      explicit.has(hypothesisKey(a.bitsPerPixel, a.offsetUnit));
     const outcome: ExportOutcome = {
       descriptor_offset: offset,
       width: r.width,
@@ -283,13 +312,9 @@ export function planExport(
       discovery_status: r.status,
       files: {},
     };
-    if (prepared.family) {
-      const alternatives = registries.flatMap((c) =>
-        c.bindings
-          .filter(
-            (b) => b.descriptorOffset === r.descriptorOffset && matches(b),
-          )
-          .map((b) => ({ c, b })),
+    if (bindings !== undefined) {
+      const alternatives = (bindings.get(r.descriptorOffset) ?? []).filter(
+        ({ b }) => matches(b),
       );
       if (
         !alternatives.length ||
@@ -319,7 +344,7 @@ export function planExport(
       if (
         !hypotheses.length ||
         (hypotheses.length > 1 &&
-          explicit.length === 0 &&
+          (explicit?.size ?? 0) === 0 &&
           input.ambiguity === "skip")
       ) {
         push({

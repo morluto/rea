@@ -2,7 +2,6 @@ import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { elfFixedHeaderWidth } from "./elfFixedHeader.js";
 import { err, ok } from "./result.js";
 
-/** Fixed-header table words, before extended numbering or file-range admission. */
 export const readElfRawTableDeclarations = (
   bytes: Uint8Array,
   format: { readonly elfClass: 32 | 64; readonly byteOrder: "little" | "big" },

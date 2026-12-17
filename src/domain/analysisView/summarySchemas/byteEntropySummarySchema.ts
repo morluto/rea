@@ -16,7 +16,6 @@ export const byteEntropySummaryViewResultSchema = z.strictObject({
   parent_operation: z.literal("inspect_byte_entropy"),
 });
 
-/** One index page of the retained block or run series. */
 export const byteEntropyPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("byte-entropy"),

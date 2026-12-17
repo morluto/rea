@@ -208,7 +208,6 @@ it("refuses normalized ASAR name collisions without claiming changed bytes", asy
     await reader.close();
   }
 
-  // A genuine root change remains an integrity failure even with a collision.
   const changed = Buffer.from(bytes);
   changed[changed.length - 1] = (changed[changed.length - 1] ?? 0) ^ 1;
   await writeFile(archive, changed);
@@ -324,8 +323,6 @@ it.each(["file-first", "link-first"] as const)(
     const archive = join(root, "mixed.asar");
     const file = { size: 1, offset: "0" };
     const link = { link: "target.txt" };
-    // The reader orders raw names, so assigning kinds to each spelling
-    // exercises both encounter orders even on normalization-folding hosts.
     const files = {
       "cafe\u0301.txt": order === "file-first" ? file : link,
       "café.txt": order === "file-first" ? link : file,

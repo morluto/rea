@@ -6,7 +6,7 @@ import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
-import { elfFixedHeaderWidth } from "../elfFixedHeader.js";
+import { elfFixedHeaderWidth, requireElfMagic } from "../elfFixedHeader.js";
 import { readElfSectionHeader } from "../elfSectionHeader.js";
 import { readElfProgramHeader } from "../elfProgramHeader.js";
 import { observePeCoffFrame, PE_COFF_FRAME_BYTES } from "../peCoffHeader.js";
@@ -46,14 +46,9 @@ import {
 import { bufferByteSource, type ByteSource } from "../byteSource.js";
 import type { NativeDirectoryBudgets } from "./nativeStructureBudget.js";
 
-/** A borrowed positional source. Drivers own admission, cancellation and file identity. */
 export interface NativeReadRequest {
   readonly offset: number;
   readonly size: number;
-  /**
-   * When set, the driver decodes this section-name table and calls
-   * `fulfillSectionNames` before resuming. A byte read does not satisfy it.
-   */
   readonly sectionNames?: ElfSectionNameDecodeRequest;
   readonly fulfillSectionNames?: (result: ElfCompressedSectionResult) => void;
 }
@@ -70,14 +65,10 @@ export interface NativeSection {
   readonly link: number;
   readonly info: number;
   readonly entry_size: bigint;
-  /** `sh_addralign` for ELF. PE sections have no note alignment and use 1. */
   readonly alignment: bigint;
-  /** Declared stored bytes are present; compressed bytes are not decoded content. */
   readonly file_backed: boolean;
-  /** ELF SHF_COMPRESSED storage encoding; always false for PE sections. */
   readonly compressed: boolean;
 }
-/** Program header types retained for load, dynamic, hardening, and unwind consumers. */
 export const ELF_PT_NOTE = 4 as const;
 export const ELF_PT_INTERP = 3 as const;
 export const ELF_PT_GNU_EH_FRAME = 0x6474e550 as const;
@@ -95,7 +86,6 @@ type ElfProgramSpan = {
   readonly alignment: bigint;
 };
 
-/** Raw relevant program declarations; consumers own load/dynamic admission. */
 export type ElfProgramDeclaration =
   | ({ readonly type: 1 } & ElfProgramSpan)
   | ({ readonly type: 2; readonly header_offset: number } & ElfDynamicSegment)
@@ -114,7 +104,6 @@ export interface NativeSectionDirectory {
   readonly elf_os_abi: number | null;
   readonly flags: number;
   readonly section_names_limitation?: string;
-  /** Raw COFF symbol table declarations, present only for PE. */
   readonly pe_symbol_table?: {
     readonly offset: number;
     readonly count: number;
@@ -158,7 +147,6 @@ const directoryRequest = (
   return { offset: exact(offset), size: exact(size) };
 };
 
-/** One ELF interpretation for in-memory images and bounded descriptor-backed inspections. */
 export function* readElfSectionDirectory(
   fileSize: number,
   budgets: NativeDirectoryBudgets = {},
@@ -168,7 +156,8 @@ export function* readElfSectionDirectory(
   const maximumSourceAndDecodedNamesBytes = budgets.sourceAndDecodedNamesBytes;
   const request = (fileSize: number, offset: bigint, size: bigint) =>
     directoryRequest(fileSize, offset, size, structureBytes);
-  const prefix = yield request(fileSize, 0n, 16n);
+  const prefix = yield request(fileSize, 0n, BigInt(Math.min(fileSize, 16)));
+  requireElfMagic(prefix);
   const headerSize = elfFixedHeaderWidth(prefix[4] === 1 ? 32 : 64);
   const bytes = yield request(fileSize, 0n, BigInt(headerSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);
@@ -194,8 +183,6 @@ export function* readElfSectionDirectory(
       program_offset,
       BigInt(program_count) * BigInt(program_width),
     );
-    // At most one record per table entry, bounded before allocation by the
-    // max_structure_bytes table allowance and minimum 32/56-byte ELF record width.
     for (let index = 0; index < program_count; index++) {
       const at = index * program_width;
       const parsedProgram = readElfProgramHeader(
@@ -322,6 +309,16 @@ export function* readElfSectionDirectory(
       { name: string | null; state: NativeSection["name_state"] }
     >();
     let nameBytes = 0;
+    let lastDecodedName: { offset: number; text: string } | undefined;
+    const chargeNameScan = (bytes: number): void => {
+      nameBytes += bytes;
+      if (nameBytes > structureBytes)
+        throw nativeStructureFailure(
+          "Decoded ELF section names",
+          nameBytes,
+          structureBytes,
+        );
+    };
     for (let index = 0; index < count; index++) {
       const h = index * sectionWidth;
       const parsedSection = readElfSectionHeader(
@@ -337,30 +334,39 @@ export function* readElfSectionDirectory(
       if (names !== null) {
         let decoded = decodedNames.get(nameOffset);
         if (decoded === undefined) {
-          const observed = observeElfStringTableEntry(names, nameOffset, 65536);
-          nameBytes += observed.examinedBytes;
-          if (nameBytes > structureBytes)
-            throw nativeStructureFailure(
-              "Decoded ELF section names",
-              nameBytes,
-              structureBytes,
+          if (
+            lastDecodedName !== undefined &&
+            nameOffset >= lastDecodedName.offset &&
+            nameOffset <= lastDecodedName.offset + lastDecodedName.text.length
+          ) {
+            const start = nameOffset - lastDecodedName.offset;
+            chargeNameScan(lastDecodedName.text.length - start + 1);
+            decoded = {
+              name: lastDecodedName.text.slice(start),
+              state: "known",
+            };
+          } else {
+            const observed = observeElfStringTableEntry(
+              names,
+              nameOffset,
+              65536,
             );
-          decoded = {
-            name: elfStringTableText(observed),
-            state:
-              observed.state === "terminated"
-                ? "known"
-                : observed.state === "outside"
-                  ? "unavailable"
-                  : "truncated",
-          };
-          if (observed.state === "outside")
-            section_names_limitation ??=
-              "ELF section names are incomplete because a name offset is outside its string table";
-          else if (observed.state === "truncated")
-            section_names_limitation ??=
-              "ELF section names are unavailable because a name is not NUL-terminated";
-          if (observed.state !== "outside")
+            chargeNameScan(observed.examinedBytes);
+            if (observed.state === "terminated") {
+              const text = elfStringTableText(observed);
+              lastDecodedName = { offset: nameOffset, text };
+              decoded = { name: text, state: "known" };
+            } else if (observed.state === "outside") {
+              decoded = { name: null, state: "unavailable" };
+              section_names_limitation ??=
+                "ELF section names are incomplete because a name offset is outside its string table";
+            } else {
+              decoded = { name: null, state: "truncated" };
+              section_names_limitation ??=
+                "ELF section names are unavailable because a name is not NUL-terminated";
+            }
+          }
+          if (decoded.state !== "unavailable")
             decodedNames.set(nameOffset, decoded);
         }
         name_state = decoded.state;
@@ -415,15 +421,12 @@ export function* readPeSectionDirectory(
   const observed = evidence.windowsHeader;
   if (observed.state === "absent" || observed.state === "header-needed")
     return reject("MZ header does not declare a PE image");
-  // A signature already observed in the DOS prefix establishes the layout
-  // limitation even when the later COFF record is truncated.
   if (observed.state === "declared" && observed.signature === "PE") {
     const limitation = mzWindowsHeaderLayoutLimitation(observed);
     if (limitation !== undefined)
       throw new BinaryFormatFailure("unsupported", limitation);
   }
   const pe = observed.offset;
-  // Native sections require a complete PE frame before decoding its fields.
   request(fileSize, BigInt(pe), BigInt(PE_COFF_FRAME_BYTES));
   const frame = yield* observePeCoffFrame(dos.bytes, fileSize, evidence);
   if (frame.kind !== "pe") return reject("PE signature is invalid");
@@ -552,11 +555,6 @@ const projectDirectoryFrameAllowance = (
   throw cause;
 };
 
-/**
- * Borrow ELF bytes. `operation` names the public refusal when a compressed
- * section-name table exceeds `zstd.max_frames`, so every caller projects that
- * adjustable limit instead of an I/O or adapter failure.
- */
 export const readElfDirectoryFromBuffer = (
   bytes: Buffer,
   operation: string,
@@ -572,10 +570,6 @@ export const readElfDirectoryFromBuffer = (
   }
 };
 
-/**
- * Same directory as {@link readElfDirectoryFromBuffer}. Compressed section
- * names yield through `pause` so the caller's abort signal can land.
- */
 export const readElfDirectoryFromBufferCooperative = async (
   bytes: Buffer,
   pause: ZstandardFramePause,
@@ -620,10 +614,6 @@ const driveElfDirectoryFromSource = async (
   return next.value;
 };
 
-/**
- * Same directory as {@link readElfDirectoryFromBufferCooperative}, reading only
- * the header, program/section tables, and section-name table from `source`.
- */
 export const readElfDirectoryFromReader = async (
   source: ByteSource,
   pause: ZstandardFramePause,
@@ -639,7 +629,6 @@ export const readElfDirectoryFromReader = async (
   }
 };
 
-/** Reject a program or section payload the declared tables place outside these bytes. */
 export const assertElfDeclaredRangesFromBuffer = (bytes: Buffer): void => {
   const checked = driveFromBuffer(
     bytes,
@@ -648,7 +637,6 @@ export const assertElfDeclaredRangesFromBuffer = (bytes: Buffer): void => {
   if (!checked.ok) reject(checked.error);
 };
 
-/** Same declared-range check over a random-access source without buffering the full image. */
 export const assertElfDeclaredRangesFromReader = async (
   source: ByteSource,
 ): Promise<void> => {

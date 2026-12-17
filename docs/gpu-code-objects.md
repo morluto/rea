@@ -251,23 +251,28 @@ workflow. Inventory then reads bounded native directories and bundle headers;
 CCOB requires decompression to find its inner directory. Kernel analysis reads
 selected payloads. `bytes_read` includes hashing and later descriptor reads.
 
-| Resource                                                                                      | Default | Per-call parameter (range)          |
-| --------------------------------------------------------------------------------------------- | ------- | ----------------------------------- |
-| Active inspections                                                                            | 1       | Fixed (`measuredExhaustion`)        |
-| Each input or output buffer                                                                   | 128 MiB | `max_object_bytes` (1..128 MiB)     |
-| Payload input, decoded output, native-section and AMDGPU note/structure reads, per inspection | 512 MiB | `max_work_bytes` (1..512 MiB)       |
-| Retained facts, including selected PTX and Clang directories                                  | 16 MiB  | `max_report_bytes` (1..16 MiB)      |
-| Native tables; decoded section names (each)                                                   | 16 MiB  | `max_structure_bytes` (64..512 MiB) |
-| AMDGPU ELF note source bytes                                                                  | 8 MiB   | `max_metadata_bytes` (1..8 MiB)     |
-| Standalone PTX recognition scan                                                               | 16 MiB  | `max_report_bytes` (1..16 MiB)      |
-| Clang entries, PTX kernels/parameters, AMDGPU container entries                               | 65,536  | `max_parser_entries` (1..65,536)    |
-| Tokens per PTX parameter declaration                                                          | 128     | Fixed syntax limit                  |
-| CUDA ELF record/symbol visits; AMDGPU aggregate values                                        | 262,144 | `max_parser_visits` (1..262,144)    |
-| Clang bundle ID, PTX token, AMDGPU string/binary scalar                                       | 65,536  | `max_token_bytes` (1..65,536)       |
-| CUDA ELF cumulative metadata section reads                                                    | 128 MiB | `max_object_bytes` (1..128 MiB)     |
-| CUDA ELF temporary index facts (serialized-size accounting)                                   | 16 MiB  | `max_report_bytes` (1..16 MiB)      |
-| Container / AMDGPU MessagePack nesting depth                                                  | 8 / 32  | Fixed (`representation` allowance)  |
-| Response page                                                                                 | 1 MiB   | Fixed MCP response page budget      |
+| Resource                                                                                      | Default | Per-call parameter (range)           |
+| --------------------------------------------------------------------------------------------- | ------- | ------------------------------------ |
+| Active inspections                                                                            | 1       | Fixed (`measuredExhaustion`)         |
+| Each input or output buffer                                                                   | 128 MiB | `max_object_bytes` (1..128 MiB)      |
+| Payload input, decoded output, native-section and AMDGPU note/structure reads, per inspection | 512 MiB | `max_work_bytes` (1..512 MiB)        |
+| Retained facts, including selected PTX and Clang directories                                  | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
+| Native tables; decoded section names (each)                                                   | 16 MiB  | `max_structure_bytes` (64..512 MiB)  |
+| AMDGPU ELF note source bytes                                                                  | 8 MiB   | `max_metadata_bytes` (1..8 MiB)      |
+| Standalone PTX recognition scan                                                               | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
+| Clang entries, PTX kernels/parameters, AMDGPU container entries                               | 65,536  | `max_parser_entries` (1..65,536)     |
+| Tokens per PTX parameter declaration                                                          | 128     | Fixed syntax limit                   |
+| CUDA ELF record/symbol visits; AMDGPU aggregate values                                        | 262,144 | `max_parser_visits` (1..262,144)     |
+| Clang bundle ID, PTX token, AMDGPU string/binary scalar                                       | 65,536  | `max_token_bytes` (1..65,536)        |
+| CUDA ELF cumulative metadata section reads                                                    | 128 MiB | `max_object_bytes` (1..128 MiB)      |
+| CUDA ELF temporary index facts (serialized-size accounting)                                   | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
+| Container / AMDGPU MessagePack nesting depth                                                  | 8 / 32  | Fixed (`representation` allowance)   |
+| Retained view page                                                                            | 1 MiB   | Page target with single-row fallback |
+
+A retained GPU view returns an oversized row on its own and gives the next
+offset when more rows match. MCP's separate response limit still applies. If a
+page exceeds that limit, read or export the complete parent Evidence using its
+retained Evidence ID.
 
 Payload work is reserved before reading or allocating, and a capacity refusal
 does not reread an aliased payload. Top-level container/report/directory/ID

@@ -214,16 +214,7 @@ it("attributes native Evidence to exact observations on the owning side", () => 
   const leftNativeB2 = nativeEvidence(bDigest, 3);
   const rightNativeA = nativeEvidence("0".repeat(64), 4);
   const result = compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: leftEvidenceId,
-      rootArtifactSha256: LEFT_SHA,
-      graph: left,
-    },
-    right: {
-      evidenceId: rightEvidenceId,
-      rootArtifactSha256: RIGHT_SHA,
-      graph: right,
-    },
+    ...graphComparisonInput(left, right),
     leftNativeEvidence: [leftNativeA, leftNativeB, leftNativeB2],
     rightNativeEvidence: [
       rightNativeA,

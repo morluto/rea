@@ -27,12 +27,14 @@ import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
 const ENVIRONMENT = { PATH: process.env.PATH };
 const COMPLETE_CLI_IMPORT = "REA_TEST_CLI_ENTRY_RESOLVED";
+const RESULT_OUTPUT_IMPORT = "REA_TEST_CLI_RESULT_OUTPUT_RESOLVED";
 const monitorCompleteCli = (recording?: Readonly<Record<string, string>>) =>
   `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
 registerHooks({ resolve(specifier, context, next) {
   const resolved = next(specifier, context);
   if (resolved.url.endsWith("/dist/cli-runtime/cli.js")) process.stderr.write(${JSON.stringify(`${COMPLETE_CLI_IMPORT}\n`)});
+  if (resolved.url.endsWith("/dist/cli-runtime/cliResultOutput.js")) process.stderr.write(${JSON.stringify(`${RESULT_OUTPUT_IMPORT}\n`)});
   return resolved;
 }, load(url, context, next) {
   const recording = ${JSON.stringify(recording ?? null)};
@@ -154,10 +156,14 @@ describe("lazy CLI execution", () => {
       expect(lazy.exitCode, lazy.stderr).toBe(0);
       expect(JSON.parse(lazy.stdout)).toMatchObject({ sessions: [] });
       expect(lazy.stderr).not.toContain(COMPLETE_CLI_IMPORT);
-      const version = await run(["--version"]);
-      expect(version.exitCode, version.stderr).toBe(0);
-      expect(version.stdout).toBe(`${PRODUCT_IDENTITY.packageVersion}\n`);
-      expect(version.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      expect(lazy.stderr).toContain(RESULT_OUTPUT_IMPORT);
+      for (const args of [["--version"], ["--version", "--timings"]]) {
+        const version = await run(args);
+        expect(version.exitCode, version.stderr).toBe(0);
+        expect(version.stdout).toBe(`${PRODUCT_IDENTITY.packageVersion}\n`);
+        expect(version.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+        expect(version.stderr).not.toContain(RESULT_OUTPUT_IMPORT);
+      }
       const retired = await run(["doctor", "--mcp", "--json", "--full-output"]);
       expect(retired.exitCode, retired.stderr).toBe(1);
       expect(JSON.parse(retired.stdout)).toMatchObject({
@@ -194,9 +200,6 @@ describe("lazy CLI execution", () => {
   processTest(
     "rejects each registrar's command the same way in a fresh lazy process",
     async ({ processes }) => {
-      // In-process comparisons share every module the complete CLI imported.
-      // A fresh process loads only the selected registrar, so it exposes one
-      // that relies on another module's import-time setup.
       const recorded = await recordedRegistrations();
       const firstNames = new Map<string, string>();
       for (const [name, id] of Object.entries(recorded))
@@ -206,7 +209,6 @@ describe("lazy CLI execution", () => {
       );
       const home = await createTestTempDirectory("rea-cli-lazy-fresh-");
       const complete = createCli(ENVIRONMENT);
-      // An unknown option is rejected before any command handler runs.
       const invocation = (name: string) => [
         name,
         "--rea-test-unknown-option",
@@ -244,7 +246,6 @@ describe("lazy CLI execution", () => {
             diagnostics.set(name, diagnostic);
           }),
         );
-      // The in-process fixture restores shared process.exitCode after each call.
       for (const name of names) {
         const expected = await serveInProcessCli(complete, invocation(name));
         expect(expected.exitCode, name).toBe(1);

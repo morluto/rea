@@ -80,10 +80,21 @@ export class RasterExportPublication {
     observation: (value: T) => Evidence,
     signal?: AbortSignal,
     maxBytes = DEFAULT_RASTER_EXPORT_BYTES,
+    admittedScope?: ArtifactResourceScope,
   ): Promise<T> {
-    return this.resources.run(() =>
-      this.publishOwned(destination, produce, observation, signal, maxBytes),
-    );
+    const publish = () =>
+      this.publishOwned(
+        destination,
+        produce,
+        observation,
+        signal,
+        maxBytes,
+        admittedScope ?? this.resources,
+      );
+    // The export service holds shared admission from source read through commit.
+    return admittedScope === undefined
+      ? this.resources.run(publish)
+      : publish();
   }
   private async publishOwned<T>(
     destination: string,
@@ -91,6 +102,7 @@ export class RasterExportPublication {
     observation: (value: T) => Evidence,
     signal: AbortSignal | undefined,
     maxBytes: number,
+    resources: ArtifactResourceScope,
   ): Promise<T> {
     let tree: SafeOutputTree | undefined, receipt: T | undefined;
     let committing = false;
@@ -147,7 +159,7 @@ export class RasterExportPublication {
           },
         );
         if (lease) {
-          this.resources.retain({
+          resources.retain({
             kind: "lease",
             resource: destination,
             lease,

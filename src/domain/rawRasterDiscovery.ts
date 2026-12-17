@@ -1,3 +1,4 @@
+import { RasterControlError } from "./rasterControlError.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 /** Bounded, format-agnostic raw raster hypotheses. Scores are not probabilities. */
 export interface RawRasterDiscoveryOptions {
@@ -54,7 +55,10 @@ function integer(
   max: number,
 ): number {
   if (!Number.isSafeInteger(value) || value < min || value > max)
-    throw new RangeError(`${name} must be an integer in ${min}..${max}`);
+    throw new RasterControlError(
+      [name],
+      `${name} must be an integer in ${min}..${max}`,
+    );
   return value;
 }
 /** Validates all budgets before inspecting bytes; no decoding or RGBA allocation.
@@ -219,7 +223,10 @@ function prepareSearch(byteLength: number, options: RawRasterDiscoveryOptions) {
   };
   const minScore = options.minScore ?? 0.5;
   if (!Number.isFinite(minScore) || minScore < 0 || minScore > 1)
-    throw new RangeError("minScore must be finite in 0..1");
+    throw new RasterControlError(
+      ["minScore"],
+      "minScore must be finite in 0..1",
+    );
   const widths = dimensions(
     options.widths ?? [
       16, 24, 32, 48, 64, 96, 128, 160, 240, 256, 320, 480, 640,
@@ -232,7 +239,7 @@ function prepareSearch(byteLength: number, options: RawRasterDiscoveryOptions) {
   ];
   integer(formats.length, "format count", 1, 3);
   if (formats.some((f) => !Object.hasOwn(channels, f)))
-    throw new RangeError("Unsupported discovery format");
+    throw new RasterControlError(["formats"], "Unsupported discovery format");
   const maxHypotheses = integer(
     options.maxHypotheses ?? 20000,
     "maxHypotheses",

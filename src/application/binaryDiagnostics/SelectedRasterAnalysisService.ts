@@ -66,7 +66,6 @@ export class SelectedRasterAnalysisService<
   ) {
     this.operations = resources;
     this.reader = new SelectedRasterSnapshotReader(files, undefined, platform);
-    this.operations.addCloseHook(() => this.reader.close());
   }
   close(): Promise<void> {
     return this.operations.close();
@@ -173,6 +172,7 @@ export class SelectedRasterAnalysisService<
           return report.success ? evidenceFromReport(report.data) : undefined;
         },
       },
+      this.operations,
     );
     if (!result.ok) return result;
     await setImmediate();

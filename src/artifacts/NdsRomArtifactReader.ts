@@ -1,4 +1,3 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
   NDS_DIRECTORY_DEPTH_LIMIT,
@@ -17,20 +16,14 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
-  positionalRegionEntry,
+  budgetedPositionalEntries,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Nintendo DS cartridge ROM: the ARM9 and ARM7 binaries, overlay files and
- * the NitroROM filesystem listed as stored byte ranges. Nothing is decrypted,
- * decompressed or executed.
- */
 export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> {
   override readonly format = "nds" as const;
 
@@ -121,31 +114,11 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
       }
       throw cause;
     }
-    // Distinct FAT IDs may share one carrier range; every listed member is
-    // hashed and extractable separately, so admit aggregate readable bytes
-    // before building entries or reading member content.
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let declaredBytes = 0n;
-    for (const region of layout.regions) declaredBytes += BigInt(region.length);
-    if (declaredBytes > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
-    const entries = layout.regions.map((region) =>
-      positionalRegionEntry(region, "nds", region.metadata),
+    return budgetedPositionalEntries(
+      layout,
+      this.format,
+      fileSize,
+      this.expandedBytes,
     );
-    return {
-      entries,
-      coverage: {
-        status: layout.complete ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
-      formatMetadata: layout.metadata,
-    };
   }
 }

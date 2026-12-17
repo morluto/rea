@@ -30,7 +30,6 @@ describe("REA's CLI command table", () => {
         },
       },
     ]);
-    // `--kind procedures` chooses another operation.
     expect(entry("search").operations).toEqual([
       { name: "search_strings", flags: expect.any(Object) },
       { name: "open_binary", flags: expect.any(Object) },
@@ -44,7 +43,6 @@ describe("REA's CLI command table", () => {
       "procedure_pseudo_code",
       "open_binary",
     ]);
-    // The overview route opens its target the same way.
     expect(
       entry("analyze").operations.find(({ name }) => name === "open_binary")
         ?.flags,
@@ -72,8 +70,6 @@ describe("REA's CLI command table", () => {
   it("flags every contract field an option sets: grouped fields and named selectors", () => {
     const flags = (command: string, operation: string) =>
       entry(command).operations.find(({ name }) => name === operation)?.flags;
-    // One JSON option supplies each field of its group; the group's CLI key
-    // is not a contract field.
     const jni = flags(
       "inspect-android-jni-bindings",
       "inspect_android_jni_bindings",
@@ -86,7 +82,6 @@ describe("REA's CLI command table", () => {
       library_paths: "--query",
     });
     expect(jni).not.toHaveProperty("query");
-    // A positional selector is also set by its named option.
     expect(flags("function", "analyze_function")).toMatchObject({
       procedure: "--procedure",
     });

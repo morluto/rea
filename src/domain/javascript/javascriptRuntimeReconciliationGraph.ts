@@ -18,8 +18,11 @@ import {
   type Known,
 } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import {
+  sortByStringKey,
+  uniqueSorted,
+  uniqueSortedBy,
+} from "../canonicalOrdering.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
 interface ReconciledGraphInput {
@@ -31,25 +34,17 @@ interface ReconciledGraphInput {
 }
 
 interface GraphCoverageFacts {
-  /** Projection plus source omissions; unknown when any source cannot count. */
   readonly omissions: Known<number>;
   readonly inputCoverage: ReturnType<typeof reconciliationInputCoverage>;
   readonly outputTruncated: boolean;
 }
 
-/** What the static graphs and passive captures establish about their coverage. */
 export type ReconciliationInputStatus =
   | "complete"
   | "partial"
   | "truncated"
   | "unknown";
 
-/**
- * The one reading of reconciliation input coverage. Bounded captures report
- * only known gaps; a static graph whose producer could not tell or could not
- * run makes the inputs unknown, which wins over a known truncation.
- * `truncated` keeps a known input truncation even when the status is unknown.
- */
 export const reconciliationInputCoverage = (
   input: Pick<ReconciledGraphInput, "layers" | "captures">,
 ): {
@@ -79,14 +74,12 @@ export const reconciliationInputCoverage = (
   };
 };
 
-/** Combined graph, input coverage and omissions introduced during projection. */
 export interface ReconciledApplicationGraphProjection {
   readonly graph: JavaScriptApplicationGraph;
   readonly omittedGraphItems: number;
   readonly inputCoverage: GraphCoverageFacts["inputCoverage"];
 }
 
-/** Merge source graphs, runtime nodes, and inferred mappings into one valid JAG. */
 export const buildReconciledApplicationGraph = (
   input: ReconciledGraphInput,
 ): ReconciledApplicationGraphProjection => {
@@ -146,9 +139,7 @@ const projectGraphContent = (
   readonly edges: ApplicationEdge[];
 } => {
   const rootNodeIds = preferredRootIds(input);
-  const retainedNodes = [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
+  const retainedNodes = sortByStringKey([...nodes], "node_id");
   const retainedIds = new Set(retainedNodes.map(({ node_id: id }) => id));
   const retainedEdges = uniqueSortedBy(edges, ({ edge_id }) => edge_id).filter(
     ({ source_node_id: source, target_node_id: target }) =>

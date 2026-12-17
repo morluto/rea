@@ -43,12 +43,8 @@ export class StructuredRasterExportService {
     resources?: ArtifactResourceScope,
     private readonly publication = new RasterExportPublication(),
   ) {
-    // The caller scope owns the entire export, not only source acquisition.
-    // The reader needs an inner scope so closing the owner cannot recurse.
     this.operations = resources ?? new ArtifactResourceScope();
     this.reader = new SelectedRasterSnapshotReader(files);
-    this.operations.addCloseHook(() => this.publication.close());
-    this.operations.addCloseHook(() => this.reader.close());
   }
   close(): Promise<void> {
     return this.operations.close();
@@ -89,6 +85,7 @@ export class StructuredRasterExportService {
       RASTER_EXPORT_OPERATION,
       (s) => s,
       { signal: options?.signal },
+      this.operations,
     );
     if (!read.ok) return read;
     const snapshot = read.value;
@@ -157,6 +154,7 @@ export class StructuredRasterExportService {
         evidence,
         options?.signal,
         input.max_output_bytes,
+        this.operations,
       );
       return ok(evidence(result));
     } catch (cause) {

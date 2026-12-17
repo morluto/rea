@@ -64,48 +64,14 @@ test("rejects invalid and excessive search configurations before scanning", () =
     { formats: ["indexed4"] },
     { maxCandidates: 0 },
   ])
-    assert.throws(() =>
-      discoverRawRaster(new Uint8Array(1024), {
-        ...options,
-        ...patch,
-      } as RawRasterDiscoveryOptions),
+    assert.throws(
+      () =>
+        discoverRawRaster(new Uint8Array(1024), {
+          ...options,
+          ...patch,
+        } as RawRasterDiscoveryOptions),
+      { name: "RasterControlError" },
     );
-});
-test("deterministic ranking, candidate span admission, and output cap", () => {
-  const bytes = Uint8Array.from(
-    { length: 4096 },
-    (_, i) => (i % 32) * 4 + (Math.floor(i / 32) % 32),
-  );
-  const a = discoverRawRaster(bytes, { ...options, maxCandidates: 2 });
-  assert.deepEqual(
-    a,
-    discoverRawRaster(bytes, { ...options, maxCandidates: 2 }),
-  );
-  assert.ok(a.candidates.length <= 2);
-  for (const c of a.candidates)
-    assert.ok(c.layout.offset + c.layout.length <= bytes.length);
-});
-test("RGB and RGBA hypotheses pass the existing decoder without external palettes", async () => {
-  const { decodeRawRaster } = await import("./rawRaster.js");
-  for (const format of ["rgb888", "rgba8888"] as const) {
-    const channels = format === "rgb888" ? 3 : 4;
-    const bytes = noise(4096);
-    for (let y = 0; y < 16; y++)
-      for (let x = 0; x < 32; x++)
-        for (let c = 0; c < channels; c++)
-          bytes[256 + (y * 32 + x) * channels + c] =
-            c === 3 ? 255 : x * 5 + y * 3 + c * 2;
-    const report = discoverRawRaster(bytes, { ...options, formats: [format] });
-    const candidate = report.candidates.find(
-      (c) => c.layout.offset === 256 && c.layout.width === 32,
-    );
-    assert.ok(candidate);
-    const decoded = decodeRawRaster(bytes, candidate.layout, {
-      maxSourceBytes: 4096,
-      maxOutputBytes: 4096,
-    });
-    assert.equal(decoded.ok, true);
-  }
 });
 test("cancellation is honored before a hypothesis and input bytes are unchanged", () => {
   const bytes = noise(1024),

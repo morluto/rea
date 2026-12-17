@@ -71,8 +71,6 @@ const createPcapToolFixture = async (root: string) => {
   return { path, marker, environment };
 };
 
-// Native tools are emulated here; this proves the production CLI/MCP boundary,
-// retention and paging, not Wireshark's real dissector semantics.
 it.runIf(process.platform === "linux")(
   "retains every fact and pages late DNS/SNI rows after source deletion without another tool launch",
   async () => {

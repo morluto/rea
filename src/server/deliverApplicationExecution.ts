@@ -9,13 +9,12 @@ import type {
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { ok } from "../domain/result.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 
-/** The session records an application workflow's delivery reads and writes. */
 export interface ApplicationExecutionRecords {
   readonly evidenceById?: EvidenceLookup | undefined;
   readonly recordEvidence?: EvidenceWriter["recordEvidence"] | undefined;
@@ -24,13 +23,6 @@ export interface ApplicationExecutionRecords {
     | undefined;
 }
 
-/**
- * Stage an optional caller-selected view against the completed parent, then
- * commit its sources and the parent (with its residual unknown) and deliver.
- * A request cancelled before commit leaves the session unchanged; a delivered
- * view that does not fit names the retained parent and a smaller page
- * instead of its own record.
- */
 export const deliverApplicationExecution = async (
   delivery: ToolResultDelivery,
   records: ApplicationExecutionRecords,
@@ -56,7 +48,7 @@ export const deliverApplicationExecution = async (
           delivery.agentBudgetSeed,
         );
   await setImmediate();
-  if (signal.aborted)
+  if (isAborted(signal))
     return delivery.toErrorToolResult(
       cancelledBy(contract.name, signal),
       contract.returnsTargetContent,

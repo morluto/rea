@@ -1,3 +1,4 @@
+import { RasterControlError } from "../../domain/rasterControlError.js";
 import {
   rasterThumbnailDimensions,
   rasterSampleCoordinate,
@@ -27,7 +28,10 @@ const boundedInteger = (
   label: string,
 ) => {
   if (!Number.isSafeInteger(value) || value < min || value > max)
-    throw new RangeError(`${label} must be an integer in ${min}..${max}`);
+    throw new RasterControlError(
+      [label],
+      `${label} must be an integer in ${min}..${max}`,
+    );
   return value;
 };
 /** Bounded nearest-neighbour diagnostic view of packed indices, not a color
@@ -50,10 +54,14 @@ export function renderIndexThumbnail(
   const side = boundedInteger(maxSide, 1, 128, "maxSide");
   const bits = layout.bitsPerPixel;
   if (![1, 2, 4, 8].includes(bits))
-    throw new RangeError("Only packed 1/2/4/8-bit indices can be previewed");
+    throw new RasterControlError(
+      ["bitsPerPixel"],
+      "Only packed 1/2/4/8-bit indices can be previewed",
+    );
   const stride = Math.ceil((width * bits) / 8);
   if (stride * height > bytes.length - offset)
-    throw new RangeError(
+    throw new RasterControlError(
+      ["payloadOffset"],
       "Index payload is not fully covered by the supplied bytes",
     );
   const { width: outputWidth, height: outputHeight } =

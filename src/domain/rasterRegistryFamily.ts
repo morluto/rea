@@ -1,3 +1,4 @@
+import { RasterControlError } from "./rasterControlError.js";
 import { RasterCoverageIndex } from "./rasterCoverage.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { MAX_RASTER_LOGICAL_SEGMENTS } from "./rasterLogicalSegments.js";
@@ -348,19 +349,31 @@ export function discoverRasterRegistryFamily(
 ): RasterRegistryFamilyReport {
   signal?.throwIfAborted();
   const maxWork = options.maxWork ?? 10000000;
+  if (bytes.length < 1 || bytes.length > 16 * 1024 * 1024)
+    throw new RasterControlError(["bytes"], "Invalid family byte length");
+  if (coverage.length > MAX_RASTER_LOGICAL_SEGMENTS)
+    throw new RasterControlError(["coverage"], "Invalid family coverage count");
   if (
-    bytes.length < 1 ||
-    bytes.length > 16 * 1024 * 1024 ||
-    coverage.length > MAX_RASTER_LOGICAL_SEGMENTS ||
     report.tables.length > 128 ||
-    report.tables.reduce((n, t) => n + t.resources.length, 0) > 4096 ||
-    !Number.isSafeInteger(maxWork) ||
-    maxWork < 1 ||
-    maxWork > 50000000
+    report.tables.reduce((n, t) => n + t.resources.length, 0) > 4096
   )
-    throw new RangeError("Invalid family input or work budget");
+    throw new RasterControlError(
+      ["report", "tables"],
+      "Invalid family table or resource count",
+    );
+  if (!Number.isSafeInteger(maxWork) || maxWork < 1 || maxWork > 50000000)
+    throw new RasterControlError(
+      ["family_max_work"],
+      "Invalid family work budget",
+    );
   const preparedCoverage = RasterCoverageIndex.prepare(bytes.length, coverage);
-  if (!preparedCoverage.ok) throw new RangeError("Invalid family coverage");
+  if (!preparedCoverage.ok) {
+    const { index, field } = preparedCoverage.error;
+    throw new RasterControlError(
+      ["coverage", String(index), field],
+      "Invalid family coverage",
+    );
+  }
   const covered = (offset: number, length: number) =>
     preparedCoverage.value.covers(offset, length);
   const result: RasterRegistryFamilyReport = {

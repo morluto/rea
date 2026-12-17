@@ -10,7 +10,6 @@ import {
   type RustBinary,
 } from "../rust/rustBinary.js";
 import { ok } from "../result.js";
-import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -25,16 +24,14 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES,
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
-import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
 
-/** Unknowns owned by the Rust binary view. Other projections reuse them. */
 export const rustBinaryUnknowns = (
   report: RustBinary,
 ): {
@@ -140,7 +137,6 @@ const summarize = (
   };
 };
 
-/** Query owner-normalized facts without reopening a source or walking dependency paths. */
 export const projectRustBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -186,13 +182,7 @@ export const projectRustBinaryView = (
     collection: Collection,
     { items, coverage }: { items: Row[]; coverage: Coverage },
   ) => {
-    // Only empty and single-row pages can bypass the selector's byte check.
-    // The row may exceed the allowance, but the surrounding page must fit.
-    if (
-      items.length <= 1 &&
-      viewPageBytesWithDigest({ ...envelope, coverage } as JsonValue) >
-        ANALYSIS_VIEW_PAGE_BYTES
-    )
+    if (fallbackEnvelopeTooLarge(items.length, envelope, coverage))
       return analysisViewPageTooLarge(
         parent.evidenceId,
         "The Rust view exceeds the page byte allowance before adding any rows.",

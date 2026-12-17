@@ -68,6 +68,7 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -84,13 +85,8 @@ const OPERATION = "decode_signal_recording";
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
-/** Signal decoding runs only on Linux; discovery and execution share this check. */
 export { sigrokHostSupported };
 
-/**
- * A nonzero version probe ran under the resource limiter, so the status is not
- * attributed to sigrok-cli alone.
- */
 class UnattributedVersionProbeFailure extends Error {
   readonly statusOwner = "limiter-or-tool" as const;
 
@@ -102,7 +98,6 @@ class UnattributedVersionProbeFailure extends Error {
   }
 }
 
-/** Decode selected recordings only, retaining cleanup ownership across failures. */
 export class SigrokRecordingProvider implements SignalRecordingPort {
   readonly #resources: ArtifactAnalysisResources;
   constructor(
@@ -152,9 +147,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
     input: DecodeSignalRecordingInput | InspectSignalDecodersInput,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    // Decoding and decoder discovery share the session-adjustable output
-    // budget. An invalid launch seed is refused inside the cleanup boundary
-    // below, after retained cleanup is retried.
     const output = resolveProducerOutputBytes(
       input.producer_limits?.output_bytes,
       this.environment,
@@ -172,7 +164,7 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
     let root: ArtifactAnalysisRuntime | undefined;
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       await this.#resources.release();
       if (!output.ok) throw output.error;
@@ -217,13 +209,10 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
       phase = "workspace";
       root = await this.createRuntime();
       this.#resources.retain(root, undefined);
-      // The private root is fresh; reuse the basename so its parser-relevant
-      // suffix is preserved without growing a valid source name.
       const snapshotName = "path" in input ? basename(input.path) : "recording";
       const snapshotPath = join(root.path, snapshotName);
       const execute = async (
         args: readonly string[],
-        // Caller selectors this command loads; their refusals are input errors.
         selection?: SigrokSelection,
       ) => {
         capturedOutput = undefined;
@@ -291,8 +280,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
               },
             },
           );
-        // Selected-channel and input-option refusals can be diagnostics rather
-        // than process failures: fallback annotations may still exit successfully.
         const rejection =
           selection === undefined
             ? undefined
@@ -303,7 +290,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
             { capturedOutput, userMessage: rejection.message },
             [rejection],
           );
-        // The probe runs under the limiter, so either program may own the status.
         if (output.exitCode !== 0 && phase === "configuration")
           throw new UnattributedVersionProbeFailure();
         if (output.exitCode !== 0)
@@ -389,8 +375,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         phase = "producer";
         const args = [
           "--dont-scan",
-          // An explicit relative path preserves filename hints while keeping
-          // a recording named "-" distinct from sigrok's stdin operand.
           `--input-file=./${snapshotName}`,
           `--protocol-decoders=${input.decoders}`,
           "--protocol-decoder-samplenum",

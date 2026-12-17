@@ -122,7 +122,12 @@ it("rejects malformed grammar, budgets, coverage and cancelled work", () => {
     discoverStructuredRasters(bytes, {
       coverage: [{ offset: bytes.length, length: 1 }],
     }),
-  ).toThrow(/Coverage extends beyond materialized bytes/u);
+  ).toThrow(
+    expect.objectContaining({
+      name: "StructuredRasterControlError",
+      fieldPath: ["coverage", "0", "range"],
+    }),
+  );
   const controller = new AbortController();
   controller.abort();
   expect(() => discoverStructuredRasters(bytes, {}, controller.signal)).toThrow(

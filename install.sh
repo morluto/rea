@@ -111,7 +111,6 @@ main() {
 
   platform="$(uname -s)"
   [ "$platform" = "Darwin" ] || [ "$platform" = "Linux" ] || fail "REA supports macOS and selected 64-bit Linux distributions."
-  command -v curl >/dev/null 2>&1 || fail "curl is required. Install curl, then rerun this installer."
   command -v node >/dev/null 2>&1 || fail "Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+ is required; install it from https://nodejs.org and retry."
   command -v npm >/dev/null 2>&1 || fail "npm is required; install it with Node.js and retry."
 
@@ -130,6 +129,7 @@ main() {
   if [ "$version_requested" = true ] || [ -n "$version" ]; then
     matches "$version" "^${version_pattern}$" || fail "version must be an exact semantic version."
   else
+    command -v curl >/dev/null 2>&1 || fail "curl is required to look up the latest REA release. Install curl or pass --version VERSION, then retry."
     release_json="$(curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPOSITORY/releases/latest")" || fail "the latest REA release could not be resolved. Check network access or pass --version VERSION, then retry."
     tag="$(printf '%s' "$release_json" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const v=JSON.parse(s).tag_name;if(typeof v!=="string")process.exit(1);process.stdout.write(v)})' 2>/dev/null)" || fail "the release response was invalid. Retry later or pass --version VERSION."
     matches "$tag" "^rea-agents-(${version_pattern})$" || fail "the latest release tag was invalid. Retry later or pass --version VERSION."
@@ -174,11 +174,23 @@ main() {
   [ "$installed_version" = "$version" ] || fail "installed version $installed_version does not match $version. Reinstall the requested version, then retry."
 
   printf 'REA %s is installed.\n' "$version"
-  if [ "$start_setup" = true ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ -t 1 ] && [ -t 2 ]; then
+  resolved_rea="$(command -v rea || true)"
+  if [ -z "$resolved_rea" ]; then
+    printf 'NOTE: the installed command is not on PATH: %s\n' "$install_bin"
+    printf 'Add %s to PATH to run rea without a path.\n' "$(dirname "$install_bin")"
+  elif ! [ "$resolved_rea" -ef "$install_bin" ]; then
+    printf 'NOTE: bare rea resolves to %s instead of the new installation.\n' "$resolved_rea"
+    printf 'Run %q to use the new version.\n' "$install_bin"
+  fi
+  # Inherited terminal streams do not guarantee a controlling terminal.
+  # Open it once and reuse that descriptor for setup if it is available.
+  if [ "$start_setup" = true ] && [ -t 1 ] && [ -t 2 ] &&
+    { exec 3<>/dev/tty; } 2>/dev/null; then
     printf 'Starting REA setup...\n'
-    "$install_bin" setup </dev/tty >/dev/tty
+    "$install_bin" setup <&3 >&3 3>&-
+    exec 3>&-
   else
-    printf 'Run %s setup to configure Hopper and agents.\n' "$install_bin"
+    printf 'Run %q setup to configure Hopper and agents.\n' "$install_bin"
   fi
 }
 

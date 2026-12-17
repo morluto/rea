@@ -30,16 +30,13 @@ import {
   publishArgvInput,
 } from "./options.js";
 
-/** The CLI key of a session target, which no contract field supplies. */
 export const SESSION_TARGET_KEY = "path";
 
-/** Describe a CLI-only positional or option from its declared schema entry. */
 export const describeCliOnlyOption = ([key, schema]: readonly [
   string,
   z.ZodType,
 ]): CliOnlyOption => ({ key, description: schema.description, schema });
 
-/** Select the projection's declared options, keeping every supplied value. */
 export const selectCliOptionValues = (
   shape: CliOptionShape,
   values: Readonly<Record<string, unknown>>,
@@ -50,17 +47,11 @@ export const selectCliOptionValues = (
     ),
   );
 
-/** Help for `--view`, which names the delivery it needs. */
 export const viewOptionHelp = (viewDelivery: CliViewDelivery): string =>
   viewDelivery.viewSelectsSummary === true
     ? "JSON page selection; selects summary delivery, which requires --evidence_output"
     : "JSON page selection; requires --detail summary and --evidence_output";
 
-/**
- * The command a projection registers: the contract's own command, which the
- * contract declares with `cli: true` so the CLI inventory can be derived from
- * the registry, or the command a route names.
- */
 export const projectedCommand = (
   contract: DocumentContract,
   command: string | undefined,
@@ -78,7 +69,6 @@ export const camelCase = (field: string): string =>
 
 const admitsOmissionCache = new WeakMap<z.ZodType, boolean>();
 
-/** The contract object admits this field's key being absent. */
 export const admitsOmission = (field: z.ZodType): boolean => {
   const cached = admitsOmissionCache.get(field);
   if (cached !== undefined) return cached;
@@ -101,11 +91,6 @@ export const core = (value: z.ZodType): z.ZodType => {
   return current;
 };
 
-/**
- * The description of a field, read through wrappers such as `.optional()`:
- * zod does not carry a wrapped schema's description to its wrapper, and the
- * advertised JSON Schema shows the wrapped description.
- */
 export const describedThroughWrappers = (
   value: z.ZodType,
 ): string | undefined => {
@@ -115,11 +100,6 @@ export const describedThroughWrappers = (
   return current.description;
 };
 
-/**
- * JSON text for a structured contract field. Argv carries text; the decoded
- * value is admitted by the contract field itself, so `--schema` advertises
- * the contract's structure.
- */
 export const jsonTextField = (declared: z.ZodType, flag: string): z.ZodType => {
   const value =
     declared instanceof z.ZodOptional || declared instanceof z.ZodExactOptional
@@ -163,7 +143,6 @@ export const assertArgvField = (
   schema: z.ZodType,
 ) => {
   const current = core(schema);
-  // A union of text forms, such as `auto` or a provider ID, is one token.
   const text = (member: z.ZodType): boolean =>
     member instanceof z.ZodString ||
     member instanceof z.ZodEnum ||
@@ -192,12 +171,6 @@ export const assertArgvField = (
     );
 };
 
-/**
- * The inbound view of a transformed contract field, such as an endpoint or
- * an origin list the contract normalizes: argv carries the text the
- * contract transforms when it admits the input, as tools/list advertises
- * it. Undefined when the field has no transform.
- */
 export const inboundView = (field: z.ZodType): z.ZodType | undefined => {
   const inbound = (schema: z.ZodType): z.ZodType | undefined => {
     if (schema instanceof z.ZodPipe && schema.out instanceof z.ZodTransform)
@@ -212,7 +185,6 @@ export const inboundView = (field: z.ZodType): z.ZodType | undefined => {
   };
   const view = inbound(core(field));
   if (view === undefined) return undefined;
-  // The contract applies its own default when it admits the input.
   const optional = admitsOmission(field) ? view.optional() : view;
   const description = field.description ?? view.description;
   return description === undefined ? optional : optional.describe(description);
@@ -268,11 +240,6 @@ export const argvDecimal = (field: z.ZodType): z.ZodType => {
   return publishArgvInput(argvNumericArray(field, decimalElement));
 };
 
-/**
- * Argv cannot carry an explicit undefined, so an exact-optional field admits
- * the same values as an optional one. Renderers such as Incur's help read
- * boolean flags and enum choices only through `optional`.
- */
 export const argvOptional = (field: z.ZodType): z.ZodType => {
   if (!(field instanceof z.ZodExactOptional)) return field;
   const optional = (field.unwrap() as z.ZodType).optional();
@@ -283,14 +250,12 @@ export const argvOptional = (field: z.ZodType): z.ZodType => {
 
 const OBJECT_CONSTRAINTS = ["dependentRequired", "if", "then", "else"] as const;
 
-/** Contract-level presentation that CLI help states in its own words. */
 const ROOT_ANNOTATIONS: ReadonlySet<string> = new Set([
   "description",
   "title",
   "examples",
 ]);
 
-/** Rename the field names inside the object constraints the contract advertises. */
 const renameConstraint = (
   contract: string,
   value: unknown,
@@ -335,9 +300,6 @@ export const projectObjectConstraints = (
       throw new Error(
         `${contract.name} input keyword ${keyword} has no CLI projection`,
       );
-  // A root discriminator is checked with the delivery, left to the contract
-  // when the projection omits the discriminator, or is the option that
-  // selects the input branch.
   const { rootDiscriminator } = schemaAnnotations(contract.inputSchema) ?? {};
   if (
     rootDiscriminator !== undefined &&
@@ -374,12 +336,6 @@ export const projectObjectConstraints = (
   return Object.keys(projected).length === 0 ? undefined : projected;
 };
 
-/**
- * A boolean whose `true` and `false` literals each select one input branch,
- * such as whether to capture script sources, is one flag. Omission takes the
- * default of the branch that admits it; the contract selects the branch when
- * it admits the input.
- */
 const branchSelectingFlag = (
   branches: readonly (z.ZodType | undefined)[],
 ): z.ZodType | undefined => {
@@ -402,7 +358,6 @@ const branchSelectingFlag = (
     : flag.default(omissions[0]!.parse(undefined) as boolean);
 };
 
-/** The text values a literal or enum field admits, or undefined for other fields. */
 const textValues = (
   field: z.ZodType | undefined,
 ): readonly string[] | undefined => {
@@ -418,12 +373,6 @@ const textValues = (
     : undefined;
 };
 
-/**
- * A field every input branch declares as distinct text values, a literal in
- * one branch or an enum in another, such as `action` or `operation`: the
- * option names the branch it selects. Omission takes the default of the one
- * branch that admits it.
- */
 const branchSelectingChoice = (
   branches: readonly (z.ZodType | undefined)[],
 ): z.ZodType | undefined => {
@@ -447,12 +396,6 @@ const branchSelectingChoice = (
     : chosen.describe(described.description!);
 };
 
-/**
- * A field only some input branches declare, with one schema there. The CLI
- * takes it as an optional option without a parse-time default, so another
- * branch never receives it; the selected branch's contract parse applies
- * its default, or refuses the field when that branch does not declare it.
- */
 const branchOnlyField = (
   branches: readonly (z.ZodType | undefined)[],
 ): z.ZodType | undefined => {
@@ -473,12 +416,6 @@ const branchOnlyField = (
     : optional.describe(first.description);
 };
 
-/**
- * An option that must stay omitted when the caller omits it, because the
- * input branch or route the caller selects applies its own default on
- * admission. Help and `--schema` still state the default through the
- * schema metadata.
- */
 export const withoutDefault = (schema: z.ZodType): z.ZodType => {
   if (!(schema instanceof z.ZodDefault)) return schema;
   const value: unknown = schema.parse(undefined);
@@ -486,10 +423,6 @@ export const withoutDefault = (schema: z.ZodType): z.ZodType => {
   return omittable.meta({ ...schema.meta(), default: value });
 };
 
-/**
- * The union branches a projection takes, and the field it fixes when it
- * selects one value.
- */
 export const selectInputBranches = (
   contract: ProjectedContract,
   selection: CliInputBranches | undefined,
@@ -523,18 +456,11 @@ export const selectInputBranches = (
   };
 };
 
-/**
- * Each input field's schema. Branches of a union input must share each field
- * the CLI takes as an argument; only delivery-owned fields, and omitted
- * fields the CLI never supplies, may differ, and they admit any branch's
- * value here. The delivery is then checked against the whole union.
- */
 export const inputFields = (
   contract: ProjectedContract,
   unprojectedFields: ReadonlySet<string>,
 ): {
   readonly shape: Record<string, z.ZodType>;
-  /** Fields whose value selects an input branch. */
   readonly selectors: ReadonlySet<string>;
 } => {
   const schema = contract.inputSchema;
@@ -574,12 +500,6 @@ export const inputFields = (
   return { shape, selectors };
 };
 
-/**
- * Describe the options that supply fields of an opening or source contract,
- * and admit what the caller selected with a target as that contract's
- * `path`. Each option admits its field's own schema, narrowed to the
- * projected values.
- */
 const describeTargetOpening = (
   opening: CliTargetOpening | undefined,
 ): {
@@ -641,7 +561,6 @@ const describeTargetOpening = (
           values[key] === undefined ? [] : [[field, values[key]]],
         ),
       );
-      // The target itself was admitted as its positional.
       if (Object.keys(selected).length === 0) return ok({});
       const candidate = {
         ...Object.fromEntries(
@@ -683,7 +602,6 @@ const describeTargetOpening = (
   };
 };
 
-/** Describe the target positional and its opening options. */
 export const describeSessionTarget = (
   target: CliSessionTarget | undefined,
 ): ContractCliSessionTarget | undefined => {
@@ -699,11 +617,6 @@ export const describeSessionTarget = (
   };
 };
 
-/**
- * Describe the Evidence target positionals of required contract fields and
- * the options of their shared source contract. Every target is admitted by
- * the source input, so a source option holds for each one.
- */
 export const describeEvidenceTargets = (
   contract: ProjectedContract,
   shape: Readonly<Record<string, z.ZodType>>,

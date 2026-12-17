@@ -1,11 +1,9 @@
+import { RasterControlError } from "./rasterControlError.js";
 import type { StructuredRasterGrammar } from "./structuredRasterDiscovery.js";
 /** Expected caller-control failure, distinct from implementation RangeErrors. */
-export class StructuredRasterControlError extends RangeError {
-  constructor(
-    readonly fieldPath: readonly string[],
-    message: string,
-  ) {
-    super(message);
+export class StructuredRasterControlError extends RasterControlError {
+  constructor(fieldPath: readonly string[], message: string) {
+    super(fieldPath, message);
     this.name = "StructuredRasterControlError";
   }
 }

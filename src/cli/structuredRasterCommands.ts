@@ -53,6 +53,7 @@ export function registerStructuredRasterCommands(
       const service = createStructuredRasterExportService();
       return {
         inspect: service.export.bind(service),
+        successIsCommitted: true,
         close: service.close.bind(service),
       };
     }, "rea-workflow"),

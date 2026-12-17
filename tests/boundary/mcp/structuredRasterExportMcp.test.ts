@@ -1,3 +1,4 @@
+// distinct-adapter: checks MCP binding, session receipt retention, and no-clobber refusal.
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

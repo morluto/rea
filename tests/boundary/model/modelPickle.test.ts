@@ -294,7 +294,6 @@ it("reuses a failed constructor shape check without rescanning its pair list", (
     Buffer.from("0"),
     pairList(pairList(op.unicode("w"), op.none), op.none),
     op.binput(1),
-    // Expose the inert list through a recorded persistent ID, not a private walker field.
     op.binpersid,
     Buffer.from("0"),
     op.binget(0),
@@ -729,8 +728,273 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
+it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
+  const { bytes, dataStart } = legacyCheckpointFixture();
+  const key = Buffer.from("little_endian");
+  const keyOffset = bytes.indexOf(key);
+  expect(keyOffset).toBeGreaterThanOrEqual(0);
+  const flagOffset = keyOffset + key.length;
+  expect(bytes[flagOffset]).toBe(0x88); // NEWTRUE
+  bytes[flagOffset] = 0x89; // NEWFALSE
+
+  const report = await inspected(bytes);
+  expect(report).toMatchObject({
+    byte_order: "big",
+    pytorch: {
+      storages: [
+        { key: "0", file_offset: dataStart + 8, validation: "consistent" },
+        {
+          key: "1",
+          file_offset: dataStart + 8 + 24 + 8,
+          validation: "consistent",
+        },
+      ],
+    },
+  });
+});
+
+const V3_TENSORS = [
+  {
+    name: "weight",
+    storage: "0",
+    dtype: "float8_e4m3fn",
+    elements: 32,
+    shape: [4, 8],
+    stride: [8, 1],
+  },
+  {
+    name: "ids",
+    storage: "1",
+    dtype: "uint16",
+    elements: 40,
+    offset: 5,
+    shape: [2, 3],
+    stride: [5, 2],
+  },
+  { name: "scale", storage: "2", elements: 4, shape: [4], stride: [1] },
+];
+
+const V3_ROWS = [
+  {
+    name: "weight",
+    type: "float8_e4m3fn",
+    shape: ["4", "8"],
+    data_offset: 0,
+    byte_length: 32,
+    parameter_count: "32",
+    storage_validation: "consistent",
+  },
+  {
+    name: "ids",
+    type: "uint16",
+    shape: ["2", "3"],
+    data_offset: 10,
+    byte_length: 20,
+    parameter_count: "6",
+    storage_validation: "consistent",
+  },
+  {
+    name: "scale",
+    type: "float32",
+    data_offset: 0,
+    byte_length: 16,
+    storage_validation: "consistent",
+  },
+];
+
+it("reads tensors torch.save writes through UntypedStorage and _rebuild_tensor_v3", async () => {
+  const report = await inspected(
+    storedZip([
+      ["archive/data.pkl", stateDictPickle(V3_TENSORS)],
+      ["archive/data/0", Buffer.alloc(32)],
+      ["archive/data/1", Buffer.alloc(40)],
+      ["archive/data/2", Buffer.alloc(16)],
+      ["archive/version", Buffer.from("3\n")],
+    ]),
+  );
+  expect(report.tensors).toMatchObject(V3_ROWS);
+  expect(report).toMatchObject({
+    totals: { parameter_count: "42", tensor_bytes: 68 },
+    coverage: { storage_sizes: "complete", tensor_ranges: "complete" },
+    pytorch: {
+      storages: [
+        {
+          key: "0",
+          storage_type: "torch.storage.UntypedStorage",
+          dtype: "uint8",
+          element_count: "32",
+          byte_length: 32,
+          validation: "consistent",
+        },
+        { key: "1", byte_length: 40, validation: "consistent" },
+        { key: "2", dtype: "float32", validation: "consistent" },
+      ],
+    },
+  });
+  expect(
+    report.pickle?.callables.map(({ name, allow_listed }) => [
+      name,
+      allow_listed,
+    ]),
+  ).toEqual([
+    ["collections.OrderedDict", true],
+    ["torch._utils._rebuild_tensor_v3", true],
+    ["torch.storage.UntypedStorage", true],
+    ["torch.float8_e4m3fn", true],
+    ["torch.uint16", true],
+    ["torch._utils._rebuild_tensor_v2", true],
+    ["torch.FloatStorage", true],
+  ]);
+  expect(
+    report.limitations.some((text) => text.includes("would import or call")),
+  ).toBe(false);
+});
+
+it("locates legacy UntypedStorage bytes and the storages after them", async () => {
+  const { bytes, dataStart } = legacyCheckpointFixture({ tensors: V3_TENSORS });
+  const report = await inspected(bytes);
+  expect(report.tensors).toMatchObject(V3_ROWS);
+  expect(report.tensors.map(({ file_offset }) => file_offset)).toEqual([
+    dataStart + 8,
+    dataStart + 48 + 10,
+    dataStart + 96,
+  ]);
+  expect(
+    report.pytorch?.storages.map(({ file_offset }) => file_offset),
+  ).toEqual([dataStart + 8, dataStart + 48, dataStart + 96]);
+});
+
+it("refuses a _rebuild_tensor_v3 tensor that extends past its byte storage", async () => {
+  const error = await refusal(
+    stateDictPickle([
+      {
+        name: "ids",
+        storage: "0",
+        dtype: "uint16",
+        elements: 8,
+        shape: [5],
+        stride: [1],
+      },
+    ]),
+  );
+  expect(error).toMatchObject({
+    details: {
+      failure_kind: "malformed",
+      reason: "PyTorch tensor ids extends past its 8-byte storage 0",
+    },
+  });
+});
+
+it("leaves a _rebuild_tensor_v3 tensor of an unknown dtype unchecked against its consistent storage", async () => {
+  const report = await inspected(
+    storedZip([
+      [
+        "archive/data.pkl",
+        stateDictPickle([
+          {
+            name: "w",
+            storage: "0",
+            dtype: "float6_e3m2fn",
+            elements: 64,
+            shape: [4],
+            stride: [1],
+          },
+        ]),
+      ],
+      ["archive/data/0", Buffer.alloc(64)],
+      ["archive/version", Buffer.from("3\n")],
+    ]),
+  );
+  expect(report.tensors).toMatchObject([
+    {
+      name: "w",
+      type: "torch.float6_e3m2fn",
+      byte_length: null,
+      storage_validation: "unknown",
+    },
+  ]);
+  expect(report.pytorch?.storages).toMatchObject([
+    { key: "0", validation: "consistent" },
+  ]);
+  expect(report.coverage).toMatchObject({
+    storage_sizes: "partial",
+    tensor_ranges: "partial",
+  });
+});
+
+it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
+  const binfloat = (value: number) => {
+    const bytes = Buffer.alloc(9);
+    bytes.write("G");
+    bytes.writeDoubleBE(value, 1);
+    return bytes;
+  };
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.mark,
+      op.unicode("q"),
+      op.global("torch._utils", "_rebuild_qtensor"),
+      op.mark,
+      op.mark,
+      op.unicode("storage"),
+      op.global("torch", "QInt8Storage"),
+      op.unicode("0"),
+      op.unicode("cpu"),
+      op.int(6),
+      op.tuple,
+      op.binpersid,
+      op.int(0),
+      pickle(op.int(2), op.int(3), op.tuple2),
+      pickle(op.int(3), op.int(1), op.tuple2),
+      op.global("torch", "per_tensor_affine"),
+      binfloat(0.5),
+      op.int(1),
+      Buffer.of(0x87),
+      op.newFalse,
+      op.global("collections", "OrderedDict"),
+      op.emptyTuple,
+      op.reduce,
+      op.tuple,
+      op.reduce,
+      op.unicode("s"),
+      op.global("torch._utils", "_rebuild_sparse_tensor"),
+      op.global("torch.serialization", "_get_layout"),
+      op.unicode("torch.sparse_coo"),
+      op.tuple1,
+      op.reduce,
+      op.mark,
+      tensorRebuild({
+        name: "values",
+        storage: "1",
+        elements: 2,
+        shape: [2],
+        stride: [1],
+      }),
+      op.tuple,
+      op.tuple2,
+      op.reduce,
+      op.setitems,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "#0", type: "float32", shape: ["2"], byte_length: 8 },
+  ]);
+  expect(report.coverage).toMatchObject({
+    storage_sizes: "partial",
+    tensor_ranges: "partial",
+  });
+  expect(report.limitations).toContain(
+    "PyTorch rebuilds 1 tensor(s) with torch._utils._rebuild_qtensor, 1 tensor(s) with torch._utils._rebuild_sparse_tensor; REA does not read these tensors, so they have no tensor rows. Tensors stored inside them have their own rows.",
+  );
+  expect(
+    report.pickle?.callables.filter(({ allow_listed }) => !allow_listed),
+  ).toEqual([]);
+});
+
 it("reports a non-allow-listed GLOBAL with its offset as an observation of what loading would call", async () => {
-  // A protocol 2 pickle of posix.system("id"): the classic __reduce__ shape.
   const bytes = pickle(
     op.proto(2),
     op.global("posix", "system"),
@@ -886,9 +1150,8 @@ it.each([
 );
 
 it("names tensors unknown when a shared container hides their key path", async () => {
-  // The same list sits under two keys, so its tensor has no single path.
   const tensor = stateDictPickle([SAMPLE_TENSORS[0]!]);
-  const body = tensor.subarray(2, tensor.length - 1); // drop PROTO and STOP
+  const body = tensor.subarray(2, tensor.length - 1);
   const report = await inspected(
     pickle(
       op.proto(2),
@@ -1157,6 +1420,54 @@ it("marks tensor coverage partial when a rebuild call cannot be read", async () 
   });
 });
 
+it.each([
+  {
+    case: "references constant storages",
+    constants: [
+      ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/constants/0", Buffer.alloc(24)],
+      ["archive/constants/1", Buffer.alloc(8)],
+    ],
+  },
+  {
+    case: "is the empty tuple torch.jit.save writes without constant tensors",
+    constants: [
+      ["archive/constants.pkl", pickle(op.proto(2), op.emptyTuple, op.stop)],
+    ],
+  },
+] as const)(
+  "keeps data tensors available at the data opcode budget when constants.pkl $case",
+  async ({ constants }) => {
+    const members = [
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ["archive/version", Buffer.from("3\n")],
+    ] as const;
+    const control = await inspected(storedZip(members));
+    expect(control.coverage).toMatchObject({
+      storage_sizes: "complete",
+      tensor_ranges: "complete",
+    });
+    const opcodeBudget = control.pickle?.streams[0]?.opcode_count;
+    if (opcodeBudget === undefined)
+      throw new Error("Missing data pickle facts");
+    const report = await inspected(storedZip([...members, ...constants]), {
+      max_pickle_opcodes: opcodeBudget,
+    });
+    expect(report.tensors.map((row) => row.name)).toEqual(
+      control.tensors.map((row) => row.name),
+    );
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "REA skipped archive/constants.pkl. Tensor and storage coverage excludes that stream.",
+    );
+  },
+);
+
 it("classifies a model whose first positional read returns fewer bytes", async () => {
   const root = await createTestTempDirectory("rea-model-short-peek-");
   const path = join(root, "model.bin");
@@ -1179,7 +1490,6 @@ it("classifies a model whose first positional read returns fewer bytes", async (
     length: number,
     position: number,
   ) {
-    // The first read of the file returns three bytes, as a positional read may.
     return originalRead.call(
       this,
       buffer,
@@ -1276,7 +1586,6 @@ it("keeps an astral character and its surrogate pair as distinct dict keys", asy
       ],
     ),
   );
-  // Both tensors survive; their equal display names are not unambiguous.
   expect(report.tensors).toMatchObject([
     { name: "#0", parameter_count: "6" },
     { name: "#1", parameter_count: "3" },
@@ -1436,8 +1745,6 @@ it("does not report BUILD or EXT references as foreign callables", async () => {
   ).toBe(false);
 });
 
-// Python loads this list only after copyreg.add_extension registers codes
-// 240, 4464 and 0x7fffffff; otherwise it refuses code 240.
 const extensionCalls = pickle(
   op.proto(2),
   op.emptyList,

@@ -32,19 +32,10 @@ export const dimensionResult = (
     evidence_links: [...input.links],
     limitations: [...input.limitations],
   };
-  if (input.status === "unchanged")
-    return {
-      ...context,
-      status: "unchanged",
-      conclusion_kind: "derived_relationship",
-    };
-  return {
-    ...context,
-    status: "changed",
-    conclusion_kind: input.providersDiffer
-      ? "contradiction"
-      : "derived_relationship",
-  };
+  const status = input.status === "unchanged" ? "unchanged" : "changed";
+  return status === "changed" && input.providersDiffer
+    ? { ...context, status, conclusion_kind: "contradiction" }
+    : { ...context, status, conclusion_kind: "derived_relationship" };
 };
 
 export const unresolvedDimension = (input: {

@@ -5,7 +5,6 @@ import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js"
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
-/** A page whose console emits 400 events, so its capture exceeds the budget. */
 const connect = async (
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ) => {
@@ -18,7 +17,6 @@ const connect = async (
       browserObservation: new CdpBrowserProvider(),
       environment,
     },
-    // Omitted detail delivers the retained summary these cases reference.
     testDelivery: "budgeted",
   });
   const { call, reply } = await listedEvidenceCaller(client);
@@ -108,7 +106,6 @@ it("refuses a reference to other Evidence or to nothing retained", async () => {
 });
 
 it("names retained references when inline captures exceed the input allowance", async () => {
-  // The shipped allowance, which the shared test environment raises.
   const { call, reply, page } = await connect({
     ...process.env,
     REA_MCP_MAX_INPUT_ELEMENTS: "1024",

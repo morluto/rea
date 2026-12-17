@@ -122,7 +122,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-nupkg-mcp-nuspec-");
       const path = join(root, "Large.Nuspec.nupkg");
-      // A .nuspec one byte past the 16 MiB max_nuspec_bytes maximum.
       const maximum = 16 * 1024 * 1024;
       const nuspec = `<!--${"x".repeat(maximum - 6)}-->`;
       await writeFile(path, await nugetNupkgFixture({ nuspec }));

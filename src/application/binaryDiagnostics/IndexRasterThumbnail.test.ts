@@ -1,3 +1,4 @@
+import { RasterControlError } from "../../domain/rasterControlError.js";
 import { expect, it } from "vitest";
 import { crc32, inflateSync } from "node:zlib";
 import { renderIndexThumbnail } from "./IndexRasterThumbnail.js";
@@ -72,7 +73,7 @@ it("rejects malformed layouts, short payload and excessive thumbnail size", () =
     { width: 1, height: 1, payloadOffset: 0, bitsPerPixel: 3 },
   ])
     expect(() => renderIndexThumbnail(new Uint8Array(1), layout)).toThrow(
-      RangeError,
+      RasterControlError,
     );
   expect(() =>
     renderIndexThumbnail(

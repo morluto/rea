@@ -1,3 +1,4 @@
+// distinct-adapter: checks MCP server advertisement and session Evidence retention.
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, onTestFinished } from "vitest";

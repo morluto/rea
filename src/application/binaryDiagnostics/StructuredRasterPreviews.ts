@@ -70,19 +70,18 @@ export async function createRasterPreviews(
         });
       return results;
     }
+    const registry = registries.length === 1 ? registries[0] : undefined;
+    const uniqueBindings = new Map<number, RasterRenderLayout>();
+    if (registry?.bindingStatus === "unique")
+      for (const binding of registry.bindings)
+        if (!uniqueBindings.has(binding.descriptorOffset))
+          uniqueBindings.set(binding.descriptorOffset, binding);
     let count = 0;
     for (const r of resources) {
       if (count >= input.max_previews) break;
-      let layout: RasterRenderLayout | undefined;
-      const registry = registries.length === 1 ? registries[0] : undefined;
-      if (prepared.family)
-        layout =
-          registry?.bindingStatus === "unique"
-            ? registry.bindings.find(
-                (b) => b.descriptorOffset === r.descriptorOffset,
-              )
-            : undefined;
-      else layout = genericPreviewLayout(r);
+      const layout = prepared.family
+        ? uniqueBindings.get(r.descriptorOffset)
+        : genericPreviewLayout(r);
       const resolved = resolveRasterColorPolicy(policy, registry, layout);
       if (
         !layout ||

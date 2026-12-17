@@ -1,5 +1,6 @@
 import { RasterCoverageIndex } from "./rasterCoverage.js";
 import {
+  StructuredRasterControlError,
   validateStructuredRasterGrammar,
   validateStructuredRasterRecordLimits,
 } from "./structuredRasterGrammarValidation.js";
@@ -107,7 +108,10 @@ export interface StructuredRasterReport {
 }
 const integer = (n: number, name: string, min: number, max: number): number => {
   if (!Number.isSafeInteger(n) || n < min || n > max)
-    throw new RangeError(`${name} must be an integer in ${min}..${max}`);
+    throw new StructuredRasterControlError(
+      [name],
+      `${name} must be an integer in ${min}..${max}`,
+    );
   return n;
 };
 /** Every candidate record read and every size-equation comparison consumes work.
@@ -138,7 +142,10 @@ export function discoverStructuredRasters(
     minConsistency < 0.5 ||
     minConsistency > 1
   )
-    throw new RangeError("minConsistency must be in 0.5..1");
+    throw new StructuredRasterControlError(
+      ["minConsistency"],
+      "minConsistency must be in 0.5..1",
+    );
   const maxWork = integer(options.maxWork ?? 10000000, "maxWork", 1, 50000000);
   const maxTables = integer(options.maxTables ?? 32, "maxTables", 1, 128);
   validateStructuredRasterRecordLimits(minRecords, options.maxRecords ?? 4096);
@@ -150,8 +157,12 @@ export function discoverStructuredRasters(
   );
   const choices = (values: number[], allowed: number[], name: string) => {
     integer(values.length, name + " count", 1, allowed.length);
-    if (values.some((v) => !allowed.includes(v)))
-      throw new RangeError(`Unsupported ${name}`);
+    const invalid = values.findIndex((value) => !allowed.includes(value));
+    if (invalid !== -1)
+      throw new StructuredRasterControlError(
+        [name, String(invalid)],
+        `Unsupported ${name}`,
+      );
     return [...new Set(values)].sort((a, b) => a - b);
   };
   const bits = choices(
@@ -169,12 +180,12 @@ export function discoverStructuredRasters(
   const preparedCoverage = RasterCoverageIndex.prepare(bytes.length, ranges);
   if (!preparedCoverage.ok) {
     const { field, index } = preparedCoverage.error;
-    const range = ranges[index]!;
-    if (field === "offset")
-      integer(range.offset, "coverage.offset", 0, bytes.length);
-    if (field === "length")
-      integer(range.length, "coverage.length", 1, bytes.length);
-    throw new RangeError("Coverage extends beyond materialized bytes");
+    throw new StructuredRasterControlError(
+      ["coverage", String(index), field],
+      field === "range"
+        ? "Coverage extends beyond materialized bytes"
+        : `Invalid coverage ${field}`,
+    );
   }
   const covered = (offset: number, length: number) =>
     preparedCoverage.value.covers(offset, length);
