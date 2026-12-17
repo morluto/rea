@@ -8,6 +8,8 @@ import {
   validateRepository,
 } from "./github-api.mjs";
 
+import { isGitHubId } from "./workflow-run.mjs";
+
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
 const MAX_PULL_REQUEST_PAGES = 3;
@@ -862,9 +864,7 @@ function validateInputs({
 }
 
 function positiveInteger(value) {
-  if (typeof value !== "number" && typeof value !== "string") return null;
-  const number = typeof value === "number" ? value : Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
+  return isGitHubId(value) ? Number(value) : null;
 }
 
 function isSha(value) {
