@@ -19,6 +19,7 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks flags and exit codes. MCP checks advertised hints and budgeted Evidence delivery.
 const wheelContract = contractNamed(
   PYTHON_WHEEL_TOOL_CONTRACTS,
   "inspect_python_wheel",
@@ -37,8 +38,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-wheel-cli-");
     const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
     const shipped = new TextEncoder().encode("def main():\n    return 0\n");
-    // cli.py was replaced after RECORD was written, a member was added without
-    // a row, and a row names a member that is no longer present.
     const bytes = await pythonWheelFixture({
       members: {
         "demo_pkg/cli.py": "def main():\n    return 1\n",
@@ -130,7 +129,6 @@ cliTest(
     );
     expect(evidence.normalized_result).toEqual(cliEvidence.normalized_result);
 
-    // The retained summary answers without the wheel.
     await unlink(path);
     const view = await call("inspect_analysis_view", {
       source: { kind: "retained-evidence", evidence_id: evidence.evidence_id },
@@ -202,7 +200,6 @@ cliTest(
     const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
     const bytes = Buffer.from(await pythonWheelFixture());
     await writeFile(path, bytes);
-    // The end-of-central-directory record declares the archive's entry total.
     const declared = bytes.readUInt16LE(
       bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
     );
@@ -234,7 +231,6 @@ cliTest(
         },
       },
     });
-    // Retrying with the reported requirement admits the wheel.
     const admitted = await cli.run({
       arguments: [...command, "--max-entries", String(declared)],
     });
@@ -288,7 +284,6 @@ cliTest("refuses a non-ZIP file through the public CLI", async ({ cli }) => {
     category: "unsupported_target",
     details: {
       operation: "inspect_python_wheel",
-      // Bytes of another format are unrecognized, not a damaged wheel.
       failure_kind: "unrecognized",
       reason: expect.stringContaining("not a ZIP"),
     },

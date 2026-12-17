@@ -22,10 +22,8 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
-import {
-  gitRepository,
-  planChanges,
-} from "../../../scripts/ci/change-plan.mjs";
+import { planChanges } from "../../../scripts/ci/change-plan.mjs";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
@@ -34,8 +32,10 @@ import {
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
-  // Git names the full commit in its summary line ("[main 0123…] subject"),
-  // so the case needs no separate rev-parse process.
+  return commitIndex(directory);
+}
+
+async function commitIndex(directory: string) {
   const summary = await git(directory, [
     "-c",
     "core.abbrev=no",
@@ -62,22 +62,17 @@ async function change(
   return commit(directory);
 }
 
-// Every case owns its copied repository and output files, so cases run
-// concurrently; each one mostly waits on Git and plan subprocesses.
 const it = sequentialIt.concurrent;
 
 let seed:
   | { readonly root: string; readonly directory: string; readonly base: string }
   | undefined;
-// Owned from creation, so a failed seed setup is still removed.
 let workspaceRoot: string | undefined;
 
 beforeAll(async () => {
   const workspace = await createTestWorkspace("rea-ci-scope-seed-");
   workspaceRoot = workspace.root;
   const directory = await workspace.mkdir("repository");
-  // No template: every case copies this repository, and sample hooks are
-  // never run (fixture Git disables hooks).
   await git(directory, ["init", "--initial-branch=main", "--template="]);
   const base = await change(
     directory,
@@ -87,8 +82,6 @@ beforeAll(async () => {
   seed = { root: workspace.root, directory, base };
 });
 
-// Case repositories live in the seed workspace and are removed with it. A
-// per-case cleanup hook would bind to whichever concurrent case is current.
 afterAll(async () => {
   if (workspaceRoot !== undefined) await removeTestWorkspace(workspaceRoot);
 });
@@ -98,12 +91,10 @@ async function fixture() {
   if (initial === undefined)
     throw new Error("CI scope seed was not initialized");
   const directory = await mkdtemp(join(initial.root, "case-"));
-  // Copy the pristine object database, refs and index; each case owns its mutations.
   await cp(initial.directory, directory, { recursive: true });
   return { directory, base: initial.base };
 }
 
-/** Run the CI entrypoint as the workflow does, writing GITHUB_OUTPUT. */
 async function runPlanScript(
   directory: string,
   base: string,
@@ -250,7 +241,6 @@ it.each([
   },
 );
 
-/** Plan against the fixture repository's real Git history, in process. */
 function classify(
   directory: string,
   base: string,
@@ -270,12 +260,6 @@ function classify(
 const PATH_BASE = "1".repeat(40);
 const PATH_HEAD = "2".repeat(40);
 
-/**
- * Plan a commit that adds or edits only `paths`. Git's diff for such a commit
- * is exactly those paths, so these cases skip the repository; `packageJson`
- * holds package.json at the base and head when the commit edits it.
- * Deletions, renames, malformed metadata and history keep the Git fixture.
- */
 function classifyCommit(
   paths: readonly string[],
   event = "pull_request",
@@ -289,7 +273,6 @@ function classifyCommit(
         mergeBase: (base) => base,
         isAncestor: () => true,
         changedFiles: () => paths,
-        // No test reaches these synthetic paths; selection falls back to all.
         listFiles: () => [],
         readFiles: () => new Map(),
         readFile: (revision, path) => {
@@ -310,11 +293,43 @@ const classifyPaths = (
   full?: boolean,
 ) => classifyCommit(paths, event, full);
 
+it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
+  const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
+  const sourceTest = "src/domain/elfFormat.test.ts";
+  expect(await classifyPaths([testPath, sourceTest])).toMatchObject({
+    tier: "fast",
+    code: true,
+    advertisedSchemaChecks: false,
+  });
+
+  for (const input of [
+    "src/domain/elfFormat.spec.ts",
+    "src/contracts/toolContracts.ts",
+    "scripts/verify-advertised-schemas.mjs",
+    "scripts/verify/advertised-schemas/requirements.txt",
+    "package-lock.json",
+    ".github/workflows/ci.yml",
+  ]) {
+    expect(await classifyPaths([testPath, input]), input).toMatchObject({
+      code: true,
+      advertisedSchemaChecks: true,
+    });
+  }
+
+  expect(await classifyPaths([testPath], "pull_request", true)).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+  expect(await classifyPaths([testPath], "schedule")).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+});
+
 const classifyPackage = (before: string, after: string) =>
   classifyCommit(["package.json"], "pull_request", false, { before, after });
 
 it.each([
-  // Shared resource owners moved from src/artifacts keep their lanes.
   ["src/resources/AnalysisCleanupLease.ts", "apk_signature"],
   ["src/resources/readStableArtifact.ts", "sqlite"],
   ["src/resources/readStableArtifact.ts", "browser"],
@@ -329,10 +344,7 @@ it.each([
   ["src/resources/ArtifactReader.ts", "binary_layout"],
   ["src/resources/ArtifactReader.ts", "evm"],
   ["src/resources/ArtifactReader.ts", "web_network"],
-  // Hopper launcher discovery moved out of config; the packaged Hopper
-  // baseline still checks the launcher it selects.
   ["src/hopperPaths/HopperLauncherDiscovery.ts", "package"],
-  // The pwntools input bound moved from src/native/pwntools to src/config.
   ["src/config/pwntoolsInputLimit.ts", "binary_layout"],
   ["src/config/pwntoolsInputLimit.ts", "recorded_crash"],
   ["bridge/native/rea_lldb_tracer.py", "python"],
@@ -378,7 +390,6 @@ it.each([
   ["src/process/LinuxResourceLimits.ts", "signal_recording"],
   ["scripts/ci/require-provider-tests.mjs", "packet_capture"],
   ["scripts/ci/require-provider-tests.mjs", "signal_recording"],
-  // Provider ports moved from src/application keep their provider lanes.
   ["src/ports/sqlite/SqliteDatabasePort.ts", "sqlite"],
   ["src/ports/BrowserScenarioCapturePort.ts", "browser"],
   ["src/ports/WebModulePorts.ts", "browser"],
@@ -392,8 +403,6 @@ it.each([
   ["src/server/browserToolBindings.ts", "web_runtime"],
   ["src/go/GoBinaryProvider.ts", "go_binary"],
   ["scripts/verify-go-binary.mjs", "go_binary"],
-  // The real Rizin gates' own helpers import this shared process owner, so
-  // it selects the Rizin lane even on the fast tier's shared boundary.
   ["src/process/ownedDebuggerSession.ts", "rizin_provider"],
   ["src/process/ownedDebuggerSession.ts", "reverse_tools"],
   ["bridge/android/ReaJadxBridge.java", "android_metadata"],
@@ -591,7 +600,6 @@ it("keeps unknown CI scripts on the fast Linux baseline", async () => {
   for (const flag of CI_FLAGS) expect(full[flag]).toBe(true);
 });
 
-// Linux lanes skip a test gated to macOS; changing one runs the macOS lane.
 it.for([
   [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
   [`it.skipIf(process.platform === "linux")("runs", () => {});\n`, true],
@@ -756,7 +764,6 @@ it("traces an exact template import alongside an unrelated changed test", async 
 
 it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
   const { directory } = await fixture();
-  // The entrypoint's output file is not part of the change.
   await mkdir(join(directory, ".git", "info"), { recursive: true });
   await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
   const write = async (path: string, content: string) => {
@@ -772,7 +779,6 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     "tests/support/evmHelper.ts",
     imports("../../src/evm/Example.js"),
   );
-  // Through a test-only helper, through the leaf owner, and by name.
   await write(
     "tests/composition/helped.test.ts",
     imports("../support/evmHelper.js"),
@@ -807,7 +813,6 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
 
-  // ci:full, main pushes and shared or untraced inputs run the complete suite.
   expect(
     await runPlanScript(directory, base, head, { full: true }),
   ).toMatchObject({
@@ -815,8 +820,9 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     testShards: expect.arrayContaining(["12/12"]),
   });
   expect(await classify(directory, base, head, "push")).toMatchObject({
+    tier: "fast",
     testSelection: { mode: "full" },
-    testShards: expect.arrayContaining(["12/12"]),
+    testShards: expect.arrayContaining(["10/10"]),
   });
   let previous = head;
   for (const path of [
@@ -833,14 +839,16 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       "test_shard_job=test-shard-broad\n",
     );
   }
-  // A leaf owner's boundary tests cover its other modules.
   const unreached = await change(
     directory,
     ["src/evm/Other.ts"],
     "export const value = 4;\n",
   );
   expect(await classify(directory, previous, unreached)).toMatchObject({
-    testSelection: { mode: "selected" },
+    testSelection: {
+      mode: "selected",
+      files: ["tests/boundary/evm/cli.test.ts"],
+    },
   });
   const isolated = await change(directory, ["src/unowned/Lonely.ts"]);
   expect(await classify(directory, unreached, isolated)).toMatchObject({
@@ -849,13 +857,29 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       reason: "No test imports, names or sits beside a changed path",
     },
   });
-  // Above the cap, selection gives way to the complete suite.
+});
+
+it("records an over-cap prediction separately and shards a smaller change", async () => {
+  const { directory, base } = await fixture();
+  const commitTests = async (paths: readonly string[], content: string) => {
+    const source = join(directory, ".git", "test-content");
+    await writeFile(source, content);
+    const blob = (await git(directory, ["hash-object", "-w", source])).trim();
+    const stage = execFileAsync("git", ["update-index", "--index-info"], {
+      cwd: directory,
+    });
+    stage.child.stdin?.end(
+      paths.map((path) => `100644 ${blob}\t${path}\n`).join(""),
+    );
+    await stage;
+    return commitIndex(directory);
+  };
   const many = Array.from(
     { length: 401 },
     (_, index) => `tests/composition/many${String(index)}.test.ts`,
   );
-  const wide = await change(directory, many);
-  const widePlan = await runPlanScript(directory, isolated, wide);
+  const wide = await commitTests(many, "// initial\n");
+  const widePlan = await runPlanScript(directory, base, wide);
   const activeSelection = {
     version: 3,
     mode: "full",
@@ -879,7 +903,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     sha: wide,
     files: [...many].sort(),
   });
-  const capped = await change(directory, many.slice(0, 101), "// edited\n");
+  const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
@@ -949,8 +973,6 @@ it("passes the workflow environment through the entrypoint unchanged", async () 
   const { directory, base } = await fixture();
   const head = await change(directory, ["src/evm/Example.ts"]);
   const { CI_FLAGS } = await loadScopes();
-  // Fast and reused plans exercise BASE_SHA/HEAD_SHA and CI_SKIP_FULL; the
-  // entrypoint must answer exactly as the in-process planner does.
   for (const [event, skipFull, tier] of [
     ["pull_request", false, "fast"],
     ["push", false, "fast"],
@@ -1172,7 +1194,7 @@ it.each(["", "not-a-commit"])(
       package: false,
       evm: false,
       browser: false,
-      reasons: expect.arrayContaining([expect.stringContaining("baseline")]),
+      reasons: ["No valid successful baseline ancestor"],
     });
     const { CI_FLAGS } = await loadScopes();
     for (const flag of CI_FLAGS)
@@ -1447,8 +1469,6 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
-  // The darwin package baseline is the CI run of packaged Hopper commands
-  // against the fake bridge and the reply contracts.
   ...scopeCases(
     { code: true, runtime: true, package: true },
     "tests/process-global/curatedWindowsLane.test.ts",
@@ -1457,7 +1477,6 @@ it.each([
     "src/hopper/HopperReplyContracts.ts",
     "src/domain/native/nativeSegments.ts",
   ),
-  // Schemas the contracts import transitively.
   ...scopeCases(
     { code: true, runtime: true, package: true },
     "src/domain/native/functionBody.ts",
@@ -1488,6 +1507,7 @@ it.each([
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
+  ["src/domain/safeNonNegativeInteger.ts", { website: true }],
   [
     "docs/readme/README_ja.md",
     { code: false, docs: true, website: true, package: false },
@@ -1670,6 +1690,19 @@ it.each([
     "src/domain/windowsNativeArtifact.ts",
     ".github/actions/windows-cross-compiler/action.yml",
   ),
+  ...scopeCases(
+    {
+      code: true,
+      runtime: false,
+      workflows: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      evm: false,
+    },
+    ".github/actions/prepare-google-chrome/action.yml",
+    ".github/actions/prepare-google-chrome/action.yaml",
+  ),
   [
     ".github/actions/ubuntu-archive/action.yml",
     { code: true, runtime: true, package: true, binary_layout: true },
@@ -1682,6 +1715,9 @@ it.each([
       package: true,
       binary_layout: true,
       signal_recording: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
       workflows: true,
     },
   ],
@@ -1692,6 +1728,9 @@ it.each([
       package: true,
       binary_layout: true,
       signal_recording: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
       packet_capture: true,
       recorded_crash: false,
       workflows: true,
@@ -1840,7 +1879,6 @@ it.each([
     "tests/boundary/mcp/serverLifecycleMcp.test.ts",
     { code: true, sqlite: true },
   ],
-  // One lane names it; others reach it only through `src/process/**`.
   [
     "src/process/RegularFileRead.ts",
     {
@@ -2008,7 +2046,6 @@ function workflowScriptNames(
 ) {
   const commands = [...runs];
   const names = new Set<string>();
-  // Follow explicit npm and REA Turbo-wrapper calls, not arbitrary shell code.
   for (const command of commands) {
     const npmNames = [
       ...command.matchAll(
@@ -2048,7 +2085,6 @@ async function expectJobScriptsSelected(job: string, scope: string) {
         ),
       ),
     ).scripts;
-  // Readiness also runs the shared compiler, covered by the package lane.
   const shared =
     scope === "readiness"
       ? workflowScriptNames(["npm run build:cached"], scripts)
@@ -2058,6 +2094,10 @@ async function expectJobScriptsSelected(job: string, scope: string) {
     scripts,
   ).filter((name) => !shared.includes(name));
   expect(names.length).toBeGreaterThan(0);
+  if (scope === "readiness")
+    expect(names).toEqual(
+      expect.arrayContaining(["build:fixtures", "verify:fixtures"]),
+    );
   for (const name of names) {
     for (const key of [name, `pre${name}`, `post${name}`]) {
       expect(
@@ -2078,7 +2118,6 @@ async function expectJobScriptsSelected(job: string, scope: string) {
 
 it.each([
   ["docs", "docs"],
-  ["conformance-fixtures", "fixtures"],
   ["reconstruction-readiness", "readiness"],
 ] as const)(
   "selects %s for its job-specific package scripts",
@@ -2088,8 +2127,8 @@ it.each([
 
 it.each([
   ["docs:check", { docs: true }],
-  ["verify:fixtures", { fixtures: true, readiness: true }],
-  ["verify:readiness", { fixtures: false, readiness: true }],
+  ["verify:fixtures", { readiness: true }],
+  ["verify:readiness", { readiness: true }],
 ] as const)(
   "keeps the owning jobs selected if a metadata edit also removes %s",
   async (name, expected) => {
@@ -2113,7 +2152,6 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
   ).toMatchObject({
     code: true,
     docs: false,
-    fixtures: false,
     readiness: false,
     sqlite: false,
     evm: false,
@@ -2332,7 +2370,7 @@ it.each([
     { workflows: true, code: true, package: false, website: false },
   ],
   ...scopeCases(
-    { code: true, fixtures: true, readiness: true, package: false },
+    { code: true, readiness: true, package: false },
     "tests/conformance/c/fixture.c",
     "scripts/lib/conformance-fixtures.mjs",
     "scripts/build-conformance-fixtures.mjs",
@@ -2341,13 +2379,12 @@ it.each([
   ),
   [
     "tests/conformance/readiness/javascript-cli/package.json",
-    { code: true, fixtures: false, readiness: true, package: false },
+    { code: true, readiness: true, package: false },
   ],
   ...scopeCases(
     {
       code: true,
       readiness: true,
-      fixtures: false,
       runtime: false,
       package: false,
     },
@@ -2361,7 +2398,7 @@ it.each([
   ],
   [
     "tests/conformance/ghidra/no-return.c",
-    { code: true, fixtures: false, readiness: false, package: false },
+    { code: true, readiness: false, package: false },
   ],
 ])("preserves scope boundaries for %s", async (path, expected) => {
   expect(await classifyPaths([path])).toMatchObject(expected);
@@ -2808,7 +2845,6 @@ it("reads blobs at the requested revision with tabs and newlines in their paths"
 it("keeps a non-UTF-8 Git name distinct from a literal replacement character", async () => {
   const { directory, base } = await fixture();
   const blob = await git(directory, ["rev-parse", `${base}:README.md`]);
-  // Write the raw tree object so this also runs on UTF-8-only filesystems.
   await writeFile(
     join(directory, "raw-tree"),
     Buffer.concat([
@@ -2825,7 +2861,6 @@ it("keeps a non-UTF-8 Git name distinct from a literal replacement character", a
     "tree",
     "raw-tree",
   ]);
-  // Exercise both a small read and a full-tree index lookup.
   for (const revision of [tree, `${tree}^{tree}`])
     expect(() =>
       gitRepository(directory).readFiles(revision, ["\uFFFD.ts"]),

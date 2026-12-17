@@ -238,7 +238,6 @@ it("retains the first late terminal stage and accounts for every discarded repea
     [5, 403],
   ]);
   expect(event?.omitted_stage_lines).toBe(2);
-  // The displaced and skipped repeats must not consume retained text space.
   expect(event?.stages.at(-1)?.request_received_timestamp_raw).toBe(
     longTimestamp,
   );

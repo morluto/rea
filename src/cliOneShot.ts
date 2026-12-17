@@ -16,6 +16,7 @@ import { cliConfigurationError } from "./cliConfiguration.js";
 import { HOST_PLATFORM } from "./platform/HostPlatform.js";
 import { snapshotEnvironment } from "./process/snapshotEnvironment.js";
 import { CLI_COMMANDS } from "./contracts/cliCommandNames.js";
+import { RECORDED_CLI_OPTION_VALUE_FLAGS } from "./recordedCliCommandRegistrations.js";
 import type { VersionReportHost } from "./domain/versionReport.js";
 
 export interface OneShotCliHost {
@@ -36,6 +37,14 @@ export interface OneShotCliHost {
   exitRequested(): boolean;
 }
 
+const recordedOptionValueFlags = (
+  command: string,
+): ReadonlySet<string> | undefined =>
+  RECORDED_CLI_OPTION_VALUE_FLAGS !== undefined &&
+  Object.hasOwn(RECORDED_CLI_OPTION_VALUE_FLAGS, command)
+    ? new Set(RECORDED_CLI_OPTION_VALUE_FLAGS[command])
+    : undefined;
+
 const AMP_PROJECT_SCOPE_REFUSAL =
   "Amp does not support project-scoped registration. Run without --no-global to register Amp globally, or select a client with project settings. No client settings were changed.";
 
@@ -45,7 +54,7 @@ export const runOneShotCli = async (
 ): Promise<void> => {
   const global =
     cliCompletionShell(host.environment) === undefined
-      ? parseCliGlobalArguments(arguments_)
+      ? parseCliGlobalArguments(arguments_, recordedOptionValueFlags)
       : undefined;
   const cliArguments = global?.arguments ?? arguments_;
   const outputOptions =

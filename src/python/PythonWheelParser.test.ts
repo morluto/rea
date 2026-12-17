@@ -73,7 +73,6 @@ it("reads name components, metadata, tags, entry points and a fully verified REC
     requires_python: ">=3.9",
     license: null,
     license_expression: "MIT",
-    // The Requires-Dist line in the description body is not a field.
     requires_dist: ["requests>=2.0", 'rich; extra == "cli"'],
     provides_extra: ["cli"],
   });
@@ -153,6 +152,27 @@ it("verifies deflated members against RECORD with each supported algorithm", asy
   expect(report.record_states.verified).toBe(8);
 });
 
+it("checks long decimal RECORD sizes even when the member hash agrees", async () => {
+  const sizes = new Map([
+    ["padded.py", "0000000000000002"],
+    ["large.py", "9007199254740991"],
+    ["overflow.py", "9007199254740992"],
+    ["match.py", "0000000000000001"],
+  ]);
+  const report = await parse(
+    await pythonWheelFixture({
+      members: Object.fromEntries([...sizes.keys()].map((name) => [name, "x"])),
+      editRecord: (rows) =>
+        rows.map(([path, hash, size]) => [path, hash, sizes.get(path) ?? size]),
+    }),
+  );
+  expect(stateOf(report, "padded.py")).toBe("size-mismatch");
+  expect(stateOf(report, "large.py")).toBe("size-mismatch");
+  expect(stateOf(report, "overflow.py")).toBe("size-mismatch");
+  expect(stateOf(report, "match.py")).toBe("verified");
+  expect(report.record_states.size_mismatch).toBe(3);
+});
+
 it("reports each way a member can disagree with RECORD", async () => {
   const report = await parse(
     await pythonWheelFixture({
@@ -189,12 +209,10 @@ it("reports each way a member can disagree with RECORD", async () => {
     record_signature: 0,
     not_verified: 0,
   });
-  // Every listed digest that could be checked was checked.
   expect(report.coverage.status).toBe("complete");
 });
 
 it("checks the hashed byte count when the directory size matches RECORD's hash only", async () => {
-  // RECORD omits the size, so only the digest decides.
   const report = await parse(
     await pythonWheelFixture({
       editRecord: (rows) =>
@@ -294,7 +312,6 @@ it("decodes no metadata when more than one .dist-info directory is present", asy
   expect(report.limitations).toContain(
     WHEEL_LIMITATIONS.ambiguousDistInfo([DIST_INFO, "other-9.9.dist-info"]),
   );
-  // A nested vendored .dist-info is not a second metadata directory.
   const vendored = await parse(
     await pythonWheelFixture({
       members: { "demo_pkg/_vendor/x-1.0.dist-info/METADATA": "Name: x\n" },
@@ -322,8 +339,32 @@ it("reports undecodable, repeated and unparsed metadata without guessing values"
       WHEEL_LIMITATIONS.notUtf8(`${DIST_INFO}/WHEEL`),
     ]),
   );
-  // The undecodable member's bytes were still read and still verify.
   expect(stateOf(report, `${DIST_INFO}/WHEEL`)).toBe("verified");
+});
+
+it("stops folding wheel headers at malformed lines and resumes at the next field", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]:
+          "Name: demo-pkg\nBad Header: x\n orphan\n\tmore\nSummary: first\n second\n",
+        [`${DIST_INFO}/WHEEL`]:
+          "Tag: cp312-cp312-manylinux_2_17_x86_64\r\nmissing colon\r\n\torphan\r\n",
+      },
+    }),
+  );
+  expect(report.metadata).toMatchObject({
+    name: "demo-pkg",
+    summary: "first\nsecond",
+  });
+  expect(report.wheel?.tags).toEqual(["cp312-cp312-manylinux_2_17_x86_64"]);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/METADATA`, 3),
+      WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/WHEEL`, 2),
+    ]),
+  );
 });
 
 it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
@@ -344,7 +385,6 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   const report = await parse(
     await pythonWheelFixture({
       members: Object.fromEntries(signatures.map((path) => [path, "{}"])),
-      // A signed wheel's RECORD has no row for its own signature files.
       editRecord: (rows) => rows.filter(([path]) => !signatures.includes(path)),
     }),
   );
@@ -361,7 +401,6 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   expect(report.limitations).toContain(
     WHEEL_LIMITATIONS.signatures(signatures),
   );
-  // A same-named file elsewhere is an ordinary unlisted member.
   const elsewhere = await parse(
     await pythonWheelFixture({
       members: { "demo_pkg/RECORD.jws": "{}" },
@@ -371,6 +410,26 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   );
   expect(stateOf(elsewhere, "demo_pkg/RECORD.jws")).toBe("not-listed");
   expect(elsewhere.record?.signature_members).toEqual([]);
+});
+
+it("omits padding-only RECORD digests before matching member paths", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      editRecord: (rows) => [
+        ["demo_pkg/cli.py", "sha256===", ""],
+        ["removed.py", "sha256==", ""],
+        ...rows,
+      ],
+    }),
+  );
+  expect(stateOf(report, "demo_pkg/cli.py")).toBe("verified");
+  expect(report.record).toMatchObject({ rows: 7, rows_without_member: [] });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.malformedRecordRows(2),
+  );
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.duplicateRecordRows(1),
+  );
 });
 
 it("counts malformed and repeated RECORD rows", async () => {
@@ -400,9 +459,7 @@ it("matches a RECORD row against the stored member name or its logical path", as
   const report = await parse(
     await pythonWheelFixture({
       members: {
-        // Stored and recorded with the same leading ./ spelling.
         "./demo_pkg/dotted.py": "a = 1\n",
-        // Stored with ./ and recorded by logical path, as installers resolve it.
         "./demo_pkg/logical.py": "b = 2\n",
       },
       editRecord: (rows) =>
@@ -482,7 +539,6 @@ it("fails without partial success when a member's data does not match its checks
       members: { "demo_pkg/cli.py": "AAAAAAAAAAAAAAAA" },
     }),
   );
-  // Flip stored member bytes; RECORD and the directory still describe the original.
   const at = bytes.indexOf(Buffer.from("AAAAAAAAAAAAAAAA"));
   bytes.write("BBBBBBBBBBBBBBBB", at);
   const failure: unknown = await parse(bytes).catch((cause: unknown) => cause);
@@ -493,9 +549,6 @@ it("fails without partial success when a member's data does not match its checks
 it("refuses a member that expands beyond the size the directory declares", async () => {
   const bytes = await pythonWheelFixture();
   const original = ZipReader.prototype.getEntriesGenerator;
-  // zip.js refuses an archive whose records disagree about a size, so the
-  // decoder is made to deliver one byte more than the directory declares,
-  // and to fail the way zip.js does when its sink refuses a chunk.
   const enumeration = vi
     .spyOn(ZipReader.prototype, "getEntriesGenerator")
     .mockImplementation(async function* (this: ZipReader<unknown>, options) {
@@ -503,8 +556,6 @@ it("refuses a member that expands beyond the size the directory declares", async
         if (!entry.directory && entry.filename === EXTENSION)
           entry.getData = (async (sink: WritableStream<Uint8Array>) => {
             const writer = sink.getWriter();
-            // zip.js does not rethrow its sink's failure: the caller sees
-            // the stream-state error of its next write instead.
             await writer
               .write(new Uint8Array(entry.uncompressedSize + 1))
               .catch(() => undefined);
@@ -542,8 +593,6 @@ it("refuses bytes that are not a ZIP as another format", async () => {
 
 it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {
   const packed = Buffer.from(await pythonWheelFixture());
-  // Splice opaque bytes in front of the central directory and move the
-  // end-of-central-directory offset past them, as an omitted local entry would.
   const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   const directory = packed.readUInt32LE(eocd + 16);
   const hidden = Buffer.alloc(64, 0x41);

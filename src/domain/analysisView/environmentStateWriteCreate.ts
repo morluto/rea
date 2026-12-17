@@ -290,6 +290,9 @@ const refineCreate = (
   return true;
 };
 
+const sequenceKey = (field: string, collection?: string): string =>
+  JSON.stringify(["sequence", field, collection]);
+
 const earlierOf = (draft: WriteDraft, collection: string) => ({
   kept: draft.kept,
   clockOf: (field: string) => clockEvidence(draft, field),
@@ -297,7 +300,7 @@ const earlierOf = (draft: WriteDraft, collection: string) => ({
   createCollections: draft.createCollections,
   sentLargest: (field: string, scope: "collection" | "type") =>
     draft.sentLargest.get(
-      scope === "collection" ? `${field} ${collection}` : field,
+      sequenceKey(field, scope === "collection" ? collection : undefined),
     ),
   ampersands: draft.ampersands,
 });
@@ -477,10 +480,10 @@ const sequencesOf = (
       ? [
           {
             rule,
-            key:
-              rule.scope === "collection"
-                ? `${rule.field} ${collection}`
-                : rule.field,
+            key: sequenceKey(
+              rule.field,
+              rule.scope === "collection" ? collection : undefined,
+            ),
           },
         ]
       : [],
@@ -615,7 +618,8 @@ const followsCreateRules = (
   followsSequences(context, draft, created) &&
   followsMadeObjects(context, draft, created);
 
-const madeKey = (field: string, member: string): string => `${field}/${member}`;
+const madeKey = (field: string, member: string): string =>
+  JSON.stringify(["made", field, member]);
 
 const followsMadeObjects = (
   context: EffectContext,
@@ -711,7 +715,10 @@ const takeSequences = (
   for (const rule of draft.plan.rules) {
     if (rule.rule !== "echo") continue;
     const value = sequenceNumber(ownMember(created.fields, rule.field));
-    for (const key of [rule.field, `${rule.field} ${created.collection}`]) {
+    for (const key of [
+      sequenceKey(rule.field),
+      sequenceKey(rule.field, created.collection),
+    ]) {
       const held = draft.sentLargest.get(key);
       if (value !== undefined && (held === undefined || value > held))
         draft.sentLargest.set(key, value);
@@ -751,14 +758,17 @@ const createCandidates = (context: EffectContext, type: string): string[] => {
   for (const entity of context.state.ofType(type)) add(entity.collection);
   for (const collection of context.state.knownCollections(type))
     add(collection);
+  const checked = new Map<readonly number[], Set<number>>();
   for (const record of context.records) {
     const view = context.viewOf(record.ordinal);
-    if (
-      view?.shape === "list" &&
-      view.type === type &&
-      view.checked_record_ordinals.includes(record.ordinal)
-    )
-      add(collectionPathOf(record, false));
+    if (view?.shape !== "list" || view.type !== type) continue;
+    const ordinals = view.checked_record_ordinals;
+    let members = checked.get(ordinals);
+    if (members === undefined) {
+      members = new Set(ordinals);
+      checked.set(ordinals, members);
+    }
+    if (members.has(record.ordinal)) add(collectionPathOf(record, false));
   }
   return candidates;
 };
@@ -778,15 +788,17 @@ const fromLinkedSource = (
   context: EffectContext,
   draft: WriteDraft,
   step: WriteStep,
-): boolean =>
-  anyLinkedSource(draft.plan, step.tool.path_template) ||
-  sameLinkedSource(
+): boolean => {
+  if (anyLinkedSource(draft.plan, step.tool.path_template)) return true;
+  const ordinal = draft.plan.exemplar_ordinal;
+  const index =
+    ordinal === null ? undefined : context.chronology.positions.get(ordinal);
+  return sameLinkedSource(
     step.tool.path_template,
-    context.records.find(
-      (record) => record.ordinal === draft.plan.exemplar_ordinal,
-    )?.path,
+    index === undefined ? undefined : context.records[index]!.path,
     recordedPathValues(step.tool.path_template, step.record.path),
   );
+};
 
 const insertCreated = (
   context: EffectContext,

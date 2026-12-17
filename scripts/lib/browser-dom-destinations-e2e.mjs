@@ -12,7 +12,6 @@ import { assertFormDestinations } from "./browser-verifier-assertions.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
-/** Verify the real fixture's form destinations through CLI and stdio MCP. */
 export async function verifyBrowserDomDestinations(
   attachment,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),

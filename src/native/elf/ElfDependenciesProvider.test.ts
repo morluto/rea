@@ -96,8 +96,6 @@ it("reports a fixed dynamic-symbol ceiling that a raised budget cannot clear", a
   );
 });
 
-// A caller's abort reason is opaque: one that happens to be a parser failure
-// must not turn the cancelled read into a malformed-target refusal.
 it.each([
   { label: "default", reason: undefined },
   { label: "parser-failure", reason: malformedInput("elf", "caller reason") },

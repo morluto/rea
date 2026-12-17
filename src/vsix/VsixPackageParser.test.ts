@@ -515,10 +515,6 @@ it(
 );
 
 it("charges members that inflate past an understated size to the package budget", async () => {
-  // Each member declares one byte but its decoder keeps producing output, so
-  // every read fails after decoding its full 16 KiB allowance. Three such
-  // failures spend the 48 KiB package budget; later members must not get a
-  // fresh allowance.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -581,9 +577,6 @@ it("charges members that inflate past an understated size to the package budget"
 });
 
 it("skips zero-declared members once the package budget is spent", async () => {
-  // Each member declares zero bytes and inflates to its full 16 KiB
-  // allowance. After three members spend the 48 KiB package budget, later
-  // members must not start their decoders at all.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -1828,6 +1821,37 @@ it("matches entry points by exact member case, reporting a case-only match", asy
       "extension/out/web.js",
     ),
   );
+});
+
+it("reports a case-only match for a directory's declared main before its index", async () => {
+  const files = {
+    "extension/out/package.json": JSON.stringify({ main: "./Start" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/Index.js": "exports.activate = () => {};",
+  };
+  const entry = packageJsonWithMain("./out/");
+  const missing = await parseFixtureReport(
+    await vsixWithMainFiles(entry, files),
+  );
+  expect(missing.entry_points.main).toEqual(missingOutEntryPoint());
+  expect(
+    missing.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([
+    VSIX_LIMITATIONS.entryPointCaseOnlyMatch(
+      "extension/out/Start",
+      "extension/out/start.js",
+    ),
+  ]);
+  const fallback = await parseFixtureReport(
+    await vsixWithMainFiles(entry, {
+      ...files,
+      "extension/out/index.js": "exports.activate = () => {};",
+    }),
+  );
+  expectResolvedMain(fallback, "extension/out/index.js");
+  expect(
+    fallback.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([]);
 });
 
 it("does not blame case when a malformed directory package.json stops main", async () => {

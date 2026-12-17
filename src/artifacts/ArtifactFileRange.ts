@@ -40,9 +40,14 @@ export const readArtifactFileBytes = async (
   length: number,
   end: number,
   signal?: AbortSignal,
+  destination?: Buffer,
 ): Promise<Buffer> => {
   assertArtifactFileRange(format, position, length, end);
-  const buffer = Buffer.alloc(length);
+  if (destination !== undefined && destination.length !== length)
+    throw invariantViolation(
+      `Artifact read destination has ${String(destination.length)} bytes for a ${String(length)}-byte range`,
+    );
+  const buffer = destination ?? Buffer.alloc(length);
   let consumed = 0;
   while (consumed < length) {
     assertArtifactReadActive(signal);
@@ -71,8 +76,16 @@ export const createExactArtifactRead =
     end: number,
     signal?: AbortSignal,
   ) =>
-  (offset: number, length: number): Promise<Buffer> =>
-    readArtifactFileBytes(format, handle, offset, length, end, signal);
+  (offset: number, length: number, destination?: Buffer): Promise<Buffer> =>
+    readArtifactFileBytes(
+      format,
+      handle,
+      offset,
+      length,
+      end,
+      signal,
+      destination,
+    );
 
 export const createBoundedArtifactRead =
   (

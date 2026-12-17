@@ -38,7 +38,7 @@ export interface CapabilityAvailabilityFacts {
 
 export type ProcessPrerequisites = Pick<
   AvailabilityPolicy,
-  "ownedProcessAvailability"
+  "ownedProcessAvailability" | "processCapturePtyFailure"
 >;
 
 export interface CapabilityAvailabilityProbes {
