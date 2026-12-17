@@ -506,26 +506,28 @@ const validateInventoryPage = (
   return inventory;
 };
 
-const assembleInventoryResults = (
-  pages: readonly ArtifactInventoryResult[],
-): InventorySet => {
-  const first = pages[0];
-  if (first === undefined)
-    throw new ArtifactInventoryValidationError(
-      "Artifact inventory requires Evidence pages",
-    );
+const inventoryHeaderCheck = (first: ArtifactInventoryResult) => {
+  const policyJson = canonicalJson(
+    first.effective_limits ?? null,
+    "Artifact reader policy",
+  );
+  const rootDigestJson = canonicalJson(
+    first.root_digest ?? null,
+    "Artifact root digest",
+  );
+  const contradictionsJson = canonicalJson(
+    first.integrity_contradictions,
+    "Artifact inventory",
+  );
   const manifestJson = canonicalJson(first.manifest, "Artifact inventory");
   const coverageJson = canonicalJson(
     first.coverage,
     "Artifact inventory coverage",
   );
-  const nodes = new Map<string, ArtifactNode>();
-  const occurrences = new Map<string, ArtifactOccurrence>();
-  const edges = new Map<string, ArtifactInventoryResult["edges"][number]>();
-  for (const page of pages) {
+  return (page: ArtifactInventoryResult): void => {
     if (
       canonicalJson(page.effective_limits ?? null, "Artifact reader policy") !==
-      canonicalJson(first.effective_limits ?? null, "Artifact reader policy")
+      policyJson
     )
       throw new ArtifactInventoryCompositionError(
         "Artifact inventory pages do not share one accepted reader policy",
@@ -533,7 +535,7 @@ const assembleInventoryResults = (
     if (
       canonicalJson(page.manifest, "Artifact inventory") !== manifestJson ||
       canonicalJson(page.root_digest ?? null, "Artifact root digest") !==
-        canonicalJson(first.root_digest ?? null, "Artifact root digest")
+        rootDigestJson
     )
       throw new ArtifactInventoryCompositionError(
         "Artifact inventory pages do not share one manifest",
@@ -547,11 +549,29 @@ const assembleInventoryResults = (
       );
     if (
       canonicalJson(page.integrity_contradictions, "Artifact inventory") !==
-      canonicalJson(first.integrity_contradictions, "Artifact inventory")
+      contradictionsJson
     )
       throw new ArtifactInventoryCompositionError(
         "Artifact inventory pages do not share integrity contradictions",
       );
+  };
+};
+
+const assembleInventoryResults = (
+  pages: readonly ArtifactInventoryResult[],
+): InventorySet => {
+  const first = pages[0];
+  if (first === undefined)
+    throw new ArtifactInventoryValidationError(
+      "Artifact inventory requires Evidence pages",
+    );
+  const checkHeader =
+    pages.length > 1 ? inventoryHeaderCheck(first) : undefined;
+  const nodes = new Map<string, ArtifactNode>();
+  const occurrences = new Map<string, ArtifactOccurrence>();
+  const edges = new Map<string, ArtifactInventoryResult["edges"][number]>();
+  for (const page of pages) {
+    if (page !== first) checkHeader?.(page);
     for (const node of page.nodes)
       mergeExact(nodes, node.artifact_id, node, "node");
     for (const occurrence of page.occurrences) {

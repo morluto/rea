@@ -124,7 +124,9 @@ const summarizeEvent = (
   };
   const text = (value: unknown): string | null => {
     const valid = stringOrNull(value);
-    return valid !== null && reserve(retainedTextBytes(valid)) ? valid : null;
+    return valid !== null && reserve(retainedTextBytes(valid))
+      ? detachText(valid)
+      : null;
   };
   const list = (value: unknown): readonly string[] | null => {
     const valid = stringArrayOrNull(value);
@@ -133,7 +135,7 @@ const summarizeEvent = (
       (total, item) => total + retainedTextBytes(item),
       0,
     );
-    return reserve(bytes) ? valid.slice() : null;
+    return reserve(bytes) ? valid.map(detachText) : null;
   };
   return {
     audit_id: auditId,
@@ -334,7 +336,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       return;
     }
     if (parsed.depthLimited) this.#depthLimitedLines += 1;
-    const { value } = parsed;
+    const { borrowedFields: value } = parsed;
     if (typeof value.auditID !== "string") {
       this.#diagnose(
         "JSON value is not a Kubernetes audit event (no auditID)",
@@ -366,7 +368,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#unlistedVerbLines += 1;
       return;
     }
-    this.#verbCounts.set(verb, 1);
+    this.#verbCounts.set(detachText(verb), 1);
   }
 
   #record(
@@ -375,7 +377,12 @@ class KubernetesAuditScanner extends AuditLogLines {
     stage: KubernetesAuditStage,
     sourceRange: NonNullable<KubernetesAuditStageRecord["source_range"]>,
   ): void {
-    const { value: event, depthLimited, verbOmitted, budgetOmitted } = parsed;
+    const {
+      borrowedFields: event,
+      depthLimited,
+      verbOmitted,
+      budgetOmitted,
+    } = parsed;
     this.#recordCount += 1;
     const versionUnexamined =
       depthLimited && !Object.hasOwn(event, "apiVersion");
@@ -405,7 +412,8 @@ class KubernetesAuditScanner extends AuditLogLines {
     let timestampOmitted = keepTimestamps && parsed.timestampOmitted;
     const timestampText = (value: unknown): string | null => {
       if (!keepTimestamps || typeof value !== "string") return null;
-      if (this.#sampleFields.tryCharge(retainedTextBytes(value))) return value;
+      if (this.#sampleFields.tryCharge(retainedTextBytes(value)))
+        return detachText(value);
       timestampOmitted = true;
       return null;
     };
@@ -424,25 +432,26 @@ class KubernetesAuditScanner extends AuditLogLines {
       response_code: suppressFields ? null : responseCode(event),
     };
     if (sampled === undefined) {
-      this.#sample.set(auditId, {
+      const retainedAuditId = detachText(auditId);
+      const created: SampledRequest = {
         summary: summarizeEvent(
           suppressFields ? undefined : event,
-          auditId,
+          retainedAuditId,
           stageRecord,
           unsupported,
           this.#sampleFields,
         ),
         seenStages: new Set([stage]),
         fieldsRecorded: !suppressFields,
-      });
-      const created = this.#sample.get(auditId);
-      if (created !== undefined && (depthLimited || budgetOmitted))
+      };
+      if (depthLimited || budgetOmitted)
         created.summary = {
           ...created.summary,
           depth_limited: created.summary.depth_limited || depthLimited,
           request_fields_omitted:
             created.summary.request_fields_omitted || budgetOmitted,
         };
+      this.#sample.set(retainedAuditId, created);
       return;
     }
 
