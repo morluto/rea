@@ -74,12 +74,7 @@ export const createOccurrence = (
           ? classifyArtifactPath(path)
           : ({ kind: "unknown", format: "unknown" } as const);
   return {
-    occurrence_id: `occ_${digestCanonicalValue(
-      duplicateOrdinal === 0
-        ? { path, kind: entry.kind }
-        : { path, kind: entry.kind, duplicate_ordinal: duplicateOrdinal },
-      "Artifact",
-    )}`,
+    occurrence_id: `scan:${entry.kind}:${String(duplicateOrdinal)}:${path}`,
     artifact_id: null,
     parent_occurrence_id: parent,
     logical_path: path,
@@ -287,29 +282,31 @@ export const rekeyOccurrences = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
 ): void => {
-  const replacements = new Map<string, string>();
+  const parentReplacements = new Map<string, string | undefined>();
+  for (const occurrence of occurrences)
+    if (occurrence.parent_occurrence_id !== null)
+      parentReplacements.set(occurrence.parent_occurrence_id, undefined);
+
   const ordinalByPath = new Map<string, number>();
   for (const occurrence of occurrences) {
     const ordinal = ordinalByPath.get(occurrence.logical_path) ?? 0;
     ordinalByPath.set(occurrence.logical_path, ordinal + 1);
-    replacements.set(
-      occurrence.occurrence_id,
-      occurrenceIdForLocation({
-        rootArtifactId,
-        logicalPath: occurrence.logical_path,
-        entryKind: occurrence.entry_kind,
-        ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
-      }),
-    );
+    const finalId = occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath: occurrence.logical_path,
+      entryKind: occurrence.entry_kind,
+      ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
+    });
+    if (parentReplacements.has(occurrence.occurrence_id))
+      parentReplacements.set(occurrence.occurrence_id, finalId);
+    occurrence.occurrence_id = finalId;
   }
-  for (const occurrence of occurrences) {
-    occurrence.occurrence_id =
-      replacements.get(occurrence.occurrence_id) ?? occurrence.occurrence_id;
+  if (parentReplacements.size === 0) return;
+  for (const occurrence of occurrences)
     if (occurrence.parent_occurrence_id !== null)
       occurrence.parent_occurrence_id =
-        replacements.get(occurrence.parent_occurrence_id) ??
+        parentReplacements.get(occurrence.parent_occurrence_id) ??
         occurrence.parent_occurrence_id;
-  }
 };
 
 export const indexArtifactOccurrencesById = (

@@ -850,6 +850,8 @@
 
 - Count overlapping desktop checkpoint paths once and honor cancellation during file-only checkpoints. [#19814](https://github.com/morluto/rea/pull/19814). Thanks @ShuaixinHuang.
 
+- Avoid hashing temporary occurrence keys and retain only referenced parent IDs during artifact inventory.
+
 - Reduce repeated selected-path scans when reporting changed files at a desktop checkpoint. [#19933](https://github.com/morluto/rea/pull/19933). Thanks @ShuaixinHuang.
 
 - Keep checkpoint progress ranking bounded to the ten displayed changes while counting every other changed file.
