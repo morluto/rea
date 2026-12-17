@@ -1146,6 +1146,8 @@
 
 - Report invalid UTF-8 in Debian package control files and retain metadata from readable sibling files. [#20624](https://github.com/morluto/rea/pull/20624). Thanks @2SinceJuly.
 
+- Report case mismatches for VSIX entry points selected by a nested `package.json`. [#20641](https://github.com/morluto/rea/pull/20641). Thanks @2SinceJuly.
+
 - Reuse verified suffixes in ELF section-name strings.
 
 - Bound retained ELF dependency pages by serialized size while preserving filters, source indices, oversized rows and continuation. [#18553](https://github.com/morluto/rea/pull/18553). Thanks @ShuaixinHuang01.
