@@ -540,6 +540,8 @@
 
 - Keep the Swift compiler or SDK lookup error and its diagnostic when a macOS process prerequisite check is cancelled after the failure.
 
+- Preserve macOS process environment restrictions when the kernel rejects the initial token read.
+
 - Retire an abandoned macOS process-helper compilation even when another listener stops abort propagation.
 
 - Name the native tool when a macOS native command reaches its configured deadline. [#5315](https://github.com/morluto/rea/issues/5315).
