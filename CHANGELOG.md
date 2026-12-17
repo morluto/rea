@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Report the regex worker's limits in Hopper and Kuna search results only when the request uses regex mode.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -584,6 +582,8 @@
 - Explain how to recover when a headless IDA supervisor rejects decompile pagination while retaining its original diagnostic. [#8094](https://github.com/morluto/rea/pull/8094). Thanks @orangehaired.
 
 - Use one operating-system check for doctor and Hopper guidance, and stop recommending Windows x64 analysis tools on incompatible hosts.
+
+- Report the regex worker's limits in Hopper and Kuna search results only when the request uses regex mode.
 
 - Limit unauthenticated Hopper bridge requests and release rejected connections so the owner can connect. [#19333](https://github.com/morluto/rea/pull/19333). Thanks @RafuCyberSec.
 
