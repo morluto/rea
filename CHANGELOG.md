@@ -112,7 +112,7 @@
 
 - Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
 
-- Name the type of failed GitHub request in release proposal logs.
+- Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
 
 - Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
 
