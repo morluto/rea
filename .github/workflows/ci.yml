@@ -129,6 +129,7 @@ jobs:
       test_selection: ${{ steps.plan.outputs.test_selection }}
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
+      test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
@@ -435,7 +436,11 @@ jobs:
     name: Test shard (${{ matrix.shard }})
     needs: [changes, build]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == 'test-shard'
-    runs-on: ubuntu-latest
+    runs-on: &portable-shard-runner >-
+      ${{ needs.changes.outputs.tier == 'fast' &&
+          needs.changes.outputs.test_x64_shards != '' &&
+          !contains(fromJSON(needs.changes.outputs.test_x64_shards), matrix.shard) &&
+          'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy: &portable-shard-strategy
       # Failed PRs release the remaining matrix slots; qualification retains
@@ -476,10 +481,11 @@ jobs:
         id: built
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
         run: >-
-          npm run test:built -- --reporter=default --reporter=blob
-          --reporter=./scripts/ci/test-progress-reporter.mjs --shard=${{ matrix.shard }}
+          node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"
+          --reporter=default --reporter=blob --reporter=./scripts/ci/test-progress-reporter.mjs
         env:
-          VITEST_BLOB_LABEL: built
+          MATRIX_SHARD: ${{ matrix.shard }}
+          VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
           REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
@@ -513,7 +519,7 @@ jobs:
     name: Test shard (${{ matrix.shard }})
     needs: [changes, build, static]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == 'test-shard-broad'
-    runs-on: ubuntu-latest
+    runs-on: *portable-shard-runner
     timeout-minutes: 30
     strategy: *portable-shard-strategy
     steps: *portable-shard-steps
