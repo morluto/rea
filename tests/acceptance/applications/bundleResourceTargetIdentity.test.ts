@@ -49,8 +49,6 @@ cliTest.for([
     const before = await call(operation, parameters);
     expect(before.isError).not.toBe(true);
     const initial = parseEvidence(before.structuredContent);
-    // inspect_plist observes the plist it read; the other resource tools
-    // observe the bundle through its open executable.
     expect(fileIdentity(initial.subject).sha256).toBe(
       createHash("sha256")
         .update(operation === "inspect_plist" ? originalPlist : original)
@@ -68,8 +66,6 @@ cliTest.for([
     if (operation === "inspect_plist")
       await writeFile(join(contents, "Info.plist"), changedPlist);
     const stale = await call(operation, parameters);
-    // The open session keeps the admitted digest, so repeating this request
-    // cannot observe the replacement. Reopening is what acquires it.
     const staleError = parseMcpToolError(stale).error;
     expect(staleError).toMatchObject({
       code: "artifact_operation_failed",

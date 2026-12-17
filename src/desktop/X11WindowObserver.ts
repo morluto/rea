@@ -19,15 +19,8 @@ import {
 
 const XPROP_TIMEOUT_MS = 5_000;
 const XPROP_MAX_BUFFER = 1024 * 1024;
-/** Reads of a window whose class or owner pid was missing, for one set late. */
 const INCOMPLETE_READS = 4;
 
-/**
- * Lists the window manager's client windows with `xprop`. A window's class,
- * pid and type are read once, or a few times while either is still missing;
- * titles are re-read only for windows the caller marks as interesting, since
- * every read starts a process. Entries for closed windows are dropped.
- */
 export class X11WindowObserver implements DesktopWindowObserver {
   readonly #command: string;
   readonly #environment: NodeJS.ProcessEnv;
@@ -65,12 +58,10 @@ export class X11WindowObserver implements DesktopWindowObserver {
         );
       if (execFileOutputFailure(cause)?.code === "ENOENT")
         throw new XpropUnavailableError(this.#command);
-      // A window can close between listing and reading it.
       return undefined;
     }
   }
 
-  /** The current client list, or why it cannot be read. */
   async sample(
     refresh: (window: ObservedWindow) => boolean,
     signal?: AbortSignal,

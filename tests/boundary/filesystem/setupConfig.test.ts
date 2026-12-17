@@ -204,7 +204,6 @@ describe("JSON client configuration transaction: Windows-owned config symlinks",
     }
   };
 
-  // Windows stats carry no uid; omit the field instead of spelling undefined.
   const windowsSymlinkFileSystem = (targetIsFile: boolean) => ({
     lstat: async (path: string) => ({
       isFile: () => path === "/target/config.json" && targetIsFile,
@@ -765,7 +764,6 @@ it.skipIf(process.platform === "win32")(
     );
     await mkdir(join(environment.APPDATA, "Claude"), { recursive: true });
     await writeFile(appDataConfig, "{}");
-    // The trimmed alternate root contains a different package identity and must not be selected.
     await mkdir(
       join(home, "Local", "Packages", "AnthropicPBC.Claude_fnn82j28hfe8t"),
       { recursive: true },

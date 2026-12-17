@@ -29,8 +29,6 @@ const expectProjectionParity = (
   );
   expect(graph.source_evidence_ids).toEqual([sources.mcp]);
   expect(cliGraph.source_evidence_ids).toEqual([sources.cli]);
-  // Projection identity includes the selected source Evidence. Bind each
-  // adapter's identity before comparing its otherwise identical semantics.
   for (const projection of [graph, cliGraph]) {
     const { projection_id, ...content } = projection;
     expect(projection_id).toBe(
@@ -71,7 +69,6 @@ const harmonyFixture = async () => {
   return { bytes: await writer.close(), javascriptPaths };
 };
 
-/** Assert the projected Harmony graph for one archive format over the MCP adapter. */
 const expectHarmonyProjection = (
   graph: HarmonyApplicationProjectionResult,
   format: string,

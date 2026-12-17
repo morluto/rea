@@ -13,6 +13,7 @@ const PAGE_SIZE = 100;
 const MAX_PULL_REQUEST_PAGES = 3;
 const MAX_WORKFLOW_RUN_PAGES = 10;
 const MAX_PULL_REQUEST_DETAILS = 40;
+const MAX_CONCURRENT_PULL_REQUEST_DETAILS = 4;
 const MAX_API_REQUESTS =
   MAX_PULL_REQUEST_PAGES + MAX_WORKFLOW_RUN_PAGES + MAX_PULL_REQUEST_DETAILS;
 const LOOKBACK_HOURS = 12;
@@ -27,7 +28,6 @@ const COMPLETED_CATEGORIES = new Map([
   ["success", "completed_success"],
 ]);
 
-/** Read workflow/PR state and conservatively distinguish absent CI from unknown. */
 export async function collectPrCiHealth({
   repository,
   repositoryId,
@@ -164,16 +164,29 @@ function classifyPullRequests(snapshot) {
 }
 
 async function resolveMergeability({ candidates, requestGet, identity }) {
-  let detailsFetched = 0;
+  const unresolved = candidates.filter((pull) => pull.mergeable === undefined);
+  const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
+  const lookups = [];
+  for (
+    let start = 0;
+    start < selected.length;
+    start += MAX_CONCURRENT_PULL_REQUEST_DETAILS
+  ) {
+    const batch = selected.slice(
+      start,
+      start + MAX_CONCURRENT_PULL_REQUEST_DETAILS,
+    );
+    lookups.push(
+      ...(await Promise.all(
+        batch.map(async (pull) => ({
+          pull,
+          result: await getPullRequestDetails({ requestGet, identity, pull }),
+        })),
+      )),
+    );
+  }
   const errors = new Set();
-  for (const pull of candidates) {
-    if (pull.mergeable !== undefined) continue;
-    if (detailsFetched >= MAX_PULL_REQUEST_DETAILS) {
-      errors.add("pull_request_mergeability_lookup_budget_exhausted");
-      continue;
-    }
-    const result = await getPullRequestDetails({ requestGet, identity, pull });
-    detailsFetched += 1;
+  for (const { pull, result } of lookups) {
     if (result.error !== null) {
       errors.add(result.error);
       continue;
@@ -201,7 +214,9 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
         errors.add("pull_request_mergeability_unknown");
     }
   }
-  return { fetched: detailsFetched, errors: [...errors] };
+  if (unresolved.length > selected.length)
+    errors.add("pull_request_mergeability_lookup_budget_exhausted");
+  return { fetched: selected.length, errors: [...errors] };
 }
 
 function countCategories(pulls) {
@@ -226,7 +241,6 @@ function countCategories(pulls) {
   );
 }
 
-/** Pure status classifier; missing requires complete, identity-safe inventories. */
 export function classifyPrCi({
   pull,
   runs,
@@ -245,8 +259,6 @@ export function classifyPrCi({
     );
   if (pull.mergeable === false)
     return result("merge_conflict", "github_reports_merge_conflict", evidence);
-  // The newest collected run is not proven current until pagination completes:
-  // an older-created run outside this snapshot may have been retried recently.
   if (!runsComplete)
     return result(
       evidence.length > 0 ? "unknown" : "deferred",
@@ -299,7 +311,6 @@ export function classifyPrCi({
   return result("missing", "no_pull_request_event_run_for_current_head", []);
 }
 
-/** Match only a pull_request event proven to belong to this immutable PR head. */
 export function matchRunToPullRequest({
   run,
   pull,
@@ -452,7 +463,6 @@ function newestRun(runs) {
   return { known, latest };
 }
 
-// Attempt ordering is meaningful within one run; different run IDs are not clocks.
 function compareRunEvidence(left, right) {
   const leftRun = left.run;
   const rightRun = right.run;
@@ -475,9 +485,6 @@ function attemptTime(run) {
   const attempt = positiveInteger(run.run_attempt);
   const created = parseGitHubTimestamp(run.created_at);
   if (attempt === 1) return created;
-  // Retried runs retain their original creation time. Use the newer start
-  // only after the retry has begun, otherwise the API may still describe
-  // the previous execution.
   if (attempt === null || !["in_progress", "completed"].includes(run.status))
     return NaN;
   const started = parseGitHubTimestamp(run.run_started_at);
@@ -522,6 +529,8 @@ async function listPages(limit, readRows, parseRows) {
 
 async function listOpenPullRequests({ requestGet, identity }) {
   let completeDates = true;
+  const seen = new Set();
+  const repeated = new Set();
   const inventory = await listPages(
     MAX_PULL_REQUEST_PAGES,
     async (page) => {
@@ -535,29 +544,36 @@ async function listOpenPullRequests({ requestGet, identity }) {
     (rows) =>
       rows.map((raw) => {
         const pull = normalizePullRequest(raw, identity);
+        if (pull.number !== null) {
+          if (seen.has(pull.number)) repeated.add(pull.number);
+          else seen.add(pull.number);
+        }
         const createdAtMs = parseGitHubTimestamp(pull.createdAt);
         if (!Number.isFinite(createdAtMs)) completeDates = false;
         return { pull, createdAtMs };
       }),
   );
-  return completeDates
+  return completeDates && repeated.size === 0
     ? inventory
     : {
         ...inventory,
+        // A repeated number can carry conflicting snapshots of the same PR.
+        items: inventory.items.filter(({ pull }) => !repeated.has(pull.number)),
         complete: false,
         error: inventory.error ?? "pull_request_page_malformed",
       };
 }
 
 async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  const cutoffIso = new Date(cutoff).toISOString();
+  let created = encodeURIComponent(`>=${cutoffIso}`);
   let expected;
   let countError;
   const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
-      const cutoffIso = new Date(cutoff).toISOString();
       const response = await requestGet(
-        `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=%3E%3D${encodeURIComponent(cutoffIso)}&per_page=${PAGE_SIZE}&page=${page}`,
+        `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=${created}&per_page=${PAGE_SIZE}&page=${page}`,
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
@@ -575,7 +591,18 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
             countError ??= "workflow_run_inventory_incomplete";
         }
       }
-      return response.workflow_runs;
+      const runs = response.workflow_runs;
+      if (page === 1 && expected !== undefined && runs.length === PAGE_SIZE) {
+        const newestCreatedAt = Math.max(
+          ...runs.map((run) => parseGitHubTimestamp(run?.created_at)),
+        );
+        // Keep later pages in the inventory observed by the first request.
+        if (Number.isFinite(newestCreatedAt) && newestCreatedAt >= cutoff)
+          created = encodeURIComponent(
+            `${cutoffIso}..${new Date(newestCreatedAt).toISOString()}`,
+          );
+      }
+      return runs;
     },
     (rows) => {
       if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");

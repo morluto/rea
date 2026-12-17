@@ -120,8 +120,6 @@ it.each([
       compressed: false,
       file_backed: true,
     });
-    // Compression metadata describes the encoding even if its stored range
-    // subsequently proves incomplete. It must not be inferred from readability.
     const sizeAt = initial.header_offset + (bits === 64 ? 32 : 20);
     if (bits === 64) {
       if (little) bytes.writeBigUInt64LE(BigInt(bytes.length), sizeAt);

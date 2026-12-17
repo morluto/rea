@@ -432,8 +432,6 @@ const referenceShape = {
   operation: z.enum(["load", "resolve"]),
   resolution_base_path: z.string().exactOptional(),
   loader_authority: z.literal("candidate").exactOptional(),
-  // A `factory-loader` specifier is a recovered bundle module key rather than a
-  // package specifier, so the loader identity travels with the reference.
   loader: z
     .enum(["commonjs-loader", "factory-loader", "create-require"])
     .exactOptional(),
@@ -444,10 +442,10 @@ const referenceShape = {
     "require",
     "worker",
     "service-worker",
+    "worklet",
   ]),
 };
 
-/** Exact producer facts recoverable before a later semantic worker failure. */
 export const javaScriptWorkerStaticAnalysisSchema = z
   .strictObject({
     parse_status: z.enum([...knownCoverageStatusSchema.options, "failed"]),
@@ -820,7 +818,6 @@ const callable = z.strictObject({
   }),
 });
 
-/** Validate each transferred graph fact independently of its emitting realm. */
 export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("evidence-context"),
@@ -845,7 +842,6 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Portable per-file header, before any graph binding or immutable proof. */
 export const javaScriptWorkerProjectionHeaderSchema = z.strictObject({
   omittedUnknownOccurrences:
     javaScriptSemanticUnknownOmissionsSchema.exactOptional(),
@@ -853,7 +849,6 @@ export const javaScriptWorkerProjectionHeaderSchema = z.strictObject({
   nodesTruncated: z.boolean(),
 });
 
-/** Module facts are transferred individually to avoid a whole-IR JSON string. */
 export const javaScriptWorkerModuleRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("scope"), value: scope }),
   z.strictObject({ kind: z.literal("binding"), value: binding }),
@@ -861,7 +856,6 @@ export const javaScriptWorkerModuleRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("module-link"), value: moduleLink }),
 ]);
 
-/** Coverage and limitations are independent of module collection sizes. */
 export const javaScriptWorkerModuleHeaderSchema = z.strictObject({
   coverage,
   limitations: strings,

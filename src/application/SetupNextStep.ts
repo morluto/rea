@@ -5,12 +5,6 @@ import type {
 import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { clientDisplayName } from "./SupportedClients.js";
 
-/**
- * What the person does after a ready setup, decided once for every adapter.
- * `clients` holds setup IDs; `message` is plain words an agent can relay, and
- * `exampleRequest` is a first request to suggest once an agent can use REA.
- * `addAnalysisTool` is present only for a supported host without a ready tool.
- */
 export interface SetupNextStep {
   readonly action: "restart_clients" | "open_clients" | "connect_client";
   readonly clients: readonly string[];
@@ -19,7 +13,6 @@ export interface SetupNextStep {
   readonly addAnalysisTool?: string;
 }
 
-/** Choices established by setup discovery and the final host check. */
 export interface SetupAnalysisTools {
   readonly platform: NodeJS.Platform;
   readonly offerHopper: boolean;
@@ -35,7 +28,6 @@ const addAnalysisToolMessage = (tools: SetupAnalysisTools): string => {
   return `To look inside ${programs}, add Ghidra, a free tool that turns compiled programs into readable code: rea.tools/get-started/#ghidra. You can ask your agent to set it up.`;
 };
 
-/** A first request that works for any app; brackets mark what to fill in. */
 export const SETUP_EXAMPLE_REQUEST =
   "Use REA to find out how [a feature] works in [an app on this computer].";
 
@@ -44,7 +36,6 @@ export const humanList = (
   type: "conjunction" | "disjunction" = "conjunction",
 ): string => new Intl.ListFormat("en", { type }).format(values);
 
-/** Clients setup changed in this run; they must restart to load REA. */
 export const changedSetupClients = (
   clients: Readonly<Record<string, ClientConfigurationResult>>,
 ): readonly string[] =>
@@ -52,7 +43,6 @@ export const changedSetupClients = (
     .filter(([, client]) => client.status === "configured")
     .map(([id]) => id);
 
-/** Clients whose REA registration is in place after setup. */
 export const readySetupClients = (
   clients: Readonly<Record<string, ClientConfigurationResult>>,
   doctor: SetupDoctorSummary,

@@ -1,3 +1,4 @@
+import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -43,7 +44,7 @@ it.each([
           throw new Error("No frame mutation expected");
         },
       },
-      browser.browserWebSocketUrl,
+      browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
       "target",
     );
     const close = refuseClose
@@ -110,7 +111,7 @@ const startPolicyFixture = async (
       isClosed: () => false,
       mainFrame: () => ({ evaluate: async () => null }) as never,
     },
-    browser.browserWebSocketUrl,
+    browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
     "allowed-page",
   );
   return { browser, policy };
@@ -121,7 +122,6 @@ it("reports a malformed target event the policy listener rejected at the next po
   try {
     await policy.initialize();
     await policy.assertBlocked();
-    // No policy command is pending: only the recorded failure can surface it.
     browser.emitEvent({ method: "Target.detachedFromTarget", params: {} });
     await expect
       .poll(() =>
@@ -135,8 +135,6 @@ it("reports a malformed target event the policy listener rejected at the next po
         reason: "protocol_error",
         cause: expect.objectContaining({ reason: "protocol_error" }),
       });
-    // The failed connection remains available to remove future installation
-    // before restoring the current realm and detaching.
     const beforeClose = browser.commands.length;
     await policy.close();
     expect(
@@ -153,9 +151,6 @@ it("reports a malformed target event the policy listener rejected at the next po
   }
 });
 
-// A dropped policy connection is recorded when CDP reports it, so the next
-// step reports it before acting, rather than when a later document turns out
-// to be unprotected.
 it.each(["the policy session detaches", "the policy socket closes"] as const)(
   "reports a lost policy connection as soon as %s",
   async (loss) => {
@@ -177,7 +172,6 @@ it.each(["the policy session detaches", "the policy socket closes"] as const)(
         loss === "the policy session detaches"
           ? "target_session_detached"
           : "disconnected";
-      // No policy command is pending: only the recorded loss can surface it.
       await expect
         .poll(() => {
           try {

@@ -25,7 +25,6 @@ const UNSUPPORTED_OUTPUT_COMBINATION_MESSAGE =
   "Token windows cannot preserve structured output. Remove --token-limit/--token-offset and use --filter-output or command pagination.";
 
 type StructuredOutputFormat = "json" | "jsonl" | "yaml";
-/** Formats that render a complete document, including target-free commands. */
 export const CLI_DOCUMENT_OUTPUT_FORMATS = [
   "toon",
   "json",
@@ -33,7 +32,6 @@ export const CLI_DOCUMENT_OUTPUT_FORMATS = [
   "md",
   "jsonl",
 ] as const;
-/** Delimited formats require an explicitly selected row collection. */
 export const CLI_OUTPUT_FORMATS = [
   ...CLI_DOCUMENT_OUTPUT_FORMATS,
   "csv",
@@ -45,10 +43,6 @@ const CLI_OUTPUT_FORMAT_SET: ReadonlySet<string> = new Set(CLI_OUTPUT_FORMATS);
 const isCliOutputFormat = (value: string): value is CliOutputFormat =>
   CLI_OUTPUT_FORMAT_SET.has(value);
 
-/**
- * Render a document REA writes outside Incur's command pipeline. JSON follows
- * the CLI contract: indented for a terminal, compact when piped or redirected.
- */
 export const renderCliDocument = (
   value: unknown,
   format: CliOutputFormat,
@@ -73,16 +67,13 @@ export type CliOutputArgumentValidation =
 
 interface CliOutputControls {
   readonly filterOutput: string | undefined;
-  /** `--filter-output` parsed once; a parse failure fails validation. */
   readonly filterPaths:
     | Result<readonly OutputFilterPath[], OutputFilterError>
     | undefined;
   readonly columns: readonly string[] | undefined;
   readonly format: CliOutputFormat;
-  /** Whether `--json` or `--format` selected the format, rather than the default. */
   readonly formatExplicit: boolean;
   readonly fullOutput: boolean;
-  /** First valued output flag with an absent or empty value. */
   readonly missingValue: string | undefined;
   readonly invalidValue: string | undefined;
   readonly tokenCount: boolean;
@@ -91,22 +82,16 @@ interface CliOutputControls {
   readonly tokenOffset: number | undefined;
 }
 
-/** Parsed output controls and the decisions shared by every executable consumer. */
 export interface ParsedCliOutputArguments extends CliOutputControls {
   readonly validation: CliOutputArgumentValidation;
   readonly versionReportFormat: CliOutputFormat | "bare" | undefined;
 }
 
-/** Read effective output controls from the caller's argv. */
 export const parseCliOutputArguments = (
   arguments_: readonly string[],
 ): ParsedCliOutputArguments =>
   readCliOutputArguments(parseCliGlobalArguments(arguments_));
 
-/**
- * Whether the caller asked for the result document rather than terminal
- * presentation, for example by choosing a format or selecting result fields.
- */
 export const structuredOutputRequested = (
   controls: Pick<
     ParsedCliOutputArguments,
@@ -118,11 +103,6 @@ export const structuredOutputRequested = (
   controls.tokenCount ||
   controls.filterOutput !== undefined;
 
-/**
- * Read effective output controls from one invocation's global arguments. The
- * global split decides which tokens are flag values; this reader interprets
- * them, and a valued flag left among the command tokens is missing its value.
- */
 export const readCliOutputArguments = (
   global: CliGlobalArguments,
 ): ParsedCliOutputArguments => {
@@ -143,9 +123,7 @@ export const readCliOutputArguments = (
   let tokenOffset: number | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
     const argument = tokens[index]!;
-    // The global split has already consumed output values and timing flags.
     if (values.has(index) || timing.has(index)) continue;
-    // Only these flags can accompany a standalone version request.
     if (
       argument !== "--version" &&
       argument !== "--json" &&
@@ -226,7 +204,6 @@ export const readCliOutputArguments = (
   };
 };
 
-/** Name a valued output flag that was given without a value. */
 export const missingCliOutputValueMessage = (flag: string): string =>
   `${flag} requires a value, as in ${flag} <value> or ${flag}=<value>.`;
 
@@ -244,7 +221,6 @@ const discoveryRowFormatFlag = (
   return undefined;
 };
 
-/** Reject output controls that cannot safely produce a complete result. */
 const validateCliOutputControls = (
   {
     filterOutput,
@@ -287,8 +263,6 @@ const validateCliOutputControls = (
       }[filterPaths.error.kind],
     );
   const delimited = format === "csv" || format === "tsv";
-  // Name missing delimited controls before their combination checks; preserve
-  // existing precedence for Incur's other output flags.
   if (missingValue !== undefined && (delimited || missingValue === "--columns"))
     return reject(
       "MISSING_OUTPUT_VALUE",
@@ -328,8 +302,6 @@ const validateCliOutputControls = (
       "UNSUPPORTED_OUTPUT_COMBINATION",
       UNSUPPORTED_OUTPUT_COMBINATION_MESSAGE,
     );
-  // Incur skips a valued flag without a value and then reports the flag
-  // itself as unknown. Name the missing value instead.
   if (missingValue !== undefined)
     return reject(
       "MISSING_OUTPUT_VALUE",
@@ -338,7 +310,6 @@ const validateCliOutputControls = (
   return { ok: true };
 };
 
-/** Preserve a complete document when Incur filters the entire result away. */
 export const renderEmptyFilteredCliOutput = ({
   filterOutput,
   format,
@@ -353,7 +324,6 @@ export const renderEmptyFilteredCliOutput = ({
   return undefined;
 };
 
-/** A refusal reported as a structured document before any command runs. */
 export interface CliPreExecutionError {
   readonly format: StructuredOutputFormat;
   readonly code:
@@ -363,7 +333,6 @@ export interface CliPreExecutionError {
   readonly message: string;
 }
 
-/** Render one complete structured error before command execution. */
 export const renderCliOutputArgumentError = (
   error: CliPreExecutionError,
 ): string => {
@@ -376,10 +345,6 @@ export const renderCliOutputArgumentError = (
   return `${JSON.stringify(error.format === "jsonl" ? jsonLinesErrorRecord(value) : value)}\n`;
 };
 
-/**
- * Answer standalone version requests before loading the command runtime.
- * Keep the bare version on the same package identity as discovery.
- */
 export const renderVersionReport = (
   { versionReportFormat: format }: ParsedCliOutputArguments,
   host: VersionReportHost,

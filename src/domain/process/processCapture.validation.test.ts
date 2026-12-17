@@ -72,7 +72,6 @@ it.each(["reports", "\ufffd"])(
   },
 );
 
-/** Name every rejected field reported by the production parser. */
 const rejectedPaths = (input: unknown): readonly string[] => {
   try {
     parseProcessCapture(input);
@@ -212,7 +211,6 @@ it("preserves distinct byte-name omissions at one directory through finalized ca
   });
   coverage.enumeration_reasons.push("identity_changed");
   expect(parseProcessCapture(capture)).toEqual(capture);
-  // Re-reading the same raw basename is not a distinct omission.
   coverage.enumeration_omissions.push({
     path: "root_0:.",
     reason: "unrepresentable_name",
@@ -386,7 +384,6 @@ it("requires top-level filesystem facts to match their checkpoints", () => {
   for (const contradictory of [
     topLevelOnly,
     { ...consistent, filesystem_effects: [] },
-    // File lists alone disagree; effects still match.
     {
       ...consistent,
       filesystem_checkpoints: withCheckpointFiles("after_settlement", []),
@@ -516,7 +513,6 @@ it("requires rendered normalization omissions to be a subset of unknown-size fra
     },
   });
 
-  // Retention-only omissions and historical captures need no stage counter.
   for (const capture of [
     complete,
     withRenderedCoverage(1, 1, undefined),

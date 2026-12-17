@@ -5,6 +5,7 @@ import {
   analysisSnapshotSchema,
   type AnalysisSnapshotEntry,
   analysisQueryId,
+  evidenceMatchesEntry,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
   snapshotBinding,
@@ -18,7 +19,11 @@ import {
   ANALYSIS_SNAPSHOT_TARGET,
 } from "./analysisSnapshot.fixture.js";
 import { createAnalysisProfile } from "./analysisProfile.js";
-import { createEvidence, evidenceSubject } from "./evidence.js";
+import {
+  createEvidence,
+  evidenceSubject,
+  immutableEvidence,
+} from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import {
   createEvidenceBundle,
@@ -178,8 +183,6 @@ describe("analysis snapshot target identity", () => {
     };
     const snapshot = snapshotTarget(target);
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    // A load based at its caller-selected entry selects its entry only, as
-    // before separate bases and variants existed.
     expect(snapshot).toStrictEqual({
       kind: "executable",
       identity: {
@@ -198,7 +201,6 @@ describe("analysis snapshot target identity", () => {
         entrySource: { kind: "caller" },
       },
     };
-    // Another spelling of the same entry is the same load.
     expect(
       snapshotMatchesTarget(snapshot, {
         ...target,
@@ -220,7 +222,6 @@ describe("analysis snapshot target identity", () => {
       kind: "entry-point",
       entry_point: target.rawLoad.entryPoint,
     });
-    // A raw target without its entry selection is not one REA can open.
     expect(
       analysisSnapshotSchema.safeParse({
         ...parsed,
@@ -321,8 +322,6 @@ it("refuses a snapshot target whose kind its format cannot have", () => {
     evidence_bundle: createEvidenceBundle([]),
   };
   expect(analysisSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  // Query IDs commit to the kind: such a header would import entries that no
-  // lookup or export of the executable can reach.
   expect(
     analysisSnapshotSchema.safeParse({
       ...snapshot,
@@ -856,6 +855,26 @@ describe("analysis snapshot Evidence binding", () => {
 });
 
 describe("analysis snapshot payload ownership", () => {
+  it("tracks changes on mutable copies independently of the sealed content proof", () => {
+    const { snapshot, current } = snapshotWithHistoricalEvidence();
+    const restored = immutableAnalysisSnapshot(snapshot);
+    const entry = restored.entries[0];
+    if (entry === undefined) throw new Error("Missing restored entry");
+    const evidence = immutableEvidence(current);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+
+    const editableEntry = structuredClone(entry);
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(true);
+    editableEntry.execution.limitations.push("changed");
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(false);
+
+    const editableEvidence = structuredClone(evidence);
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(true);
+    editableEvidence.normalized_result = { summary: "edited" };
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(false);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+  });
+
   it.each(["provider", "workflow"] as const)(
     "shares authenticated %s payloads only in immutable snapshots",
     (kind) => {

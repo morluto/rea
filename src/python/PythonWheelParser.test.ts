@@ -73,7 +73,6 @@ it("reads name components, metadata, tags, entry points and a fully verified REC
     requires_python: ">=3.9",
     license: null,
     license_expression: "MIT",
-    // The Requires-Dist line in the description body is not a field.
     requires_dist: ["requests>=2.0", 'rich; extra == "cli"'],
     provides_extra: ["cli"],
   });
@@ -189,12 +188,10 @@ it("reports each way a member can disagree with RECORD", async () => {
     record_signature: 0,
     not_verified: 0,
   });
-  // Every listed digest that could be checked was checked.
   expect(report.coverage.status).toBe("complete");
 });
 
 it("checks the hashed byte count when the directory size matches RECORD's hash only", async () => {
-  // RECORD omits the size, so only the digest decides.
   const report = await parse(
     await pythonWheelFixture({
       editRecord: (rows) =>
@@ -294,7 +291,6 @@ it("decodes no metadata when more than one .dist-info directory is present", asy
   expect(report.limitations).toContain(
     WHEEL_LIMITATIONS.ambiguousDistInfo([DIST_INFO, "other-9.9.dist-info"]),
   );
-  // A nested vendored .dist-info is not a second metadata directory.
   const vendored = await parse(
     await pythonWheelFixture({
       members: { "demo_pkg/_vendor/x-1.0.dist-info/METADATA": "Name: x\n" },
@@ -322,7 +318,6 @@ it("reports undecodable, repeated and unparsed metadata without guessing values"
       WHEEL_LIMITATIONS.notUtf8(`${DIST_INFO}/WHEEL`),
     ]),
   );
-  // The undecodable member's bytes were still read and still verify.
   expect(stateOf(report, `${DIST_INFO}/WHEEL`)).toBe("verified");
 });
 
@@ -344,7 +339,6 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   const report = await parse(
     await pythonWheelFixture({
       members: Object.fromEntries(signatures.map((path) => [path, "{}"])),
-      // A signed wheel's RECORD has no row for its own signature files.
       editRecord: (rows) => rows.filter(([path]) => !signatures.includes(path)),
     }),
   );
@@ -361,7 +355,6 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   expect(report.limitations).toContain(
     WHEEL_LIMITATIONS.signatures(signatures),
   );
-  // A same-named file elsewhere is an ordinary unlisted member.
   const elsewhere = await parse(
     await pythonWheelFixture({
       members: { "demo_pkg/RECORD.jws": "{}" },
@@ -400,9 +393,7 @@ it("matches a RECORD row against the stored member name or its logical path", as
   const report = await parse(
     await pythonWheelFixture({
       members: {
-        // Stored and recorded with the same leading ./ spelling.
         "./demo_pkg/dotted.py": "a = 1\n",
-        // Stored with ./ and recorded by logical path, as installers resolve it.
         "./demo_pkg/logical.py": "b = 2\n",
       },
       editRecord: (rows) =>
@@ -482,7 +473,6 @@ it("fails without partial success when a member's data does not match its checks
       members: { "demo_pkg/cli.py": "AAAAAAAAAAAAAAAA" },
     }),
   );
-  // Flip stored member bytes; RECORD and the directory still describe the original.
   const at = bytes.indexOf(Buffer.from("AAAAAAAAAAAAAAAA"));
   bytes.write("BBBBBBBBBBBBBBBB", at);
   const failure: unknown = await parse(bytes).catch((cause: unknown) => cause);
@@ -493,9 +483,6 @@ it("fails without partial success when a member's data does not match its checks
 it("refuses a member that expands beyond the size the directory declares", async () => {
   const bytes = await pythonWheelFixture();
   const original = ZipReader.prototype.getEntriesGenerator;
-  // zip.js refuses an archive whose records disagree about a size, so the
-  // decoder is made to deliver one byte more than the directory declares,
-  // and to fail the way zip.js does when its sink refuses a chunk.
   const enumeration = vi
     .spyOn(ZipReader.prototype, "getEntriesGenerator")
     .mockImplementation(async function* (this: ZipReader<unknown>, options) {
@@ -503,8 +490,6 @@ it("refuses a member that expands beyond the size the directory declares", async
         if (!entry.directory && entry.filename === EXTENSION)
           entry.getData = (async (sink: WritableStream<Uint8Array>) => {
             const writer = sink.getWriter();
-            // zip.js does not rethrow its sink's failure: the caller sees
-            // the stream-state error of its next write instead.
             await writer
               .write(new Uint8Array(entry.uncompressedSize + 1))
               .catch(() => undefined);
@@ -542,8 +527,6 @@ it("refuses bytes that are not a ZIP as another format", async () => {
 
 it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {
   const packed = Buffer.from(await pythonWheelFixture());
-  // Splice opaque bytes in front of the central directory and move the
-  // end-of-central-directory offset past them, as an omitted local entry would.
   const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   const directory = packed.readUInt32LE(eocd + 16);
   const hidden = Buffer.alloc(64, 0x41);
@@ -564,9 +547,25 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
 });
 
 it("reports cancellation during member hashing with the caller's reason", async () => {
-  const bytes = await pythonWheelFixture();
+  const bytes = await pythonWheelFixture({ deflate: true });
+  const source = bufferByteSource(bytes);
   const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  let zipSignal: AbortSignal | undefined;
+  let interrupted = false;
   const reason = { source: "caller-request", operation: "cancel" };
+  const readRange = (offset: number, length: number) => {
+    const read = source.readRange(offset, length);
+    if (zipSignal !== undefined && !controller.signal.aborted) {
+      controller.abort(reason);
+      interrupted = zipSignal.aborted;
+    }
+    return read;
+  };
   const original = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
     .spyOn(ZipReader.prototype, "getEntriesGenerator")
@@ -575,7 +574,7 @@ it("reports cancellation during member hashing with the caller's reason", async 
         if (!entry.directory && entry.filename === EXTENSION) {
           const getData = entry.getData.bind(entry);
           entry.getData = (writer, options) => {
-            controller.abort(reason);
+            zipSignal = options?.signal;
             return getData(writer, options);
           };
         }
@@ -584,9 +583,13 @@ it("reports cancellation during member hashing with the caller's reason", async 
       return true;
     });
   try {
-    const failure: unknown = await parse(bytes, {}, controller.signal).catch(
-      (cause: unknown) => cause,
-    );
+    const failure: unknown = await parsePythonWheel(
+      { ...source, readRange },
+      fixtureArtifact(defaults.path, bytes),
+      defaults,
+      controller.signal,
+    ).catch((cause: unknown) => cause);
+    expect(interrupted).toBe(true);
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     expect(failure).toMatchObject({ reason: "cancelled" });
     expect((failure as ArtifactReaderFailure).cancellation?.reason).toBe(

@@ -9,7 +9,6 @@ interface DescriptorCloseFailure {
   handles: FileHandle[];
 }
 
-/** Public failure attribution and a still-live OS handle establish retained ownership. */
 export const expectRetainedDescriptor = (
   result: Result<unknown, AnalysisError>,
   cleanup: DescriptorCloseFailure,
@@ -44,7 +43,6 @@ export const descriptorFailurePath = (
   }
 };
 
-/** Observe a real open after it succeeds while the caller retains the handle. */
 export const withObservedOpens = (
   filesystem: typeof import("node:fs/promises"),
   observer: {
@@ -59,7 +57,6 @@ export const withObservedOpens = (
   },
 });
 
-/** Inject a retryable close failure while retaining the actual OS descriptor. */
 export const withDescriptorCloseFailure = (
   filesystem: typeof import("node:fs/promises"),
   cleanup: DescriptorCloseFailure,

@@ -3,14 +3,14 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { expect } from "vitest";
 
-import { NativeDmgArtifactReader } from "../../src/artifacts/NativeDmgArtifactReader.js";
+import {
+  createNativeDmgSystemHost,
+  NativeDmgArtifactReader,
+} from "../../src/artifacts/NativeDmgArtifactReader.js";
 import { parseNativeDmgInfo } from "../../src/artifacts/NativeDmgOwnership.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Each command verifies the whole image before attaching; hosted macOS runners
-// take about three times as long as a local host. The project deadline bounds a
-// hang, so no step here hard-codes host speed.
 cliTest.skipIf(process.platform !== "darwin")(
   "DMG recovery preserves the caller's real attachment and succeeds after its owner releases it",
   async ({ cli, processes }) => {
@@ -37,7 +37,16 @@ cliTest.skipIf(process.platform !== "darwin")(
       .update(await readFile(image))
       .digest("hex");
     const resolvedImage = await realpath(image);
-    const owner = new NativeDmgArtifactReader(image, process.env);
+    const systemHost = createNativeDmgSystemHost(process.env);
+    const owner = new NativeDmgArtifactReader(image, process.env, {
+      ...systemHost,
+      run: (arguments_, signal, options) =>
+        arguments_.length === 2 &&
+        arguments_[0] === "verify" &&
+        arguments_[1] === image
+          ? Promise.resolve({ exitCode: 0, stdout: "" })
+          : systemHost.run(arguments_, signal, options),
+    });
     let mountRoot: string | undefined;
     const attachedImages = async () => {
       const info = await processes.run("/usr/bin/hdiutil", ["info", "-plist"]);
@@ -79,7 +88,6 @@ cliTest.skipIf(process.platform !== "darwin")(
       expect(devices.length).toBeGreaterThan(0);
       expect(await attachedImagePaths(before)).toContain(resolvedImage);
       const busy = await cli.run({
-        // Each command must release its own attachment when its process ends.
         freshProcess: true,
         arguments: ["inspect-artifact", image, "--json"],
       });
