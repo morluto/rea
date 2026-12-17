@@ -36,10 +36,7 @@ export function describeReleaseProposalError(error) {
   const method = request?.method;
   if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(method))
     return `${description} (HTTP ${status})`;
-  const url =
-    typeof request?.url === "string"
-      ? URL.parse(request.url)
-      : null;
+  const url = typeof request?.url === "string" ? URL.parse(request.url) : null;
   // Render only fixed labels. The request URL may carry sensitive input.
   const resource =
     url?.origin === "https://api.github.com"
