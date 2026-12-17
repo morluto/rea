@@ -1194,7 +1194,7 @@ it.each(["", "not-a-commit"])(
       package: false,
       evm: false,
       browser: false,
-      reasons: expect.arrayContaining([expect.stringContaining("baseline")]),
+      reasons: ["No valid successful baseline ancestor"],
     });
     const { CI_FLAGS } = await loadScopes();
     for (const flag of CI_FLAGS)

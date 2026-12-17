@@ -19,6 +19,7 @@ const PREFIX_PATTERNS = [
   /^rea-portable-build-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-windows-build-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
+  /^knip-meta-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
 ];
 
 /** Validate one family's selection scope before examining cache entries. */
@@ -28,7 +29,7 @@ function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
   )
     throw new Error(
-      "Cache retention prefix must be one Turbo family for one OS and architecture, or one Knip metadata family for one OS",
+      "Cache retention prefix must be one Turbo family or versioned Knip metadata family for one OS and architecture, or one legacy Knip family for one OS",
     );
   if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
     throw new Error("Cache retention must keep at least one generation");
@@ -259,14 +260,18 @@ function familiesFromEnv(env) {
     familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_DEEP_PREFIX", "CACHE_DEEP_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_KNIP_PREFIX", "CACHE_KNIP_KEEP_KEY"),
-    typeof env.CACHE_PORTABLE_PREFIX === "string" &&
-    env.CACHE_PORTABLE_PREFIX.length > 0
-      ? { prefix: env.CACHE_PORTABLE_PREFIX }
-      : undefined,
-    typeof env.CACHE_WINDOWS_BUILD_PREFIX === "string" &&
-    env.CACHE_WINDOWS_BUILD_PREFIX.length > 0
-      ? { prefix: env.CACHE_WINDOWS_BUILD_PREFIX }
-      : undefined,
+    familyWithKeepKey(
+      env,
+      "CACHE_KNIP_ARM64_PREFIX",
+      "CACHE_KNIP_ARM64_KEEP_KEY",
+    ),
+    ...[
+      env.CACHE_PORTABLE_PREFIX,
+      env.CACHE_PORTABLE_ARM64_PREFIX,
+      env.CACHE_WINDOWS_BUILD_PREFIX,
+    ]
+      .filter((prefix) => typeof prefix === "string" && prefix.length > 0)
+      .map((prefix) => ({ prefix })),
   ].filter((family) => family !== undefined);
   if (families.length === 0 && env.DEDUPE_NPM_DOWNLOADS !== "true")
     throw new Error(

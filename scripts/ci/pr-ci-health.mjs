@@ -764,7 +764,6 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
         const newestCreatedAt = Math.max(
           ...runs.map((run) => parseGitHubTimestamp(run?.created_at)),
         );
-        // Keep later pages in the inventory observed by the first request.
         if (Number.isFinite(newestCreatedAt) && newestCreatedAt >= cutoff)
           created = encodeURIComponent(
             `${cutoffIso}..${new Date(newestCreatedAt).toISOString()}`,
