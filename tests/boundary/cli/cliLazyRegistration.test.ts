@@ -39,7 +39,14 @@ registerHooks({ resolve(specifier, context, next) {
 }, load(url, context, next) {
   const recording = ${JSON.stringify(recording ?? null)};
   if (recording !== null && url.endsWith("/dist/recordedCliCommandRegistrations.js"))
-    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) };
+    return {
+      format: "module",
+      shortCircuit: true,
+      source:
+        "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " +
+        JSON.stringify(recording) +
+        "; export const RECORDED_CLI_COMMAND_VALUED_FLAGS = undefined;",
+    };
   return next(url, context);
 } });`)}`;
 

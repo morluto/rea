@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "./domain/result.js";
+import { RECORDED_CLI_COMMAND_VALUED_FLAGS } from "./recordedCliCommandRegistrations.js";
 
 export const VALUED_OUTPUT_FLAGS: ReadonlySet<string> = new Set([
   "--format",
@@ -59,12 +60,49 @@ export interface CliGlobalArguments {
   readonly timings: boolean;
 }
 
-const normalizeCliArguments = (arguments_: readonly string[]): string[] => {
+export type CliCommandValuedFlags = Readonly<
+  Record<string, readonly string[]>
+>;
+
+const commandValuedFlags = (
+  arguments_: readonly string[],
+  recorded: CliCommandValuedFlags | undefined,
+): ReadonlySet<string> => {
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const argument = arguments_[index]!;
+    if (spacedOutputValue(argument, arguments_[index + 1]) !== undefined)
+      index += 1;
+    else if (!argument.startsWith("-"))
+      return new Set(recorded?.[argument] ?? []);
+  }
+  return new Set();
+};
+
+const isValuedFlag = (
+  token: string,
+  valuedFlags: ReadonlySet<string>,
+): boolean =>
+  valuedFlags.has(token) ||
+  (token.length > 2 &&
+    !token.startsWith("--") &&
+    valuedFlags.has(`-${token.at(-1)!}`));
+
+const normalizeCliArguments = (
+  arguments_: readonly string[],
+  valuedFlags: ReadonlySet<string>,
+): string[] => {
   const normalized: string[] = [];
   const updates = new Set<number>();
   let rootUpdate = true;
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index]!;
+    const valuedValue = arguments_[index + 1];
+    if (isValuedFlag(argument, valuedFlags) && valuedValue !== undefined) {
+      rootUpdate = false;
+      normalized.push(argument, valuedValue);
+      index += 1;
+      continue;
+    }
     const outputValue = spacedOutputValue(argument, arguments_[index + 1]);
     if (outputValue !== undefined) {
       normalized.push(argument, outputValue);
@@ -92,15 +130,27 @@ const normalizeCliArguments = (arguments_: readonly string[]): string[] => {
 
 export const parseCliGlobalArguments = (
   arguments_: readonly string[],
+  recordedValuedFlags:
+    | CliCommandValuedFlags
+    | undefined = RECORDED_CLI_COMMAND_VALUED_FLAGS,
 ): CliGlobalArguments => {
-  const normalized = normalizeCliArguments(arguments_);
+  const valuedFlags = commandValuedFlags(arguments_, recordedValuedFlags);
+  const normalized = normalizeCliArguments(arguments_, valuedFlags);
   const command: string[] = [];
   const commandIndices: number[] = [];
+  const valuedValuePositions = new Set<number>();
   const flags = new Set<string>();
   const outputValues: { readonly flag: string; readonly index: number }[] = [];
   for (let index = 0; index < normalized.length; index += 1) {
     const argument = normalized[index]!;
     const next = normalized[index + 1];
+    if (isValuedFlag(argument, valuedFlags) && next !== undefined) {
+      command.push(argument, next);
+      commandIndices.push(index, index + 1);
+      valuedValuePositions.add(command.length - 1);
+      index += 1;
+      continue;
+    }
     if (
       (CLI_BUILTIN_FLAGS.has(argument) && argument !== "--timings") ||
       (argument === "--version" && (next === undefined || next.startsWith("-")))
@@ -122,6 +172,11 @@ export const parseCliGlobalArguments = (
   const remainingIndices: number[] = [];
   const timingIndices: number[] = [];
   command.forEach((token, position) => {
+    if (valuedValuePositions.has(position)) {
+      remaining.push(token);
+      remainingIndices.push(commandIndices[position]!);
+      return;
+    }
     if (token === "--") globalsEnded = true;
     const value = globalsEnded ? undefined : cliTimingFlagValue(token);
     if (value === undefined) {

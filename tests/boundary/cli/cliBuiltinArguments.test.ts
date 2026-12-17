@@ -16,6 +16,101 @@ import {
 const projectScoped = (arguments_: readonly string[]): boolean =>
   isProjectScopedAmpRegistration(parseCliGlobalArguments(arguments_));
 
+describe("option values spelled like built-in flags", () => {
+  const valuedFlags = {
+    "instrument-with-frida": ["--argument"],
+    "capture-desktop-application": [
+      "--argument",
+      "--executable",
+      "--output",
+    ],
+    mcp: ["--agent", "--command"],
+  };
+
+  it("keeps the value with its option and leaves later switches global", () => {
+    for (const value of [
+      "--version",
+      "--help",
+      "-h",
+      "--schema",
+      "--llms",
+      "--json",
+      "--full-output",
+      "--token-count",
+      "--no-retain",
+      "--update",
+      "--timings",
+    ]) {
+      const parsed = parseCliGlobalArguments(
+        [
+          "instrument-with-frida",
+          "spawn",
+          "/bin/ls",
+          "--argument",
+          value,
+          "--json",
+        ],
+        valuedFlags,
+      );
+      expect(parsed.command, value).toEqual([
+        "instrument-with-frida",
+        "spawn",
+        "/bin/ls",
+        "--argument",
+        value,
+      ]);
+      expect([...parsed.flags], value).toEqual(["--json"]);
+    }
+  });
+
+  it("does not let a value swallow the following option", () => {
+    const parsed = parseCliGlobalArguments(
+      [
+        "capture-desktop-application",
+        "--executable",
+        "/bin/true",
+        "--argument",
+        "--json",
+        "--output",
+        "out",
+      ],
+      valuedFlags,
+    );
+    expect(parsed.command).toEqual([
+      "capture-desktop-application",
+      "--executable",
+      "/bin/true",
+      "--argument",
+      "--json",
+      "--output",
+      "out",
+    ]);
+    expect([...parsed.flags]).toEqual([]);
+  });
+
+  it("still treats switches after boolean options as global", () => {
+    const parsed = parseCliGlobalArguments(
+      ["mcp", "add", "--no-global", "--json"],
+      valuedFlags,
+    );
+    expect(parsed.command).toEqual(["mcp", "add", "--no-global"]);
+    expect([...parsed.flags]).toEqual(["--json"]);
+  });
+
+  it("keeps built-in flags before the command global", () => {
+    const parsed = parseCliGlobalArguments(
+      ["--json", "instrument-with-frida", "--argument", "--help"],
+      valuedFlags,
+    );
+    expect(parsed.command).toEqual([
+      "instrument-with-frida",
+      "--argument",
+      "--help",
+    ]);
+    expect([...parsed.flags]).toEqual(["--json"]);
+  });
+});
+
 describe("mcp add discovery classification", () => {
   it("bypasses help and listing flags", () => {
     for (const flag of [
