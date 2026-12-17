@@ -204,6 +204,14 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
   }
 }
 
+export const capturedImageExtent = (
+  path: string,
+  imageEnd: number,
+  missing: number,
+  end: "checksum" | "checksum and appended SHA-256",
+): string =>
+  `The dump contains the first ${String(imageEnd)} bytes of ${path} through the ${end}. The missing ${String(missing)} partition bytes follow that range. Check integrity and signatures separately.`;
+
 const slotLimitations = (
   images: ReadonlyMap<EspFlashRegion, EspFlashImageFacts>,
   written: ReadonlyMap<EspFlashRegion, EspFlashWrittenExtent>,
@@ -231,7 +239,12 @@ const slotLimitations = (
         ? "checksum"
         : "checksum and appended SHA-256";
     return [
-      `The dump contains the first ${String(image.image_end)} bytes of ${region.path} through the ${end}. The missing ${String(region.length - region.available)} partition bytes follow that range. Check integrity and signatures separately.`,
+      capturedImageExtent(
+        region.path,
+        image.image_end,
+        region.length - region.available,
+        end,
+      ),
     ];
   });
 

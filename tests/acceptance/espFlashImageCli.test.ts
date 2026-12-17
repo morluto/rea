@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { capturedImageExtent } from "../../src/artifacts/EspFlashImageArtifactReader.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import type { CliResult } from "../support/cli/cliResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -209,7 +210,18 @@ cliTest(
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-esp-image-end-");
     const path = join(directory, "download.bin");
-    const inspect = async (image: Buffer, held: number) => {
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
+    const plain = espImage({
+      segments: ESP32C3_APP_SEGMENTS,
+      hashAppended: false,
+    });
+    const slot = "partitions/factory.bin";
+    for (const [image, held, digest] of [
+      [app, app.length - 1, "unavailable"],
+      [app, app.length, "valid"],
+      [plain, plain.length + 8, "not-appended"],
+      [app, 0x1_0000, "valid"],
+    ] as const) {
       const dump = espFlashDump({
         bootloader: {
           at: 0,
@@ -218,32 +230,40 @@ cliTest(
         parts: [{ at: 0x1_0000, bytes: image }],
       });
       await writeFile(path, dump.subarray(0, 0x1_0000 + held));
-      const { inspection } = rootMetadata(
+      const { inspection, root, graph } = rootMetadata(
         await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
       );
-      expect(inspection.limitations).toContainEqual(
-        expect.stringMatching(/Partition factory .*truncated/u),
+      expect(root).toMatchObject({
+        kind: "esp-flash-image",
+        apps: expect.arrayContaining([
+          expect.objectContaining({
+            path: slot,
+            facts: expect.objectContaining({
+              status: "esp-image",
+              image: expect.objectContaining({
+                image_end: held < image.length ? null : image.length,
+                appended_sha256: expect.objectContaining({ status: digest }),
+              }),
+            }),
+          }),
+        ]),
+      });
+      expect(
+        graph.occurrences.find((row) => row.logical_path === slot)
+          ?.source_location,
+      ).toMatchObject({ offset: 0x1_0000, length: held });
+      const missing = 0x1_0000 - held;
+      const note = capturedImageExtent(
+        slot,
+        image.length,
+        missing,
+        digest === "not-appended"
+          ? "checksum"
+          : "checksum and appended SHA-256",
       );
-      return inspection.limitations;
-    };
-    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
-    const extent = expect.stringContaining(
-      "bytes of partitions/factory.bin through",
-    );
-    expect(await inspect(app, app.length - 1)).not.toContainEqual(extent);
-    expect(await inspect(app, app.length)).toContainEqual(
-      expect.stringContaining(
-        `first ${String(app.length)} bytes of partitions/factory.bin through the checksum and appended SHA-256`,
-      ),
-    );
-    const plain = espImage({
-      segments: ESP32C3_APP_SEGMENTS,
-      hashAppended: false,
-    });
-    expect(await inspect(plain, plain.length + 8)).toContainEqual(
-      expect.stringContaining(
-        `first ${String(plain.length)} bytes of partitions/factory.bin through the checksum.`,
-      ),
-    );
+      expect(inspection.limitations.includes(note)).toBe(
+        held >= image.length && missing > 0,
+      );
+    }
   },
 );
