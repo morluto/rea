@@ -181,6 +181,7 @@ const defaultFeatures = (
 
 const declarationProblems = (
   declaration: Record<string, unknown>,
+  declaredBy: DependencyTable["declaredBy"],
   legacyStatus: "supported" | "unsupported" | "unknown",
 ): readonly string[] => {
   const problems: string[] = [];
@@ -189,6 +190,8 @@ const declarationProblems = (
     typeof declaration.optional !== "boolean"
   )
     problems.push("optional is not a boolean");
+  else if (declaredBy === "workspace" && declaration.optional === true)
+    problems.push("optional = true in [workspace.dependencies]");
   if (
     declaration["default-features"] !== undefined &&
     typeof declaration["default-features"] !== "boolean"
@@ -368,7 +371,7 @@ class CargoInventory {
       target: table.target,
       source_pointer: pointer,
     });
-    const problems = declarationProblems(declaration, legacyStatus);
+    const problems = declarationProblems(declaration, declaredBy, legacyStatus);
     return problems.length === 0
       ? ok(undefined)
       : this.diagnostic(
