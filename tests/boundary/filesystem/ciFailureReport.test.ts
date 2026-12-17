@@ -281,6 +281,7 @@ it("reuses complete collector pages for the requested attempt and falls back to 
   for (const page of [
     { jobs: [job] },
     { total_count: 2, jobs: [job] },
+    { total_count: 1, jobs: [{ ...job, id: null }] },
     { total_count: 1, jobs: [{ ...job, run_attempt: 1 }] },
     { total_count: 1, jobs: [{ ...job, run_id: 11 }] },
     { total_count: 1, jobs: [{ ...job, status: "in_progress" }] },
@@ -828,6 +829,10 @@ it("rejects incomplete live job evidence after a collector miss", async () => {
   };
   for (const { page, problem } of [
     { page: null, problem: /job_list_incomplete_or_malformed/u },
+    {
+      page: { total_count: 1, jobs: [{ ...item, id: 0 }] },
+      problem: /invalid job ID/u,
+    },
     { page: { jobs: [item] }, problem: /total_count/u },
     { page: { total_count: 2, jobs: [item] }, problem: /total_count/u },
     {

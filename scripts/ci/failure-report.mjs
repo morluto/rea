@@ -475,6 +475,7 @@ export function createGitHubApi({
         try {
           const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
             requireTotalCount: true,
+            requireJobIds: true,
           });
           if (
             jobs.length < JOB_PAGE_SIZE &&
@@ -492,6 +493,7 @@ export function createGitHubApi({
         throw new Error("job_list_incomplete_or_malformed");
       return validateAttemptJobPages([page], identity, {
         requireTotalCount: true,
+        requireJobIds: true,
       });
     },
     async getStaticEvidence(repository, run, job) {
