@@ -943,3 +943,26 @@ it("rejects coerced artifact IDs before attempting a download", async () => {
     expect(requested).toBe(false);
   }
 });
+
+it("marks inconsistent live failure inventories partial without losing usable runs", async () => {
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const failure = { ...run(), created_at: createdAt };
+  for (const page of [
+    { total_count: 0, workflow_runs: [failure] },
+    { total_count: "1", workflow_runs: [failure] },
+    { total_count: 2, workflow_runs: [failure, failure] },
+    { total_count: 1, workflow_runs: [failure] },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        return endpoint.includes("status=failure")
+          ? page
+          : { total_count: 0, workflow_runs: [] };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", createdAt);
+    expect(index.runs.map(({ id }) => id)).toEqual([10]);
+    expect(index.truncated).toBe(page.total_count !== 1);
+  }
+});
