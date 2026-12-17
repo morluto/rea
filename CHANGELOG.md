@@ -399,6 +399,10 @@
 
 - Settle pending MCP sends when an owned child exits and preserve pipe errors during explicit close. [#19941](https://github.com/morluto/rea/pull/19941). Thanks @ShuaixinHuang01.
 
+- Show MCP agents how to retrieve complete retained Evidence in one resource read.
+
+- Measure both MCP Evidence resource response limits with one bounded JSON escape per chunk.
+
 - Settle pending MCP responses and detach stdin when stdout closes before acknowledging the writes. [#19837](https://github.com/morluto/rea/pull/19837). Thanks @ShuaixinHuang01.
 
 - Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
