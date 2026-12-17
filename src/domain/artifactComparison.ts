@@ -800,25 +800,19 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const parentPath = parent?.logical_path ?? null;
-    // Plain containment projects to a JSON string or null. Other relations
-    // use JSON objects, so they cannot compare equal to that scalar.
-    const projection =
-      edge.relation === "contains" && edge.producer === null
-        ? JSON.stringify(parentPath)
-        : canonicalJson({
-            parent_logical_path: parentPath,
-            mapped_artifact_id:
-              edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-            child_artifact_id:
-              edge.relation === "contains" ? null : occurrence.artifact_id,
-            relation: edge.relation,
-            producer: edge.producer,
-          });
+    const projection = canonicalJson({
+      parent_logical_path: parent?.logical_path ?? null,
+      mapped_artifact_id:
+        edge.relation === "maps-source" ? edge.parent_artifact_id : null,
+      child_artifact_id:
+        edge.relation === "contains" ? null : occurrence.artifact_id,
+      relation: edge.relation,
+      logical_path: occurrence.logical_path,
+      producer: edge.producer,
+    });
     appendToMapList(output, path, projection);
   }
-  for (const values of output.values())
-    if (values.length > 1) values.sort(compareUnicodeCodePoints);
+  for (const values of output.values()) values.sort(compareUnicodeCodePoints);
   return (occurrence) => {
     if (occurrence?.artifact_id == null) return undefined;
     if (artifactOccurrenceRelationshipCoverage(occurrence) === "unknown")
