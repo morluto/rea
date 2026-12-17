@@ -311,3 +311,22 @@ it("binds the annotated release object to the tag ref before trusting its commit
     "annotated release tag identity",
   );
 });
+
+it("rejects an array-valued main SHA before invoking git", async () => {
+  let called = false;
+  await expect(
+    requireCurrentMainCheckpoint(
+      async () => {
+        called = true;
+        return source;
+      },
+      async () =>
+        Response.json({
+          ref: "refs/heads/main",
+          object: { type: "commit", sha: [source] },
+        }),
+      source,
+    ),
+  ).rejects.toThrow("Expected a full release commit SHA");
+  expect(called).toBe(false);
+});
