@@ -11,6 +11,9 @@ collect_diagnostics() {
   adb logcat -d > "$staging/diagnostics/logcat.txt" 2>&1 || true
   adb exec-out cat "$app_home/rea-ci/run.log" > "$staging/diagnostics/termux.log" 2>&1 || true
   adb exec-out cat "$app_home/rea-ci/status" > "$staging/diagnostics/status.txt" 2>&1 || true
+  if adb shell test -f "$app_home/rea-ci/jadx-report.json"; then
+    adb exec-out cat "$app_home/rea-ci/jadx-report.json" > "$staging/diagnostics/jadx-report.json" 2>&1 || true
+  fi
 }
 trap collect_diagnostics EXIT
 
@@ -31,6 +34,7 @@ done
 
 git archive --format=tar HEAD > "$staging/source.tar"
 adb push "$staging/source.tar" /data/local/tmp/rea-source.tar
+adb push "$staging/android-fixtures.tar" /data/local/tmp/rea-android-fixtures.tar
 adb push scripts/verify/termux/in-app.sh /data/local/tmp/rea-in-app.sh
 adb shell chmod 644 /data/local/tmp/rea-source.tar /data/local/tmp/rea-in-app.sh
 app_uid=$(adb shell stat -c %u /data/data/com.termux | tr -d '\r')
@@ -39,6 +43,7 @@ adb shell mkdir -p "$app_home/rea-ci" "$app_home/.termux"
 adb shell "echo allow-external-apps=true > $app_home/.termux/termux.properties"
 adb shell cp /data/local/tmp/rea-in-app.sh "$app_home/rea-ci/in-app.sh"
 adb shell cp /data/local/tmp/rea-source.tar "$app_home/rea-ci/source.tar"
+adb shell cp /data/local/tmp/rea-android-fixtures.tar "$app_home/rea-ci/android-fixtures.tar"
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
 # Reload the external-command policy and wait for Termux to finish launching.
@@ -50,7 +55,7 @@ if ! grep -qx 'Status: ok' <<< "${launch//$'\r'/}"; then
   exit 1
 fi
 # Root may send this permission-protected intent; the service executes as the
-# application, rather than running Node/Chromium through adb shell or su.
+# application, including the owned Java process.
 adb shell am startservice \
   -n com.termux/.app.RunCommandService \
   -a com.termux.RUN_COMMAND \

@@ -45,7 +45,8 @@ dpkg-query -W nodejs-lts termux-exec openjdk-21 procps
 npm ci
 npm run build:termux
 fixtures="$report/android-fixtures"
-node scripts/fixtures/android/fetch.mjs "$fixtures"
+mkdir -p "$fixtures"
+tar -xf "$report/android-fixtures.tar" -C "$fixtures"
 apk=$(node -p "require(\"./scripts/fixtures/android/apidemos.json\").filename")
 set -- "$fixtures"/jadx-headless-mcp-*-all.jar
 [[ "$#" == 1 && -f "$1" ]]
