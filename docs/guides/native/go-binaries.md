@@ -75,7 +75,11 @@ rea inspect-go-binary ./application --detail summary --evidence_output ./go-evid
 ```
 
 `--evidence_output` is required for CLI summary delivery and never overwrites an
-existing file. The default CLI/MCP reply remains complete.
+existing file. With `detail` omitted, the CLI and MCP return complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. For the full
+result, pass `--detail complete` in the CLI or `detail: "complete"` in MCP.
 
 [Measured workflows](https://github.com/morluto/rea/blob/42e1a17d6e6c0487f17be0bae248553c4caba7f7/experiments/analysis-efficiency/go-build-views.md) include
 catalog repetition and extra calls. Identity/count questions benefit from a
