@@ -80,18 +80,29 @@ export async function collectJobTimingsBatch({
         started,
         now,
       );
-      if (!Array.isArray(response.workflow_runs))
+      const { workflow_runs: runs, total_count: total } = response;
+      if (!Array.isArray(runs))
         throw new Error("run listing must contain a workflow_runs array");
+      const listed = runs.length;
+      const reachedPageLimit = listed >= MAX_RUNS_PER_WORKFLOW;
       manifest.coverage.workflowsQueried.push(workflow.name);
-      manifest.coverage.runsListed += response.workflow_runs.length;
-      if (response.workflow_runs.length >= MAX_RUNS_PER_WORKFLOW)
+      manifest.coverage.runsListed += listed;
+      if (reachedPageLimit)
         manifest.truncation.push(
           `${workflow.name} run listing reached the 100-run first-page limit.`,
         );
-      for (const run of response.workflow_runs.slice(
-        0,
-        MAX_RUNS_PER_WORKFLOW,
-      )) {
+      if (total !== undefined) {
+        if (!Number.isSafeInteger(total) || total < listed)
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            message: "Inconsistent workflow run total_count.",
+          });
+        else if (!reachedPageLimit && total > listed)
+          manifest.truncation.push(
+            `${workflow.name} run listing returned ${listed} of ${total} reported runs.`,
+          );
+      }
+      for (const run of runs.slice(0, MAX_RUNS_PER_WORKFLOW)) {
         if (
           run?.status !== "completed" ||
           !Number.isSafeInteger(run.id) ||
