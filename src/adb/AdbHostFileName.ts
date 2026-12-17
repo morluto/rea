@@ -1,3 +1,5 @@
+import { WINDOWS_DEVICE_NAME_STEMS } from "../domain/portablePathSegment.js";
+
 export type AdbHostFileNameReason =
   | "empty_file_name"
   | "not_absolute_path"
@@ -10,8 +12,10 @@ export type AdbHostFileNameResult =
   | { readonly ok: true; readonly fileName: string }
   | { readonly ok: false; readonly reason: AdbHostFileNameReason };
 
-const WINDOWS_RESERVED_BASENAME =
-  /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu;
+const WINDOWS_RESERVED_BASENAME = new RegExp(
+  `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
+  "iu",
+);
 
 /**
  * Derive the final component of a device POSIX path without normalizing the
