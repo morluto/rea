@@ -142,6 +142,7 @@ const sharedBesides = (
   members: readonly string[],
   others: readonly JsonObject[],
 ): boolean => {
+  const clocks = new Set(members);
   const held = others.flatMap((other) => {
     const value = ownMember(other, field);
     return value !== undefined && isObject(value) ? [value] : [];
@@ -151,7 +152,7 @@ const sharedBesides = (
     held.every((other) =>
       [...new Set([...Object.keys(other), ...Object.keys(object)])].every(
         (key) =>
-          members.includes(key)
+          clocks.has(key)
             ? readClock(ownMember(other, key)) !== undefined &&
               !same(ownMember(other, key), ownMember(object, key))
             : same(ownMember(other, key), ownMember(object, key)),
@@ -676,8 +677,9 @@ export const storedRestamp = (
 ): JsonValue | undefined => {
   if (own === undefined || read === undefined) return undefined;
   if (!isObject(own) || !isObject(read)) return undefined;
+  const clocks = new Set(members);
   for (const key of new Set([...Object.keys(own), ...Object.keys(read)])) {
-    if (!members.includes(key)) {
+    if (!clocks.has(key)) {
       if (!same(ownMember(own, key), ownMember(read, key))) return undefined;
       continue;
     }
