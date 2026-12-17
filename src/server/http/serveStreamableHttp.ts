@@ -113,12 +113,6 @@ export const jsonRpcErrorResponse = (
   );
 const jsonError = jsonRpcErrorResponse;
 
-/**
- * Seconds a client should wait before retrying a refused dispatch. The permit
- * clears when the pending dispatch finishes, which is bounded by the caller's
- * own upload rather than by a server timer, so one second keeps a retrying
- * client well inside that window without adding a second bound to enforce.
- */
 const CAPACITY_RETRY_AFTER_SECONDS = 1;
 
 const protocolOf = (instance: McpServer | Server): Server =>
@@ -143,7 +137,6 @@ class SessionDrainTimeoutError extends AnalysisResourceConstraintError {
   }
 }
 
-/** Split a header field on `separator` outside quoted strings, honouring backslash escapes (RFC 9110). */
 const splitUnquoted = (value: string, separator: string): string[] => {
   const parts: string[] = [];
   let current = "";
@@ -165,7 +158,6 @@ const splitUnquoted = (value: string, separator: string): string[] => {
 };
 const mediaType = (value: string): string =>
   (splitUnquoted(value, ";")[0] ?? "").trim().toLowerCase();
-/** An Accept range's quality weight; a missing or unreadable `q` counts as 1, as in RFC 9110. */
 const quality = (range: string): number => {
   const q = splitUnquoted(range, ";")
     .slice(1)
@@ -181,8 +173,6 @@ const hasStreamablePostHeaders = (request: Request): boolean => {
       .filter((range) => quality(range) > 0)
       .map(mediaType),
   );
-  // The SDK's own checks too: its Accept test is a case-sensitive substring match, so a header it
-  // would refuse with 406 (such as `Application/JSON`) must not close the live session first.
   return (
     accepted.has("application/json") &&
     accepted.has("text/event-stream") &&
@@ -382,7 +372,6 @@ export class McpSessionSlot {
       session !== undefined &&
       session.transport.sessionId !== undefined &&
       session.transport.sessionId === presented;
-    // An unmatched id must not join the drain. A timeout there would answer 503.
     if (!matches(this.#live)) return SESSION_NOT_FOUND();
     if (this.#draining) await this.#live?.transport.close();
     if (this.#closed) return SHUTTING_DOWN();
@@ -530,11 +519,6 @@ export const serveStreamableHttp = async (
       serve: (request, response, context) =>
         serveNodeRequest(target, request, response, context),
       refuse: (reason) =>
-        // Capacity is transient and clears when a pending dispatch finishes, so
-        // it is answered with 429 and Retry-After. A cleanup failure is terminal
-        // for this listener and stays 503 with no Retry-After. A client that
-        // retries any non-2xx response still retries the terminal case; the two
-        // are distinguishable only by status or Retry-After.
         reason === "capacity"
           ? jsonError(
               429,

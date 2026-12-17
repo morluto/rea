@@ -123,6 +123,14 @@ Likewise, a returned text page does not establish the whole parent's length
 unless the result reports that extent or exhaustion. Paging reuses completed
 Evidence and does not establish current live state.
 
+When you need the complete JSON of one retained record and the MCP client can
+read resources, use `resources/read` with its `complete-evidence` link or
+`rea://evidence/<evidence_id>`. One read returns the same JSON as joining
+every `evidence-json` page. If the connection budget prevents a complete
+read, run the `inspect_analysis_view` call in `error.data.next`. Continue
+from `coverage.next_offset` to read later pages. For selected facts, use the
+producer’s views.
+
 Managed member inspection also retains the explicit `InterfaceImpl` metadata
 table in `interface_implementations: {state, rows, issues}`. Each row preserves
 its table token and byte offset, the raw Class row and Interface coded index,
