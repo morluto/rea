@@ -13,6 +13,7 @@ const PAGE_SIZE = 100;
 const MAX_PULL_REQUEST_PAGES = 3;
 const MAX_WORKFLOW_RUN_PAGES = 10;
 const MAX_PULL_REQUEST_DETAILS = 40;
+const MAX_CONCURRENT_PULL_REQUEST_DETAILS = 4;
 const MAX_API_REQUESTS =
   MAX_PULL_REQUEST_PAGES + MAX_WORKFLOW_RUN_PAGES + MAX_PULL_REQUEST_DETAILS;
 const LOOKBACK_HOURS = 12;
@@ -163,16 +164,29 @@ function classifyPullRequests(snapshot) {
 }
 
 async function resolveMergeability({ candidates, requestGet, identity }) {
-  let detailsFetched = 0;
+  const unresolved = candidates.filter((pull) => pull.mergeable === undefined);
+  const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
+  const lookups = [];
+  for (
+    let start = 0;
+    start < selected.length;
+    start += MAX_CONCURRENT_PULL_REQUEST_DETAILS
+  ) {
+    const batch = selected.slice(
+      start,
+      start + MAX_CONCURRENT_PULL_REQUEST_DETAILS,
+    );
+    lookups.push(
+      ...(await Promise.all(
+        batch.map(async (pull) => ({
+          pull,
+          result: await getPullRequestDetails({ requestGet, identity, pull }),
+        })),
+      )),
+    );
+  }
   const errors = new Set();
-  for (const pull of candidates) {
-    if (pull.mergeable !== undefined) continue;
-    if (detailsFetched >= MAX_PULL_REQUEST_DETAILS) {
-      errors.add("pull_request_mergeability_lookup_budget_exhausted");
-      continue;
-    }
-    const result = await getPullRequestDetails({ requestGet, identity, pull });
-    detailsFetched += 1;
+  for (const { pull, result } of lookups) {
     if (result.error !== null) {
       errors.add(result.error);
       continue;
@@ -200,7 +214,9 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
         errors.add("pull_request_mergeability_unknown");
     }
   }
-  return { fetched: detailsFetched, errors: [...errors] };
+  if (unresolved.length > selected.length)
+    errors.add("pull_request_mergeability_lookup_budget_exhausted");
+  return { fetched: selected.length, errors: [...errors] };
 }
 
 function countCategories(pulls) {

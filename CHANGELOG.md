@@ -609,6 +609,8 @@
 
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
 
+- Fetch PR mergeability details concurrently within the existing CI health scan limits.
+
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
 
 - Include macOS-only test cases in CI when their platform checks use module constants or reverse the comparison. [#19851](https://github.com/morluto/rea/pull/19851). Thanks @2SinceJuly.
