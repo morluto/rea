@@ -50,33 +50,33 @@ export const lineGuards = (
   const at = after.findIndex((line) => !seed.has(line));
   if (at < 0) return [];
   const kind = kindOf(after, at);
-  const kept = after
-    .map((line, index) => ({ line, index }))
-    .filter(
-      ({ line, index }) =>
-        index !== at &&
-        seed.get(line) === 1 &&
-        end.get(line) === 1 &&
-        line.length <= MAX_GUARD_TEXT &&
-        /[\p{L}\d]/u.test(line) &&
-        !isMarkup(line),
-    )
-    .toSorted(
-      (left, right) =>
-        Math.abs(left.index - at) - Math.abs(right.index - at) ||
-        left.index - right.index,
-    );
-  const siblings = kept.filter(
-    ({ index }) => kind !== undefined && kindOf(after, index) === kind,
-  );
-  const near = kept.filter(
-    ({ index }) => Math.abs(index - at) <= NEIGHBOURHOOD,
-  );
+  const siblings: number[] = [];
+  const near: number[] = [];
+  const reach =
+    kind === undefined ? NEIGHBOURHOOD : Math.max(at, after.length - 1 - at);
+  for (let distance = 1; distance <= reach; distance += 1) {
+    for (const index of [at - distance, at + distance]) {
+      const line = after[index];
+      if (
+        line === undefined ||
+        seed.get(line) !== 1 ||
+        end.get(line) !== 1 ||
+        line.length > MAX_GUARD_TEXT ||
+        !/[\p{L}\d]/u.test(line) ||
+        isMarkup(line)
+      )
+        continue;
+      if (distance <= NEIGHBOURHOOD && near.length < MAX_GUARD_LINES)
+        near.push(index);
+      if (kind !== undefined && kindOf(after, index) === kind)
+        siblings.push(index);
+      if (siblings.length === MAX_GUARD_LINES) break;
+    }
+    if (siblings.length === MAX_GUARD_LINES) break;
+  }
   const lines = (siblings.length > 0 ? siblings : near)
-    // generation-cap: suggested line guards
-    .slice(0, MAX_GUARD_LINES)
-    .toSorted((left, right) => left.index - right.index)
-    .map(({ line }) => line);
+    .sort((a, b) => a - b)
+    .map((index) => after[index]!);
   return lines.length === 0 ? [] : [{ kind: "lines_present", file, lines }];
 };
 
