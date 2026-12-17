@@ -173,6 +173,14 @@ const capaArguments = (
   staged.target.snapshotPath,
 ];
 
+const ruleManifestLine = (sha256: string, path: string): string =>
+  /[\\\n\r]/u.test(path)
+    ? `\\${sha256}  ${path
+        .replaceAll("\\", "\\\\")
+        .replaceAll("\n", "\\n")
+        .replaceAll("\r", "\\r")}\n`
+    : `${sha256}  ${path}\n`;
+
 const ruleManifestDigest = (
   entries: readonly { readonly path: string; readonly sha256: string }[],
 ): string => {
@@ -180,7 +188,7 @@ const ruleManifestDigest = (
   for (const { path, sha256 } of [...entries].sort((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   ))
-    hash.update(`${sha256}  ${path}\n`);
+    hash.update(ruleManifestLine(sha256, path));
   return hash.digest("hex");
 };
 

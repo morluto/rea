@@ -76,8 +76,7 @@ it("records only the caller's selections as Evidence parameters", async () => {
     overrides: { "capa.max_matches_per_rule": 16 },
   }));
   const result = await service.inspect(INPUT);
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
+  if (!result.ok) throw result.error;
   expect(result.value.parameters).toEqual(INPUT);
   expect(inspect.mock.calls[0]?.[0].settings.max_matches_per_rule).toEqual({
     value: 16,
@@ -126,7 +125,7 @@ it("refuses a report whose path, limits or coverage differ from what it lists", 
     }).port,
     {},
   ).inspect(INPUT);
-  expect(partial.ok).toBe(true);
+  if (!partial.ok) throw partial.error;
 });
 
 it("refuses an invalid launch seed before calling the provider", async () => {

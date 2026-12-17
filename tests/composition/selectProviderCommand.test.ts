@@ -83,8 +83,7 @@ describe("selectProviderCommand on Windows", () => {
         "win32",
         windowsLookup([file]),
       )();
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
+      if (!result.ok) throw result.error;
       expect(result.value.toLowerCase()).toBe(file.toLowerCase());
     },
   );
@@ -110,8 +109,7 @@ describe("selectProviderCommand on Windows", () => {
       "win32",
       windowsLookup(["C:\\tools\\capa.exe"]),
     )();
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     expect(result.value.toLowerCase()).toBe("c:\\tools\\capa.exe");
   });
 });

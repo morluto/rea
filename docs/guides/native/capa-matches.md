@@ -85,8 +85,10 @@ provider output error instead of a partial result.
   SHA-256 of a manifest with one line per staged file: the file's SHA-256, two
   spaces, and its path relative to `rules_path` with `/` separators, each line
   ending in a newline, sorted by path. A single rule file is listed by its file
-  name. This is the `sha256sum` line format, so the digest can be recomputed
-  from a copy of the same rules.
+  name. A path that contains a backslash, newline, or carriage return is
+  escaped as `\\`, `\n`, or `\r`, and its line starts with a backslash. This is
+  the `sha256sum` line format, so the digest can be recomputed from a copy of
+  the same rules.
 - `capa`: `version`, `flavor` (`static` or `dynamic`), and the `format`,
   `arch`, `os`, and `base_address` capa detected.
 - `rules`: each matched rule with `name`, `namespace`, `scopes` (`static` and

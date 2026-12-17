@@ -69,8 +69,7 @@ realCapaTest(
         format: "sc64",
         command_timeout_ms: commandDeadline(),
       });
-      expect(result.ok, JSON.stringify(result)).toBe(true);
-      if (!result.ok) return;
+      if (!result.ok) throw result.error;
       const report = capaMatchesSchema.parse(result.value.normalized_result);
       expect(report.artifact).toEqual({
         path: sample,

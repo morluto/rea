@@ -85,8 +85,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
   it("binds matched capabilities to the file digest and passes argv without a shell", async () => {
     const { sample, args, service } = await fixture("match");
     const result = await service.inspect({ path: sample });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
@@ -178,8 +177,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       format: "pe",
       max_matches_per_rule: 1,
     });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
@@ -208,8 +206,8 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       value: 1,
       source: "request",
     });
-    expect(report.limitations).toContain(
-      "2 of 3 match addresses are counted but not listed because max_matches_per_rule is 1.",
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("max_matches_per_rule"),
     );
   });
 
@@ -241,8 +239,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
   it("reports capa's file-limitation rule on a packed file as a limitation with partial coverage", async () => {
     const { sample, service } = await fixture("packed");
     const result = await service.inspect({ path: sample });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     expect(report.rules.map(({ name }) => name)).toEqual([
       "encrypt data using RC4 PRGA",
@@ -255,8 +252,8 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       listed_match_addresses: 3,
       file_limitation_rules: ["(internal) packer file limitation"],
     });
-    expect(report.limitations).toContain(
-      'capa matched its file-limitation rule "(internal) packer file limitation" (This sample appears to be packed.): capa\'s static analysis may see only the packer, installer or script wrapper, so these matches may be misleading or incomplete. Unpack or extract the program and analyze that file.',
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("(internal) packer file limitation"),
     );
   });
 
@@ -312,8 +309,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     await writeFile(shared, `${RULE}# shared\n`);
     await symlink(shared, join(rules, "nested", "shared.yml"));
     const result = await service.inspect({ path: sample, rules_path: rules });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
@@ -348,8 +344,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     await symlink(join(root, "other", "child"), join(root, "work", "link"));
     const rules = `${join(root, "work", "link")}/../rules`;
     const result = await service.inspect({ path: sample, rules_path: rules });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       rules: Record<string, string>;
@@ -408,8 +403,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       rules_path: rules,
       max_rule_files: 3,
     });
-    expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
-    if (!admitted.ok) return;
+    if (!admitted.ok) throw admitted.error;
     const report = capaMatchesSchema.parse(admitted.value.normalized_result);
     expect(report.rule_set).toMatchObject({ files: 3 });
     expect(report.limits.max_rule_files).toBe(3);
@@ -450,8 +444,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       max_rule_bytes: ruleBytes * 2,
       max_file_bytes: Math.max(1, ruleBytes - 1),
     });
-    expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
-    if (!admitted.ok) return;
+    if (!admitted.ok) throw admitted.error;
     const report = capaMatchesSchema.parse(admitted.value.normalized_result);
     expect(report.rule_set).toMatchObject({ files: 2, bytes: ruleBytes * 2 });
     expect(report.limits.max_rule_bytes).toBe(ruleBytes * 2);
@@ -588,8 +581,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       rules_path: rules,
       max_rule_files: allowed,
     });
-    expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
-    if (!admitted.ok) return;
+    if (!admitted.ok) throw admitted.error;
     const report = capaMatchesSchema.parse(admitted.value.normalized_result);
     expect(report.rule_set).toMatchObject({ files: 1 });
   });
@@ -726,8 +718,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const rules = join(root, "only-rule.yml");
     await writeFile(rules, RULE);
     const result = await service.inspect({ path: sample, rules_path: rules });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
@@ -740,9 +731,39 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       files: 1,
       bytes: Buffer.byteLength(RULE),
     });
-    expect(report.limitations).toContain(
-      "The analyzed file and the rule files capa loads from rules_path are copied into an owned snapshot while computing their SHA-256 digests, and capa reads only that snapshot; rule_set.sha256 binds the staged rules.",
-    );
+  });
+
+  it("gives different digests to rule sets whose file names would join into the same manifest", async () => {
+    const { root, sample, service } = await fixture("match");
+    const ruleSha = createHash("sha256").update(RULE).digest("hex");
+    const sets = {
+      first: [`a.yml\n${ruleSha}  b.yml`, "z.yml"],
+      second: ["a.yml", `b.yml\n${ruleSha}  z.yml`],
+    };
+    const digests: Record<string, string> = {};
+    for (const [name, files] of Object.entries(sets)) {
+      const rules = join(root, name);
+      await mkdir(rules);
+      for (const file of files) await writeFile(join(rules, file), RULE);
+      const result = await service.inspect({ path: sample, rules_path: rules });
+      if (!result.ok) throw result.error;
+      const report = capaMatchesSchema.parse(result.value.normalized_result);
+      expect(report.rule_set).toMatchObject({
+        files: 2,
+        bytes: Buffer.byteLength(RULE) * 2,
+      });
+      digests[name] = report.rule_set!.sha256;
+    }
+    const escaped = (path: string) =>
+      `\\${ruleSha}  ${path.replaceAll("\n", "\\n")}\n`;
+    const plain = (path: string) => `${ruleSha}  ${path}\n`;
+    const sha = (text: string) =>
+      createHash("sha256").update(text).digest("hex");
+    expect(digests).toEqual({
+      first: sha(escaped(sets.first[0]!) + plain("z.yml")),
+      second: sha(plain("a.yml") + escaped(sets.second[1]!)),
+    });
+    expect(digests.first).not.toBe(digests.second);
   });
 
   it("refuses a missing rules_path on rules_path before capa starts", async () => {

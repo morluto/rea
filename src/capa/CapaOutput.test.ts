@@ -36,8 +36,7 @@ describe("parseCapaResult", () => {
       }),
       2,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.rules).toEqual([
       {
         name: "create process",
@@ -79,10 +78,9 @@ describe("parseCapaResult", () => {
       }),
       16,
     );
-    expect(parsed.ok && parsed.value.rules.map((entry) => entry.name)).toEqual([
-      "kept",
-    ]);
-    expect(parsed.ok && parsed.value.libraryRules).toBe(2);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.value.rules.map((entry) => entry.name)).toEqual(["kept"]);
+    expect(parsed.value.libraryRules).toBe(2);
   });
 
   it("returns capa's file-limitation rules separately from capabilities", () => {
@@ -99,8 +97,7 @@ describe("parseCapaResult", () => {
       }),
       16,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.rules.map((entry) => entry.name)).toEqual(["kept"]);
     expect(parsed.value.matchAddresses).toBe(2);
     expect(parsed.value.fileLimitations).toEqual([
@@ -125,8 +122,7 @@ describe("parseCapaResult", () => {
       }),
       16,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.rules[0]).toMatchObject({
       namespace: null,
       scopes: { static: "basic block", dynamic: null },
@@ -154,7 +150,8 @@ describe("parseCapaResult", () => {
       ),
       16,
     );
-    expect(parsed.ok && parsed.value.run).toEqual({
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.value.run).toEqual({
       version: "7.4.0",
       flavor: "static",
       format: "elf",
