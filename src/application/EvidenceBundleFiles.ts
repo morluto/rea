@@ -7,8 +7,8 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
 import { describeValidationFailure } from "../domain/validationFailure.js";
 import {
+  safeParseImmutableEvidenceBundle,
   safeParseEvidenceBundle,
-  safeParseOwnedEvidenceBundle,
   isImmutableEvidenceBundle,
   type EvidenceBundle,
 } from "../domain/evidenceBundle.js";
@@ -122,19 +122,16 @@ const readBundle = async (
   if (signal?.aborted) return err(cancelledBy(operation, signal));
   if (evidenceFileEnvelopeKind(loaded.value) === "analysis-snapshot")
     return err(snapshotWrongEvidenceKind(path, operation, "bundle"));
-  return authenticateOwnedEvidenceBundleValue(loaded.value, path, {
+  return authenticateEvidenceBundleValue(loaded.value, path, {
     operation,
     immutable,
   });
 };
 
-export const authenticateOwnedEvidenceBundleValue = (
+export const authenticateEvidenceBundleValue = (
   value: unknown,
   path: string,
-  options: {
-    readonly operation: string;
-    readonly immutable?: boolean;
-  },
+  options: { readonly operation: string; readonly immutable?: boolean },
 ): Result<EvidenceBundle, EvidenceBundleFileFailure> => {
   const { operation } = options;
   const headroom = requireAuthenticationHeadroom(value, {
@@ -144,10 +141,10 @@ export const authenticateOwnedEvidenceBundleValue = (
       "Insufficient heap headroom to authenticate the Evidence bundle",
   });
   if (!headroom.ok) return headroom;
-  const parsed = safeParseOwnedEvidenceBundle(
-    value,
-    options.immutable === true,
-  );
+  const parsed =
+    options.immutable === true
+      ? safeParseImmutableEvidenceBundle(value)
+      : safeParseEvidenceBundle(value);
   if (!parsed.ok) {
     const failure = parsed.error;
     if (failure.kind === "single-record")

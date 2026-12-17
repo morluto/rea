@@ -24,7 +24,6 @@ import {
   evidenceSchema,
   immutableEvidence,
   indexEvidenceById,
-  ownedEvidenceSchema,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -74,10 +73,6 @@ export const evidenceBundleSchema = z.strictObject({
 
 export const detachedEvidenceBundleSchema = evidenceBundleSchema.extend({
   records: z.array(detachedEvidenceSchema),
-});
-
-const ownedEvidenceBundleSchema = evidenceBundleSchema.extend({
-  records: z.array(ownedEvidenceSchema),
 });
 
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
@@ -332,24 +327,13 @@ export const safeParseImmutableEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, true);
 
-/** Validate decoder-owned JSON without detaching its payload trees. */
-export const safeParseOwnedEvidenceBundle = (
-  input: unknown,
-  seal: boolean,
-): Result<EvidenceBundle, EvidenceBundleFailure> =>
-  readBundle(input, seal, ownedEvidenceBundleSchema);
-
-const parseBundle = (
-  input: unknown,
-  seal: boolean,
-  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
-): EvidenceBundle => {
+const parseBundle = (input: unknown, seal: boolean): EvidenceBundle => {
   if (typeof input === "object" && input !== null) {
     const owned = immutableBundles.get(input);
     if (owned !== undefined) return owned;
   }
   admitEvidenceBundleFormat(input);
-  return authenticateBundle(schema.parse(input), seal);
+  return authenticateBundle(evidenceBundleSchema.parse(input), seal);
 };
 
 export const singleEvidenceRecordIssue = (
@@ -391,10 +375,11 @@ export const readEvidenceBundle = (
 const readBundle = (
   input: unknown,
   seal: boolean,
-  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => {
   try {
-    return ok(parseBundle(input, seal, schema));
+    return ok(
+      seal ? parseImmutableEvidenceBundle(input) : parseEvidenceBundle(input),
+    );
   } catch (cause: unknown) {
     if (
       !isUnsupportedEvidenceFormat(cause) &&
