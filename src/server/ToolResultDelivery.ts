@@ -42,6 +42,7 @@ import {
   TARGET_CONTENT_RESULT_META,
   type ToolResultEncoding,
 } from "./toolResultEncoding.js";
+import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import {
   AGENT_RESULT_BUDGET_SETTING,
@@ -207,10 +208,6 @@ export const projectedErrorEncoding = (
   result: object,
 ): ProjectedErrorEncoding | undefined => projectedErrorEncodings.get(result);
 
-type EvidenceSummarizer = (
-  evidence: Evidence,
-) => Result<Evidence, AnalysisError>;
-
 export class ToolResultDelivery {
   readonly maximumResponseBytes: number;
   readonly resultBudgetBytes: number;
@@ -223,7 +220,6 @@ export class ToolResultDelivery {
     ) => Readonly<Record<string, JsonValue>> = () => ({}),
     private readonly noTargetRecovery?: string,
     readonly agentBudgetSeed?: string,
-    private readonly summarizeEvidence?: EvidenceSummarizer,
   ) {
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
@@ -236,22 +232,7 @@ export class ToolResultDelivery {
       this.nativeContinuation,
       recovery,
       this.agentBudgetSeed,
-      this.summarizeEvidence,
     );
-  }
-
-  withEvidenceSummary(
-    summarizeEvidence: EvidenceSummarizer,
-  ): ToolResultDelivery {
-    return this.summarizeEvidence === summarizeEvidence
-      ? this
-      : new ToolResultDelivery(
-          this.maximumResponseBytes,
-          this.nativeContinuation,
-          this.noTargetRecovery,
-          this.agentBudgetSeed,
-          summarizeEvidence,
-        );
   }
 
   toCallToolResult(
@@ -345,7 +326,6 @@ export class ToolResultDelivery {
         : overBudgetSummary(evidence, contract, recordSummary, {
             agentBudgetSeed: this.agentBudgetSeed,
             resultBudgetBytes: this.resultBudgetBytes,
-            summarizeEvidence: this.summarizeEvidence,
           });
     if (budgeted?.kind === "summary-withheld")
       return this.toErrorToolResult(
@@ -493,7 +473,6 @@ export class ToolResultDelivery {
       record: recordEvidence,
       agentBudgetSeed: this.agentBudgetSeed,
       retained: true,
-      summarizeEvidence: this.summarizeEvidence,
     });
     return this.projectedErrorResult(
       budgeted?.projected ?? {
@@ -517,12 +496,7 @@ export class ToolResultDelivery {
     budgetedPartial?: BudgetedPartialObservation,
   ): CallToolResult {
     const budgeted =
-      budgetedPartial ??
-      inlinePartialWithinBudget(
-        input,
-        this.agentBudgetSeed,
-        this.summarizeEvidence,
-      );
+      budgetedPartial ?? inlinePartialWithinBudget(input, this.agentBudgetSeed);
     const failure = budgetedFailure(
       budgeted?.projected ?? input,
       this.agentBudgetSeed,
@@ -702,7 +676,6 @@ const overBudgetSummary = (
   limits: {
     readonly agentBudgetSeed: string | undefined;
     readonly resultBudgetBytes: number;
-    readonly summarizeEvidence: EvidenceSummarizer | undefined;
   },
 ):
   | {
@@ -730,11 +703,8 @@ const overBudgetSummary = (
     pageable: selection.pageable,
   });
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = limits.summarizeEvidence?.(evidence);
-  if (
-    summary?.ok !== true ||
-    !contract.outputSchema.safeParse(summary.value).success
-  )
+  const summary = summarizeOverBudgetEvidence(evidence);
+  if (!summary.ok || !contract.outputSchema.safeParse(summary.value).success)
     return undefined;
   const facts = {
     operation: evidence.operation,
@@ -833,13 +803,11 @@ const budgetedPartialObservation = (
     record,
     agentBudgetSeed,
     retained,
-    summarizeEvidence,
   }: {
     readonly partial: Evidence;
     readonly record: EvidenceWriter["recordEvidence"] | undefined;
     readonly agentBudgetSeed: string | undefined;
     readonly retained: boolean;
-    readonly summarizeEvidence: EvidenceSummarizer | undefined;
   },
 ): BudgetedPartialObservation | undefined => {
   const selection = currentMcpToolRequest()?.deliverySelection;
@@ -854,8 +822,8 @@ const budgetedPartialObservation = (
     envelopeBytes: failureEnvelopeBytes(projected) + ERROR_WRAPPER_BYTES,
   });
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = summarizeEvidence?.(partial);
-  if (summary?.ok !== true) return undefined;
+  const summary = summarizeOverBudgetEvidence(partial);
+  if (!summary.ok) return undefined;
   if (!retained && !record(partial).ok) return undefined;
   if (!record(summary.value).ok) return undefined;
   return {
@@ -945,7 +913,6 @@ const budgetedFailure = (
 const inlinePartialWithinBudget = (
   projected: AnalysisErrorProjection,
   agentBudgetSeed: string | undefined,
-  summarizeEvidence: EvidenceSummarizer | undefined,
 ): BudgetedPartialObservation | undefined => {
   const inline = projected.details?.partial_observation;
   if (inline === undefined) return undefined;
@@ -956,7 +923,6 @@ const inlinePartialWithinBudget = (
     record: currentMcpToolRequest()?.deliverySelection?.record,
     agentBudgetSeed,
     retained: false,
-    summarizeEvidence,
   });
 };
 

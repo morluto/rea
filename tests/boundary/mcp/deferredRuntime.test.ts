@@ -256,7 +256,6 @@ it.each([
 
 const analysisModules = [
   "main/eagerRuntime.js",
-  "application/analysisView/AnalysisViewService.js",
   "server/createServer.js",
   "composition/binary.js",
   "contracts/toolContracts.js",

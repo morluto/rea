@@ -4,7 +4,6 @@ import {
 } from "../domain/native/nativeOperations.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
-import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
@@ -21,7 +20,6 @@ export const createToolResultDelivery = (
     retainedEvidenceContinuation,
     undefined,
     environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
-    summarizeOverBudgetEvidence,
   );
 
 const smallerPage = (
