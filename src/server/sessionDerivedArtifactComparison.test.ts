@@ -160,9 +160,22 @@ it.each(["cancel", "refuse source"] as const)(
         controller.signal,
       );
       if (failure === "cancel") controller.abort();
-      expect((await pending).isError).toBe(true);
+      const reply = await pending;
+      expect(reply.isError).toBe(true);
       expect(session.evidenceForAnalysis(left.evidence_id)).toEqual(left);
       if (failure === "cancel") {
+        const text = reply.content.find((part) => part.type === "text")?.text;
+        expect(JSON.parse(text ?? "null")).toMatchObject({
+          error: {
+            code: "cancelled",
+            details: {
+              partial_observation: {
+                kind: "retained-evidence",
+                evidence_id: evidence.evidence_id,
+              },
+            },
+          },
+        });
         expect(session.evidenceForAnalysis(right.evidence_id)).toEqual(right);
         expect(session.evidenceForAnalysis(evidence.evidence_id)).toEqual(
           evidence,

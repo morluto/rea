@@ -54,7 +54,18 @@ export const deliverApplicationExecution = async (
   await setImmediate();
   if (signal.aborted)
     return delivery.toErrorToolResult(
-      cancelledBy(contract.name, signal),
+      cancelledBy(
+        contract.name,
+        signal,
+        retained
+          ? {
+              partialObservation: {
+                kind: "retained-evidence",
+                evidence_id: parent.evidence_id,
+              },
+            }
+          : {},
+      ),
       contract.returnsTargetContent,
     );
   if (!selected.ok) return delivery.toCallToolResult(selected, contract);
