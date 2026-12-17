@@ -1,4 +1,3 @@
-
 export class GrokCatalogDiscovery {
   constructor(expectedNames: readonly string[]);
   readonly pages: readonly unknown[];
