@@ -491,14 +491,14 @@ export const placeTensors = (
   };
   const collectKey = (key: PickleNode): void => {
     if (expanded.has(key)) return;
-    switch (key.kind) {
-      case "call":
-      case "dict":
-      case "list":
-      case "set":
-      case "tuple":
-        keyRoots.add(key);
-    }
+    if (
+      key.kind === "call" ||
+      key.kind === "dict" ||
+      key.kind === "list" ||
+      key.kind === "set" ||
+      key.kind === "tuple"
+    )
+      keyRoots.add(key);
   };
   const walk = (recordPlacement: boolean): void => {
     while (pending.length > 0) {
