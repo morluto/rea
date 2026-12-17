@@ -55,3 +55,17 @@ it("preserves exact length and budget overflow for long path-like strings", () =
     expect(jsonStringByteLength(value, 128)).toBeGreaterThan(128);
   }
 });
+
+it("preserves byte counts when a surrogate pair crosses a measurement chunk", () => {
+  const value = '"' + "a".repeat(8190) + "😀" + "\\\u0000é中".repeat(5000);
+  const exact = Buffer.byteLength(JSON.stringify(value), "utf8");
+  for (const budget of [8191, 8192, 8193, 8194, 8195, 8198, exact - 1, exact]) {
+    let expected = 2;
+    for (const character of value) {
+      if (expected > budget) break;
+      expected += Buffer.byteLength(JSON.stringify(character), "utf8") - 2;
+    }
+    expect(jsonStringByteLength(value, budget)).toBe(expected);
+  }
+  expect(jsonStringByteLength(value)).toBe(exact);
+});

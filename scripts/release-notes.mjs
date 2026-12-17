@@ -28,7 +28,6 @@ async function createInventory(values) {
     throw new Error(
       "inventory requires --repository, --base, --target and --version",
     );
-  // Parse caller-selected boundaries before making network requests.
   const history = await readReleaseHistory(run, values.base, values.target);
   releaseInventorySchema.omit({ commits: true, pullRequests: true }).parse({
     schemaVersion: 1,

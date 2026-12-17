@@ -170,8 +170,8 @@ export abstract class BinarySessionRecords {
     return this.#records.exportEvidenceBundle();
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return this.#records.evidenceInspectionRecords();
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords(operation);
   }
 
   immutableEvidenceBundle(): EvidenceBundle {
