@@ -473,6 +473,8 @@
 
 - Size long escaped JSON strings faster while preserving bounded budget checks and exact UTF-8 lengths.
 
+- Speed up JSON size estimation for Evidence with longer strings.
+
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
 - Scan long ASCII spans in batches when file string inspection selects UTF-8 only.
