@@ -29,17 +29,20 @@ stays selectable and keeps that label in the result.
 
 ## Optional retained AOT delivery
 
-MCP `inspect_dart_aot` keeps complete output when `detail` is omitted or
-`"complete"`. Explicit `detail: "summary"` returns the selected target/ABI/library
+With `detail` omitted, MCP `inspect_dart_aot` on a retaining server and the
+one-shot CLI return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results return a summary. To request the full result inline, use
+`detail: "complete"` in MCP or `--detail complete` on the CLI.
+
+In MCP, explicit `detail: "summary"` returns the selected target/ABI/library
 identity, all snapshot headers, structural coverage, string-pool coverage and
 original lower-bound counts without the string lists. It retains complete source
 Evidence and returns a distinct linked `inspect_analysis_view` summary. Analysis
-and the caller's ABI choice are unchanged; with `detail` omitted, one-shot CLI
-output returns complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise.
+and the caller's ABI choice are unchanged.
 
-Use `normalized_result.parent_evidence_id` as the retained source for
+For that explicit summary, use `normalized_result.parent_evidence_id`
+as the retained source for
 `inspect_analysis_view`, with `view: {kind: "dart-aot", collection: "package_uris",
 offset: 0, limit: 64}`. Collections are `package_uris`, `dart_uris` and
 `class_like_tokens`. Pages preserve the original strings and order, selected ABI,
