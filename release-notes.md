@@ -1561,6 +1561,7 @@
 * share verifier command cleanup stage ([#19150](https://github.com/morluto/rea/issues/19150)) ([8e1e5fd](https://github.com/morluto/rea/commit/8e1e5fdc5eb09647d69ced5ef602811e8e567825))
 * share Windows sampling cancellation reports ([#19140](https://github.com/morluto/rea/issues/19140)) ([9eb1afd](https://github.com/morluto/rea/commit/9eb1afd39a09da731a81f1e916eee6faad28b477))
 * share XML local-name lookup in text placement ([#18996](https://github.com/morluto/rea/issues/18996)) ([4bdfe7d](https://github.com/morluto/rea/commit/4bdfe7d63cc9ed2b68417e63976400863ddf299f))
+* **signals:** admit the sigrok limiter through the shared Linux limiter admission ([#20399](https://github.com/morluto/rea/issues/20399)) ([2a5d7e5](https://github.com/morluto/rea/commit/2a5d7e5ba06340d865d36b7d9572e057db462394))
 * simplify native dossier optional row counts ([#19018](https://github.com/morluto/rea/issues/19018)) ([e3e2d04](https://github.com/morluto/rea/commit/e3e2d041cd0e4f6cfb001f3ba876f1e73e78c349))
 * simplify one-sided referenced string checks ([#18992](https://github.com/morluto/rea/issues/18992)) ([76ce6f4](https://github.com/morluto/rea/commit/76ce6f4d80e0f12cf1505054be9f959a1a35b937))
 * simplify the desktop draft zero-change check ([#19013](https://github.com/morluto/rea/issues/19013)) ([d28208b](https://github.com/morluto/rea/commit/d28208b67443fdd13751a0f39cd2d5f88742e30b))
