@@ -23,7 +23,7 @@ env:
 jobs:
   mutation:
     name: Mutation sweep (${{ matrix.suite }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # The complete reverse-tools sweep hit the previous 60-minute job limit.
     timeout-minutes: 90
     strategy:
@@ -57,7 +57,7 @@ jobs:
           MUTATION_CONFIG: ${{ matrix.config }}
         run: |
           node scripts/prepare-reverse-tools-mutation.mjs
-          npx --no-install stryker run "${MUTATION_CONFIG}" --concurrency 4
+          npx --no-install stryker run "${MUTATION_CONFIG}" --concurrency 4 --checkerNodeArgs=--max-old-space-size=5120
       - name: Require both reports from the completed sweep
         env:
           REPORT_BASE: reports/mutation/${{ matrix.suite }}

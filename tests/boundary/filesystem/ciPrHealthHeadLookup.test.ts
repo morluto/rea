@@ -1,0 +1,182 @@
+import { writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+
+import { expect, it } from "vitest";
+
+import { createGhPullRequestHeadLookup } from "../../../scripts/ci/github-api.mjs";
+import { collectPrCiHealth } from "../../../scripts/ci/pr-ci-health.mjs";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const observedAt = Date.parse("2026-12-16T20:00:00Z");
+const createdAt = "2026-12-16T19:00:00Z";
+const sha = "a".repeat(40);
+const otherSha = "b".repeat(40);
+const repositoryId = 11;
+const forkId = 73;
+const refs = ["exact", "duplicate", "moved", "partial", "deleted-fork"];
+
+function pull(number: number, ref: string, draft = false) {
+  return {
+    number,
+    draft,
+    created_at: createdAt,
+    mergeable: true,
+    head: { ref, sha, repo: { id: forkId } },
+    base: { ref: "main", repo: { id: repositoryId } },
+  };
+}
+
+function graphHead(number: number, ref: string) {
+  return {
+    number,
+    state: "OPEN",
+    isDraft: false,
+    headRefName: ref,
+    headRefOid: sha,
+    headRepository: { databaseId: forkId },
+    baseRefName: "main",
+  };
+}
+
+function connection(nodes: readonly unknown[], hasNextPage = false) {
+  return {
+    totalCount: nodes.length + (hasNextPage ? 1 : 0),
+    pageInfo: { hasNextPage },
+    nodes,
+  };
+}
+
+it("proves only exact unique open heads from complete per-ref results", async () => {
+  const pulls = refs.map((ref, i) => pull(i + 1, ref));
+  const runs = refs.map((ref, i) => ({
+    id: i + 10,
+    event: "pull_request",
+    head_branch: ref,
+    head_repository: { id: forkId },
+    head_sha: sha,
+    status: "completed",
+    conclusion: "failure",
+    created_at: createdAt,
+    pull_requests: [],
+  }));
+  const fixture = {
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method: string, endpoint: string) => {
+      if (endpoint.includes("/pulls?")) {
+        if (!endpoint.endsWith("&page=1"))
+          throw new Error("fixture page unavailable");
+        return [
+          ...pulls,
+          ...Array.from({ length: 100 - pulls.length }, (_, i) =>
+            pull(i + 100, "unrelated", true),
+          ),
+        ];
+      }
+      return { total_count: runs.length, workflow_runs: runs };
+    },
+  };
+  const baseline = await collectPrCiHealth(fixture);
+  expect(baseline.counts.unknown).toBe(5);
+
+  const lookups: Array<readonly string[]> = [];
+  const result = await collectPrCiHealth({
+    ...fixture,
+    apiHeadLookup: async (repository, batch) => {
+      expect(repository).toBe("owner/rea");
+      lookups.push(batch);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            head0: connection([
+              graphHead(1, "exact"),
+              { ...graphHead(90, "exact"), headRepository: { databaseId: 74 } },
+            ]),
+            head1: connection([
+              graphHead(2, "duplicate"),
+              { ...graphHead(91, "duplicate"), baseRefName: "other" },
+            ]),
+            head2: connection([
+              { ...graphHead(3, "moved"), headRefOid: otherSha },
+            ]),
+            head3: connection([graphHead(4, "partial")], true),
+            head4: connection([
+              graphHead(5, "deleted-fork"),
+              { ...graphHead(92, "deleted-fork"), headRepository: null },
+            ]),
+          },
+        },
+      };
+    },
+  });
+  expect(lookups).toEqual([refs]);
+  expect(result.scan).toMatchObject({
+    status: "partial",
+    pullRequestInventoryComplete: false,
+    workflowRunInventoryComplete: true,
+    apiRequests: baseline.scan.apiRequests + 1,
+    errors: expect.arrayContaining(["pull_request_head_lookup_incomplete"]),
+  });
+  expect(result.pullRequests.map(({ ci }) => ci.category)).toEqual([
+    "completed_failure",
+    "unknown",
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+  expect(result.pullRequests[0]?.ci.runs).toMatchObject([
+    { id: 10, identityBasis: "event_unique_head_ref_and_repository_id" },
+  ]);
+});
+
+it("sends open head queries and ref variables through the GitHub client", async ({
+  skip,
+}) => {
+  skip(process.platform === "win32", "the fake gh uses a POSIX shebang");
+  const directory = await createTestTempDirectory("rea-ci-head-lookup-");
+  await writeFile(
+    join(directory, "gh"),
+    "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+    { mode: 0o700 },
+  );
+  const refs = ["fix/count+docs.v2", "release/2026-12"];
+  const lookup = createGhPullRequestHeadLookup({
+    env: { PATH: [directory, dirname(process.execPath)].join(delimiter) },
+    now: () => observedAt,
+  });
+  const response = await lookup("owner/rea", refs, {
+    requests: 0,
+    startedAt: observedAt,
+    limitMs: 10_000,
+  });
+  const args: unknown[] = Array.isArray(response) ? response : [];
+  const [command, endpoint, queryFlag, query, ...variables] = args;
+  expect([command, endpoint, queryFlag, ...variables]).toEqual([
+    "api",
+    "graphql",
+    "-f",
+    "-f",
+    "owner=owner",
+    "-f",
+    "name=rea",
+    "-f",
+    "head0=fix/count+docs.v2",
+    "-f",
+    "head1=release/2026-12",
+  ]);
+  expect(query).toContain(
+    "query=query($owner:String!, $name:String!, $head0:String!, $head1:String!)",
+  );
+  expect(query).toContain("repository(owner: $owner, name: $name)");
+  for (const [index, ref] of refs.entries()) {
+    expect(query).toContain(
+      `head${index}: pullRequests(headRefName: $head${index}, states: [OPEN], first: 12)`,
+    );
+    expect(query).not.toContain(ref);
+  }
+  expect(query).toContain("pageInfo { hasNextPage }");
+  expect(query).toContain("headRepository { databaseId }");
+});

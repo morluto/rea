@@ -829,7 +829,6 @@ const inspectWindowsP0TargetSupport = (
   target: BinaryTarget,
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): ProviderTargetSupport | null => {
-  // Apply the Windows format and processor boundary before the shared profile.
   if (
     (target.format === "elf" &&
       (target.architecture === "x86_64" ||

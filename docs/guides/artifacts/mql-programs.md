@@ -88,3 +88,12 @@ that ends past the file is omitted and reported as a limitation, and coverage
 becomes `unknown`. A program declaring more than 65,536 resources is refused at
 the fixed MQL program resource record allowance; see
 [analysis settings, limits, and recovery](../../reference/limits-and-recovery.md).
+
+REA checks bytes outside resource payload slots, whose stored lengths are
+rounded up to multiples of 16.
+Observed non-NUL bytes leave coverage unknown, with their count and first
+offset reported. NUL bytes add no limitation. This is REA's coverage policy;
+the sampled layout does not establish the meaning of all zero-filled gaps.
+The optional scan borrows `artifact_limits.expanded_bytes` as its byte
+allowance and uses bounded chunks. Unchecked bytes leave coverage unknown
+without refusing the file or changing the stored members.

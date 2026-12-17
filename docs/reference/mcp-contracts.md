@@ -56,6 +56,25 @@ retained reference that the session cannot resolve is refused with
 `invalid_request` and `details.reason: "missing"`; import the bundle that
 holds it, then retry.
 
+For a large comparison, set `detail: "summary"` to receive the comparison status,
+counts, source manifest IDs, and the number of retained change rows. Pass
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
+Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
+for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
+for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
+`compare-artifacts --detail summary --evidence_output PATH` and saves complete
+Evidence and both source inventories in the bundle. Complete delivery is the
+default in both interfaces.
+
+For Evidence bundles, set `detail: "summary"` on `compare_bundles` to receive
+the status, bundle digests, counts, and retained comparison ID. Use that ID in
+`inspect_analysis_view` with `view: {kind: "bundle-comparison", offset: 0, limit: 20}`
+to read exact changes. One-sided membership remains unresolved. Read or export
+the complete Evidence through the same retained-record tools.
+For the CLI's `compare` command, use
+`--filter-output 'status,summary,changes[0,3]'` to select counts and three rows
+from the JSON result.
+
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
 summary. File-local records take precedence over the session lookup. Unrelated
@@ -109,6 +128,12 @@ selection. The compact input schema can omit nested shapes and parameter
 descriptions. Refreshing the catalog does not restore those missing shapes; do
 not invent selectors from an opaque object declaration.
 
+For repeated pages, call `import_evidence_bundle` once with its `path` if the
+tool is available and the whole bundle belongs in this investigation. Then page
+the same `evidence_id` with `source.kind: "retained-evidence"`. Otherwise use
+`source.kind: "evidence-file"`. Each file-backed page reads and authenticates
+the bundle again.
+
 Text pages use UTF-16 code units; row pages count the selected retained
 collection. Source coverage and retained-page coverage remain distinct. A
 source's null or unavailable collection stays unknown, while an exhausted
@@ -116,6 +141,14 @@ partial inventory does not prove that unexamined branches contain no matches.
 Likewise, a returned text page does not establish the whole parent's length
 unless the result reports that extent or exhaustion. Paging reuses completed
 Evidence and does not establish current live state.
+
+When you need the complete JSON of one retained record and the MCP client can
+read resources, use `resources/read` with its `complete-evidence` link or
+`rea://evidence/<evidence_id>`. One read returns the same JSON as joining
+every `evidence-json` page. If the connection budget prevents a complete
+read, run the `inspect_analysis_view` call in `error.data.next`. Continue
+from `coverage.next_offset` to read later pages. For selected facts, use the
+producer’s views.
 
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when
@@ -876,8 +909,10 @@ after target content was read.
 
 ## Offline API contract declarations
 
-`inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default) or
-GraphQL SDL (`format: "graphql-sdl"`) without an active target or network requests.
+`inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default,
+`format: "openapi-json"`), the same declarations from OpenAPI YAML
+(`format: "openapi-yaml"`), or GraphQL SDL (`format: "graphql-sdl"`) without
+an active target or network requests.
 OpenAPI inventories inline path operations and unresolved Path Items. GraphQL
 inventories type/field declarations; optional `operations_path` adds operation
 owners, aliases, SDL field bindings and explicit fragment-spread edges without
@@ -889,22 +924,37 @@ Coverage describes examined declarations and does not establish runtime behavior
 or full specification/operation validity. See [offline API contracts](../api-contracts.md)
 for source identities, parser allowances, supported scope and CLI publication.
 
+## Offline Cargo manifest declarations
+
+`inspect_cargo_manifest` reads one local `Cargo.toml` without an active target,
+a lockfile read, or any registry, network or build-script execution. Registry,
+Git, path and workspace-inherited declarations stay distinct, and a renamed
+dependency keeps its manifest key apart from its package name. Target-specific
+tables retain their declared condition unevaluated. See
+[offline Cargo manifests](../guides/data/cargo-manifests.md) for identities, source pointers
+and resource bounds.
+
 ## Offline Windows event log records
 
 `inspect_evtx_archive` lists the records of one local Windows Event Log
 (`.evtx`) file without contacting a live Event Log service or executing
 event-provided content. File and chunk headers, chunk numbers, event record
 numbers, record-header timestamps and declared record sizes are reported in file
-order, and each chunk reports whether its header checksum matched. Embedded
-event XML is not decoded in this version, so channel, provider, event ID, level
-and `EventData` values are absent rather than inferred. Typed payload values and
-event templates are not resolved. Truncated records, undecodable chunks and
-disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. Each call lists up to `max_records` records from the zero-based
-`offset`; `page` reports `total` and `next_offset`, and coverage describes parse
-loss rather than the selected page. See
-[offline Windows event logs](../guides/data/evtx-archives.md) for identities,
-paging and resource bounds.
+order, and each chunk reports whether its header checksum matched. Each listed
+record's embedded event XML is read for channel, provider, event ID, level,
+`EventData` values and the other `System` fields; a record whose document is
+undecodable keeps its header facts and reports why in `xml_problem`. An
+ordinary Windows record's BinXML token stream reports `xml_problem:
+"binary-xml"` (unsupported, not a text-encoding fault), and a document past the
+8,192-node projection ceiling reports `xml_problem: "node-limit"` with the
+ceiling and measured count in `xml_node_limit`. Typed
+payload values, `UserData` contents and event templates are not resolved.
+Truncated records, undecodable chunks and disagreeing chunk numbers remain
+diagnostics instead of ending the inventory silently. Each call lists up to
+`max_records` records from the zero-based `offset`; `page` reports `total` and
+`next_offset`, and coverage describes parse loss rather than the selected page.
+See [offline Windows event logs](../guides/data/evtx-archives.md) for
+identities, paging and resource bounds.
 
 ## Retained application Evidence inputs
 
@@ -1344,8 +1394,11 @@ missing from the complete inventory; it is not an implicit unavailable entry.
 For `analyze_javascript_application` and `capture_process_scenario`, discovery
 checks whether REA can supervise a child process. This can run `ps` on Linux,
 check the selected packaged helper or Swift toolchain on macOS, or inspect the
-Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
-application. A successful check cannot guarantee the next launch will work.
+Windows helper for the JavaScript worker. On Linux and macOS, capture also needs a loadable native
+terminal module. Discovery does not compile Swift, open a terminal or run the
+selected application. A successful check cannot guarantee the next launch will work.
+If only the terminal module is missing, static JavaScript analysis and
+`compare_process_captures` remain available.
 
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
@@ -2627,6 +2680,12 @@ call can use the returned arguments contract. Output schemas, when the
 selected profile lists them, remain in `tools/list`. Search defaults to three results, allows up to
 20 per page, and returns `total_matches` and `next_offset`. Exact names preserve
 request order and reject unknown or excluded names before loading anything.
+
+Use `{"load": false}` with a search to preview candidate names and descriptions.
+The preview's `loaded_count` reports the tools already available on the connection.
+Call the discovery tool again with the exact names of the tools you want to
+load. A normal search loads the matching page in one call.
+
 Search ranks tools that match all words first, then partial matches by matched
 word count, name matches, and canonical name; try fewer or different keywords
 when no word matches.

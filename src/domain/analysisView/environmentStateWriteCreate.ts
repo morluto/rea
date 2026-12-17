@@ -290,6 +290,9 @@ const refineCreate = (
   return true;
 };
 
+const sequenceKey = (field: string, collection?: string): string =>
+  JSON.stringify(["sequence", field, collection]);
+
 const earlierOf = (draft: WriteDraft, collection: string) => ({
   kept: draft.kept,
   clockOf: (field: string) => clockEvidence(draft, field),
@@ -297,7 +300,7 @@ const earlierOf = (draft: WriteDraft, collection: string) => ({
   createCollections: draft.createCollections,
   sentLargest: (field: string, scope: "collection" | "type") =>
     draft.sentLargest.get(
-      scope === "collection" ? `${field} ${collection}` : field,
+      sequenceKey(field, scope === "collection" ? collection : undefined),
     ),
   ampersands: draft.ampersands,
 });
@@ -477,10 +480,10 @@ const sequencesOf = (
       ? [
           {
             rule,
-            key:
-              rule.scope === "collection"
-                ? `${rule.field} ${collection}`
-                : rule.field,
+            key: sequenceKey(
+              rule.field,
+              rule.scope === "collection" ? collection : undefined,
+            ),
           },
         ]
       : [],
@@ -615,7 +618,8 @@ const followsCreateRules = (
   followsSequences(context, draft, created) &&
   followsMadeObjects(context, draft, created);
 
-const madeKey = (field: string, member: string): string => `${field}/${member}`;
+const madeKey = (field: string, member: string): string =>
+  JSON.stringify(["made", field, member]);
 
 const followsMadeObjects = (
   context: EffectContext,
@@ -711,7 +715,10 @@ const takeSequences = (
   for (const rule of draft.plan.rules) {
     if (rule.rule !== "echo") continue;
     const value = sequenceNumber(ownMember(created.fields, rule.field));
-    for (const key of [rule.field, `${rule.field} ${created.collection}`]) {
+    for (const key of [
+      sequenceKey(rule.field),
+      sequenceKey(rule.field, created.collection),
+    ]) {
       const held = draft.sentLargest.get(key);
       if (value !== undefined && (held === undefined || value > held))
         draft.sentLargest.set(key, value);
@@ -778,15 +785,17 @@ const fromLinkedSource = (
   context: EffectContext,
   draft: WriteDraft,
   step: WriteStep,
-): boolean =>
-  anyLinkedSource(draft.plan, step.tool.path_template) ||
-  sameLinkedSource(
+): boolean => {
+  if (anyLinkedSource(draft.plan, step.tool.path_template)) return true;
+  const ordinal = draft.plan.exemplar_ordinal;
+  const index =
+    ordinal === null ? undefined : context.chronology.positions.get(ordinal);
+  return sameLinkedSource(
     step.tool.path_template,
-    context.records.find(
-      (record) => record.ordinal === draft.plan.exemplar_ordinal,
-    )?.path,
+    index === undefined ? undefined : context.records[index]!.path,
     recordedPathValues(step.tool.path_template, step.record.path),
   );
+};
 
 const insertCreated = (
   context: EffectContext,

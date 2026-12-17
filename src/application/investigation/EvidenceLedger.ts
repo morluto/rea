@@ -1,3 +1,5 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 import { selectViewRows } from "../../domain/analysisView/selectViewRows.js";
 import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
@@ -81,14 +83,30 @@ interface RetentionChanges {
   readonly recordBytes: ReadonlyMap<string, number>;
 }
 
+interface UnknownHeadPages {
+  sorted?: readonly ResidualUnknown[];
+  filtered?: {
+    readonly status: UnknownQuery["status"];
+    readonly severity: UnknownQuery["severity"];
+    readonly domain: UnknownQuery["domain"];
+    readonly rows: readonly ResidualUnknown[];
+  };
+}
+
+const compareUnknownIds = (
+  left: ResidualUnknown,
+  right: ResidualUnknown,
+): number => compareUnicodeCodePoints(left.unknown_id, right.unknown_id);
+
 export class EvidenceLedger {
   #records = new Map<string, Evidence>();
   #unknownRevisions = new Map<string, ResidualUnknown>();
   #unknownHeads = new Map<string, ResidualUnknown>();
-  #sortedUnknownHeads: readonly ResidualUnknown[] | undefined;
+  #unknownHeadPages: UnknownHeadPages | undefined;
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
   #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
+  #recordsByOperation: Map<string, Evidence[]> | undefined;
   readonly #retained: Budget;
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
@@ -268,13 +286,10 @@ export class EvidenceLedger {
       [...unknownChanges.values()],
     );
     if (!admitted.ok) return admitted;
-    const pending = new Map(this.#records);
-    for (const evidence of recordChanges.values())
-      pending.set(evidence.evidence_id, evidence);
-    const pendingUnknowns = new Map(this.#unknownRevisions);
-    for (const [key, unknown] of unknownChanges)
-      pendingUnknowns.set(key, unknown);
-    const checked = this.#validateCandidate(pending, pendingUnknowns);
+    const checked =
+      this.#records.size === 0 && this.#unknownRevisions.size === 0
+        ? ok(bundle)
+        : this.#validateImportCandidate(recordChanges, unknownChanges);
     if (!checked.ok) {
       if (!(checked.error instanceof UnknownRegistryError)) return checked;
       return err(
@@ -284,7 +299,7 @@ export class EvidenceLedger {
       );
     }
     this.#commit(checked.value);
-    this.#commitAccounting(admitted.value);
+    this.#commitAccounting(admitted.value, checked.value);
     return ok({
       recordsAdded,
       unknownsAdded,
@@ -314,16 +329,33 @@ export class EvidenceLedger {
     return [...this.#records.values()];
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    if (operation !== undefined) {
+      const records = this.#inspectionRecordsByOperation().get(operation) ?? [];
+      if (!Object.isFrozen(records))
+        Object.freeze(sortByStringKey(records, "evidence_id"));
+      return Object.freeze({
+        records,
+        unknownRevisions: this.#unknownRevisions.size,
+      });
+    }
     this.#cachedInspectionRecords ??= Object.freeze({
       records: Object.freeze(
-        [...this.#records.values()].sort((left, right) =>
-          compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-        ),
+        sortByStringKey([...this.#records.values()], "evidence_id"),
       ),
       unknownRevisions: this.#unknownRevisions.size,
     });
     return this.#cachedInspectionRecords;
+  }
+
+  #inspectionRecordsByOperation(): Map<string, Evidence[]> {
+    if (this.#recordsByOperation === undefined) {
+      const groups = new Map<string, Evidence[]>();
+      for (const record of this.#records.values())
+        appendToMapList(groups, record.operation, record);
+      this.#recordsByOperation = groups;
+    }
+    return this.#recordsByOperation;
   }
 
   has(evidenceId: string): boolean {
@@ -510,33 +542,53 @@ export class EvidenceLedger {
     return this.listUnknownsPage(filters).items;
   }
 
-  #getSortedUnknownHeads(): readonly ResidualUnknown[] {
-    if (this.#sortedUnknownHeads === undefined) {
-      this.#sortedUnknownHeads = [...this.#unknownHeads.values()].sort(
-        (left, right) =>
-          compareUnicodeCodePoints(left.unknown_id, right.unknown_id),
-      );
+  #orderedUnknownHeads(pages: UnknownHeadPages): readonly ResidualUnknown[] {
+    return (pages.sorted ??= [...this.#unknownHeads.values()].sort(
+      compareUnknownIds,
+    ));
+  }
+
+  #headsForQuery(query: UnknownQuery): readonly ResidualUnknown[] {
+    const pages = (this.#unknownHeadPages ??= {});
+    const { status, severity, domain } = query;
+    if (status === undefined && severity === undefined && domain === undefined)
+      return this.#orderedUnknownHeads(pages);
+
+    const cached = pages.filtered;
+    if (
+      cached !== undefined &&
+      status === cached.status &&
+      severity === cached.severity &&
+      domain === cached.domain
+    )
+      return cached.rows;
+
+    const ordered =
+      cached === undefined ? pages.sorted : this.#orderedUnknownHeads(pages);
+    const rows: ResidualUnknown[] = [];
+    for (const unknown of ordered ?? this.#unknownHeads.values()) {
+      if (
+        (status === undefined || unknown.status === status) &&
+        (severity === undefined || unknown.severity === severity) &&
+        (domain === undefined || unknown.domain === domain)
+      )
+        rows.push(unknown);
     }
-    return this.#sortedUnknownHeads;
+    if (ordered === undefined) {
+      rows.sort(compareUnknownIds);
+      if (rows.length === this.#unknownHeads.size) pages.sorted = rows;
+    }
+    pages.filtered = { status, severity, domain, rows };
+    return rows;
   }
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
     const offset = query.offset ?? 0;
-    const sorted = this.#getSortedUnknownHeads();
-    const unfiltered =
-      query.status === undefined &&
-      query.severity === undefined &&
-      query.domain === undefined;
+    const heads = this.#headsForQuery(query);
     const { rows, total } = selectViewRows(
-      sorted,
-      { offset, limit: query.limit ?? sorted.length },
-      unfiltered
-        ? undefined
-        : (unknown) =>
-            (query.status === undefined || unknown.status === query.status) &&
-            (query.severity === undefined ||
-              unknown.severity === query.severity) &&
-            (query.domain === undefined || unknown.domain === query.domain),
+      heads,
+      { offset, limit: query.limit ?? heads.length },
+      undefined,
       (unknown) => structuredClone(unknown),
     );
     const end = offset + rows.length;
@@ -546,6 +598,16 @@ export class EvidenceLedger {
       offset,
       next_offset: end < total ? end : null,
     };
+  }
+
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    const exact = this.#unknownHeads.get(prefix);
+    const heads = exact === undefined ? this.#headsForQuery({}) : [exact];
+    const ids: string[] = [];
+    for (const head of heads)
+      if (head.status !== "resolved" && head.unknown_id.startsWith(prefix))
+        ids.push(head.unknown_id);
+    return ids;
   }
 
   verifyUnknownResolution(
@@ -566,8 +628,9 @@ export class EvidenceLedger {
     this.#unknownRevisions.clear();
     this.#cachedImmutableBundle = undefined;
     this.#cachedInspectionRecords = undefined;
+    this.#recordsByOperation = undefined;
     this.#unknownHeads.clear();
-    this.#sortedUnknownHeads = undefined;
+    this.#unknownHeadPages = undefined;
     this.#retained.restore(0);
     this.#recordBytes.clear();
   }
@@ -623,17 +686,23 @@ export class EvidenceLedger {
     if (unknown !== undefined && unknownKey !== undefined) {
       this.#unknownRevisions.set(unknownKey, unknown);
       this.#unknownHeads.set(unknown.unknown_id, unknown);
-      this.#sortedUnknownHeads = undefined;
+      this.#unknownHeadPages = undefined;
     }
     this.#commitAccounting(admitted.value);
     return ok(undefined);
   }
 
-  #validateCandidate(
-    records: ReadonlyMap<string, Evidence>,
-    unknowns: ReadonlyMap<string, ResidualUnknown>,
+  #validateImportCandidate(
+    recordChanges: ReadonlyMap<string, Evidence>,
+    unknownChanges: ReadonlyMap<string, ResidualUnknown>,
   ): Result<EvidenceBundle, AnalysisError> {
-    const revisions = [...unknowns.values()];
+    const pending = new Map(this.#records);
+    for (const evidence of recordChanges.values())
+      pending.set(evidence.evidence_id, evidence);
+    const pendingUnknowns = new Map(this.#unknownRevisions);
+    for (const [key, unknown] of unknownChanges)
+      pendingUnknowns.set(key, unknown);
+    const revisions = [...pendingUnknowns.values()];
     const headroom = admitInvestigationAuthentication(
       revisions,
       "import_evidence_bundle",
@@ -642,7 +711,7 @@ export class EvidenceLedger {
     if (!headroom.ok) return headroom;
     try {
       return ok(
-        createImmutableEvidenceBundle([...records.values()], revisions),
+        createImmutableEvidenceBundle([...pending.values()], revisions),
       );
     } catch (cause: unknown) {
       if (
@@ -675,7 +744,7 @@ export class EvidenceLedger {
     this.#records = records;
     this.#unknownRevisions = unknownRevisions;
     this.#unknownHeads = unknownHeads;
-    this.#sortedUnknownHeads = undefined;
+    this.#unknownHeadPages = undefined;
   }
 
   #readEvidence(
@@ -748,9 +817,10 @@ export class EvidenceLedger {
     return ok({ deltaBytes: delta, recordBytes });
   }
 
-  #commitAccounting(changes: RetentionChanges): void {
-    this.#cachedImmutableBundle = undefined;
+  #commitAccounting(changes: RetentionChanges, bundle?: EvidenceBundle): void {
+    this.#cachedImmutableBundle = bundle;
     this.#cachedInspectionRecords = undefined;
+    this.#recordsByOperation = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);
     // #admitChanges admitted the delta against the same, unchanged allowance.

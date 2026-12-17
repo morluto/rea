@@ -11,8 +11,6 @@ const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
-// The jobs API returns display names, without the action reference. Tests
-// check these exceptions against the CI and Release workflow definitions.
 const STEP_COSTS = [
   { key: "npmCi", pattern: /\bnpm ci\b/iu },
   {
@@ -38,7 +36,6 @@ const STEP_COSTS = [
   },
 ];
 
-/** Fetch and summarize one workflow attempt without turning telemetry into a gate. */
 export async function collectJobTimings({
   repository,
   runId,
@@ -74,7 +71,6 @@ export async function collectJobTimings({
   return { rawPath, reportPath, report };
 }
 
-/** Decode and validate retained or CLI-fetched job pages. */
 export function parseAttemptJobs(stdout, identity, options) {
   let pages;
   try {
@@ -85,7 +81,6 @@ export function parseAttemptJobs(stdout, identity, options) {
   return validateAttemptJobPages(pages, identity, options);
 }
 
-/** Validate structured job pages before using them as attempt evidence. */
 export function validateAttemptJobPages(
   pages,
   identity,
@@ -228,19 +223,29 @@ function normalizeReport({ identity, jobs, observedAt }) {
 }
 
 function normalizeJob(job) {
-  const skipped = job.conclusion === "skipped";
-  const hasStarted = ["in_progress", "completed"].includes(job.status);
-  const queue = skipped
-    ? unknownDuration("job was skipped")
-    : !hasStarted
+  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
+  const startedStatus = ["in_progress", "completed"].includes(job.status);
+  const unassigned =
+    startedStatus &&
+    job.runner_id === 0 &&
+    !job.runner_name &&
+    steps.length === 0;
+  const unmeasured =
+    job.conclusion === "skipped"
+      ? "job was skipped"
+      : unassigned
+        ? "job runner start was not observed"
+        : null;
+  const queue = unmeasured
+    ? unknownDuration(unmeasured)
+    : !startedStatus
       ? unknownDuration("job start is not established by its status")
       : duration(job.created_at, job.started_at);
-  const execution = skipped
-    ? unknownDuration("job was skipped")
+  const execution = unmeasured
+    ? unknownDuration(unmeasured)
     : job.status === "completed"
       ? duration(job.started_at, job.completed_at)
       : unknownDuration("job is not completed");
-  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
   return {
     id: job.id,
     url: stringOrNull(job.html_url),

@@ -158,8 +158,6 @@ export const writeToonOutput = async (
 
         checkCancellation();
         beginOutput();
-        // Early iterator return must not invalidate the descriptor behind its
-        // owner. The lease closes the handle after pending reads settle.
         const chunks: AsyncIterable<string> = file
           .createReadStream({
             start: 0,

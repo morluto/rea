@@ -20,11 +20,6 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 
-/**
- * Moves the shared-thunks fixture's PLT call from the thunk's entry into its
- * body, where getCallingFunctions does not look, and checks that the bridge
- * reports the omission as partial caller coverage. Never executes target code.
- */
 public class ReaThunkCallCoverageProbe extends GhidraScript {
     private record MemoryCallReference(Address source, Address target, RefType type,
         SourceType sourceType, int operandIndex, boolean primary) {}
