@@ -343,12 +343,17 @@ for supported containers and absent or malformed metadata.
 Project Go or Rust dependency Evidence as CycloneDX. Use `--detail complete`
 to save the full record the view needs, even for a large dependency list.
 
+Use a fresh directory for each export. A failed command can still emit a JSON
+error. Check each exit status with `&&` and publish `sbom.cdx.json` only
+after `jq` finds a CycloneDX document.
+
 ```bash
-rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json
-cat > cyclonedx-view.json <<'JSON'
-{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
-JSON
-rea inspect-analysis-view cyclonedx-view.json --json | jq '.normalized_result.document' > sbom.cdx.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json &&
+  jq -e '.normalized_result.document | select(.bomFormat == "CycloneDX")' projection.json > sbom.tmp &&
+  mv sbom.tmp sbom.cdx.json
 ```
 
 See [CycloneDX dependencies](../guides/native/cyclonedx-view.md).
@@ -726,10 +731,12 @@ rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
 Default hashing reads only headers and leaves full-file identity unknown.
-`--hash full` streams the complete file for SHA-256. Both return typed metadata,
-original tensor declarations and derived totals. MCP summaries retain complete
-Evidence for filtered metadata, tensor and type-total pages; CLI compact delivery
-uses `--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
+`--hash full` streams the complete file for SHA-256. Both modes record typed metadata,
+original tensor declarations and derived totals. For a large tensor directory,
+`--detail complete` delivers all tensor rows inline regardless of hash mode.
+MCP summaries retain complete Evidence for filtered metadata, tensor and
+type-total pages. For a CLI summary and saved bundle, use
+`--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
 
 Inspect Unity IL2CPP metadata names without Unity or a disassembler:
 
@@ -744,7 +751,9 @@ sections and SHA-256. With `--binary PATH` it also reads the matching
 links each method to its code address; `--generic-instances` adds generic
 method instances and `--ghidra-seeds PATH` then writes Ghidra function seeds. It does not decrypt metadata. MCP defaults to compact counts
 with retained Evidence; query indexed rows with filters, batch indices and
-selected fields. The CLI defaults to complete Evidence;
+selected fields. Large CLI results can exceed the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget).
+Use `--detail complete` for all decoded rows inline.
 `--detail summary --evidence_output FILE` exports the full result to a new file
 and returns a compact overview. See [IL2CPP metadata](../il2cpp-metadata.md).
 

@@ -1877,8 +1877,9 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
     const remediation =
       admissionCode !== undefined
         ? processOwnershipAdmissionRecovery(admissionCode, "linux")
-        : isMissing
-          ? options.ps?.source === "path" &&
+        : isMissing || typeof rawCode === "number"
+          ? isMissing &&
+            options.ps?.source === "path" &&
             options.ps.checkedLocations.length === 0
             ? "Install a procps-compatible ps in REA's PATH, then retry."
             : LINUX_PROCESS_OWNERSHIP_REMEDIATION

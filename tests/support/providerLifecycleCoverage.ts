@@ -1824,7 +1824,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/nugetNupkgMcp.test.ts",
-        "advertises inspect_nuget_nupkg and reads package identity",
+        "summarizes a package over the agent result budget and keeps complete Evidence retained",
       ),
     ),
     covered(

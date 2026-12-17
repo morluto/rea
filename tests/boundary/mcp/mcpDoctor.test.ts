@@ -27,6 +27,8 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import { OwnedMcpStdioTransport } from "../../../src/process/OwnedMcpStdioTransport.js";
+import { LinuxOwnedProcessPrerequisiteError } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
@@ -713,6 +715,37 @@ describe("production MCP doctor probe validation", () => {
 });
 
 describe("production MCP doctor child lifecycle", () => {
+  it("shows compatible ps recovery when Linux rejects the process-table flags", async () => {
+    const failure = Object.assign(
+      new Error("/bin/ps: unrecognized option: x"),
+      {
+        code: 1,
+      },
+    );
+    const start = vi
+      .spyOn(OwnedMcpStdioTransport.prototype, "start")
+      .mockRejectedValueOnce(
+        new LinuxOwnedProcessPrerequisiteError(failure, { missing: false }),
+      );
+    try {
+      const result = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpDoctorExit.mjs")],
+        cwd: process.cwd(),
+        environment: { ...process.env },
+      });
+      expect(result.healthy).toBe(false);
+      const transport = result.checks.find(({ name }) => name === "transport");
+      expect(transport?.detail).toContain("/bin/ps: unrecognized option: x");
+      expect(transport?.detail).toContain(
+        "Install your distribution's procps or procps-ng package",
+      );
+      expect(result.server).toBeNull();
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("captures startup exit diagnostics", async () => {
     const result = await runCachedMcpDoctor({
       command: process.execPath,

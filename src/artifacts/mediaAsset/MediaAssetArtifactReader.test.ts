@@ -1150,6 +1150,21 @@ describe("incomplete media asset headers", () => {
 });
 
 describe("Ogg packet boundaries", () => {
+  it("locates the unsupported version after all OpusHead lacing entries", async () => {
+    const packet = opusHeadPacket(255, 255, [1, 0, ...Buffer.alloc(255)]);
+    packet[8] = 16;
+    const page = oggPage(0, 0n, packet, 2, {
+      segmentSizes: [255, packet.length - 255],
+    });
+    await expect(read("ogg-opus", page)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "malformed",
+        format: "ogg-opus",
+        offset: page.indexOf("OpusHead") + 8,
+      },
+    });
+  });
+
   it("does not read OpusHead fields from the next packet on the page", async () => {
     const fields = opusHeadPacket().subarray(8);
     const page = oggPage(

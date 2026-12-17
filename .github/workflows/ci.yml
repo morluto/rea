@@ -806,6 +806,9 @@ jobs:
         if: >-
           !cancelled() && steps.inputs.outcome == 'success' &&
           needs.changes.outputs.tier == 'full'
+        env:
+          # Parsing all shard coverage reports in one process benefits from a larger heap.
+          NODE_OPTIONS: "--max-old-space-size=6144"
         run: >-
           npm run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -1210,6 +1213,7 @@ jobs:
         if: matrix.suite == 'capabilities'
         env:
           GOMAXPROCS: "2"
+          REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4"
           GOMEMLIMIT: "3GiB"
         run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
       - name: Save Windows typecheck cache

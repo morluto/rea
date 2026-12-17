@@ -87,20 +87,29 @@ For example:
 
 ```bash
 npm run test:local -- src/config.test.ts
+npm run test:focused -- tests/acceptance/applications/runtime.test.ts --dry-run
 npm run test:focused -- tests/acceptance/applications/runtime.test.ts
 npm run test:changed -- --base origin/main
 npm run test:changed -- --dry-run
 ```
 
-`test:focused` accepts exact repository-relative test file paths. Source-only
-paths do not build; boundary, acceptance, process-global, or unfamiliar `tests/`
-paths build conservatively. Tests use Vitest concurrency and isolated
-workspaces; commands do not hold a broad test lock. Build and documentation
-writers retain checkout-local locks for their shared output files. Explicit
-selections do not use `--changed` or permit zero-test success.
-The dry-run option reports the chosen merge base, scope and build prerequisite
-without executing tests or building. A missing Git base reports how to fetch
+Pass exact repository-relative test file paths to `test:focused`. Each file
+must belong to exactly one project in
+[`scripts/lib/test-projects.mjs`](https://github.com/morluto/rea/blob/main/scripts/lib/test-projects.mjs).
+If `test:focused` reports `No test project owns`, it stopped before building
+or running tests. Check the include and exclude patterns for the intended
+project and move the new file to a matching directory.
+
+Use `--dry-run` to check the selection and `needsBuild` without building or
+running tests. Source-only selections skip the build. Selecting any boundary,
+acceptance or process-global test requires a build. For `test:changed`,
+the plan also reports the merge base. A missing Git base reports how to fetch
 it or select another revision.
+
+Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
+broad test lock. Build and documentation writers retain checkout-local locks
+for their shared output files. Explicit selections do not use `--changed` or
+permit zero-test success.
 
 Source typechecking needs no compiled runtime or generated test metadata.
 The `compile` task emits JavaScript with the pinned TypeScript 7 compiler,

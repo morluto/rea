@@ -1199,10 +1199,13 @@ characters. Summaries report the selected artifact's identity, validation,
 available counts, decoded WAT digest/length and exact tool profile. Runtime
 execution and network acquisition remain `not-performed`. A valid WAT digest
 is checked at the owning model boundary for current output and portable input.
-The original producer still returns complete Evidence by default. When its
-complete MCP reply exceeds the frame, use the exact reported retained
-reference with these views, or export the complete source. Views do not run
-WABT again and do not turn decoded WAT into original source.
+With `detail` omitted, the original producer returns complete Evidence inline
+when it fits the [agent result budget](limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Request
+`detail: "complete"` for the full result. When a complete MCP reply exceeds
+the frame, follow the reported recovery. Use any retained reference it
+provides with these views or to export the complete source. Views do not
+run WABT again and do not turn decoded WAT into original source.
 For counts, validation and WAT identity, select `detail: "summary"` on the first
 `inspect_wasm_artifact` call. It retains the original complete source without
 attempting oversized delivery, and returns the same summary with an exact
@@ -2749,12 +2752,15 @@ whose tools the registration advertises; an operation omitted from those
 projections because of the scope is not callable through this registration,
 and `tools/list` remains the canonical catalog. Availability is derived from
 the complete provider facts before those sets are narrowed, so hiding a direct
-tool does not report an advertised composed tool as unavailable. Guided
-prompts follow the scope too: a workflow is advertised only when every tool in
-its suggested steps belongs to a selected family, so a partially available
-workflow is omitted from `prompts/list` instead of rendering a disabled call;
-`prompts/get` reports it as not found. A scope can omit all guided prompts;
-doctor treats a server without the prompts capability as an empty inventory.
+tool does not report an advertised composed tool as unavailable.
+
+If a [guided prompt](../getting-started/mcp-prompts.md#prompt-inventory)
+requires an out-of-scope tool, `prompts/list` omits the workflow and
+`prompts/get` reports it as not found. If an optional
+step needs an out-of-scope tool, only that step is omitted. The same selection
+applies to `guided_workflows` when its `application` family is enabled.
+Doctor treats a server without the prompts capability as an empty inventory.
+
 Recovery instructions recommend runtime settings tools only when `application`
 is advertised; otherwise they explain launch settings and how to widen the scope.
 The server identity digest and
