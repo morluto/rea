@@ -539,6 +539,8 @@
 
 - Index only possible parents when assigning artifact inventory relationships.
 
+- Retain archive member bindings only for inventory consumers that read original members.
+
 - Reduce memory used to retain bounded process diagnostics when output arrives in small chunks. [#19604](https://github.com/morluto/rea/pull/19604). Thanks @ShuaixinHuang.
 
 - Preserve replacement requests registered during a failed provider batch, so immediate retries are not failed with the original requests. [#19421](https://github.com/morluto/rea/pull/19421). Thanks @ShuaixinHuang.
