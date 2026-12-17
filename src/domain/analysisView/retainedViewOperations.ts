@@ -99,6 +99,7 @@ export const RETAINED_VIEW_OPERATIONS = {
     parentEvidence: "function-matching",
     agentBudget: false,
   },
+  compare_artifacts: CONTRACT_DETAIL,
   cluster_artifacts: AGENT_BUDGET,
   compare_source_to_bundle: CONTRACT_DETAIL,
   inspect_api_contract: CONTRACT_DETAIL,

@@ -233,6 +233,10 @@ export interface MqlProgramLayout {
   readonly metadata: MqlProgramMetadata;
   readonly regions: readonly MqlProgramRegion[];
   readonly limitations: readonly string[];
+  readonly unclaimedRanges: readonly {
+    readonly offset: number;
+    readonly length: number;
+  }[];
 }
 
 const resourcePath = (index: number): string =>
@@ -315,6 +319,30 @@ export const parseMqlProgramLayout = (
       });
     }
   }
+  const slots = regions
+    .filter(
+      (region) => region.metadata.role === "resource" && region.length > 0,
+    )
+    .map((region) => ({
+      offset: region.offset,
+      end: Math.min(
+        fileSize,
+        region.offset + Math.ceil(region.length / 16) * 16,
+      ),
+    }))
+    .sort((left, right) => left.offset - right.offset);
+  const unclaimedRanges: { offset: number; length: number }[] = [];
+  let reached =
+    tableOffset === undefined || table === undefined
+      ? fileSize
+      : tableOffset + table.length;
+  for (const slot of slots) {
+    if (slot.offset > reached)
+      unclaimedRanges.push({ offset: reached, length: slot.offset - reached });
+    reached = Math.max(reached, slot.end);
+  }
+  if (reached < fileSize)
+    unclaimedRanges.push({ offset: reached, length: fileSize - reached });
   return {
     metadata: {
       kind: "mql-program",
@@ -334,5 +362,6 @@ export const parseMqlProgramLayout = (
     },
     regions,
     limitations,
+    unclaimedRanges,
   };
 };

@@ -1,39 +1,42 @@
-import { createHash } from "node:crypto";
+import { createHash, hash, type Hash } from "node:crypto";
 import { JsonKeyEncoder } from "./jsonSerialization.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+
+export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
+  new JsonKeyEncoder(":");
 
 export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
+  keys?: JsonKeyEncoder,
 ): string => {
-  if (typeof value === "number" && !Number.isFinite(value))
-    throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
   if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
+    const encoded = canonicalScalarText(value);
     if (encoded === undefined)
       throw new TypeError(`${context} could not canonicalize data`);
     return sha256Hex(encoded);
   }
-  const hash = createHash("sha256");
+  let streamingHash: Hash | undefined;
   let buffered = "";
   const flush = (): void => {
     if (buffered.length === 0) return;
-    hash.update(buffered);
+    (streamingHash ??= createHash("sha256")).update(buffered);
     buffered = "";
   };
   const emit = (part: string): void => {
     if (part.length >= 8192) {
       flush();
-      hash.update(part);
+      (streamingHash ??= createHash("sha256")).update(part);
       return;
     }
     buffered += part;
     if (buffered.length >= 8192) flush();
   };
-  const encoded = emitCanonical(value, emit, new Set());
+  const encoded = emitCanonical(value, emit, new Set(), keys);
   if (!encoded) throw new TypeError(`${context} could not canonicalize data`);
+  if (streamingHash === undefined) return hash("sha256", buffered, "hex");
   flush();
-  return hash.digest("hex");
+  return streamingHash.digest("hex");
 };
 
 export const prefixedCanonicalId = (prefix: string, facts: unknown): string =>
@@ -76,16 +79,29 @@ export class CanonicalDigestError extends Error {
   }
 }
 
+export function canonicalScalarText(
+  value: string | number | boolean | null,
+): string;
+export function canonicalScalarText(value: unknown): string | undefined;
+export function canonicalScalarText(value: unknown): string | undefined {
+  if (value === null) return "null";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return JSON.stringify(value);
+}
+
 const emitCanonical = (
   value: unknown,
   emit: Emit,
   ancestors: Set<object>,
   rowKeys?: JsonKeyEncoder,
 ): boolean => {
-  if (typeof value === "number" && !Number.isFinite(value))
-    throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
   if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
+    const encoded = canonicalScalarText(value);
     if (encoded === undefined) return false;
     emit(encoded);
     return true;
@@ -111,7 +127,7 @@ const emitCanonical = (
           item !== null &&
           typeof item === "object"
         )
-          keys = new JsonKeyEncoder();
+          keys = createCanonicalKeyEncoder();
         emitCanonical(
           item === undefined || typeof item === "symbol" ? null : item,
           emit,
@@ -125,6 +141,7 @@ const emitCanonical = (
       let first = true;
       const record = value as Readonly<Record<string, unknown>>;
       const keys = Object.keys(record);
+      const keysIncludeSeparator = rowKeys?.suffix === ":";
       if (keys.length === 2) {
         if (keys[0]! > keys[1]!) {
           const firstKey = keys[0]!;
@@ -142,8 +159,9 @@ const emitCanonical = (
         const item: unknown = record[key];
         if (!first) emit(",");
         first = false;
-        emit(rowKeys?.encode(key) ?? JSON.stringify(key));
-        emit(":");
+        const encoded = rowKeys?.encode(key);
+        emit(encoded ?? JSON.stringify(key));
+        if (encoded === undefined || !keysIncludeSeparator) emit(":");
         if (!emitCanonical(item, emit, ancestors, rowKeys)) emit("undefined");
       }
       emit("}");
