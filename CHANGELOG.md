@@ -664,6 +664,8 @@
 
 - Keep update notices in ordinary full-output envelopes on terminals while preserving explicitly selected results.
 
+- Require npm to report the running copy’s global package directory before `rea update` installs anything. Update a known custom-prefix installation by selecting that prefix explicitly. [#5061](https://github.com/morluto/rea/pull/5061). Thanks @xeropresence.
+
 - Release update progress listeners when an output write throws, preserving the original error. [#19836](https://github.com/morluto/rea/pull/19836). Thanks @ShuaixinHuang.
 
 - Prepare portable PowerShell launcher arguments without a cmdlet pipeline and identify when argument preparation finishes in the launcher trace. [#18778](https://github.com/morluto/rea/issues/18778).
