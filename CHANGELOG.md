@@ -88,8 +88,6 @@
 
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
-- Skip auditd header decoding for files without an audit record prefix.
-
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
@@ -732,6 +730,8 @@
 - Wait for active desktop build work before shutdown and finish cleaning up other helpers when one stop fails. [#19819](https://github.com/morluto/rea/pull/19819). Thanks @ShuaixinHuang01.
 
 - Keep distinct withheld files under separate settings and secret handles when shortened names collide. [#19847](https://github.com/morluto/rea/pull/19847). Thanks @ShuaixinHuang01.
+
+- Skip auditd header decoding for files without an audit record prefix.
 
 - Report the build computer’s Linux command argument limits as typed fixed allowances with recovery guidance. [#15258](https://github.com/morluto/rea/pull/15258). Thanks @Shelden-Hao.
 
