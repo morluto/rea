@@ -493,6 +493,7 @@
 * **mcp:** retire pending responses when stdout closes silently ([#19837](https://github.com/morluto/rea/issues/19837)) ([c5ba298](https://github.com/morluto/rea/commit/c5ba2983ebd3ab270d439c222494b764a9d4671d))
 * **mcp:** share SDK shutdown across direct and runtime close calls ([#19824](https://github.com/morluto/rea/issues/19824)) ([615efe6](https://github.com/morluto/rea/commit/615efe671501e2884c6a2a34e029fcac88644eed))
 * **media:** report inconsistent Ogg Opus and XMA2 audio headers ([#19623](https://github.com/morluto/rea/issues/19623)) ([cebb9f4](https://github.com/morluto/rea/commit/cebb9f41dbba05435455d8c1b75ec7b75ae43ea7))
+* **media:** verify Ogg Opus header page CRC32 ([#20370](https://github.com/morluto/rea/issues/20370)) ([db01785](https://github.com/morluto/rea/commit/db01785dd55e7dfe997f864919fb01aac7e632d9))
 * **mobile:** resolve retained inventory summaries ([#19456](https://github.com/morluto/rea/issues/19456)) ([98f7593](https://github.com/morluto/rea/commit/98f7593bfec97e32b89e4d9ec388bedaf888f38f))
 * **model:** disclose unindexed GGUF bytes past the writer's alignment padding ([#19862](https://github.com/morluto/rea/issues/19862)) ([3e34776](https://github.com/morluto/rea/commit/3e34776dbcc0fe61ce58bdccba573afd518aa7d0))
 * **model:** include tensors used as dictionary keys in checkpoint inventories ([#20464](https://github.com/morluto/rea/issues/20464)) ([e768ab8](https://github.com/morluto/rea/commit/e768ab807ec0701b9a53fe5f1e573d0c4bdd946a))
