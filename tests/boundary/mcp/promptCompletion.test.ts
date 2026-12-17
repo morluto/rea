@@ -203,7 +203,7 @@ describe("guided prompt completion from investigation records", () => {
     for (const evidence of [
       ARTIFACT_COMPARISON_EXAMPLE.left,
       inspectionEvidence,
-      PROCESS_CAPTURE_REFERENCE,
+      structuredClone(PROCESS_CAPTURE_REFERENCE),
       invalidCapture,
       invalidInventory,
     ])
@@ -227,9 +227,12 @@ describe("guided prompt completion from investigation records", () => {
     onTestFinished(() => {
       parses.mockRestore();
     });
-    expect(await completion.complete("capture", "ev_")).toEqual([
-      PROCESS_CAPTURE_REFERENCE.evidence_id,
-    ]);
+    const id = PROCESS_CAPTURE_REFERENCE.evidence_id;
+    expect(await completion.complete("capture", "ev_")).toEqual([id]);
+    expect(await completion.complete("capture", id)).toEqual([id]);
+    expect(
+      await completion.complete("capture", invalidCapture.evidence_id),
+    ).toEqual([]);
     expect(parses).toHaveBeenCalledTimes(2);
     expect(parses).toHaveBeenCalledWith(invalidCapture);
     expect(await completion.complete("manifest", "ＡＧＭ_")).toEqual([
