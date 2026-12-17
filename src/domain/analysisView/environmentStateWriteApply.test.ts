@@ -866,3 +866,48 @@ it("checks references by input member and applies defaults only to echoes", () =
     }),
   ).toEqual(["owner", "tags"]);
 });
+
+it("applies wide defaults without overwriting supplied references or direct fields", () => {
+  const defaults = Array.from({ length: 4096 }, (_, i) => ({
+    member: "key" + i,
+    value: null,
+  }));
+  const rules = defaults.map(({ member }) => ({
+    rule: "echo" as const,
+    field: member,
+  }));
+  const result = updatedFields(
+    {
+      body: {
+        ...CONTRACT,
+        accepted: ["owner_id", "key0"],
+        required: [],
+        fixed: [],
+        kinds: [],
+        identity: null,
+        defaults: [...defaults, { member: "owner", value: null }],
+      },
+      rules: [
+        ...rules,
+        {
+          rule: "reference",
+          field: "owner",
+          member: "owner_id",
+          type: "user",
+          fields: ["id"],
+        },
+      ],
+    },
+    { before: {}, observed: {} },
+    { ...callWith({ owner_id: 7, key0: "given" }), id: "42" },
+    () => ok(undefined),
+    () => [{ id: 7 }],
+  );
+  expect(result).toEqual(
+    ok({
+      ...Object.fromEntries(defaults.map(({ member }) => [member, null])),
+      key0: "given",
+      owner: { id: 7 },
+    }),
+  );
+});
