@@ -1888,14 +1888,23 @@ rea --version --json
 | `supported_runtime.satisfied`        | Whether this runtime is supported, judged as `rea doctor` judges it; Bun by its Node.js compatibility version. |
 
 The field names are stable. The report contains no paths, environment values,
-user or host names, and it starts no provider and reads no target. `--format`
-selects any CLI output format, such as `--format yaml`. JSON follows the usual
-rule: indented on a terminal, compact when piped or redirected. `--help` still
-takes precedence. With other output controls, `--version` keeps its existing
-behavior: valid controls such as `--filter-output` or `--full-output` print the
-plain version, and invalid combinations report the usual output-flag error,
-such as `UNSUPPORTED_OUTPUT_COMBINATION` for `--json` with `--token-limit`. Use
-`rea doctor` for provider and host readiness.
+user or host names, and it starts no provider and reads no target.
+
+For a version report, `--format` accepts `json`, `jsonl`, `yaml`, `md`, and `toon`.
+JSON is indented on a terminal and compact when piped or redirected. JSONL
+writes one record. CSV and TSV require a row collection, so
+`rea --version --format csv` and its TSV equivalent exit with status `1` and
+`UNSUPPORTED_OUTPUT_COMBINATION`. To get a tab-separated row with the package
+version, runtime version, and platform, pass the JSON report to `jq`:
+
+```bash
+rea --version --json | jq -r '[.version, .runtime.version, .platform] | @tsv'
+```
+
+`--help` takes precedence. Adding `--filter-output` or `--full-output` to
+`--version --json` prints only the plain version. Invalid combinations still
+report their usual error, such as `UNSUPPORTED_OUTPUT_COMBINATION` for
+`--json` with `--token-limit`. Use `rea doctor` for provider and host readiness.
 
 ## Output and exit status
 
