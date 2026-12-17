@@ -3,10 +3,15 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
+import { FlossStringsService } from "../../../src/application/floss/FlossStringsService.js";
 import { createFlossStringsService } from "../../../src/composition/floss.js";
-import type { FlossLauncher } from "../../../src/floss/FlossStringsProvider.js";
+import {
+  FlossStringsProvider,
+  type FlossLauncher,
+} from "../../../src/floss/FlossStringsProvider.js";
 import { flossStringsSchema } from "../../../src/domain/floss/flossStrings.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ok } from "../../../src/domain/result.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
@@ -325,6 +330,138 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
         "floss.command_timeout_ms",
       );
       await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      await service.close();
+    }
+  });
+
+  const completedRunService = (
+    command: string,
+    close: (real: PrivateRuntimeRoot) => Promise<void>,
+  ) => {
+    const environment = { ...process.env, FLOSS_STUB_MODE: "strings" };
+    const roots: string[] = [];
+    const service = new FlossStringsService(
+      new FlossStringsProvider({
+        environment,
+        selectCommand: () => ok(command),
+        createRuntime: async () => {
+          const real = await PrivateRuntimeRoot.create({
+            prefix: "rea-floss-",
+          });
+          roots.push(real.path);
+          return { path: real.path, close: () => close(real) };
+        },
+      }),
+      environment,
+    );
+    return { service, roots };
+  };
+
+  const retainedStrings = (partialObservation: unknown): string[] => {
+    const evidence = partialObservation as {
+      normalized_result?: unknown;
+      operation?: string;
+    };
+    expect(evidence.operation).toBe("inspect_floss_strings");
+    return flossStringsSchema
+      .parse(evidence.normalized_result)
+      .strings.map((entry) => entry.string);
+  };
+
+  it("retains completed strings and retries failed snapshot cleanup before the next run", async () => {
+    const { command, sample } = await fixture("strings");
+    let closeAttempts = 0;
+    const { service, roots } = completedRunService(command, async (real) => {
+      closeAttempts += 1;
+      if (closeAttempts === 1)
+        throw new Error("injected snapshot root cleanup failure");
+      return real.close();
+    });
+    try {
+      const first = await service.inspect({ path: sample });
+      expect(first.ok).toBe(false);
+      if (first.ok) return;
+      expect(first.error.cleanupIncomplete).toBe(true);
+      expect(retainedStrings(first.error.partialObservation)).toEqual([
+        "kernel32.dll",
+        "VirtualAlloc",
+        "http://example.invalid/c2",
+      ]);
+      await expect(stat(roots[0]!)).resolves.toBeDefined();
+      const second = await service.inspect({ path: sample });
+      expect(second.ok, JSON.stringify(second)).toBe(true);
+      expect(closeAttempts).toBe(3);
+      expect(first.error.cleanupIncomplete).toBe(false);
+      await expect(stat(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("retains completed strings and the caller's reason when cancelled during snapshot cleanup", async () => {
+    const { command, sample } = await fixture("strings");
+    const controller = new AbortController();
+    const reason = new Error("cancelled during snapshot cleanup");
+    const { service, roots } = completedRunService(command, async (real) => {
+      controller.abort(reason);
+      return real.close();
+    });
+    try {
+      const result = await service.inspect(
+        { path: sample },
+        { signal: controller.signal },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(retainedStrings(result.error.partialObservation)).toEqual([
+        "kernel32.dll",
+        "VirtualAlloc",
+        "http://example.invalid/c2",
+      ]);
+      await expect(stat(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("retains completed strings and the caller's reason when cancelled during process cleanup", async () => {
+    const { command, sample } = await fixture("strings");
+    const controller = new AbortController();
+    const reason = new Error("cancelled during process cleanup");
+    const launcher: FlossLauncher = async (spawn) => {
+      const launched = await spawnOwnedProviderProcess(spawn);
+      return {
+        ...launched,
+        cleanup: async () => {
+          controller.abort(reason);
+          return cleanupOwnedProcessGroup(launched.ownership);
+        },
+      };
+    };
+    const service = stubService(
+      command,
+      { ...process.env, FLOSS_STUB_MODE: "strings" },
+      launcher,
+    );
+    try {
+      const result = await service.inspect(
+        { path: sample },
+        { signal: controller.signal },
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(retainedStrings(result.error.partialObservation)).toEqual([
+        "kernel32.dll",
+        "VirtualAlloc",
+        "http://example.invalid/c2",
+      ]);
     } finally {
       await service.close();
     }
