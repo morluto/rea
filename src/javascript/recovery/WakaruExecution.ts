@@ -1,5 +1,7 @@
 import { assertArtifactCommandPath } from "../../process/ArtifactCommandPath.js";
 import { join } from "node:path";
+import { admitLinuxLimiter } from "../../process/LinuxLimiterAdmission.js";
+import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import {
   createAnalysisExecution,
   type ExecutionOptions,
@@ -91,6 +93,39 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
       });
     return output;
   };
+  await admitLinuxLimiter({
+    environment,
+    configurationKey: "REA_JAVASCRIPT_PRLIMIT_COMMAND",
+    subject: "running Wakaru",
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    operation: OPERATION,
+    provider: "wakaru",
+    probe: async (selected, arguments_) => {
+      const output = await runWakaruCommand({
+        ...commandContext,
+        command: selected.invocationPath,
+        arguments: arguments_,
+        limiterProbe: true,
+      });
+      if (output.exit_code !== 0)
+        throw new ProviderAdapterError("wakaru", OPERATION, {
+          diagnostics: {
+            reason: "The selected limiter exited unsuccessfully",
+            exit_code: output.exit_code,
+          },
+        });
+      return {
+        stdout: output.stdout,
+        capturedOutput: {
+          stdout: output.stdout,
+          stderr: output.stderr,
+          exit_code: output.exit_code,
+          signal: output.signal,
+          truncated: false,
+        },
+      };
+    },
+  });
   const version = await run({
     ...commandContext,
     arguments: ["--version"],

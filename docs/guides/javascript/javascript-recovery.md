@@ -17,7 +17,10 @@ so the parser keeps unknown report fields and reported module statuses.
 
 Set `REA_WAKARU_COMMAND` to the absolute path of an executable supplied by the
 caller. The adapter uses util-linux `prlimit` (default `/usr/bin/prlimit`;
-override with an absolute `REA_JAVASCRIPT_PRLIMIT_COMMAND`). REA does not install
+override with an absolute `REA_JAVASCRIPT_PRLIMIT_COMMAND`). Each recovery admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the
+request is refused as a capability gap before Wakaru runs. REA does not install
 either tool. Engine configuration is checked only when recovery is requested;
 other REA capabilities remain available without it.
 

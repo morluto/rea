@@ -150,30 +150,39 @@ type WakaruCommandContext = {
   launcher?: WakaruLauncher;
   staging?: string;
   resources: ArtifactResourceScope;
+  limiterProbe?: true;
 };
 
 export const runWakaruCommand = async (context: WakaruCommandContext) => {
   checkRecoveryDeadline(context.deadline, context.signal);
   const runId = `rea-wakaru-${randomUUID()}`;
   const spawned = await (context.launcher ?? spawnOwnedProviderProcess)({
-    command: context.limiter,
-    arguments: [
-      ...prlimitArgumentVector(
-        {
-          address_space_bytes: RECOVERY_LIMITS.addressSpaceBytes,
-          file_bytes: RECOVERY_LIMITS.outputBytes,
-          cpu_seconds: RECOVERY_LIMITS.cpuSeconds,
-        },
-        context.command,
-      ),
-      ...context.arguments,
-    ],
+    command: context.limiterProbe === true ? context.command : context.limiter,
+    arguments:
+      context.limiterProbe === true
+        ? [...context.arguments]
+        : [
+            ...prlimitArgumentVector(
+              {
+                address_space_bytes: RECOVERY_LIMITS.addressSpaceBytes,
+                file_bytes: RECOVERY_LIMITS.outputBytes,
+                cpu_seconds: RECOVERY_LIMITS.cpuSeconds,
+              },
+              context.command,
+            ),
+            ...context.arguments,
+          ],
     expectedCommand: null,
     runId,
     cwd: context.cwd,
     hostEnvironment: context.environment,
     ...(context.signal === undefined ? {} : { signal: context.signal }),
-    env: { TMPDIR: context.cwd, RAYON_NUM_THREADS: "1", NO_COLOR: "1" },
+    env: {
+      TMPDIR: context.cwd,
+      RAYON_NUM_THREADS: "1",
+      NO_COLOR: "1",
+      ...(context.limiterProbe === true ? { LC_ALL: "C", LANG: "C" } : {}),
+    },
   }).catch((cause: unknown) => {
     const cancellation = processInspectionCancellationError(cause, OPERATION);
     let primary: AnalysisError;
