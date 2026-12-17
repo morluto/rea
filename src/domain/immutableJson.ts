@@ -72,7 +72,7 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
   if (Object.is(source, parsed)) return true;
   const pending: unknown[] = [source, parsed];
   const compared = new Map<object, object>();
-  const sources = new Map<object, object>();
+  const targets = new Set<object>();
   while (pending.length > 0) {
     const right = pending.pop();
     const left = pending.pop();
@@ -96,9 +96,9 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
       if (previous !== right) return false;
       continue;
     }
-    if (sources.has(right)) return false;
+    if (targets.has(right)) return false;
     compared.set(left, right);
-    sources.set(right, left);
+    targets.add(right);
     const keys = Reflect.ownKeys(left);
     if (keys.length !== Reflect.ownKeys(right).length) return false;
     for (const key of keys) {
@@ -113,7 +113,11 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
         a.enumerable !== b.enumerable
       )
         return false;
-      pending.push(a.value as unknown, b.value as unknown);
+      const leftValue: unknown = a.value;
+      const rightValue: unknown = b.value;
+      if (typeof leftValue === "object" && leftValue !== null)
+        pending.push(leftValue, rightValue);
+      else if (!Object.is(leftValue, rightValue)) return false;
     }
   }
   return true;
