@@ -1,0 +1,47 @@
+name: macOS ARM64 npm cache profile
+
+on:
+  push:
+    branches: [test/ci-macos-npm-cache-profile]
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Measure an isolated npm download cache
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      HUSKY: "0"
+      TURBO_CACHE: local:rw
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Record the default cache and isolate this run
+        run: |
+          default_cache="$(npm config get cache)"
+          if [[ -d "$default_cache" ]]; then du -sk "$default_cache"; else echo "Default npm cache is absent"; fi
+          printf 'npm_config_cache=%s\n' "$RUNNER_TEMP/rea-npm-cache-profile" >> "$GITHUB_ENV"
+      - name: Verify host and initial cache state
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = darwin-arm64
+          test "$(npm config get cache)" = "$npm_config_cache"
+          test ! -e "$npm_config_cache"
+      - name: Install locked dependencies with an empty cache
+        run: |
+          /usr/bin/time -lp npm ci
+          du -sk "$npm_config_cache"
+      - name: Reinstall from the populated npm cache
+        run: |
+          /usr/bin/time -lp npm ci --offline
+          du -sk "$npm_config_cache"
+      - name: Exercise the default-branch cache writer workload
+        run: |
+          /usr/bin/time -lp npm run verify:package
+          du -sk "$npm_config_cache"
