@@ -1227,6 +1227,20 @@ complete observation.
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
   the field's type, so its size is reported as unknown too.
+  The `objc_class_list` facet states which classes the image lists, apart from
+  how fully each one decodes. `examined` counts `__objc_classlist` slots and
+  `decoded` the established non-meta classes. It is partial with
+  `max_records_reached` when the record budget may have skipped a listed
+  class, `class_objects_unreadable` when a listed class object could not be
+  read, `class_list_slots_unresolved` when a slot is bound to another image's
+  symbol or its fixups are unknown, and `class_roles_unknown` when a listed
+  object's own class_ro_t and the path that first reached it disagree on
+  whether it is a metaclass; such a row has a null `is_meta_class`.
+  Class and protocol rows read from their image's own list carry
+  `list_membership`: `established` when any slot resolves to the record in this
+  image, `unresolved` when only slots whose fixups are unknown name it (its
+  bytes are read from their stored words). Records reached otherwise, such as
+  metaclasses and adopted protocols, carry no membership.
   Metadata strings are read to their NUL terminator within the image's file
   mappings. Strings shorter than 4,096 bytes have no further allowance.
   Longer strings share 4,096 characters per `max_records`: a record whose
@@ -1335,8 +1349,49 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
-`get_objc_classes` keeps names from the provider inventory. It coalesces rows
-only when their exact selected-image pointer slots decode to the same class
+`get_objc_classes` keeps names from the provider inventory and, for a Mach-O
+target with proven matching identity, reads the non-meta classes that the
+selected image's own `__objc_classlist` decodes. Those rows carry the runtime
+class name, such as a Swift `@objc` class's `_TtC…` name, so a stripped image
+without class labels still lists its classes; the literal filter applies to
+that name.
+
+Decoded classes carry the virtual addresses the image file declares. They join
+`classes`, at addresses no class label names, only when the analysis provider
+states that its program keeps those declared addresses: Ghidra does for a thin
+Mach-O that REA imported itself or restored from its own checkpoint. A
+selected Ghidra project may be rebased, a universal slice also needs the
+provider's own slice selection, and Hopper, IDA and Kuna do not state it
+because REA has not verified the base they load the image at. In those cases `file_declared_classes` lists each decoded class
+as `name` and `file_declared_address`, apart from `classes` and without
+deduplication against labels, because the program address of that class is
+unknown.
+
+`class_list_coverage` reports how much of the class list the metadata reader
+examined, separately from `identity_coverage`. `examined` counts class-list
+slots and `decoded` the established non-meta classes. Its status is:
+
+- `complete` when every listed class was found;
+- `partial`, with the reasons of the `objc_class_list` facet above:
+  `max_records_reached`, `class_objects_unreadable`,
+  `class_list_slots_unresolved` (a class read only from such slots' stored
+  words has `list_membership: "unresolved"`, is not listed here and is not
+  counted in `decoded`) and `class_roles_unknown`;
+- `unsupported` when no reader can decode the image;
+- `unknown` when the list was not read for the analyzed image, including a
+  universal file whose slice the reader read is not proven to be the selected
+  slice: its file range and raw CPU type and subtype must match, as must any
+  slice the names provider committed;
+- `not_applicable` for other formats.
+
+A filtered result with partial or unknown coverage does not establish that a
+class is absent. When the reader's input budget refuses a large image, the
+class labels are still returned, `class_list_coverage.failure` carries the
+refusal and its recovery, and `max_input_bytes` on `get_objc_classes` raises
+the budget as it does for `inspect_native_dispatch_metadata`. Cancellation,
+integrity and cleanup failures remain errors.
+
+`get_objc_classes` coalesces label rows only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
 the implicit weak-lookup ordinal `-3` until an opcode supplies another ordinal. A literal filter is
 applied to the original names before that join; if the filter selects only an

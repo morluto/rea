@@ -536,17 +536,23 @@ describe("guided prompt completion registry", () => {
       },
     );
     expect(session.recordEvidence(newlyRetained).ok).toBe(true);
+    const records = vi.spyOn(session, "recordsForAnalysis");
     expect(
       (
         await client.complete({
           ref: { type: "ref/prompt", name: "verify_reconstruction" },
           argument: {
             name: "comparison_evidence_id",
-            value: newlyRetained.evidence_id,
+            value: newlyRetained.evidence_id.toUpperCase(),
           },
         })
       ).completion,
-    ).toMatchObject({ values: [newlyRetained.evidence_id] });
+    ).toEqual({
+      values: [newlyRetained.evidence_id],
+      total: 1,
+      hasMore: false,
+    });
+    expect(records).not.toHaveBeenCalled();
     expect(bundle).not.toHaveBeenCalled();
   });
 

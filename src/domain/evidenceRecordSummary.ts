@@ -100,23 +100,30 @@ export const evidenceBundleSummarySchema = z.strictObject({
 });
 export type EvidenceBundleSummary = z.infer<typeof evidenceBundleSummarySchema>;
 
+const readNativeMetadata = (evidence: Evidence) => {
+  if (evidence.operation !== "analyze_function") return undefined;
+  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
+  return parsed.success ? parsed.data : undefined;
+};
+
 const nativeSummary = (
   evidence: Evidence,
+  native = readNativeMetadata(evidence),
 ): z.infer<typeof nativeSummarySchema> => {
   if (evidence.operation !== "analyze_function")
     return { available: false, reason: "different-operation" };
-  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
-  if (!parsed.success)
+  if (native === undefined)
     return { available: false, reason: "not-recorded-or-incompatible" };
-  const flow = nativeValueFlowMetadataSchema.safeParse(
-    parsed.data.native_value_flow,
-  );
+  const flow =
+    native.native_value_flow == null
+      ? undefined
+      : nativeValueFlowMetadataSchema.safeParse(native.native_value_flow);
   return {
     available: true,
-    procedure_address: parsed.data.procedure.address,
-    procedure_name: parsed.data.procedure.name ?? null,
+    procedure_address: native.procedure.address,
+    procedure_name: native.procedure.name ?? null,
     value_flow:
-      parsed.data.native_value_flow == null
+      flow === undefined
         ? { status: "not-recorded" }
         : !flow.success
           ? {
@@ -160,11 +167,10 @@ const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
   const native =
     filters.procedure_address === undefined
       ? undefined
-      : nativeSummary(evidence);
+      : readNativeMetadata(evidence);
   if (
     filters.procedure_address !== undefined &&
-    (native?.available !== true ||
-      filters.procedure_address !== native.procedure_address)
+    filters.procedure_address !== native?.procedure.address
   )
     return undefined;
   return { evidence, native };
@@ -192,7 +198,7 @@ export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
   investigationStatistics(): InvestigationStatistics;
-  evidenceInspectionRecords(): EvidenceInspectionRecords;
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
 
 type EvidenceRecordSource =
@@ -200,12 +206,21 @@ type EvidenceRecordSource =
   | Pick<EvidenceBundle, "records" | "unknowns">
   | EvidenceRecordLookup;
 
-const recordSource = (source: EvidenceRecordSource, id?: string) => {
+const recordSource = (
+  source: EvidenceRecordSource,
+  id?: string,
+  operation?: string,
+) => {
   if ("evidenceForAnalysis" in source) {
     const hasEvidence = (link: string) => source.hasEvidence(link);
     if (id === undefined) {
-      const { records, unknownRevisions } = source.evidenceInspectionRecords();
-      return { records, total: records.length, unknownRevisions, hasEvidence };
+      const { records, unknownRevisions } =
+        source.evidenceInspectionRecords(operation);
+      const total =
+        operation === undefined
+          ? records.length
+          : source.investigationStatistics().evidence_records;
+      return { records, total, unknownRevisions, hasEvidence };
     }
     const record = source.evidenceForAnalysis(id);
     const statistics = source.investigationStatistics();
@@ -238,7 +253,7 @@ export const summarizeEvidenceBundle = (
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_SUMMARY_SELECTION_LIMIT;
   const records: EvidenceBundleSummary["records"] = [];
-  const bundle = recordSource(source, filters.evidence_id);
+  const bundle = recordSource(source, filters.evidence_id, filters.operation);
   let matchingRecords = 0;
   let directLinks = 0;
   let missingDirectLinks = 0;
@@ -261,7 +276,7 @@ export const summarizeEvidenceBundle = (
       analysis_profile_digest: evidence.analysis_profile?.digest ?? null,
       retention: "complete-record",
       limitation_count: evidence.limitations.length,
-      native_dossier: native ?? nativeSummary(evidence),
+      native_dossier: nativeSummary(evidence, native),
     });
   }
   return {
@@ -321,7 +336,7 @@ export const selectEvidenceRecords = (
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
   const records: Evidence[] = [];
-  const bundle = recordSource(source, filters.evidence_id);
+  const bundle = recordSource(source, filters.evidence_id, filters.operation);
   let matching = 0;
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     if (matching >= offset && records.length < limit) records.push(evidence);
