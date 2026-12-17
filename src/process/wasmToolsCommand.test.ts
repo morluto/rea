@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { selectWasmToolsCommand } from "./wasmToolsCommand.js";
+import {
+  selectWasmToolsCommand,
+  WASM_TOOLS_RELEASES_URL,
+  WASM_TOOLS_WELL_KNOWN_PATHS,
+  wasmToolsInstallSteps,
+} from "./wasmToolsCommand.js";
 
 const only =
   (...present: string[]) =>
@@ -90,5 +95,49 @@ it("ignores the retired WABT directory and lists every location it checked", () 
       "/usr/local/bin/wasm-tools",
       "/opt/homebrew/bin/wasm-tools",
     ],
+  });
+});
+
+const INSTALL_HOSTS = ["darwin", "linux", "win32", "freebsd"] as const;
+
+it.each([
+  { platform: "darwin", homebrew: true, releases: false },
+  { platform: "linux", homebrew: false, releases: true },
+  { platform: "win32", homebrew: false, releases: true },
+  { platform: "freebsd", homebrew: false, releases: false },
+] as const)(
+  "names install steps and lookup locations that exist on $platform",
+  ({ platform, homebrew, releases }) => {
+    const steps = wasmToolsInstallSteps(platform);
+    expect(steps.includes("brew install wasm-tools")).toBe(homebrew);
+    expect(steps.includes(WASM_TOOLS_RELEASES_URL)).toBe(releases);
+    expect(steps).toContain("rea config --set REA_WASM_TOOLS_PATH=");
+    for (const host of INSTALL_HOSTS)
+      for (const path of WASM_TOOLS_WELL_KNOWN_PATHS[host] ?? [])
+        expect(steps.includes(path)).toBe(
+          (WASM_TOOLS_WELL_KNOWN_PATHS[platform] ?? []).includes(path),
+        );
+  },
+);
+
+it("tells Windows hosts that only PATH or the setting selects wasm-tools.exe", () => {
+  const steps = wasmToolsInstallSteps("win32");
+  expect(steps).toContain("only on PATH");
+  expect(steps).toContain("REA_WASM_TOOLS_PATH=C:\\path\\to\\wasm-tools.exe");
+  expect(steps).not.toMatch(/\/usr\/|\/opt\//u);
+});
+
+it("sends Linux hosts to a directory discovery checks without a setting", () => {
+  expect(wasmToolsInstallSteps("linux")).toContain("into /usr/local/bin");
+  expect(
+    selectWasmToolsCommand(
+      { PATH: "/usr/bin" },
+      "linux",
+      only("/usr/local/bin/wasm-tools"),
+    ),
+  ).toEqual({
+    status: "selected",
+    path: "/usr/local/bin/wasm-tools",
+    source: "well-known",
   });
 });

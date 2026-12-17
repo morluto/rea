@@ -20,14 +20,22 @@ the caller's requested interpretation; ordinary .hop database routing is unchang
 
 ## Configure wasm-tools
 
-Install [wasm-tools](https://github.com/bytecodealliance/wasm-tools), for
-example with `brew install wasm-tools` or `cargo install --locked wasm-tools`.
-With no setting, REA uses the first executable `wasm-tools` on the PATH it was
-started with, then `/opt/homebrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools`
-on macOS (`/home/linuxbrew/.linuxbrew/bin/wasm-tools` or
-`/usr/local/bin/wasm-tools` on Linux). The fixed locations cover MCP clients
-launched from a desktop session, whose PATH often omits Homebrew. Relative PATH
-entries are skipped.
+Install [wasm-tools](https://github.com/bytecodealliance/wasm-tools) 1.264.0 or
+a later 1.x release:
+
+| Host    | Install                                                                                                                                                                                                           | Found without a setting                                                               |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| macOS   | `brew install wasm-tools`                                                                                                                                                                                         | PATH, then `/opt/homebrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools`              |
+| Linux   | Copy `wasm-tools` from the `x86_64-linux` or `aarch64-linux` archive on the [release page](https://github.com/bytecodealliance/wasm-tools/releases) into `/usr/local/bin`, or `cargo install --locked wasm-tools` | PATH, then `/home/linuxbrew/.linuxbrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools` |
+| Windows | Extract `wasm-tools.exe` from the `x86_64-windows` or `aarch64-windows` zip on the [release page](https://github.com/bytecodealliance/wasm-tools/releases), or `cargo install --locked wasm-tools`                | PATH only; otherwise set `REA_WASM_TOOLS_PATH`                                        |
+
+Distribution packages can be older than 1.264.0 (Debian 13 backports ships
+1.239.0), and REA refuses those releases. With no setting, REA uses the first
+executable `wasm-tools` on the PATH it was started with, then the fixed
+locations above. They cover MCP clients launched from a desktop session, whose
+PATH often omits Homebrew. Relative PATH entries are skipped. `rea doctor`,
+`rea config` and an unavailable WASM result name the install step for the host
+they run on.
 
 To use another copy, set `REA_WASM_TOOLS_PATH` to the absolute path of the
 executable (with `.exe` on Windows). To save it for subsequent CLI calls and MCP
@@ -54,7 +62,18 @@ own verification.
 and `wasm2wat` before this provider ran wasm-tools, is retired. REA ignores it,
 so an existing environment or saved configuration keeps starting; `rea doctor`
 reports it as unused, and `rea config --unset REA_WABT_BIN_DIRECTORY` removes a
-saved value. It can no longer be set.
+saved value. It can no longer be set. A host that has WABT but no wasm-tools
+reports WebAssembly inspection as unavailable until wasm-tools is installed. To
+migrate on any host:
+
+1. Install wasm-tools with the step for the host in the table above.
+2. Run `rea doctor --json`. `staticProviderSettings.REA_WASM_TOOLS_PATH` reports
+   the discovered executable; on Windows without a PATH entry, run
+   `rea config --set REA_WASM_TOOLS_PATH=C:\path\to\wasm-tools.exe` first.
+3. Run `rea config --unset REA_WABT_BIN_DIRECTORY` if doctor reports the
+   `wasm-tools-retired-wabt-setting` check, and remove the variable from any
+   client registration that sets it.
+4. Restart a running MCP server so it reads the new configuration.
 
 Configuration failures do not establish anything about the selected WASM bytes.
 For a rejected version probe, `details.diagnostics` identifies the executable,

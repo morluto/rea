@@ -5,6 +5,7 @@ import { describe, expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+import { wasmToolsInstallSteps } from "../../../src/process/wasmToolsCommand.js";
 
 cliTest(
   "bare help checks the saved configuration while explicit help remains available",
@@ -256,7 +257,7 @@ cliTest(
 
     const set = await run(["config", "--set", `${setting}=${saved}`]);
     expect(set.exitCode).toBe(1);
-    expect(set.stdout + set.stderr).toContain("brew install wasm-tools");
+    expect(set.stdout + set.stderr).toContain(wasmToolsInstallSteps());
 
     const unset = await run(["config", "--unset", setting]);
     expect(unset.exitCode, unset.stdout + unset.stderr).toBe(0);

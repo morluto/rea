@@ -17,7 +17,10 @@ import {
   WASM_TOOLS_VERSION,
 } from "../dist/domain/wasm/wasmArtifact.js";
 import { WASM_TOOLS_COMMAND_ARGUMENTS } from "../dist/wasm/WasmToolsInvocation.js";
-import { selectWasmToolsCommand } from "../dist/process/wasmToolsCommand.js";
+import {
+  selectWasmToolsCommand,
+  wasmToolsInstallSteps,
+} from "../dist/process/wasmToolsCommand.js";
 import {
   requireMcpEvidenceBundle,
   requireMcpOutput,
@@ -42,7 +45,7 @@ if (selection.status !== "selected") {
   const reason =
     selection.status === "invalid-setting"
       ? `REA_WASM_TOOLS_PATH must be an absolute path to the wasm-tools executable (got ${JSON.stringify(selection.configured)}).`
-      : `wasm-tools was not found (checked ${selection.checked.join(", ")}). Install it with brew install wasm-tools, or set absolute REA_WASM_TOOLS_PATH to its executable.`;
+      : `wasm-tools was not found (checked ${selection.checked.join(", ")}). ${wasmToolsInstallSteps()}`;
   if (process.argv.includes("--require-tools")) throw new Error(reason);
   console.log(JSON.stringify({ status: "skipped", reason }));
   process.exit(0);

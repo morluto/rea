@@ -42,6 +42,7 @@ import { WASM_TOOLS_PROVIDER_IDENTITY } from "./WasmToolsRelease.js";
 import {
   RETIRED_WABT_DIRECTORY_SETTING,
   WASM_TOOLS_PATH_SETTING,
+  wasmToolsInstallSteps,
 } from "../process/wasmToolsCommand.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 const OUTPUT_LIMIT_EXCERPT_BYTES = 4096;
@@ -126,7 +127,7 @@ export const wasmToolsConfigurationRecoveryAction = (
     code === undefined || code === "ENOENT" || code === "executable_not_found"
       ? `${EXTERNAL_TOOL_ABOUT["wasm-tools"]} ${ASK_BEFORE_INSTALLING} `
       : "";
-  return `${about}${action}Install it with \`brew install wasm-tools\` (or \`cargo install --locked wasm-tools\`); REA finds wasm-tools on PATH, then at /opt/homebrew/bin/wasm-tools or /usr/local/bin/wasm-tools, with no setting. To use another copy, set absolute ${WASM_TOOLS_PATH_SETTING} to the executable. \`wasm-tools --version\` must report ${WASM_TOOLS_ACCEPTED_RANGE} on stdout with empty stderr; releases in that range other than ${WASM_TOOLS_VERSION} are admitted and reported as the observed banner. ${RETIRED_WABT_DIRECTORY_SETTING} is no longer used. Correct the reported executable, access or release before retrying, not the WASM input. A setting takes effect for the next CLI call, or after the MCP server is restarted with it in its launch environment or saved with rea config; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools without asking.`;
+  return `${about}${action}${wasmToolsInstallSteps()} \`wasm-tools --version\` must report ${WASM_TOOLS_ACCEPTED_RANGE} on stdout with empty stderr; releases in that range other than ${WASM_TOOLS_VERSION} are admitted and reported as the observed banner. ${RETIRED_WABT_DIRECTORY_SETTING} is no longer used. Correct the reported executable, access or release before retrying, not the WASM input. A setting takes effect for the next CLI call, or after the MCP server is restarted with it in its launch environment or saved with rea config; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools without asking.`;
 };
 const wasmToolsUnavailable = (
   message: string,
@@ -346,7 +347,7 @@ export const wasmToolsFailureDialect = (
               admission === undefined
                 ? reason
                 : admission.code === "executable_not_found"
-                  ? `wasm-tools was not found. Install it with brew install wasm-tools, or set ${WASM_TOOLS_PATH_SETTING} to its executable.`
+                  ? `wasm-tools was not found. ${wasmToolsInstallSteps()}`
                   : admission.code === "path_not_absolute"
                     ? `${WASM_TOOLS_PATH_SETTING} must be an absolute path to the wasm-tools executable.`
                     : "wasm-tools configuration cannot be used",

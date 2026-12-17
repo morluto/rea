@@ -284,7 +284,7 @@ export const analysisErrorRemediationAction = (
     error instanceof BinaryTargetError &&
     error.constraint === "wasm_requires_static_inspection"
   )
-    return `For static inspection, call inspect_wasm_artifact with ${JSON.stringify({ path: error.path })}. This separate lane runs ${WASM_TOOLS_RELEASE_LINE}, found on PATH, at /opt/homebrew/bin/wasm-tools, or at absolute REA_WASM_TOOLS_PATH; check its availability in binary_session. REA does not execute WASM or install tools, and the header alone does not establish that the complete module is valid.`;
+    return `For static inspection, call inspect_wasm_artifact with ${JSON.stringify({ path: error.path })}. This separate lane runs ${WASM_TOOLS_RELEASE_LINE}, found on PATH, at a package-manager location, or at absolute REA_WASM_TOOLS_PATH; check its availability in binary_session. REA does not execute WASM or install tools, and the header alone does not establish that the complete module is valid.`;
   if (
     error instanceof AnalysisAccessDeniedError ||
     (error instanceof BinaryTargetError && error.systemCode !== undefined)
