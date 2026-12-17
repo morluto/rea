@@ -1768,6 +1768,7 @@
 * **windows:** compare Shell Link facts across CLI and MCP ([#20012](https://github.com/morluto/rea/issues/20012)) ([58a72a4](https://github.com/morluto/rea/commit/58a72a491a1e13f3567c108e24dac41a6a42f67e))
 * **windows:** share native observation fixtures ([b5311aa](https://github.com/morluto/rea/commit/b5311aa5ee24cdce84fb93364bb07abd719fcc31))
 * **windows:** use retrying cleanup for the portable launcher fixture ([#19387](https://github.com/morluto/rea/issues/19387)) ([368434b](https://github.com/morluto/rea/commit/368434b1770b1993fdc5c7f77c1297f9c06b453f))
+* **windows:** verify Bun worker discovery controls ([#19573](https://github.com/morluto/rea/issues/19573)) ([1884efa](https://github.com/morluto/rea/commit/1884efa0e879cc82ba057352883f8d9e59c60ce6))
 * **yara:** run real YARA-X provider cases on Windows ([#20419](https://github.com/morluto/rea/issues/20419)) ([c872741](https://github.com/morluto/rea/commit/c8727419e23c770b475270f54039d2fbefa5dc3d))
 * **zcode:** share the fallback status fixture ([#19369](https://github.com/morluto/rea/issues/19369)) ([3010ea3](https://github.com/morluto/rea/commit/3010ea325ffaf0b001e42b200db8458503905cf8))
 
