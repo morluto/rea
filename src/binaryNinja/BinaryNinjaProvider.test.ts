@@ -263,6 +263,29 @@ describe("Binary Ninja provider", () => {
       error: { _tag: "AnalysisCancelledError", cause: reason },
     });
   });
+  it("allows a live inspection to retry a cancelled registration read", async () => {
+    const path = await registration({ url: "http://127.0.0.1:24642/mcp" });
+    const candidate = provider(path);
+    const scope = new ProviderInspectionScope();
+    const reason = new Error("cancel registration read");
+    try {
+      await expect(
+        candidate.inspectAvailability({
+          scope,
+          signal: AbortSignal.abort(reason),
+        }),
+      ).rejects.toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+      });
+      expect((await candidate.inspectAvailability({ scope })).status).toBe(
+        "available",
+      );
+    } finally {
+      scope.close();
+    }
+  });
+
   it("observes repaired registrations on a later inspection", async () => {
     const path = await registration({ url: "http://example.com/mcp" });
     const candidate = provider(path);
@@ -418,6 +441,7 @@ const regexFixture = async (deadlineMs = 5000) => {
   )
     throw new Error("Expected bound profile");
   return {
+    candidate,
     producer,
     client: selected.value.createClient(target, selected.value.profile),
     profile: selected.value.profile,
@@ -428,7 +452,7 @@ describe.each(["search_procedures", "search_strings"] as const)(
   "Binary Ninja %s regex matching",
   (operation) => {
     it("preserves Unicode matching, case sensitivity, and literal mode", async () => {
-      const { client, producer } = await regexFixture();
+      const { client, producer, candidate } = await regexFixture(5231);
       const text = "Ångström [x]";
       producer.functions = producer.functions.map((fn) => ({
         ...fn,
@@ -450,6 +474,16 @@ describe.each(["search_procedures", "search_strings"] as const)(
             ]),
           },
         });
+        const limits = expect.stringMatching(
+          /5231 ms.*64 MiB worker heap request/u,
+        );
+        const descriptor = candidate
+          .capabilities()
+          .find((entry) => entry.operation === operation);
+        expect(descriptor?.limitations).toContainEqual(limits);
+        expect(insensitive.ok && insensitive.value.limitations).toContainEqual(
+          limits,
+        );
         const sensitive = await client.execute(operation, {
           mode: "regex",
           pattern: "^ångström",
@@ -457,6 +491,9 @@ describe.each(["search_procedures", "search_strings"] as const)(
         });
         expect(sensitive).toMatchObject({ ok: true, value: { result: [] } });
         const literal = await client.execute(operation, { pattern: "[x]" });
+        expect(literal.ok && literal.value.limitations).not.toContainEqual(
+          limits,
+        );
         expect(literal.ok && literal.value.result).toEqual(
           insensitive.ok && insensitive.value.result,
         );

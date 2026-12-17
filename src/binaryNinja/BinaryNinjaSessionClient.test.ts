@@ -189,18 +189,43 @@ describe("Binary Ninja target binding", () => {
     }
   });
 
-  it("rediscovers view handles after the connection is retired", async () => {
+  it("uses the current recommended analysis view on a warm connection", async () => {
     const { client, producer } = await fixture();
+    try {
+      await value(client, "health");
+      const old = producer.views[0]!;
+      producer.views.push({ ...old, handle: "updated", recommended: true });
+      old.recommended = false;
+      const read = await value(client, "list_procedures");
+      expect(read.rawResult).toMatchObject({
+        view_before: { handle: "updated" },
+        view_after: { handle: "updated" },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rediscovers the target and prior selection after the connection is retired", async () => {
+    const { client, producer } = await fixture();
+    producer.active = "view_2";
     try {
       await value(client, "health");
       producer.connected = false;
       producer.views[0]!.handle = "new-session";
+      producer.views.push({
+        ...producer.views[0]!,
+        handle: "user-selection",
+        recommended: false,
+      });
+      producer.active = "user-selection";
       expect((await value(client, "list_procedures")).result).toHaveLength(2);
       expect(producer.connected).toBe(true);
       expect(producer.active).toBe("new-session");
     } finally {
       await client.close();
     }
+    expect(producer.active).toBe("user-selection");
   });
 
   it.each(["completed", "failed"])(
@@ -428,6 +453,71 @@ describe("Binary Ninja target binding", () => {
     expect((await client.close()).ok).toBe(true);
   });
 
+  it.each(["before selection", "after selection"])(
+    "recovers the analysis view if leaving Raw times out %s",
+    async (phase) => {
+      const { client, producer } = await fixture();
+      producer.active = "view_1";
+      const original = producer.call.bind(producer);
+      const timeout = new AnalysisTimeoutError(
+        "bn_binary_view_set_active",
+        1000,
+      );
+      let failed = false;
+      producer.call = async (name, args) => {
+        if (
+          !failed &&
+          producer.active === "view_2" &&
+          name === "bn_binary_view_set_active" &&
+          args.binaryView === "view_1"
+        ) {
+          failed = true;
+          if (phase === "after selection") await original(name, args);
+          throw timeout;
+        }
+        return original(name, args);
+      };
+      try {
+        const result = await client.execute("health", {});
+        if (result.ok) throw new Error("Expected the selection timeout");
+        expect(result.error).toBe(timeout);
+        expect(producer.active).toBe("view_1");
+      } finally {
+        await client.close();
+      }
+      expect(producer.active).toBe("view_1");
+    },
+  );
+
+  it("does not overwrite a switch during the final analysis status check", async () => {
+    const { client, producer } = await fixture();
+    producer.views.push({
+      ...producer.views[0]!,
+      handle: "user-selection",
+      recommended: false,
+    });
+    let checks = 0;
+    producer.beforeCall = (name) => {
+      if (name === "bn_analysis_status" && ++checks === 2)
+        producer.active = "user-selection";
+    };
+    try {
+      const result = await client.execute("list_procedures", {});
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisProtocolError",
+          partialObservation: {
+            normalized_result: { target_binding: { status: "not_verified" } },
+          },
+        },
+      });
+    } finally {
+      await client.close();
+    }
+    expect(producer.active).toBe("user-selection");
+  });
+
   it("restores the analysis view when cancellation arrives with the final Raw read", async () => {
     const { client, producer } = await fixture();
     await value(client, "list_procedures");
@@ -560,19 +650,23 @@ describe("Binary Ninja startup and lifecycle", () => {
     expect(producer.closes).toBe(1);
   });
 
-  it("leaves a later GUI selection alone on close", async () => {
-    const { client, producer } = await fixture();
-    producer.active = "view_2";
-    await value(client, "list_procedures");
-    producer.views.push({
-      ...producer.views[0]!,
-      handle: "user-selection",
-      recommended: false,
-    });
-    producer.active = "user-selection";
-    expect((await client.close()).ok).toBe(true);
-    expect(producer.active).toBe("user-selection");
-  });
+  it.each([false, true])(
+    "preserves a later GUI selection on close (another read: %s)",
+    async (readAgain) => {
+      const { client, producer } = await fixture();
+      producer.active = "view_2";
+      await value(client, "list_procedures");
+      producer.views.push({
+        ...producer.views[0]!,
+        handle: "user-selection",
+        recommended: false,
+      });
+      producer.active = "user-selection";
+      if (readAgain) await value(client, "list_procedures");
+      expect((await client.close()).ok).toBe(true);
+      expect(producer.active).toBe("user-selection");
+    },
+  );
 });
 
 describe("Binary Ninja operations", () => {
@@ -622,6 +716,39 @@ describe("Binary Ninja operations", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("total");
   });
+
+  it.each(["missing", "ambiguous"])(
+    "rejects a switched view before reporting a name as %s",
+    async (mode) => {
+      const { client, producer } = await fixture();
+      try {
+        const params = { procedure: "main" };
+        expect((await value(client, "procedure_address", params)).result).toBe(
+          "0x401000",
+        );
+        producer.beforeCall = (name) => {
+          if (name !== "bn_function_search") return;
+          producer.active = "view_2";
+          producer.functions =
+            mode === "missing"
+              ? []
+              : producer.functions.map((fn) => ({ ...fn, name: "main" }));
+        };
+        const result = await client.execute("procedure_address", params);
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisProtocolError",
+            partialObservation: {
+              normalized_result: { target_binding: { status: "not_verified" } },
+            },
+          },
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
 
   it("matches names exactly instead of evaluating them as expressions", async () => {
     const { client, producer } = await fixture();
@@ -832,9 +959,17 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
         address: "0x403000",
       });
       expect(importCallers.relationshipCoverage).toMatchObject({
-        status: "partial",
-        limited_directions: ["callers"],
+        status: "complete",
+        discovery: {
+          callers: {
+            status: "partial",
+            reason: expect.stringContaining("code references"),
+          },
+        },
       });
+      expect(importCallers.limitations).toContainEqual(
+        expect.stringContaining("code references"),
+      );
     } finally {
       expect((await client.close()).ok).toBe(true);
     }
@@ -868,9 +1003,17 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
       });
       expect(result.result).toEqual(["0x401000"]);
       expect(result.relationshipCoverage).toMatchObject({
-        status: "partial",
-        limited_directions: ["callers"],
+        status: "complete",
+        discovery: {
+          callers: {
+            status: "partial",
+            reason: expect.stringContaining("code references"),
+          },
+        },
       });
+      expect(result.limitations).toContainEqual(
+        expect.stringContaining("code references"),
+      );
       expect(
         (
           await value(client, "procedure_callers", {

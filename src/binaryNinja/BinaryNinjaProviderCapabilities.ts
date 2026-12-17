@@ -1,3 +1,5 @@
+import type { AppConfig } from "../config/types.js";
+import { launchRegexMatchingLimitation } from "../process/RegexMatcher.js";
 import type {
   AnalysisOperation,
   CapabilityDescriptor,
@@ -38,7 +40,9 @@ export const BINARY_NINJA_LIMITATIONS = Object.freeze([
 export const BINARY_NINJA_XREF_LIMITATION =
   "Binary Ninja MCP exposes code references only into function entries. References into other addresses include data references only; additional code references remain unknown.";
 
-export const binaryNinjaCapabilities = (): readonly CapabilityDescriptor[] =>
+export const binaryNinjaCapabilities = (
+  config: Pick<AppConfig, "regexMatchingDeadline" | "regexWorkerHeapRequest">,
+): readonly CapabilityDescriptor[] =>
   BINARY_NINJA_OPERATIONS.map((operation) => ({
     provider: BINARY_NINJA_PROVIDER_IDENTITY,
     operation,
@@ -54,8 +58,16 @@ export const binaryNinjaCapabilities = (): readonly CapabilityDescriptor[] =>
       changesPermissions: false,
       requiresRoot: false,
     },
-    limitations:
-      operation === "xrefs"
-        ? [...BINARY_NINJA_LIMITATIONS, BINARY_NINJA_XREF_LIMITATION]
-        : BINARY_NINJA_LIMITATIONS,
+    limitations: [
+      ...BINARY_NINJA_LIMITATIONS,
+      ...(operation === "xrefs" ? [BINARY_NINJA_XREF_LIMITATION] : []),
+      ...(operation === "search_procedures" || operation === "search_strings"
+        ? [
+            launchRegexMatchingLimitation(
+              config.regexMatchingDeadline,
+              config.regexWorkerHeapRequest,
+            ),
+          ]
+        : []),
+    ],
   }));

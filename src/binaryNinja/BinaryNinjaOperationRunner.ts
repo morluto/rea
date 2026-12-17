@@ -3,7 +3,7 @@ import { z } from "zod";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   cancelledBy,
-  carriedReason,
+  isAborted,
   AnalysisInputError,
   AnalysisProtocolError,
   measuredResourceConstraint,
@@ -13,7 +13,10 @@ import { constants as bufferConstants } from "node:buffer";
 import { getHeapStatistics } from "node:v8";
 import type { RegexMatchingDeadline } from "../config/regexMatchingDeadline.js";
 import type { RegexWorkerHeapRequest } from "../config/regexWorkerHeapRequest.js";
-import { matchRegexValues } from "../process/RegexMatcher.js";
+import {
+  launchRegexMatchingLimitation,
+  matchRegexValues,
+} from "../process/RegexMatcher.js";
 import {
   analysisSearchPredicate,
   analysisSearchQuerySchema,
@@ -213,8 +216,8 @@ export class BinaryNinjaOperationRunner {
   }
 
   private throwIfCancelled(tool: string): void {
-    if (this.options.signal?.aborted === true)
-      throw cancelledBy(tool, carriedReason(this.options.signal.reason));
+    if (isAborted(this.options.signal))
+      throw cancelledBy(tool, this.options.signal);
   }
 
   private async document(
@@ -751,10 +754,17 @@ export class BinaryNinjaOperationRunner {
       )
         items.add(fn);
     }
-    items.limitations.add(
-      "Binary Ninja MCP exposes calls from analyzed functions and data references to this symbol. Other code references to the symbol may be absent.",
-    );
-    return items.result("callers");
+    const reason =
+      "Binary Ninja MCP exposes calls from analyzed functions and data references to this symbol. Other code references to the symbol may be absent.";
+    this.limitations.push(reason);
+    const result = items.result("callers");
+    return {
+      items: result.items,
+      coverage: {
+        ...result.coverage,
+        discovery: { callers: { status: "partial", reason } },
+      },
+    };
   }
 
   private relationshipAddresses(relationships: Relationships): string[] {
@@ -821,6 +831,12 @@ export class BinaryNinjaOperationRunner {
       const matches = analysisSearchPredicate(query);
       return items.filter(({ value }) => matches(value));
     }
+    this.limitations.push(
+      launchRegexMatchingLimitation(
+        this.options.regexMatchingDeadline,
+        this.options.regexWorkerHeapRequest,
+      ),
+    );
     const matched = await matchRegexValues({
       operation,
       pattern: query.pattern,

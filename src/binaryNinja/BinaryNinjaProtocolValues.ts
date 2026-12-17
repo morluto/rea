@@ -273,6 +273,19 @@ export const binaryNinjaAnalysisStatusSchema = z
   })
   .passthrough();
 
+const FUNCTION_COLUMNS = [
+  "function",
+  "arch",
+  "name",
+  "platform",
+  "lowestAddress",
+  "highestAddress",
+  "definition",
+  "basicBlockCount",
+  "exported",
+  "autoDiscovered",
+] as const;
+
 const SYMBOL_COLUMNS = [
   "symbol",
   "name",
@@ -316,30 +329,8 @@ export const BINARY_NINJA_COLUMNS = {
     "modified",
     "analysisModified",
   ],
-  bn_function_list: [
-    "function",
-    "arch",
-    "name",
-    "platform",
-    "lowestAddress",
-    "highestAddress",
-    "definition",
-    "basicBlockCount",
-    "exported",
-    "autoDiscovered",
-  ],
-  bn_function_search: [
-    "function",
-    "arch",
-    "name",
-    "platform",
-    "lowestAddress",
-    "highestAddress",
-    "definition",
-    "basicBlockCount",
-    "exported",
-    "autoDiscovered",
-  ],
+  bn_function_list: FUNCTION_COLUMNS,
+  bn_function_search: FUNCTION_COLUMNS,
   bn_string_list: [
     "string",
     "type",

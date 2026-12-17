@@ -1,7 +1,7 @@
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   cancelledBy,
-  carriedReason,
+  isAborted,
   AnalysisProtocolError,
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
@@ -145,8 +145,7 @@ export const createBinaryNinjaMcpConnection = (
     operation: string,
     signal: AbortSignal | undefined,
   ): void => {
-    if (signal?.aborted === true)
-      throw cancelledBy(operation, carriedReason(signal.reason));
+    if (isAborted(signal)) throw cancelledBy(operation, signal);
   };
   const timeout = (operation: string, cause?: Error) =>
     new AnalysisTimeoutError(operation, config.timeoutMs, {

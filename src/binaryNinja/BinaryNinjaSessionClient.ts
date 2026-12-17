@@ -1,7 +1,7 @@
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   cancelledBy,
-  carriedReason,
+  isAborted,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
@@ -80,8 +80,6 @@ const operationSet: ReadonlySet<string> = new Set(BINARY_NINJA_OPERATIONS);
 const isBinaryNinjaOperation = (
   operation: string,
 ): operation is BinaryNinjaOperation => operationSet.has(operation);
-const wasCancelled = (options: ExecutionOptions | undefined): boolean =>
-  options?.signal?.aborted === true;
 
 interface BinaryNinjaBinding {
   readonly openItem: string;
@@ -147,10 +145,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
           "Binary Ninja session is closing or closed; reopen the target.",
         ),
       );
-    if (wasCancelled(options))
-      return err(
-        cancelledBy(operation, carriedReason(options?.signal?.reason)),
-      );
+    const signal = options?.signal;
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
     if (operation !== "health" && !isBinaryNinjaOperation(operation))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -169,22 +165,22 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       await this.#start(operation, options);
       const before = await this.#select(options);
       context.before = before;
-      if (wasCancelled(options))
-        throw cancelledBy(operation, carriedReason(options?.signal?.reason));
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
       if (operation === "health") return ok(this.#health(before));
-      if (!isBinaryNinjaOperation(operation))
-        throw new AnalysisProtocolError(
-          "Binary Ninja operation changed after validation.",
-        );
       const runner = this.#runner(options);
       context.runner = runner;
-      const result = await runner.run(operation, parameters);
+      const outcome = await runner
+        .run(operation, parameters)
+        .then(ok, (cause: unknown) => {
+          if (cause instanceof AnalysisInputError) return err(cause);
+          throw cause;
+        });
       const after = await this.#verifyStillSelected(options);
       context.after = after;
-      if (wasCancelled(options))
-        throw cancelledBy(operation, carriedReason(options?.signal?.reason));
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
+      if (!outcome.ok) return outcome;
       return ok(
-        createAnalysisExecution(result, BINARY_NINJA_PROVIDER_IDENTITY, {
+        createAnalysisExecution(outcome.value, BINARY_NINJA_PROVIDER_IDENTITY, {
           rawResult: {
             upstream: this.connection.serverInfo(),
             view_before: before,
@@ -296,12 +292,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     failure: AnalysisError,
     { parameters, runner, before, after }: FailureContext,
   ): AnalysisError {
-    if (
-      !(failure instanceof AnalysisInputError) &&
-      runner !== undefined &&
-      runner.raw.length > 0 &&
-      before !== undefined
-    ) {
+    if (runner !== undefined && runner.raw.length > 0 && before !== undefined) {
       const observations = ownedJsonValueSchema.parse(runner.raw);
       failure.retainPartialObservation(
         createEvidence(this.target, BINARY_NINJA_PROVIDER_IDENTITY, {
@@ -349,11 +340,13 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
 
   async #start(operation: string, options?: ExecutionOptions): Promise<void> {
     try {
-      if (this.#binding !== undefined && this.connection.connected) {
-        await this.#verifyOpenItem(options?.signal);
-        return;
+      if (!this.connection.connected) {
+        this.#previousActiveView = undefined;
+        this.#lastSelection = undefined;
+        this.#binding = undefined;
       }
-      await this.#initialize(options?.signal);
+      if (this.#binding === undefined) await this.#connect(options?.signal);
+      await this.#bind(options?.signal);
     } catch (cause: unknown) {
       this.#binding = undefined;
       if (
@@ -379,8 +372,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<BinaryNinjaToolReply> {
-    if (signal?.aborted === true)
-      throw cancelledBy(tool, carriedReason(signal.reason));
+    if (isAborted(signal)) throw cancelledBy(tool, signal);
     return this.connection.call(tool, args, signal);
   }
 
@@ -403,11 +395,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   }
 
   async #setActive(handle: string, signal?: AbortSignal) {
-    if (signal?.aborted)
-      throw cancelledBy(
-        "bn_binary_view_set_active",
-        carriedReason(signal.reason),
-      );
+    if (isAborted(signal))
+      throw cancelledBy("bn_binary_view_set_active", signal);
     this.#lastSelection = handle;
     const reply = await this.connection.call(
       "bn_binary_view_set_active",
@@ -441,17 +430,14 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     const item = await this.#openItem("verify_target", signal);
     if (
       item.openItem !== binding.openItem ||
-      !sameBinaryNinjaHostPath(item.path ?? "", binding.path)
+      !sameBinaryNinjaHostPath(item.path, binding.path)
     )
       throw new AnalysisProtocolError(
         "The open Binary Ninja file changed. Retry to discover the new views.",
       );
   }
 
-  async #openItem(
-    phase: "initialize" | "verify_target",
-    signal?: AbortSignal,
-  ): Promise<Record<string, string>> {
+  async #openItem(phase: "initialize" | "verify_target", signal?: AbortSignal) {
     const items = (await this.#table("bn_open_item_list", signal)).filter(
       (row) =>
         row.kind === "file" &&
@@ -472,10 +458,15 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
           recovery: RECOVERY,
         },
       });
-    return items[0] as Record<string, string>;
+    const item = items[0];
+    if (!item?.openItem || !item.path)
+      throw new AnalysisProtocolError(
+        "Binary Ninja did not identify the selected file.",
+      );
+    return { openItem: item.openItem, path: item.path };
   }
 
-  async #initialize(signal?: AbortSignal): Promise<void> {
+  async #connect(signal?: AbortSignal): Promise<void> {
     const tools = new Set(await this.connection.connect(signal));
     const missing = BINARY_NINJA_REQUIRED_TOOLS.filter(
       (name) => !tools.has(name),
@@ -495,16 +486,16 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         },
       );
     }
-    const item = await this.#openItem("initialize", signal);
-    const views = (await this.#table("bn_binary_view_list", signal)).filter(
-      (row) => row.openItem === item.openItem,
-    );
+  }
+
+  async #targetViews(openItem: string, signal?: AbortSignal) {
+    const inventory = await this.#table("bn_binary_view_list", signal);
+    const views = inventory.filter((row) => row.openItem === openItem);
     const [raw, extraRaw] = views.filter((row) => row.viewType === "Raw");
     const [analysis, extraAnalysis] = views.filter(
       (row) => row.recommended === "true" && row.viewType !== "Raw",
     );
     if (
-      !item.openItem ||
       !raw?.binaryView ||
       extraRaw !== undefined ||
       !analysis?.binaryView ||
@@ -515,27 +506,57 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       throw new AnalysisProtocolError(
         "Binary Ninja did not report one recommended analysis view and a Raw view for the selected file.",
       );
+    const active = inventory.find((row) => row.active === "true")?.binaryView;
+    return {
+      raw: raw.binaryView,
+      analysis: analysis.binaryView,
+      viewType: analysis.viewType,
+      active,
+    };
+  }
+
+  async #bind(signal?: AbortSignal) {
+    const bound = this.#binding;
+    const item = await this.#openItem(
+      bound === undefined ? "initialize" : "verify_target",
+      signal,
+    );
+    const views = await this.#targetViews(item.openItem, signal);
+    if (bound !== undefined) {
+      if (views.active && views.active !== this.#lastSelection)
+        this.#previousActiveView = views.active;
+      if (
+        item.openItem === bound.openItem &&
+        sameBinaryNinjaHostPath(item.path, bound.path) &&
+        views.raw === bound.raw &&
+        views.analysis === bound.analysis.handle &&
+        views.viewType === bound.analysis.viewType
+      )
+        return;
+    }
     if (this.#previousActiveView === undefined)
       this.#previousActiveView =
         (await this.#activeView(signal))?.handle ?? null;
-    const selected = await this.#setActive(analysis.binaryView, signal);
+    const selected = await this.#setActive(views.analysis, signal);
     if (
       selected.binaryView.openItem !== item.openItem ||
-      selected.binaryView.viewType !== analysis.viewType
+      selected.binaryView.viewType !== views.viewType
     )
       throw new AnalysisProtocolError(
         "Binary Ninja selected an analysis view inconsistent with the open file inventory.",
       );
     this.#binding = {
       openItem: item.openItem,
-      path: item.path ?? "",
+      path: item.path,
       analysis: selected.binaryView,
-      raw: raw.binaryView,
+      raw: views.raw,
     };
   }
 
   async #verifyTargetBytes(signal?: AbortSignal) {
     const binding = this.#requireBinding();
+    if (isAborted(signal))
+      throw cancelledBy("bn_binary_view_set_active", signal);
     try {
       const rawView = (await this.#setActive(binding.raw, signal)).binaryView;
       if (rawView.openItem !== binding.openItem || rawView.viewType !== "Raw")
@@ -563,8 +584,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       return selected.source;
     } catch (cause: unknown) {
       this.#binding = undefined;
-      if (this.#lastSelection === binding.raw)
-        await this.#restoreSelection(binding.raw, binding.analysis.handle);
+      await this.#restoreSelection(binding.raw, binding.analysis.handle);
       throw cause;
     }
   }
@@ -610,11 +630,11 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
 
   async #select(options?: ExecutionOptions): Promise<JsonValue> {
     const selected = await this.#verifyTargetBytes(options?.signal);
-    await this.#requireIdle(options?.signal);
+    await this.#verifyAnalysisView(options?.signal);
     return selected;
   }
 
-  async #requireIdle(signal?: AbortSignal): Promise<void> {
+  async #verifyAnalysisView(signal?: AbortSignal): Promise<void> {
     const status = binaryNinjaAnalysisStatusSchema.parse(
       (await this.#call("bn_analysis_status", {}, signal)).structured,
     );
@@ -622,15 +642,15 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       throw new AnalysisProtocolError(
         `Binary Ninja analysis is still running (${status.analysis.state}); retry after analysis completes.`,
       );
+    this.#requireSameView(
+      await this.#activeView(signal),
+      this.#requireBinding().analysis,
+    );
   }
 
   async #verifyStillSelected(options?: ExecutionOptions): Promise<JsonValue> {
     await this.#verifyOpenItem(options?.signal);
-    this.#requireSameView(
-      await this.#activeView(options?.signal),
-      this.#requireBinding().analysis,
-    );
-    await this.#requireIdle(options?.signal);
+    await this.#verifyAnalysisView(options?.signal);
     return this.#verifyTargetBytes(options?.signal);
   }
 

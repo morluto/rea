@@ -7,6 +7,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
+import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -24,6 +25,32 @@ import {
 } from "../filesystem/RegularFile.js";
 
 const MAXIMUM_REGISTRATION_BYTES = 65_536;
+
+export class ProviderRegistrationCache<Value> {
+  readonly #reads = new WeakMap<
+    ProviderInspectionScope,
+    Promise<Result<Value, ConfigurationError>>
+  >();
+
+  read(
+    scope: ProviderInspectionScope | undefined,
+    load: () => Promise<Result<Value, ConfigurationError>>,
+  ) {
+    if (!scope?.active) return load();
+    const existing = this.#reads.get(scope);
+    if (existing !== undefined) return existing;
+    const pending = load();
+    this.#reads.set(scope, pending);
+    pending.catch(() => {
+      if (this.#reads.get(scope) === pending) this.#reads.delete(scope);
+    });
+    return pending;
+  }
+
+  release(scope: ProviderInspectionScope | undefined) {
+    if (scope !== undefined) this.#reads.delete(scope);
+  }
+}
 
 const completedRegistrationRejection = (
   outcome: RegularFileOperationOutcome<unknown>,

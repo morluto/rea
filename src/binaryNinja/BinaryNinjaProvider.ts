@@ -1,6 +1,6 @@
 import {
   cancelledBy,
-  carriedReason,
+  isAborted,
   AnalysisCancelledError,
 } from "../domain/analysisErrorCore.js";
 import {
@@ -27,8 +27,7 @@ import {
   type AnalysisProfileCommitment,
 } from "../domain/analysisProfile.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import {
   binaryNinjaConfigurationError,
   readBinaryNinjaConfiguration,
@@ -44,15 +43,13 @@ import {
 } from "./BinaryNinjaProviderCapabilities.js";
 import { BinaryNinjaSessionClient } from "./BinaryNinjaSessionClient.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
+import { ProviderRegistrationCache } from "../providers/ReadProviderRegistration.js";
 
 export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
-  readonly #registrationByScope = new WeakMap<
-    ProviderInspectionScope,
-    Promise<Result<BinaryNinjaConfiguration, ConfigurationError>>
-  >();
+  readonly #registrations =
+    new ProviderRegistrationCache<BinaryNinjaConfiguration>();
 
   constructor(
     private readonly config: AppConfig,
@@ -66,7 +63,7 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   }
 
   capabilities() {
-    return binaryNinjaCapabilities();
+    return binaryNinjaCapabilities(this.config);
   }
 
   hasPendingOwnedResources() {
@@ -159,13 +156,8 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
   ) {
-    if (options?.signal?.aborted === true)
-      return err(
-        cancelledBy(
-          "binary-ninja:profile",
-          carriedReason(options.signal.reason),
-        ),
-      );
+    if (isAborted(options?.signal))
+      return err(cancelledBy("binary-ninja:profile", options.signal));
     const config = await this.#configuration(options);
     if (!config.ok) return config;
     const { headers, ...settings } = config.value;
@@ -183,8 +175,7 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
         }) ?? "",
       ),
     });
-    if (options?.scope !== undefined)
-      this.#registrationByScope.delete(options.scope);
+    this.#registrations.release(options?.scope);
     const registration = config.value;
     const createClient: AnalysisProviderBoundClientFactory = (
       requestedTarget,
@@ -217,15 +208,10 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
     );
   }
 
-  async #configuration(options?: AnalysisProviderInspectionOptions) {
-    const scope = options?.scope;
-    if (scope?.active === true) {
-      const existing = this.#registrationByScope.get(scope);
-      if (existing !== undefined) return existing;
-    }
-    const signal = options?.signal;
-    const pending =
-      this.config.binaryNinjaMcpConfigPath === undefined
+  #configuration(options?: AnalysisProviderInspectionOptions) {
+    return this.#registrations.read(options?.scope, () => {
+      const signal = options?.signal;
+      return this.config.binaryNinjaMcpConfigPath === undefined
         ? Promise.resolve(
             err(
               binaryNinjaConfigurationError(
@@ -237,8 +223,7 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
             ...(signal === undefined ? {} : { signal }),
             resourceScope: options?.resourceScope ?? this.#inspectionOwner,
           });
-    if (scope?.active === true) this.#registrationByScope.set(scope, pending);
-    return pending;
+    });
   }
 
   #unboundClient(reason: string): AnalysisClient {
