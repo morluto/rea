@@ -36,7 +36,6 @@ const METADATA_FIELDS: Readonly<
 };
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
-/** UniFFI 0.25 changed the UDL scaffold prefix from the namespace to the crate. */
 const FIRST_CRATE_SCOPED_CONTRACT_VERSION = 24;
 
 // The shared native readers name 32-bit x86 `386`.
@@ -86,11 +85,6 @@ const constantReturn = (
   return null;
 };
 
-/**
- * A legacy owner, null when a competing crate's contract is unknown, or
- * undefined without legacy evidence. `contracts` holds every discovered
- * namespace, null where its contract is missing or unreadable.
- */
 const legacyUdlOwner = (
   contracts: ReadonlyMap<string, number | null>,
   namespace: string | undefined,
@@ -98,10 +92,6 @@ const legacyUdlOwner = (
 ): string | null | undefined => {
   const version =
     namespace === undefined ? undefined : contracts.get(namespace);
-  // An unreadable namespace contract is still legacy evidence when no crate
-  // scaffolding competes for the metadata. A crate named like that namespace
-  // is the same owner, not a competitor, and its layout stays unknown; a
-  // verified legacy contract still decides the layout below.
   if (
     version === undefined ||
     (version === null && crate === namespace) ||
@@ -139,8 +129,6 @@ const metadataBuffer = (
   let at = 1;
   for (const field of known.fields) {
     if (known.kind === "udl_file" && field === "file_stub") {
-      // In the earlier layout the second string is already the file stub.
-      // Use it only when it identifies a verified namespace-scoped contract.
       const { module_path, namespace: file_stub } = fields;
       const legacyOwner = legacyUdlOwner(contracts, file_stub, module_path);
       if (
@@ -314,7 +302,6 @@ export const decodeUniffiLibrary = (
       addNamespace(scaffolding[1]);
   }
   const ordered = [...names];
-  /** Every discovered namespace's contract, null where none was read. */
   const knownContracts = new Map(
     ordered.map((name) => [name, contracts.get(name) ?? null]),
   );

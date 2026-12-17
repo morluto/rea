@@ -213,8 +213,6 @@ it("keeps constants it cannot read null and says so", () => {
 });
 
 it("files NAMESPACE and UDL_FILE buffers under their crate when the UDL namespace differs", () => {
-  // UniFFI's arithmetic example: crate `arithmetical`, UDL namespace
-  // `arithmetic`. Scaffolding symbols carry the crate name.
   const { exports, read } = library([
     {
       name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
