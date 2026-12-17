@@ -1802,3 +1802,18 @@ it("does not equate matching numeric entries from different providers", () => {
     method: "explicit",
   });
 });
+
+it("counts a long mixed Unicode text without counting surrogate halves twice", () => {
+  const text = "a😀界".repeat(40000);
+  const left = observe("b", dossier(text, "0x1000"), "provider-a");
+  const right = observe("c", dossier(text + "😀", "0x2000"), "provider-b");
+  expect(
+    compareFixtureEvidence(left, right).dimensions.find(
+      (d) => d.dimension === "pseudocode",
+    ),
+  ).toMatchObject({
+    status: "unknown",
+    left_count: 120000,
+    right_count: 120001,
+  });
+});
