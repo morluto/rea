@@ -818,8 +818,6 @@ const relationsForOccurrence = (
       continue;
     }
     const parentPath = parent?.logical_path ?? null;
-    // A plain containment edge needs only its parent. Its JSON scalar cannot
-    // collide with the tuple used for an edge with additional facts.
     const projection =
       edge.relation === "contains" && edge.producer === null
         ? JSON.stringify(parentPath)
