@@ -107,23 +107,22 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
         arguments: arguments_,
         limiterProbe: true,
       });
+      const capturedOutput = {
+        stdout: output.stdout,
+        stderr: output.stderr,
+        exit_code: output.exit_code,
+        signal: output.signal,
+        truncated: false,
+      };
       if (output.exit_code !== 0)
         throw new ProviderAdapterError("wakaru", OPERATION, {
+          capturedOutput,
           diagnostics: {
             reason: "The selected limiter exited unsuccessfully",
             exit_code: output.exit_code,
           },
         });
-      return {
-        stdout: output.stdout,
-        capturedOutput: {
-          stdout: output.stdout,
-          stderr: output.stderr,
-          exit_code: output.exit_code,
-          signal: output.signal,
-          truncated: false,
-        },
-      };
+      return { stdout: output.stdout, capturedOutput };
     },
   });
   const version = await run({
