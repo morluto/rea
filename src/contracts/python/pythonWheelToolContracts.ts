@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static wheel inspection is independent of installers, indexes, and active native providers. */
 export const PYTHON_WHEEL_TOOL_CONTRACTS = [
   {
     name: "inspect_python_wheel",

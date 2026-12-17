@@ -73,6 +73,7 @@ import {
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
   CPIO_ODC_HEADER_BYTES,
+  detectPayloadCompression,
   parseCpioOdcPrefix,
 } from "./macosPkg/CpioOdc.js";
 
@@ -221,8 +222,6 @@ it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () 
     { ...linked, name: "original", data: Buffer.from("hello") },
     { ...linked, name: "._alias" },
   ]);
-  // Drop the trailer record: the alias record itself is complete, but its
-  // data sibling was never read.
   const parsed = parseCpioOdcPrefix(
     archive.subarray(0, archive.length - CPIO_ODC_HEADER_BYTES - 11),
   );
@@ -300,6 +299,39 @@ it("preserves a completed group before an ambiguous empty ._ file on a reused in
   expect(contents.get("._a2")).toBeNull();
   expect(contents.get("b1")?.toString()).toBe("B");
 });
+
+it("recognizes only the exact odc magic at the start of a raw payload", () => {
+  const bytes = buildCpioOdc([{ name: "file", mode: 0o100644 }]);
+  expect(detectPayloadCompression(bytes)).toBe("cpio-odc");
+  bytes[0] = 0xb0;
+  expect(detectPayloadCompression(bytes)).toBe("unsupported");
+  const parsed = parseCpioOdcPrefix(bytes);
+  expect(parsed.members).toEqual([]);
+  expect(parsed.failure?.failure).toMatchObject({
+    kind: "malformed",
+    field: "cpio",
+  });
+});
+
+it.each([
+  [0, "cpio"],
+  [18, "mode"],
+  [65, "filesize"],
+] as const)(
+  "keeps only the valid prefix before a high-bit byte at odc offset %i (%s)",
+  (offset, field) => {
+    const bytes = buildCpioOdc([
+      { name: "first.txt", mode: 0o100644, data: Buffer.from("first") },
+      { name: "second.txt", mode: 0o100644 },
+    ]);
+    const secondHeader = CPIO_ODC_HEADER_BYTES + "first.txt\0".length + 5;
+    const index = secondHeader + offset;
+    bytes[index] = bytes.readUInt8(index) | 0x80;
+    const parsed = parseCpioOdcPrefix(bytes);
+    expect(parsed.members.map((member) => member.name)).toEqual(["first.txt"]);
+    expect(parsed.failure?.failure).toMatchObject({ kind: "malformed", field });
+  },
+);
 
 it("refuses cpio files with malformed hard-link identity fields", () => {
   const archive = buildCpioOdc([

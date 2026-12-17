@@ -6,7 +6,6 @@ import {
   malformedArtifactFor,
 } from "./ArtifactReader.js";
 
-/** Serve zip.js range reads from a stable artifact without retaining its bytes. */
 export class RandomAccessZipReader extends Reader<undefined> {
   readonly #source: PrefixedByteSource;
   readonly #path: string;

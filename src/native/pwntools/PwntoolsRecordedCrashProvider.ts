@@ -2,6 +2,7 @@ import type { HostPlatform } from "../../platform/HostPlatform.js";
 import {
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
@@ -166,7 +167,7 @@ export class PwntoolsRecordedCrashProvider
           if (!input.include_debugger_context) return value;
           const diagnostics = value.decoder_diagnostics;
           try {
-            if (options?.signal?.aborted)
+            if (isAborted(options?.signal))
               throw cancelledBy("inspect_recorded_crash", options.signal, {
                 capturedOutput: diagnostics,
               });

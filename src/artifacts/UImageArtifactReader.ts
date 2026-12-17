@@ -30,7 +30,7 @@ import {
 } from "../domain/uimageFormat.js";
 
 const PAYLOAD_PATH = "payload.bin";
-const READ_CHUNK_BYTES = 64 * 1024;
+const CRC_READ_BYTES = 256 * 1024;
 type UImageEntry = PositionalArtifactEntry & {
   readonly formatMetadata: UImageEntryMetadata;
 };
@@ -103,11 +103,16 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       dataCrc32 = crc32(tablePrefix);
       read = tablePrefix.length;
     }
+    const scratch = Buffer.allocUnsafe(
+      Math.min(CRC_READ_BYTES, header.payloadSize - read),
+    );
     while (read < header.payloadSize) {
       this.assertOpen(signal);
+      const length = Math.min(scratch.length, header.payloadSize - read);
       const chunk = await readBytes(
         UIMAGE_HEADER_SIZE + read,
-        Math.min(READ_CHUNK_BYTES, header.payloadSize - read),
+        length,
+        length === scratch.length ? scratch : scratch.subarray(0, length),
       );
       dataCrc32 = crc32(chunk, dataCrc32);
       read += chunk.length;

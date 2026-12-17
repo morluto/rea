@@ -29,6 +29,10 @@ export const CPIO_ODC_HEADER_BYTES = 76;
 export const PBZX_MAGIC = Buffer.from("pbzx");
 export const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
 
+const CPIO_ODC_MAGIC_BYTES = Buffer.from(CPIO_ODC_MAGIC);
+const hasOdcMagic = (bytes: Buffer): boolean =>
+  bytes.subarray(0, CPIO_ODC_MAGIC_BYTES.length).equals(CPIO_ODC_MAGIC_BYTES);
+
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
 const S_IFREG = 0o100000;
@@ -55,12 +59,7 @@ export const detectPayloadCompression = (bytes: Buffer): PayloadCompression => {
     return "pbzx";
   if (bytes.length >= 2 && bytes.subarray(0, 2).equals(GZIP_MAGIC))
     return "gzip-cpio-odc";
-  if (
-    bytes.length >= CPIO_ODC_MAGIC.length &&
-    bytes.subarray(0, CPIO_ODC_MAGIC.length).toString("ascii") ===
-      CPIO_ODC_MAGIC
-  )
-    return "cpio-odc";
+  if (hasOdcMagic(bytes)) return "cpio-odc";
   return "unsupported";
 };
 
@@ -70,7 +69,8 @@ const octalField = (
   width: number,
   field: string,
 ): Result<number, MacosPkgParseError> => {
-  const text = header.subarray(start, start + width).toString("ascii");
+  // Node ASCII decoding would mask the high bit before the octal check.
+  const text = header.toString("latin1", start, start + width);
   if (!/^[0-7]+$/u.test(text))
     return err(
       malformedInput(MACOS_PKG_FORMAT, `cpio odc ${field} is not octal`, {
@@ -312,8 +312,7 @@ export const parseCpioOdcPrefix = (
         }),
       );
     const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
-    const magic = header.subarray(0, 6).toString("ascii");
-    if (magic !== CPIO_ODC_MAGIC)
+    if (!hasOdcMagic(header))
       return finish(
         malformedInput(
           MACOS_PKG_FORMAT,
