@@ -98,10 +98,57 @@ const selectable = (key: string, value: JsonValue | undefined) =>
   !isPlaceholder(value) &&
   !isVolatileValue(value, isBookkeepingName(key));
 
+type ColumnValue = JsonValue | undefined;
+
+interface ColumnIndex {
+  readonly distinct: ReadonlyMap<string, ReadonlySet<ColumnValue>>;
+  readonly columns: ReadonlyMap<string, readonly ColumnValue[]>;
+}
+
+const indexedColumns = (items: readonly Element[]): ColumnIndex => {
+  const keys = new Set<string>();
+  for (const item of items)
+    for (const key of Object.keys(item.attributes)) keys.add(key);
+  const columns = new Map<string, ColumnValue[]>();
+  const distinct = new Map<string, Set<ColumnValue>>();
+  for (const key of keys) {
+    const column = items.map((item) => item.attributes[key]);
+    columns.set(key, column);
+    distinct.set(key, new Set(column));
+  }
+  return { distinct, columns };
+};
+
+const sameColumn = (
+  left: readonly ColumnValue[],
+  right: readonly ColumnValue[],
+): boolean => {
+  for (let index = 0; index < left.length; index += 1)
+    if (left[index] !== right[index]) return false;
+  return true;
+};
+
+const countStringValues = (
+  items: readonly Element[],
+): ReadonlyMap<string, ReadonlyMap<string, number>> => {
+  const counts = new Map<string, Map<string, number>>();
+  for (const item of items)
+    for (const [key, value] of Object.entries(item.attributes))
+      if (typeof value === "string") {
+        let byValue = counts.get(key);
+        if (byValue === undefined) {
+          byValue = new Map();
+          counts.set(key, byValue);
+        }
+        byValue.set(value, (byValue.get(value) ?? 0) + 1);
+      }
+  return counts;
+};
+
 const recordKey = (
   record: Element,
-  records: readonly Element[],
-  cousins: readonly Element[],
+  recordCounts: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  cousinValues: ReadonlyMap<string, ReadonlySet<ColumnValue>>,
   chars: number,
 ) => {
   const values = Object.entries(record.attributes).flatMap(([key, value]) =>
@@ -110,7 +157,9 @@ const recordKey = (
       : [],
   );
   const repeated = (key: string, value: string) =>
-    cousins.some((cousin) => cousin.attributes[key] === value);
+    cousinValues.get(key)?.has(value) === true;
+  const alone = (key: string, value: string) =>
+    recordCounts.get(key)?.get(value) === 1;
   const [best] = [
     ...values.filter(
       ({ key, value }) =>
@@ -121,10 +170,7 @@ const recordKey = (
     ...rankAttributes(
       values.filter(({ key }) => !isIdentifyingAttribute(key)),
     ).filter(({ tier }) => tier < 3),
-  ].filter(
-    ({ key, value }) =>
-      records.filter((other) => other.attributes[key] === value).length === 1,
-  );
+  ].filter(({ key, value }) => alone(key, value));
   return best === undefined
     ? undefined
     : {
@@ -135,14 +181,9 @@ const recordKey = (
       };
 };
 
-const checkedKeys = (
-  record: Element,
-  likes: readonly Element[],
-  skip: string,
-) => {
+const checkedKeys = (record: Element, skip: string, index: ColumnIndex) => {
   const keys: string[] = [];
   for (const [key, value] of Object.entries(record.attributes)) {
-    const all = likes.map((like) => like.attributes[key]);
     if (
       key === skip ||
       typeof value !== "string" ||
@@ -151,11 +192,9 @@ const checkedKeys = (
       isStamp(value) ||
       isVolatileValue(value, isBookkeepingName(key)) ||
       isViewStateName(key) ||
-      new Set(all).size < 2 ||
+      (index.distinct.get(key)?.size ?? 0) < 2 ||
       keys.some((earlier) =>
-        likes.every(
-          (like) => like.attributes[earlier] === like.attributes[key],
-        ),
+        sameColumn(index.columns.get(earlier)!, index.columns.get(key)!),
       )
     )
       continue;
@@ -182,16 +221,20 @@ export const nestedRecordChecks = (
     recordListsOf(element)
       .flatMap(({ steps, records }) => {
         const cousins = cousinsOf(likes, steps, records[0]?.name ?? "");
+        const recordCounts = countStringValues(records);
+        const cousinValues = indexedColumns(cousins).distinct;
+        const index = indexedColumns([...records, ...cousins]);
         return records.flatMap((record) => {
-          const key = recordKey(record, records, cousins, context.chars);
+          const key = recordKey(
+            record,
+            recordCounts,
+            cousinValues,
+            context.chars,
+          );
           if (key === undefined) return [];
           const at = [pointer, ...steps, "children", key.segment].join("/");
           const selected: { field: string; value: string }[] = [];
-          for (const name of checkedKeys(
-            record,
-            [...records, ...cousins],
-            key.key,
-          )) {
+          for (const name of checkedKeys(record, key.key, index)) {
             const value = record.attributes[name];
             if (typeof value !== "string") continue;
             const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;
