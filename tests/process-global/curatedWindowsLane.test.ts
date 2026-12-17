@@ -98,10 +98,11 @@ describe("curated Windows test lane", () => {
     );
   });
 
-  it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
+  it("keeps Ghidra transport and MCP regressions in the Windows lane", async () => {
     const paths = [
       "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
       "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+      "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
     ];
     expect(await explicitPaths("windows")).toEqual(
       expect.arrayContaining(paths),

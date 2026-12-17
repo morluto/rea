@@ -69,7 +69,6 @@ const octalField = (
   width: number,
   field: string,
 ): Result<number, MacosPkgParseError> => {
-  // Node ASCII decoding would mask the high bit before the octal check.
   const text = header.toString("latin1", start, start + width);
   if (!/^[0-7]+$/u.test(text))
     return err(

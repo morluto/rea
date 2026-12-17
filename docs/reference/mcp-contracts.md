@@ -56,6 +56,25 @@ retained reference that the session cannot resolve is refused with
 `invalid_request` and `details.reason: "missing"`; import the bundle that
 holds it, then retry.
 
+For a large comparison, set `detail: "summary"` to receive the comparison status,
+counts, source manifest IDs, and the number of retained change rows. Pass
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
+Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
+for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
+for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
+`compare-artifacts --detail summary --evidence_output PATH` and saves complete
+Evidence and both source inventories in the bundle. Complete delivery is the
+default in both interfaces.
+
+For Evidence bundles, set `detail: "summary"` on `compare_bundles` to receive
+the status, bundle digests, counts, and retained comparison ID. Use that ID in
+`inspect_analysis_view` with `view: {kind: "bundle-comparison", offset: 0, limit: 20}`
+to read exact changes. One-sided membership remains unresolved. Read or export
+the complete Evidence through the same retained-record tools.
+For the CLI's `compare` command, use
+`--filter-output 'status,summary,changes[0,3]'` to select counts and three rows
+from the JSON result.
+
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
 summary. File-local records take precedence over the session lookup. Unrelated
@@ -109,6 +128,12 @@ selection. The compact input schema can omit nested shapes and parameter
 descriptions. Refreshing the catalog does not restore those missing shapes; do
 not invent selectors from an opaque object declaration.
 
+For repeated pages, call `import_evidence_bundle` once with its `path` if the
+tool is available and the whole bundle belongs in this investigation. Then page
+the same `evidence_id` with `source.kind: "retained-evidence"`. Otherwise use
+`source.kind: "evidence-file"`. Each file-backed page reads and authenticates
+the bundle again.
+
 Text pages use UTF-16 code units; row pages count the selected retained
 collection. Source coverage and retained-page coverage remain distinct. A
 source's null or unavailable collection stays unknown, while an exhausted
@@ -116,6 +141,14 @@ partial inventory does not prove that unexamined branches contain no matches.
 Likewise, a returned text page does not establish the whole parent's length
 unless the result reports that extent or exhaustion. Paging reuses completed
 Evidence and does not establish current live state.
+
+When you need the complete JSON of one retained record and the MCP client can
+read resources, use `resources/read` with its `complete-evidence` link or
+`rea://evidence/<evidence_id>`. One read returns the same JSON as joining
+every `evidence-json` page. If the connection budget prevents a complete
+read, run the `inspect_analysis_view` call in `error.data.next`. Continue
+from `coverage.next_offset` to read later pages. For selected facts, use the
+producer’s views.
 
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when
@@ -1361,8 +1394,11 @@ missing from the complete inventory; it is not an implicit unavailable entry.
 For `analyze_javascript_application` and `capture_process_scenario`, discovery
 checks whether REA can supervise a child process. This can run `ps` on Linux,
 check the selected packaged helper or Swift toolchain on macOS, or inspect the
-Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
-application. A successful check cannot guarantee the next launch will work.
+Windows helper for the JavaScript worker. On Linux and macOS, capture also needs a loadable native
+terminal module. Discovery does not compile Swift, open a terminal or run the
+selected application. A successful check cannot guarantee the next launch will work.
+If only the terminal module is missing, static JavaScript analysis and
+`compare_process_captures` remain available.
 
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
@@ -2644,6 +2680,12 @@ call can use the returned arguments contract. Output schemas, when the
 selected profile lists them, remain in `tools/list`. Search defaults to three results, allows up to
 20 per page, and returns `total_matches` and `next_offset`. Exact names preserve
 request order and reject unknown or excluded names before loading anything.
+
+Use `{"load": false}` with a search to preview candidate names and descriptions.
+The preview's `loaded_count` reports the tools already available on the connection.
+Call the discovery tool again with the exact names of the tools you want to
+load. A normal search loads the matching page in one call.
+
 Search ranks tools that match all words first, then partial matches by matched
 word count, name matches, and canonical name; try fewer or different keywords
 when no word matches.

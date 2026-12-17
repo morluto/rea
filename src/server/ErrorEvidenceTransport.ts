@@ -84,11 +84,6 @@ interface InFlightMcpRequest {
   tracksToolList: boolean;
   toolListCursor?: string;
   completion?: AbortController;
-  /**
-   * True once this owner's reply has entered send(). Cancellation must not
-   * drop the id before that send settles, or the reply would clear whichever
-   * request reused the id.
-   */
   replySettling: boolean;
 }
 
@@ -286,8 +281,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       tracksToolList: false,
       replySettling: false,
     };
-    // Reserve the id before any await. A prompt, ping, or other method with
-    // no method map is still in flight and must not share its id.
     this.inFlight.set(message.id, owner);
     const schema = discoveryRequestSchema(message.method);
     const result = schema?.["~standard"].validate(message);
@@ -481,10 +474,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
   }
 
-  /**
-   * Finish the tool that owns this reply. A non-tool reply must not finish a
-   * tool merely because that tool's id is still, or newly, in the map.
-   */
   private toolRequestForReply(
     id: RequestId | undefined,
     owner: InFlightMcpRequest | undefined,

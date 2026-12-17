@@ -223,9 +223,10 @@ it.each([
     }),
 );
 
-it("preserves unexpected full-candidate bundle validation faults and leaves import state unchanged", async () =>
+it("preserves unexpected combined candidate validation faults and leaves import state unchanged", async () =>
   withHarness(async ({ session }) => {
     const source = new InvestigationRecords();
+    expect(session.recordEvidence(processEvidence()).ok).toBe(true);
     const created = source.recordUnknown(unknownInput("Imported history"));
     if (!created.ok) throw created.error;
     const bundle = source.exportEvidenceBundle();
@@ -241,6 +242,24 @@ it("preserves unexpected full-candidate bundle validation faults and leaves impo
     expect(() => session.importEvidenceBundle(bundle)).toThrow(failure);
     expect(session.exportEvidenceBundle()).toEqual(before);
   }));
+
+it("reuses the committed bundle on the first read after importing Unknown history", () => {
+  const source = new InvestigationRecords();
+  const created = source.recordUnknown(unknownInput("Imported history"));
+  if (!created.ok) throw created.error;
+  const incoming = source.immutableEvidenceBundle();
+  const records = new InvestigationRecords();
+  expect(records.recordEvidence(processEvidence()).ok).toBe(true);
+  const build = vi.spyOn(evidenceBundleDomain, "createImmutableEvidenceBundle");
+  onTestFinished(() => build.mockRestore());
+
+  expect(records.mergeEvidenceBundle(incoming).ok).toBe(true);
+  const afterImport = build.mock.calls.length;
+  expect(afterImport).toBeGreaterThan(0);
+  const exported = records.immutableEvidenceBundle();
+  expect(exported.unknowns).toEqual([created.value]);
+  expect(build.mock.calls).toHaveLength(afterImport);
+});
 
 it("authenticates derived and mutation Evidence before committing recordWithUnknown", async () =>
   withHarness(async ({ session }) => {

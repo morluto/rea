@@ -10,10 +10,51 @@ import {
   allocateByDuration,
   parseTestDurations,
   readTestDurations,
+  readTestHistory,
   scheduleWall,
 } from "../../ciTestSequencer.js";
 
 describe("CI test history", () => {
+  it("uses median file costs across trusted reports with partial samples", async () => {
+    const root = await createTestTempDirectory("rea-ci-sequencer-");
+    expect(await readTestHistory(root, root)).toBeUndefined();
+    const sample = (name: string, durationMs: number) => ({ name, durationMs });
+    const writeReport = async (
+      slot: string,
+      files: ReturnType<typeof sample>[],
+      success = true,
+    ) => {
+      const directory = join(root, slot);
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, "test-results.json"),
+        JSON.stringify({ version: 1, success, files }),
+      );
+    };
+    const unstable = "tests/unstable.test.ts";
+    const older = "tests/older.test.ts";
+    const newest = "tests/new.test.ts";
+    await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
+    await writeReport("previous-2", [sample(unstable, 30), sample(older, 60)]);
+    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 30],
+        [newest, 24],
+        [older, 50],
+      ]),
+    );
+
+    await writeReport("previous-2", [sample(unstable, 50)], false);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 460],
+        [newest, 24],
+        [older, 40],
+      ]),
+    );
+  });
+
   it("uses only successful in-root file durations", () => {
     const root = resolve("/workspace/rea");
     const durations = parseTestDurations(
