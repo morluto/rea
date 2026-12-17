@@ -51,11 +51,14 @@ An exhausted page does not establish absence from unselected records.
 
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
-observe new bytes. The inspection tool's default `detail: "complete"` preserves
-existing inline delivery. For CLI use, save complete inspection JSON and pass
-it as inline Evidence to `inspect-analysis-view`; the same summary and capture
-page contracts apply. If a single complete record exceeds the page budget,
-export the retained Evidence to read that record in full.
+observe new bytes. With `detail` omitted, the inspection tool returns complete
+Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. For CLI use,
+request `--detail complete`, save the inspection JSON, and pass it as inline
+Evidence to `inspect-analysis-view`. Use `--detail summary --evidence_output FILE`
+to save a bundle and print a compact summary. If a single complete record
+exceeds the page budget, export the retained Evidence to read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record

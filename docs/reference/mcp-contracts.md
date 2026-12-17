@@ -1199,10 +1199,13 @@ characters. Summaries report the selected artifact's identity, validation,
 available counts, decoded WAT digest/length and exact tool profile. Runtime
 execution and network acquisition remain `not-performed`. A valid WAT digest
 is checked at the owning model boundary for current output and portable input.
-The original producer still returns complete Evidence by default. When its
-complete MCP reply exceeds the frame, use the exact reported retained
-reference with these views, or export the complete source. Views do not run
-WABT again and do not turn decoded WAT into original source.
+With `detail` omitted, the original producer returns complete Evidence inline
+when it fits the [agent result budget](limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Request
+`detail: "complete"` for the full result. When a complete MCP reply exceeds
+the frame, follow the reported recovery. Use any retained reference it
+provides with these views or to export the complete source. Views do not
+run WABT again and do not turn decoded WAT into original source.
 For counts, validation and WAT identity, select `detail: "summary"` on the first
 `inspect_wasm_artifact` call. It retains the original complete source without
 attempting oversized delivery, and returns the same summary with an exact
