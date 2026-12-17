@@ -4,7 +4,7 @@ import {
   runOwnedCommand,
 } from "../dist/process/OwnedCommand.js";
 import { prepareProcessOwnershipInspection } from "../dist/process/ProcessOwnershipObservation.js";
-import { resolveWindowsProviderExecutable } from "../dist/composition/resolveWindowsProviderExecutable.js";
+import { resolveWindowsProviderExecutable } from "../dist/process/resolveWindowsProviderExecutable.js";
 import { windowsPathCandidates } from "../dist/process/executableSearch.js";
 import { isRegularFileSync } from "../dist/filesystem/regularFileProbe.js";
 import { snapshotEnvironment } from "../dist/process/snapshotEnvironment.js";
