@@ -11,7 +11,7 @@ import {
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
-import { elf } from "../../../src/domain/binaryTarget.fixture.js";
+import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { ghidraInstallationHost } from "./ghidraMcpHarness.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
@@ -30,8 +30,8 @@ it.each([0, 1])(
   async (cancelledIndex) => {
     const target = await createTestTempFile(
       "rea-shared-startup-mcp-",
-      "target.elf",
-      elf(2, 1, 62, { type: 2 }),
+      "target.exe",
+      pe(0x8664),
     );
     const ghidraStartup = phaseGate();
     const admitted = [phaseArrival(), phaseArrival()];
@@ -117,7 +117,7 @@ it.each([0, 1])(
         name: "open_binary",
         arguments: { path: target, provider_id: "ghidra" },
       });
-      expect(opened.isError).not.toBe(true);
+      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
       for (const [index, controller] of controllers.entries()) {
         const call = mcp.callTool(
           { name: "list_strings", arguments: {} },
