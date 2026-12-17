@@ -38,10 +38,6 @@ describe("artifact manifest projection", () => {
       },
     );
     const bundle = createImmutableEvidenceBundle([record]);
-    expect(evidenceBundleForTarget(bundle, targetDigest, "immutable")).toBe(
-      bundle,
-    );
-    expect(evidenceBundleForTarget(bundle, targetDigest)).not.toBe(bundle);
     expect(bundle.artifacts).toEqual([
       {
         digest: { sha256: targetDigest },
@@ -237,13 +233,6 @@ describe("evidenceBundleForTarget", () => {
       ),
     );
     const projected = evidenceBundleForTarget(bundle, targetDigest);
-    const immutable = createImmutableEvidenceBundle(
-      bundle.records,
-      bundle.unknowns,
-    );
-    expect(
-      evidenceBundleForTarget(immutable, targetDigest, "immutable"),
-    ).toEqual(projected);
     expect(parseEvidenceBundle(projected)).toEqual(
       createEvidenceBundle([first.evidence, update], [first.unknown, resolved]),
     );

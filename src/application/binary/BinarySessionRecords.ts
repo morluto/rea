@@ -282,7 +282,6 @@ export abstract class BinarySessionRecords {
         : evidenceBundleForTarget(
             this.#records.immutableEvidenceBundle(),
             target.sha256,
-            "immutable",
           ),
     );
   }
