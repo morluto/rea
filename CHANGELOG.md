@@ -481,6 +481,8 @@
 
 - Keep caller cancellation from being lost during a capture delay or replaced by a late Playwright result. [#19650](https://github.com/morluto/rea/pull/19650). Thanks @ShuaixinHuang01.
 
+- Exclude jobs with no observed runner start from CI queue and execution timing aggregates, while retaining their original timestamps.
+
 - Preserve browser network completions and reported durations when the request start is outside the supported timestamp range.
 
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
