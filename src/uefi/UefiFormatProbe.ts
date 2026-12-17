@@ -2,7 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
 import { recognizesArtifactPrefix } from "../domain/artifactFormatRecognition.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { imageRegion, type ScanRegion } from "./UefiBytes.js";
 import { scanFirmwareVolumes } from "./FirmwareVolume.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
@@ -61,8 +61,7 @@ export async function probeUefiFlashImage(
   known?: UefiFlashProbeKnownInput,
 ): Promise<boolean> {
   const throwIfCancelled = (): void => {
-    if (signal?.aborted === true)
-      throw cancelledBy("resolve_binary_target", signal);
+    if (isAborted(signal)) throw cancelledBy("resolve_binary_target", signal);
   };
   throwIfCancelled();
   const size = known?.fileSize ?? (await handle.stat()).size;

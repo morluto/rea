@@ -288,3 +288,45 @@ it("refuses a frozen branch that moved after the candidate was selected", async 
     verifyFrozenReleaseBranch(api(parent), branch, source),
   ).rejects.toThrow("branch moved");
 });
+
+it("binds the annotated release object to the tag ref before trusting its commit", async () => {
+  const inspect = (sha: string) =>
+    inspectGithubRelease(
+      async (path) => {
+        if (path === "releases/tags/" + versionTag)
+          return Response.json({ tag_name: versionTag, draft: false });
+        if (path === "git/ref/tags/" + versionTag)
+          return Response.json({
+            ref: "refs/tags/" + versionTag,
+            object: { type: "tag", sha: parent },
+          });
+        expect(path).toBe("git/tags/" + parent);
+        return Response.json({ sha, object: { type: "commit", sha: source } });
+      },
+      versionTag,
+      source,
+    );
+  await expect(inspect(parent)).resolves.toBe(true);
+  await expect(inspect("c".repeat(40))).rejects.toThrow(
+    "annotated release tag identity",
+  );
+});
+
+it("rejects an array-valued main SHA before invoking git", async () => {
+  let called = false;
+  await expect(
+    requireCurrentMainCheckpoint(
+      async () => {
+        called = true;
+        return source;
+      },
+      async () =>
+        Response.json({
+          ref: "refs/heads/main",
+          object: { type: "commit", sha: [source] },
+        }),
+      source,
+    ),
+  ).rejects.toThrow("Expected a full release commit SHA");
+  expect(called).toBe(false);
+});

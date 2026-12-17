@@ -27,6 +27,8 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import { OwnedMcpStdioTransport } from "../../../src/process/OwnedMcpStdioTransport.js";
+import { LinuxOwnedProcessPrerequisiteError } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
@@ -550,35 +552,48 @@ describe("production MCP doctor output", () => {
     });
   });
 
+  const refusedCatalog = { healthy: false, server: { name: "probe-fixture" } };
   it.each([
-    { name: "report", args: ["--json"] },
-    { name: "full-output envelope", args: ["--json", "--full-output"] },
-    { name: "validation error", args: ["--json", "--unknown"] },
-  ])("indents $name JSON only for a terminal stdout", async ({ args }) => {
-    const render = (stdoutIsTerminal: boolean) =>
-      runProductionMcpDoctorCli(args, {
-        dispatcherPath: resolve("tests/fixtures/mcpDoctorExit.mjs"),
-        packageRoot: process.cwd(),
-        stdoutIsTerminal,
-      });
-    const [redirected, terminal] = await Promise.all([
-      render(false),
-      render(true),
-    ]);
+    { name: "report", args: ["--json"], expected: refusedCatalog },
+    {
+      name: "full-output envelope",
+      args: ["--json", "--full-output"],
+      expected: { ok: false, error: refusedCatalog },
+    },
+    {
+      name: "validation error",
+      args: ["--json", "--unknown"],
+      expected: { code: "VALIDATION_ERROR" },
+    },
+  ])(
+    "indents $name JSON only for a terminal stdout",
+    async ({ args, expected }) => {
+      const render = (stdoutIsTerminal: boolean) =>
+        runProductionMcpDoctorCli(args, {
+          dispatcherPath: resolve("tests/fixtures/mcpStartupProbeChild.mjs"),
+          packageRoot: process.cwd(),
+          stdoutIsTerminal,
+        });
+      vi.stubEnv("REA_MCP_PROBE_MODE", "refuse-list");
+      const [redirected, terminal] = await Promise.all([
+        render(false),
+        render(true),
+      ]).finally(() => vi.unstubAllEnvs());
 
-    expect(redirected.output.split("\n")).toHaveLength(2);
-    expect(redirected.output.endsWith("\n")).toBe(true);
-    expect(terminal.output).toContain('\n  "');
-    const withoutDuration = (output: string): unknown => {
-      const value = JSON.parse(output) as { meta?: { duration?: string } };
-      if (value.meta) delete value.meta.duration;
-      return value;
-    };
-    expect(withoutDuration(redirected.output)).toEqual(
-      withoutDuration(terminal.output),
-    );
-    expect(redirected.exitCode).toBe(terminal.exitCode);
-  });
+      expect(redirected.output.split("\n")).toHaveLength(2);
+      expect(redirected.output.endsWith("\n")).toBe(true);
+      expect(terminal.output).toContain('\n  "');
+      const withoutDuration = (output: string): unknown => {
+        const value = JSON.parse(output) as { meta?: { duration?: string } };
+        if (value.meta) delete value.meta.duration;
+        return value;
+      };
+      const compact = withoutDuration(redirected.output);
+      expect(compact).toMatchObject(expected);
+      expect(compact).toEqual(withoutDuration(terminal.output));
+      expect([redirected.exitCode, terminal.exitCode]).toEqual([1, 1]);
+    },
+  );
 });
 
 describe("production MCP doctor probe validation", () => {
@@ -700,6 +715,37 @@ describe("production MCP doctor probe validation", () => {
 });
 
 describe("production MCP doctor child lifecycle", () => {
+  it("shows compatible ps recovery when Linux rejects the process-table flags", async () => {
+    const failure = Object.assign(
+      new Error("/bin/ps: unrecognized option: x"),
+      {
+        code: 1,
+      },
+    );
+    const start = vi
+      .spyOn(OwnedMcpStdioTransport.prototype, "start")
+      .mockRejectedValueOnce(
+        new LinuxOwnedProcessPrerequisiteError(failure, { missing: false }),
+      );
+    try {
+      const result = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpDoctorExit.mjs")],
+        cwd: process.cwd(),
+        environment: { ...process.env },
+      });
+      expect(result.healthy).toBe(false);
+      const transport = result.checks.find(({ name }) => name === "transport");
+      expect(transport?.detail).toContain("/bin/ps: unrecognized option: x");
+      expect(transport?.detail).toContain(
+        "Install your distribution's procps or procps-ng package",
+      );
+      expect(result.server).toBeNull();
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("captures startup exit diagnostics", async () => {
     const result = await runCachedMcpDoctor({
       command: process.execPath,

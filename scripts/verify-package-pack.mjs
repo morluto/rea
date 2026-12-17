@@ -8,6 +8,7 @@ import { parseTarListing } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
+  packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
 } from "./lib/plugin-package.mjs";
@@ -65,10 +66,10 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     ["--omit=dev", "--no-audit", "--no-fund"],
     { cwd: stagingDirectory },
   );
-  const platformPackages = pluginPlatformPackages(shrinkwrap);
+  const missing = [];
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);
-  for (const locked of platformPackages) {
+  for (const locked of pluginPlatformPackages(shrinkwrap)) {
     const destination = join(stagingDirectory, locked.path);
     if (
       await access(destination).then(
@@ -80,29 +81,19 @@ export async function verifyPackagePack({ root, workspace, commands }) {
       )
     )
       continue;
-    const [archive] = JSON.parse(
-      (
-        await commands.execNpm(
-          [
-            "pack",
-            "--ignore-scripts",
-            "--json",
-            "--pack-destination",
-            platformDirectory,
-            `${locked.name}@${locked.version}`,
-          ],
-          { cwd: platformDirectory },
-        )
-      ).stdout,
-    );
-    if (archive.integrity !== locked.integrity)
-      throw new Error(
-        `Plugin platform archive differs from the lock: ${locked.name}`,
-      );
+    missing.push(locked);
+  }
+  const archives = await packPluginPlatforms(
+    missing,
+    platformDirectory,
+    commands,
+  );
+  for (const { path, filename } of archives) {
+    const destination = join(stagingDirectory, path);
     await mkdir(destination, { recursive: true });
     await commands.exec("tar", [
       "-xzf",
-      join(platformDirectory, archive.filename),
+      join(platformDirectory, filename),
       "-C",
       destination,
       "--strip-components=1",

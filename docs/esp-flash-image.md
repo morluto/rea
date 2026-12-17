@@ -14,6 +14,12 @@ headers, segments, integrity and descriptors appear in the root
 `bootloader_common_loader.c`, `bootloader_utility.c` and each chip's
 `esp_rom_caps.h`).
 
+A download can end after the application and before the end of its
+partition. When the decoder reaches the checksum and any declared
+appended SHA-256 in a short partition, the inventory reports how many
+bytes it found through that point. This describes the captured range.
+Check integrity separately. A later signature sector may be missing.
+
 ## Recognition
 
 A file is a flash image when REA finds a partition table in the entry

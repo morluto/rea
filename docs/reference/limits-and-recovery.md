@@ -728,6 +728,13 @@ byte allowance"). This release has no runtime override for them. Regular file by
 `artifact_limits.expanded_bytes`. See
 [Linux romfs images](../guides/firmware/romfs-images.md).
 
+Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
+The PEF section count allowance is 256 sections. The PEF loader section read
+allowance is 8388608 bytes (8 MiB). This release has no runtime override for
+them. Inline loader arrays retain at most 256 imported libraries, 1024 imported
+symbols, and 1024 exported symbols, recording omitted counts in metadata and
+limitations. See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md).
+
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
 table is read.

@@ -1,6 +1,6 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
@@ -12,8 +12,7 @@ import {
   ghidraInstallationHost,
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import { fileURLToPath } from "node:url";
+import { launchOwnedGhidraFixture } from "../../fixtures/ghidraRuntime.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
@@ -245,37 +244,7 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
         platform: process.platform,
         startupTimeoutMs: 5000,
         launcher: {
-          launch: async (launch) => {
-            const projectRoot = join(launch.runtimeRoot, "project");
-            await mkdir(projectRoot);
-            const child = await spawnOwnedProviderProcess({
-              command: process.execPath,
-              arguments: [
-                fileURLToPath(
-                  new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
-                ),
-              ],
-              runId: launch.runId,
-              env: {
-                REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-                  endpointPath: launch.endpointPath,
-                  token: launch.token,
-                  runId: launch.runId,
-                  providerVersion: launch.providerVersion,
-                  profileDigest: launch.profileDigest,
-                  targetSha256: launch.targetSha256,
-                  transport: launch.transport,
-                }),
-              },
-            });
-            return ok({
-              ...child,
-              ownsProcessLifetime: true as const,
-              projectRoot,
-              ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
-              scriptLogPath: join(launch.runtimeRoot, "script.log"),
-            });
-          },
+          launch: launchOwnedGhidraFixture,
         },
       }),
   );
