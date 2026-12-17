@@ -350,6 +350,8 @@
 
 - Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
 
+- Coalesce pending triage label runs for repeated title checks on the same pull request revision.
+
 - Run real packet capture and signal recording checks on GitHub-hosted Linux ARM64 to reduce runner waits.
 
 - Cancel superseded native MCP registration runs for the same pull request.
