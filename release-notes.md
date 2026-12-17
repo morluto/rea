@@ -1788,6 +1788,7 @@
 * **domain:** pin hexadecimal literal spelling ([#19630](https://github.com/morluto/rea/issues/19630)) ([fdd738d](https://github.com/morluto/rea/commit/fdd738d184a7e6e5ec599d327972caeaf4bb047c))
 * **dwarf:** compare explicit defaults and evidence identity across CLI and MCP ([#19849](https://github.com/morluto/rea/issues/19849)) ([f60cfa7](https://github.com/morluto/rea/commit/f60cfa7564587c315d08db8ada134d5d17ae52a7))
 * **electron:** isolate active provider lifecycle tests ([#5116](https://github.com/morluto/rea/issues/5116)) ([e0fc18b](https://github.com/morluto/rea/commit/e0fc18be09f5d85a93608b025abf19d2736884c9))
+* **electron:** reuse fuse architecture coverage across adapters ([#20657](https://github.com/morluto/rea/issues/20657)) ([64e8658](https://github.com/morluto/rea/commit/64e8658521ddd6edbb1e5693428457b42f6e408e))
 * **elf:** compare kernel build config evidence across CLI and MCP ([#19961](https://github.com/morluto/rea/issues/19961)) ([3a98825](https://github.com/morluto/rea/commit/3a988251f6f92fd6f87d9b0bb06a7e2b7df9d7ea))
 * **elf:** compare note evidence and recovery across CLI and MCP ([#20483](https://github.com/morluto/rea/issues/20483)) ([b058e86](https://github.com/morluto/rea/commit/b058e864411fcfa4bb102e298624137399d8e78b))
 * **elf:** compare unwind range evidence across CLI and MCP ([#19803](https://github.com/morluto/rea/issues/19803)) ([3dc0bce](https://github.com/morluto/rea/commit/3dc0bce2e3041dc8b80018c4a170d18a4eca8d37))
