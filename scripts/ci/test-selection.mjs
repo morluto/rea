@@ -1,6 +1,9 @@
 import { matchesGlob, posix } from "node:path";
 
-import { projectForTest } from "../lib/test-projects.mjs";
+import {
+  LINUX_X64_BUILT_TEST_FILES,
+  projectForTest,
+} from "../lib/test-projects.mjs";
 import { SHARED_BOUNDARY } from "./scopes.mjs";
 
 const SELECTION_CAP = 400;
@@ -523,8 +526,29 @@ export function parseTestSelection(value) {
   return plan;
 }
 
+export function linuxX64TestShards(tier, plan) {
+  if (tier !== "fast") return [];
+  const shards = testShards(tier, plan);
+  if (plan.mode === "full") return shards.slice(-1);
+  return plan.files.some((path) => LINUX_X64_BUILT_TEST_FILES.includes(path))
+    ? shards
+    : [];
+}
+
+export function planFastBuiltShard(shard) {
+  const selection = { mode: "full" };
+  const shards = testShards("fast", selection);
+  const index = shards.indexOf(shard);
+  if (index < 0) throw new Error(`Invalid fast built shard: ${shard ?? ""}`);
+  if (linuxX64TestShards("fast", selection).includes(shard))
+    return { architecture: "x64" };
+  return { architecture: "arm64", shard: `${index + 1}/${shards.length - 1}` };
+}
+
 const shardsOf = (count) =>
   Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
 
-export const testShards = (_tier, plan) =>
-  shardsOf(plan.mode === "selected" ? plan.shards : 12);
+export function testShards(tier, plan) {
+  if (plan.mode === "selected") return shardsOf(plan.shards);
+  return shardsOf(tier === "fast" ? 10 : 12);
+}
