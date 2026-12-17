@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   explicitValuesOccurIn,
   redactExplicitText,
@@ -554,7 +555,7 @@ const budgetFailurePartialEvidence = async (
   if (summary === undefined) return failure;
   const details = found.failure.details as JsonObject;
   const retained =
-    input.signal.aborted || found.failure.code === "cancelled"
+    isAborted(input.signal) || found.failure.code === "cancelled"
       ? undefined
       : await retainOverBudgetEvidence(
           found.partial,
@@ -621,7 +622,7 @@ const retainOverBudgetFailure = async (
     invocation.retention === undefined ||
     invocation.hasFilterOutput === true ||
     input.detail === "complete" ||
-    input.signal.aborted
+    isAborted(input.signal)
   )
     return failure;
   const document = readCliErrorDocument(failure);
@@ -879,7 +880,7 @@ const publishFailurePartialEvidence = async (
   input: CliEvidencePublication,
 ): Promise<JsonValue> => {
   if (
-    input.signal.aborted ||
+    isAborted(input.signal) ||
     !isRecord(failure) ||
     failure.code === "cancelled" ||
     !isRecord(failure.details) ||

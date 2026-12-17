@@ -7,6 +7,8 @@ import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
 
 import {
   classifyFailure,
+  isEligibleMainRun,
+  pullRequestBaseSha,
   readStaticCheckArtifact,
   selectStaticCheckArtifact,
   type CiRun,
@@ -58,6 +60,23 @@ const run = (overrides: Partial<CiRun> = {}) =>
     ],
     ...overrides,
   });
+it("requires string commit identities for main and pull request attribution", () => {
+  const main = { ...run({ event: "push", head_branch: "main" }) };
+  expect(isEligibleMainRun(main, "main", "owner/rea")).toBe(true);
+  expect(
+    isEligibleMainRun({ ...main, head_sha: [sha("a")] }, "main", "owner/rea"),
+  ).toBe(false);
+  const pull = { ...run() };
+  expect(pullRequestBaseSha(pull, "owner/rea")).toBe(sha("b"));
+  const base = { repo: { full_name: "owner/rea" }, sha: [sha("b")] };
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [{ base }] }, "owner/rea"),
+  ).toBeNull();
+  expect(
+    pullRequestBaseSha({ ...pull, pull_requests: [null] }, "owner/rea"),
+  ).toBeNull();
+});
+
 const job = (overrides: Partial<CiJob> = {}) => ({
   name: "Static checks",
   status: "completed",
@@ -388,9 +407,11 @@ it("reports live CI failures that fall outside the timing sample once per attemp
         throw new Error("timed out listing unavailable");
       const failure = { ...run(), created_at: createdAt };
       return {
-        total_count: 5,
+        total_count: 7,
         workflow_runs: [
           failure,
+          { ...failure, id: 51, created_at: "2027-02-30T00:00:00Z" },
+          { ...failure, id: 52, created_at: { toString: null, valueOf: null } },
           { ...failure, id: 21, run_attempt: 2 },
           { ...failure, id: 30, repository: { full_name: "another/rea" } },
           { ...failure, id: 31, created_at: "2026-12-15T11:59:59.000Z" },
@@ -939,5 +960,28 @@ it("rejects coerced artifact IDs before attempting a download", async () => {
       }),
     ).rejects.toThrow("artifact ID must be a positive integer");
     expect(requested).toBe(false);
+  }
+});
+
+it("marks inconsistent live failure inventories partial without losing usable runs", async () => {
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const failure = { ...run(), created_at: createdAt };
+  for (const page of [
+    { total_count: 0, workflow_runs: [failure] },
+    { total_count: "1", workflow_runs: [failure] },
+    { total_count: 2, workflow_runs: [failure, failure] },
+    { total_count: 1, workflow_runs: [failure] },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        return endpoint.includes("status=failure")
+          ? page
+          : { total_count: 0, workflow_runs: [] };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", createdAt);
+    expect(index.runs.map(({ id }) => id)).toEqual([10]);
+    expect(index.truncated).toBe(page.total_count !== 1);
   }
 });

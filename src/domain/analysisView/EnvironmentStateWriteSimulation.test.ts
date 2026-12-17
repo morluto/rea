@@ -1208,41 +1208,61 @@ describe("reads named as serving names them", () => {
     });
   });
 
-  it("ties a create named plainly to the encoded collection serving creates it in", () => {
-    const linked = (id: number, org: string, name: string) => ({
-      id,
-      name,
-      href: `/orgs/${org}/books/${String(id)}`,
-    });
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/orgs/%61cme1/books", [linked(1, "acme1", "Alpha")]],
-      ["GET", "/api/orgs/beta2/books", [linked(2, "beta2", "Beta")]],
-      ["GET", "/api/orgs/%61cme1/books/1", linked(1, "acme1", "Alpha")],
-      ["GET", "/api/orgs/beta2/books/2", linked(2, "beta2", "Beta")],
-      [
-        "POST",
-        "/api/orgs/acme1/books",
-        linked(3, "acme1", "Gamma"),
-        201,
-        { name: "Gamma" },
-      ],
-      ["GET", "/api/orgs/acme1/books/3", linked(3, "acme1", "Gamma")],
-      [
-        "POST",
-        "/api/orgs/beta2/books",
-        linked(4, "beta2", "Delta"),
-        201,
-        { name: "Delta" },
-      ],
-    ];
-    const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
-      "sibling-variance",
-    ]);
-    expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
-      served: true,
-      collection: "/api/orgs/%61cme1/books",
-    });
-  });
+  it.each(["populated", "empty"])(
+    "ties a plainly named create to the encoded collection from %s lists",
+    (initial) => {
+      const linked = (id: number, org: string, name: string) => ({
+        id,
+        name,
+        href: `/orgs/${org}/books/${String(id)}`,
+      });
+      const rows: TimedCaptureRow[] = [
+        ...Array.from(
+          { length: initial === "empty" ? 4 : 1 },
+          (): TimedCaptureRow[] => [
+            [
+              "GET",
+              "/api/orgs/%61cme1/books",
+              initial === "empty" ? [] : [linked(1, "acme1", "Alpha")],
+            ],
+            ["GET", "/api/orgs/beta2/books", [linked(2, "beta2", "Beta")]],
+          ],
+        ).flat(),
+        ...(initial === "empty"
+          ? []
+          : [
+              [
+                "GET",
+                "/api/orgs/%61cme1/books/1",
+                linked(1, "acme1", "Alpha"),
+              ] satisfies TimedCaptureRow,
+            ]),
+        ["GET", "/api/orgs/beta2/books/2", linked(2, "beta2", "Beta")],
+        [
+          "POST",
+          "/api/orgs/acme1/books",
+          linked(3, "acme1", "Gamma"),
+          201,
+          { name: "Gamma" },
+        ],
+        ["GET", "/api/orgs/acme1/books/3", linked(3, "acme1", "Gamma")],
+        [
+          "POST",
+          "/api/orgs/beta2/books",
+          linked(4, "beta2", "Delta"),
+          201,
+          { name: "Delta" },
+        ],
+      ];
+      const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
+        "sibling-variance",
+      ]);
+      expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
+        served: true,
+        collection: "/api/orgs/%61cme1/books",
+      });
+    },
+  );
 });
 
 describe("encoded parent spellings", () => {
