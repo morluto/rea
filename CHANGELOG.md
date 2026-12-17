@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Reuse sorted endpoint positions when building ELF unwind interval indexes.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -540,6 +538,8 @@
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
+
+- Reuse sorted endpoint positions when building ELF unwind interval indexes.
 
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
