@@ -1424,7 +1424,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/elfNotesCli.test.ts",
-        "resolves section note names from a compressed string table through the CLI",
+        "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
     typedFailures("tests/boundary/filesystem/elfNotes.test.ts"),
