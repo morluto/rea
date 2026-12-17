@@ -32,13 +32,29 @@ it.each([
   ],
   ["a..b.", [[{ key: "a" }, { key: "b" }]]],
   ["a,,b,", [[{ key: "a" }], [], [{ key: "b" }]]],
-  ["a, b.c", [[{ key: "a" }], [{ key: "b" }, { key: "c" }]]],
-  [
-    "a,\trows[0,2].name",
-    [[{ key: "a" }], [{ key: "rows" }, { start: 0, end: 2 }, { key: "name" }]],
-  ],
-])("parses %j", (expression, paths) => {
-  expect(parseOutputFilter(expression)).toEqual({ ok: true, value: paths });
+] as const)("parses %j", (expression, paths) => {
+  expect(parseOutputFilter(expression)).toEqual({
+    ok: true,
+    value: paths.map((literal) => ({ literal })),
+  });
+});
+
+it("keeps literal and separator interpretations of subsequent paths", () => {
+  expect(parseOutputFilter(" a, b.c,\t[0].name,. note")).toEqual({
+    ok: true,
+    value: [
+      { literal: [{ key: " a" }] },
+      {
+        literal: [{ key: " b" }, { key: "c" }],
+        afterSeparator: [{ key: "b" }, { key: "c" }],
+      },
+      {
+        literal: [{ key: "\t" }, { index: 0 }, { key: "name" }],
+        afterSeparator: [{ index: 0 }, { key: "name" }],
+      },
+      { literal: [{ key: " note" }] },
+    ],
+  });
 });
 
 it.each(["a[0", "a[0,1", "a[0],b[", "]a,[0"])(

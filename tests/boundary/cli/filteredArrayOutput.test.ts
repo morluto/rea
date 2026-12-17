@@ -86,6 +86,40 @@ it("selects fields after comma and space in CLI output", async () => {
   expect(JSON.parse(output)).toEqual({ name: "sample", source: "local" });
 });
 
+it("preserves exact whitespace keys in a multi-field filter", async () => {
+  const value = {
+    setting: "example",
+    " source": "literal source",
+    source: "ordinary source",
+    "\tnote": "literal note",
+    note: "ordinary note",
+    "user name": "Ada",
+  };
+  const output = await runFilteredCli(
+    value,
+    "json",
+    "setting, source,\tnote, user name",
+  );
+  expect(JSON.parse(output)).toEqual({
+    setting: "example",
+    " source": "literal source",
+    "\tnote": "literal note",
+    "user name": "Ada",
+  });
+});
+
+it("keeps a literal selector when an array record owns the exact key", async () => {
+  const value = [
+    { setting: 1, source: "ordinary" },
+    { setting: 2, " source": "literal", source: "ordinary" },
+  ];
+  const output = await runFilteredCli(value, "json", "setting, source");
+  expect(JSON.parse(output)).toEqual([
+    { setting: 1 },
+    { setting: 2, " source": "literal" },
+  ]);
+});
+
 it.each([
   ["rows[0].name", ["first"]],
   ["rows[1].name", ["second"]],
@@ -107,7 +141,7 @@ it("keeps index and open-ended selections consistent in JSON Lines", async () =>
   const output = await runFilteredCli(
     namedRowsDocument,
     "jsonl",
-    "rows[0].name,rows[-1,].name",
+    "rows[0].name, rows[-1,].name",
   );
   const records = parseJsonLines(output);
   expect(records.slice(0, -1)).toEqual([{ name: "first" }, { name: "third" }]);
