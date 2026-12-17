@@ -1823,6 +1823,37 @@ it("matches entry points by exact member case, reporting a case-only match", asy
   );
 });
 
+it("reports a case-only match for a directory's declared main before its index", async () => {
+  const files = {
+    "extension/out/package.json": JSON.stringify({ main: "./Start" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/Index.js": "exports.activate = () => {};",
+  };
+  const entry = packageJsonWithMain("./out/");
+  const missing = await parseFixtureReport(
+    await vsixWithMainFiles(entry, files),
+  );
+  expect(missing.entry_points.main).toEqual(missingOutEntryPoint());
+  expect(
+    missing.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([
+    VSIX_LIMITATIONS.entryPointCaseOnlyMatch(
+      "extension/out/Start",
+      "extension/out/start.js",
+    ),
+  ]);
+  const fallback = await parseFixtureReport(
+    await vsixWithMainFiles(entry, {
+      ...files,
+      "extension/out/index.js": "exports.activate = () => {};",
+    }),
+  );
+  expectResolvedMain(fallback, "extension/out/index.js");
+  expect(
+    fallback.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([]);
+});
+
 it("does not blame case when a malformed directory package.json stops main", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: packageJsonWithMain("./out"),
