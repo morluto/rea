@@ -10,15 +10,22 @@ export const boundedList = <T>(
   items: readonly T[],
   maximum: number,
   omitted = 0,
-): BoundedList<T> => ({
-  items: items.slice(0, maximum),
-  omitted: omitted + Math.max(0, items.length - maximum),
-});
+): BoundedList<T> => {
+  // A NaN or negative maximum retains nothing rather than, through slice's
+  // from-the-end indexing, almost everything with a miscounted remainder.
+  const retained = Number.isNaN(maximum) ? 0 : Math.max(0, maximum);
+  return {
+    items: items.slice(0, retained),
+    omitted: omitted + Math.max(0, items.length - retained),
+  };
+};
 
 export const byteBoundedList = <T>(
   items: readonly T[],
   maximumBytes: number,
 ): { items: T[]; omitted: number } => {
+  // A NaN byte maximum fits nothing; comparisons against it never break.
+  if (Number.isNaN(maximumBytes)) return { items: [], omitted: items.length };
   let bytes = 2;
   let kept = 0;
   for (const item of items) {

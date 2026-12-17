@@ -55,3 +55,18 @@ it("keeps the leading items whose compact JSON array fits the bytes", () => {
     omitted: 2,
   });
 });
+
+it("retains nothing when the maximum is not a usable count", () => {
+  for (const maximum of [Number.NaN, -1, -Infinity]) {
+    expect(boundedList([1, 2, 3], maximum)).toEqual({
+      items: [],
+      omitted: 3,
+    });
+    expect(byteBoundedList(["a", "b"], maximum)).toEqual({
+      items: [],
+      omitted: 2,
+    });
+  }
+  // An infinite maximum still retains everything.
+  expect(boundedList([1, 2], Infinity)).toEqual({ items: [1, 2], omitted: 0 });
+});
