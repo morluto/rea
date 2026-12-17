@@ -10,6 +10,7 @@ import { z } from "zod";
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import type { JsonKeyEncoder } from "./jsonSerialization.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 import {
   jsonValueByteLength,
@@ -270,9 +271,12 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
-const evidenceIdIssue = (record: EvidenceSchemaValue) => {
+const evidenceIdIssue = (
+  record: EvidenceSchemaValue,
+  keys?: JsonKeyEncoder,
+) => {
   const { evidence_id: evidenceId, ...withoutId } = record;
-  if (computeEvidenceId(withoutId) === evidenceId) return undefined;
+  if (computeEvidenceId(withoutId, keys) === evidenceId) return undefined;
   return {
     code: "custom" as const,
     path: ["evidence_id"],
@@ -502,8 +506,11 @@ export const evidenceSemanticContent = (
   evidence_links: evidence.evidence_links,
 });
 
-const computeEvidenceId = (evidence: EvidenceWithoutId): string =>
-  `ev_${digestCanonicalValue(evidenceSemanticContent(evidence), "Evidence")}`;
+const computeEvidenceId = (
+  evidence: EvidenceWithoutId,
+  keys?: JsonKeyEncoder,
+): string =>
+  `ev_${digestCanonicalValue(evidenceSemanticContent(evidence), "Evidence", keys)}`;
 
 export const parseEvidence = (input: unknown): Evidence => {
   const immutable =
@@ -587,11 +594,12 @@ export const immutableEvidence = (input: unknown): Evidence => {
 export const authenticateParsedEvidence = (
   record: Evidence,
   seal: boolean,
+  keys?: JsonKeyEncoder,
 ): Evidence => {
   const immutable = immutableEvidenceSnapshots.get(record);
   if (immutable !== undefined) return immutable;
   admitEvidenceRecordFormat(record);
-  const issue = evidenceIdIssue(record);
+  const issue = evidenceIdIssue(record, keys);
   if (issue !== undefined) throw new z.ZodError([issue]);
   if (!seal) return record;
   return rememberImmutableEvidence(freezeOwnedJsonTreeSnapshot(record));

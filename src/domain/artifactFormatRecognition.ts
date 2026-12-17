@@ -5,6 +5,7 @@ import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
+import { hasApplePefMagic } from "./apple/pef.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
@@ -43,6 +44,10 @@ import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
+import {
+  hasMamSignature,
+  hasPrefetchSignature,
+} from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -164,10 +169,12 @@ const whenClaimed =
 const megaDriveLayout = (
   prefix: Buffer,
   fileSize: number,
-): MegaDriveLayout | undefined =>
-  claimsExecutableHeader(prefix, fileSize)
-    ? undefined
-    : recognizeMegaDriveRom(prefix, fileSize);
+): MegaDriveLayout | undefined => {
+  const layout = recognizeMegaDriveRom(prefix, fileSize);
+  return layout !== undefined && !claimsExecutableHeader(prefix, fileSize)
+    ? layout
+    : undefined;
+};
 const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
   prefix.length >= LABVIEW_RSRC_MAGIC.length &&
   prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
@@ -195,6 +202,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
   ),
   when("apple-img4", hasImage4Prefix),
+  when("apple-pef", hasApplePefMagic),
   when("mql-program", hasMqlProgramMagic),
   when("romfs", hasRomfsMagic),
   ({ prefix }) => {
@@ -283,6 +291,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
   when("fit", hasFitImagesNode),
+  when(
+    "windows-prefetch",
+    (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
+  ),
   when("swf", (prefix) => swfSignature(prefix) !== undefined),
   when("ntfs-mft", hasMftFileRecordHeader),
   when("systemd-journal", hasSystemdJournalHeader),
@@ -342,8 +354,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
   ({ prefix, fileSize }) =>
-    !claimsExecutableHeader(prefix, fileSize) &&
-    hasQualcommMbnHeader(prefix, fileSize)
+    hasQualcommMbnHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];

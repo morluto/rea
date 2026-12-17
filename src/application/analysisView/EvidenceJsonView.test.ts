@@ -6,6 +6,7 @@ import { EvidenceLedger } from "../investigation/EvidenceLedger.js";
 import { inspectAnalysisViewValidated } from "./AnalysisViewService.js";
 import {
   EvidenceJsonSerializationCache,
+  MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS,
   projectEvidenceJsonView,
 } from "../../domain/analysisView/evidenceJsonView.js";
 import * as jsonSerialization from "../../domain/jsonSerialization.js";
@@ -130,6 +131,7 @@ describe("evidence-json view", () => {
     ledger: EvidenceLedger,
     label: string,
     rows = 120,
+    rowText?: string,
   ) => {
     const evidence = createEvidence(
       { path: `/fixture/${label}.bin`, sha256: "d".repeat(64), format: "elf" },
@@ -140,7 +142,7 @@ describe("evidence-json view", () => {
         result: {
           rows: Array.from({ length: rows }, (_, index) => ({
             index,
-            label: `${label} ${String(index)} \u{1F600}`,
+            label: rowText ?? `${label} ${String(index)} \u{1F600}`,
           })),
         },
         limitations: [],
@@ -288,6 +290,38 @@ describe("evidence-json view", () => {
       expect(cache.cachedCodeUnits).toBe(size);
     } finally {
       unregister.mockRestore();
+    }
+  });
+
+  it("keeps surrogate pairs whole at the byte budget and UTF-16 page cap", () => {
+    const cap = MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS;
+    const parent = retainedParent(
+      new EvidenceLedger(),
+      "pair",
+      1,
+      "x".repeat(cap - 1) + "\u{1F600}y",
+    );
+    const json = JSON.stringify(parent.evidence);
+    const pair = json.indexOf("\u{1F600}");
+    for (const cacheUnits of [0, 2 * cap]) {
+      const cache = new EvidenceJsonSerializationCache(cacheUnits);
+      for (const [offset, budget, end] of [
+        [pair - 1, 4, pair],
+        [pair, 3, pair + 2],
+        [pair, 4, pair + 2],
+        [pair - cap + 1, cap + 8, pair],
+      ] as const) {
+        const projected = projectEvidenceJsonView(
+          parent as never,
+          { kind: "evidence-json", offset },
+          budget,
+          cache,
+        );
+        if (!projected.ok) throw projected.error;
+        expect(projected.value.text).toBe(json.slice(offset, end));
+        expect(projected.value.coverage.next_offset).toBe(end);
+      }
+      expect(cache.holds(parent.evidence)).toBe(cacheUnits > 0);
     }
   });
 

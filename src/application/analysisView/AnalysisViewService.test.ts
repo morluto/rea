@@ -52,6 +52,44 @@ import * as queuedInterrupts from "../../process/queuedInterrupts.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import * as evidenceFileSource from "./evidenceFileSource.js";
 
+it("seals an entropy page without freezing caller-owned Evidence", async () => {
+  const path = "/fixtures/entropy.bin";
+  const sha256 = "a".repeat(64);
+  const blocks = [{ offset: 0, length: 4096, entropy: 2 }];
+  const parent = createEvidence(
+    { path, sha256, format: "raw-binary" },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "inspect_byte_entropy",
+      parameters: {},
+      result: {
+        artifact: { path, sha256, bytes: 4096 },
+        block_size: 4096,
+        window: { offset: 0, length: 4096 },
+        file_entropy: 2,
+        thresholds: { high: 7.5, low: 1 },
+        blocks,
+        runs: [],
+        limitations: [],
+      },
+    },
+  );
+  const source = parent.normalized_result as { blocks: typeof blocks };
+  const derived = await inspectAnalysisView({
+    source: { kind: "inline", evidence: parent },
+    view: { kind: "byte-entropy", collection: "blocks" },
+  });
+  if (!derived.ok) throw derived.error;
+  expect(isImmutableJsonSnapshot(derived.value.normalized_result)).toBe(true);
+  expect(derived.value.normalized_result).toMatchObject({
+    items: blocks,
+    parent_evidence_id: parent.evidence_id,
+  });
+  expect(parseEvidence(derived.value)).toEqual(derived.value);
+  expect(Object.isFrozen(source)).toBe(false);
+  expect(Object.isFrozen(source.blocks[0])).toBe(false);
+});
+
 it("projects retained GPU source facts while delivering the caller's rebound subject", () => {
   const sha256 = "a".repeat(64);
   const original = createEvidence(
