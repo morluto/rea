@@ -454,7 +454,7 @@ export const oggOpusLayout = async (
     throw malformed(
       "ogg-opus",
       "OpusHead version is not supported",
-      headPage.offset + 8,
+      headPage.packetOffset + 8,
     );
 
   const head = new BinaryReader(headPacket, true, "ogg-opus");
