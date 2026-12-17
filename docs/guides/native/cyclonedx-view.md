@@ -81,7 +81,7 @@ One parent produces one document. Several parents are not merged, and SPDX is
 not produced.
 
 ```bash
-rea inspect-go-binary /absolute/path/to/program --json > go-evidence.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json
 cat > cyclonedx-view.json <<'JSON'
 {"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
 JSON
