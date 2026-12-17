@@ -255,6 +255,9 @@ describe("guided prompt completion from investigation records", () => {
     });
     expect(resolved.ok).toBe(true);
     expect(await completion.complete("unknown", "")).toEqual([]);
+    expect(
+      await completion.complete("unknown", unknown.value.unknown_id),
+    ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
     expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);

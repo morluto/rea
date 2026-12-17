@@ -30,7 +30,10 @@ import {
   ArtifactTraversalObservation,
   declaredArtifactEntries,
 } from "../ArtifactTraversalObservation.js";
-import type { ArtifactInventoryOptions } from "./types.js";
+import type {
+  ArtifactInventoryBoundEntry,
+  ArtifactInventoryOptions,
+} from "./types.js";
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
   InesArtifactReader,
@@ -74,22 +77,20 @@ const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
   readonly occurrences: ArtifactOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly boundEntries: Map<
-    ArtifactOccurrence,
-    { readonly reader: ArtifactReader; readonly entry: ArtifactEntry }
-  >;
   readonly readerResources: Map<ArtifactReader, string>;
 } => ({
   nodes: new Map(),
   occurrences: [],
   pendingContradictions: [],
-  boundEntries: new Map(),
   readerResources: new Map(),
 });
 
 type ScanEntries = ReturnType<typeof emptyScan>;
 
 interface ScanContext extends ScanEntries {
+  readonly boundEntries:
+    | Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>
+    | undefined;
   readonly acquisitionLimits: ArtifactInventoryOptions["acquisitionLimits"];
   entriesExamined: number;
   bytesRead: number;
@@ -126,6 +127,7 @@ export const scanReader = async (
   integrity: ArtifactIntegrityPolicyName = "fail",
   asarHeaderAdmission?: AsarHeaderAdmission,
   acquisitionLimits?: ArtifactInventoryOptions["acquisitionLimits"],
+  boundEntries?: Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>,
 ): Promise<
   ScanEntries & {
     readonly caseCollisionLimitation: string | undefined;
@@ -161,6 +163,7 @@ export const scanReader = async (
       "Artifact inventory maximumEntries must be a nonnegative safe integer",
     );
   const context: ScanContext = {
+    boundEntries,
     acquisitionLimits,
     entriesExamined: 0,
     bytesRead: 0,
@@ -409,7 +412,7 @@ const visitArtifactEntries = async (
       }
       context.occurrences.push(occurrence);
       if (entry.kind === "file" || entry.kind === "slice")
-        context.boundEntries.set(occurrence, { reader: frame.reader, entry });
+        context.boundEntries?.set(occurrence, { reader: frame.reader, entry });
       if (frame.reader === context.reader && context.tree !== undefined)
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
       if (

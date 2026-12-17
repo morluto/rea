@@ -56,6 +56,16 @@ retained reference that the session cannot resolve is refused with
 `invalid_request` and `details.reason: "missing"`; import the bundle that
 holds it, then retry.
 
+For a large comparison, set `detail: "summary"` to receive the comparison status,
+counts, source manifest IDs, and the number of retained change rows. Pass
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
+Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
+for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
+for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
+`compare-artifacts --detail summary --evidence_output PATH` and saves complete
+Evidence and both source inventories in the bundle. Complete delivery is the
+default in both interfaces.
+
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
 summary. File-local records take precedence over the session lookup. Unrelated
@@ -122,6 +132,14 @@ partial inventory does not prove that unexamined branches contain no matches.
 Likewise, a returned text page does not establish the whole parent's length
 unless the result reports that extent or exhaustion. Paging reuses completed
 Evidence and does not establish current live state.
+
+When you need the complete JSON of one retained record and the MCP client can
+read resources, use `resources/read` with its `complete-evidence` link or
+`rea://evidence/<evidence_id>`. One read returns the same JSON as joining
+every `evidence-json` page. If the connection budget prevents a complete
+read, run the `inspect_analysis_view` call in `error.data.next`. Continue
+from `coverage.next_offset` to read later pages. For selected facts, use the
+producer’s views.
 
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when

@@ -39,3 +39,12 @@ export function planTestSelection(request: {
 }): TestSelectionPlan;
 export function parseTestSelection(value: unknown): TestSelectionPlan;
 export function testShards(tier: string, plan: TestSelectionPlan): string[];
+export function linuxX64TestShards(
+  tier: string,
+  plan: TestSelectionPlan,
+): string[];
+export function planFastBuiltShard(
+  shard: string,
+):
+  | { readonly architecture: "x64" }
+  | { readonly architecture: "arm64"; readonly shard: string };
