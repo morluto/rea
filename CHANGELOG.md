@@ -84,8 +84,6 @@
 
 - Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
 
-- Coalesce pending triage label runs for repeated title checks on the same pull request revision.
-
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
 
 - Preserve the complete text and line order of long unclassified YARA-X diagnostics. [#20087](https://github.com/morluto/rea/pull/20087). Thanks @xu91102.
@@ -244,6 +242,8 @@
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
 - Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
+
+- Coalesce pending triage label runs for repeated title checks on the same pull request revision.
 
 - Run real packet capture and signal recording checks on GitHub-hosted Linux ARM64 to reduce runner waits.
 
