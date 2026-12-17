@@ -3,6 +3,7 @@ import {
   StateRecordChronology,
   type StateRecordFacts,
 } from "../environment/StateRecordChronology.js";
+import type { StateListView } from "./environmentStateRules.js";
 import { applyCreate } from "./environmentStateWriteCreate.js";
 import { SimulatedState } from "./environmentStateWriteChecks.js";
 import type {
@@ -20,13 +21,108 @@ const publish = (ordinal: number, project: number): StateRecordFacts => ({
   timing: { start: undefined, end: undefined, endMs: undefined },
 });
 
+const replayContext = (
+  records: StateRecordFacts[],
+  observed: Set<number>,
+  viewOf: EffectContext["viewOf"] = () => undefined,
+): EffectContext => {
+  const withBody: WriteIo["withBody"] = (ordinal, use) => {
+    observed.add(ordinal);
+    return use(undefined);
+  };
+  return {
+    state: new SimulatedState([], []),
+    records,
+    chronology: new StateRecordChronology(records, "record-order"),
+    idField: () => "id",
+    overlapsWrite: () => false,
+    isWrite: (record) => record.method === "POST",
+    viewOf,
+    volatileOf: () => new Set(),
+    observed: () => undefined,
+    unknown: () => false,
+    initialDocument: () => undefined,
+    startedWith: () => [],
+    laterFields: () => new Set(),
+    pending: () => false,
+    io: {
+      withBody,
+      requestBody: () => ({ kind: "absent" }),
+      withRequestBody: (_, use) => use({ kind: "absent" }),
+      emptyResponse: () => true,
+      retain: () => undefined,
+      queryOf: () => undefined,
+    },
+  };
+};
+
+it.each([16, 128])(
+  "bounds ordinal reads across %i interleaved collection views",
+  (count) => {
+    const type = "/api/projects/{id}/notes";
+    const collection = "/api/projects/11/notes";
+    const records = Array.from({ length: count }, (_, ordinal) => ({
+      ...publish(ordinal, 11),
+      method: "GET",
+      path:
+        ordinal % 2 === 0
+          ? "/api/projects/%31%31/notes"
+          : "/api/projects/12/notes",
+    }));
+    const reads = [0, 0];
+    const lists = reads.map((_, group) => {
+      const ordinals = records
+        .filter(({ ordinal }) => ordinal % 2 === group)
+        .map(({ ordinal }) => ordinal);
+      for (const [index, ordinal] of ordinals.entries()) {
+        Object.defineProperty(ordinals, index, {
+          get() {
+            reads[group] = reads[group]! + 1;
+            return ordinal;
+          },
+        });
+      }
+      return {
+        type,
+        shape: "list",
+        checked_record_ordinals: ordinals,
+      } as StateListView;
+    });
+    const record = { ...publish(count, 11), path: collection };
+    const observed = new Set<number>();
+    const context = replayContext([...records, record], observed, (ordinal) =>
+      ordinal === count ? undefined : lists[ordinal % 2],
+    );
+    const draft = {
+      plan: { target: type, collection, exemplar_ordinal: count },
+    } as WriteDraft;
+    const result = applyCreate(context, draft, {
+      record,
+      index: count,
+      pinned: false,
+      observeOnly: false,
+      tool: {
+        name: "post_projects_notes_by_id",
+        method: "POST",
+        path_template: type,
+        record_ordinals: [count],
+      },
+    });
+    expect(result.kind).toBe("unknown");
+    expect(observed.size).toBe(0);
+    for (const inspected of reads) {
+      expect(inspected).toBeGreaterThan(0);
+      expect(inspected).toBeLessThanOrEqual(count);
+    }
+  },
+);
+
 const replay = (
   records: StateRecordFacts[],
   exemplar: number | null,
   start: number,
   shared = false,
 ) => {
-  const chronology = new StateRecordChronology(records, "record-order");
   const tool = {
     name: "post_projects_publish_by_id",
     method: "POST",
@@ -46,34 +142,7 @@ const replay = (
     },
   } as WriteDraft;
   const observed = new Set<number>();
-  const withBody: WriteIo["withBody"] = (ordinal, use) => {
-    observed.add(ordinal);
-    return use(undefined);
-  };
-  const context: EffectContext = {
-    state: new SimulatedState([], []),
-    records,
-    chronology,
-    idField: () => "id",
-    overlapsWrite: () => false,
-    isWrite: (record) => record.method === "POST",
-    viewOf: () => undefined,
-    volatileOf: () => new Set(),
-    observed: () => undefined,
-    unknown: () => false,
-    initialDocument: () => undefined,
-    startedWith: () => [],
-    laterFields: () => new Set(),
-    pending: () => false,
-    io: {
-      withBody,
-      requestBody: () => ({ kind: "absent" }),
-      withRequestBody: (_, use) => use({ kind: "absent" }),
-      emptyResponse: () => true,
-      retain: () => undefined,
-      queryOf: () => undefined,
-    },
-  };
+  const context = replayContext(records, observed);
   const later = records.slice(start);
   let reads = 0;
   for (const [index, record] of records.slice(0, start).entries())

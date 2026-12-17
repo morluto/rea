@@ -8,7 +8,11 @@ import {
   xml,
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
-import { draftGuards } from "./appTaskDraftGuards.js";
+import {
+  draftGuards,
+  rankSiblings,
+  MAX_SIBLINGS_READ,
+} from "./appTaskDraftGuards.js";
 import { lineGuards } from "./appTaskDraftLineGuards.js";
 
 const FILE = "Documents/doc.xml";
@@ -280,6 +284,81 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
     ]);
   });
 
+  it.each([
+    { kind: "shared", sparse: false },
+    { kind: "sparse", sparse: true },
+  ])("checks numbering once with $kind sibling attributes", ({ sparse }) => {
+    const members = 60;
+    const attributes = 12;
+    const sheet = (changed: boolean) =>
+      `<sheet>${Array.from(
+        { length: members },
+        (_, index) =>
+          `<row seq="S${String(index)}" ${Array.from(
+            { length: attributes },
+            (__, field) => {
+              const key =
+                sparse && index > MAX_SIBLINGS_READ
+                  ? `custom${String(index)}_${String(field)}`
+                  : `a${String(field)}`;
+              const value =
+                index === 0 && field === 0 && changed
+                  ? "New"
+                  : `v${String(field)}-${String(index)}`;
+              return `${key}="${value}"`;
+            },
+          ).join(" ")}/>`,
+      ).join("")}</sheet>`;
+    const baseline = xml(sheet(false));
+    const final = xml(sheet(true));
+    const trailingDigits = /(?<n>\d+)\D*$/u;
+    let inspected = 0;
+    const { exec } = RegExp.prototype;
+    const counted = function (this: RegExp, text: string) {
+      if (
+        this.source === trailingDigits.source &&
+        this.flags === trailingDigits.flags
+      )
+        inspected += 1;
+      return exec.call(this, text);
+    };
+    const spy = vi
+      .spyOn(RegExp.prototype, "exec")
+      .mockImplementation(counted as typeof exec);
+    let guards: ReturnType<typeof draftGuards>;
+    try {
+      guards = draftGuards(
+        {
+          file: FILE,
+          ends: { baseline, final },
+          named: () => true,
+          noisy: () => false,
+          chars: 2000,
+        },
+        [
+          {
+            kind: "value_equals",
+            file: FILE,
+            pointer: "/root/children/[name=row][@seq=S0]",
+            value: "New",
+          },
+        ],
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    const expected = sparse
+      ? [1, 2].map((index) => ({
+          kind: "value_equals",
+          file: FILE,
+          pointer: `/root/children/[name=row][@seq=S${String(index)}]/attributes/a0`,
+          value: `v0-${String(index)}`,
+        }))
+      : [];
+    expect(guards).toEqual(expected);
+    expect(inspected).toBe(members * (sparse ? 1 : attributes + 1));
+  });
+
   it("guards another field of a sibling no other attribute names alone", () => {
     const list = (first: string) =>
       `<list><item name="${first}" qty="3"/><item name="Lantern" qty="1"/><item name="Rope" qty="2"/></list>`;
@@ -533,4 +612,62 @@ describe("lineGuards text bound", () => {
       { kind: "lines_present", file: "Documents/note.txt", lines: ["milk"] },
     ]);
   });
+});
+
+it("prefers matching types over nearer siblings in a large XML list", () => {
+  const sheet = (label: string) =>
+    xml(
+      "<doc>" +
+        Array.from(
+          { length: 1001 },
+          (_, i) =>
+            '<item id="item' +
+            i +
+            '" ValueType="' +
+            (i % 2 ? "odd" : "even") +
+            '">' +
+            (i === 500 ? label : "value" + i) +
+            "</item>",
+        ).join("") +
+        "</doc>",
+    );
+  const guards = draftGuards(
+    {
+      file: FILE,
+      ends: { baseline: sheet("Old"), final: sheet("New") },
+      named: () => true,
+      noisy: () => false,
+      chars: 2000,
+    },
+    [
+      {
+        kind: "text_equals",
+        file: FILE,
+        pointer: "/root/children/[name=item][@id=item500]",
+        value: "New",
+      },
+    ],
+  );
+  expect(guards.map(pointerOf)).toEqual([
+    "/root/children/[name=item][@id=item498]",
+    "/root/children/[name=item][@id=item502]",
+  ]);
+});
+
+it("scores each sibling exactly once before ranking by score and proximity", () => {
+  const likes = [1, 2, 4, 5, 6].map((index) => ({
+    index,
+    item: String(index),
+  }));
+  const score = vi.fn((item: unknown) => (item === "6" ? 2 : 1));
+  expect(rankSiblings(likes, 3, score).map((row) => row.index)).toEqual([
+    6, 2, 4, 1, 5,
+  ]);
+  expect(score.mock.calls.map(([item]) => item).sort()).toEqual([
+    "1",
+    "2",
+    "4",
+    "5",
+    "6",
+  ]);
 });

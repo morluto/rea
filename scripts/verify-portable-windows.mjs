@@ -372,7 +372,6 @@ try {
     },
     { name: "falsy", expression: "@(0, $false)", expected: "0\r\nFalse" },
   ];
-  // Each input has a separate script and child under the same verifier owner.
   await runSettledConcurrent(
     pipelineInputs,
     2,

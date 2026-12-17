@@ -318,5 +318,14 @@ describe("parseCliArgv", () => {
       verbosity: 3,
       yes: true,
     });
+    expect(bound(["--verbosity=2", "-v"], counted).options).toEqual({
+      verbosity: 3,
+    });
+    expect(bound(["--verbosity=2", "-vv"], counted).options).toEqual({
+      verbosity: 4,
+    });
+    expect(
+      bound(["--verbosity", "--verbosity=5", "-v"], counted).options,
+    ).toEqual({ verbosity: 6 });
   });
 });

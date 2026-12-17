@@ -310,8 +310,13 @@ PyTorch ZIP but is not detected as a standalone file.
   ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
   `tensor_data_offset` are `null`, `data_offset` is relative to the storage
   record and `source_offset` is relative to `data.pkl`. A storage that the
-  pickle references but the archive lacks is malformed. A ZIP without a
-  `<name>/data.pkl` record stays `unsupported_target`.
+  pickle references but the archive lacks is malformed. A TorchScript archive
+  can also contain a `constants.pkl` stream and related `constants/<key>`
+  storage records. REA skips that stream and its storage records. When the
+  stream is present, `coverage.storage_sizes` and `coverage.tensor_ranges`
+  are `partial` and a limitation names the stream. Tensor rows from
+  `data.pkl` are still reported.
+  A ZIP without a `<name>/data.pkl` record stays `unsupported_target`.
 - `pytorch-legacy`: the non-ZIP `torch.save` layout of five pickles (magic
   number, protocol version 1001, `sys_info`, data, storage keys), then an
   8-byte element count and the bytes of each storage in key order.
@@ -377,7 +382,9 @@ named by its key path from the pickled root, joined with `.`, when every step
 is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
-collides with another row is treated the same way. A rebuild call whose
+collides with another row is treated the same way. A tensor found only in a
+mapping key also has a `null` pointer. A unique value path stays usable when its
+tensor also appears in a key. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
 `coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
 functions above, for quantized, sparse, nested, meta, subclass and device

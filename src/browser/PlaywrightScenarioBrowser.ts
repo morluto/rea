@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
@@ -25,7 +26,10 @@ import type {
 
 import type { BrowserScenario } from "../domain/browserScenario.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { isLiteralLoopbackHostname } from "../domain/browserObservation.js";
+import {
+  isLiteralLoopbackHostname,
+  type BrowserObservationEndpoint,
+} from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import {
   withPlaywrightExecutionBoundary,
@@ -53,7 +57,7 @@ const defaultRemoveDirectory = (path: string): Promise<void> =>
 export const throwIfScenarioCancelled = (
   signal: AbortSignal | undefined,
 ): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal?.reason,
     });
@@ -241,7 +245,7 @@ const releaseAttachedScenario = (
   }
 
   waiter.subscription?.[Symbol.dispose]();
-  if (waiter.signal?.aborted === true) {
+  if (isAborted(waiter.signal)) {
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
         cause: waiter.signal.reason,
@@ -266,20 +270,19 @@ const createAttachedScenarioRelease = (
 };
 
 export const attachedScenarioLeaseKey = (
-  endpoint: string,
+  endpoint: BrowserObservationEndpoint,
   targetId: string,
 ): string => {
-  const discovery = new URL("/json/version", endpoint);
-  if (isLiteralLoopbackHostname(discovery.hostname))
-    discovery.hostname = "127.0.0.1";
-  return JSON.stringify([discovery.href, targetId]);
+  const url = new URL(endpoint.url);
+  if (isLiteralLoopbackHostname(url.hostname)) url.hostname = "127.0.0.1";
+  return JSON.stringify([url.host, targetId]);
 };
 
 const acquireAttachedScenario = (
   scenario: Extract<BrowserScenario["browser"], { readonly mode: "connect" }>,
   signal: AbortSignal | undefined,
 ): Promise<AttachedScenarioLease> => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     return Promise.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
         cause: signal?.reason,
@@ -330,7 +333,7 @@ const acquireAttachedScenario = (
           releaseAttachedScenario(key, admission);
       };
       waiter.subscription = addAbortListener(signal, onAbort);
-      if (signal.aborted) {
+      if (isAborted(signal)) {
         onAbort();
         return;
       }
@@ -789,7 +792,7 @@ const openAttachedScenarioBrowser = async (
 
     const browser = await withScenarioCommandDeadline(
       () =>
-        launcher.connectOverCDP(browserRequest.cdp_endpoint, {
+        launcher.connectOverCDP(browserRequest.cdp_endpoint.url, {
           timeout: commandTimeoutMs,
           noDefaults: true,
           ...(artifactsDir === undefined ? {} : { artifactsDir }),
