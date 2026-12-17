@@ -60,7 +60,6 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
     );
     fixtures.push({ name, path, flags, type, hasInterpreter });
   }
-  // Exercise the old EABI header independently of an obsolete compiler.
   const legacy = await readFile(join(directory, "armel-exec.elf"));
   const flags = 0x04000000;
   legacy.writeUInt32LE(flags, 36);
