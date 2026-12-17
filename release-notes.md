@@ -1757,6 +1757,7 @@
 * **config:** share Ghidra launch duration cases ([#18449](https://github.com/morluto/rea/issues/18449)) ([ba1351c](https://github.com/morluto/rea/commit/ba1351c7f69f49ff9dc1b2486d28b7d15aae6eba))
 * **config:** share Goose YAML command edits ([#19349](https://github.com/morluto/rea/issues/19349)) ([41e9984](https://github.com/morluto/rea/commit/41e9984f9de6a60549c669184ac73e8de0a3d523))
 * **contracts:** reuse rejected-input fixture projection ([#18852](https://github.com/morluto/rea/issues/18852)) ([471eb05](https://github.com/morluto/rea/commit/471eb055ecdf010b0157433c87377b0d24e5d009))
+* **deb:** share xz and malformed archive parity coverage ([#20646](https://github.com/morluto/rea/issues/20646)) ([4569144](https://github.com/morluto/rea/commit/45691446678d5c6642c7cdbe1222dad2d12ab767))
 * **desktop:** assert renamed draft IDs by pointer ([#20606](https://github.com/morluto/rea/issues/20606)) ([671cabd](https://github.com/morluto/rea/commit/671cabdfb1011be0994c618678e4ed2a05c9d2c6))
 * **desktop:** reuse archive list diff fixtures ([#18827](https://github.com/morluto/rea/issues/18827)) ([210aab0](https://github.com/morluto/rea/commit/210aab0abba4ab82096129385a889dc8a69bd9cc))
 * **desktop:** reuse captured document spelling fixture ([#18843](https://github.com/morluto/rea/issues/18843)) ([5387e0a](https://github.com/morluto/rea/commit/5387e0a0e47635b0ebd56a77d69adfa35f724168))
