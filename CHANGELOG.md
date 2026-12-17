@@ -247,6 +247,8 @@
 
 - Speed up octal metadata parsing for tar archives and Debian package members while preserving exact values.
 
+- Report when a GBA entry branch points before the start of the ROM.
+
 - Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
 
 - Report non-NUL bytes outside MQL resource slots as unknown coverage while preserving zero-filled gaps and stored resources. [#20196](https://github.com/morluto/rea/pull/20196) Thanks @Plastic-time.
