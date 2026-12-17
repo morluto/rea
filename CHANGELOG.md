@@ -852,6 +852,8 @@
 
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
 
+- Bound ranking and distinct value counting in managed feature summaries.
+
 - Report enums and their argument sites when a managed assembly defines its own `System.Enum`. [#19415](https://github.com/morluto/rea/pull/19415). Thanks @pedrocormann.
 
 - Read fewer bytes to detect ZIP64 metadata in ZIP archives with short comments.
