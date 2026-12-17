@@ -1639,6 +1639,7 @@
 * **managed:** avoid writing a bogus protobuf descriptor set ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
 * **managed:** skip protobuf export when no descriptor set is recovered ([#20636](https://github.com/morluto/rea/issues/20636)) ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
 * **mcp:** clarify which tool families expose guided workflows ([#20649](https://github.com/morluto/rea/issues/20649)) ([769d997](https://github.com/morluto/rea/commit/769d997e471bf514d1b1be4d4583f86aba6e5ed0))
+* **mcp:** correct prompt completion behavior after close_binary ([#20671](https://github.com/morluto/rea/issues/20671)) ([057db59](https://github.com/morluto/rea/commit/057db5956e96fc4abc0c5fea7848174b45128650))
 * **mcp:** fix stale Claude Code measurements link in mcp-contracts ([#19172](https://github.com/morluto/rea/issues/19172)) ([1b5c77f](https://github.com/morluto/rea/commit/1b5c77f9e72382c8701f76db77f0cd0c5210ca4a))
 * **mcp:** make temporary project registration scope explicit ([#20515](https://github.com/morluto/rea/issues/20515)) ([3e0fb6f](https://github.com/morluto/rea/commit/3e0fb6f5fad6693623995975b63c1a72cd9fe2e8))
 * **mcp:** show how to reuse an imported Evidence bundle ([#20100](https://github.com/morluto/rea/issues/20100)) ([30b66e2](https://github.com/morluto/rea/commit/30b66e2c6b3b4d87c54a76e2376b32d39eda4543))
