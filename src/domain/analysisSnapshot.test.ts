@@ -868,7 +868,7 @@ describe("analysis snapshot payload ownership", () => {
     editableEntry.execution.limitations.push("changed");
     expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(false);
 
-    const editableEvidence = structuredClone(evidence);
+    const editableEvidence = { ...structuredClone(evidence) };
     expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(true);
     editableEvidence.normalized_result = { summary: "edited" };
     expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(false);
