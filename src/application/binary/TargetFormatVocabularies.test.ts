@@ -65,7 +65,6 @@ const TARGETS: TargetFixtures = {
   },
   "dos-mz": singleArchitectureTarget("dos-mz", "x86"),
   "dos-com": singleArchitectureTarget("dos-com", "x86"),
-  // A raw-only family: detected formats must not admit it.
   "raw-binary": {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
@@ -129,6 +128,7 @@ const TARGETS: TargetFixtures = {
   iso9660: { ...archive, format: "iso9660" },
   "qualcomm-mbn": { ...archive, format: "qualcomm-mbn" },
   "apple-img4": { ...archive, format: "apple-img4" },
+  "apple-pef": { ...archive, format: "apple-pef" },
   "mql-program": { ...archive, format: "mql-program" },
   "android-ota-payload": { ...archive, format: "android-ota-payload" },
   "android-vbmeta": { ...archive, format: "android-vbmeta" },
@@ -152,6 +152,7 @@ const TARGETS: TargetFixtures = {
     espFlash: { selected: true, flashOffset: null, partitionTableOffset: null },
   },
   fit: { ...archive, format: "fit" },
+  "windows-prefetch": { ...archive, format: "windows-prefetch" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },

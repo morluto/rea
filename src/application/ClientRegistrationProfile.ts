@@ -16,7 +16,6 @@ export type NativeStdioIncompatibility =
       readonly kind: "required-enum" | "optional-enum";
       readonly field: string;
       readonly values: readonly string[];
-      /** Remove a legacy selector when the writer emits its canonical equivalent. */
       readonly preserveOnRewrite?: boolean;
     }
   | { readonly kind: "equals"; readonly field: string; readonly value: string }

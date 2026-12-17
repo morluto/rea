@@ -1,27 +1,16 @@
 import { matchesGlob, posix } from "node:path";
 
-import { projectForTest } from "../lib/test-projects.mjs";
+import {
+  LINUX_X64_BUILT_TEST_FILES,
+  projectForTest,
+} from "../lib/test-projects.mjs";
 import { SHARED_BOUNDARY } from "./scopes.mjs";
 
-// Pull-request feedback runs the tests a change most directly affects. Main
-// pushes, schedules, releases and `ci:full` keep the complete suite, so a
-// consumer the selection misses fails on main right after it lands.
-// Selection falls back to the complete suite whenever it cannot decide.
-
-/** More selected files than this run the complete suite instead. */
 const SELECTION_CAP = 400;
-// Observe the next band while the complete suite still runs.
 const SHADOW_CAP = 600;
-// Selected files per test job, and the most jobs one selection uses. Each job
-// runs one `--shard` of the selection; the CI sequencer balances the shards by
-// main's recorded per-file durations when that history is available.
 const FILES_PER_SHARD = 50;
 const MAX_SHARDS = 8;
 
-// Leaf adapters whose tests also reach their sources through the built CLI,
-// MCP server or a fake provider process rather than an import. An adapter
-// owns `src/<name>/` and every test named for it (`<name>*.test.ts`) or
-// filed under a `<name>/` directory anywhere in `tests/`.
 const OWNERS = [
   "adb",
   "apktool",
@@ -50,9 +39,6 @@ const PACKAGED_BRIDGE_TESTS = [
   "tests/boundary/process/packageTarListing.test.ts",
   "tests/conformance/package/packedTarListing.test.ts",
 ];
-// Bridge sources outside src/ whose portable tests are owned by adapter/packaging
-// suites rather than TS imports. Missing declared explicit owners fail closed;
-// unmatched bridge paths remain untraced and fall back to the complete suite.
 const BRIDGE_OWNERS = [
   {
     patterns: ["bridge/ghidra/*.java"],
@@ -177,20 +163,11 @@ const ownedTests = (path) => [
 ];
 
 const isTest = (path) => path.endsWith(".test.ts");
-// Owners of what the built CLI and MCP server present: tool contracts,
-// server registration and presentation, entrypoints and CLI commands.
 const isPresentationOwner = (path) =>
   !isTest(path) &&
   /^src\/(?:server|contracts|main|cli)\/|^src\/(?:main|cli)\.ts$/u.test(path);
-// A test that starts the built CLI or MCP server instead of importing it:
-// the CLI launcher or this repository's built entry points. Other `dist/`
-// paths (package subpaths such as `ajv/dist/2020.js`, fixture apps) are not.
 const LAUNCHES_BUILT_RUNTIME =
   /scripts\/rea\.mjs|["'`]scripts["'`]\s*,\s*["'`]rea\.mjs["'`]|\bdist\/(?:main|cli)\.js|["'`]dist["'`]\s*,\s*["'`](?:main|cli)\.js/u;
-// Inputs that only a non-test check reads: declarations (typecheck), guard and
-// layer baselines (architecture/boundary guards, static job), git-blame ignore
-// revisions, and the advertised-schema summaries (build job). Any test that
-// directly names one by path still runs via `names`.
 const isCheckerInput = (path) =>
   /\.d\.m?ts$/u.test(path) ||
   path === "scripts/lib/module-layers.baseline.json" ||
@@ -202,7 +179,6 @@ const isCheckerInput = (path) =>
   path === "scripts/verify/fixed-ceiling-registry.json" ||
   path === "scripts/verify/untyped-budget-refusal-baseline.json" ||
   /^scripts\/verify\/advertised-schemas\/tools\/[^/]+\.json$/u.test(path);
-// Inputs whose owning tests are not reachable through the selection graph.
 const EXPLICIT_TEST_OWNERS = [
   [
     "tests/fixtures/cli-parity/*.txt",
@@ -221,8 +197,6 @@ const EXPLICIT_TEST_OWNERS = [
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
 ];
-// A removed test changes the tracked test inventory and nothing a test can
-// import. This test owns that inventory: every tracked test has one project.
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
@@ -232,23 +206,16 @@ const explicitTestOwners = (path) => [
     ...bridgeOwnersFor(path).flatMap(({ explicitTests }) => explicitTests),
   ]),
 ];
-// Verifier scripts are imported by their tests like source modules.
 const isVerifier = (path) =>
   /^scripts\/(verify-[^/]+|verify\/.+)\.mjs$/u.test(path);
-// Shared script and fixture modules. A change is traced through the tests,
-// verifiers and other shared modules that import it; any other consumer (build,
-// test runners, configuration) shapes every run, so it selects the full suite.
 const isScriptLibrary = (path) =>
   !isCheckerInput(path) &&
   /^scripts\/(?:lib|fixtures)\/.+\.m?[jt]s$/u.test(path);
-// Other scripts (build, test runners, CI) shape every run and are not traced.
 const isModule = (path) =>
   !isCheckerInput(path) &&
   (/^(src|tests)\/.+\.m?ts$/u.test(path) ||
     isVerifier(path) ||
     isScriptLibrary(path));
-// Test-only modules pass a change through to the tests that use them.
-// Production importers never widen the selection transitively.
 const isHelper = (path) =>
   !isTest(path) &&
   !isCheckerInput(path) &&
@@ -258,8 +225,6 @@ const isHelper = (path) =>
     isScriptLibrary(path));
 const STATIC_CHECKER_CONFIG =
   /^(?:tsconfig(?:\..+)?\.json|\.oxlintrc\.json|\.oxfmtrc\.json|\.jscpd\.json|knip\.json|stryker(?:\..+)?\.config\.mjs)$/u;
-// Files outside src/ and tests/ that can run or load a shared script module:
-// other scripts, runtime/test configuration, package metadata, hooks and workflows.
 const isScriptConsumer = (path) =>
   !isHelper(path) &&
   !isCheckerInput(path) &&
@@ -290,11 +255,7 @@ const isTraceableFixture = (path) =>
   explicitTestOwners(path).length === 0;
 const isNonModuleFixture = (path) =>
   isTraceableFixture(path) && !isModule(path);
-// The error classification owns the code, category and retry class every
-// CLI/MCP refusal reports. Boundary tests pin those values without importing
-// it, so a change to it cannot be traced to the tests it affects.
 const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
-/** Why a changed path cannot be traced to tests, if it cannot. */
 const untracedInput = (path) =>
   !isTest(path) && SHARED_BOUNDARY.test(path)
     ? `Shared boundary: ${path}`
@@ -308,17 +269,10 @@ const untracedInput = (path) =>
         ? `Input is not traced to tests: ${path}`
         : undefined;
 
-// Static and literal dynamic imports, mocks, and module URLs such as the
-// `new URL("./x.mts", import.meta.url)` that `importVerifierSource` loads
-// (scripts/lib/import-specifiers.mjs owns the exact parse; the planning job
-// runs before dependencies are installed, so it cannot load that parser).
 const SPECIFIER =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bvi\.mock\(\s*|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
-// A substitution-free, unescaped template used by a dynamic import has the
-// same exact path identity as a quoted specifier.
 const STATIC_IMPORT_TEMPLATE =
   /\bimport\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
-// TypeScript imports name the emitted `.js`/`.mjs`; scripts are imported as is.
 const importsOf = (path, source) =>
   [
     ...source.matchAll(SPECIFIER),
@@ -330,16 +284,6 @@ const importsOf = (path, source) =>
     return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
   });
 
-/**
- * Trace the tests a change affects.
- *
- * `snapshot` lists the tracked paths of the revision under test and reads
- * them. `selected` maps each affected test to the first reason that selected
- * it: `changed`, `imports`, `built`, `beside`, `owner`, `inventory` or `names`.
- * `untraced` names
- * inputs whose consumers cannot be traced to tests; CI runs the complete suite
- * for them, while a bounded local gate runs the traced selection.
- */
 export function traceAffectedTests({ files, snapshot }) {
   const untraced = files.flatMap((path) => untracedInput(path) ?? []);
 
@@ -366,9 +310,6 @@ export function traceAffectedTests({ files, snapshot }) {
   const changedTests = files.filter(isTest);
   for (const path of changedTests) select(path, "changed");
 
-  // A removed test cannot be run. Run the inventory owner, and the tests
-  // beside it that scan their directory, so a removal-only change needs no
-  // complete suite. A missing owner fails closed.
   const removedTests = changedTests.filter((path) => !trackedSet.has(path));
   if (removedTests.length) {
     if (!trackedSet.has(TEST_INVENTORY_OWNER))
@@ -392,14 +333,11 @@ export function traceAffectedTests({ files, snapshot }) {
     path.startsWith("scripts/") ||
     path.startsWith("tests/fixtures/");
   const mentionsPath = (source, path) => source.includes(path);
-  // A possible mention can select extra tests. Only a complete path literal
-  // or a traced import establishes coverage for an individual input.
   const quotesPath = (source, path) =>
     ["'", '"', "`"].some((quote) => source.includes(quote + path + quote));
   const names = (file, paths, matches = mentionsPath) =>
     paths.some((path) => matches(sources.get(file) ?? "", path));
 
-  // A seed and every helper that imports or names it, directly or through another.
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
     for (let grew = true; grew;) {
@@ -418,14 +356,11 @@ export function traceAffectedTests({ files, snapshot }) {
     }
     return reached;
   };
-  // Include removed tests: a coverage registry may still name the old path.
-  // Changes reach tests that import any affected test-only helper.
   const affected = throughHelpers([
     ...changedModules,
     ...changedNonModuleFixtures,
     ...changedTests,
   ]);
-  // A dynamically loaded helper's owner also exercises the fixtures it imports.
   for (const path of new Set([...files, ...affected])) {
     for (const owner of explicitTestOwners(path)) {
       if (!trackedSet.has(owner))
@@ -436,8 +371,6 @@ export function traceAffectedTests({ files, snapshot }) {
   for (const test of tests)
     if (imports.get(test).some((target) => affected.has(target)))
       select(test, "imports");
-  // Script and fixture paths a test can start or read by name: changed files,
-  // plus the verifiers, shared modules and fixtures a change reaches.
   const named = (reached) => [
     ...new Set([...files, ...[...reached].filter(isNamedTarget)]),
   ];
@@ -452,8 +385,6 @@ export function traceAffectedTests({ files, snapshot }) {
     );
   };
 
-  // Check each input independently: another change can select tests without
-  // exercising this fixture or library.
   for (const fixture of files.filter(isTraceableFixture))
     if (!hasTestConsumer(fixture))
       untraced.push(`Input is not traced to tests: ${fixture}`);
@@ -461,10 +392,6 @@ export function traceAffectedTests({ files, snapshot }) {
     if (!hasTestConsumer(library))
       untraced.push(`No test reaches shared script module: ${library}`);
 
-  // A shared script module that another script, configuration file, hook or
-  // workflow imports or names as a standalone file name can shape every run.
-  // Ignore single-line comments and require a non-hyphen token boundary before
-  // the basename so hyphenated wrapper names do not match shared library names.
   const namesScriptBasename = (source, libraryPath) => {
     const code = source.replace(/^\s*(?:\/\/|#).*$/gmu, "");
     const escaped = posix
@@ -492,9 +419,6 @@ export function traceAffectedTests({ files, snapshot }) {
     }
   }
 
-  // Tests that start the built CLI or MCP server reach a presentation owner
-  // through the build rather than an import. Bound them to the tests that
-  // also import a module from a changed owner's directory.
   const changedOwners = new Set(
     changedModules
       .filter(isPresentationOwner)
@@ -518,8 +442,6 @@ export function traceAffectedTests({ files, snapshot }) {
   }
 
   for (const path of changedModules) {
-    // Same-stem tests, and same-directory tests that scan their directory's
-    // sources by path instead of importing them.
     const stem = path.replace(/\.m?[jt]s$/u, "");
     for (const test of tests)
       if (
@@ -530,14 +452,11 @@ export function traceAffectedTests({ files, snapshot }) {
         select(test, "beside");
   }
   for (const path of files) {
-    // Leaf adapters' and owned bridge sources' tests.
     const patterns = ownedTests(path);
     for (const test of tests)
       if (patterns.some((glob) => matchesGlob(test, glob)))
         select(test, "owner");
   }
-  // Tests that name a changed path, or a verifier or shared module the change
-  // reaches, read or start it directly.
   const reachedPaths = named(affected);
   for (const test of tests)
     if (names(test, reachedPaths)) select(test, "names");
@@ -546,19 +465,11 @@ export function traceAffectedTests({ files, snapshot }) {
 
 const full = (reason) => ({ version: 3, mode: "full", reason });
 
-/**
- * Plan the portable tests one CI run executes.
- *
- * `snapshot` lists the tracked paths of the revision under test and reads
- * them; it is consulted only when a subset is possible.
- */
 export function planTestSelection({ files, event, tier, code, snapshot }) {
-  // `ci:full` selects the full tier, so it also lands here.
   if (event !== "pull_request" || tier !== "fast")
     return full("Main, ci:full and qualification runs execute every test");
   if (!code) return full("No portable tests run for this change");
   if (!files.length) return full("No changed paths available");
-  // Decide from the paths alone before reading the snapshot.
   const untracedPath = files.map(untracedInput).find(Boolean);
   if (untracedPath !== undefined) return full(untracedPath);
   const { selected, untraced } = traceAffectedTests({ files, snapshot });
@@ -588,7 +499,6 @@ export function planTestSelection({ files, event, tier, code, snapshot }) {
   };
 }
 
-/** Parse a plan produced by `planTestSelection`; anything else fails closed. */
 export function parseTestSelection(value) {
   const plan = typeof value === "string" ? JSON.parse(value) : value;
   const files = plan?.files;
@@ -616,14 +526,29 @@ export function parseTestSelection(value) {
   return plan;
 }
 
-// Fast feedback uses one source group and twelve built groups; full
-// qualification uses twelve complete shards with coverage. Shards are balanced
-// by recorded duration, and twelve shards halve the full-qualification critical
-// path (~14.5m -> ~7.5m) while bounding runner-speed variance at negligible
-// extra setup (~22s/shard). A selection runs its own shard count.
+export function linuxX64TestShards(tier, plan) {
+  if (tier !== "fast") return [];
+  const shards = testShards(tier, plan);
+  if (plan.mode === "full") return shards.slice(-1);
+  return plan.files.some((path) => LINUX_X64_BUILT_TEST_FILES.includes(path))
+    ? shards
+    : [];
+}
+
+export function planFastBuiltShard(shard) {
+  const selection = { mode: "full" };
+  const shards = testShards("fast", selection);
+  const index = shards.indexOf(shard);
+  if (index < 0) throw new Error(`Invalid fast built shard: ${shard ?? ""}`);
+  if (linuxX64TestShards("fast", selection).includes(shard))
+    return { architecture: "x64" };
+  return { architecture: "arm64", shard: `${index + 1}/${shards.length - 1}` };
+}
+
 const shardsOf = (count) =>
   Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
 
-/** The `test-shard` matrix labels for a tier and its test selection. */
-export const testShards = (_tier, plan) =>
-  shardsOf(plan.mode === "selected" ? plan.shards : 12);
+export function testShards(tier, plan) {
+  if (plan.mode === "selected") return shardsOf(plan.shards);
+  return shardsOf(tier === "fast" ? 10 : 12);
+}

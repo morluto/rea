@@ -115,7 +115,6 @@ describe("diffDesktopStates", () => {
   });
 
   it("counts paths whose parent a walk did not list as unconfirmed, not created or deleted", () => {
-    // /h/e could not be listed before and /h/d could not be listed after.
     const { differences, unconfirmed } = diffDesktopStates(
       walk(
         [

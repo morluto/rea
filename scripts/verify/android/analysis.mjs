@@ -166,8 +166,6 @@ await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
       evidence.normalized_result,
       cliResults.get(task.name).normalized_result,
     );
-    // Raw observations retain different workspace paths and load durations.
-    // Validate each evidence ID independently; compare portable results/intent.
     assert.deepEqual(evidence.parameters, cliResults.get(task.name).parameters);
     assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
     assert.deepEqual(
@@ -239,8 +237,6 @@ assert.equal(packageResult.min_sdk, "26");
 assert.equal(packageResult.target_sdk, "33");
 assert.equal(packageResult.manifest.status, "complete");
 assert.ok(packageResult.manifest.text.includes(fixture.package));
-// Binary manifest contains nested class names with '$'; JADX's ordinary
-// class-aware XML renderer substitutes Java display aliases with dots.
 const nestedActivity =
   "io.appium.android.apis.app.FragmentLayout$DetailsActivity";
 assert.ok(packageResult.manifest.text.includes(nestedActivity));

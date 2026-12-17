@@ -256,8 +256,6 @@ it.each([
 });
 
 it("leaves a bitwise-not NaN flag undecided", () => {
-  // `~NaN` is `-1`: in range, and a negative bitmask is accepted on Linux, so the
-  // guard must not claim it throws.
   expect(acquisitionsFor(`openSync("x", ~NaN)`)).toEqual([
     { kind: "acquire", method: "openSync" },
   ]);
@@ -281,18 +279,6 @@ it("leaves a negated boolean mode undecided", () => {
   ]);
 });
 
-/**
- * Review finding: a real `NaN` result and the "not a bitmask" answer must not share a
- * return slot. `staticFlagBits` reports a boolean or string operand as `Number.NaN`,
- * and `unaryOperandNumber` used `Object.is(nested, NaN)` to exclude it — which also
- * discarded an actual numeric `NaN`, so `-(-NaN)` kept a rejected acquisition.
- *
- * Measured on Node 24.22.1:
- *
- *   -(-NaN)  = NaN  -> THREW ERR_OUT_OF_RANGE
- *   +(~NaN)  = -1   -> THREW ERR_OUT_OF_RANGE
- *   ~~NaN    = 0    -> ok
- */
 it.each([
   ["a double-negated NaN mode", `openSync("x", "r", -(-NaN))`],
   ["a unary-plus bitwise-not NaN mode", `openSync("x", "r", +(~NaN))`],
@@ -334,8 +320,6 @@ it.each([
 });
 
 it("keeps an undecided member as a candidate", () => {
-  // The control: an unreadable member must not be dropped, or the check above
-  // could pass by simply emitting nothing.
   expect(streamRelationsFor("{ start: opts }")).toContain("acquires/candidate");
 });
 

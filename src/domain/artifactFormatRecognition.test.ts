@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
 
 import { im4p } from "./apple/image4.fixture.js";
+import { applePefContainer } from "./apple/pef.fixture.js";
 import { mqlProgram } from "./mqlProgram.fixture.js";
 
 import {
@@ -56,12 +57,26 @@ import {
   interleaveMegaDriveSmd,
   megaDriveRom,
 } from "./megaDriveRom.fixture.js";
+import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
+
+const prefetchRecognitionBytes = (mam = false): Buffer => {
+  const bytes = Buffer.alloc(512);
+  if (mam) {
+    Buffer.from("MAM", "ascii").copy(bytes, 0);
+    bytes[3] = 4;
+    return bytes;
+  }
+  bytes.writeUInt32LE(23, 0);
+  Buffer.from("SCCA", "ascii").copy(bytes, 4);
+  return bytes;
+};
 
 const headerOnlyInes = (): Buffer => {
   const bytes = Buffer.alloc(16);
@@ -159,6 +174,16 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
   }
 });
 
+it("recognizes a Prefetch header and its MAM container by signature", () => {
+  for (const bytes of [
+    prefetchRecognitionBytes(),
+    prefetchRecognitionBytes(true),
+  ])
+    expect(recognize(bytes)).toMatchObject(
+      recognizedFormat("windows-prefetch"),
+    );
+});
+
 it("refuses an odd or implausible Nintendo 64 image and still names an oversized one", () => {
   const encoded = n64RomImage().encoded;
   expect(recognize(Buffer.concat([encoded, Buffer.from([0])]))).toMatchObject(
@@ -234,12 +259,15 @@ it("leaves bytes no recognizer claims to the native and named-format routes", ()
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
-  const dosMz = Buffer.alloc(1536);
+  const mbn = mbnLegacyImage({
+    code: Buffer.alloc(256),
+    signature: Buffer.alloc(0),
+    certificateChain: Buffer.alloc(0),
+  });
+  expect(recognize(mbn)).toMatchObject(recognizedFormat("qualcomm-mbn"));
+  const dosMz = Buffer.from(mbn);
   dosMz.set([0x4d, 0x5a], 0);
-  dosMz.writeUInt16LE(3, 4);
-  dosMz.writeUInt16LE(4, 8);
-  dosMz.writeUInt16LE(256, 16);
-  dosMz.writeUInt16LE(256, 20);
+  expect(hasQualcommMbnHeader(dosMz)).toBe(true);
   expect(recognize(dosMz)).toBeUndefined();
 });
 
@@ -529,6 +557,22 @@ it("recognizes an Image4 IM4P container", () => {
   expect(
     recognize(im4p({ payload: Buffer.from("kernel-bytes") })),
   ).toMatchObject(recognizedFormat("apple-img4"));
+});
+
+it("recognizes Classic Mac OS PEF (Joy!peff) containers across architectures", () => {
+  expect(recognize(applePefContainer({ architecture: "pwpc" }))).toMatchObject(
+    recognizedFormat("apple-pef"),
+  );
+  expect(recognize(applePefContainer({ architecture: "m68k" }))).toMatchObject(
+    recognizedFormat("apple-pef"),
+  );
+  expect(
+    recognize(
+      applePefContainer({
+        architecture: Buffer.from([0x00, 0x01, 0x02, 0x03]),
+      }),
+    ),
+  ).toMatchObject(recognizedFormat("apple-pef"));
 });
 
 it.each(["ex4", "ex5"] as const)(

@@ -88,7 +88,6 @@ it("lists and inspects Electron pages through a browser socket and records the e
     expect(
       JSON.stringify(session.evidenceById(evidence.evidence_id)),
     ).not.toContain(browser.browserWebSocketUrl);
-    // The socket that answered discovery carries the inspected page.
     expect(
       browser.commands
         .slice(commandsBefore)
@@ -104,7 +103,6 @@ it("lists and inspects Electron pages through a browser socket and records the e
   }
   expect(browser.openedConnectionCount()).toBe(2);
   expect(browser.httpRequests).toEqual([]);
-  // Reconciliation admits the redacted endpoint the Evidence recorded.
   const reconciled = await client.callTool({
     name: "reconcile_javascript_runtime",
     arguments: {

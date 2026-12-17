@@ -313,7 +313,6 @@ const loadedSiblingFixture = async (
           ? [dylibCommand(LC.ID_DYLIB, "@rpath/cached-B.dylib")]
           : []),
         dylibCommand(LC.LOAD_DYLIB, "@rpath/leaf.dylib"),
-        // The cycle must not expand B's dependencies a second time.
         dylibCommand(LC.LOAD_DYLIB, "@loader_path/A.dylib"),
         ...(uncertain
           ? [
@@ -427,8 +426,6 @@ for (const dependency of ["eager", "lazy", "none", "conditional"] as const) {
             "loads only conditionally",
           );
         }
-        // B itself was loaded definitively by App. Its uncertain expansion
-        // chain must not contaminate later install-name reuse from C.
         expect(trace.edges.at(-1)).toMatchObject({
           loader: "C.dylib",
           loader_conditional: false,
@@ -453,8 +450,6 @@ describe("trace-dylib-resolution CLI", () => {
       "Contents/Helpers/tool",
       "Contents/MacOS/App",
     ]);
-    // The normalized result is the provider's only representation; Evidence
-    // must not carry it a second time as raw_result.
     expect(result.json).toMatchObject({ raw_result: null });
     expect(
       trace.edges.map(({ loader, install_name: name, resolution }) => [
@@ -882,8 +877,6 @@ cliTest(
 cliTest(
   "names a universal image without the opened slice as the trace subject",
   async ({ cli }) => {
-    // Opening the file selects one host slice; a trace covers the slices its
-    // own parameters select, so its subject must not inherit that selection.
     const directory = await createTestTempDirectory(
       "rea-dylib-universal-subject-",
     );
