@@ -247,7 +247,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             ...(discovery.limitations ?? []),
             input.allowed_origins.length === 0
               ? "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed."
-              : "Only page targets with a validated CDP transport whose current URL matches an explicitly requested exact origin are listed.",
+              : "HTTP(S) page targets are listed only when their current URL matches an explicitly requested exact origin and they have a validated CDP transport.",
             ...(input.allowed_file_paths.length === 0
               ? []
               : [
