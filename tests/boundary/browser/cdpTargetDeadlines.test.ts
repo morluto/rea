@@ -474,7 +474,7 @@ it("stops a stalled blocked-service-worker check before discovery", async () => 
     } as unknown as ConstructorParameters<
       typeof PlaywrightScenarioServiceWorkers
     >[0],
-    browser.endpoint,
+    browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
   );
@@ -529,7 +529,7 @@ it("keeps blocked service-worker attachment outside the discovery deadline", asy
     } as unknown as ConstructorParameters<
       typeof PlaywrightScenarioServiceWorkers
     >[0],
-    browser.endpoint,
+    browserObservationEndpointSchema.parse(browser.endpoint),
     "allowed-page",
     commandTimeoutMs,
   );

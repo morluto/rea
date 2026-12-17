@@ -88,14 +88,32 @@ extraction never writes outside its fresh output root.
 
 ## CLI
 
+Save the inventory to a new Evidence bundle in the current directory.
+
 ```sh
 rea inspect-artifact Pixelorama-Linux-64bit.tar.gz --detail summary \
-  --evidence_output evidence/release.json --json
-rea extract-artifact UniVRM-0.131.4_efd2.unitypackage --json
+  --evidence_output release.evidence.json --json
 ```
 
-Use `inspect_analysis_view` with the retained Evidence ID to page members
-without reading the whole inventory inline.
+A new CLI process needs both the bundle and the record to read. Replace
+`PARENT_ID` with `summary.normalized_result.parent_evidence_id` from the
+command above to page the archive and its members by logical path.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"release.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"inventory","collection":"occurrences","fields":["logical_path"],"offset":0,"limit":20}
+}' --json
+```
+
+For each subsequent page, set `offset` to the previous response's
+`normalized_result.coverage.next_offset`. Stop when it is `null`.
+
+To extract a Unity package into a fresh output directory, run
+
+```sh
+rea extract-artifact UniVRM-0.131.4_efd2.unitypackage --json
+```
 
 ## Verification scope
 

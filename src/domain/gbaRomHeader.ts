@@ -181,7 +181,9 @@ export const parseGbaRom = (
   const entry = branchAt(reader, GBA_FIELD.entry);
   if (entry.target_offset === null)
     limitations.push(
-      `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
+      isArmBranch(entry.instruction)
+        ? `The ARM branch ${hex(entry.instruction, 8)} at 0x00 points before the start of the ROM and has no target file offset.`
+        : `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
     );
   const logo = logoMatches(header) ? "match" : "mismatch";
   if (logo === "mismatch")

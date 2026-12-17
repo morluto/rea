@@ -131,6 +131,24 @@ each dependency's scope, type, classifier, and optional, plus missing
 coordinates that a parent would normally supply and other missing coordinates. These are explicit
 unknowns, not guesses.
 
+### Locating an unresolved Gradle version
+
+For an `unresolved` entry with `owner: "variant"`, `index` counts rows from
+zero across all variants, including rows with fully specified versions.
+Walk `gradle.variants` in order. For each variant, take the next
+`dependency_count` rows from `dependencies`, then the next `constraint_count`
+rows from `dependency_management`.
+
+For example, suppose `api` declares one dependency and one constraint, and
+`runtime` declares one dependency. A missing version at index 2 belongs to
+the second dependency.
+
+| `index` | Variant   | Report row                 |
+| ------- | --------- | -------------------------- |
+| 0       | `api`     | `dependencies[0]`          |
+| 1       | `api`     | `dependency_management[0]` |
+| 2       | `runtime` | `dependencies[1]`          |
+
 ## Limits and failures
 
 The selected file is limited to 1 MiB by default (16 MiB maximum). Exceeding

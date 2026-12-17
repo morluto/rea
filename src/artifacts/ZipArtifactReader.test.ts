@@ -491,6 +491,38 @@ describe("ZipArtifactReader positional reads", () => {
     }
   });
 
+  it("returns the requested ZIP bytes when optional read-ahead fails", async () => {
+    const fixture = await admittedZip();
+    const reader = new ZipArtifactReader(
+      fixture.path,
+      "zip",
+      undefined,
+      fixture,
+    );
+    try {
+      const [entry] = await collectEntries(reader);
+      if (entry === undefined) throw new Error("Expected a ZIP member");
+      const nativeRead = fixture.positional.read.bind(fixture.handle);
+      const reads = vi.spyOn(fixture.positional, "read");
+      onTestFinished(() => reads.mockRestore());
+      let refused = false;
+      reads.mockImplementation(async (...args) => {
+        const [, , length, position] = args;
+        if (position === 30 && position + length === fixture.initial.size) {
+          refused = true;
+          throw new Error("Optional ZIP read-ahead failed");
+        }
+        return nativeRead(...args);
+      });
+      const bytes = await buffer(await reader.open(entry));
+      expect(bytes.equals(Buffer.from(fixture.content))).toBe(true);
+      expect(refused).toBe(true);
+    } finally {
+      await reader.close();
+      await fixture.handle.close();
+    }
+  });
+
   it("keeps metadata allocation admission ahead of short reads", async () => {
     const fixture = await admittedZip();
     const reads = vi.spyOn(fixture.positional, "read");
@@ -564,6 +596,47 @@ describe("ZipArtifactReader positional reads", () => {
       await fixture.handle.close();
     }
   });
+});
+
+it("serves adjacent stored ZIP members from the read-ahead window", async () => {
+  const directory = await createTestTempDirectory("rea-zip-adjacent-");
+  const path = join(directory, "adjacent.zip");
+  const contents = ["first member", "second member", "third member"];
+  const names = contents.map((_, index) => `member-${String(index)}.txt`);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const [index, content] of contents.entries())
+    await writer.add(names[index]!, new TextReader(content), { level: 0 });
+  await writeFile(path, await writer.close());
+
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new ZipArtifactReader(path, "zip", undefined, admitted);
+  const reads = vi.spyOn(admitted.handle, "read");
+  try {
+    const entries = await collectEntries(reader);
+    expect(entries.map(({ path: memberPath }) => memberPath)).toEqual(names);
+    const [first, ...adjacent] = entries;
+    if (first === undefined) throw new Error("Expected a first ZIP member");
+
+    reads.mockClear();
+    expect((await buffer(await reader.open(first))).toString()).toBe(
+      contents[0],
+    );
+    expect(reads).toHaveBeenCalled();
+
+    reads.mockClear();
+    const extracted = [];
+    for (const entry of adjacent)
+      extracted.push((await buffer(await reader.open(entry))).toString());
+    expect(extracted).toEqual(contents.slice(1));
+    expect(reads).not.toHaveBeenCalled();
+  } finally {
+    reads.mockRestore();
+    try {
+      await reader.close();
+    } finally {
+      await admitted.handle.close();
+    }
+  }
 });
 
 it("refuses to open ZIP symlink entries even when unixMode is absent", async () => {
@@ -684,7 +757,14 @@ describe("ZipArtifactReader decompression budget", () => {
     const iterator = reader.entries()[Symbol.asyncIterator]();
     try {
       expect((await iterator.next()).value?.declaredSize).toBe(half);
-      await expect(iterator.next()).rejects.toMatchObject({ reason: "limit" });
+      await expect(iterator.next()).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: MINIMUM_ARTIFACT_EXPANDED_BYTES,
+          required_value: MINIMUM_ARTIFACT_EXPANDED_BYTES + 1,
+        },
+      });
     } finally {
       await iterator.return?.();
       await reader.close();

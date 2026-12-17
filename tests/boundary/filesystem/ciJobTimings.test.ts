@@ -263,6 +263,70 @@ it("excludes skipped artifact steps even when GitHub supplies timestamps", async
   ]);
 });
 
+it("excludes an unassigned cancellation from job elapsed metrics", async () => {
+  const created = "2026-10-13T00:00:00Z";
+  const finished = "2026-10-13T00:01:10Z";
+  const fixture = await createFixture([
+    {
+      total_count: 2,
+      jobs: [
+        {
+          ...attempt,
+          id: 1,
+          name: "Cancelled in the queue",
+          status: "completed",
+          conclusion: "cancelled",
+          runner_id: 0,
+          runner_name: "",
+          created_at: created,
+          started_at: created,
+          completed_at: finished,
+          steps: [],
+        },
+        {
+          ...attempt,
+          id: 2,
+          name: "Cancelled on a runner",
+          status: "completed",
+          conclusion: "cancelled",
+          runner_id: 123,
+          runner_name: "Hosted runner",
+          created_at: created,
+          started_at: "2026-10-13T00:00:10Z",
+          completed_at: finished,
+          steps: [],
+        },
+      ],
+    },
+  ]);
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  const unmeasured = {
+    seconds: null,
+    reason: "job runner start was not observed",
+  };
+  expect(report.jobs[0]).toMatchObject({
+    conclusion: "cancelled",
+    createdAt: created,
+    startedAt: created,
+    completedAt: finished,
+    queue: unmeasured,
+    execution: unmeasured,
+  });
+  expect(report.aggregates.queueSeconds).toMatchObject({ count: 1, p50: 10 });
+  expect(report.aggregates.completedExecutionSeconds).toMatchObject({
+    count: 1,
+    p50: 60,
+  });
+  expect(report.aggregates.summedCompletedJobElapsedSeconds).toMatchObject({
+    value: 60,
+    knownCount: 1,
+    unknownCount: 1,
+  });
+});
+
 it("marks invalid and out-of-order timestamps unknown instead of emitting negative durations", async () => {
   const fixture = await completedJobFixture("Invalid dates", {
     created_at: "not-a-date",

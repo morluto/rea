@@ -61,14 +61,17 @@ const u32 = (value: number): Buffer => {
   return bytes;
 };
 
-const u64 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(8);
-  bytes.writeBigUInt64BE(BigInt(value));
-  return bytes;
+const LENGTH_BYTES = 8;
+
+const writeLength = (bytes: Buffer, offset: number, value: number): void => {
+  bytes.writeBigUInt64BE(BigInt(value), offset);
 };
 
-const field = (bytes: Buffer): Buffer =>
-  Buffer.concat([u64(bytes.length), bytes]);
+const u64 = (value: number): Buffer => {
+  const bytes = Buffer.alloc(LENGTH_BYTES);
+  writeLength(bytes, 0, value);
+  return bytes;
+};
 
 const HEADER = Buffer.concat([
   Buffer.from(DIRECTORY_TREE_DIGEST_ALGORITHM, "utf8"),
@@ -97,24 +100,30 @@ const encodeRecord = (
   record: DirectoryTreeRecord,
 ): { readonly path: Buffer; readonly bytes: Buffer } => {
   const path = memberPathBytes(record.path);
-  const head = Buffer.concat([Buffer.of(KIND_TAGS[record.kind]), field(path)]);
+  const symlink = record.kind === "symlink";
+  let payloadHex: string | undefined;
   if (record.kind === "file") {
     if (!SHA256_HEX.test(record.sha256))
       throw new TypeError("Directory tree file digest is not a SHA-256");
-    return {
-      path,
-      bytes: Buffer.concat([head, Buffer.from(record.sha256, "hex")]),
-    };
-  }
-  if (record.kind === "symlink") {
+    payloadHex = record.sha256;
+  } else if (symlink) {
     if (!HEX.test(record.targetHex))
       throw new TypeError("Directory tree symlink target is not hex");
-    return {
-      path,
-      bytes: Buffer.concat([head, field(Buffer.from(record.targetHex, "hex"))]),
-    };
+    payloadHex = record.targetHex;
   }
-  return { path, bytes: head };
+
+  const payloadLength = (payloadHex?.length ?? 0) / 2;
+  const pathOffset = 1 + LENGTH_BYTES;
+  const pathEnd = pathOffset + path.length;
+  const payloadOffset = pathEnd + (symlink ? LENGTH_BYTES : 0);
+  const bytes = Buffer.alloc(payloadOffset + payloadLength);
+  bytes[0] = KIND_TAGS[record.kind];
+  writeLength(bytes, 1, path.length);
+  path.copy(bytes, pathOffset);
+  if (symlink) writeLength(bytes, pathEnd, payloadLength);
+  if (payloadHex !== undefined)
+    bytes.write(payloadHex, payloadOffset, payloadLength, "hex");
+  return { path, bytes };
 };
 
 export const directoryTreeDigest = (

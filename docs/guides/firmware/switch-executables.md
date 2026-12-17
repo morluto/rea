@@ -68,9 +68,12 @@ bytes is REA's coverage policy, not a rule enforced by that producer.
 
 ## Truncated and malformed files
 
-A missing magic or a header shorter than `0x100` bytes (NSO) or `0x80` bytes
-(NRO) refuses the file as malformed. So does an NSO segment that overlaps the
-header, or an NRO segment that ends past the declared image size.
+A missing magic refuses the file as malformed. A file with the magic that ends
+before the `0x100`-byte NSO header or the `0x80`-byte NRO header is refused as
+truncated, and the refusal names the available and required byte counts. An
+NSO segment that overlaps the header, an NRO that declares an image size
+smaller than its header, and an NRO segment that ends past the declared image
+size are refused as malformed.
 
 A segment or asset whose stored range ends past the end of the file is listed
 with a `truncated` limitation, and opening it is refused while the rest of the
