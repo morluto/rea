@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { pairMembers } from "./memberPairing.js";
@@ -146,6 +146,53 @@ describe("locatePointer", () => {
       expect.objectContaining({ kind: "unresolved" }),
       undefined,
     ]);
+  });
+});
+
+describe("selector field matching", () => {
+  const locateInView = (pointer: string) => locatePointer(VIEW, pointer, "xml");
+
+  it("checks selector fields by value before asking whether a member owns the key", () => {
+    const rows = Array.from({ length: 200 }, (_, index) =>
+      element("row", { id: `r${String(index)}`, x: String(index) }),
+    );
+    const wide: JsonValue = { root: element("data", {}, rows) };
+    const hasOwn = Object.hasOwn;
+    let checks = 0;
+    const spy = vi
+      .spyOn(Object, "hasOwn")
+      .mockImplementation(function (target, key) {
+        checks += 1;
+        return hasOwn(target, key);
+      });
+    let located: ReturnType<typeof locatePointer>;
+    try {
+      located = locatePointer(
+        wide,
+        "/root/children/[name=row][@id=r199]",
+        "xml",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(located).toMatchObject({ kind: "value", value: rows[199] });
+    expect(checks).toBeLessThan(300);
+  });
+
+  it("keeps inherited object properties out of selector matches", () => {
+    expect(locateInView("/root/children/[constructor=x]")).toMatchObject({
+      kind: "none",
+    });
+    expect(locateInView("/root/children/[@constructor=x]")).toMatchObject({
+      kind: "none",
+    });
+    expect(
+      locatePointer(
+        { members: [element("row", { id: "constructor" })] },
+        "/members/[@id=constructor]",
+        "xml",
+      ),
+    ).toMatchObject({ kind: "value" });
   });
 });
 

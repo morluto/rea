@@ -121,13 +121,22 @@ const selects = (
   member: JsonValue,
   conditions: readonly Condition[],
   format: string | null | undefined,
-) =>
-  isRecord(member) &&
-  conditions.every((condition) =>
-    condition.prefix === ">"
-      ? holdsInside(member, condition, format)
-      : fieldOf(member, condition) === condition.value,
-  );
+): boolean => {
+  if (!isRecord(member)) return false;
+  for (const condition of conditions) {
+    if (condition.prefix === ">") {
+      if (!holdsInside(member, condition, format)) return false;
+      continue;
+    }
+    const fields = condition.prefix === "@" ? member.attributes : member;
+    if (!isRecord(fields)) return false;
+    if (fields[condition.key] !== condition.value) return false;
+    if (!Object.hasOwn(fields, condition.key)) return false;
+    if (condition.prefix === "@" && !Object.hasOwn(member, "attributes"))
+      return false;
+  }
+  return true;
+};
 
 export const selectorTest = (
   selector: string,
