@@ -30,7 +30,6 @@ type InterfaceInventory = NonNullable<
   ManagedMemberInspection["interface_implementations"]
 >;
 
-/** Read explicit InterfaceImpl declarations without loading or binding their target types. */
 export const parseManagedInterfaceImplementations = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -50,8 +49,6 @@ export const parseManagedInterfaceImplementations = (
     reference: Parameters<ReturnType<typeof typeNameLookup>["name"]>[0],
   ) => {
     if (names === undefined) {
-      // Names share the existing metadata owners, but their failures belong to
-      // this inventory rather than previously admitted method/field coverage.
       const references = managedTypeReferences(bytes, layout, issues);
       let signatures: ReturnType<typeof managedSignatureTypeNames> | undefined;
       names = typeNameLookup(
@@ -61,7 +58,6 @@ export const parseManagedInterfaceImplementations = (
         issues,
         references,
         (operand) => {
-          // Only a TypeSpec signature needs the assembly-wide name index.
           signatures ??= managedSignatureTypeNames(
             layout,
             issues,
@@ -80,8 +76,6 @@ export const parseManagedInterfaceImplementations = (
       const classRow = cursor.readIndex(layout.tableIndexSize(2));
       const classValid = classRow > 0 && classRow <= typeCount;
       const classToken = classValid ? metadataToken(2, classRow) : null;
-      // An invalid owner can belong to the requested selection; retain the row
-      // and uncertainty instead of silently treating it as an excluded type.
       if (classToken !== null && selected !== null && !selected.has(classToken))
         return;
       const interfaceOffset = cursor.offset;

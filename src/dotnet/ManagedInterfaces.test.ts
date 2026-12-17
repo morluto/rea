@@ -456,8 +456,6 @@ it("names a direct interface without rebuilding an assembly-wide signature index
   );
   const parsedTypes = parseTypes(bytes, layout, ranges);
   expect(parsedTypes.types).toHaveLength(129);
-  // Exercise the interface facet with the remaining capacity after member
-  // admission: 8 KiB fits the selected declaration, not 129 * 128 bytes.
   attachManagedDecodeBudget(layout, new ManagedDecodeBudget(8 * 1024));
   expect(
     parseManagedInterfaceImplementations(

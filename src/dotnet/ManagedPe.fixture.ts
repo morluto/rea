@@ -32,7 +32,6 @@ interface ManagedPeFixtureOptions {
   readonly firstTypeFieldRowCount?: number;
   readonly distinctMemberNames?: boolean;
   readonly ilBody?: Buffer;
-  /** InterfaceImpl rows as [TypeDef row, TypeDefOrRef coded interface]. */
   readonly interfaceImplementations?: readonly (readonly [number, number])[];
   readonly malformedAssemblyReferenceRows?: readonly number[];
   readonly malformedCustomAttributeRows?: readonly number[];
