@@ -27,7 +27,6 @@ import {
 } from "../config/runtimeAnalysisSettings.js";
 import { parseConfig } from "../config/parseConfig.js";
 
-/** The settings an inspection selects, failing the test on a refusal. */
 const inspected = (
   store: AnalysisSettings,
   input?: Parameters<AnalysisSettings["inspect"]>[0],

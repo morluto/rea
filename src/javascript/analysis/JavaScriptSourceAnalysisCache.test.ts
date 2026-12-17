@@ -167,7 +167,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
       expect(firstMeta).toBeDefined();
       const entryPath = firstMeta!.path;
 
-      // Use real reads and renames, delaying only their submission to fix the order.
       vi.mocked(readFile).mockImplementationOnce(async (...args) => {
         readStarted.resolve();
         await oldFileRemoved.promise;

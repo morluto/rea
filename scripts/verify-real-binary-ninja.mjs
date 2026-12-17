@@ -135,7 +135,6 @@ const observe = (input) => {
   report.observations.push(evidence);
   return evidence.normalized_result;
 };
-/** Read the shared MCP selection REA must restore when it closes. */
 const activeView = async () => {
   const upstream = createBinaryNinjaMcpConnection(config);
   try {
@@ -384,7 +383,6 @@ const mcp = async (cliDossier) => {
     () => client.close(),
   ]);
 };
-/** Call sites Binary Ninja reported for the callers of an entry, read from their Evidence. */
 const callSites = async (call, address) => {
   const callers = observe(
     await call("procedure_callers", { procedure: address }),
@@ -428,7 +426,6 @@ try {
     () => commands.close(),
     async () => {
       report.verifier_run = await completeVerifierRun(run);
-      // Windows verifies cleanup through the native process owners.
       if (process.platform !== "win32")
         assertVerifierCleanupComplete(report.verifier_run.process_lineage);
     },

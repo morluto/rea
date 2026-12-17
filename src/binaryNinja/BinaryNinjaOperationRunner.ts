@@ -49,26 +49,21 @@ import {
   type BinaryNinjaTableTool,
 } from "./BinaryNinjaProtocolValues.js";
 
-/** One operation's raw producer replies, retained alongside normalized results. */
 export interface BinaryNinjaRawObservation {
   readonly tool: string;
   readonly arguments: Readonly<Record<string, JsonValue>>;
   readonly result: JsonValue;
 }
 
-/** A function identified by its start address and the architecture that disambiguates it. */
 export interface BinaryNinjaFunction {
   readonly address: string;
   readonly architecture: string;
   readonly name: string;
 }
 
-/** The largest byte span one `bn_memory_read` call accepts. */
 export const BINARY_NINJA_MEMORY_READ_LIMIT = 65_536;
-/** The largest string preview `bn_string_list` renders. */
 const STRING_PREVIEW_BYTES = 256;
 
-/** Architectures whose Binary Ninja views store multi-byte string units little-endian. */
 const LITTLE_ENDIAN_ARCHITECTURES: ReadonlySet<string> = new Set([
   "x86",
   "x86_64",
@@ -104,7 +99,6 @@ const functionEntrySchema = z.object({
   name: z.string().min(1),
 });
 
-/** Address-only results cannot distinguish multiple functions at one entry. */
 class RelatedFunctions {
   readonly entries = new Map<
     string,
@@ -154,14 +148,8 @@ const nodeStringAllowance = (narrowing: string) =>
 const STRING_NARROWING =
   "Request a different string by address with list_strings or inspect the string in Binary Ninja.";
 
-/** Estimate without serializing or copying the reply being admitted. */
 const retainedReplyCapacity = (value: JsonValue): bigint => {
-  // Per UTF-16 unit: retained/parsed/normalized text (8 bytes), plus two
-  // Evidence serializations at worst-case JSON escaping (2 * 6 * 2 bytes).
-  // Object/array slots also cover normalized rows and their later copies.
   if (typeof value === "string") {
-    // Rendered pages also become arrays of rows/lines; reserve their object
-    // and array-slot overhead even when each line contains very little text.
     let lines = 1;
     for (let index = 0; index < value.length; index++)
       if (value.charCodeAt(index) === 10) lines++;
@@ -180,22 +168,18 @@ const retainedReplyCapacity = (value: JsonValue): bigint => {
   return bytes;
 };
 
-/** Translate explicit analyst questions into a closed set of read-only Binary Ninja requests. */
 export class BinaryNinjaOperationRunner {
   readonly raw: BinaryNinjaRawObservation[] = [];
   readonly locations: EvidenceLocation[] = [];
   readonly limitations: string[] = [];
   relationshipCoverage: RelationshipCoverage | undefined;
-  /** Whether the last `xrefs` read may omit references; never part of Evidence. */
   referencesTruncated: boolean | undefined;
   private retainedCapacity = 0n; // not-an-allowance: Tally of estimated retained bytes compared with live memory headroom.
 
   constructor(
     private readonly connection: BinaryNinjaMcpConnection,
     private readonly options: {
-      /** The REA-admitted target, reported by `list_documents`. */
       readonly admittedDocument: string;
-      /** Architecture of the bound BinaryView, which selects string decoding. */
       readonly architecture: string;
       readonly signal?: AbortSignal | undefined;
       readonly regexMatchingDeadline?: RegexMatchingDeadline | undefined;
@@ -253,7 +237,6 @@ export class BinaryNinjaOperationRunner {
     return document;
   }
 
-  /** Drain every page; a changed total means analysis changed while paging. */
   private async pages(
     tool: string,
     args: Readonly<Record<string, JsonValue>>,
@@ -286,7 +269,6 @@ export class BinaryNinjaOperationRunner {
     return { function: fn.address, arch: fn.architecture };
   }
 
-  /** Every page must describe the resolved function; content is never cross-attributed. */
   private verifyFunctionPage(
     tool: string,
     fn: BinaryNinjaFunction,
@@ -405,12 +387,6 @@ export class BinaryNinjaOperationRunner {
     );
   }
 
-  /**
-   * Resolve a function by start address or exact name. Names are matched by
-   * REA rather than evaluated as Binary Ninja expressions, so a name is never
-   * reinterpreted as arithmetic. An absent function allows caller queries
-   * to try the exact symbol lookup. Ambiguous functions are errors.
-   */
   private async findFunction(
     query: string,
     requestedBy?: string,
@@ -473,8 +449,6 @@ export class BinaryNinjaOperationRunner {
     const symbols = (await this.table("bn_symbol_list", { query })).filter(
       ({ name, fullName }) => name === query || fullName === query,
     );
-    // Binary Ninja may report both a concrete slot and an external placeholder
-    // with the same imported name. Named calls target the concrete slot.
     const hasImportSlot = symbols.some(
       ({ type }) => type === "ImportAddressSymbol",
     );
@@ -550,10 +524,6 @@ export class BinaryNinjaOperationRunner {
   ): void {
     let requiredBytes = 0n;
     for (const { length, row } of entries) {
-      // Both rendered and structured replies can retain two hex units per
-      // input byte (4 * the shared 32-byte allowance), plus the buffer,
-      // decoded text and normalized/serialized result (another 32 bytes).
-      // Reserve 1 KiB per chunk for its reply envelope and retained objects.
       const chunks =
         (length + BigInt(BINARY_NINJA_MEMORY_READ_LIMIT) - 1n) /
         BigInt(BINARY_NINJA_MEMORY_READ_LIMIT);
@@ -596,7 +566,6 @@ export class BinaryNinjaOperationRunner {
     );
   }
 
-  /** All reads share the retained-reply and future Evidence capacity budget. */
   private requireCapacity(operation: string, requiredBytes: bigint): void {
     const heap = getHeapStatistics();
     const hostAvailable =
@@ -674,7 +643,6 @@ export class BinaryNinjaOperationRunner {
     return lines.join("\n");
   }
 
-  /** Instruction lines plus the rendered signature heading, when present. */
   async assembly(
     fn: BinaryNinjaFunction,
   ): Promise<{ instructions: string[]; signature: string | null }> {
@@ -810,7 +778,6 @@ export class BinaryNinjaOperationRunner {
         result.add(reference);
       }
       if (references.length > 0) continue;
-      // Calls through import slots name a symbol rather than an analyzed function.
       const address = binaryNinjaAddressSchema.parse(row["Callee Address"]);
       if (result.entries.has(address) || unnamed.has(address)) continue;
       const name = await this.symbolAt(address);
@@ -830,11 +797,6 @@ export class BinaryNinjaOperationRunner {
     );
   }
 
-  /**
-   * Binary Ninja MCP exposes data references to an exact address and call
-   * sites into a function entry. Other code references into the address are
-   * not observable, so the result is always reported as possibly incomplete.
-   */
   async xrefs(address: string): Promise<string[]> {
     const sources = new Set(await this.dataReferenceSources(address));
     const entry = await this.findFunction(address);
@@ -1003,7 +965,6 @@ export class BinaryNinjaOperationRunner {
   }
 }
 
-/** Decode one string's exact bytes by Binary Ninja's reported string type. */
 const decodeString = (
   type: string,
   bytes: Buffer,
@@ -1038,7 +999,6 @@ const decodeString = (
         if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff))
           return undefined;
         points.push(point);
-        // Bound the argument count independently of the total string length.
         if (points.length === 1024) {
           parts.push(String.fromCodePoint(...points));
           points.length = 0;

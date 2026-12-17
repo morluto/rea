@@ -16,7 +16,6 @@ import {
 import { BINARY_NINJA_REQUIRED_TOOLS } from "../../src/binaryNinja/BinaryNinjaSessionClient.js";
 import { elf } from "../../src/domain/binaryTarget.fixture.js";
 
-/** Create a test-owned executable without invoking an engine. */
 export const createBinaryNinjaTarget = async () => {
   const root = await createTestTempDirectory("rea-binary-ninja-test-");
   const path = join(root, "target.elf");
@@ -75,7 +74,6 @@ const symbolCells = ([address, { name, type }]: readonly [
   "true",
 ];
 
-/** Render a reply exactly as Binary Ninja 6.0's GUI MCP server formats tables. */
 export const renderBinaryNinjaTable = (
   tool: BinaryNinjaTableTool,
   metadata: Readonly<Record<string, JsonValue>>,
@@ -114,7 +112,6 @@ const page = (
   };
 };
 
-/** Stateful producer fixture at the real connection seam; no module mocking. */
 export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
   readonly calls: {
     name: string;
@@ -123,13 +120,11 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
   tools: string[] = [...BINARY_NINJA_REQUIRED_TOOLS];
   connects = 0;
   closes = 0;
-  /** Largest page the fixture serves, to exercise pagination. */
   pageSize = 1000;
   analysisState = "IdleState";
   active: string | null = null;
   openPath: string;
   rawBytes: Buffer;
-  /** Called before each reply; may change producer state mid-request. */
   beforeCall?: (name: string) => void;
   readonly views = [
     {

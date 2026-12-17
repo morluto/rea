@@ -58,7 +58,6 @@ describe("decompile-all CLI", () => {
         },
         normalized_result: {
           output_directory: join(root, "out"),
-          // The fake inventory also lists the import puts at 0x2000.
           counts: { selected: 2, excluded: 2, written: 1, remaining: 1 },
         },
       });
@@ -102,8 +101,6 @@ describe("decompile-all CLI", () => {
           counts: { selected: 2, written: 1, skipped: 1, remaining: 0 },
         },
       });
-      // Kuna lacks procedure_info, so every retained record keeps an
-      // unavailable body. A resume that writes nothing still summarizes them.
       const bodyCaveat = expect.stringMatching(
         /^2 exported function record.*procedure_info is unavailable/u,
       );

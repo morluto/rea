@@ -35,7 +35,6 @@ import { withheldSettings } from "../../../src/domain/desktop/appWithheld.js";
 import { withheldSettingsClass } from "../../../src/domain/desktop/appExportWithheld.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** Keep the exported Python helpers out of the host command-line size limit. */
 const execPython = async (
   args: string[],
   options: ExecFileSyncOptionsWithStringEncoding,
@@ -57,7 +56,6 @@ const execPython = async (
   );
 };
 
-/** The exported module's view format for each file, run with only its standard library imports. */
 const pythonFormats = async (files: readonly (readonly [string, string])[]) => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
@@ -152,7 +150,6 @@ it("keeps JSON Lines holding a number it cannot read exactly as text, as REA doe
   );
 });
 
-/** The exported module's UTF-16 seed respelling of each file, from /home/ada to /home/user, as hex. */
 const pythonUtf16Respelled = async (files: readonly string[]) => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
@@ -427,7 +424,6 @@ _ensure_state_aliases(home)
     await readFile(join(empty, ".config", "notes", "new.ini"), "utf8"),
   ).toBe("new settings");
 
-  // An older capture does not establish the missing target's kind.
   const unknown = join(root, "unknown-home");
   await mkdir(unknown);
   await execPython(["-I", "-B", "-c", program, emptySeed, unknown, "null"], {
@@ -441,7 +437,6 @@ _ensure_state_aliases(home)
   });
 });
 
-/** A stand-in xprop answering the root window list and each window's class and state from a table. */
 const fakeXprop = async (windows: Record<string, string>) => {
   const bin = await createTestTempDirectory("desktop-xprop-");
   const table = JSON.stringify(windows);
@@ -569,7 +564,6 @@ it.each([
   },
 );
 
-/** The exported module's JSON verdict for each text, with only its standard library imports: its view or its error. */
 const pythonJson = async (texts: readonly string[]) => {
   const imports = PYTHON_IMPORTS.split("\n")
     .filter((line) => !line.includes("agentenv_protocol"))
@@ -613,7 +607,6 @@ it("refuses the JSON numbers REA's state view refuses, as JSON with an error rat
   });
 });
 
-/** The exported module's format, view and error for each named text, and REA's for the same bytes. */
 const textViews = async (
   files: readonly (readonly [string, string])[],
   policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
@@ -856,7 +849,6 @@ print(json.dumps({"deep": deep, "peak": peak, "edge": _deeper_than(nested, 501),
   ) as { deep: boolean; peak: number; edge: boolean; over: boolean };
 
   expect(result).toMatchObject({ deep: false, edge: false, over: true });
-  // Queuing each member of the 800,000-item list traced about 51 MB.
   expect(result.peak).toBeLessThan(1024 * 1024);
 });
 

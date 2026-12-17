@@ -46,7 +46,6 @@ import { BinaryNinjaSessionClient } from "./BinaryNinjaSessionClient.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 
-/** Bring-your-own Binary Ninja GUI MCP candidate; discovery performs no connection. */
 export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
@@ -169,7 +168,6 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
       );
     const config = await this.#configuration(options);
     if (!config.ok) return config;
-    // Header values carry credentials and never enter the commitment.
     const { headers, ...settings } = config.value;
     const profile = createAnalysisProfile(BINARY_NINJA_PROVIDER_IDENTITY, {
       version_scope: "rea-binary-ninja-adapter",

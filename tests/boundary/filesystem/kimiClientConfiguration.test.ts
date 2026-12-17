@@ -243,8 +243,6 @@ describe("Kimi Code input-schema profile selection", () => {
     });
     await writeFile(client.configPath, stored);
 
-    // The removed value would fail at server startup, so setup fails closed
-    // instead of rewriting a registration that cannot start.
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
     ).toBe("failed");
@@ -441,8 +439,6 @@ describe("Kimi Code transport validation", () => {
       state: "aligned",
       command,
     });
-    // The explicit selector already chooses stdio, so setup keeps it and
-    // has nothing to rewrite.
     expect(await configureClientConfiguration(client, {}, command)).toEqual({
       status: "unchanged",
     });

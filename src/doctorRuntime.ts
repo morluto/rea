@@ -81,17 +81,9 @@ import {
 } from "./application/LinuxHopperPython.js";
 import { settleConcurrent } from "./application/settleConcurrent.js";
 
-/**
- * A selected client's own environment, when its registration records one.
- * Provider checks read the terminal by default; a caller that asked about one
- * client wants the values that client passes to the server it starts.
- */
 interface SelectedRegistrationEnvironment {
-  /** The terminal a selected client inherits, overlaid by its registration. */
   readonly environment: Readonly<Record<string, string | undefined>>;
-  /** Names the client records as expressions this process cannot evaluate. */
   readonly unresolved: ReadonlySet<string>;
-  /** Why registration settings cannot authorize provider probes. */
   readonly unavailable?: RegistrationProbeRefusal;
 }
 
@@ -106,7 +98,6 @@ const selectedRegistrationEnvironment = async (
   projectDirectory: string | undefined,
 ): Promise<SelectedRegistrationEnvironment | undefined> => {
   const [selected] = clients;
-  // Only an unambiguous selection can stand for the terminal's environment.
   if (selected === undefined || clients.length !== 1) return undefined;
   signal.throwIfAborted();
   const home = homeDirectoryFromEnvironment(processEnvironment, platform);
@@ -119,7 +110,6 @@ const selectedRegistrationEnvironment = async (
       unresolved: new Set(),
       unavailable: "unreadable",
     };
-  // Host diagnostics use the terminal when the client supplies no active overlay.
   if (
     client.format === "unsupported" ||
     (client.name === "mastracode" &&
@@ -165,18 +155,6 @@ const registrationEnvironmentOverlay = (
     platform,
   );
 
-/**
- * Fold a selected registration and the terminal it inherits into the canonical
- * names a provider check reads: the registration's recorded values win, names
- * it records as unreadable expressions are dropped, and everything else
- * survives from the terminal.
- *
- * Windows treats setting names case-insensitively, so a registration recording
- * `ghidra_install_dir` must override the terminal's `GHIDRA_INSTALL_DIR`
- * rather than sit beside it, and a dropped expression must be found under
- * either spelling. `snapshotEnvironment` performs that fold;
- * `mergeEnvironmentOverrides` alone keeps the winning layer's spelling.
- */
 export const selectedProviderSettings = (
   selected: SelectedRegistrationEnvironment | undefined,
   terminal: Readonly<NodeJS.ProcessEnv>,
@@ -203,7 +181,6 @@ type SelectedRegistration = {
   readonly unresolvedSettings: ReadonlySet<string>;
 };
 
-/** Read the selected client's registration, or report it as unreadable. */
 const readSelectedRegistration = async (
   client: Parameters<typeof readEffectiveClientRegistrationConfiguration>[0],
   resourceScope: RetainedResourceScope,
@@ -214,8 +191,6 @@ const readSelectedRegistration = async (
   | { readonly unavailable: RegistrationProbeRefusal }
   | undefined
 > => {
-  // A failed close is a retained owner, not a read outcome: transfer it to the
-  // caller's scope so `close()` retries it instead of losing it.
   const configuration = await resourceScope
     .run(() =>
       readEffectiveClientRegistrationConfiguration(
@@ -232,8 +207,6 @@ const readSelectedRegistration = async (
       }
       throw cause;
     });
-  // A registration this process cannot read says nothing about the values the
-  // client passes on; the terminal is not those values.
   if (configuration === undefined) return { unavailable: "unreadable" };
   if (!configuration.ok) {
     const cleanup = configuration.error.cleanupFailure;
@@ -265,7 +238,6 @@ const readSelectedRegistration = async (
     : { unavailable: "unreadable" };
 };
 
-/** Registration settings read by each provider's readiness probe. */
 const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ghidra: GHIDRA_DOCTOR_SETTINGS,
   ida: IDA_DOCTOR_SETTINGS,
@@ -274,12 +246,6 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   kuna: KUNA_DOCTOR_SETTINGS,
 };
 
-/**
- * Whether a setting an unresolved expression removed is one this probe actually
- * reads for the configuration the client supplied. A literal `JAVA_HOME` and
- * jar path make JADX never consult `PATH`, so failing that probe closed would
- * report `unknown` for a provider that has everything it needs.
- */
 export const settingAffectsProbe = (
   id: string,
   name: string,
@@ -290,11 +256,8 @@ export const settingAffectsProbe = (
     environment[platform === "win32" ? key.toUpperCase() : key];
   switch (id) {
     case "jadx":
-      // Java comes from JAVA_HOME when it is explicit; only then is PATH unused.
       return name !== "PATH" || read("JAVA_HOME") === undefined;
     case "ghidra":
-      // An existing project changes admission only on Windows, which cannot
-      // open one. Both the install directory and the JDK fall back to PATH.
       if (name === "REA_GHIDRA_PROJECT_PATH") return platform === "win32";
       return (
         name !== "PATH" ||
@@ -408,7 +371,6 @@ const withProbeResourceScope = <T>(
     }
   });
 
-/** Budget and readiness share one read per provider, inspection scope and path. */
 const scopedRegistrationReader = <T>(
   read: (
     path: string,
@@ -433,11 +395,9 @@ const scopedRegistrationReader = <T>(
   };
 };
 
-/** Compose provider diagnostics at the outer CLI adapter boundary. */
 export const createSystemDoctorHost = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   signal?: AbortSignal,
-  /** The host diagnosed; tests select another host's client layout. */
   host: HostPlatform = HOST_PLATFORM,
   savedDefaults?: ReadonlySet<string>,
   registrationScope: "user" | "all" = "all",
@@ -534,8 +494,6 @@ export const createSystemDoctorHost = (
         );
         if (registration.ok)
           budget = Math.max(budget ?? 0, registration.value.timeoutMs);
-        // Invalid registrations cannot be selected automatically. Explicit
-        // selection still reports the parser-owned error.
         else if (analysisProvider !== "auto") return registration;
       }
       return ok(budget);
@@ -602,7 +560,6 @@ export const createSystemDoctorHost = (
           },
         };
 
-      // Values loaded from the terminal's saved file cannot mask the client's file.
       const explicit = selectedProviderSettings(
         selection,
         inheritedEnvironment,

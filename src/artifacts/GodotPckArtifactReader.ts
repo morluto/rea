@@ -46,7 +46,6 @@ const PACK_SPARSE_BUNDLE = 4;
 const PACK_FILE_ENCRYPTED = 1;
 const PACK_FILE_REMOVAL = 2;
 const DIRECTORY_CHUNK_BYTES = 64 * 1024;
-/** One descriptor, one validated directory, and bounded positional member reads. */
 export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMetadata> {
   override readonly format = "godot-pck" as const;
   readonly #location: GodotPckLocation | undefined;
@@ -117,8 +116,6 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         removalRecords++;
         continue;
       }
-      // Aliases are valid, but each path causes another hash/copy. Admit the
-      // complete directory before yielding anything, including all-zero claims.
       if (!metadata.encrypted) {
         declaredPlaintextBytes += BigInt(metadata.declaredSize);
         if (declaredPlaintextBytes > expansionBudget)
@@ -187,16 +184,12 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
   ) {
     const pathBytes = await cursor.uint32();
     cursor.requireBytes(pathBytes + (header.format_version === 1 ? 32 : 36));
-    // Check worst-case JSON escaping before decoding or allocating the path.
-    // The logical path, raw source path, and metadata source path can each
-    // need six JSON bytes per input byte before retained facts are charged.
     if (pathBytes * 18 > this.limits.directory_bytes - retainedBytes)
       throw metadataLimit(this.limits, retainedBytes + pathBytes * 18);
     const rawPath = await cursor.bytes(pathBytes);
     const offset = await cursor.uint64();
     const size = await cursor.uint64();
     const md5 = (await cursor.bytes(16)).toString("hex");
-    // Godot 3's format 1 has neither per-file flags nor a file-base field.
     const flags = header.format_version === 1 ? 0 : await cursor.uint32();
     if ((flags & ~(PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL)) !== 0)
       throw new ArtifactReaderFailure(
@@ -204,7 +197,6 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         `Godot unknown member flags are unsupported: 0x${flags.toString(16)}`,
       );
     const { sourcePath, path } = pckMemberPath(rawPath);
-    // A format 2–4 removal references a path in an overlay, with no member bytes.
     if ((flags & PACK_FILE_REMOVAL) !== 0) return undefined;
     if (header.format_version === 1 && offset === 0n)
       throw new ArtifactReaderFailure(
@@ -261,7 +253,6 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
   }
 }
 
-/** Decode header fields once; unsupported content does not erase observed headers. */
 const readGodotPckHeader = async (
   handle: FileHandle,
   size: number,
@@ -367,7 +358,6 @@ const pckMemberPath = (raw: Buffer): { sourcePath: string; path: string } => {
   let path = sourcePath;
   if (sourcePath.startsWith("res://")) {
     let start = 6;
-    // Only the resource scheme admits redundant leading separators and ./.
     while (start < sourcePath.length) {
       if (sourcePath[start] === "/") start++;
       else if (
@@ -383,7 +373,6 @@ const pckMemberPath = (raw: Buffer): { sourcePath: string; path: string } => {
   return { sourcePath, path };
 };
 
-/** One bounded read window; no whole-pack buffer or per-member source reopening. */
 class PckCursor {
   #buffer: Buffer = Buffer.alloc(0);
   #bufferReader: BinaryReader = new BinaryReader(
@@ -419,8 +408,6 @@ class PckCursor {
   async bytes(length: number): Promise<Buffer> {
     if (length > DIRECTORY_CHUNK_BYTES) {
       this.#requireRead(length);
-      // A large valid virtual path is bounded by retained representation, not
-      // the host filesystem's PATH_MAX. Only this path receives a larger read.
       const value = await readArtifactFileBytes(
         "godot-pck",
         this.handle,
@@ -432,7 +419,7 @@ class PckCursor {
       this.position += length;
       return value;
     }
-    const start = await this.#ensureBuffered(length);
+    const start = this.#takeBuffered(length) ?? (await this.#refill(length));
     return this.#buffer.subarray(start, start + length);
   }
   #requireRead(length: number): void {
@@ -440,31 +427,33 @@ class PckCursor {
     if (length > this.options.limits.directory_bytes / 18)
       throw metadataLimit(this.options.limits, length * 18);
   }
-  async #ensureBuffered(length: number): Promise<number> {
+  #takeBuffered(length: number): number | undefined {
     this.#requireRead(length);
-    const offset = this.position - this.#bufferStart;
-    if (offset < 0 || offset + length > this.#buffer.length) {
-      this.#buffer = await readArtifactFileBytes(
-        "godot-pck",
-        this.handle,
-        this.position,
-        Math.min(DIRECTORY_CHUNK_BYTES, this.end - this.position),
-        this.end,
-        this.options.signal,
-      );
-      this.#bufferReader = new BinaryReader(this.#buffer, true, "godot-pck");
-      this.#bufferStart = this.position;
-    }
     const start = this.position - this.#bufferStart;
+    if (start < 0 || start + length > this.#buffer.length) return undefined;
     this.position += length;
     return start;
   }
+  async #refill(length: number): Promise<number> {
+    this.#buffer = await readArtifactFileBytes(
+      "godot-pck",
+      this.handle,
+      this.position,
+      Math.min(DIRECTORY_CHUNK_BYTES, this.end - this.position),
+      this.end,
+      this.options.signal,
+    );
+    this.#bufferReader = new BinaryReader(this.#buffer, true, "godot-pck");
+    this.#bufferStart = this.position;
+    this.position += length;
+    return 0;
+  }
   async uint32(): Promise<number> {
-    const start = await this.#ensureBuffered(4);
+    const start = this.#takeBuffered(4) ?? (await this.#refill(4));
     return this.#bufferReader.u32(start);
   }
   async uint64(): Promise<bigint> {
-    const start = await this.#ensureBuffered(8);
+    const start = this.#takeBuffered(8) ?? (await this.#refill(8));
     return this.#bufferReader.word(start, 64);
   }
 }

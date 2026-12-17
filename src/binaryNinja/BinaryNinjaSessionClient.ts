@@ -58,7 +58,6 @@ import {
   type BinaryNinjaView,
 } from "./BinaryNinjaProtocolValues.js";
 
-/** Every built-in tool this adapter calls. Mutation, save, open and close tools are never called. */
 export const BINARY_NINJA_REQUIRED_TOOLS = [
   "bn_open_item_list",
   "bn_binary_view_list",
@@ -87,7 +86,6 @@ const isBinaryNinjaOperation = (
 const wasCancelled = (options: ExecutionOptions | undefined): boolean =>
   options?.signal?.aborted === true;
 
-/** The attached file and the two views REA reads: its analysis view and its Raw bytes. */
 interface BinaryNinjaBinding {
   readonly openItem: string;
   readonly path: string;
@@ -95,7 +93,6 @@ interface BinaryNinjaBinding {
   readonly raw: string;
 }
 
-/** Facts a failed request accumulated before it failed. */
 interface FailureContext {
   readonly parameters: Readonly<Record<string, JsonValue>>;
   runner?: BinaryNinjaOperationRunner;
@@ -106,7 +103,6 @@ interface FailureContext {
 const RECOVERY =
   "Open the selected target in the Binary Ninja GUI, start Plugins > MCP > Start Server, and check REA_BINARY_NINJA_MCP_CONFIG; see docs/providers/binary-ninja.md.";
 
-/** Serial read-only session whose lifecycle authority excludes the attached GUI file. */
 export class BinaryNinjaSessionClient implements AnalysisClient {
   #tail: Promise<void> = Promise.resolve();
   #binding: BinaryNinjaBinding | undefined;
@@ -303,8 +299,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     failure: AnalysisError,
     { parameters, runner, before, after }: FailureContext,
   ): AnalysisError {
-    // Replies completed after the pre-operation view check can become partial
-    // Evidence. A rejected caller selector needs correction, not those replies.
     if (
       !(failure instanceof AnalysisInputError) &&
       runner !== undefined &&
@@ -357,7 +351,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   }
 
   async #start(operation: string, options?: ExecutionOptions): Promise<void> {
-    // Execution is serialized by #tail. Only a current binding can skip discovery.
     if (this.#binding !== undefined) return;
     try {
       await this.#initialize(options?.signal);
@@ -409,7 +402,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   }
 
   async #setActive(handle: string, signal?: AbortSignal) {
-    // Selection can take effect even if its reply is lost.
     this.#lastSelection = handle;
     const reply = await this.#call(
       "bn_binary_view_set_active",
@@ -424,7 +416,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     return selected;
   }
 
-  /** Find the single open file whose path is the admitted target. */
   async #openItem(signal?: AbortSignal): Promise<Record<string, string>> {
     const items = (await this.#table("bn_open_item_list", signal)).filter(
       (row) =>
@@ -453,7 +444,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     return items[0] as Record<string, string>;
   }
 
-  /** Locate the already-open GUI file; selection verifies its Raw bytes before use. */
   async #initialize(signal?: AbortSignal): Promise<void> {
     const tools = new Set(await this.connection.connect(signal));
     const missing = BINARY_NINJA_REQUIRED_TOOLS.filter(
@@ -515,7 +505,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     };
   }
 
-  /** Rehash the live Raw bytes and restore the analysis view, including after failure. */
   async #verifyTargetBytes(signal?: AbortSignal) {
     const binding = this.#requireBinding();
     try {
@@ -543,15 +532,12 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       this.#requireSameView(selected.binaryView);
       return jsonValueSchema.parse(selected.binaryView);
     } catch (cause: unknown) {
-      // Reopening the file can replace both handles. Rediscover them on retry.
       this.#binding = undefined;
-      // Restore even if cancellation arrives after the final Raw read.
       await this.#setActive(binding.analysis.handle).catch(() => undefined);
       throw cause;
     }
   }
 
-  /** Hash the Raw view in bounded reads; its bytes are the file Binary Ninja loaded. */
   async #rawDigest(
     view: BinaryNinjaView,
     signal?: AbortSignal,
@@ -594,7 +580,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     return hash.digest("hex");
   }
 
-  /** Re-select the bound analysis view and require settled analysis before a request. */
   async #select(options?: ExecutionOptions): Promise<JsonValue> {
     const selected = await this.#verifyTargetBytes(options?.signal);
     await this.#requireIdle(options?.signal);
@@ -611,7 +596,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       );
   }
 
-  /** Another MCP client can switch the shared active view; such a request is not attributable. */
   async #verifyStillSelected(options?: ExecutionOptions): Promise<JsonValue> {
     const active = binaryNinjaActiveViewSchema.parse(
       (await this.#call("bn_binary_view_get_active", {}, options?.signal))
@@ -657,7 +641,6 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     this.#closing = true;
     await this.#tail;
     if (this.#closed) return ok(null);
-    // Restore another client's selection on a best-effort basis; REA owns only its connection.
     const previous = this.#previousActiveView;
     this.#previousActiveView = undefined;
     if (previous != null && previous !== this.#lastSelection) {
@@ -667,9 +650,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         );
         if (active.binaryView?.handle === this.#lastSelection)
           await this.#setActive(previous);
-      } catch {
-        // A missing selection or unavailable GUI cannot prevent transport cleanup.
-      }
+      } catch {}
     }
     try {
       await this.connection.close();

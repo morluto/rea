@@ -278,7 +278,6 @@ describe("Binary Ninja target binding", () => {
     expect(result.error.diagnostics).toMatchObject({
       reason: "target_digest_mismatch",
     });
-    // The shared selection is never left on the Raw view REA chose for hashing.
     expect(producer.active).toBe("view_1");
   });
 

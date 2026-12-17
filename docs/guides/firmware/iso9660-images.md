@@ -73,7 +73,8 @@ The `;1` version suffix (a semicolon followed by digits) and an empty extension 
 `source_path` and the entry's `identifier` keep the stored spelling.
 
 Names that are empty, `.`, `..`, or contain `/`, `\`, NUL, or a control
-character become `entry-<index>`, with a limitation naming the rename. A
+character become `entry-<index>`, with a limitation naming the rename. So
+does a root directory whose name Windows reads as a drive, such as `C:`. A
 repeated name gains `-<index>`, and another number if that is also taken.
 
 Each entry's `format_metadata` (`kind: "iso9660-entry"`) records, as
@@ -138,13 +139,27 @@ rea inspect-artifact ./installer.iso --detail summary \
 rea extract-artifact ./installer.iso --json
 ```
 
+## Rock Ridge names
+
+On a primary tree that advertises SUSP, a complete in-record Rock Ridge
+`NM` name appears in `format_metadata.rock_ridge_name`. The ISO identifier
+and inventory path retain their original spelling. Alternate names that
+require a continuation area and names outside UTF-8 are omitted.
+
 ## Not decoded
 
-Rock Ridge (SUSP) system-use fields, UDF bridge structures, El Torito boot
-catalogs and boot images, path tables, and extended attribute record contents
-are not decoded. A Rock Ridge name, symlink, or permission is therefore not
-reported; the Joliet or primary name is. Hybrid MBR or GPT data in the
-system area is not interpreted.
+Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
+`RE` entries), UDF bridge structures, El Torito boot catalogs and
+boot images, path tables, and extended attribute records are not decoded.
+Hybrid MBR or GPT data in the system area is not interpreted.
+
+The primary directory hierarchy is limited to eight levels, including the
+root. [ECMA-119, §7.8.2.2](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf#page=22)
+
+When bsdtar relocates a Rock Ridge directory, it places the directory under
+`rr_moved` and leaves an empty file record at its original path. REA's
+primary-tree inventory reports the empty file and the directory with its
+contents under `RR_MOVED`, the stored ISO 9660 identifier.
 
 ## Verification scope
 
@@ -157,5 +172,7 @@ cancellation, and cleanup. A Joliet image from macOS `hdiutil makehybrid -iso
 the source files, and an ISO stored inside it was classified as `iso9660`. A
 primary-only `hdiutil makehybrid -iso` image of the same files listed the
 same tree.
-Images from `mkisofs`, `xorriso`, or vendor installer media, and Rock Ridge or
-UDF hybrids, were not checked.
+An image created with bsdtar 3.8.9 using `--format iso9660 --options iso9660:!joliet`
+listed `INSTALLE.TXT;1` with the alternate name `installer-release-notes.txt`,
+matching `bsdtar -tf`. Images from `mkisofs`, `xorriso`, vendor installer media,
+and UDF hybrids were not checked.

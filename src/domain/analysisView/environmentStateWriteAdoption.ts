@@ -19,15 +19,8 @@ import {
 } from "./environmentStateWriteChecks.js";
 import type { WriteIo } from "./environmentStateWriteEffects.js";
 
-/**
- * Entities a write no built plan models made, such as rows an import or a nested create added: the
- * copy takes one when a successful item read first shows it, rather than failing the read. A call
- * of a built plan that serving would not apply keeps its evidence.
- */
 export class UnseenEntities {
-  /** Targets of the entities the copy has held: the initial ones and any a modelled write or an adoption touched. */
   readonly #held: Set<string>;
-  /** Timeline indexes of writes no built plan models, and of redirected or unanswered ones. */
   readonly #unplannedAt: number[] = [];
 
   constructor(
@@ -46,7 +39,6 @@ export class UnseenEntities {
     );
   }
 
-  /** Note an entity a modelled write created, changed or removed, which no read takes back. */
   touched(entity: Pick<StateEntity, "type" | "collection" | "id">): void {
     const key = entityTarget(entity.type, entity.collection, entity.id);
     if (this.#held.has(key)) return;
@@ -54,25 +46,20 @@ export class UnseenEntities {
     this.#held.add(key);
   }
 
-  /** Note a write no built plan models, or one redirected or unanswered. */
   unplanned(index: number): void {
     this.facts.io.retain(ENTRY_BYTES);
     this.#unplannedAt.push(index);
   }
 
-  /**
-   * Put into the copy the entity a successful item read shows that the copy never held, when an
-   * unplanned write ran since the entity or its collection was last checked; the entity taken, if any.
-   */
   adopt(
     view: Extract<StateView, { shape: "item" }>,
     read: { readonly record: StateRecordFacts; readonly index: number },
   ): StateEntity | undefined {
     const { record, index } = read;
     const { state, lastCheck } = this.facts;
-    // Only an unplanned write before the read can have made what it shows, so its target is found only then.
-    if (!succeeded(record) || !this.#unplannedAt.some((write) => write < index))
-      return undefined;
+    if (!succeeded(record)) return undefined;
+    const latest = this.#unplannedAt.findLast((write) => write < index);
+    if (latest === undefined) return undefined;
     const { collection, id } = itemTarget(state, view.type, record);
     const key = entityTarget(view.type, collection, id);
     if (this.#held.has(key) || state.entity(view.type, collection, id))
@@ -81,8 +68,7 @@ export class UnseenEntities {
       lastCheck.get(key) ?? -1,
       lastCheck.get(collectionTarget(view.type, collection)) ?? -1,
     );
-    if (!this.#unplannedAt.some((write) => write > since && write < index))
-      return undefined;
+    if (latest <= since) return undefined;
     const object = this.facts.io.withBody(record.ordinal, (body) =>
       body === undefined || body === null ? undefined : at(body, view.pointer),
     );
@@ -102,7 +88,6 @@ export class UnseenEntities {
       view_fields: [],
       record_ordinals: [],
     };
-    // The copy keeps the read's object, which the body's own reservation no longer covers.
     this.facts.io.retain(
       ENTRY_BYTES * 4 +
         textBytes(key.length) +

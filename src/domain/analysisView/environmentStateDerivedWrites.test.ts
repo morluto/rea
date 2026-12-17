@@ -32,7 +32,6 @@ const TRIMMED = {
   trimmed: true,
 } as const;
 
-/** A capture row whose response leaves out one field. */
 const omitting = (row: TimedCaptureRow, field: string): TimedCaptureRow => {
   const [method, path, body, ...rest] = row;
   if (!isObject(body)) throw new Error("Expected an object response");
@@ -410,7 +409,6 @@ describe("values an application composes or generates", () => {
         expect.objectContaining({ field: "url", rule: "composed" }),
       ]),
     });
-    // The first rename left its address as it was, which the composition would rebuild.
     expect(
       planOf(restoredAddressRows(false), "put_folders_by_uuid"),
     ).toMatchObject({
@@ -464,7 +462,6 @@ describe("values an application composes or generates", () => {
   );
 });
 
-/** The folder rows with each folder's numeric id repeated where `mirror` puts it, and in each create's body when `sent`. */
 const mirrored = (
   mirror: (id: number) => JsonObject,
   sent = false,
@@ -496,7 +493,6 @@ const mirrored = (
   });
 };
 
-/** A folder's slug with `&` spelled as Grafana's Go slugs spell it. */
 const wordSlug = (title: string): string =>
   title
     .replaceAll("&", " and ")
@@ -504,26 +500,20 @@ const wordSlug = (title: string): string =>
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-|-$/gu, "");
 
-/** A folder's slug with `&` dropped, as Django's slugify drops it. */
 const droppedSlug = (title: string): string =>
   wordSlug(title.replaceAll("&", " "));
 
-/** When the seeded folder was made, well before the capture. */
 const SEEDED = "2026-10-01T09:00:00Z";
 
-/** Grafana's time-based folder ids, as the recorded folders hold them. */
 const FOLDER_IDS = [1655476044521472, 1656166527623168, 1656166745726976];
 
 interface CreatedFolder {
   readonly uid: string;
   readonly title: string;
-  /** Whether the call sent the uid, or the application generated it. */
   readonly sent: boolean;
-  /** The address's last segment, when the application spells it otherwise than the title's slug. */
   readonly tail?: string;
 }
 
-/** A seeded folder and folder creates, each read back and listed, whose addresses join the uid and `spell` of the title. */
 const folderCreates = (
   created: readonly CreatedFolder[],
   spell: (title: string) => string,
@@ -556,7 +546,6 @@ const folderCreates = (
     ["GET", `/api/folders/${seed.uid}`, held[0]!],
   ];
   created.forEach((folder, index) => {
-    // The application stamps a create with the time of its call, the row's position.
     const answered = entity(folder, index + 1, rows.length);
     held.push(answered);
     rows.push(
@@ -666,14 +655,12 @@ describe("slug spellings across creates", () => {
   });
 });
 
-/** A category whose slug the application derives from its name. */
 const category = (id: number, name: string, slug: string) => ({
   id,
   name,
   slug,
 });
 
-/** Two category renames, each read back, after reading the `held` categories; a PUT sends the whole object back. */
 const renameRows = (
   method: "PATCH" | "PUT",
   held: readonly ReturnType<typeof category>[],
@@ -1054,7 +1041,6 @@ describe("slugs the held entities' spellings refuse", () => {
       expect(plan.rules).not.toContainEqual(
         expect.objectContaining({ field: "slug", rule: "slug" }),
       );
-      // The slug kept as recorded fits only the recorded name.
       expect(plan.served).toBe(true);
       expect(plan.body).not.toBeNull();
       expect(plan.body?.accepted).not.toContain("name");

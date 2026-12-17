@@ -43,7 +43,6 @@ it("writes private Binary Ninja failure reports only to new files", async () => 
   const config = join(root, "registration.json");
   const registration = JSON.stringify({ url: "http://127.0.0.1:24642/mcp" });
   await writeFile(config, registration);
-  // An absent target stops the verifier before any connection is attempted.
   const target = join(root, "absent");
   const fresh = join(root, "report.json");
   expect((await run(config, target, fresh)).exitCode).toBe(1);

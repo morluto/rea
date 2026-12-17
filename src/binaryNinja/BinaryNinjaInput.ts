@@ -21,7 +21,6 @@ const issue = (
     ]),
   );
 
-/** An optional document argument must name the REA-bound target. */
 const admitsDocument = (
   document: JsonValue | undefined,
   target: BinaryTarget,
@@ -32,7 +31,6 @@ const admitsDocument = (
       (target.sourcePath !== undefined &&
         sameBinaryNinjaHostPath(document, target.sourcePath))));
 
-/** Apply the named public contract and Binary Ninja's explicit-address boundary before startup. */
 export const parseBinaryNinjaInput = (
   operation: string,
   parameters: Readonly<Record<string, JsonValue>>,

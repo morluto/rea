@@ -106,8 +106,6 @@ cliTest(
     expect(unpaired.stdout + unpaired.stderr).toMatch(
       /flash_offset.*only with format=esp-flash-image/iu,
     );
-    // Without the format, the bootloader is read as one ESP image, and the
-    // table at file offset 0x7000 says how to reopen the dump.
     const automatic = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });

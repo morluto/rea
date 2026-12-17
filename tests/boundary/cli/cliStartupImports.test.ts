@@ -20,8 +20,6 @@ const BUNDLED_BROWSER_COMPOSITION = {
   ...BROWSER_COMPOSITION,
   bundledSource: true,
 };
-// Dependencies and composition modules used by one command family; startup
-// must not resolve them just to register the complete command catalog.
 const DEFERRED_IMPORTS = [
   {
     name: "inspect-byte-entropy",
@@ -169,7 +167,6 @@ const HEAVY_SHARED_MODULES = [
   ...DEFERRED_IMPORTS,
 ] as const;
 
-// Report each resolved deferred package on stderr without changing resolution.
 interface ImportMarker {
   readonly name: string;
   readonly path: string;
@@ -674,7 +671,13 @@ describe("Bundled heavy startup controls", () => {
         Promise.all([
           inspectCommands.exec(
             process.execPath,
-            ["scripts/rea.mjs", "inspect-artifact", leftDir, "--json"],
+            [
+              `--import=${createResolutionHook(HEAVY_SHARED_MODULES)}`,
+              "scripts/rea.mjs",
+              "inspect-artifact",
+              leftDir,
+              "--json",
+            ],
             {
               cwd: process.cwd(),
               maxBuffer: 16 * 1_024 * 1_024,
@@ -693,16 +696,12 @@ describe("Bundled heavy startup controls", () => {
         ]),
       [() => inspectCommands.close()],
     );
+    expect(resolvedMarkers(leftOut.stderr)).not.toContain(
+      "analysis-view-service",
+    );
     await writeFile(leftEvidence, leftOut.stdout);
     await writeFile(rightEvidence, rightOut.stdout);
 
-    const inspectResolved = await resolvedPackages(
-      ["scripts/rea.mjs", "inspect-artifact", leftDir, "--json"],
-      HEAVY_SHARED_MODULES,
-    );
-    expect(inspectResolved).not.toContain("analysis-view-service");
-
-    // Exercise resolveEvidenceSource -> resolveArtifactComparisonEvidence on non-summary files.
     const compareInput = join(dir, "compare.json");
     await writeFile(
       compareInput,

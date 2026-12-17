@@ -25,7 +25,6 @@ import {
 
 const MAXIMUM_REGISTRATION_BYTES = 65_536;
 
-/** Recover a content rejection that the descriptor owner retained through close. */
 const completedRegistrationRejection = (
   outcome: RegularFileOperationOutcome<unknown>,
 ): ConfigurationError | undefined => {
@@ -41,7 +40,6 @@ const completedRegistrationRejection = (
     : undefined;
 };
 
-/** Read one bounded registration while owning its descriptor through cancellation and final close. */
 export const readProviderRegistration = <Value>(
   path: string,
   options: {

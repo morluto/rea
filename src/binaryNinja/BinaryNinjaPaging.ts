@@ -5,7 +5,6 @@ import {
   type BinaryNinjaPage,
 } from "./BinaryNinjaProtocolValues.js";
 
-/** Drain producer pages with the same progress and consistency checks at every call site. */
 export const drainBinaryNinjaPages = async (
   tool: string,
   read: (offset: number, limit: number) => Promise<BinaryNinjaDocument>,

@@ -7,7 +7,6 @@ import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Largest original input whose bytes REA hashes through the attached Raw view. */
 export const BINARY_NINJA_DEFAULT_MAX_INPUT_BYTES = 256 * 1024 * 1024;
 
 const loopbackUrl = (value: string): boolean => {
@@ -47,10 +46,8 @@ const registrationSchema = z
   })
   .strict();
 
-/** A GUI MCP server registration: endpoint, optional authorization header, and REA limits. */
 export type BinaryNinjaConfiguration = z.infer<typeof registrationSchema>;
 
-/** Read one explicit registration without starting or installing a provider. */
 export const readBinaryNinjaConfiguration = (
   path: string,
   options: {
@@ -87,8 +84,6 @@ export const readBinaryNinjaConfiguration = (
         );
         return ok({ ...parsed.data, headers });
       } catch {
-        // Fetch's exception can contain the rejected name/value, including
-        // credentials. Return only schema-owned guidance, without that cause.
         return err(
           binaryNinjaConfigurationError(
             "REA_BINARY_NINJA_MCP_CONFIG headers must use valid HTTP names and values (no newlines or non-byte characters); see docs/providers/binary-ninja.md.",
@@ -98,7 +93,6 @@ export const readBinaryNinjaConfiguration = (
     },
   });
 
-/** A REA_BINARY_NINJA_MCP_CONFIG rejection that names the setting it concerns. */
 export const binaryNinjaConfigurationError = (
   constraint: string,
   cause?: unknown,

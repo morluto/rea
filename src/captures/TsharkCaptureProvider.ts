@@ -78,6 +78,7 @@ import {
   AnalysisArtifactChangedError,
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -105,7 +106,6 @@ import {
 } from "../process/LinuxLimiterAdmission.js";
 
 const OPERATION = "inspect_packet_capture";
-/** Fixed budgets for each limiter probe (`--version`, `--help`). */
 const LIMITER_PROBE_LIMITS = {
   command_timeout_ms: 20_000,
   output_bytes: 64 * 1024,
@@ -113,11 +113,9 @@ const LIMITER_PROBE_LIMITS = {
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
-/** Packet inspection runs only on Linux; discovery and execution share this check. */
 export const tsharkHostSupported = (platform: NodeJS.Platform): boolean =>
   platform === "linux";
 
-/** Inspect selected capture files only, retaining cleanup ownership across failures. */
 export class TsharkCaptureProvider implements PacketCapturePort {
   readonly #resources: ArtifactAnalysisResources;
   readonly #fieldGlossaryCache: FieldGlossaryCache;
@@ -172,9 +170,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     try {
       await this.#resources.close();
     } finally {
-      // A dump in flight when close began can store after the first clear;
-      // the drain guarantees every store has landed before this runs, so the
-      // second clear leaves no retained glossary on a closed provider.
       this.#fieldGlossaryCache.clear();
     }
   }
@@ -184,8 +179,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const operation = "path" in input ? OPERATION : "inspect_packet_fields";
     const defaults = "path" in input ? LIMITS : PACKET_FIELD_PRODUCER_LIMITS;
-    // Capture shares the session-adjustable bounded-producer output budget;
-    // the larger glossary default of field discovery stays per call.
     const output =
       "path" in input
         ? resolveProducerOutputBytes(
@@ -193,8 +186,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
             this.environment,
           )
         : undefined;
-    // An invalid launch seed is refused inside the cleanup boundary below,
-    // after retained cleanup is retried.
     const limits = resolveProducerLimits(defaults, {
       ...input.producer_limits,
       ...(output?.ok === true ? { output_bytes: output.value.value } : {}),
@@ -214,7 +205,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     let root: ArtifactAnalysisRuntime | undefined;
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       await this.#resources.release();
       if (output?.ok === false) throw output.error;
@@ -248,7 +239,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       const configurationPath = join(runtime.path, "configuration");
       await mkdir(configurationPath, { mode: 0o700 });
       phase = "configuration";
-      // Probe inside the runtime so a probe whose cleanup failed stays owned.
       const limiter = await prepareLinuxLimiter({
         environment: this.environment,
         resources: this.#resources,
@@ -430,8 +420,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           sha256: tool.sha256,
           version_banner: version.stdout.text,
           version_diagnostics: version.stderr.text,
-          // The plugin probe runs on every field-discovery request, cache
-          // hit or not; its warnings are retained like the version probe's.
           ...(pluginsDiagnostics === undefined
             ? {}
             : { plugins_diagnostics: pluginsDiagnostics }),
@@ -449,14 +437,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (!("path" in input)) {
         phase = "producer";
         const args = ["-G", "fields"];
-        // The glossary depends only on the selected installation, never on
-        // capture traffic, so a parsed glossary is reused across pages until
-        // the tool identity changes. The version probe still runs every
-        // request: it validates the 4.x requirement and keys the cache. The
-        // installed plugin list is probed the same way — plugins can add,
-        // remove, or rename registrations without changing the executable or
-        // its version banner — and its digest joins the cache identity, so a
-        // plugin change mid-session re-dumps instead of serving stale fields.
         const plugins = await execute(["-G", "plugins"]);
         const glossaryIdentity: FieldGlossaryIdentity = {
           path: command,
@@ -478,18 +458,12 @@ export class TsharkCaptureProvider implements PacketCapturePort {
               output.stdout.text,
               this.fieldGlossaryLimits,
             );
-            // Cache only dumps whose diagnostics an equivalent request can omit.
             if (output.stderr.text === "")
               this.#fieldGlossaryCache.store(glossaryIdentity, records);
             selection = selectFieldRecords(records, input);
           } catch (cause) {
-            // The only limit failure this parse can raise is the retention
-            // cap; malformed and empty glossaries are plain errors and
-            // propagate as producer failures.
             if (!(cause instanceof ParseFailureError) || cause.kind !== "limit")
               throw cause;
-            // Oversized glossary: answer this page from a single-pass
-            // selection that allocates only the page, and retain nothing.
             selection = parseFieldDiscovery(output.stdout.text, input);
           }
           fieldsDiagnostics = output.stderr.text;
@@ -569,8 +543,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           );
         phase = "producer";
         resourcePath = "path" in input ? input.path : command;
-        // TShark resolves `-e` aliases before emitting canonical field names;
-        // the command arguments, not output names, own field selection.
         const parsedPackets = await parsePacketOutput(
           output.stdout.text,
           input.packet_limit,
@@ -662,7 +634,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     );
   }
 
-  /** Keep a failed probe's own output and reason; its budgets are fixed. */
   #limiterProbeFailure(cause: unknown, operation: string): unknown {
     const outcome = providerOutcomeOf(cause);
     if (outcome === undefined) return cause;

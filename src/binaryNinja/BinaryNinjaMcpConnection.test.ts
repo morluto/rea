@@ -16,7 +16,6 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-/** Loopback server that enforces the real GUI server's protocol and bearer checks. */
 const startServer = async (
   onRequest?: (method: string) => void | Promise<void>,
   toolError = "No matching function was found",

@@ -6,6 +6,7 @@ import { describe, expect } from "vitest";
 
 import {
   CanonicalDigestError,
+  createCanonicalKeyEncoder,
   digestCanonicalValue,
   serializeCanonicalValue,
 } from "./canonicalDigest.js";
@@ -29,7 +30,6 @@ describe("incremental canonical digest", () => {
     const shared = { key: "value" };
     const sparse: unknown[] = [undefined, Symbol("omit"), () => undefined];
     sparse.length = 6;
-    // Frozen canonicalize 3 output for data outside the strict JSON profile.
     const fixtures: [unknown, string][] = [
       [
         { "\uE000": "BMP", "\u{10000}": "supplementary" },
@@ -56,11 +56,12 @@ describe("incremental canonical digest", () => {
       [{ toJSON: () => ({ b: 2, a: [1, null] }) }, '{"a":[1,null],"b":2}'],
       [{ nested: { toJSON: () => undefined } }, '{"nested":undefined}'],
     ];
+    const keys = createCanonicalKeyEncoder();
     for (const [value, expected] of fixtures) {
       expect(serializeCanonicalValue(value)).toBe(expected);
-      expect(digestCanonicalValue(value)).toBe(
-        createHash("sha256").update(expected).digest("hex"),
-      );
+      const digest = createHash("sha256").update(expected).digest("hex");
+      expect(digestCanonicalValue(value)).toBe(digest);
+      expect(digestCanonicalValue(value, "Fixture", keys)).toBe(digest);
     }
   });
 

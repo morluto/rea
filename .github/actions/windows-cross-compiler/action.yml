@@ -10,6 +10,7 @@ runs:
         packages: g++-mingw-w64-x86-64-posix
         download-timeout-seconds: "120"
         install-recommends: "false"
+        retry-canonical-archive: "true"
     - shell: bash
       run: |
         sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix

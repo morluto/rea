@@ -30,15 +30,12 @@ import {
   type McpHttpResponseFailure,
 } from "../providers/Utf8McpResponse.js";
 
-/** One decoded tool reply: rendered text, structured content, or both. */
 export interface BinaryNinjaToolReply {
   readonly text: string | null;
   readonly structured: Readonly<Record<string, JsonValue>> | null;
 }
 
-/** Injectable MCP boundary used by the provider and its conformance tests. */
 export interface BinaryNinjaMcpConnection {
-  /** Initialize and return every advertised tool name. */
   connect(signal?: AbortSignal): Promise<readonly string[]>;
   call(
     name: string,
@@ -49,7 +46,6 @@ export interface BinaryNinjaMcpConnection {
   close(): Promise<void>;
 }
 
-/** A tool error the server reported with its own machine-readable code. */
 export class BinaryNinjaToolError extends AnalysisProtocolError {
   constructor(
     readonly tool: string,
@@ -64,7 +60,6 @@ export class BinaryNinjaToolError extends AnalysisProtocolError {
 
 const MAX_DIAGNOSTIC_CHARACTERS = 4096;
 
-/** Redact authentication values as Fetch sends them, preserving non-secret headers. */
 export const createBinaryNinjaRedactor = (
   headers: Headers,
 ): ((text: string) => string) => {
@@ -87,7 +82,6 @@ export const createBinaryNinjaRedactor = (
   };
 };
 
-/** Decode one reply. An error result keeps its producer code; content must be text. */
 export const decodeBinaryNinjaToolResult = (
   tool: string,
   input: unknown,
@@ -132,7 +126,6 @@ export const decodeBinaryNinjaToolResult = (
   return { text, structured };
 };
 
-/** Create a Streamable HTTP connection to Binary Ninja's GUI MCP server. */
 export const createBinaryNinjaMcpConnection = (
   config: BinaryNinjaConfiguration,
 ): BinaryNinjaMcpConnection => {
@@ -204,7 +197,6 @@ export const createBinaryNinjaMcpConnection = (
     httpResponseFailure = undefined;
   };
   const initialize = async (signal?: AbortSignal) => {
-    // A transport is single-use. Join failed startup cleanup before replacing it.
     await close();
     const next = new StructuredContentMcpClient({
       name: "rea-binary-ninja-provider",
@@ -212,7 +204,6 @@ export const createBinaryNinjaMcpConnection = (
     });
     client = next;
     const deadline = new ProviderStartupDeadline(config.timeoutMs, signal);
-    // The SDK does not forward request options to notifications/initialized.
     let startupSignal: AbortSignal | undefined = deadline.signal;
     try {
       const transport = new StreamableHTTPClientTransport(new URL(config.url), {
@@ -233,7 +224,6 @@ export const createBinaryNinjaMcpConnection = (
             ),
             (failure) => {
               httpResponseFailure ??= failure;
-              // Closing the actual transport also settles other pending SSE calls.
               void transport.close().catch(() => undefined);
             },
             {
@@ -262,7 +252,6 @@ export const createBinaryNinjaMcpConnection = (
   return {
     async connect(signal) {
       throwIfCancelled("binary_ninja_mcp_connect", signal);
-      // Target discovery can retry on an already initialized session.
       const session =
         connected && client !== undefined ? client : await initialize(signal);
       const names: string[] = [];

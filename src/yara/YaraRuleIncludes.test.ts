@@ -18,7 +18,6 @@ const scan = (text: string | Uint8Array): YaraIncludeScan => {
   return scanner.finish();
 };
 
-/** The same text pushed one byte at a time must give the same result. */
 const scanBytewise = (text: string): YaraIncludeScan => {
   const scanner = createYaraIncludeScanner();
   for (const byte of Buffer.from(text, "utf8"))
@@ -42,8 +41,6 @@ describe("createYaraIncludeScanner", () => {
     ]);
   });
 
-  // libyara's `include[ \t]+\"` rule has no start condition, so it fires at
-  // any token start in the initial state, inside a rule body too.
   it("finds a directive inside a rule body and after punctuation", () => {
     expect(at('rule A { condition: include "x.yar" }')).toEqual(["1:21 x.yar"]);
     expect(at('pe.include "x.yar"')).toEqual(["1:4 x.yar"]);
@@ -73,10 +70,8 @@ describe("createYaraIncludeScanner", () => {
     expect(at('#include "a.yar"')).toEqual([]);
     expect(at('@include "a.yar"')).toEqual([]);
     expect(at('!include "a.yar"')).toEqual([]);
-    // `0x` with no hex digit is the number 0, then the identifier xinclude.
     expect(at('0xinclude "a.yar"')).toEqual([]);
     expect(at('0oinclude "a.yar"')).toEqual([]);
-    // `5M` is 5 then the identifier Minclude.
     expect(at('5Minclude "a.yar"')).toEqual([]);
   });
 
@@ -89,9 +84,7 @@ describe("createYaraIncludeScanner", () => {
   });
 
   it("consumes regex flags before a following token", () => {
-    // `/x/i` then the identifier nclude.
     expect(at('/x/include "a.yar"')).toEqual([]);
-    // `/x/is` then the directive: both flags end the regex token.
     expect(at('/x/isinclude "a.yar"')).toEqual(["1:6 a.yar"]);
     expect(at('/x/ include "a.yar"')).toEqual(["1:5 a.yar"]);
   });
@@ -129,7 +122,6 @@ describe("createYaraIncludeScanner", () => {
     ).join("\n");
     const result = scan(text);
     expect(result.total).toBe(MAX_RETAINED_DIRECTIVES + 3);
-    // The retained list keeps the first directives, in source order.
     expect(result.directives).toEqual(
       Array.from({ length: MAX_RETAINED_DIRECTIVES }, (_, index) => ({
         line: index + 1,
@@ -149,9 +141,6 @@ describe("createYaraIncludeScanner", () => {
     expect(scan(text).total).toBe(3);
   });
 
-  // Independent of this scanner: each case's `opened` list is what libyara
-  // 4.5.4 itself asked to open (see the fixture). A wrong lexer assumption
-  // here would let an include through or refuse a valid rule.
   it.each(YARA_INCLUDE_LEXER_CASES)(
     "opens exactly what libyara opens: $name",
     ({ text, opened }) => {
@@ -171,9 +160,6 @@ describe("createYaraIncludeScanner for YARA-X", () => {
   const paths = (text: string) =>
     scanX(text).directives.map(({ path }) => path);
 
-  // Independent of this scanner: each case's `opened` list is what yr 1.25.0
-  // itself tried to open (see the fixture). A file yr opens that the scanner
-  // misses would be compiled without being hashed into the Evidence.
   it.each(YARA_X_INCLUDE_LEXER_CASES)(
     "reports every include yr opens, and refuses no file that compiles: $name",
     ({ text, opened, compiles }) => {
@@ -197,8 +183,6 @@ describe("createYaraIncludeScanner for YARA-X", () => {
       directives: [{ line: 1, column: 27, path: "x.yar" }],
       total: 1,
     });
-    // Anywhere else the keyword does not compile, so reporting it refuses
-    // nothing YARA-X would run.
     expect(scanX("rule A { meta: include = 1 condition: true }")).toEqual({
       directives: [{ line: 1, column: 16, path: null }],
       total: 1,

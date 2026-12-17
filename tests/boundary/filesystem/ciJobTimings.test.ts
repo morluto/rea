@@ -20,7 +20,10 @@ const attempt = { run_id: 42, run_attempt: 2 };
 
 const completedJobFixture = (name: string, details: Record<string, unknown>) =>
   createFixture([
-    { jobs: [{ ...attempt, name, status: "completed", ...details }] },
+    {
+      total_count: 1,
+      jobs: [{ ...attempt, id: 1, name, status: "completed", ...details }],
+    },
   ]);
 
 it("merges paginated jobs, reports elapsed metrics, and preserves raw responses", async () => {
@@ -30,6 +33,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       jobs: [
         {
           ...attempt,
+          id: 1,
           name: "Build package",
           workflow_name: "CI",
           status: "completed",
@@ -57,6 +61,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       jobs: [
         {
           ...attempt,
+          id: 2,
           name: "Queued lane",
           status: "queued",
           created_at: "2026-10-13T00:00:00Z",
@@ -67,6 +72,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
         {
           ...attempt,
           name: "Running lane",
+          id: 3,
           status: "in_progress",
           created_at: "2026-10-13T00:00:00Z",
           started_at: "2026-10-13T00:00:15Z",
@@ -81,6 +87,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
         },
         {
           ...attempt,
+          id: 4,
           name: "Skipped lane",
           status: "completed",
           conclusion: "skipped",
@@ -256,6 +263,70 @@ it("excludes skipped artifact steps even when GitHub supplies timestamps", async
   ]);
 });
 
+it("excludes an unassigned cancellation from job elapsed metrics", async () => {
+  const created = "2026-10-13T00:00:00Z";
+  const finished = "2026-10-13T00:01:10Z";
+  const fixture = await createFixture([
+    {
+      total_count: 2,
+      jobs: [
+        {
+          ...attempt,
+          id: 1,
+          name: "Cancelled in the queue",
+          status: "completed",
+          conclusion: "cancelled",
+          runner_id: 0,
+          runner_name: "",
+          created_at: created,
+          started_at: created,
+          completed_at: finished,
+          steps: [],
+        },
+        {
+          ...attempt,
+          id: 2,
+          name: "Cancelled on a runner",
+          status: "completed",
+          conclusion: "cancelled",
+          runner_id: 123,
+          runner_name: "Hosted runner",
+          created_at: created,
+          started_at: "2026-10-13T00:00:10Z",
+          completed_at: finished,
+          steps: [],
+        },
+      ],
+    },
+  ]);
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  const unmeasured = {
+    seconds: null,
+    reason: "job runner start was not observed",
+  };
+  expect(report.jobs[0]).toMatchObject({
+    conclusion: "cancelled",
+    createdAt: created,
+    startedAt: created,
+    completedAt: finished,
+    queue: unmeasured,
+    execution: unmeasured,
+  });
+  expect(report.aggregates.queueSeconds).toMatchObject({ count: 1, p50: 10 });
+  expect(report.aggregates.completedExecutionSeconds).toMatchObject({
+    count: 1,
+    p50: 60,
+  });
+  expect(report.aggregates.summedCompletedJobElapsedSeconds).toMatchObject({
+    value: 60,
+    knownCount: 1,
+    unknownCount: 1,
+  });
+});
+
 it("marks invalid and out-of-order timestamps unknown instead of emitting negative durations", async () => {
   const fixture = await completedJobFixture("Invalid dates", {
     created_at: "not-a-date",
@@ -311,6 +382,24 @@ it("fails on malformed pages or a failed GitHub API request", async () => {
 });
 
 it.each([
+  [
+    "missing page totals",
+    "total_count does not match",
+    [{ jobs: [{ ...attempt, id: 1, name: "Build", status: "completed" }] }],
+  ],
+  [
+    "jobs with no usable identity",
+    "invalid job ID",
+    [
+      {
+        total_count: 2,
+        jobs: [
+          { ...attempt, id: 1, name: "Build", status: "completed" },
+          { ...attempt, id: null, name: "Build", status: "completed" },
+        ],
+      },
+    ],
+  ],
   [
     "jobs from a different run",
     "belongs to a different workflow run or attempt",

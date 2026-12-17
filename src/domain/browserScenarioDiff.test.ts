@@ -535,7 +535,6 @@ describe("browser scenario network event order", () => {
         after_sha256: expect.any(String),
         reason,
       });
-      // An additional copy changes the retained fingerprint even when identity is ambiguous.
       expect(diff.before_sha256 === diff.after_sha256).toBe(equalDigests);
       expect(input.before_scenario.events.items).toEqual(
         before_scenario.events.items,
@@ -639,7 +638,6 @@ describe("browser scenario network comparison stability", () => {
 });
 
 describe("browser scenario network request times", () => {
-  /** A two-request capture whose `a` request finished and whose `b` request failed with `failure`. */
   const ended = (
     capture: BrowserScenarioCapture,
     receiptStep: number,

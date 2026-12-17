@@ -5,21 +5,15 @@ import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** Normalize a Binary Ninja hexadecimal address without passing through a JavaScript number. */
 export const binaryNinjaAddressSchema = z
   .string()
   .regex(/^0x[0-9a-f]+$/iu)
   .transform((value) => `0x${BigInt(value).toString(16)}`);
 
-/** Binary Ninja reports an error result as structured content with a machine-readable code. */
 export const binaryNinjaToolErrorSchema = z
   .object({ errorCode: z.string().min(1), errorMessage: z.string() })
   .passthrough();
 
-/**
- * One rendered tool reply: list and function tools return Markdown text with a
- * front-matter header, while view and memory tools return structured content.
- */
 export interface BinaryNinjaDocument {
   readonly metadata: Readonly<Record<string, JsonValue>>;
   readonly body: string;
@@ -27,10 +21,6 @@ export interface BinaryNinjaDocument {
 
 const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n/u;
 
-/**
- * Parse the producer's front-matter header. Every value is a JSON scalar, so a
- * value that is not valid JSON is a producer change rather than a free-form string.
- */
 export const parseBinaryNinjaDocument = (
   text: string,
   tool: string,
@@ -70,7 +60,6 @@ export const parseBinaryNinjaDocument = (
   return { metadata, body: text.slice(match[0].length) };
 };
 
-/** Pagination fields every list and function-text page reports. */
 export const binaryNinjaPageSchema = z
   .object({
     offset: z.number().int().nonnegative(),
@@ -106,10 +95,6 @@ export const binaryNinjaPageSchema = z
   });
 export type BinaryNinjaPage = z.infer<typeof binaryNinjaPageSchema>;
 
-/**
- * Split one rendered table row. The producer separates cells with " | " and
- * escapes a literal pipe inside a cell as "\|"; it does not escape backslashes.
- */
 const splitRow = (line: string): string[] | undefined => {
   if (line.length < 4 || !line.startsWith("| ") || !line.endsWith(" |"))
     return undefined;
@@ -119,10 +104,6 @@ const splitRow = (line: string): string[] | undefined => {
     .map((cell) => cell.replaceAll("\\|", "|"));
 };
 
-/**
- * Parse a rendered table with the producer's expected columns and row count.
- * Both paged and unpaged tables must account for every reported row.
- */
 export const parseBinaryNinjaTable = (
   { body, metadata }: BinaryNinjaDocument,
   tool: BinaryNinjaTableTool,
@@ -169,7 +150,6 @@ export const parseBinaryNinjaTable = (
   });
 };
 
-/** Extract the single fenced block a function-text tool renders, without reinterpretation. */
 export const parseBinaryNinjaCodeBlock = (
   body: string,
   languages: readonly string[],
@@ -194,7 +174,6 @@ export const parseBinaryNinjaCodeBlock = (
   return lines.slice(start + 1, end);
 };
 
-/** One function reference rendered as "name (0xADDRESS (arch))". */
 export interface BinaryNinjaFunctionReference {
   readonly name: string;
   readonly address: string;
@@ -203,10 +182,6 @@ export interface BinaryNinjaFunctionReference {
 
 const REFERENCE_SUFFIX = / \((0x[0-9a-f]+) \(([A-Za-z0-9_.-]+)\)\)(?:, |$)/gu;
 
-/**
- * Parse a cell listing zero or more functions. The address-and-architecture
- * suffix terminates each entry, so names may contain commas and parentheses.
- */
 export const parseBinaryNinjaFunctionReferences = (
   cell: string,
   tool: string,
@@ -234,7 +209,6 @@ export const parseBinaryNinjaFunctionReferences = (
   return references;
 };
 
-/** One BinaryView as reported by view tools. */
 export const binaryNinjaViewSchema = z
   .object({
     handle: z.string().min(1),
@@ -259,7 +233,6 @@ export const binaryNinjaSetActiveSchema = z
   .object({ binaryView: binaryNinjaViewSchema, changed: z.boolean() })
   .passthrough();
 
-/** Binary Ninja emits complete hexadecimal byte pairs, including for previews. */
 export const binaryNinjaHexBytesSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{2})*$/iu, "Expected complete hexadecimal byte pairs.");
@@ -282,7 +255,6 @@ export const binaryNinjaAnalysisStatusSchema = z
   })
   .passthrough();
 
-/** Columns of each table-rendering tool, in producer order. */
 const SYMBOL_COLUMNS = [
   "symbol",
   "name",
@@ -378,7 +350,6 @@ export const BINARY_NINJA_COLUMNS = {
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 export type BinaryNinjaTableTool = keyof typeof BINARY_NINJA_COLUMNS;
 
-/** Compare a producer path with a host path; Binary Ninja renders Windows paths with "/". */
 export const sameBinaryNinjaHostPath = (
   producer: string,
   host: string,

@@ -6,7 +6,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
 
-// Optional verification tool only; the runtime inspector never starts dtc.
 const dtc = process.env.REA_DTC_PATH ?? "dtc";
 const fixture = await VerifierFixture.open({
   prefix: "rea-dtb-verification-",
@@ -59,7 +58,6 @@ await withVerifierCleanup(async () => {
     ]),
   );
   const report = evidence.normalized_result;
-  // This controlled fixture uses one opening/closing brace per node line.
   const paths = [],
     stack = [];
   for (const line of decompiled.split("\n")) {

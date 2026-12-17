@@ -9,7 +9,6 @@ import {
   parseBinaryNinjaTable,
 } from "./BinaryNinjaProtocolValues.js";
 
-// Captured from Binary Ninja 6.0.10601's GUI MCP server (binaryninja_ui_mcp 0.1.0).
 const STRING_PAGE = `---
 tool: "bn_string_list"
 query: "|"
@@ -45,7 +44,7 @@ describe("Binary Ninja rendered replies", () => {
     ).toThrow(AnalysisProtocolError);
   });
 
-  it("parses front matter as JSON scalars and checks the producing tool", () => {
+  it("checks the tool and front matter captured from Binary Ninja 6.0.10601 (binaryninja_ui_mcp 0.1.0)", () => {
     const document = parseBinaryNinjaDocument(STRING_PAGE, "bn_string_list");
     expect(binaryNinjaPageSchema.parse(document.metadata)).toMatchObject({
       offset: 0,

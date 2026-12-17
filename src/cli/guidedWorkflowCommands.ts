@@ -5,7 +5,6 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register provider-free listing and rendering of existing guided prompts. */
 export const registerGuidedWorkflowCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -8,13 +8,6 @@ import { createApplicationMcpHarness } from "../../tests/fixtures/applicationMcp
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 
-/**
- * Issue #8453 is about the delivered MCP error, not only the reader's result. On
- * unmodified `main`, a malformed Evidence file with 125,000 invalid `limitations`
- * values returned `resource_constraint` at the MCP response boundary with an
- * original-error reference and no file path, because the reader projected every
- * validator issue before the response budget applied.
- */
 it("delivers a bounded file validation error through inspect_analysis_view", async () => {
   const root = await createTestTempDirectory("rea-mcp-bounded-issues-");
   const source = analysisViewCaptureEvidence();
@@ -50,7 +43,6 @@ it("delivers a bounded file validation error through inspect_analysis_view", asy
   );
   expect(Buffer.byteLength(JSON.stringify(many), "utf8")).toBeLessThan(1 << 20);
 
-  // Projection may run out of work budget while the exact location still fits.
   const fittingKey = "a".repeat(65_300);
   const fitting = await inspectFile("fitting-key.json", {
     ...source,
