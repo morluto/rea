@@ -169,7 +169,7 @@ it("selects tests that start the built runtime beside a changed presentation own
   });
 });
 
-it("lets checker-only inputs and prose select nothing by themselves", () => {
+it("ignores checker-only inputs and selects tests that read documents and assets by path", () => {
   const sources = {
     "src/domain/Value.test.ts": "",
     "tests/boundary/filesystem/docs.test.ts": 'read("docs/guide.md");',
@@ -197,7 +197,6 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
       ),
     ),
   ).toEqual(["src/domain/Value.test.ts"]);
-  // …and prose, non-code docs assets, and license inventories select the tests that read them by path.
   expect(selectedFiles(plan(["docs/guide.md"], sources))).toEqual([
     "tests/boundary/filesystem/docs.test.ts",
   ]);
