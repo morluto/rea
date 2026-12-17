@@ -49,10 +49,7 @@ import {
 } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
-import {
-  freezeJsonSnapshot,
-  immutableJsonSnapshotMember,
-} from "./immutableJson.js";
+import { freezeJsonSnapshot } from "./immutableJson.js";
 import {
   evidenceRelationshipCoverageSchema,
   type EvidenceRelationshipCoverage,
@@ -715,13 +712,8 @@ const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
   ...entry,
   execution: {
     ...entry.execution,
-    // Preserve the immutability proof for payloads opened from a sealed bundle.
-    result:
-      immutableJsonSnapshotMember(evidence, "normalized_result") ??
-      evidence.normalized_result,
-    raw_result:
-      immutableJsonSnapshotMember(evidence, "raw_result") ??
-      evidence.raw_result,
+    result: evidence.normalized_result,
+    raw_result: evidence.raw_result,
   },
 });
 
