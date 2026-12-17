@@ -93,6 +93,7 @@ export interface AnalysisExecution extends AnalysisObservation {
    */
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
+  readonly imageDeclaredAddresses?: true;
   /** Known reference-discovery gaps; absent means coverage was not reported. */
   readonly referenceCoverageGaps?: readonly {
     readonly code: string;
@@ -121,6 +122,7 @@ export interface CreateAnalysisExecutionOptions {
   readonly relationshipCoverage?: RelationshipCoverage;
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
+  readonly imageDeclaredAddresses?: true;
   readonly referenceClassifications?: AnalysisExecution["referenceClassifications"];
   readonly referenceCoverageGaps?: AnalysisExecution["referenceCoverageGaps"];
   readonly siblingUnavailability?: AnalysisCapabilityUnavailableError;
@@ -196,6 +198,9 @@ export function createAnalysisExecution(
     ...(options.requiresSourceEvidence === undefined
       ? {}
       : { requiresSourceEvidence: options.requiresSourceEvidence }),
+    ...(options.imageDeclaredAddresses === undefined
+      ? {}
+      : { imageDeclaredAddresses: options.imageDeclaredAddresses }),
     ...(options.referenceCoverageGaps === undefined
       ? {}
       : { referenceCoverageGaps: options.referenceCoverageGaps }),

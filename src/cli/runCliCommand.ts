@@ -198,8 +198,6 @@ export const runCliCommand = async (
     );
     if (output.error !== undefined) exit(options, commandSignalStatus ?? 1);
   } catch (cause: unknown) {
-    // A started or failed destination retains ownership; never write a second
-    // diagnostic into a partial document or replace a publication receipt.
     if (output.handled) throw cause;
     report(
       {

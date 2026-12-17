@@ -150,6 +150,16 @@ describe("JSON authentication headroom", () => {
     ).toEqual({ ok: true, value: undefined });
   });
 
+  it("sizes repeated escaped property names and names beyond the key encoder window", () => {
+    const key = 'quoted"\\\n😀\ud800';
+    const longKey = key.repeat(4_096);
+    const rows = [{ [key]: 1 }, { [longKey]: null }, { [key]: 3 }];
+
+    expect(estimateJsonStorage(rows).serializedUtf16Bytes).toBe(
+      JSON.stringify(rows).length * 2,
+    );
+  });
+
   it("does not queue every row while deciding whether a wide report can fit", () => {
     let pending = 0;
     const rows: { admission_probe: boolean }[] = [];
