@@ -88,6 +88,7 @@ export async function collectJobTimingsBatch({
         manifest.truncation.push(
           `${workflow.name} run listing reached the 100-run first-page limit.`,
         );
+      const latest = new Map();
       for (const run of response.workflow_runs.slice(
         0,
         MAX_RUNS_PER_WORKFLOW,
@@ -128,7 +129,16 @@ export async function collectJobTimingsBatch({
           continue;
         }
         attempts.add(key);
-        selected.push({
+        const previous = latest.get(run.id);
+        if (previous !== undefined) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Multiple attempts for one run in the workflow listing.",
+          });
+          if (previous.run.runAttempt > run.run_attempt) continue;
+        }
+        latest.set(run.id, {
           createdAtMs,
           run: {
             id: run.id,
@@ -142,6 +152,7 @@ export async function collectJobTimingsBatch({
           },
         });
       }
+      for (const entry of latest.values()) selected.push(entry);
     } catch (cause) {
       manifest.errors.push({
         scope: `workflow:${workflow.name}`,
