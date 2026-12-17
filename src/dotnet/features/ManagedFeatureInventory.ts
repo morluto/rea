@@ -1,5 +1,4 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
-import { BinaryReader } from "../../domain/binaryContainer.js";
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
@@ -105,19 +104,13 @@ const constantOf = ({ opcode, operand }: ParsedInstruction): string | null => {
 
 const branchTargets = (
   instructions: readonly ParsedInstruction[],
-  il: Buffer,
 ): ReadonlySet<number> => {
   const targets = new Set<number>();
-  const reader = new BinaryReader(il, true, "cil");
   for (const instruction of instructions) {
     if (instruction.operandKind === "branch" && instruction.operand !== null)
       targets.add(Number(instruction.operand));
-    else if (instruction.operandKind === "switch") {
-      const count = reader.u32(instruction.offset + 1);
-      const next = instruction.offset + 5 + count * 4;
-      for (let index = 0; index < count; index += 1)
-        targets.add(next + reader.i32(instruction.offset + 5 + index * 4));
-    }
+    else if (instruction.switchTable !== undefined)
+      for (const target of instruction.switchTable.targets) targets.add(target);
   }
   return targets;
 };
@@ -467,14 +460,14 @@ const recover = (
     definition: ReturnType<typeof readMethodDefinitionRow>,
     method: string,
   ): boolean => {
-    const { instructions, il, scanned } = methodInstructions(
+    const { instructions, scanned } = methodInstructions(
       bytes,
       pe,
       definition.rva,
       definition.implementation,
       budget,
     );
-    const targets = branchTargets(instructions, il);
+    const targets = branchTargets(instructions);
     const site = { method, method_token: definition.token };
     for (const [
       index,

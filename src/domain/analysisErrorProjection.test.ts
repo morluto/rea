@@ -3,6 +3,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisProtocolError,
   AnalysisCancelledError,
   AnalysisTimeoutError,
   AnalysisResourceConstraintError,
@@ -970,6 +971,43 @@ describe("analysis error projection: unclassified failures", () => {
     expect(projected.remediation.action).toBe(
       "Select a smaller firmware image.",
     );
+  });
+});
+
+describe("analysis error projection: default recovery", () => {
+  it.each([
+    [new AnalysisProtocolError("invalid provider reply"), "Review"],
+    [
+      new AnalysisOutputError("inspect_artifact", "incomplete report"),
+      "Review",
+    ],
+    [new AnalysisCancelledError("inspect_artifact"), "Start"],
+  ] as const)("separates recovery from the $0._tag outcome", (error, lead) => {
+    for (const caller of ["invocation", "continuing"] as const) {
+      const projected = projectAnalysisError(error, caller);
+      expect(projected.remediation.action).toBe(
+        error.ownPresentation().remediation,
+      );
+      expect(projected.remediation.action).not.toBe(projected.message);
+      expect(projected.remediation.action.split(" ")[0]).toBe(lead);
+      expect(projected.remediation.action).not.toContain("rea doctor");
+      expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(
+        true,
+      );
+    }
+  });
+
+  it("keeps an explicit recovery action on an unreadable result", () => {
+    const projected = projectAnalysisError(
+      new AnalysisOutputError("inspect_artifact", "incomplete report", {
+        userMessage: "The provider report is incomplete.",
+        remediationAction: "Select a complete report.",
+      }),
+    );
+    expect(projected).toMatchObject({
+      message: "The provider report is incomplete.",
+      remediation: { action: "Select a complete report." },
+    });
   });
 });
 
