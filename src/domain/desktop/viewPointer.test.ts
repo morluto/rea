@@ -463,13 +463,22 @@ describe("withPointerCache", () => {
   });
 
   it("does not cache across formats or pointers in the same view", () => {
+    const pointer = "/root/children/[>name=Object]";
+    expect(locatePointer(VIEW, pointer, "xml")).toMatchObject({
+      kind: "none",
+      reason: "[>name=Object] matches no member",
+    });
+    expect(locatePointer(VIEW, pointer, "json")).toMatchObject({
+      kind: "unresolved",
+    });
     withPointerCache(() => {
-      expect(
-        locatePointer(VIEW, "/entries/[name=a~1b.xml]/size", "zip"),
-      ).toMatchObject({ kind: "value", value: 1 });
-      expect(
-        locatePointer(VIEW, "/entries/[name=a~1b.xml]/size", "xml"),
-      ).toMatchObject({ kind: "value", value: 1 });
+      expect(locatePointer(VIEW, pointer, "xml")).toMatchObject({
+        kind: "none",
+        reason: "[>name=Object] matches no member",
+      });
+      expect(locatePointer(VIEW, pointer, "json")).toMatchObject({
+        kind: "unresolved",
+      });
       expect(locatePointer(VIEW, "/root/children/0", "xml")).toMatchObject({
         kind: "value",
         value: "text between",
@@ -478,6 +487,14 @@ describe("withPointerCache", () => {
         locatePointer(VIEW, "/root/children/missing", "xml"),
       ).toMatchObject({ kind: "none" });
     });
+  });
+
+  it("looks the pointer up again after its scope ends instead of returning the cached object", () => {
+    const pointer = "/root/children/0";
+    const inside = withPointerCache(() => locatePointer(VIEW, pointer, "xml"));
+    const outside = locatePointer(VIEW, pointer, "xml");
+    expect(outside).toMatchObject({ kind: "value", value: "text between" });
+    expect(outside).not.toBe(inside);
   });
 
   it("restores the outer cache after a nested call returns", () => {
