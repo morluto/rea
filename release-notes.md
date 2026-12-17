@@ -1745,6 +1745,7 @@
 * follow the host in the Hopper doctor and SQLite view fixtures ([#19484](https://github.com/morluto/rea/issues/19484)) ([757a639](https://github.com/morluto/rea/commit/757a63968c8578fc65378a14ea6bf0c42925d5e1))
 * **freebuff:** share the disabled registration fixture ([#19370](https://github.com/morluto/rea/issues/19370)) ([c41fbf1](https://github.com/morluto/rea/commit/c41fbf182ffeba4b4b80976738d1264cf3b31eb2))
 * **ghidra:** repair main's real-Ghidra verifier lanes ([#16930](https://github.com/morluto/rea/issues/16930)) ([1e7691d](https://github.com/morluto/rea/commit/1e7691d5ef43cc69d75e796cc3f61983cbed9076))
+* **ghidra:** report MCP startup fixture cleanup failures ([#20594](https://github.com/morluto/rea/issues/20594)) ([195446d](https://github.com/morluto/rea/commit/195446d85340ed534b2bcb08292e2b4ca9cb3135))
 * **ghidra:** reuse the shared DOL verifier workspace ([#18469](https://github.com/morluto/rea/issues/18469)) ([3d8e89d](https://github.com/morluto/rea/commit/3d8e89d7a37b46d68ed9474af4657cba529309eb))
 * **ghidra:** run shared startup cancellation on Windows ([#20328](https://github.com/morluto/rea/issues/20328)) ([8c0385a](https://github.com/morluto/rea/commit/8c0385a9cdc83f264cb1df29f7a8870a916c1eb7))
 * **ghidra:** share installation inspection options ([#18488](https://github.com/morluto/rea/issues/18488)) ([a227d5d](https://github.com/morluto/rea/commit/a227d5d1f8f1053bd67028ff949c716fc43e0cdc))
