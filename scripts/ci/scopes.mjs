@@ -451,6 +451,7 @@ const PATH_SCOPES = {
     "tests/boundary/providers/ghidra/ghidraTransport.test.ts",
     "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
     "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
     "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",

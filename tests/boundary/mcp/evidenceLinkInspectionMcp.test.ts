@@ -213,6 +213,43 @@ it("reads exact direct links from the current ledger without a snapshot", async 
   }
 });
 
+it("follows only targets outside the listed roots in an unfiltered closure", async () => {
+  const { client, session, links } = await connect();
+  const membership = vi.spyOn(session, "hasEvidence");
+  const follow = vi.spyOn(session, "evidenceForAnalysis");
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  try {
+    expect(await links(walk)).toMatchObject({
+      matching_records: PARTIAL.length,
+      examined_records: PARTIAL.length,
+      links: { total: 3, retained: 2, missing: 1 },
+      retained_closure: "incomplete",
+    });
+    expect(membership).toHaveBeenCalledWith(source.evidence_id);
+    expect(membership).toHaveBeenCalledWith(middle.evidence_id);
+    expect(follow.mock.calls).toEqual([[source.evidence_id]]);
+
+    expect(session.recordEvidence(source).ok).toBe(true);
+    const full = session.evidenceInspectionRecords();
+    roster.mockReturnValueOnce({ ...full, records: [top] });
+    follow.mockClear();
+    expect(await links(walk)).toMatchObject({
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+    });
+    expect(follow.mock.calls.map(([id]) => id).sort()).toEqual(
+      [middle.evidence_id, leaf.evidence_id, source.evidence_id].sort(),
+    );
+  } finally {
+    roster.mockRestore();
+    follow.mockRestore();
+    membership.mockRestore();
+    await client.close();
+  }
+});
+
 it("follows retained links only when asked and leaves the rest unknown", async () => {
   const { links } = await connect();
   const walk = { traversal: "retained-closure" };

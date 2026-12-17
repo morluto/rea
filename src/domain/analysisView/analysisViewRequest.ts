@@ -1,4 +1,5 @@
 import { artifactComparisonViewRequestSchema } from "./artifactComparisonView.js";
+import { bundleComparisonViewRequestSchema } from "./bundleComparisonView.js";
 import { webSourceLocationViewRequestSchema } from "./webSourceLocationView.js";
 import { nativeProcedureReferencesViewRequestSchema } from "./nativeProcedureReferencesView.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
@@ -108,6 +109,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   recordedArrayViewSchema,
   evidenceJsonViewRequestSchema,
   artifactComparisonViewRequestSchema,
+  bundleComparisonViewRequestSchema,
   byteEntropyViewRequestSchema,
   fileStringsViewRequestSchema,
   devicetreeViewRequestSchema,

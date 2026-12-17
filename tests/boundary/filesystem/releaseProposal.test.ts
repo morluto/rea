@@ -91,6 +91,24 @@ it.each(["GET", "PUT"])(
   },
 );
 
+it("reports only safe request metadata from a wrapped ref update error", () => {
+  const requestError = Object.assign(new Error("upstream response body"), {
+    status: 500,
+    request: {
+      method: "PATCH",
+      url: "https://api.github.com/repos/fixture/rea/git/refs/heads/proposal?token=private",
+      headers: { authorization: "secret" },
+    },
+  });
+  const failure = new Error("Error updating proposal ref", {
+    cause: requestError,
+  });
+
+  expect(describeReleaseProposalError(failure)).toBe(
+    "Error updating proposal ref (HTTP 500, PATCH Git ref)",
+  );
+});
+
 beforeAll(async () => {
   upstream = await import("release-please");
   githubApi = require("release-please/build/src/github-api.js");
