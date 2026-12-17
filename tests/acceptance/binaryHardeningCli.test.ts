@@ -12,7 +12,9 @@ import {
   parseMcpToolError,
 } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 
+// distinct-adapter: CLI checks exit codes and flags, and compares packaged CLI/MCP workflow results; MCP boundary checks advertised schemas, hints and Mach-O subtype facts.
 const states = (
   rows: readonly { property: string; state: string }[],
 ): Record<string, string> =>
@@ -178,5 +180,37 @@ cliTest(
       max_table_entries: 65_537,
     });
     expect(raisedMcp.isError).not.toBe(true);
+  },
+);
+
+cliTest(
+  "matches ELF hardening results across the CLI and the packaged stdio MCP entry point",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-hardening-parity-stdio-");
+    const path = join(root, "app");
+    const bytes = elfHardeningFixture({
+      interp: true,
+      gnuRelro: true,
+      compressedPropertyNote: true,
+      property: { arch: "x86", value: 3 },
+    });
+    await writeFile(path, bytes);
+    const cliResult = await cli.run({
+      arguments: ["inspect-binary-hardening", path, "--json"],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    const cliEvidence = toolContract(
+      "inspect_binary_hardening",
+    ).outputSchema.parse(cliResult.json);
+    const { call } = await connectLocalToolsMcp();
+    const response = await call("inspect_binary_hardening", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const mcpEvidence = toolContract(
+      "inspect_binary_hardening",
+    ).outputSchema.parse(response.structuredContent);
+    expect(mcpEvidence.normalized_result).toEqual(
+      cliEvidence.normalized_result,
+    );
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
