@@ -436,7 +436,7 @@
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
-- Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
+- Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history. Give the full coverage merge more Node.js heap space to reduce garbage collection.
 
 - Coalesce pending triage label runs for repeated title checks on the same pull request revision.
 
