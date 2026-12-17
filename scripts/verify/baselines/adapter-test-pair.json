@@ -22,7 +22,6 @@
   "tests/acceptance/pythonWheelCli.test.ts + tests/boundary/mcp/pythonWheelMcp.test.ts": 1,
   "tests/acceptance/releaseExposureCli.test.ts + tests/boundary/mcp/releaseExposureMcp.test.ts": 1,
   "tests/acceptance/rustBinaryCli.test.ts + tests/boundary/mcp/rustBinaryMcp.test.ts": 1,
-  "tests/acceptance/v8CodeCacheCli.test.ts + tests/boundary/mcp/v8CodeCacheMcp.test.ts": 1,
   "tests/acceptance/vsixPackageCli.test.ts + tests/boundary/mcp/vsixPackageMcp.test.ts": 1,
   "tests/acceptance/webRuntimeCli.test.ts + tests/boundary/mcp/webRuntimeMcp.test.ts": 1,
   "tests/acceptance/webSourceLocationCli.test.ts + tests/boundary/mcp/webSourceLocationMcp.test.ts": 1,
