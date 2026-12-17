@@ -5,7 +5,7 @@ import {
   prepareSnapshotEntry,
   parsePreparedAnalysisSnapshot,
   type PreparedSnapshotEntry,
-  serializeAnalysisSnapshot,
+  serializeAnalysisSnapshotParts,
   type AnalysisSnapshot,
 } from "../../domain/analysisSnapshot.js";
 import {
@@ -24,7 +24,7 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { readJsonObjectMembersFile } from "../JsonFiles.js";
 import {
-  writeTextFile,
+  writeTextParts,
   type ArtifactResourceScope,
   type TextFileOverwrite,
 } from "../../resources/index.js";
@@ -152,13 +152,20 @@ export const writeAnalysisSnapshot = async (
 ): Promise<
   Result<{ readonly path: string; readonly bytes: number }, SnapshotFailure>
 > => {
-  let encoded: string;
+  let encoded: Iterable<string>;
   try {
-    encoded = serializeAnalysisSnapshot(snapshot);
+    encoded = serializeAnalysisSnapshotParts(snapshot);
   } catch (cause: unknown) {
     return err(snapshotValidationError(cause));
   }
-  return writeTextFile(encoded, path, overwrite, resources, recovery);
+  return writeTextParts(
+    encoded,
+    path,
+    overwrite,
+    resources,
+    undefined,
+    recovery,
+  );
 };
 
 const snapshotValidationError = (cause: unknown): EvidenceIntegrityError => {
