@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { valid } from "semver";
 import { z } from "zod";
 
+import { isGitHubId } from "./workflow-run.mjs";
 import { validateVerifiedPackage } from "./verified-package.mjs";
 import { verifyPublishedPackageIntegrity } from "./qualified-package-envelope.mjs";
 import { readMergedReleasePullRequest } from "../lib/release-pull-request.mjs";
@@ -13,11 +14,10 @@ import { githubApi, requireCurrentMainCheckpoint } from "./release-attempt.mjs";
 
 const execute = promisify(execFile);
 const sha = z.string().regex(/^[a-f0-9]{40}$/u);
-const positive = z.coerce
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER);
+const positive = z
+  .union([z.string(), z.number()])
+  .refine(isGitHubId)
+  .transform(Number);
 const versionSchema = z
   .string()
   .refine(
