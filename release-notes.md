@@ -1827,6 +1827,7 @@
 * **pe:** compare TLS callback limits and load config evidence across CLI and MCP ([#19829](https://github.com/morluto/rea/issues/19829)) ([1128ee0](https://github.com/morluto/rea/commit/1128ee030db59aa3022424737b4dcda753aaa276))
 * **providers:** keep mutating operation sets within contract effects ([#19394](https://github.com/morluto/rea/issues/19394)) ([fb223a3](https://github.com/morluto/rea/commit/fb223a3bfce3c8528c3a8e7e2cbb1d48dfe22958))
 * **providers:** share the DOL admission target fixture ([8ebe2a7](https://github.com/morluto/rea/commit/8ebe2a74eec81816814c69b6096ffa6d8258e11f))
+* **python:** reuse wheel RECORD mismatch parity coverage ([#20614](https://github.com/morluto/rea/issues/20614)) ([effb0e7](https://github.com/morluto/rea/commit/effb0e75e33c70c41228d662bfaefa1062e72a4f))
 * **reconstruction:** reuse the file target fixture helper ([#18801](https://github.com/morluto/rea/issues/18801)) ([6142486](https://github.com/morluto/rea/commit/61424864292d23774110daad78f33c3118dd5de0))
 * **release:** check editorial step ordering rather than its index ([#19467](https://github.com/morluto/rea/issues/19467)) ([951af14](https://github.com/morluto/rea/commit/951af14fc4b4b0762e859fc4692dad51ec39b576))
 * **release:** check publication gates after cancellation or a failed prerequisite ([#19647](https://github.com/morluto/rea/issues/19647)) ([f9b7958](https://github.com/morluto/rea/commit/f9b7958ab125e2fda820e204849ee4ca94c058c2))
