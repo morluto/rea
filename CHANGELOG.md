@@ -30,6 +30,8 @@
 
 - Match literal path prefixes followed by `/**` with fewer allocations in artifact inventory and extraction views.
 
+- Reduce sorting work for small artifact inventory pages ordered by member size.
+
 - Inspect printable strings in local files with exact byte windows, encoding-aware counts and retained result pages; dense mixed-encoding windows return a usable retry length. [#17010](https://github.com/morluto/rea/pull/17010). Thanks @anant8140.
 
 - Retain source byte ranges and original timestamp strings for sampled Kubernetes audit stages, with explicit omissions when timestamp text exceeds the retention budget. [#19309](https://github.com/morluto/rea/pull/19309). Thanks @2SinceJuly.
