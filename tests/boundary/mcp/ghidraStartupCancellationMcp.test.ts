@@ -13,14 +13,14 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
-import { ghidraProfileInstallationHost } from "../../../src/ghidra/GhidraInstallation.fixture.js";
+import { ghidraInstallationHost } from "./ghidraMcpHarness.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import type { GhidraProviderClientFactory } from "../../../src/ghidra/GhidraProviderClient.js";
 import { defaultGhidraTransport } from "../../../src/ghidra/GhidraTransport.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 
-import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
+import { launchOwnedGhidraFixture } from "../../fixtures/ghidraRuntime.js";
 import { waitFor } from "../../support/testWait.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
@@ -35,9 +35,8 @@ it.each([0, 1])(
     );
     const ghidraStartup = phaseGate();
     const admitted = [phaseArrival(), phaseArrival()];
-    const fixture = new GhidraFixtureLauncher();
-    const roots = fixture.runtimeRoots;
-    const children = fixture.processes;
+    const roots: string[] = [];
+    let startedChildren = 0;
     const startResults: (
       | Awaited<ReturnType<GhidraClient["start"]>>
       | undefined
@@ -54,7 +53,10 @@ it.each([0, 1])(
           async launch(launch, launchOptions) {
             producerSignal = launchOptions?.signal;
             await ghidraStartup.hold();
-            return fixture.launch(launch);
+            roots.push(launch.runtimeRoot);
+            const child = await launchOwnedGhidraFixture(launch);
+            startedChildren += 1;
+            return child;
           },
         },
       });
@@ -76,7 +78,10 @@ it.each([0, 1])(
       };
     };
     const config = parseConfig({
-      GHIDRA_INSTALL_DIR: "/fixture/ghidra",
+      GHIDRA_INSTALL_DIR:
+        process.platform === "win32"
+          ? "C:\\fixture\\ghidra"
+          : "/fixture/ghidra",
       REA_GHIDRA_STARTUP_TIMEOUT_MS: "10000",
     });
     if (!config.ok) throw config.error;
@@ -84,7 +89,7 @@ it.each([0, 1])(
       config.value,
       silentLogger,
       {},
-      ghidraProfileInstallationHost,
+      ghidraInstallationHost(process.platform),
       factory,
     );
     const session = composeBinarySession(
@@ -131,7 +136,7 @@ it.each([0, 1])(
       );
       expect(await calls[cancelledIndex]).toMatchObject({ ok: false });
       expect(producerSignal?.aborted).toBe(false);
-      expect(children).toHaveLength(0);
+      expect(startedChildren).toBe(0);
       expect(queryCount).toBe(0);
       ghidraStartup.release();
       const staying = await calls[1 - cancelledIndex];
@@ -144,7 +149,7 @@ it.each([0, 1])(
       expect(warm.isError).not.toBe(true);
       expect(startCount).toBe(3);
       expect(queryCount).toBe(2);
-      expect(children).toHaveLength(1);
+      expect(startedChildren).toBe(1);
     } finally {
       for (const controller of controllers) controller.abort();
       ghidraStartup.release();
