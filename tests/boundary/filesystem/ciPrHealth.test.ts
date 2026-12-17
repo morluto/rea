@@ -992,6 +992,9 @@ it.each([
   ["an unidentified run", 2, [{ status: "completed" }]],
   ["an uncoercible ID", 2, [{ id: { toString: null } }]],
   ["a boolean ID", 2, [{ id: true }]],
+  ["an exponent ID", 2, [{ id: "8e1" }]],
+  ["a hexadecimal ID", 2, [{ id: "0x50" }]],
+  ["a whitespace-padded ID", 2, [{ id: " 80 " }]],
   ["a malformed total", null, []],
 ] as const)(
   "retains the observed run when the response has %s",
