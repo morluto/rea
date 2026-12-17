@@ -349,6 +349,54 @@ it.each([false, true])(
   },
 );
 
+it("bounds concurrent mergeability lookups and retains report order on mixed outcomes", async () => {
+  const numbers = Array.from({ length: 42 }, (_, index) => 100 + index);
+  const requested: number[] = [];
+  let active = 0;
+  let peak = 0;
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return numbers.map((number) => rawPull(number));
+    if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
+      return { workflow_runs: [] };
+    const number = Number(endpoint.split("/").at(-1));
+    requested.push(number);
+    active += 1;
+    peak = Math.max(peak, active);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (number === 100) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return rawPull(number, { draft: true });
+      }
+      if (number === 101) throw new Error("github_api_malformed_json");
+      return rawPull(number, { mergeable: number !== 102 });
+    } finally {
+      active -= 1;
+    }
+  });
+
+  expect(active).toBe(0);
+  expect(peak).toBe(4);
+  expect(requested).toEqual(numbers.slice(0, 40));
+  expect(report.pullRequests.map(({ number }) => number)).toEqual(numbers);
+  expect(report.pullRequests.slice(0, 3).map(({ ci }) => ci.category)).toEqual([
+    "unknown",
+    "unknown",
+    "merge_conflict",
+  ]);
+  expect(report.scan).toMatchObject({
+    status: "partial",
+    apiRequests: 42,
+    pullRequestDetailsFetched: 40,
+    errors: [
+      "pull_request_eligibility_changed_during_scan",
+      "github_api_malformed_json",
+      "pull_request_mergeability_lookup_budget_exhausted",
+    ],
+  });
+});
+
 it("keeps the result unknown when the head changes between API snapshots", async () => {
   const apiRequest: NonNullable<
     Parameters<typeof collectPrCiHealth>[0]["apiRequest"]
@@ -554,7 +602,43 @@ it.each([
 );
 
 it.each([
+  { created_at: { toString: null } },
+  { run_attempt: 2, run_started_at: ["2026-10-13T20:00:00Z"] },
+])(
+  "keeps other PRs in the report when a run has malformed timing data %j",
+  async (overrides) => {
+    const first = run({
+      head_branch: "feature-42",
+      run_attempt: 1,
+      created_at: "2026-10-13T19:00:00Z",
+    });
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [
+          rawPull(42, { mergeable: true }),
+          rawPull(43, { mergeable: true }),
+        ];
+      return {
+        workflow_runs: [
+          first,
+          { ...first, id: 78, conclusion: "failure", ...overrides },
+          { ...first, id: 79, head_branch: "feature-43" },
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_order_unknown",
+      runs: [{ id: 77 }, { id: 78 }],
+    });
+    expect(report.pullRequests[1]?.ci.category).toBe("completed_success");
+  },
+);
+
+it.each([
   ["2026-10-13T01:00:00Z", "completed_failure"],
+  ["2026-10-12T20:30:00-04:00", "completed_failure"],
+  ["2026-11-31T01:00:00Z", "unknown"],
   ["2026-10-12T23:30:00Z", "completed_success"],
   ["2026-10-13T00:00:00Z", "unknown"],
   ["2026-10-12T23:00:00Z", "unknown"],
@@ -663,6 +747,35 @@ it("queries workflow runs with full ISO timestamp precision across the configure
   );
 });
 
+it.each(["2026-09-31T00:00:00Z", "2026-10-13"])(
+  "keeps observed pull requests when one creation time is invalid (%s)",
+  async (created_at) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+      if (endpoint.endsWith("&page=2"))
+        return [rawPull(64, { mergeable: true })];
+      return [
+        rawPull(62, { mergeable: true }),
+        rawPull(63, { created_at, mergeable: true }),
+        ...Array.from({ length: 98 }, (_, index) =>
+          rawPull(1000 + index, { draft: true }),
+        ),
+      ];
+    });
+    expect(report.scan).toMatchObject({
+      status: "partial",
+      pullRequestInventoryComplete: false,
+      pullRequestPages: 2,
+      errors: ["pull_request_page_malformed"],
+    });
+    expect(report.pullRequests.map((pull) => pull.number)).toEqual([62, 64]);
+    expect(report.pullRequests.map((pull) => pull.ci.category)).toEqual([
+      "deferred",
+      "deferred",
+    ]);
+  },
+);
+
 function run(overrides: Partial<PrCiWorkflowRun> = {}): PrCiWorkflowRun {
   return {
     id: 77,
@@ -722,4 +835,186 @@ it("matches mixed-case explicit head evidence without relaxing repository identi
     basis: "event_pr_number_and_head_sha",
   });
   expect(match(74)).toEqual({ kind: "none" });
+});
+
+it("keeps a successful run uncertain when the API omits another run", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    return {
+      total_count: 2,
+      workflow_runs: [
+        run({
+          run_attempt: 1,
+          pull_requests: [
+            { number: 62, head: { sha: headSha, repo: { id: 73 } } },
+          ],
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_inventory_incomplete",
+    runs: [{ id: 77 }],
+  });
+  expect(report.scan.workflowRunInventoryComplete).toBe(false);
+});
+
+it.each([
+  ["an unidentified run", 2, [{ status: "completed" }]],
+  ["an uncoercible ID", 2, [{ id: { toString: null } }]],
+  ["a boolean ID", 2, [{ id: true }]],
+  ["a malformed total", null, []],
+] as const)(
+  "retains the observed run when the response has %s",
+  async (_, total, other) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        total_count: total,
+        workflow_runs: [
+          run({
+            run_attempt: 1,
+            pull_requests: [
+              { number: 62, head: { sha: headSha, repo: { id: 73 } } },
+            ],
+          }),
+          ...other,
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_inventory_incomplete",
+      runs: [{ id: 77 }],
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(false);
+  },
+);
+
+it("keeps workflow run pagination stable when a new run arrives after page one", async () => {
+  const firstCreatedAt = "2026-10-13T23:00:00Z";
+  const firstPage = Array.from({ length: 100 }, (_, index) =>
+    run({
+      id: 1_000 - index,
+      head_branch: "a-different-pr",
+      created_at: firstCreatedAt,
+    }),
+  );
+  const current = run({
+    id: 900,
+    head_branch: "feature-62",
+    created_at: "2026-10-13T22:00:00Z",
+  });
+  const windows: (string | null)[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+    const window = query.get("created");
+    windows.push(window);
+    if (query.get("page") === "1")
+      return { total_count: 101, workflow_runs: firstPage };
+    const fixed = window?.endsWith("..2026-10-13T23:00:00.000Z");
+    return fixed
+      ? { total_count: 101, workflow_runs: [current] }
+      : { total_count: 102, workflow_runs: [firstPage.at(-1), current] };
+  });
+
+  expect(windows).toEqual([
+    ">=2026-10-13T12:00:00.000Z",
+    "2026-10-13T12:00:00.000Z..2026-10-13T23:00:00.000Z",
+  ]);
+  expect(report.scan).toMatchObject({
+    status: "complete",
+    workflowRunInventoryComplete: true,
+    workflowRunPages: 2,
+  });
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "completed_success",
+    runs: [{ id: 900 }],
+  });
+});
+
+it("retains runs from a fetched page when the advertised total changes", async () => {
+  const associatedRun = (id: number, conclusion: string) =>
+    run({
+      id,
+      conclusion,
+      run_attempt: 1,
+      pull_requests: [{ number: 62, head: { sha: headSha, repo: { id: 73 } } }],
+    });
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    if (endpoint.endsWith("&page=1"))
+      return {
+        total_count: 101,
+        workflow_runs: [
+          associatedRun(77, "success"),
+          ...Array.from({ length: 99 }, (_, index) => ({ id: 1000 + index })),
+        ],
+      };
+    return { total_count: 102, workflow_runs: [associatedRun(78, "failure")] };
+  });
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_inventory_incomplete",
+    runs: [
+      { id: 77, conclusion: "success" },
+      { id: 78, conclusion: "failure" },
+    ],
+  });
+  expect(report.scan).toMatchObject({
+    workflowRunInventoryComplete: false,
+    workflowRunPages: 2,
+  });
+});
+
+it("quarantines overlapping PR pages while retaining unrelated candidates", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+    if (endpoint.endsWith("&page=2"))
+      return [rawPull(63, { draft: true }), rawPull(64, { mergeable: true })];
+    return [
+      rawPull(62, { mergeable: true }),
+      rawPull(63, { mergeable: true }),
+      ...Array.from({ length: 98 }, (_, i) =>
+        rawPull(1000 + i, { draft: true }),
+      ),
+    ];
+  });
+  expect(report.scan).toMatchObject({
+    status: "partial",
+    pullRequestInventoryComplete: false,
+    pullRequestPages: 2,
+    errors: ["pull_request_page_malformed"],
+  });
+  expect(report.pullRequests.map((p) => p.number)).toEqual([62, 64]);
+  expect(report.pullRequests.map((p) => p.ci.category)).toEqual([
+    "deferred",
+    "deferred",
+  ]);
+});
+
+it("keeps PR observations with unknown numbers separate", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+    return [
+      rawPull(65, { number: null, mergeable: true }),
+      rawPull(66, { number: null, mergeable: true }),
+    ];
+  });
+  expect(report.scan.pullRequestInventoryComplete).toBe(true);
+  expect(report.pullRequests).toMatchObject([
+    {
+      number: null,
+      head: { ref: "feature-65" },
+      ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
+    },
+    {
+      number: null,
+      head: { ref: "feature-66" },
+      ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
+    },
+  ]);
 });

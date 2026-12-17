@@ -1,3 +1,9 @@
+import {
+  isAborted,
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { analysisClientFailureForOperation } from "./AnalysisClientFailure.js";
 import {
   ArtifactResourceScope,
@@ -12,11 +18,6 @@ import type {
   RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-} from "../domain/analysisErrorCore.js";
 import {
   closedAnalysisClientError,
   ProviderAdapterError,
@@ -33,12 +34,10 @@ import {
 interface ClientLease {
   readonly client: AnalysisClient;
   readonly lease: AnalysisCleanupLease;
-  /** The releasing close's report until a release outcome takes it. */
   report?: EngineCloseReport | null;
   failure?: AnalysisError;
 }
 
-/** Own deferred client creation while callers wait independently and close joins it. */
 export class AnalysisClientCreation {
   readonly #inspectionResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
@@ -48,10 +47,6 @@ export class AnalysisClientCreation {
   #client: AnalysisClient | undefined;
   #failure: AnalysisError | undefined;
   #closed = false;
-  /**
-   * The close owner of one exact client, and the failure its last close
-   * produced. External cleanup can settle that failure without the lease.
-   */
   #clientLease: ClientLease | undefined;
   #closing:
     | Promise<Result<EngineCloseReport | null, AnalysisError>>
@@ -85,7 +80,6 @@ export class AnalysisClientCreation {
     );
   }
 
-  /** Whether the leased client is gone: its lease or its settled close released it. */
   #clientReleased(): boolean {
     const entry = this.#clientLease;
     return (
@@ -98,7 +92,7 @@ export class AnalysisClientCreation {
     operation: string,
     signal?: AbortSignal,
   ): Promise<Result<AnalysisClient, AnalysisError>> {
-    if (signal?.aborted) return err(cancelledBy(operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
     if (this.#closed)
       return err(closedAnalysisClientError(this.providerId, operation));
     if (this.#failure?.cleanupIncomplete)
@@ -116,7 +110,7 @@ export class AnalysisClientCreation {
       this.#clientLease = undefined;
     }
     let attempt = this.#attempt;
-    const draining = attempt?.signal.aborted === true;
+    const draining = isAborted(attempt?.signal);
     if (attempt === undefined) {
       this.#failure = undefined;
       attempt = new SharedStartupAttempt((ownerSignal) =>
@@ -135,7 +129,7 @@ export class AnalysisClientCreation {
       return err(cancelledBy(operation, carriedReason(waited.reason)));
     if (
       draining &&
-      !signal?.aborted &&
+      !isAborted(signal) &&
       !waited.value.ok &&
       waited.value.error instanceof AnalysisCancelledError &&
       !waited.value.error.cleanupIncomplete &&
@@ -150,14 +144,14 @@ export class AnalysisClientCreation {
           operation,
         ),
       );
-    if (signal?.aborted) return err(cancelledBy(operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
     return waited.value;
   }
 
   async #createOwned(
     signal: AbortSignal,
   ): Promise<Result<AnalysisClient, AnalysisError>> {
-    if (signal.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("create_analysis_client", signal));
     let primary: AnalysisError | undefined;
     try {
@@ -175,7 +169,7 @@ export class AnalysisClientCreation {
     const inspections = await this.#cleanupInspectionResources(() =>
       this.#inspectionResources.retryCleanup(),
     );
-    if (signal.aborted && primary === undefined)
+    if (isAborted(signal) && primary === undefined)
       primary = cancelledBy("create_analysis_client", signal);
     if (!inspections.ok)
       primary =
@@ -241,7 +235,6 @@ export class AnalysisClientCreation {
           ? undefined
           : inspections.error;
         const closed = await this.#releaseClient(this.#closeOptions);
-        // What the client's close completed stays with this close's outcome.
         if (!closed.ok && inspectionFailure !== undefined)
           return err(
             retainCloseOutcome(
@@ -273,8 +266,6 @@ export class AnalysisClientCreation {
     const client = this.#client;
     if (options !== undefined) this.#closeOptions = options;
     if (this.#clientLease?.client !== client) this.#clientLease = undefined;
-    // The lease owns release; the report of the close that released the
-    // client is handed to one release outcome.
     if (this.#clientLease === undefined) {
       const created: ClientLease = {
         client,
@@ -313,9 +304,6 @@ export class AnalysisClientCreation {
         {
           cause,
           operation: "create_analysis_client",
-          // The client knows what its retained close needs; keep that advice
-          // and the control that stopped the close on the failure the caller
-          // reads.
           ...(cause instanceof ProviderAdapterError &&
           cause.remediationAction !== undefined
             ? { remediationAction: cause.remediationAction }

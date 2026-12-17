@@ -161,7 +161,6 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
         typeof message.params.progressToken === "number")
     ) {
       if (preparationToken === undefined) {
-        // The first request cannot advance until this notification is released.
         preparationToken = message.params.progressToken;
         await callPathPreparation.hold();
       } else if (message.params.progressToken !== preparationToken) {

@@ -23,11 +23,9 @@ export const arMemberHeader = (
 export type ArMemberSpec = {
   readonly name: string;
   readonly data: Uint8Array;
-  /** Store the name as a BSD `#1/N` extended name ahead of the payload. */
   readonly bsdName?: boolean;
 };
 
-/** Regular ar archive with members padded to even byte boundaries. */
 export const arArchive = (members: readonly ArMemberSpec[]): Buffer => {
   const parts: Buffer[] = [AR_MAGIC];
   for (const member of members) {

@@ -15,7 +15,6 @@ import { Budget } from "../domain/budget.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** Shared by every metadata record, symbol and temporary index in one CUDA ELF. */
 export class CudaMetadataBudget {
   readonly #maxVisits: number;
   readonly #maxReadBytes: number;
@@ -84,7 +83,6 @@ interface CudaInfoRecord {
   readonly length: number;
   readonly data: Buffer;
 }
-/** CUDA nv.info is a numeric record format, not a string-keyed metadata map. */
 export function* readCudaInfo(
   bytes: Buffer,
   little: boolean,
@@ -112,7 +110,6 @@ export function* readCudaInfo(
   }
 }
 
-/** Kernel argument interpretation owns duplicate and range semantics at the numeric-record boundary. */
 export const readCudaParameters = (
   bytes: Buffer,
   little: boolean,

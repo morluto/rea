@@ -1,9 +1,22 @@
 import { matchesGlob } from "node:path";
 
+export const LINUX_X64_BUILT_TEST_FILES = Object.freeze([
+  "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+  "tests/boundary/binaryDiagnostics/pwntoolsInputBoundAdmission.test.ts",
+  "tests/boundary/binaryDiagnostics/pwntoolsLayoutProvider.test.ts",
+  "tests/boundary/binaryDiagnostics/recordedCrashProvider.test.ts",
+  "tests/boundary/evm/evmoleInterfaceProvider.test.ts",
+  "tests/boundary/filesystem/desktopNeededOrigin.test.ts",
+  "tests/boundary/javascript-recovery/wakaruFileOwnership.test.ts",
+  "tests/boundary/javascript-recovery/wakaruIntegration.test.ts",
+  "tests/boundary/mcp/evmLimiterAvailability.test.ts",
+  "tests/boundary/mcp/javascriptRecoveryMcp.test.ts",
+  "tests/process-global/firmwarePublicationDeadline.test.ts",
+]);
+
 const groupedProjects = (group, projects) =>
   projects.map(({ name, ...settings }) => ({ name, group, ...settings }));
 
-/** Canonical file ownership shared by Vitest and development-test planning. */
 export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
   {
     name: "domain",
@@ -19,7 +32,7 @@ export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
     name: "adapters",
     include: [
       "src/*.test.ts",
-      "src/{android,apkSignature,apktool,jeb,adb,artifacts,browser,compression,config,cutter,deb,desktop,dotnet,electron,erlang,evm,firmware,flutter,frida,pcap,ghidra,go,gpu,hopper,hopperPaths,ida,inspector,java,javascript,kuna,labview,main,native,nuget,oci,process,providers,python,reference,resources,rust,server,sqlite,uefi,v8,vsix,wasm,windows,yara}/**/*.test.ts",
+      "src/{android,apkSignature,apktool,jeb,adb,artifacts,browser,captures,compression,config,cutter,deb,desktop,dotnet,electron,erlang,evm,firmware,flutter,frida,pcap,ghidra,go,gpu,hopper,hopperPaths,ida,inspector,java,javascript,kuna,labview,main,native,nuget,oci,process,providers,python,reference,resources,rizin,rust,server,sqlite,uefi,v8,vsix,wasm,windows,yara}/**/*.test.ts",
     ],
   },
   {
@@ -79,7 +92,6 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
 
 const ALL_TEST_PROJECTS = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS];
 
-/** Return the unique Vitest owner for an exact repository-relative test path. */
 export const projectForTest = (testPath) => {
   if (
     typeof testPath !== "string" ||

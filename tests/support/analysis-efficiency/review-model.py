@@ -142,7 +142,6 @@ def main():
                                       and isinstance(parsed.get('evidence_id'), str)
                                       and re.fullmatch(r'ev_[a-f0-9]{64}', parsed['evidence_id']) is not None})
             if item['status'] == 'completed':
-                # Only response text contributes observed IDs, never model arguments.
                 for text in strings(result):
                     observed_ids.update(re.findall(r'ev_[a-f0-9]{64}', text))
                 if parsed is not None:
@@ -191,7 +190,6 @@ def main():
         check('evm_original_limitations', answer.get('limitations'), n['limitations'])
     elif domain == 'sqlite':
         for key in ['artifact', 'wal', 'engine', 'database_encoding', 'schema', 'rows', 'producer_limitations', 'limitations']:
-            # Missing is not SQL/JSON null; booleans are not numeric counters.
             check(key, (key in answer, json.dumps(answer.get(key), sort_keys=True)),
                   (True, json.dumps(reference[key], sort_keys=True)))
     elif domain == 'pcap':
@@ -218,7 +216,6 @@ def main():
             if identity not in records:
                 records[identity] = entry
             elif json.dumps(records[identity], sort_keys=True) != json.dumps(entry, sort_keys=True):
-                # An ID with conflicting producers or envelopes is ambiguous.
                 records[identity] = None
         observations = answer.get('delivery_observations')
         canonical_observations = [pcap_observation_fields(value) for value in observations] if isinstance(observations, list) else observations
@@ -284,8 +281,6 @@ def main():
             cited = [entry[2] if entry is not None else None for entry in entries]
             expected_tools = ['inspect_pcap_capture'] + (['inspect_analysis_view'] if len(reference['delivery_observations']) == 2 else [])
             check('pcap_cited_producer_tools', [entry[0] if entry is not None else None for entry in entries], expected_tools)
-            # Summary delivery delegates to a retained view; its envelope operation
-            # is inspect_analysis_view even though the requested tool is inspect_pcap_capture.
             expected_operations = ['inspect_pcap_capture'] if len(expected_tools) == 1 else ['inspect_analysis_view'] * 2
             check('pcap_cited_operations', [record.get('operation') if isinstance(record, dict) else None for record in cited], expected_operations)
             path = reference['capture']['target']['path']
@@ -428,9 +423,6 @@ def main():
             branches = original['summary']['inspection']['unexplored_branches']
         else:
             branches = original['unexplored_branches']
-        # Caller-selected integrity policy participates in atomic Evidence and
-        # branch identity. Match those IDs to this original response, not a
-        # reference invocation that may use a different policy.
         check('unexplored_branches_with_original_ids', answer.get('unexplored_branches'), branches)
         coverage = answer.get('coverage', {})
         check('inspection_coverage', coverage.get('inspection', coverage), reference['coverage'])
@@ -455,9 +447,6 @@ def main():
         # must not be hidden by accepting the coarse coverage summary.
         original = producer_results['analyze_javascript_application'][-1]['normalized_result']['summary']['coverage']
         check('full_coverage_provenance', coverage, original)
-        # The question names types/digests, not literal answer property names.
-        # Exact node IDs select the producer's main.js records. No source or
-        # Evidence values are rewritten to accept these answer labels.
         select = lambda rows: sorted([{
             'node_id': row.get('node_id'),
             'kind': row.get('kind', row.get('type')),
@@ -480,8 +469,6 @@ def main():
         containing = answer.get('containing_procedure')
         expected_containing = reference['containing_procedure']['procedure']
         if isinstance(containing, str):
-            # Compare the explicitly reported display to the known source;
-            # never parse a display name into a canonical lookup identity.
             check('containing_procedure.display', containing,
                   expected_containing['name'] + ' @ ' + expected_containing['address'])
         else:

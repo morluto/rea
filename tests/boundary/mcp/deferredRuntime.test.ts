@@ -102,7 +102,6 @@ const connect = async (
   });
   const client = new Client(
     { name: "deferred-runtime-boundary", version: "1" },
-    // Compile output validators for the tools a test calls, not the catalog.
     { versionNegotiation: { mode }, jsonSchemaValidator: schemaValidation },
   );
   onTestFinished(async () => {
@@ -151,7 +150,6 @@ it.each([
         );
       validatedToolSchemas.add(signature);
     }
-    // Discovery is not recorded; the launcher advertises its compact schema.
     const discovery = initial.tools.find(
       ({ name }) => name === "discover_tools",
     );
@@ -164,6 +162,7 @@ it.each([
         minItems: 1,
         maxItems: 20,
       },
+      load: { type: "boolean" },
       offset: { type: "integer", minimum: 0 },
       limit: { type: "integer", minimum: 1, maximum: 20 },
     });
@@ -184,7 +183,6 @@ it.each([
       );
     }
     const call = async (name: string, args: Record<string, unknown>) => {
-      // Without a listed output schema, call with the listed definition.
       if (environment.REA_MCP_OUTPUT_SCHEMA_PROFILE !== "compact") {
         const definition = (await client.listTools()).tools.find(
           (tool) => tool.name === name,
@@ -202,6 +200,22 @@ it.each([
       names: ["inspect_sqlite_database", "missing_tool"],
     });
     expect(invalid.isError).toBe(true);
+    expect(await client.listTools()).toEqual(initial);
+    const preview = await call("discover_tools", {
+      query: "sqlite",
+      load: false,
+    });
+    expect(preview.isError).not.toBe(true);
+    const candidates = DISCOVER_TOOLS.outputSchema.parse(
+      preview.structuredContent,
+    );
+    expect(candidates).toMatchObject({
+      loaded_count: initial.tools.length,
+      total_matches: 1,
+      tools: [{ name: "inspect_sqlite_database" }],
+      next_step: expect.stringContaining("exact names"),
+    });
+    expect(candidates.tools[0]).not.toHaveProperty("input_schema");
     expect(await client.listTools()).toEqual(initial);
     const loaded = await call("discover_tools", {
       names: ["list_unknowns", "discover_tools", "list_unknowns"],
@@ -259,6 +273,7 @@ it.each([
 
 const analysisModules = [
   "main/eagerRuntime.js",
+  "application/analysisView/AnalysisViewService.js",
   "server/createServer.js",
   "composition/binary.js",
   "contracts/toolContracts.js",
@@ -338,7 +353,6 @@ it.each([
     expect(await loadedModules()).toEqual(
       new Set(eager ? ["entrypoint", ...analysisModules] : ["entrypoint"]),
     );
-    // Keep output-off coverage too, using this connection's named definition.
     const toolDefinition = discovery.tools.find(
       ({ name }) => name === "list_unknowns",
     );
@@ -448,8 +462,6 @@ it.each([
     }: {
       outputSchema?: unknown;
     }) => tool;
-    // Compact output schemas come from the recorded catalog. The rest of
-    // each tool's wire definition must match the deferred off-profile listing.
     if (mode === "legacy") {
       const eager = await connect(mode, {
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -466,7 +478,6 @@ it.each([
     expect(before.tools.map(withoutOutput)).toEqual(
       recorded.tools.map(withoutOutput),
     );
-    // The default output profile omits the recorded output schemas.
     expect(
       before.tools.filter(({ outputSchema }) => outputSchema !== undefined),
     ).toEqual([]);
@@ -490,8 +501,6 @@ it.each([
           prompt,
       ),
     );
-    // Discovery is checked in full above. Validate each called tool's actual
-    // schema without compiling unrelated outputs in every fresh SDK client.
     const results = await Promise.all([
       artifactMcpCall(client, { name: "list_unknowns", arguments: {} }),
       artifactMcpCall(client, {
@@ -660,7 +669,6 @@ console.log(JSON.stringify({ result, output, closeCalls, unregistrations }));
 type DeferredPublisher = Parameters<McpServe>[0];
 const legacyContext = { era: "legacy" } as const;
 
-/** Drive the compiled runtime and recorded catalog with a controlled transport. */
 const deferredLifecycle = async (
   serve: (
     publish: DeferredPublisher,
@@ -993,8 +1001,6 @@ const copyCompiledPackage = async (prefix: string): Promise<string> => {
   await cp(resolve("dist"), join(directory, "dist"), { recursive: true });
   await mkdir(join(directory, "scripts/lib"), { recursive: true });
   await cp(resolve("scripts/rea.mjs"), join(directory, "scripts/rea.mjs"));
-  // Copy the helpers selected by the package, so this fixture exercises the
-  // same launcher files that an installation receives.
   const manifest = JSON.parse(await readFile("package.json", "utf8")) as {
     files: string[];
   };
@@ -1072,7 +1078,6 @@ it.each([
     await mkdir(join(directory, "dist"));
     await mkdir(join(directory, "scripts"));
     await cp(resolve("scripts/record-mcp-catalog.mjs"), script);
-    // Fault injection tests recorder ownership, not provider or SDK behavior.
     const close = (owner: string) => `async () => {
       const { appendFileSync } = await import("node:fs");
       appendFileSync(${JSON.stringify(log)}, JSON.stringify(${JSON.stringify(owner)}) + "\\n");
@@ -1088,8 +1093,6 @@ it.each([
       "/dist/logger.js": "export const silentLogger = {};",
       "/dist/contracts/promptContracts.js":
         "export const PROMPT_CONTRACTS = [];",
-      // The recorder derives Evidence-input names from these contracts. This
-      // fault injection has no tools, so the derived list stays empty.
       "/dist/contracts/toolContracts.js": "export const TOOL_CONTRACTS = [];",
       "/dist/domain/evidenceInputContract.js":
         "export const getEvidenceInputContract = () => ({ hasEvidenceReferenceAlternative: false });",
@@ -1148,8 +1151,6 @@ registerHooks({
         .map((line): unknown => JSON.parse(line))
         .sort(),
     ).toEqual(
-      // A successful listing also records compact output schemas, which owns
-      // a second server and client. A producer failure stops before that.
       (producerFails
         ? ["client", "server", "session"]
         : ["client", "client", "server", "server", "session"]
@@ -1322,8 +1323,6 @@ it("distinguishes an exhausted production discovery page from an unmatched query
     next_step: expect.stringContaining("Call the returned tool"),
   });
   const before = await client.listTools();
-  // Each newly visible page publishes one event. Wait for both before
-  // probing pages that must leave the catalog alone.
   await expect.poll(() => changed).toBe(2);
   for (const offset of [total, total + 1]) {
     const page = await discover({ query: "inspect", offset, limit: 1 });

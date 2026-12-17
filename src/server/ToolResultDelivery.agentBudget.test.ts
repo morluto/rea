@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as jsonSerialization from "../domain/jsonSerialization.js";
+import { createToolResultDelivery } from "./toolResult.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -24,23 +25,36 @@ import {
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "../domain/analysisResourceLimits.js";
 
-/** In range, and far below the complete entropy Evidence. */
-const VALID_SEED_BYTES = 8192;
+const VALID_SEED_BYTES = 16_384;
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err } from "../domain/result.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
-import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
+import {
+  MCP_RESULT_STRING_LIMIT,
+  measureMcpResultWithinBudget,
+} from "./toolResultEncoding.js";
 import {
   readRetainedEvidenceResource,
+  retainedEvidenceLink,
   retainedEvidenceReadFits,
   retainedEvidenceUri,
 } from "./retainedEvidenceResource.js";
 
 const contract = toolContract("inspect_byte_entropy");
 
-/** Complete entropy Evidence far over the default agent budget. */
+it("keeps the caller's delivery when the server supplies a default summarizer", () => {
+  const delivery = new ToolResultDelivery(65_536);
+  for (const supplied of [delivery, new Proxy(delivery, {})]) {
+    const configured = supplied.withDefaultEvidenceSummary((value) => ({
+      ok: true,
+      value,
+    }));
+    expect(configured).toBe(supplied);
+  }
+});
+
 const largeEntropyEvidence = async (): Promise<Evidence> => {
   const root = await createTestTempDirectory("rea-delivery-budget-");
   const path = join(root, "bytes");
@@ -53,7 +67,6 @@ const largeEntropyEvidence = async (): Promise<Evidence> => {
   return inspected.value;
 };
 
-/** Deliver as a request whose caller omitted `detail`. */
 const deliver = (
   delivery: ToolResultDelivery,
   evidence: Evidence,
@@ -72,7 +85,6 @@ const deliver = (
   );
 };
 
-/** The delivery facts inside a budget-replaced structured result. */
 const deliveryOf = (result: { readonly structuredContent?: unknown }) =>
   (result.structuredContent as { readonly delivery?: unknown }).delivery;
 
@@ -88,24 +100,20 @@ const frameBytes = (result: unknown): number => {
 it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
   const unlimited = deliver(
-    new ToolResultDelivery(1024 * 1024 * 1024),
+    createToolResultDelivery(1024 * 1024 * 1024),
     evidence,
     new EvidenceLedger(),
   );
   expect(unlimited.isError).not.toBe(true);
   expect(deliveryOf(unlimited)).toBeDefined();
-  // Frames near the summary's size are far below the complete record, so
-  // they carry no resource link: measure the response without it.
   expect(unlimited.content.at(-1)?.type).toBe("resource_link");
   const total = frameBytes({
     ...unlimited,
     content: unlimited.content.slice(0, -1),
   });
 
-  // A frame budget one byte short of the complete response refuses it with
-  // recovery instead of sending an oversized frame.
   const short = deliver(
-    new ToolResultDelivery(total - 1 + 1024),
+    createToolResultDelivery(total - 1 + 1024),
     evidence,
     new EvidenceLedger(),
   );
@@ -128,9 +136,7 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
     },
   });
 
-  // With room for the frame the response is sent, and the whole frame,
-  // delivery facts included, fits the frame budget.
-  const roomy = new ToolResultDelivery(total + 1024);
+  const roomy = createToolResultDelivery(total + 1024);
   const sent = deliver(roomy, evidence, new EvidenceLedger());
   expect(sent.isError).not.toBe(true);
   expect(frameBytes(sent)).toBeLessThanOrEqual(roomy.resultBudgetBytes);
@@ -139,11 +145,10 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
 it("reads the budget seed from the environment the server captured, not the process", async () => {
   const evidence = await largeEntropyEvidence();
   const previous = process.env[AGENT_RESULT_BUDGET_ENVIRONMENT];
-  // The ambient seed would raise the budget; the captured one keeps the default.
   process.env[AGENT_RESULT_BUDGET_ENVIRONMENT] = String(10 * 1024 * 1024);
   try {
     const defaulted = deliver(
-      new ToolResultDelivery(64 * 1024 * 1024),
+      createToolResultDelivery(64 * 1024 * 1024),
       evidence,
       new EvidenceLedger(),
     );
@@ -152,28 +157,25 @@ it("reads the budget seed from the environment the server captured, not the proc
       budget_source: "default",
     });
     const seeded = deliver(
-      new ToolResultDelivery(
-        64 * 1024 * 1024,
-        undefined,
-        undefined,
-        // A valid seed below the result size, so the seed itself decides.
-        String(VALID_SEED_BYTES),
-      ),
+      createToolResultDelivery(64 * 1024 * 1024, {
+        [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(VALID_SEED_BYTES),
+      }),
       evidence,
       new EvidenceLedger(),
+    );
+    expect(seeded.isError, JSON.stringify(seeded.structuredContent)).not.toBe(
+      true,
     );
     expect(deliveryOf(seeded)).toMatchObject({
       budget_bytes: VALID_SEED_BYTES,
       budget_source: "setting",
     });
-    // An out-of-range seed is rejected rather than defaulted: unbudgeted.
     const invalid = deliver(
-      new ToolResultDelivery(
-        64 * 1024 * 1024,
-        undefined,
-        undefined,
-        String(MAXIMUM_AGENT_RESULT_BUDGET_BYTES + 1),
-      ),
+      createToolResultDelivery(64 * 1024 * 1024, {
+        [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+          MAXIMUM_AGENT_RESULT_BUDGET_BYTES + 1,
+        ),
+      }),
       evidence,
       new EvidenceLedger(),
     );
@@ -213,12 +215,9 @@ it("retains an inline over-budget partial observation with the request's writer,
     const request = new McpToolRequest(1, contract.name);
     request.deliverySelection = { detail: undefined, pageable: true, record };
     return runMcpToolRequest(request, () =>
-      new ToolResultDelivery(
-        64 * 1024 * 1024,
-        undefined,
-        undefined,
-        seed,
-      ).toErrorToolResult(failure(), false),
+      createToolResultDelivery(64 * 1024 * 1024, {
+        [AGENT_RESULT_BUDGET_ENVIRONMENT]: seed,
+      }).toErrorToolResult(failure(), false),
     );
   };
 
@@ -232,11 +231,8 @@ it("retains an inline over-budget partial observation with the request's writer,
     evidence_id: evidence.evidence_id,
     retained: "session",
   });
-  // The complete partial Evidence is retained exactly, before its summary.
   expect(ledger.forAnalysis(evidence.evidence_id)).toEqual(evidence);
 
-  // A partial that fits beside the failure's own facts stays inline: the
-  // failure is measured without it, so the partial is counted once.
   const partialBytes = Buffer.byteLength(JSON.stringify(evidence));
   const roomy = errorOf(
     deliverFailure(
@@ -249,7 +245,6 @@ it("retains an inline over-budget partial observation with the request's writer,
     JSON.parse(JSON.stringify(evidence)),
   );
 
-  // Without a session writer nothing can be retained: it stays inline.
   const inline = errorOf(deliverFailure(undefined));
   expect(inline.details.partial_observation).toEqual(
     JSON.parse(JSON.stringify(evidence)),
@@ -263,7 +258,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
   const completeBytes = Buffer.byteLength(JSON.stringify(evidence));
   const linked = deliver(
-    new ToolResultDelivery(64 * 1024 * 1024),
+    createToolResultDelivery(64 * 1024 * 1024),
     evidence,
     ledger,
   );
@@ -289,9 +284,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
     serialize.mockRestore();
   }
 
-  // The record's JSON fits the frame but its escaped read does not: no link
-  // is offered, since the read would refuse it.
-  const escaped = new ToolResultDelivery(completeBytes + 1024 + 2048);
+  const escaped = createToolResultDelivery(completeBytes + 1024 + 2048);
   expect(escaped.resultBudgetBytes).toBeGreaterThanOrEqual(completeBytes);
   expect(retainedEvidenceReadFits(evidence, escaped.resultBudgetBytes)).toBe(
     false,
@@ -299,15 +292,12 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const escapedResult = deliver(escaped, evidence, new EvidenceLedger());
   expect(escapedResult.isError).not.toBe(true);
   expect(escapedResult.content.map(({ type }) => type)).toEqual(["text"]);
-  // REA's single-string limit bounds a read as well as its bytes.
   expect(retainedEvidenceReadFits(evidence, 64 * 1024 * 1024)).toBe(true);
   expect(
     retainedEvidenceReadFits(evidence, 64 * 1024 * 1024, completeBytes),
   ).toBe(false);
 
-  // A frame that holds the summary but not the complete record: the cursor
-  // alone recovers it, and a read names that cursor.
-  const narrow = new ToolResultDelivery(completeBytes);
+  const narrow = createToolResultDelivery(completeBytes);
   const unlinked = deliver(narrow, evidence, new EvidenceLedger());
   expect(unlinked.isError).not.toBe(true);
   expect(unlinked.content.map(({ type }) => type)).toEqual(["text"]);
@@ -370,7 +360,6 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   const paging =
     "Page its exact JSON with next, an inspect_analysis_view evidence-json cursor, following coverage.next_offset.";
 
-  // A budget the record exceeds is named, worded as before.
   const narrow = refusal(completeBytes);
   expect(narrow.data).toMatchObject({
     constraint: "receive-buffer",
@@ -381,9 +370,6 @@ it("names the bound a refused retained read crossed: REA's string limit before t
     `Evidence ${evidence.evidence_id} is larger than one MCP response on this connection (${String(completeBytes)} bytes). ${paging}`,
   );
 
-  // The byte budget holds the record, but REA's string limit does not: the
-  // refusal names that limit, which no response budget raises, and pages the
-  // record with the same cursor.
   const roomy = 64 * 1024 * 1024;
   const long = refusal(roomy, completeBytes);
   expect(long.data).toEqual({
@@ -400,7 +386,6 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   expect(long.message).not.toContain(`${String(roomy)} bytes`);
   expect(long.message).toContain(paging);
 
-  // One part that crosses both bounds names the string limit.
   const both = refusal(2048, 2048);
   expect(both.data).toMatchObject({ constraint: "string-length" });
   expect(both.message).toContain(
@@ -411,8 +396,7 @@ it("names the bound a refused retained read crossed: REA's string limit before t
 it("summarizes a failure with an oversized observation and still links its partial", async () => {
   const evidence = await largeEntropyEvidence();
   const ledger = new EvidenceLedger();
-  // One read of the partial fits this frame; the other observation does not.
-  const delivery = new ToolResultDelivery(1024 * 1024);
+  const delivery = createToolResultDelivery(1024 * 1024);
   const request = new McpToolRequest(1, contract.name);
   request.deliverySelection = {
     detail: undefined,
@@ -429,8 +413,6 @@ it("summarizes a failure with an oversized observation and still links its parti
         { partialObservation: evidence },
       ),
       false,
-      // Too large for the agent budget and the frame: the failure is
-      // retained whole and summarized without it.
       {
         completed_observation: {
           kind: "unretained-evidence",
@@ -439,8 +421,6 @@ it("summarizes a failure with an oversized observation and still links its parti
       },
     ),
   );
-  // The retained failure is too large for one read, so the partial, which
-  // fits, is the linked record.
   expect(result.content.map(({ type }) => type)).toEqual([
     "text",
     "resource_link",
@@ -467,7 +447,7 @@ it("bounds delivery when the complete record fits the ledger but its summary doe
       measuring.statistics().retainedRepresentationBytes,
   });
   const result = deliver(
-    new ToolResultDelivery(64 * 1024 * 1024),
+    createToolResultDelivery(64 * 1024 * 1024),
     evidence,
     ledger,
   );
@@ -538,7 +518,7 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
     request.deliverySelection = { detail: undefined, pageable: true };
     const ledger = new EvidenceLedger();
     return runMcpToolRequest(request, () =>
-      new ToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+      createToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
         evidence,
         budgeted,
         ledger.record(evidence),
@@ -557,7 +537,6 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
       evidence_id: evidence.evidence_id,
     });
   };
-  // Only the complete record satisfies this output schema.
   const completeOnly = {
     ...contract,
     outputSchema: z.custom<Evidence>(
@@ -579,7 +558,7 @@ it("tells the caller not to repeat a retained call that had effects", async () =
   const evidence = await largeEntropyEvidence();
   const remediation = (budgeted: typeof contract): string => {
     const ledger = new EvidenceLedger();
-    const result = new ToolResultDelivery(64 * 1024).toEvidenceToolResult(
+    const result = createToolResultDelivery(64 * 1024).toEvidenceToolResult(
       evidence,
       budgeted,
       ledger.record(evidence),
@@ -611,8 +590,6 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
       result: { filler: "x".repeat(256 * 1024) },
     },
   );
-  // An allowance too small for the analysis Evidence: the ledger refuses it
-  // and the refusal carries that Evidence unretained.
   const ledger = new EvidenceLedger({ maximumRepresentationBytes: 64 * 1024 });
   const refused = ledger.record(evidence);
   expect(refused.ok).toBe(false);
@@ -627,7 +604,7 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
     },
   };
   const result = runMcpToolRequest(request, () =>
-    new ToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+    createToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
       evidence,
       contract,
       refused,
@@ -635,8 +612,6 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
       (summary) => ledger.record(summary),
     ),
   );
-  // The failure embeds the refused Evidence, so it could never fit where that
-  // Evidence did not: it is not hashed or offered to the ledger.
   expect(attempts).toEqual([]);
   expect(result.isError).toBe(true);
   expect(result.content.map(({ type }) => type)).toEqual(["text"]);
@@ -656,7 +631,6 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
       "The investigation's retained representation allowance is exhausted.",
     reported_limits: { maximum_representation_bytes: 64 * 1024 },
   });
-  // Delivered as before: the refused Evidence stays on the failure, unretained.
   expect(error.details.partial_observation).toMatchObject({
     kind: "unretained-evidence",
     evidence: { evidence_id: evidence.evidence_id },
@@ -686,7 +660,7 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
     },
   };
   const result = runMcpToolRequest(request, () =>
-    new ToolResultDelivery(64 * 1024 * 1024).toPartialErrorToolResult(
+    createToolResultDelivery(64 * 1024 * 1024).toPartialErrorToolResult(
       cancelledBy(
         contract.name,
         OwnerCancellation.ownerClosed,
@@ -695,8 +669,6 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
       (value) => ledger.record(value),
     ),
   );
-  // The failure embeds the refused partial, so it could never fit where the
-  // partial did not: only the partial itself was offered to the ledger.
   expect(attempts).toEqual([]);
   expect(result.isError).toBe(true);
   expect(result.content.map(({ type }) => type)).toEqual(["text"]);
@@ -718,4 +690,35 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
     details: { operation: "record_evidence", resource: "capacity" },
   });
   expect(ledger.statistics().evidenceRecords).toBe(0);
+});
+
+it("scans a retained link when its escaped size may exceed either limit", async () => {
+  const evidence = await largeEntropyEvidence();
+  const size = Buffer.byteLength(JSON.stringify(evidence), "utf8");
+  const budget = 2 * size + 1024;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  try {
+    const link = retainedEvidenceLink(evidence, size, budget);
+    expect(link).toMatchObject({
+      size,
+      uri: retainedEvidenceUri(evidence.evidence_id),
+    });
+    expect(serialize).not.toHaveBeenCalled();
+    const tighterLink = retainedEvidenceLink(evidence, size, budget - 1);
+    expect(tighterLink).toEqual(link);
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    serialize.mockClear();
+    const reportedSize = Math.floor(MCP_RESULT_STRING_LIMIT / 2) + 1;
+    retainedEvidenceLink(evidence, reportedSize, 2 * reportedSize + 1024);
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    const read = readRetainedEvidenceResource(
+      new URL(link!.uri),
+      evidence.evidence_id,
+      () => evidence,
+      budget,
+    );
+    expect(read.contents[0]).toMatchObject({ text: JSON.stringify(evidence) });
+  } finally {
+    serialize.mockRestore();
+  }
 });

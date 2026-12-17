@@ -17,6 +17,7 @@ import {
   type GhidraExecutableHeaderProbe,
 } from "./GhidraExecutableHeader.js";
 import {
+  firstInstallationFailure,
   installationChecks,
   type GhidraInstallationCheck,
   type GhidraInstallationCoordinates,
@@ -43,7 +44,6 @@ import {
 } from "./GhidraJavaSelection.js";
 import { NATIVE_PLATFORMS } from "./GhidraNativePlatform.js";
 
-/** Caller-owned paths and host coordinates used for one installation probe. */
 export interface GhidraInstallationOptions {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly resourceOwner: RetainedResourceScope;
@@ -58,7 +58,6 @@ interface GhidraInstallationObservation {
   readonly platform: NodeJS.Platform;
   readonly architecture: NodeJS.Architecture;
   readonly applicationPropertiesPath: string | null;
-  /** Parsed release identity, never inferred from the installation directory name. */
   readonly configurationDirectoryName: string | null;
   readonly nativeDecompilerPath: string | null;
   readonly nativeDecompilerHeaderFailure?: AnalysisError;
@@ -67,26 +66,14 @@ interface GhidraInstallationObservation {
     readonly failure: GhidraJavaProbeFailure;
   }[];
   readonly javaCommand: string;
-  /** Java bounds parsed from application.properties; unresolved without them. */
   readonly javaRequirement: GhidraJavaRequirement;
   readonly javaProbeFailure?: GhidraJavaProbeFailure;
-  /** Observed java.vm.name; omitted when the probe cannot establish VM identity. */
   readonly javaVmName?: string;
-  /**
-   * Observed JVM os.arch; omitted when the probe cannot establish it. Ghidra
-   * selects its native decompiler directory from this value.
-   */
   readonly javaOsArch?: string;
-  /**
-   * Observed JVM os.name; omitted when the probe cannot establish it. Ghidra
-   * selects its native decompiler OS directory from the JVM OS/architecture
-   * pair, so a non-host value selects an unvalidated directory.
-   */
   readonly javaOsName?: string;
   readonly checks: readonly GhidraInstallationCheck[];
 }
 
-/** Bounded observation of a supported BYO Ghidra installation and JDK. */
 export interface AvailableGhidraInstallation extends GhidraInstallationObservation {
   readonly status: "available";
   readonly installDir: string;
@@ -97,7 +84,6 @@ export interface AvailableGhidraInstallation extends GhidraInstallationObservati
   readonly javaVersion: string;
 }
 
-/** Bounded observation explaining why a BYO Ghidra installation is unusable. */
 export interface UnavailableGhidraInstallation extends GhidraInstallationObservation {
   readonly status: "unavailable";
   readonly installDir: string | null;
@@ -112,12 +98,10 @@ export interface UnavailableGhidraInstallation extends GhidraInstallationObserva
   }>;
 }
 
-/** Parsed available or unavailable state of one BYO Ghidra installation. */
 export type GhidraInstallationInspection =
   | AvailableGhidraInstallation
   | UnavailableGhidraInstallation;
 
-/** Host observations and owned Java prerequisite work; never launches Ghidra. */
 export interface GhidraInstallationHost extends GhidraJavaSelectionHost {
   readonly platform?: NodeJS.Platform;
   readonly architecture?: NodeJS.Architecture;
@@ -125,27 +109,18 @@ export interface GhidraInstallationHost extends GhidraJavaSelectionHost {
     path: string,
     options: GhidraInstallationFileOptions,
   ): string | undefined | Promise<string | undefined>;
-  /**
-   * Read a bounded header prefix of one executable so admission can reject a
-   * tool built for another platform or architecture. An omitted seam, or an
-   * unreadable file, reports the header as unknown and never rejects an
-   * installation that the other checks already accept. Cancellation and
-   * incomplete descriptor cleanup propagate as failures.
-   */
   executableHeader?(
     path: string,
     options: GhidraInstallationFileOptions,
   ):
     | Result<GhidraExecutableHeaderProbe | undefined, AnalysisError>
     | Promise<Result<GhidraExecutableHeaderProbe | undefined, AnalysisError>>;
-  /** Resolve a PATH launcher to a validated installation without executing it. */
   discoverInstallDirOnPath?(
     environment: Readonly<NodeJS.ProcessEnv>,
     platform: NodeJS.Platform,
   ): string | undefined;
 }
 
-/** Inspect an installation without importing a target or modifying Ghidra. */
 export const inspectGhidraInstallation = async (
   options: GhidraInstallationOptions,
   host: GhidraInstallationHost = systemGhidraInstallationHost(),
@@ -167,10 +142,7 @@ export const inspectGhidraInstallation = async (
     javaHome: options.javaHome,
     host,
   });
-  const failed = checks.find(
-    (check): check is Extract<GhidraInstallationCheck, { status: "failed" }> =>
-      check.status === "failed",
-  );
+  const failed = firstInstallationFailure(checks, coordinates.installDir);
   const javaObservation =
     coordinates.java ?? coordinates.javaProbeFailure?.properties;
   const observation = {
@@ -269,8 +241,6 @@ const installationCoordinates = async (
   host: GhidraInstallationHost,
 ): Promise<GhidraInstallationCoordinates> => {
   const path = platform === "win32" ? win32 : posix;
-  // An explicit setting remains authoritative even when malformed or stale;
-  // automatic discovery is only a fallback when the caller supplied none.
   const installDir =
     options.installDir ??
     host.discoverInstallDirOnPath?.(options.environment, platform) ??
@@ -366,7 +336,6 @@ const installationCoordinates = async (
   };
 };
 
-/** Project an installation probe into caller-visible, bounded diagnostics. */
 export const ghidraInstallationDiagnostics = (
   inspection: GhidraInstallationInspection,
 ): Readonly<Record<string, JsonValue>> => ({

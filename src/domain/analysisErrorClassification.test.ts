@@ -115,7 +115,6 @@ it("reports missing referenced Evidence as recoverable by importing it", () => {
       actual: null,
     }),
   );
-  // An unknown ID is the caller's selection, not damaged Evidence.
   expect(missing).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
@@ -128,7 +127,6 @@ it("reports missing referenced Evidence as recoverable by importing it", () => {
       "referenced Evidence missing from this session",
     ),
   ).toMatchObject({ retry: "change_first" });
-  // Evidence that names another identity cannot be repaired by importing.
   expect(
     projectAnalysisError(
       new EvidenceReferenceError("evidence-1", "identity_mismatch", {
@@ -151,7 +149,6 @@ it("reports a release-fixed artifact ceiling as never retryable", () => {
       },
     ),
   );
-  // A fixed allowance refused the read at admission.
   expect(projected).toMatchObject({
     code: "resource_constraint",
     category: "resource_constraint",

@@ -13,9 +13,7 @@ import type {
 import { liveProcesses } from "./ProcessOwnershipProcessTree.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Native preparation transfers its typed helper owner instead of an unavailable row. */
 export const rethrowInspectionFailure = (cause: unknown): void => {
-  // Failure to launch the shared helper is not a per-process unreadable row.
   if (cause instanceof PackagedDarwinHelperError) throw cause;
   if (
     cause instanceof DarwinProcessOwnershipInspectionError &&
@@ -25,7 +23,6 @@ export const rethrowInspectionFailure = (cause: unknown): void => {
   rethrowProcessOwnershipInspectionFailure(cause);
 };
 
-/** Structured native token availability, distinct from failed reads and caller cancellation. */
 export class ProcessRunTokenReadError extends Error {
   readonly _tag = "ProcessRunTokenReadError";
   constructor(
@@ -38,7 +35,6 @@ export class ProcessRunTokenReadError extends Error {
   }
 }
 
-/** Only a variable observed on this process supplies its run token. */
 export const processRunIdFromEnvironment = (
   environment: Readonly<Record<string, string>>,
 ): string | undefined =>
@@ -46,7 +42,6 @@ export const processRunIdFromEnvironment = (
     ? environment.REA_PROCESS_RUN_ID
     : undefined;
 
-/** Read a selected PID's environment token without requiring process-table relations. */
 export const readProcessRunToken = async (
   host: ProcessOwnershipHost,
   pid: number,
@@ -74,7 +69,6 @@ export const readProcessRunToken = async (
   }
 };
 
-/** Read only ownership tokens, using per-process fallback for missing batch rows. */
 export async function* readProcessRunTokens(
   host: ProcessOwnershipHost,
   processes: readonly ProcessTableEntry[],
@@ -114,11 +108,6 @@ export async function* readProcessRunTokens(
   }
 }
 
-/**
- * Live processes in the current process table that expose this run token.
- * A process whose token cannot be read is left out, so the list proves
- * presence only; it does not prove that no other carrier exists.
- */
 export const readRunTokenCarriers = async (
   host: ProcessOwnershipHost,
   runId: string,

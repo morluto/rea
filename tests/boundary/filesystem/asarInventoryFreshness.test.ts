@@ -188,6 +188,9 @@ describe("ASAR snapshot operation ownership", () => {
     });
     const closing = reader.close();
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     try {
       const closeReachedRemoval = Promise.race([
         removalStartedPromise,

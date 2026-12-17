@@ -14,7 +14,7 @@ const repository = "example/rea";
 const repositoryId = 1;
 const now = Date.now();
 const headSha = "a".repeat(40);
-const noHistorySelection = { run_id: "", artifact_name: "" } as const;
+const noHistorySelection = { run_ids: [], artifact_name: "" } as const;
 
 function artifact(id: number, overrides: Record<string, unknown> = {}) {
   return {
@@ -143,13 +143,36 @@ it("selects the latest trusted full run that actually published timing history",
   );
 
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "11",
+    run_ids: ["11"],
     artifact_name: "test-timings-full",
   });
-  expect(output).toBe("run-id=11\nartifact-name=test-timings-full\n");
+  expect(output).toBe('run-ids=["11"]\nartifact-name=test-timings-full\n');
   expect(calls).toContain("name=test-timings-full");
   expect(calls).toContain("per_page=100");
   expect(calls).not.toContain("actions/runs/13");
+  expect(calls.match(/actions\/runs\//gu)).toHaveLength(3);
+  expect(calls).not.toContain("actions/workflows");
+});
+
+it("uses the newest three distinct trusted full runs", async () => {
+  const fullRunIds = [74, 75, 79, 77, 76, 78];
+  const reports = fullRunIds.map((id) =>
+    artifact(id, {
+      created_at: new Date(now - (80 - id) * 1000).toISOString(),
+    }),
+  );
+  const { result, output, calls } = await invoke(
+    [reports[2], ...reports],
+    Object.fromEntries(fullRunIds.map((id) => [id, run(id)])),
+    { tier: "full" },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["79", "78", "77"],
+    artifact_name: "test-timings-full",
+  });
+  expect(output).toBe(
+    'run-ids=["79","78","77"]\nartifact-name=test-timings-full\n',
+  );
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(3);
   expect(calls).not.toContain("actions/workflows");
 });
@@ -172,10 +195,10 @@ it("rejects expired, old, and pull-request candidates", async () => {
   );
 
   expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
-  expect(output).toBe("run-id=\nartifact-name=\n");
+  expect(output).toBe("run-ids=[]\nartifact-name=\n");
 });
 
-it("writes an empty run id when GitHub history is unavailable", async () => {
+it("writes no run ids when GitHub history is unavailable", async () => {
   const { result, output } = await invoke(
     [],
     {},
@@ -185,7 +208,7 @@ it("writes an empty run id when GitHub history is unavailable", async () => {
     },
   );
   expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
-  expect(output).toBe("run-id=\nartifact-name=\n");
+  expect(output).toBe("run-ids=[]\nartifact-name=\n");
 });
 
 it("bounds run lookups to five artifacts even when inventory has more", async () => {
@@ -217,7 +240,7 @@ it.each([
       { ...identity, tier: "full" },
     );
     expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
-    expect(output).toBe("run-id=\nartifact-name=\n");
+    expect(output).toBe("run-ids=[]\nartifact-name=\n");
     expect(calls).toBe("");
   },
 );
@@ -249,7 +272,7 @@ it("selects fast history without reading the full-tier artifact", async () => {
   );
 
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "31",
+    run_ids: ["31"],
     artifact_name: "test-timings-fast",
   });
   expect(calls).toContain("name=test-timings-fast");
@@ -281,7 +304,7 @@ it("leaves fast history empty when only full-tier history was published", async 
   );
 
   expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
-  expect(output).toBe("run-id=\nartifact-name=\n");
+  expect(output).toBe("run-ids=[]\nartifact-name=\n");
   expect(calls).toContain("name=test-timings-fast");
   expect(calls).not.toContain("name=test-timings-full");
   expect(calls).not.toMatch(/actions\/runs\//u);
@@ -293,7 +316,7 @@ it("does not query when the tier has no timing artifact", async () => {
   });
 
   expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
-  expect(output).toBe("run-id=\nartifact-name=\n");
+  expect(output).toBe("run-ids=[]\nartifact-name=\n");
   expect(calls).toBe("");
 });
 
@@ -317,7 +340,7 @@ it("selects full-tier history without using a newer fast artifact", async () => 
   );
 
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "60",
+    run_ids: ["60"],
     artifact_name: "test-timings-full",
   });
 });
@@ -333,12 +356,12 @@ it("uses the next valid timing run when one listed run disappears", async () => 
     { tier: "full" },
   );
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "80",
+    run_ids: ["80", "79"],
     artifact_name: "test-timings-full",
   });
   expect(calls).toContain("actions/runs/81");
   expect(calls).toContain("actions/runs/80");
-  expect(calls).not.toContain("actions/runs/79");
+  expect(calls).toContain("actions/runs/79");
 });
 
 it("finds an older successful timing artifact beyond five unsuccessful runs", async () => {
@@ -355,7 +378,7 @@ it("finds an older successful timing artifact beyond five unsuccessful runs", as
     {
       tier: "full",
       successfulRuns: [
-        run(999), // A successful run without this timing artifact.
+        run(999),
         run(102, { head_repository: { full_name: "fork/rea" } }),
         run(100),
         run(101),
@@ -363,7 +386,7 @@ it("finds an older successful timing artifact beyond five unsuccessful runs", as
     },
   );
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "101",
+    run_ids: ["101", "100"],
     artifact_name: "test-timings-full",
   });
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(5);
@@ -388,11 +411,31 @@ it("recovers older timing history beyond the first successful run page", async (
     },
   );
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "102",
+    run_ids: ["102"],
     artifact_name: "test-timings-full",
   });
   expect(calls).toContain("page=2");
   expect(calls).not.toContain("page=3");
+});
+
+it("keeps a directly verified run when the paginated lookup is unavailable", async () => {
+  const ids = [107, 106, 105, 104, 103, 102];
+  const { result, calls } = await invoke(
+    ids.map((id) => artifact(id)),
+    Object.fromEntries(
+      ids.map((id) => [
+        id,
+        run(id, id === 107 ? {} : { conclusion: "failure" }),
+      ]),
+    ),
+    { tier: "full", successfulRunPages: [null as unknown as unknown[]] },
+  );
+
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["107"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls).toContain("actions/workflows");
 });
 
 it.each([
@@ -444,12 +487,14 @@ it.each([
   ]);
 
   expect(JSON.parse(fallback.result.stdout)).toEqual({
-    run_id: "50",
+    run_ids: ["50"],
     artifact_name: "test-timings-full",
   });
-  expect(fallback.output).toBe("run-id=50\nartifact-name=test-timings-full\n");
+  expect(fallback.output).toBe(
+    'run-ids=["50"]\nartifact-name=test-timings-full\n',
+  );
   expect(JSON.parse(empty.result.stdout)).toEqual(noHistorySelection);
-  expect(empty.output).toBe("run-id=\nartifact-name=\n");
+  expect(empty.output).toBe("run-ids=[]\nartifact-name=\n");
 });
 
 it("reuses a same-repository timing artifact after a case-only name change", async () => {
@@ -461,7 +506,7 @@ it("reuses a same-repository timing artifact after a case-only name change", asy
     { tier: "full" },
   );
   expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "11",
+    run_ids: ["11"],
     artifact_name: "test-timings-full",
   });
 });

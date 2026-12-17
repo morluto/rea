@@ -21,16 +21,12 @@ import { gameBoyRom, gbaRom } from "./handheldRom.fixture.js";
 const parseGb = (rom: Buffer) =>
   parseGameBoyRom(rom, rom.length, addGameBoyGlobalChecksum(0, rom, 0));
 
-// Hand-derived from the published formulas, independent of the fixtures:
-// header x = x - byte - 1 over 0x134..0x14C (25 bytes); global = 16-bit sum
-// of every byte but 0x14E and 0x14F; GBA complement = -(sum 0xA0..0xBC) - 0x19.
 describe("checksum vectors", () => {
   it("computes the Game Boy header checksum over 0x134..0x14C only", () => {
     const header = new Uint8Array(0x150);
     expect(gameBoyHeaderChecksum(header)).toBe(0xe7);
     header[0x134] = 0x41;
     expect(gameBoyHeaderChecksum(header)).toBe(0xa6);
-    // Bytes before 0x134 and from 0x14D on are outside the range.
     header[0x133] = 0x55;
     header[0x14d] = 0x55;
     expect(gameBoyHeaderChecksum(header)).toBe(0xa6);
@@ -41,7 +37,6 @@ describe("checksum vectors", () => {
     rom[0x14e] = 0xff;
     rom[0x14f] = 0xff;
     expect(addGameBoyGlobalChecksum(0, rom, 0)).toBe(0x014e);
-    // Chunks at their file offsets give the same sum, and the sum wraps.
     const large = new Uint8Array(70_000).fill(0xff);
     const split = addGameBoyGlobalChecksum(
       addGameBoyGlobalChecksum(0, large.subarray(0, 0x14f), 0),
@@ -352,8 +347,6 @@ describe("Game Boy Advance cartridge header", () => {
       }),
     );
     expect(recognize(rom)).toBeUndefined();
-    // Once the fixed value at 0xB2 can be checked, a header cut short is
-    // refused with the offset where the file ends, as for Game Boy.
     const checkable = gbaRom().subarray(0, 0xb8);
     expect(recognize(checkable)).toMatchObject({
       state: "refused",

@@ -19,7 +19,6 @@ import {
   decodeUtf8PreservingBomOrNull,
 } from "../../domain/strictUtf8.js";
 
-/** Opening and closing marker of a Deno compile data section. */
 export const DENO_SECTION_MAGIC = Buffer.from("d3n0l4nd", "latin1");
 
 const REDIRECT_ROW_BYTES = 8;
@@ -109,29 +108,21 @@ export interface DenoRemoteTable extends DenoCountedRegion {
 
 export interface DenoParsedSection {
   readonly metadata: DenoObservedMetadata;
-  readonly npmSnapshotByteLength: number;
+  readonly npmSnapshot: DenoByteRange;
   readonly specifiers: DenoCountedRegion;
   readonly redirects: DenoCountedRegion;
   readonly remoteModules: DenoRemoteTable;
   readonly vfsHeaderByteLength: number;
   readonly vfsFileData: DenoByteRange;
   readonly vfs: DenoVfsWalk;
-  /** Declared specifier IDs. A null value identifies a row with invalid UTF-8. */
   readonly specifierText: ReadonlyMap<number, string | null>;
 }
 
-/** Read a section-relative range, returning the acquired prefix at physical EOF. */
 export type DenoSectionRead = (
   offset: number,
   length: number,
 ) => Promise<Buffer>;
 
-/**
- * Parse one `d3n0l4nd` section. Lengths are checked with BigInt before a
- * read. File bodies and the npm snapshot are skipped; callers keep offsets.
- * An opening marker that is absent is unsupported. A length that overruns
- * the section, or a closing marker that does not match, is malformed.
- */
 export const parseDenoSection = async (
   sectionLength: number,
   read: DenoSectionRead,
@@ -201,7 +192,7 @@ export const parseDenoSection = async (
     "metadata JSON",
   );
   const metadata = observeMetadata(decodeJson(metadataBytes, "metadata JSON"));
-  const npmSnapshotByteLength = takeRange(await u64(), "npm snapshot").length;
+  const npmSnapshot = takeRange(await u64(), "npm snapshot");
 
   const specifierStart = cursor;
   const specifierCount = await u32();
@@ -239,7 +230,6 @@ export const parseDenoSection = async (
   let redirectListing: DenoListing = "listed";
   for (let index = 0; index < redirectCount;) {
     abortIfNeeded(signal);
-    // A short last batch still admits every complete earlier row, so an earlier duplicate retains precedence.
     const rows = Math.min(
       redirectCount - index,
       REDIRECT_BATCH_ROWS,
@@ -252,7 +242,6 @@ export const parseDenoSection = async (
     if (bytes.length > range.length)
       throw denoFormatFailure("section read was short");
     const batch = new BinaryReader(bytes, true, "deno");
-    // Decode the acquired complete rows even if a later row ends at physical EOF.
     for (
       let offset = 0;
       offset <= bytes.length - REDIRECT_ROW_BYTES;
@@ -359,7 +348,7 @@ export const parseDenoSection = async (
     throw denoFormatFailure("closing marker does not match d3n0l4nd");
   return {
     metadata,
-    npmSnapshotByteLength,
+    npmSnapshot,
     specifiers,
     redirects,
     remoteModules,
@@ -381,7 +370,6 @@ const addRemoteBody = (
   return next;
 };
 
-/** Each specifier, redirect and remote-module table shares one record budget. */
 const assertTableCount = (count: number, limits: DenoReaderLimits): void => {
   if (count > limits.table_records)
     throw artifactReaderLimitFailure(
@@ -526,10 +514,6 @@ const denoByteLimit = (
     | "vfs_header_json_bytes"
     | "specifier_text_bytes"
     | "remote_body_bytes",
-  /**
-   * A declared length is the complete need. A running total stops at the
-   * first crossing, a lower bound, and is passed as undefined.
-   */
   claimed: number | bigint | undefined,
   limits: DenoReaderLimits,
 ): ArtifactReaderFailure =>

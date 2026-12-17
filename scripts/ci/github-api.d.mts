@@ -18,3 +18,16 @@ export function createGhApiRequest(options?: {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
 }): GitHubApiRequest;
+
+export type GitHubPullRequestHeadLookup = (
+  repository: string,
+  refs: readonly string[],
+  budget: GitHubApiBudget,
+) => Promise<unknown>;
+
+export function createGhPullRequestHeadLookup(options?: {
+  env?: NodeJS.ProcessEnv;
+  now?: () => number;
+}): GitHubPullRequestHeadLookup;
+
+export function parseGitHubTimestamp(value: unknown): number;

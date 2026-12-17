@@ -1,58 +1,107 @@
 --- a/build/src/github-api.js
 +++ b/build/src/github-api.js
-@@ -605,19 +605,47 @@
+@@ -15,6 +15,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.sleepInMs = exports.wrapAsync = exports.GitHubApi = exports.MAX_ISSUE_BODY_SIZE = exports.MAX_SLEEP_SECONDS = exports.GH_GRAPHQL_URL = exports.GH_API_URL = void 0;
+ const rest_1 = require("@octokit/rest");
++const node_crypto_1 = require("node:crypto");
+ const request_1 = require("@octokit/request");
+ const request_error_1 = require("@octokit/request-error");
+ const errors_1 = require("./errors");
+@@ -605,20 +606,84 @@
       * @returns {string} HTML URL of the new file
       */
      async createFileOnNewBranch(filename, contents, newBranchName, baseBranchName) {
 -        // create or update new branch to match base branch
 -        await this.forkBranch(newBranchName, baseBranchName);
 -        // use the single file upload API
-+        // Preserve existing notes until the replacement file is committed.
-+        // A failed write must not leave an open proposal pointing at a missing file.
-+        if (!(await this.getBranchSha(newBranchName))) {
-+            const baseSha = await this.getBranchSha(baseBranchName);
-+            if (!baseSha) {
-+                throw new Error(`Unable to find base branch: ${baseBranchName}`);
+-        const { data: { content }, } = await this.octokit.repos.createOrUpdateFileContents({
++        let branchSha = await this.getBranchSha(newBranchName);
++        if (!branchSha) {
++            branchSha = await this.getBranchSha(baseBranchName);
++            if (!branchSha) {
++                throw new Error("Unable to find base branch: " + baseBranchName);
 +            }
-+            await this.createNewBranch(newBranchName, baseSha);
++            await this.createNewBranch(newBranchName, branchSha);
 +        }
-+        let existingSha;
-+        try {
-+            const { data } = await this.octokit.repos.getContent({
-+                owner: this.repository.owner,
-+                repo: this.repository.repo,
-+                path: filename,
-+                ref: newBranchName,
-+            });
-+            if (Array.isArray(data) || data.type !== 'file' || !data.sha) {
-+                throw new Error(`Expected a file at ${filename} on branch: ${newBranchName}`);
-+            }
-+            existingSha = data.sha;
-+        }
-+        catch (error) {
-+            if (!(error && error.status === 404)) {
-+                throw error;
-+            }
-+        }
-         const { data: { content }, } = await this.octokit.repos.createOrUpdateFileContents({
++        const resource = {
              owner: this.repository.owner,
              repo: this.repository.repo,
              path: filename,
-             // contents need to be base64 encoded
+-            // contents need to be base64 encoded
 -            content: Buffer.from(contents, 'binary').toString('base64'),
-+            content: Buffer.from(contents, 'utf8').toString('base64'),
-+            ...(existingSha ? { sha: existingSha } : {}),
++        };
++        const isTransient = error => [500, 502, 503, 504].includes(error?.status);
++        const readFile = async (retry = true) => {
++            try {
++                const { data } = await this.octokit.repos.getContent({
++                    ...resource,
++                    ref: newBranchName,
++                });
++                if (Array.isArray(data) || data.type !== 'file' || !data.sha) {
++                    throw new Error("Expected a file at " + filename + " on branch: " + newBranchName);
++                }
++                return data;
++            }
++            catch (error) {
++                if (error?.status === 404) {
++                    return undefined;
++                }
++                if (retry && isTransient(error)) {
++                    return await readFile(false);
++                }
++                throw error;
++            }
++        };
++        const existing = await readFile();
++        const bytes = Buffer.from(contents, 'utf8');
++        const request = {
++            ...resource,
++            content: bytes.toString('base64'),
++            ...(existing ? { sha: existing.sha } : {}),
              message: 'Saving release notes',
              branch: newBranchName,
-         });
+-        });
 -        return (content === null || content === void 0 ? void 0 : content.html_url) || '';
-+        if (!(content === null || content === void 0 ? void 0 : content.html_url)) {
-+            throw new Error(`Failed to write to file: ${filename} on branch: ${newBranchName}`);
-+        }
-+        return content.html_url;
-     }
+-    }
++        };
++        const write = async retry => {
++            try {
++                const { data: { content } } = await this.octokit.repos.createOrUpdateFileContents(request);
++                if (!content?.html_url) {
++                    throw new Error("Failed to write to file: " + filename + " on branch: " + newBranchName);
++                }
++                return content.html_url;
++            }
++            catch (error) {
++                if (!isTransient(error)) {
++                    throw error;
++                }
++                try {
++                    const current = await readFile();
++                    const desiredSha = (0, node_crypto_1.createHash)('sha1')
++                        .update('blob ' + bytes.length + '\0')
++                        .update(bytes)
++                        .digest('hex');
++                    if (current?.sha === desiredSha && current.html_url) {
++                        return current.html_url;
++                    }
++                    if (!retry || current?.sha !== existing?.sha || await this.getBranchSha(newBranchName) !== branchSha) {
++                        throw error;
++                    }
++                }
++                catch {
++                    throw error;
++                }
++                return await write(false);
++            }
++        };
++        return await write(true);
++    }
++
      /**
       * Fork a branch from a base branch.
+      */
 --- a/build/src/github.js
 +++ b/build/src/github.js
 @@ -14,6 +14,7 @@

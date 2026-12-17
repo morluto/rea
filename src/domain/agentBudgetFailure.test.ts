@@ -31,7 +31,6 @@ it("keeps a code's required details even when they exceed the budget", () => {
 
   expect(analysisErrorProjectionSchema.safeParse(summary).success).toBe(true);
   expect(summary.details).toMatchObject({ logical_path: logicalPath });
-  // A field the schema does not require is still left out.
   expect(summary.details).not.toHaveProperty("trace");
   expect(summary.details?.omitted_details).toEqual(["trace"]);
 });

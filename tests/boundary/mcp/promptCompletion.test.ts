@@ -144,9 +144,12 @@ it("offers only captures admitted by the process comparison identity", async () 
     expect(session.recordEvidence(evidence).ok).toBe(true);
   const completion = createPromptCompletionSource(session, session);
 
-  expect(await completion.complete("capture", "ev_")).toEqual([
-    PROCESS_CAPTURE_REFERENCE.evidence_id,
-  ]);
+  const id = PROCESS_CAPTURE_REFERENCE.evidence_id;
+  for (const prefix of ["ev_", id.slice(0, 12), id.toUpperCase()])
+    expect(await completion.complete("capture", prefix)).toEqual([id]);
+  const rejected = [unsupportedProvider, wrongPredicate, legacyEvidence];
+  for (const { evidence_id: invalidId } of rejected)
+    expect(await completion.complete("capture", invalidId)).toEqual([]);
 
   await session.close();
 });
@@ -252,6 +255,9 @@ describe("guided prompt completion from investigation records", () => {
     });
     expect(resolved.ok).toBe(true);
     expect(await completion.complete("unknown", "")).toEqual([]);
+    expect(
+      await completion.complete("unknown", unknown.value.unknown_id),
+    ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
     expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);

@@ -170,7 +170,6 @@ describe("hostile ELF program header tables", () => {
 });
 
 describe("hash segment headers cut short", () => {
-  // Two program headers; the version 6 hash segment is the last segment.
   const image = mbnElfWithHashSegment({ loads: 0, version: 6 });
   const hashOffset = 128;
   const hashRow = PHOFF + PHENT;
