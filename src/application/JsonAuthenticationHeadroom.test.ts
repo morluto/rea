@@ -94,16 +94,6 @@ it.each(["inspect_analysis_view", "inspect_wasm_artifact"])(
 );
 
 describe("JSON authentication headroom", () => {
-  it("sizes repeated escaped property names and names beyond the key encoder window", () => {
-    const key = 'quoted"\\\n😀\ud800';
-    const longKey = key.repeat(4_096);
-    const rows = [{ [key]: 1 }, { [longKey]: null }, { [key]: 3 }];
-
-    expect(estimateJsonStorage(rows).serializedUtf16Bytes).toBe(
-      JSON.stringify(rows).length * 2,
-    );
-  });
-
   it("measures source IDs without first constructing their array", () => {
     const values = ["ev_123", null, 'escaped"\n😀'];
     const empty = estimateJsonStorage({ evidence_links: [] });
@@ -158,6 +148,16 @@ describe("JSON authentication headroom", () => {
         availableBytes: 24_000,
       }),
     ).toEqual({ ok: true, value: undefined });
+  });
+
+  it("sizes repeated escaped property names and names beyond the key encoder window", () => {
+    const key = 'quoted"\\\n😀\ud800';
+    const longKey = key.repeat(4_096);
+    const rows = [{ [key]: 1 }, { [longKey]: null }, { [key]: 3 }];
+
+    expect(estimateJsonStorage(rows).serializedUtf16Bytes).toBe(
+      JSON.stringify(rows).length * 2,
+    );
   });
 
   it("does not queue every row while deciding whether a wide report can fit", () => {
