@@ -531,6 +531,8 @@
 
 - Avoid building duplicate occurrence indexes during artifact inventory finalization.
 
+- Reuse validation of immutable artifact inspection payloads when reading their sources and inventories.
+
 - Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
 
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
