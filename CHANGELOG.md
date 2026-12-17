@@ -513,6 +513,8 @@
 
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
 
+- Reduce the size of the parent-artifact lookup during inventory graph finalization.
+
 - Index only possible parents when assigning artifact inventory relationships.
 
 - Reduce memory used to retain bounded process diagnostics when output arrives in small chunks. [#19604](https://github.com/morluto/rea/pull/19604). Thanks @ShuaixinHuang.
