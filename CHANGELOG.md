@@ -96,6 +96,8 @@
 
 - Report unreached tail objects in truncated systemd journals and preserve overflow diagnostics for oversized offsets. [#20231](https://github.com/morluto/rea/pull/20231). Thanks @751836594.
 
+- Include PyTorch tensors used as dictionary keys and preserve a tensor's unique value path when it also appears as a key. [#20464](https://github.com/morluto/rea/pull/20464). Thanks @mvanhorn.
+
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.

@@ -32,13 +32,15 @@ const inspected = async (dataPickle: Buffer) => {
   return modelArtifactSchema.parse(result.value);
 };
 
-it.each([
+const mappings = [
   ["dict", op.emptyDict],
   [
     "OrderedDict",
     pickle(op.global("collections", "OrderedDict"), op.emptyTuple, op.reduce),
   ],
-] as const)(
+] as const;
+
+it.each(mappings)(
   "reports an unnamed tensor used as a %s key",
   async (_container, mapping) => {
     const report = await inspected(
@@ -98,3 +100,43 @@ it("keeps the name of a tensor value whose key is also a tensor", async () => {
     }),
   );
 });
+
+it.each(mappings)(
+  "keeps the value pointer when the tensor also appears in %s keys",
+  async (_container, mapping) => {
+    const value = SAMPLE_TENSORS[0]!;
+    const report = await inspected(
+      pickle(
+        op.proto(2),
+        mapping,
+        op.unicode(value.name),
+        tensorRebuild(value),
+        op.binput(19),
+        op.setitem,
+        op.binget(19),
+        op.unicode("direct"),
+        op.setitem,
+        op.binget(19),
+        op.tuple1,
+        op.unicode("tuple"),
+        op.setitem,
+        tensorRebuild(LONG_KEY),
+        op.tuple1,
+        op.unicode("key only"),
+        op.setitem,
+        op.stop,
+      ),
+    );
+    expect(report.tensors).toHaveLength(2);
+    expect(report.tensors).toContainEqual(
+      expect.objectContaining({
+        name: value.name,
+        type: "float32",
+        json_pointer: `/${value.name}`,
+      }),
+    );
+    expect(report.tensors).toContainEqual(
+      expect.objectContaining({ type: "int64", json_pointer: null }),
+    );
+  },
+);
