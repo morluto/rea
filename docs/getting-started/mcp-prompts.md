@@ -15,8 +15,14 @@ or change session state.
 The list contains workflow identifiers, descriptions, and argument requirements;
 render returns only the selected workflow's text. Unknown argument names and
 non-string values are rejected with field paths. `action: "list"` accepts no
-workflow identifier or arguments. The MCP adapter respects the same
-`REA_MCP_TOOL_FAMILIES` scope as native prompts, including render requests.
+workflow identifier or arguments.
+
+If you restrict [tool families](../reference/mcp-contracts.md#tool-family-advertising-scope),
+include `application` for the `guided_workflows` tool and keep the families
+required by the workflow. For example, `REA_MCP_TOOL_FAMILIES=session` exposes
+`audit_residual_unknowns` as a native prompt but disables `guided_workflows`.
+Use `session,application` to list and render that workflow through the tool.
+
 If a well-formed render request selects an unavailable workflow or needs
 workflow-specific argument corrections, the error directs you to list the
 available workflows and their argument requirements.
