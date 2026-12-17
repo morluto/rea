@@ -405,3 +405,31 @@ it("does not assign unversioned qualification evidence to a rerun", () => {
   input.run.run_attempt = 2;
   expect(() => selectRecoveryRelease(input)).toThrow("Missing job attempt");
 });
+
+it("does not use earlier verification to prove a later failed publish", () => {
+  const input = selection();
+  const jobs = input.jobs.map((entry) => ({ ...entry, run_attempt: 1 }));
+  const publish = {
+    ...job("Publish to npm", "failure"),
+    run_attempt: 2,
+    steps: [{ name: "Publish", conclusion: "failure" }],
+  };
+  const verification = {
+    ...job("Verify published npm package"),
+    run_attempt: 1,
+    steps: [
+      {
+        name: "Verify published npm bytes and dist-tag",
+        conclusion: "success",
+      },
+    ],
+  };
+  const recover = (attempt: number) =>
+    selectRecoveryRelease({
+      ...input,
+      run: { ...input.run, run_attempt: 2 },
+      jobs: [...jobs, publish, { ...verification, run_attempt: attempt }],
+    });
+  expect(() => recover(1)).toThrow("Original npm publication");
+  expect(recover(2)).toMatchObject({ source_sha: sourceSha });
+});
