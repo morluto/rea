@@ -116,6 +116,45 @@ it("recovers npm publication before GitHub tagging from the original qualified w
   );
 });
 
+it("requires qualification and authorization to precede the selected publication", () => {
+  const { run, jobs, repository, version, runId } = selection();
+  const recover = (
+    qualification: number,
+    authorization: number,
+    publication: number,
+  ) =>
+    selectRecoveryRelease({
+      runId,
+      repository,
+      version,
+      run: {
+        ...run,
+        run_attempt: 3,
+        referenced_workflows: [
+          {
+            path: `fixture/rea/.github/workflows/ci.yml@${sourceSha}`,
+            sha: sourceSha,
+          },
+        ],
+      },
+      jobs: [
+        {
+          ...job("Qualify exact release revision / CI required"),
+          run_attempt: qualification,
+        },
+        {
+          ...job("Authorize qualified npm publication"),
+          run_attempt: authorization,
+        },
+        { ...jobs[2]!, run_attempt: publication },
+      ],
+    });
+  expect(recover(1, 2, 3)).toMatchObject({ source_sha: sourceSha });
+  expect(recover(2, 2, 2)).toMatchObject({ source_sha: sourceSha });
+  expect(() => recover(1, 3, 2)).toThrow("authorization");
+  expect(() => recover(2, 1, 3)).toThrow("qualification");
+});
+
 it.each(["legacy publisher", "separate verification"])(
   "recovers a byte-verified existing version from %s when the npm write was skipped",
   (location) => {

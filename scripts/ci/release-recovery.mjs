@@ -120,18 +120,27 @@ export function selectRecoveryRelease({
       );
     source = qualification[0].sha;
   }
-  for (const job of [
+  const gate =
     hasAuthorization || tagSha === undefined
       ? requireJob("Authorize qualified npm publication")
       : requireJob(
           "Create qualified GitHub release",
           "Release reviewed main merge",
-        ),
-    requireJob("Qualify exact release revision / CI required"),
-  ])
+        );
+  const qualification = requireJob(
+    "Qualify exact release revision / CI required",
+  );
+  for (const job of [gate, qualification])
     if (job.conclusion !== "success")
       throw new Error(`Original release did not pass ${job.name}`);
   const publish = requireJob("Publish to npm");
+  if (hasAuthorization) {
+    const authorizedAt = gate.run_attempt ?? runAttempt;
+    if ((qualification.run_attempt ?? runAttempt) > authorizedAt)
+      throw new Error("Release qualification postdates npm authorization");
+    if (authorizedAt > (publish.run_attempt ?? runAttempt))
+      throw new Error("npm authorization postdates the publication attempt");
+  }
   const writes = publish.steps.filter((step) => step.name === "Publish");
   const verificationJobs = parsedJobs.filter(
     (job) => job.name === "Verify published npm package",
