@@ -73,7 +73,8 @@ The `;1` version suffix (a semicolon followed by digits) and an empty extension 
 `source_path` and the entry's `identifier` keep the stored spelling.
 
 Names that are empty, `.`, `..`, or contain `/`, `\`, NUL, or a control
-character become `entry-<index>`, with a limitation naming the rename. A
+character become `entry-<index>`, with a limitation naming the rename. So
+does a root directory whose name Windows reads as a drive, such as `C:`. A
 repeated name gains `-<index>`, and another number if that is also taken.
 
 Each entry's `format_metadata` (`kind: "iso9660-entry"`) records, as
@@ -147,9 +148,18 @@ require a continuation area and names outside UTF-8 are omitted.
 
 ## Not decoded
 
-Rock Ridge symlinks and permissions, UDF bridge structures, El Torito boot catalogs and
+Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
+`RE` entries), UDF bridge structures, El Torito boot catalogs and
 boot images, path tables, and extended attribute records are not decoded.
 Hybrid MBR or GPT data in the system area is not interpreted.
+
+The primary directory hierarchy is limited to eight levels, including the
+root. [ECMA-119, §7.8.2.2](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf#page=22)
+
+When bsdtar relocates a Rock Ridge directory, it places the directory under
+`rr_moved` and leaves an empty file record at its original path. REA's
+primary-tree inventory reports the empty file and the directory with its
+contents under `RR_MOVED`, the stored ISO 9660 identifier.
 
 ## Verification scope
 
