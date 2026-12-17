@@ -168,7 +168,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-dtb-mcp-bootargs-");
       const path = join(root, "board.dtb");
-      // Quotes double under JSON escaping; the value must not ride on every page.
       const bootargs = '"'.repeat(3 * 1024 * 1024);
       await writeFile(
         path,
