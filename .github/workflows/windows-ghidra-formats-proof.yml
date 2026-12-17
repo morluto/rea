@@ -12,9 +12,9 @@ env:
   TURBO_CACHE: local:rw
 
 jobs:
-  inputs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  native:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,6 +26,20 @@ jobs:
       - uses: ./.github/actions/windows-cross-compiler
       - run: npm run build:windows-native
       - run: npm run verify:windows-native:artifact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-ghidra-native
+          path: native/windows/build/
+          if-no-files-found: error
+          retention-days: 3
+
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/host-apt-packages
         with:
           packages: lld-18 llvm-18
@@ -47,15 +61,13 @@ jobs:
           llvm-lipo-18 -create build/fixtures/{x86_64,arm64}.macho -output build/fixtures/universal.macho
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-ghidra-formats-inputs
-          path: |
-            native/windows/build/
-            build/fixtures/
+          name: windows-ghidra-formats-fixtures
+          path: build/fixtures/
           if-no-files-found: error
           retention-days: 3
 
   verify:
-    needs: inputs
+    needs: [native, fixtures]
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -69,7 +81,12 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-ghidra-formats-inputs
+          name: windows-ghidra-native
+          path: native/windows/build/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-ghidra-formats-fixtures
+          path: build/fixtures/
       - run: npm run verify:windows-native:artifact
       - run: npm run build:cached
       - run: npm run build:ghidra-windows-fixture

@@ -25,6 +25,8 @@ import {
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
+import { windowsGhidraFixtureOptions } from "./lib/ghidra-windows-fixture-options.mjs";
+import { matchesSymbol } from "./verify-real-ghidra-assertions.mjs";
 
 assert.equal(process.platform, "win32");
 assert.equal(process.arch, "x64");
@@ -160,9 +162,25 @@ await withVerifierFixture(fixture, async () => {
           );
           await operation("open_binary", { path });
           await operation("binary_overview");
-          assert.ok(
-            (await operation("list_procedures", { detail: "complete" }))
-              .length > 0,
+          const procedures = await operation("list_procedures", {
+            detail: "complete",
+          });
+          const isEntry = (item) => matchesSymbol(item.value, "rea_cross_entry");
+          const procedure =
+            format === "pe"
+              ? windowsGhidraFixtureOptions([]).calleeAddress
+              : (procedures.find(isEntry) ??
+                  (await operation("list_names", { detail: "complete" })).find(
+                    isEntry,
+                  ))?.address;
+          assert.ok(procedure, `${name} did not retain the entry symbol`);
+          const pseudocode = await operation("procedure_pseudo_code", {
+            detail: "complete",
+            procedure,
+          });
+          assert.match(
+            pseudocode,
+            format === "pe" ? /\b(?:42|0x2a)\b/iu : /\b_?rea_cross_entry\b/u,
           );
           const session = await operation("binary_session");
           assert.equal(
