@@ -23,28 +23,6 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 
-/**
- * Field numbers are from AOSP `system/update_engine/update_metadata.proto`
- * (`chromeos_update_engine.DeltaArchiveManifest` and nested messages). Only
- * the fields this reader reports are decoded; unknown fields are skipped.
- *
- * DeltaArchiveManifest: block_size=3, signatures_offset=4, signatures_size=5,
- * minor_version=12, partitions=13, max_timestamp=14,
- * dynamic_partition_metadata=15, partial_update=16, apex_info=17,
- * security_patch_level=18.
- * PartitionUpdate: partition_name=1, run_postinstall=2, postinstall_path=3,
- * filesystem_type=4, old_partition_info=6, new_partition_info=7,
- * operations=8, version=17, merge_operations=18, estimate_cow_size=19.
- * InstallOperation: type=1, data_offset=2, data_length=3, src_extents=4,
- * dst_extents=6.
- * Extent: start_block=1, num_blocks=2.
- * PartitionInfo: size=1, hash=2.
- * DynamicPartitionMetadata: groups=1, snapshot_enabled=2, vabc_enabled=3,
- * vabc_compression_param=4.
- * DynamicPartitionGroup: name=1, size=2, partition_names=3.
- * ApexInfo: package_name=1, version=2, is_compressed=3, decompressed_size=4.
- * Signatures: signatures=1.
- */
 export const ANDROID_OTA_MAGIC = "CrAU";
 export const ANDROID_OTA_MAGIC_BYTES = Buffer.from(ANDROID_OTA_MAGIC, "latin1");
 export const ANDROID_OTA_MAJOR_VERSION = 2n;
@@ -79,14 +57,12 @@ export const ANDROID_OTA_PAYLOAD_LIMITATIONS = {
     "A partition whose operation data extends past the end of the payload file cannot be reconstructed.",
 } as const;
 
-/** Why a partition image cannot be reconstructed, or null when it can. */
 export type AndroidOtaExtractRefusal =
   | "unsupported_operations"
   | "missing_size"
   | "size_limit"
   | "blob_truncated";
 
-/** The limitation text that names one extraction refusal. */
 export const androidOtaExtractRefusalLimitation = (
   refusal: AndroidOtaExtractRefusal,
 ): string =>
@@ -98,7 +74,6 @@ export const androidOtaExtractRefusalLimitation = (
     blob_truncated: ANDROID_OTA_PAYLOAD_LIMITATIONS.partitionBlobTruncated,
   })[refusal];
 
-/** InstallOperation.Type names keyed by the proto enumerator. */
 export const INSTALL_OPERATION_NAMES: Readonly<Record<number, string>> = {
   0: "REPLACE",
   1: "REPLACE_BZ",
@@ -119,11 +94,6 @@ export const INSTALL_OPERATION_NAMES: Readonly<Record<number, string>> = {
 
 const EXTRACTABLE_TYPES = new Set([0, 6, 14]);
 
-/**
- * How parsing a payload failed: the shared byte-format failure, so a short
- * header is `truncated`, an unsupported major version `unsupported`, and a
- * fixed ceiling `limit`.
- */
 export type AndroidOtaPayloadParseError =
   | ParseFailureError<"malformed">
   | ParseFailureError<"truncated">
@@ -216,7 +186,6 @@ export type AndroidOtaPayloadRecognition =
 const readAndroidOtaMajorVersion = (bytes: Uint8Array): bigint | undefined =>
   bytes.length < 12 ? undefined : readUint64At(bytes, 4, false);
 
-/** Recognize CrAU; version 2 is supported, any other readable version is refused. */
 export const recognizeAndroidOtaPayload = (
   prefix: Buffer,
 ): AndroidOtaPayloadRecognition | undefined => {
@@ -233,7 +202,6 @@ export interface AndroidOtaPayloadHeader {
   readonly manifestSize: number;
   readonly metadataSignatureSize: number;
   readonly manifestOffset: number;
-  /** End of the manifest plus a complete metadata signature, when present. */
   readonly metadataPrefixEnd: number;
   readonly blobOffset: number;
 }
@@ -278,7 +246,6 @@ export interface AndroidOtaPartition {
   readonly mergeOperationCount: number;
   readonly estimateCowSize: number | null;
   readonly extractable: boolean;
-  /** The reason `extractable` is false, or null when the image can be rebuilt. */
   readonly extractRefusal: AndroidOtaExtractRefusal | null;
 }
 
@@ -533,8 +500,6 @@ const decodePartitionInfo = (
   bytes: Uint8Array,
   info: PartitionInfoDraft,
 ): Result<PartitionInfoDraft, AndroidOtaPayloadParseError> => {
-  // Protobuf singular messages merge across occurrences. Only fields present
-  // in this occurrence replace earlier values; an empty message erases none.
   const walked = walk(bytes, (field, wire, reader) => {
     if (field === 1 && wire === WireType.Varint) {
       info.size = readSafeUint(reader, "partition size");
@@ -877,7 +842,6 @@ const decodeManifest = (
       return;
     }
     if (field === 14 && wire === WireType.Varint) {
-      // Protobuf singular scalars keep the last occurrence.
       draft.maxTimestamp = reader.int64();
       return;
     }
@@ -908,7 +872,6 @@ const decodeManifest = (
 
 interface PartitionNameState {
   readonly used: Set<string>;
-  /** Next suffix to try per stem, so collision resolution stays linear. */
   readonly nextSuffix: Map<string, number>;
 }
 
@@ -953,7 +916,6 @@ const isExtractable = (operations: readonly OperationDraft[]): boolean =>
   operations.length > 0 &&
   operations.every((operation) => EXTRACTABLE_TYPES.has(operation.typeCode));
 
-/** Decode the manifest and any complete metadata signature after the admitted header. */
 export const parseAndroidOtaPayload = (
   header: AndroidOtaPayloadHeader,
   metadata: Uint8Array,
@@ -974,8 +936,6 @@ export const parseAndroidOtaPayload = (
     if (!counted.ok) return counted;
     metadataSignatureCount = counted.value;
   }
-  // The manifest declares a payload signature only when both coordinates
-  // are present. Keep each raw field available for inventory.
   const { signaturesOffset, signaturesSize } = manifest.value;
   const signatureDeclaration =
     signaturesOffset === null || signaturesSize === null
@@ -1162,7 +1122,6 @@ export const parseAndroidOtaPayload = (
   });
 };
 
-/** Count an admitted payload signature using the manifest facts already decoded. */
 export const withAndroidOtaPayloadSignature = (
   payload: AndroidOtaPayload,
   signature: Uint8Array,
@@ -1184,9 +1143,6 @@ const writeExtents = (
   data: Uint8Array,
   fillZero: boolean,
 ): Result<undefined, AndroidOtaPayloadReconstructError> => {
-  // The last block of a partition whose size is not block aligned may be
-  // partially outside the image; every other destination byte must land
-  // inside it, and every written byte must come from the operation data.
   const blockAlignedEnd = Math.ceil(image.length / blockSize) * blockSize;
   let cursor = 0;
   let span = 0;
@@ -1270,7 +1226,6 @@ const destinationExtentBytes = (
   return ok(total);
 };
 
-/** Distinct operation blob bytes one partition open would retain. */
 export const androidOtaDistinctOperationDataBytes = (
   operations: readonly AndroidOtaInstallOperation[],
 ): Result<number, AndroidOtaPayloadParseError> => {
@@ -1306,7 +1261,6 @@ export const androidOtaDistinctOperationDataBytes = (
   return ok(total);
 };
 
-/** The typed failure for a partition the inventory refused to reconstruct. */
 export const androidOtaExtractRefusalError = (
   partition: AndroidOtaPartition,
 ): AndroidOtaPayloadReconstructError | null => {
@@ -1341,12 +1295,6 @@ export const androidOtaExtractRefusalError = (
   }
 };
 
-/**
- * Validate the block size and charge the whole reconstruction against one
- * budget before any work starts. Each operation decodes or writes up to its
- * destination extent bytes, and repeated blob references are decoded again
- * per operation, so a per-decode bound alone does not bound the loop.
- */
 const chargeReconstructionWork = (
   operations: readonly AndroidOtaInstallOperation[],
   blockSize: number,
@@ -1411,7 +1359,6 @@ function* reconstructAndroidOtaPartitionSteps(
   const budget = chargeReconstructionWork(partition.operations, blockSize);
   if (!budget.ok) return budget;
   const image = Buffer.alloc(size);
-  // The reader shares one byte array for repeated references to the same blob.
   const blobHashes = new WeakMap<Uint8Array, string>();
   try {
     for (const [index, operation] of partition.operations.entries()) {
@@ -1516,11 +1463,6 @@ function* reconstructAndroidOtaPartitionSteps(
   return ok(image);
 }
 
-/**
- * Rebuild the image using the production asynchronous decoder. Keep caller
- * cancellation at the Zstandard boundary, outside reconstruction error mapping.
- * A caller applying a shared integrity policy can defer the final image hash.
- */
 export const reconstructAndroidOtaPartitionCooperative = async (
   partition: AndroidOtaPartition,
   blockSize: number,

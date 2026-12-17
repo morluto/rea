@@ -16,7 +16,6 @@ import {
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-// SQLite can return NOTADB for a corrupt database with a valid signature.
 const SQLITE_NOTADB = 26;
 
 const classifyRejectedHeader = async (

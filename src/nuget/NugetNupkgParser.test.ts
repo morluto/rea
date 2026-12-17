@@ -215,9 +215,6 @@ it("records ungrouped dependencies as a group with a null target framework", asy
 });
 
 it("reads developmentDependency from package metadata, where NuGet reads it", async () => {
-  // NuspecCoreReaderBase.GetDevelopmentDependency reads <metadata><developmentDependency>;
-  // NuspecReader builds each PackageDependency from id, version, include and
-  // exclude only, so an attribute on <dependency> never reaches restore.
   const bytes = await nugetNupkgFixture({
     nuspec: ungroupedNuspec
       .replace(
@@ -483,7 +480,6 @@ it.each(["before a visible row", "at enumeration completion"] as const)(
 );
 
 it("keeps the ZIP directory failure when cancellation reuses that error", async () => {
-  // A local header signature without a central directory is not a valid ZIP.
   const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
   const controller = new AbortController();
   const original = ZipReader.prototype.getEntriesGenerator;
@@ -525,7 +521,6 @@ const largeRelsFixture = () =>
 it.each([
   { phase: "declared size", required: 4096, reads: 0, appended: [] },
   { phase: "decoder initialization", required: 4096, reads: 1, appended: [] },
-  // The chunk path stops at the first excess; the member total is unknown.
   {
     phase: "each decoder chunk",
     required: undefined,
@@ -556,8 +551,6 @@ it.each([
                 writer.init === undefined
               )
                 throw new Error("Expected the bounded metadata writer");
-              // The ZIP codec normally enforces its own size. Offer two chunks
-              // directly to REA's writer to exercise its independent charge.
               await writer.init(768);
               await writer.writeUint8Array(new Uint8Array(768));
               await writer.writeUint8Array(new Uint8Array(512));
@@ -968,8 +961,6 @@ it("follows no relationships when two members normalize to _rels/.rels", async (
 
 it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {
   const packed = Buffer.from(await nugetNupkgFixture());
-  // Splice opaque bytes in front of the central directory and move the
-  // end-of-central-directory offset past them, as an omitted local entry would.
   const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   const directory = packed.readUInt32LE(eocd + 16);
   const hidden = Buffer.alloc(64, 0x41);

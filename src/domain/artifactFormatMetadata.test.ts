@@ -6,7 +6,6 @@ import { squashfsEntryMetadataSchema } from "./formatMetadata/firmwareMetadata.j
 const digest = (character: string) => character.repeat(64);
 const MD5 = "ab".repeat(16);
 
-/** The MD5 object Evidence stored before `entries_after_checksum` existed. */
 const historicalMd5 = {
   status: "valid" as const,
   stored: MD5,
@@ -43,7 +42,6 @@ const flashMetadata = (md5: {
   undescribed: [],
 });
 
-/** One inventory page, the payload `inspect_analysis_view` parses. */
 const inventory = (
   metadata: ReturnType<typeof flashMetadata>,
 ): Record<string, unknown> => ({

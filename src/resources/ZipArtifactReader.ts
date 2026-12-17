@@ -66,6 +66,7 @@ import {
 } from "../domain/zip/zipMemberRegion.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -76,15 +77,12 @@ import {
   zstandardFrameChunks,
 } from "../domain/compression/zstandardFrameChunks.js";
 
-/** Fixed method-93 decoder window: 2^27 bytes, matching the ELF/GPU decoders. */
 const ZIP_ZSTANDARD_WINDOW_LOG_MAX = 27;
 
 const ZIP_ZSTANDARD_WINDOW_ALLOWANCE = `${String(2 ** (ZIP_ZSTANDARD_WINDOW_LOG_MAX - 20))} MiB`;
 
-/** A frame above the window cap is a deliberate resource refusal, not damage. */
 const ZIP_ZSTANDARD_WINDOW_LIMIT = `ZIP Zstandard member requires a decoder window above REA's fixed ${ZIP_ZSTANDARD_WINDOW_ALLOWANCE} allowance; the archive is not necessarily corrupt.`;
 
-/** The fixed method-93 decoder window ceiling, with the request change that fits it. */
 export const ZIP_ZSTANDARD_WINDOW_CEILING: ArtifactFixedLimit = {
   name: "The ZIP Zstandard decoder window allowance",
   kind: "parser",
@@ -93,7 +91,6 @@ export const ZIP_ZSTANDARD_WINDOW_CEILING: ArtifactFixedLimit = {
   narrowing: `Recompress the member with a window of at most ${ZIP_ZSTANDARD_WINDOW_ALLOWANCE}, or decompress it with a tool that admits larger windows, then retry.`,
 };
 
-/** Keep zip.js's framing, CRC, size checks and backpressure for method 93. */
 class ZipZstandardDecompressionStream {
   readonly readable;
   readonly writable;
@@ -116,27 +113,24 @@ class ZipZstandardDecompressionStream {
   }
 }
 
-// zip.js owns a process-local codec registry. Module initialization registers
-// this decoder once; no codecURI means the native Node stream stays in-process.
 registerCodec({
   compressionMethod: 93,
   format: "rea-zip-zstd",
   DecompressionStream: ZipZstandardDecompressionStream,
 });
 
-/** zip.js reader options: CRC and overlap checks, and names decoded as REA reads them. */
 export const ZIP_READER_OPTIONS = {
   checkSignature: true,
   checkOverlappingEntry: true,
-  // Unflagged names use the ZIP legacy encoding (CP437); the UTF-8 flag
-  // and validated Unicode Path extra fields remain authoritative.
   filenameEncoding: "cp437",
-  // REA applies its own provider-neutral path validation in scanReader and
-  // must preserve that typed failure instead of zip.js rejecting first.
   filenameValidation: "tolerant",
 } as const satisfies ZipReaderConstructorOptions;
 
+const ZIP_READ_AHEAD_BYTES = 4096;
+const ZIP_SMALL_READ_BYTES = 256;
+
 class NodeFileReader extends Reader<string> {
+  #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
   #initPromise: Promise<void> | undefined;
@@ -161,8 +155,8 @@ class NodeFileReader extends Reader<string> {
     this.size = source.initial.size;
   }
 
-  async verify(): Promise<void> {
-    await this.#source.read();
+  verify(): Promise<StableRegularFileDescriptor> {
+    return this.#source.read();
   }
 
   override async readUint8Array(
@@ -174,8 +168,6 @@ class NodeFileReader extends Reader<string> {
     if (handle === undefined)
       throw invariantViolation("ZIP reader is not initialized");
     const readBytes = Math.min(length, this.size - index);
-    // A central-directory offset can point past EOF. Type that malformed ZIP
-    // read before a negative size reaches Buffer.alloc and becomes an I/O error.
     if (readBytes < 0)
       throw malformedArtifactFor("zip", "ZIP archive")(
         `read at ${index} extends beyond the ${this.size}-byte archive`,
@@ -189,14 +181,48 @@ class NodeFileReader extends Reader<string> {
         "limit",
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
-    const bytes = await readFileHandleRange(handle, index, readBytes);
+    const end = index + readBytes;
+    const smallRead =
+      readBytes > 0 &&
+      readBytes <= ZIP_SMALL_READ_BYTES &&
+      index >= 0 &&
+      Number.isSafeInteger(index) &&
+      Number.isSafeInteger(readBytes) &&
+      Number.isSafeInteger(end);
+    const window = this.#readAhead;
+    const cached =
+      smallRead &&
+      window !== undefined &&
+      index >= window.start &&
+      end <= window.start + window.bytes.length;
+    const bytes = cached
+      ? Buffer.from(
+          window.bytes.subarray(index - window.start, end - window.start),
+        )
+      : await readFileHandleRange(handle, index, readBytes);
     if (bytes.length !== readBytes)
       throw new ArtifactReaderFailure(
         "integrity",
         `ZIP source ended before its admitted extent: ${this.path}`,
         { integrityCheck: "read-coverage" },
       );
+    const headroom =
+      smallRead && !cached
+        ? Math.min(
+            ZIP_READ_AHEAD_BYTES,
+            this.size - end,
+            (this.maximumReadBytes ?? Infinity) - readBytes,
+          )
+        : 0;
+    const ahead =
+      headroom > 0
+        ? await readFileHandleRange(handle, end, headroom).catch(
+            () => undefined,
+          )
+        : undefined;
     await this.verify();
+    if (ahead !== undefined && ahead.length > 0)
+      this.#readAhead = { start: end, bytes: ahead };
     return bytes;
   }
 
@@ -204,17 +230,16 @@ class NodeFileReader extends Reader<string> {
     await this.#initPromise?.catch(() => undefined);
     await this.#source.close();
     this.#handle = undefined;
+    this.#readAhead = undefined;
   }
 }
 
-/** Lazy Zip64-capable reader with CRC and overlap verification on every read. */
 export class ZipArtifactReader implements ArtifactReader {
   readonly format: ZipPackageFormat;
   readonly #source: NodeFileReader;
   readonly #reader: ZipReader<string>;
   readonly #streams = new Map<Readable, Promise<void>>();
   readonly #enumerations = new Set<AsyncGenerator<ZipDirectoryRecord, void>>();
-  /** Running traversal steps, including the final accounting pass, that close joins. */
   readonly #traversalSteps = new Set<Promise<unknown>>();
   #closing = false;
   #closePromise: Promise<void> | undefined;
@@ -222,9 +247,7 @@ export class ZipArtifactReader implements ArtifactReader {
     string,
     { readonly source: Entry; readonly metadata: ArtifactEntry }
   >();
-  /** Central-directory records this archive may retain. */
   readonly #memberCount: number;
-  /** Optionally bound each metadata read before allocating its backing buffer. */
   constructor(
     path: string,
     format: ZipPackageFormat,
@@ -248,8 +271,6 @@ export class ZipArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const traversal = this.#enumerate(signal, options);
     const steps = this.#traversalSteps;
-    // Close joins a running step without ending the traversal, so the
-    // caller's next step still observes the close instead of completion.
     const step = <T>(running: Promise<T>): Promise<T> => {
       steps.add(running);
       const settled = () => {
@@ -272,10 +293,8 @@ export class ZipArtifactReader implements ArtifactReader {
   ): AsyncGenerator<ArtifactEntry, void> {
     this.#assertOpen(signal);
     let index = 0;
-    // A traversal owns its accounting, including overlapping or repeated passes.
-    let declaredFileBytes = 0n;
+    let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
-    // Every directory record, listed or not, claims its local entry's bytes.
     const records: ZipLocalRecord[] = [];
     const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
     this.#enumerations.add(enumeration);
@@ -291,12 +310,9 @@ export class ZipArtifactReader implements ArtifactReader {
             declaredEntries,
           );
         records.push(zipLocalRecord(entry));
-        // ZIP member identity is its directory occurrence, not its filename.
-        // Logical path uniqueness belongs to the artifact inventory boundary.
         const metadata = projectZipEntry(entry, index++);
         if (metadata === undefined) continue;
         if (metadata.sourcePath !== undefined) prefixedMembers += 1;
-        // zip.js enforces each member's declared output size, so this sum bounds streamed work.
         if (
           metadata.kind === "file" &&
           !metadata.encrypted &&
@@ -304,16 +320,16 @@ export class ZipArtifactReader implements ArtifactReader {
           Number.isSafeInteger(metadata.declaredSize) &&
           metadata.declaredSize >= 0
         ) {
-          declaredFileBytes += BigInt(metadata.declaredSize);
-          const budget =
+          const budget = (expansionBudget ??= new Budget(
             this.expandedBytes ??
-            artifactExpansionBudgetBytes(this.#source.size);
-          if (declaredFileBytes > BigInt(budget))
+              artifactExpansionBudgetBytes(this.#source.size),
+          ));
+          if (!budget.tryCharge(metadata.declaredSize))
             throw artifactReaderLimitFailure(
               "artifact_limits.expanded_bytes",
-              budget,
+              budget.maximum,
               "bytes",
-              declaredFileBytes,
+              BigInt(budget.used) + BigInt(metadata.declaredSize),
             );
         }
         const stored = this.#entries.get(metadata.adapterKey);
@@ -334,8 +350,6 @@ export class ZipArtifactReader implements ArtifactReader {
         yield metadata;
       }
       this.#assertOpen(signal);
-      // The listing comes from the central directory; local entries it does
-      // not reference are only visible as bytes no record accounts for.
       const directoryOffset = this.#reader.directoryOffset;
       const account =
         directoryOffset === undefined
@@ -387,8 +401,6 @@ export class ZipArtifactReader implements ArtifactReader {
       signal,
     );
     this.#streams.set(output, completion);
-    // Producer completion can precede consumption of a small buffered member.
-    // Retain the output until both it and its producer have finished.
     output.once("close", () => {
       void completion.then(() => this.#streams.delete(output));
     });
@@ -398,7 +410,6 @@ export class ZipArtifactReader implements ArtifactReader {
   close(): Promise<void> {
     this.#closing = true;
     this.#closePromise ??= this.#close().finally(() => {
-      // A failed descriptor close retains its owner for a later retry.
       this.#closePromise = undefined;
     });
     return this.#closePromise;
@@ -409,7 +420,6 @@ export class ZipArtifactReader implements ArtifactReader {
       output.destroy(
         new ArtifactReaderFailure("unavailable", "ZIP reader closed"),
       );
-    // A joined traversal step reports its own failure to its caller.
     const [outcomes] = await Promise.all([
       Promise.allSettled([
         ...this.#streams.values(),
@@ -456,10 +466,8 @@ export const zipLocalRecord = (entry: Entry): ZipLocalRecord => ({
   dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
 });
 
-/** Coverage of a central-directory listing, given the member region's byte account. */
 export const zipListingCoverage = (
   account: ZipMemberRegionAccount | undefined,
-  /** Listed members whose leading `./` the logical path omits. */
   prefixedMembers = 0,
 ): ArtifactReaderTraversal => {
   const prefixed =
@@ -474,7 +482,6 @@ export const zipListingCoverage = (
         ...prefixed,
       ],
     };
-  // Coverage follows the byte account alone; a normalized name is not a gap.
   const gaps = [
     ...(account.unaccountedRanges === 0
       ? []
@@ -509,9 +516,6 @@ const projectZipEntry = (
       : "file";
   const sourcePath = zipEntryPath(entry);
   const path = withoutCurrentDirectoryPrefix(sourcePath);
-  // Root directory markers carry no inventory occurrence: `./`, `.`, and the
-  // POSIX root `/` that some packagers record. A file or symlink with this
-  // spelling is still passed to the shared path validator and rejected there.
   if (kind === "directory" && (path === "" || path === "." || path === "/"))
     return undefined;
   return {
@@ -533,7 +537,6 @@ const projectZipEntry = (
   };
 };
 
-/** Preserve source bytes when an unflagged legacy name may use another code page. */
 export const zipEntryNameLimitations = (entry: Entry): readonly string[] => {
   if (entry.filenameUTF8 || entry.extraFieldUnicodePath?.valid === true)
     return [];
@@ -545,7 +548,6 @@ export const zipEntryNameLimitations = (entry: Entry): readonly string[] => {
   ];
 };
 
-/** Decode an entry name as zip.js reports it: strict UTF-8 when flagged, CP437 otherwise. */
 export const decodeZipEntryText = (
   bytes: Uint8Array,
   encoding: string,
@@ -557,30 +559,19 @@ export const decodeZipEntryText = (
   return encoding === "cp437" ? decodeZipCp437(bytes) : undefined;
 };
 
-/** One central-directory record and the record total the directory declares. */
 export interface ZipDirectoryRecord {
   readonly entry: Entry;
   readonly declaredEntries: number;
 }
 
-/**
- * The central-directory records in order, each with the total the end of
- * central directory declares, ZIP64 included. zip.js reports the total before
- * it yields each record, so an entry budget can name the archive's
- * requirement without reading the records after it. A non-ZIP64 total that
- * wrapped past 65,535 grows only once zip.js reaches its declared end.
- */
 export async function* zipDirectoryRecords<Type>(
   reader: ZipReader<Type>,
-  // zip.js applies a signal to member reads, not to this enumeration.
   options: { readonly signal?: AbortSignal } = {},
 ): AsyncGenerator<ZipDirectoryRecord, void> {
   let declaredEntries = 0;
   for await (const entry of reader.getEntriesGenerator({
     ...options,
     decodeText: decodeZipEntryText,
-    // A ZIP64 total arrives as a bigint. zip.js refuses a total its
-    // directory bytes cannot hold, so every total it yields is exact.
     onprogress: (_index, total) => {
       declaredEntries = Number(total);
     },
@@ -588,7 +579,6 @@ export async function* zipDirectoryRecords<Type>(
     yield { entry, declaredEntries };
 }
 
-/** An entry's name, from a valid Unicode Path extra field when it has one. */
 export const zipEntryPath = (entry: Entry): string => {
   const field = entry.extraFieldUnicodePath;
   if (field?.valid !== true) return entry.filename;
@@ -600,34 +590,25 @@ export const zipEntryPath = (entry: Entry): string => {
 
 const decodeStrictZipUtf8 = (bytes: Uint8Array, message: string): string => {
   try {
-    // Keep the adapter's path semantics aligned with zip.js's default decoder:
-    // a leading U+FEFF is part of a member name, not a transport signature.
     return decodeStrictUtf8(bytes, "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("zip", message, { cause, field: "name" });
   }
 };
 
-// Keep tiny deflate jobs in zip.js's bundled decoder to avoid a worker
-// transfer and native stream setup per member. This threshold only selects
-// the decoder. Both paths use zip.js's CRC, size, and overlap checks.
 const INLINE_ZIP_DEFLATE_BYTES = 64 * 1024;
 const ZIP_DEFLATE_METHOD = 8;
 
 const extractStream = (
   entry: FileEntry,
-  verifySource: () => Promise<void>,
+  verifySource: () => Promise<StableRegularFileDescriptor>,
   signal?: AbortSignal,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
-  // Reader retirement can precede a caller attaching its own error listener.
   output.on("error", () => undefined);
   const controller = new AbortController();
   const onAbort = (): void => {
     controller.abort(signal?.reason);
-    // AbortSignal listeners dispatch synchronously, so this destroy wins the race
-    // against `getData` rejecting with its own AbortError. That ordering is what
-    // keeps the caller-visible failure typed as `cancelled`.
     output.destroy(
       new ArtifactReaderFailure("cancelled", "ZIP operation cancelled", {
         cause: signal?.reason,
@@ -636,21 +617,19 @@ const extractStream = (
   };
   const listener =
     signal === undefined ? undefined : addAbortListener(signal, onAbort);
-  // A closed output cancels its producer; the reader separately awaits getData
-  // settlement before releasing the source descriptor.
   output.once("close", () => {
     listener?.[Symbol.dispose]();
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
   const writable = new WritableStream<Uint8Array>({
-    write: async (chunk) => {
+    write: (chunk) => {
       assertArtifactReadActive(signal);
-      // The stream owns this copy for as long as downstream retains it.
-      if (!output.write(Buffer.from(chunk)))
-        await once(output, "drain", { signal: controller.signal });
+      return output.write(Buffer.from(chunk))
+        ? undefined
+        : once(output, "drain", { signal: controller.signal }).then(
+            () => undefined,
+          );
     },
-    // Sink closure can precede getData's final validation or rejection.
-    // The producer's successful settlement owns consumer-visible EOF below.
     abort: (reason) => {
       output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));
     },
@@ -684,7 +663,6 @@ const extractStream = (
   return { output, completion };
 };
 
-/** zip.js reports archive faults as plain errors identified by message. */
 const ZIP_FAILURE_REASONS: ReadonlyMap<string, "malformed" | "unavailable"> =
   new Map([
     ...[
@@ -710,17 +688,12 @@ const ZIP_FAILURE_REASONS: ReadonlyMap<string, "malformed" | "unavailable"> =
     ].map((message) => [message, "unavailable"] as const),
   ]);
 
-/** Type a zip.js archive fault so consumers do not report it as file I/O. */
 const typedZipFailure = (
   cause: unknown,
   compressionMethod?: number,
 ): unknown => {
   if (!(cause instanceof Error) || cause instanceof ArtifactReaderFailure)
     return cause;
-  // zip.js refuses a member's method before reading its data, so only that
-  // member's content is unreadable. The central directory still lists every
-  // entry, so entry coverage is unchanged, as for an encrypted member; the
-  // occurrence limitation carries the content gap.
   if (
     compressionMethod !== undefined &&
     cause.message === ERR_UNSUPPORTED_COMPRESSION
@@ -730,8 +703,6 @@ const typedZipFailure = (
       `ZIP member compression method ${String(compressionMethod)} is unsupported; no content hash or child artifact was produced.`,
       { cause },
     );
-  // Only method 93 uses Node's native Zstandard decoder. Do not classify
-  // cancellation or an unrelated codec/runtime error as malformed ZIP data.
   const codecCause =
     compressionMethod === 93 &&
     cause.message === ERR_INVALID_COMPRESSED_DATA &&
@@ -781,7 +752,6 @@ const typedZipFailure = (
       );
 };
 
-/** Preserve reader failures and attach the package format to newly classified ZIP faults. */
 export const throwZipPackageFailure = (
   cause: unknown,
   format: string,

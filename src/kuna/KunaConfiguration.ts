@@ -28,78 +28,46 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 
-/**
- * Variables a source-built Kuna uses to find compiled SLEIGH specifications.
- * A release executable carries those specifications and ignores both.
- */
 export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
 
 export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
 
-/**
- * Caller-selected specification root. `path` is absolute: a relative selection
- * is resolved from REA's working directory before it is stored.
- */
 export interface KunaSelectedSpec {
   readonly variable: KunaSpecVariable;
   readonly path: string;
 }
 
-/** Kuna caps its own decode lanes and worker pool at 32. */
 export const MAXIMUM_KUNA_JOBS = 32;
 
-/**
- * A serial (`--jobs 1`) export is Kuna's reference answer: it decompiles
- * callees before callers, which recovers prototypes that parallel workers
- * cannot. Measured on coreutils sort, 40-60% of functions differ otherwise.
- * The serial export is the default and the minimum supported job count.
- */
 export const SERIAL_KUNA_JOBS = 1;
 
-/** Measured sqlite3 exports occupy ~25 MiB; four GiB retains many projects. */
 export const DEFAULT_KUNA_CACHE_MAX_BYTES = 4 * 1024 ** 3;
 
-/** One project needs its .c, .h, .asm, inventory and manifest; refuse smaller caps. */
 export const MINIMUM_KUNA_CACHE_MAX_BYTES = 1024 ** 2;
 
-/** Cache accounting must remain exactly representable. */
 export const MAXIMUM_KUNA_CACHE_MAX_BYTES = Number.MAX_SAFE_INTEGER;
 
-/** Caller-selected Kuna installation and REA-owned project cache policy. */
 export interface KunaConfiguration {
-  /** Caller-selected executable path, preserved exactly as configured. */
   readonly command: string;
-  /** REA-owned cache root; Kuna's own spec cache lives beneath it too. */
   readonly cacheRoot: string;
   readonly cacheMaxBytes: number;
   readonly projectTimeoutMs: number;
   readonly projectTimeoutSource: "default" | "setting" | "runtime";
-  /** Deadline for one single-function `kuna decompile` run. */
   readonly functionTimeoutMs: number;
   readonly functionTimeoutSource: "default" | "setting" | "runtime";
-  /** False when the launch seed was invalid and only a runtime override admitted the open. */
   readonly projectTimeoutLaunchValid?: boolean;
   readonly functionTimeoutLaunchValid?: boolean;
   readonly jobs: number;
-  /** Host whose path rules interpreted these settings, including spec roots. */
   readonly platform: NodeJS.Platform;
-  /**
-   * `KUNA_SPECS` and `SLEIGHHOME` from the environment passed to
-   * {@link readKunaConfiguration}. Empty when that environment did not set
-   * them. Relative selections are absolute paths resolved from REA's working
-   * directory; they are not read from `process.env` again later.
-   */
   readonly externalSpecs: readonly KunaSelectedSpec[];
 }
 
-/** One configured deadline and the setting that owns it. */
 export interface KunaDeadline {
   readonly setting: "REA_KUNA_TIMEOUT_MS" | "REA_KUNA_PROJECT_TIMEOUT_MS";
   readonly ms: number;
   readonly source: "default" | "setting" | "runtime";
 }
 
-/** Single-function decompiles and the standalone inventory. */
 const kunaDeadline = (
   configuration: KunaConfiguration,
   setting: KunaDeadline["setting"],
@@ -122,7 +90,6 @@ const kunaDeadline = (
   return { setting, ms, source };
 };
 
-/** `subject` did not finish within `deadline`; name its runtime setting. */
 export const kunaDeadlineTimeout = (
   operation: string,
   deadline: KunaDeadline,
@@ -154,7 +121,6 @@ export const kunaFunctionDeadline = (
     configuration.functionTimeoutLaunchValid,
   );
 
-/** The project export and whole-program string, graph and xref scans. */
 export const kunaProjectDeadline = (
   configuration: KunaConfiguration,
 ): KunaDeadline =>
@@ -167,7 +133,6 @@ export const kunaProjectDeadline = (
     configuration.projectTimeoutLaunchValid,
   );
 
-/** A literal Kuna cache setting bypasses all default-location inputs. */
 export const kunaCacheLocationSettings = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -176,7 +141,6 @@ export const kunaCacheLocationSettings = (
     ? reaCacheLocationSettings(environment, platform)
     : [];
 
-/** Why the configured environment cannot select a Kuna installation. */
 export interface KunaConfigurationFailure {
   readonly code: "not_configured" | "open_options_invalid" | "unsupported_host";
   readonly reason: string;
@@ -203,11 +167,6 @@ const failure = (
             : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
   });
 
-/**
- * Relative specification roots are resolved from REA's working directory once,
- * here, so the identity scan and the child both see that absolute path. A
- * path that cannot be resolved honestly is a configuration error.
- */
 const qualifiedExternalSpecs = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -247,10 +206,6 @@ const positiveInteger = (value: string): number | undefined =>
     ? Number(value)
     : undefined;
 
-/**
- * A runtime override replaces an invalid launch string. Cache size and jobs
- * stay launch-only and still fail closed.
- */
 const configuredTimeout = (
   raw: string | undefined,
   setting: string,
@@ -284,7 +239,6 @@ const refuseInvalidLaunch = (
   );
 };
 
-/** Parse the Kuna settings without touching the filesystem or the executable. */
 export const readKunaConfiguration = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,

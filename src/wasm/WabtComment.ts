@@ -1,13 +1,10 @@
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
 
-/** Skip a WAT comment without interpreting its punctuation as forms or strings. */
 export const watCommentEnd = (
   text: string,
   start: number,
 ): number | undefined => {
   if (text.startsWith(";;", start)) {
-    // WAT admits LF, CR, and CRLF as newlines; neither CR nor LF is
-    // comment content, even when a producer uses CR-only output.
     for (let index = start + 2; index < text.length; index++) {
       if (text[index] === "\n") return index + 1;
       if (text[index] === "\r")

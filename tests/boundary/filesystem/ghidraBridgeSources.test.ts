@@ -25,7 +25,6 @@ import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
 const execute = promisify(execFile);
 
-/** A stand-in compiler proves admission and cleanup, not real Java compilation. */
 const installation = async (
   properties = `application.version=${SUPPORTED_GHIDRA_VERSION}\n`,
   compilerStatus = 0,
@@ -118,8 +117,6 @@ const admissionCases: readonly AdmissionCase[] = [
   },
 ];
 
-// Only the stand-in executable is POSIX-specific. Real compilation runs in its
-// hosted lane; the installed provider's Properties tests cover the parser too.
 it.skipIf(process.platform === "win32").each(admissionCases)(
   "preserves version admission and scratch cleanup: $name",
   async ({

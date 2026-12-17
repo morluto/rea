@@ -34,7 +34,6 @@ interface DeferredPrompt {
   callback?: PromptCallback<StandardSchemaWithJSON>;
 }
 
-/** Borrow the build-owned wire projection while retaining the canonical parser. */
 const recordedProjection = (
   schema: StandardSchemaWithJSON,
   projection: Record<string, unknown>,
@@ -45,12 +44,10 @@ const recordedProjection = (
   },
 });
 
-/** One SDK server, with async canonical validation installed on first use. */
 export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
   private readonly tools = new Map<string, DeferredTool>();
   private readonly prompts = new Map<string, DeferredPrompt>();
   private loading: Promise<void> | undefined;
-  /** Close cancels in-flight startup rather than waiting for it to finish. */
   private readonly startup = new AbortController();
   private closing = false;
   private closeAttempt: Promise<void> | undefined;
@@ -69,14 +66,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     ) => Promise<void>,
     options: {
       readonly maximumInputElements?: number | undefined;
-      // Recorded tools carry their presented schemas. The selected presentation
-      // still applies to transport discovery, which is not recorded.
       readonly compactPresentation?: CompactInputSchemaPresentation | undefined;
-      /** Selected tools/list page budget; absent keeps the default page. */
       readonly toolsListPageBudget?: McpToolsListPageBudget | undefined;
       readonly identity?: RecordedMcpCatalog["identity"] | undefined;
       readonly toolFamilies?: ReadonlySet<string> | undefined;
-      /** Serve build-recorded compact output advertisements instead of omitting outputs. */
       readonly outputProfile?: "off" | "compact" | undefined;
     } = {},
   ) {
@@ -90,8 +83,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     super(
       catalog.info,
       {
-        // For a scoped connection the SDK advertises the capabilities of the
-        // admitted registrations, including whether there are any prompts.
         capabilities: families === undefined ? catalog.capabilities : {},
         instructions:
           families === undefined
@@ -104,12 +95,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       undefined,
       delivery,
       options.compactPresentation,
-      // The recorded output shape supplies the SDK's result codec.
-      // Listings omit it (or serve its recorded compact form) and the
-      // canonical runtime validates results.
       options.outputProfile === "compact" ? "recorded" : "off",
-      // Scoped digests belong to the canonical runtime, which attaches them
-      // before serving any tool or prompt that can report an identity.
       families === undefined
         ? (options.identity ?? catalog.identity)
         : undefined,
@@ -118,7 +104,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       options.toolsListPageBudget,
     );
     this.canAdvertise = advertisesTool;
-    // The runtime attaches the session ledger; until then nothing is retained.
     this.serveRetainedEvidence(undefined);
     for (const name of catalog.evidenceReferenceAlternatives)
       this.registerEvidenceReferenceAlternative(name);
@@ -246,12 +231,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     return this.loading;
   }
 
-  /** Register an awaitable cleanup capability before runtime startup can fail. */
   ownRuntimeCleanup(close: () => Promise<void>): void {
     this.runtimeCleanup = close;
   }
 
-  /** Materialize canonical registrations and close hooks into this server. */
   materialize(build: () => void): void {
     this.materializing = true;
     try {
@@ -267,11 +250,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     return this.closeRegisteredHooks();
   }
 
-  /**
-   * Recorded tools already list their presented description, or its absence;
-   * keep it rather than project every canonical input schema when the
-   * runtime materializes, so discovery and the loaded listing agree.
-   */
   protected override describeTool(
     name: string,
     advertised: () => string | undefined,

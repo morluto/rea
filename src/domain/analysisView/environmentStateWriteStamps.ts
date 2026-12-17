@@ -142,6 +142,7 @@ const sharedBesides = (
   members: readonly string[],
   others: readonly JsonObject[],
 ): boolean => {
+  const clocks = new Set(members);
   const held = others.flatMap((other) => {
     const value = ownMember(other, field);
     return value !== undefined && isObject(value) ? [value] : [];
@@ -151,7 +152,7 @@ const sharedBesides = (
     held.every((other) =>
       [...new Set([...Object.keys(other), ...Object.keys(object)])].every(
         (key) =>
-          members.includes(key)
+          clocks.has(key)
             ? readClock(ownMember(other, key)) !== undefined &&
               !same(ownMember(other, key), ownMember(object, key))
             : same(ownMember(other, key), ownMember(object, key)),
@@ -340,15 +341,15 @@ export const createdMadeObject = (
   )
     return undefined;
   const id = scalarText(ownMember(evidence.entity, evidence.idField));
+  const varying = new Set(clocks);
   const own = keys.filter(
     (key) =>
-      !clocks.includes(key) &&
-      id !== undefined &&
-      scalarText(value[key]) === id,
+      !varying.has(key) && id !== undefined && scalarText(value[key]) === id,
   );
+  for (const key of own) varying.add(key);
   const held = heldObjects(evidence.type, field);
   const counts = keys.flatMap((key) => {
-    if (clocks.includes(key) || own.includes(key)) return [];
+    if (varying.has(key)) return [];
     const integer = sequenceNumber(value[key]);
     const largest = largestAt(held, key, value[key]);
     return integer !== undefined &&
@@ -357,11 +358,7 @@ export const createdMadeObject = (
       ? [{ member: key, start: integer }]
       : [];
   });
-  const varying = new Set([
-    ...clocks,
-    ...own,
-    ...counts.map(({ member }) => member),
-  ]);
+  for (const { member } of counts) varying.add(member);
   const alike = held.every((object) =>
     [...new Set([...Object.keys(object), ...keys])].every(
       (key) =>
@@ -680,8 +677,9 @@ export const storedRestamp = (
 ): JsonValue | undefined => {
   if (own === undefined || read === undefined) return undefined;
   if (!isObject(own) || !isObject(read)) return undefined;
+  const clocks = new Set(members);
   for (const key of new Set([...Object.keys(own), ...Object.keys(read)])) {
-    if (!members.includes(key)) {
+    if (!clocks.has(key)) {
       if (!same(ownMember(own, key), ownMember(read, key))) return undefined;
       continue;
     }

@@ -8,7 +8,6 @@ import { BrowserScenarioSecrets } from "./BrowserScenarioSecrets.js";
 const SHORT = "private-token";
 const LONG = "private-token-suffix";
 
-/** Declared secrets resolved from the environment, in the given declaration order. */
 const secretsFor = (order: readonly string[]): BrowserScenarioSecrets => {
   const scenario = browserScenarioSchema.parse({
     browser: { mode: "launch", executable_path: "/fixture/chrome" },
@@ -45,8 +44,6 @@ describe("overlapping declared secrets", () => {
     "leaves no fragment of either secret in text or bytes: $order / $text",
     ({ order, text }) => {
       const secrets = secretsFor(order);
-      // Leftmost-longest: each whole secret becomes its own marker and the
-      // ordinary text around it survives.
       const expected = text.replace(
         new RegExp(`${LONG}|${SHORT}`, "gu"),
         (match) => `[REDACTED:secret_${String(order.indexOf(match))}]`,

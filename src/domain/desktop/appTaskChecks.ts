@@ -9,6 +9,7 @@ import {
   type PointerCheck,
 } from "./appTask.js";
 import type { DesktopStatePath } from "./desktopState.js";
+import { sqliteKeyIndexes } from "./stateChanges.js";
 import {
   elementText,
   isXmlElement,
@@ -26,16 +27,13 @@ import {
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** One file as the app's data/get reports it: its view, or why it has none. An absent file has no entry. */
 export interface TaskFileView {
   readonly format: string | null;
-  /** Present when the view is of the document inside a gzip file, which checks read as the document. */
   readonly compression?: string;
   readonly view: JsonValue | null;
   readonly error?: string | null;
 }
 
-/** The format owns selector interpretation, including inside archive entries. */
 const selectorFormat = (
   entry: TaskFileView | undefined,
   pointer: string,
@@ -44,11 +42,6 @@ const selectorFormat = (
     ? (zipEntryFormatAt(entry.view, pointer) ?? "zip")
     : entry?.format;
 
-/**
- * How one check came out against one set of views. `undecided` marks a failure
- * that shows nothing about the task: its file or table could not be read, or
- * what would turn it may lie in what its view left out.
- */
 export type TaskCheckOutcome = {
   readonly id: string;
   readonly passed: boolean;
@@ -57,7 +50,6 @@ export type TaskCheckOutcome = {
 };
 
 type Verdict = Omit<TaskCheckOutcome, "id">;
-/** A check that reads a file's view, every kind but the screen judge. */
 type FileCheck = Exclude<DesktopTaskCheck, { kind: "screen_judge" }>;
 type Check<Kind extends DesktopTaskCheck["kind"]> = Extract<
   DesktopTaskCheck,
@@ -70,21 +62,17 @@ const fail = (description: string): Verdict => ({
   description,
 });
 type ShowValue = (value: JsonValue) => string;
-/** A failure for want of a readable or whole view, not for what the view holds. */
 const unread = (description: string): Verdict => ({
   ...fail(description),
   undecided: true,
 });
 const undecided = (file: string): Verdict =>
   unread(`the view of ${file} is truncated, so what it leaves out is unknown`);
-/** A failure to find what a check looks for, undecided when its view is cut, since it may lie past what the view kept. */
 const notFound = (description: string, cut: boolean): Verdict =>
   cut ? unread(description) : fail(description);
 
-/** A decimal numeral as FreeCAD and other apps write numbers in text, such as `5.0000000000000000`. */
 const NUMERAL = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/u;
 
-/** A number, or a whitespace-trimmed numeral string read as one; undefined for anything else or a numeral past the doubles. */
 export const numberOf = (value: JsonValue): number | undefined => {
   if (typeof value === "number") return value;
   if (typeof value !== "string") return undefined;
@@ -94,7 +82,6 @@ export const numberOf = (value: JsonValue): number | undefined => {
   return Number.isFinite(number) ? number : undefined;
 };
 
-/** A file's version as the app's data/get serves it, or undefined when it is absent. */
 export const versionView = (
   version: DesktopStatePath["versions"][number],
 ): TaskFileView | undefined =>
@@ -104,7 +91,6 @@ export const versionView = (
       ? { format: version.format, view: version.view }
       : { format: version.format, view: null, error: version.view_error };
 
-/** Whether a view says it holds only part of its file, as REA's own readers flag it. */
 const truncatedView = (format: string | null, view: JsonValue | null) => {
   if (!isRecord(view)) return false;
   if (format === "text" || format === "xml") return view.truncated === true;
@@ -120,7 +106,6 @@ const truncatedView = (format: string | null, view: JsonValue | null) => {
   );
 };
 
-/** A file's view of one format, or why the check cannot read it; an absent file reads as empty. */
 const viewOf = (
   check: FileCheck,
   entry: TaskFileView | undefined,
@@ -210,7 +195,6 @@ const lineVerdict = (
   );
 };
 
-/** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
 const nearVerdict = (
   at: string,
   found: JsonValue,
@@ -229,11 +213,6 @@ const nearVerdict = (
     : fail(`${at} is ${shown(found)}, not ${within}`);
 };
 
-/**
- * Why a pointer check cannot be decided on what the view holds: the entry whose
- * view its pointer goes into has none, or a selector searched an array the view
- * may hold only part of. Undefined when it can be.
- */
 const unreadOrPartial = (
   check: PointerCheck,
   format: string | null | undefined,
@@ -246,7 +225,6 @@ const unreadOrPartial = (
     const description = `${check.file} entry ${viewless.name} ${viewless.reason}`;
     return viewless.unread ? unread(description) : fail(description);
   }
-  // A selector tells one member from several only in an array the view holds whole.
   const partial = (array: string) =>
     zip ? zipArrayLeavesOut(read.view, array) : read.truncated;
   return located.searched.some(partial) ? undecided(check.file) : undefined;
@@ -254,7 +232,6 @@ const unreadOrPartial = (
 
 const NOTHING: Located = { kind: "none", searched: [], byPosition: [] };
 
-/** Why a pointer names no value, undecided when its view is cut, since the value may lie past what the view kept. */
 const noValue = (
   at: string,
   located: Located & { kind: "none" },
@@ -282,12 +259,10 @@ const valueVerdict = (
   const unknown = unreadOrPartial(check, entry?.format, read, located);
   if (unknown !== undefined) return unknown;
   if (located.kind === "unresolved") return fail(`${at}: ${located.problem}`);
-  // A zip view's truncation that matters is the entry the pointer goes into.
   const truncated =
     entry?.format === "zip"
       ? zipLeavesOutAt(read.view, check.pointer)
       : read.truncated;
-  // A whole object or array equals the expected one only if nothing of it was left out.
   const whole =
     check.kind === "value_equals" &&
     typeof check.value === "object" &&
@@ -296,7 +271,6 @@ const valueVerdict = (
   if (check.kind === "value_equals") {
     if (located.kind === "none") return noValue(at, located, truncated);
     if (check.tolerance !== undefined && typeof check.value === "number") {
-      // A cut element's kept runs can join into a number the file never held.
       const join =
         isXmlElement(located.value) &&
         selectorFormat(entry, check.pointer) === "xml";
@@ -320,11 +294,6 @@ const valueVerdict = (
     : fail(`${at} is ${shown(located.value)}`);
 };
 
-/**
- * Whether a string a pointer reaches is text of the document: a member of an
- * element's `children` (a text node) or `attributes` (an attribute's value),
- * rather than an element's name or a field of the DOCTYPE.
- */
 const isTextAt = (
   view: JsonValue | null,
   pointer: string,
@@ -337,7 +306,6 @@ const isTextAt = (
   return owner.kind === "value" && isXmlElement(owner.value);
 };
 
-/** Why a text check's pointer into an archive goes into no XML entry's view, or undefined when it does or names an entry not listed. */
 const notXmlEntry = (
   check: Check<"text_equals" | "text_contains">,
   view: JsonValue | null,
@@ -346,13 +314,11 @@ const notXmlEntry = (
     return `${check.file} at ${check.pointer} does not point into an entry's view`;
   const entry = zipEntryAt(view, check.pointer);
   if (typeof entry !== "object" || entry.format === "xml") return undefined;
-  // An entry without a view failed before this, so its format is one with a view.
   const text = (value: JsonValue | undefined) =>
     typeof value === "string" ? value : "";
   return `${check.file} entry ${text(entry.name)} is read as ${text(entry.format)}, not xml`;
 };
 
-/** A text found at `at` compared with the check's value or searched for it, both collapsed when it asks. */
 const comparedText = (
   check: Check<"text_equals" | "text_contains">,
   at: string,
@@ -376,7 +342,6 @@ const comparedText = (
     : fail(`${at} has the text ${shown(text)}${how}, without ${shown(value)}`);
 };
 
-/** An element's whole text, or a text node's, compared with `value` or searched for it. */
 const textVerdict = (
   check: Check<"text_equals" | "text_contains">,
   entry: TaskFileView | undefined,
@@ -395,12 +360,9 @@ const textVerdict = (
   const problem = zip ? notXmlEntry(check, read.view) : undefined;
   if (problem !== undefined) return fail(problem);
   if (located.kind === "unresolved") return fail(`${at}: ${located.problem}`);
-  // A zip view's truncation that matters is the entry the pointer goes into.
-  // A child past the kept nodes of a cut view may still hold the text.
   const truncated = zip
     ? zipLeavesOutAt(read.view, check.pointer)
     : read.truncated;
-  // A missing child of a cut view is the same undecided result in both evaluators.
   if (located.kind === "none")
     return truncated
       ? unread(
@@ -408,7 +370,6 @@ const textVerdict = (
         )
       : noValue(at, located, false);
   const found = located.value;
-  // Only an element has attributes of its own and of its descendants to join.
   const attribute = check.text_attribute;
   if (
     typeof found === "string"
@@ -419,13 +380,10 @@ const textVerdict = (
     return fail(
       `${at} is ${shown(found)}, not ${attribute === undefined ? "an element, a text node or an attribute value" : "an element"}`,
     );
-  // A text node is whole. An element's text in a cut view may lack what the cut
-  // dropped from its middle, so its kept runs can read as text it never had.
   if (typeof found !== "string" && truncated) return undecided(check.file);
   return comparedText(check, at, elementText(found, attribute), shown);
 };
 
-/** How many members of the array at a pointer, or of those a selector matches, compared with the expected number. */
 const memberVerdict = (
   check: Check<"member_count">,
   entry: TaskFileView | undefined,
@@ -451,9 +409,7 @@ const memberVerdict = (
   const items = located.value;
   if (!Array.isArray(items))
     return fail(`${at} is ${shown(items)}, not an array`);
-  // A count is decided only on an array the view holds whole.
   if (cut) return undecided(check.file);
-  // The parser refuses a `matching` that is no selector.
   const meets =
     matching === undefined
       ? () => true
@@ -466,7 +422,6 @@ const memberVerdict = (
   );
 };
 
-/** A table's columns and rows; a table the view lacks has none, unless the view left tables out. */
 const tableOf = (
   check: Check<"row_present" | "row_absent" | "row_count">,
   view: JsonValue | null,
@@ -492,21 +447,23 @@ const tableOf = (
   };
 };
 
-/** Count every row satisfying a task predicate, including overlapping predicates. */
 export const countTaskRows = (
   columns: readonly JsonValue[],
   rows: readonly (readonly JsonValue[])[],
   where: Readonly<Record<string, JsonValue>>,
 ): number => {
-  const conditions = Object.entries(where).map(
-    ([column, value]) => [columns.indexOf(column), value] as const,
+  const conditions = Object.entries(where);
+  const indexes = sqliteKeyIndexes(
+    columns,
+    conditions.map(([column]) => column),
   );
   let count = 0;
   for (const row of rows)
     if (
-      conditions.every(
-        ([index, value]) => index >= 0 && equalJsonValues(row[index], value),
-      )
+      conditions.every(([, value], position) => {
+        const index = indexes[position]!;
+        return index >= 0 && equalJsonValues(row[index], value);
+      })
     )
       count += 1;
   return count;
@@ -575,7 +532,6 @@ const verdict = (
   }
 };
 
-/** Evaluate each check against views by home path, or its reader's view of its file by reader id, as the exported verifier does. */
 export const evaluateTaskChecks = (
   checks: readonly DesktopTaskCheck[],
   views: ReadonlyMap<string, TaskFileView>,

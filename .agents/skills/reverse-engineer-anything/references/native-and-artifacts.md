@@ -206,6 +206,22 @@ labelled derived. A missing optional section is observed absence of that
 structure. See
 [Windows Shell Link shortcuts](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
 
+## Windows Prefetch files
+
+Use `inspect_artifact` on a local `.pf` file when the question concerns recorded
+program execution. No Windows host, live endpoint, or program execution is
+required; the CLI equivalent is `inspect-artifact PATH`. Recognition is the
+uncompressed version DWORD plus `SCCA` prefix (v17, v23 and v26 share it), or a
+`MAM`-compressed container, so the file name does not matter. For v17 and v23
+the root reports the recorded executable name, its name-hash as lowercase hex,
+the run count, `declared_file_bytes` beside the observed size, and whether a
+last-run FILETIME is present. The timestamp value, volume list and read-ahead
+file list are not decoded and stay in the limitation rather than as empty
+values; a run count records prefetching, not that a user ran the program. One
+occurrence (the root) is reported and there are no openable members. MAM
+containers are typed `unsupported`, and complete MAM headers are not decoded.
+See [Windows Prefetch files](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-prefetch.md).
+
 ## PE TLS callbacks and load configuration
 
 Use `inspect_pe_load_config` for an explicit local PE32/PE32+ image when the
@@ -1374,6 +1390,16 @@ payload is refused on open. Signatures and certificates are sized and not
 checked. LZFSE (`bvx2`, `bvx1`, `bvxn`, `bvx-`) and `complzss` payloads stay compressed. IM4R property names
 such as `BNCN` are listed and their values stay redacted. See
 [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md).
+
+Classic Mac OS PEF (`Joy!peff`) containers use the same inspection and
+extraction workflows. Recognition is the leading 8-byte `Joy!peff` signature,
+not the filename. Root metadata reports the big-endian container header
+(including HFS-epoch timestamp), 28-byte section headers, section names, and
+CFM loader entry points, imported libraries, imported symbols, and exported
+symbols within bounded inline ceilings. `header.bin` and
+`sections/<index>-<kind>*.bin` expose stored byte ranges; pattern-initialized
+data (`pidata`) is not expanded and relocations are not applied. See
+[Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md).
 
 MetaTrader compiled programs (`.ex4` magic `EX-`, `.ex5` magic `EX5`) use
 `inspect_artifact` and `extract_artifact` (`mql-program`). Root metadata

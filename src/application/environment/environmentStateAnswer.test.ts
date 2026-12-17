@@ -177,8 +177,6 @@ describe("item answers", () => {
       (tool) => tool.method === "POST",
     );
     if (post === undefined) throw new Error("Fixture lacks a create tool");
-    // A generated create (an unrecorded body) builds from state and must not be
-    // refused for the empty literal segment in /api//books.
     const result = serving.call(post.name, { body: { name: "New" } });
     if (!result.ok) throw result.error;
     expect(result.value).toMatchObject({

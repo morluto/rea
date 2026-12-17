@@ -105,7 +105,6 @@ cliTest(
     ]);
     expect(generated.exitCode, generated.stdout + generated.stderr).toBe(0);
     const source = join(root, "application");
-    // Node produces the blob; only its ELF carrier is synthetic.
     await writeFile(source, nodeSeaElf({ blob: await readFile(blobPath) }));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
@@ -142,7 +141,6 @@ cliTest(
       { name: "data/café.txt", body: "composed key" },
       { name: "data/cafe\u0301.txt", body: "decomposed key" },
     ];
-    // The SEA blob follows Node's format; nodeSeaElf supplies a synthetic carrier.
     await writeFile(
       source,
       nodeSeaElf({

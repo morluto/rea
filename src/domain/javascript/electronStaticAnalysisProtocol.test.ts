@@ -228,6 +228,16 @@ describe("Electron privileged scheme spreads", () => {
       "{ secure: true, notAPrivilege: true }",
       ["secure"],
     ],
+    [
+      "minified booleans",
+      "{ standard: !0, secure: !0, stream: !1, codeCache: (!0) }",
+      ["codeCache", "secure", "standard"],
+    ],
+    [
+      "negated literals",
+      '{ secure: !"", bypassCSP: !null, stream: !true, standard: !!1 }',
+      ["bypassCSP", "secure", "standard"],
+    ],
   ])("reads %s", (_name, privileges, expected) => {
     expect(privilegesOf(privileges)).toEqual(expected);
   });
@@ -242,6 +252,8 @@ describe("Electron privileged scheme spreads", () => {
       "a spread containing a getter",
       "{ ...{ get secure() { return true; } } }",
     ],
+    ["a negated unknown value", "{ secure: !0, standard: !config.plain }"],
+    ["a truthy number that is not a boolean", "{ secure: !0, standard: 1 }"],
   ])("keeps %s unknown", (_name, privileges) => {
     expect(privilegesOf(privileges)).toBeNull();
   });
@@ -265,7 +277,6 @@ describe("Electron protocol registrations without a scheme", () => {
     ["an entry with a null scheme", "{ scheme: null },"],
     ["a string entry", '"other",'],
   ])("records nothing for a list with %s", (_name, invalid) => {
-    // Electron converts the whole list or throws before registering anything.
     expect(
       protocolsOf(`
         const { protocol } = require("electron");
@@ -353,7 +364,6 @@ describe("Electron protocol calls that register nothing", () => {
 
 describe("Electron generic protocol registration APIs", () => {
   it("records registerProtocol as a handler and interceptProtocol as an interceptor", () => {
-    // Both are exported on the module and on Protocol; handle() delegates to them.
     const protocols = protocolsOf(`
       const { protocol, session } = require("electron");
       protocol.registerProtocol("app", (request, callback) => callback({ data: "ok" }));
@@ -375,8 +385,6 @@ describe("Electron generic protocol registration APIs", () => {
 
 describe("Electron protocol.handle on built-in schemes", () => {
   it("records HTTP and HTTPS interception and keeps a generic role for file", () => {
-    // The check is case-sensitive. File interception also depends on the
-    // Electron version, which the call site does not establish.
     const protocols = protocolsOf(`
       const { net, protocol, session } = require("electron");
       protocol.handle("https", (request) => net.fetch(request, { bypassCustomProtocolHandlers: true }));
