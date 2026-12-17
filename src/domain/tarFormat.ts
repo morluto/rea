@@ -199,6 +199,9 @@ const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
   if (prefix.length < 10) return undefined;
   const flags = prefix[3]!;
+  // RFC 1952 reserves the top three FLG bits; readers reject members
+  // that set them, so such a member is not a gzip header to probe past.
+  if ((flags & 0xe0) !== 0) return undefined;
   let at = 10;
   if ((flags & 0x4) !== 0) {
     if (prefix.length < at + 2) return undefined;
@@ -218,6 +221,7 @@ const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
 export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
   if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
   const flags = prefix[3]!;
+  if ((flags & 0xe0) !== 0) return 0;
   if ((flags & 0x18) !== 0) {
     const header = gzipHeaderBytes(prefix);
     return header === undefined
