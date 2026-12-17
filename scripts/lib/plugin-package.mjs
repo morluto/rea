@@ -111,3 +111,42 @@ export function pluginPlatformPackages(shrinkwrap) {
     left.path.localeCompare(right.path),
   );
 }
+
+export async function packPluginPlatforms(packages, directory, commands) {
+  if (packages.length === 0) return [];
+  const spec = ({ name, version }) => `${name}@${version}`;
+  const requested = new Set(packages.map(spec));
+  const { stdout } = await commands.execNpm(
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      directory,
+      ...requested,
+    ],
+    { cwd: directory },
+  );
+  const archives = JSON.parse(stdout);
+  if (
+    !Array.isArray(archives) ||
+    archives.length !== requested.size ||
+    archives.some(
+      (entry) =>
+        typeof entry?.filename !== "string" || entry.filename.length === 0,
+    ) ||
+    new Set(archives.map(({ filename }) => filename)).size !== requested.size
+  )
+    throw new Error(
+      "Expected one distinct archive per requested plugin platform package",
+    );
+  const bySpec = new Map(archives.map((archive) => [spec(archive), archive]));
+  return packages.map((locked) => {
+    const archive = bySpec.get(spec(locked));
+    if (archive?.integrity !== locked.integrity)
+      throw new Error(
+        `Plugin platform archive differs from the lock: ${locked.name}`,
+      );
+    return { path: locked.path, filename: archive.filename };
+  });
+}

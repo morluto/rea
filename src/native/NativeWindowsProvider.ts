@@ -10,6 +10,7 @@ import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCle
 import {
   AnalysisCapabilityUnavailableError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { WindowsProcessSamplingResult } from "../domain/native/windowsProcessSampling.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -110,7 +111,7 @@ class NativeWindowsClient implements AnalysisClient {
           ),
         ),
       );
-    if (options?.signal?.aborted === true)
+    if (isAborted(options?.signal))
       return Promise.resolve(err(cancelledBy(operation, options.signal)));
     if (operation === "health") {
       return Promise.resolve(
