@@ -28,11 +28,9 @@ type Element = Record<string, JsonValue> & {
   children: JsonValue[];
 };
 
-/** Checks of the records nested in one element added whole, and of one record's attributes. */
 const MAX_NESTED_CHECKS = 6;
 const MAX_PER_RECORD = 3;
 
-/** The records of attributes alone among an element's children, when they are all one tag; empty otherwise. */
 const recordsIn = (element: JsonValue | undefined): Element[] => {
   if (!isXmlElement(element)) return [];
   const records: Element[] = [];
@@ -51,17 +49,11 @@ const recordsIn = (element: JsonValue | undefined): Element[] => {
   return records;
 };
 
-/** A list of records of attributes alone in an element: the steps from it to the element holding them, none for its own or a child's tag for a child's, as a transaction's `<SPLITS>`, and the records. */
 interface RecordList {
   readonly steps: readonly string[];
   readonly records: readonly Element[];
 }
 
-/**
- * The lists of records of attributes alone an element holds: its own
- * children, or those of a child holding nothing else that its tag names
- * alone, as a KMyMoney `<TRANSACTION>` its `<SPLITS>` of `<SPLIT>`.
- */
 export const recordListsOf = (element: JsonValue): RecordList[] => {
   const own = recordsIn(element);
   if (own.length > 0) return [{ steps: [], records: own }];
@@ -84,7 +76,6 @@ export const recordListsOf = (element: JsonValue): RecordList[] => {
   });
 };
 
-/** The records at a list's steps in each like sibling of an element, as the splits of the transactions already in the book. */
 const cousinsOf = (
   likes: readonly JsonValue[],
   steps: readonly string[],
@@ -98,7 +89,6 @@ const cousinsOf = (
     ).filter((record) => record.name === tag),
   );
 
-/** Whether a value a selector can carry and that names something across saves. */
 const selectable = (key: string, value: JsonValue | undefined) =>
   typeof value === "string" &&
   value !== "" &&
@@ -108,13 +98,6 @@ const selectable = (key: string, value: JsonValue | undefined) =>
   !isPlaceholder(value) &&
   !isVolatileValue(value, isBookkeepingName(key));
 
-/**
- * The selector naming a nested record alone among its list's: an
- * identifier first, unless it is one the app generates or numbers anew in
- * each record holding such a list, as KMyMoney's `S0001` in every
- * transaction; then the best ranked attribute short of a coordinate or an
- * amount, as a split's `[@account=A000001]`.
- */
 const recordKey = (
   record: Element,
   records: readonly Element[],
@@ -152,14 +135,6 @@ const recordKey = (
       };
 };
 
-/**
- * The keys of a record checked one by one: those whose values vary among
- * the like records, its list's and those under the element's like siblings,
- * as a split's `value` and `payee`, but not its `memo` or `price` that every
- * split holds alike, nor one each like record holds equal to an earlier one,
- * as `shares` repeats `value`; never its selector's, an identifier, a time,
- * a volatile value, view state or an id the app renumbers.
- */
 const checkedKeys = (
   record: Element,
   likes: readonly Element[],
@@ -189,22 +164,12 @@ const checkedKeys = (
   return keys;
 };
 
-/** What checks of nested records read: the file, the end, and whether a pointer names its value without a step by position. */
 export interface NestedContext extends Pick<AddedContext, "chars" | "long"> {
   readonly file: string;
   readonly final: JsonValue | null;
   readonly named: (pointer: string) => boolean;
 }
 
-/**
- * A `value_equals` per attribute of each record of attributes alone nested
- * in an element added whole to a list, as each split of a KMyMoney
- * transaction holds its amount, account and payee, which the element's own
- * attributes and text leave out: the record named by `recordKey`, its
- * attributes by `checkedKeys`, at most six in all. Each fails at the seed,
- * which lacks the element. Empty for an element with no like sibling, as no
- * record then tells what varies.
- */
 export const nestedRecordChecks = (
   context: NestedContext,
   pointer: string,

@@ -29,9 +29,6 @@ import {
 } from "./lib/verifier-run.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
-// Calls between exported functions of an ELF -fPIC shared library reach their
-// target through a PLT thunk. Mach-O dylibs bind those calls directly, so this
-// lane needs a Linux ELF toolchain.
 if (
   process.env.GHIDRA_INSTALL_DIR === undefined ||
   process.platform !== "linux"
@@ -39,8 +36,6 @@ if (
   throw new Error(
     "The thunk call lane requires BYO Ghidra and a C compiler on Linux.",
   );
-// The lane proves behavior on the pinned Ghidra build only; a compatible but
-// unverified build is refused rather than reported as that evidence.
 const config = parseConfig(process.env);
 if (!config.ok) throw config.error;
 const installation = await inspectVerifierGhidraInstallation({
@@ -61,8 +56,6 @@ const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-ghidra-thunk-calls-",
 });
 const workspace = workspaceFixture.path;
-// The compiler and the CLI use this command owner. A timeout stops its
-// process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -93,7 +86,6 @@ let stderr = "";
 transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-262144);
 });
-// The workspace stays while the owned headless probe may still use it.
 let probeCleaned = true;
 let verifierRun;
 workspaceFixture.releaseAfter(() => {
@@ -105,8 +97,6 @@ workspaceFixture.releaseAfter(() => {
 workspaceFixture.releaseAfter(() =>
   closeVerifierResources([() => client.close(), () => transport.close()]),
 );
-// The process tree is observed once the probe, the MCP server and the command
-// owner are closed.
 workspaceFixture.releaseAfter(async () => {
   verifierRun = await completeVerifierRun(run);
   assertVerifierCleanupComplete(verifierRun.process_lineage);
@@ -120,9 +110,6 @@ const call = async (name, args = {}) => {
   );
 };
 
-// A call into the thunk's body rather than its entry is not folded into the
-// leaf's callers; the probe moves the fixture's call there and requires
-// partial caller coverage from the production bridge.
 async function coverageProbe(targetDigest) {
   const project = join(workspace, "project");
   await mkdir(project);
@@ -292,7 +279,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     if (stderr.trim()) process.stderr.write(stderr);
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the process tree.
   let cleanupFailure;
   try {
     await workspaceFixture.closeEarly([() => commands.close()]);

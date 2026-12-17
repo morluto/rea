@@ -23,7 +23,7 @@ const makeJournalHeader = (
   MAGIC.copy(buf, 0);
   buf.writeUInt32LE(overrides.compatibleFlags ?? 0, 8);
   buf.writeUInt32LE(overrides.incompatibleFlags ?? 0, 12);
-  buf[16] = overrides.state ?? 1; // online
+  buf[16] = overrides.state ?? 1;
   buf.writeBigUInt64LE(overrides.headerSize ?? BigInt(HEADER_SIZE), 88);
   buf.writeBigUInt64LE(overrides.arenaSize ?? 0n, 96);
   buf.writeBigUInt64LE(overrides.tailObjectOffset ?? 0n, 136);
@@ -36,7 +36,7 @@ const makeObject = (type: number, payloadBytes: number): Buffer => {
   const aligned = (total + 7) & ~7;
   const buf = Buffer.alloc(aligned);
   buf[0] = type;
-  buf[1] = 0; // flags
+  buf[1] = 0;
   buf.writeBigUInt64LE(BigInt(total), 8);
   return buf;
 };
@@ -84,7 +84,6 @@ describe("createJournalDecoder", () => {
     expect(legacy.value.metadata.header.boot_id).not.toBeNull();
     expect(legacy.value.metadata.header.tail_entry_boot_id).toBeNull();
 
-    // COMPATIBLE_TAIL_ENTRY_BOOT_ID = 1 << 1 = 2
     const withTailBoot = decodeAll(makeJournalHeader({ compatibleFlags: 2 }));
     if (!withTailBoot.ok) throw new Error(withTailBoot.error.message);
     expect(withTailBoot.value.metadata.header.boot_id).toBeNull();
@@ -95,7 +94,7 @@ describe("createJournalDecoder", () => {
 
   it("inventories valid and unknown-type objects streamed across small chunks", () => {
     const dataObj = makeObject(1, 8); // DATA
-    const unknownObj = makeObject(99, 4); // unknown type
+    const unknownObj = makeObject(99, 4);
     const arenaSize = BigInt(dataObj.length + unknownObj.length);
     const header = makeJournalHeader({
       arenaSize,
@@ -154,5 +153,72 @@ describe("createJournalDecoder", () => {
     expect(
       result.value.limitations.some((line) => line.includes("n_objects")),
     ).toBe(true);
+  });
+
+  it("reports an unreached tail object located right at the end of an aligned object or header", () => {
+    const firstObj = makeObject(1, 8);
+    const tailOffset = BigInt(HEADER_SIZE + firstObj.length);
+    const truncatedBeforeTail = Buffer.concat([
+      makeJournalHeader({
+        arenaSize: BigInt(firstObj.length + 24),
+        tailObjectOffset: tailOffset,
+        nObjects: 2n,
+      }),
+      firstObj,
+    ]);
+    const twoObjResult = decodeAll(truncatedBeforeTail);
+    if (!twoObjResult.ok) throw new Error(twoObjResult.error.message);
+    expect(twoObjResult.value.limitations).toContain(
+      `the header declares a tail object at ${tailOffset.toString()} that the walked chain never reached; the object area is not complete`,
+    );
+
+    const partialTail = Buffer.alloc(16);
+    partialTail[0] = 1;
+    partialTail.writeBigUInt64LE(40n, 8);
+    const truncatedMidTail = Buffer.concat([
+      makeJournalHeader({
+        arenaSize: BigInt(firstObj.length + 40),
+        tailObjectOffset: tailOffset,
+        nObjects: 2n,
+      }),
+      firstObj,
+      partialTail,
+    ]);
+    const midTailResult = decodeAll(truncatedMidTail);
+    if (!midTailResult.ok) throw new Error(midTailResult.error.message);
+    expect(midTailResult.value.limitations).toContain(
+      `the header declares a tail object at ${tailOffset.toString()} that the walked chain never reached; the object area is not complete`,
+    );
+
+    const headerOnly = makeJournalHeader({
+      arenaSize: 24n,
+      tailObjectOffset: BigInt(HEADER_SIZE),
+      nObjects: 1n,
+    });
+    const oneObjResult = decodeAll(headerOnly);
+    if (!oneObjResult.ok) throw new Error(oneObjResult.error.message);
+    expect(oneObjResult.value.limitations).toContain(
+      `the header declares a tail object at ${String(HEADER_SIZE)} that the walked chain never reached; the object area is not complete`,
+    );
+  });
+
+  it("does not emit a clamped MAX_SAFE_INTEGER tail-object limitation when tail_object_offset overflows 2^53-1", () => {
+    const header = makeJournalHeader({
+      tailObjectOffset: 1n << 60n,
+      nObjects: 1n,
+    });
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.tail_object_offset).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(result.value.metadata.header.overflowed_fields).toContain(
+      "tail_object_offset",
+    );
+    expect(
+      result.value.limitations.some((line) =>
+        line.includes("the header declares a tail object at"),
+      ),
+    ).toBe(false);
   });
 });
