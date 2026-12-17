@@ -92,9 +92,9 @@ Separate numbering sequences can also share one region. For example, a
 standalone block followed by a two-block sequence at adjacent addresses gives
 one extracted file. REA names the first pair with different block counts in an
 address space or standalone blocks at distinct addresses. Only nonempty,
-validly numbered main-flash payloads count for this warning. An identical
-resend at the same address does not trigger it. The warning leaves coverage
-and extracted bytes unchanged.
+validly numbered main-flash payloads count for these warnings. Recognized
+RP2350-E10 preamble blocks and identical resends at the same address do not
+trigger them. The warnings leave coverage and extracted bytes unchanged.
 
 Raspberry Pi picotool deliberately prepends one RP2350-E10 workaround block
 whose number is 0 and declared block count is 2. Blocks matching picotool's

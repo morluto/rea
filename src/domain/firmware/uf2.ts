@@ -301,13 +301,16 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
+    const workaround = isRp2350Workaround(block);
+    const numberedPayloadAddress =
+      !fileContainer && size > 0 && !workaround ? address : null;
     const group = this.#number(
       familyId,
       readUint32At(block, 24, true),
       readUint32At(block, 20, true),
       address,
-      !fileContainer && size > 0 ? address : null,
-      isRp2350Workaround(block),
+      numberedPayloadAddress,
+      workaround,
     );
     if (fileContainer) {
       this.#fileContainer += 1;
@@ -320,7 +323,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     }
     this.#flash += 1;
     const first = this.#families.get(familyId);
-    if (group !== undefined && size > 0) {
+    if (group !== undefined && numberedPayloadAddress !== null) {
       if (first === undefined)
         this.#families.set(familyId, { declared: group.declared, address });
       else if (

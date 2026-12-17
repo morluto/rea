@@ -306,6 +306,18 @@ it.each([false, true])(
     const missing = image(ordered([marker, ordinary(0)]));
     expect(missing.metadata.missing_block_count).toBe(1);
     expect(missing.complete).toBe(false);
+    expect(missing.limitations).not.toContain(UF2_MEMBERSHIP_WARNING);
+
+    const differentCount = image(
+      ordered([
+        marker,
+        ...uf2Image(RP2XXX_ABSOLUTE_FAMILY, 0x1000_0000, patternBytes(768)),
+      ]),
+    );
+    expect(differentCount.complete).toBe(true);
+    expect(differentCount.limitations).toEqual([
+      expect.stringContaining("RP2350-E10"),
+    ]);
   },
 );
 
