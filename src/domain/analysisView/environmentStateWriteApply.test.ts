@@ -5,6 +5,7 @@ import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 import {
   bodyProblem,
+  shownValue,
   optionalFields,
   storedKinds,
   createdFields,
@@ -865,4 +866,12 @@ it("checks references by input member and applies defaults only to echoes", () =
       ],
     }),
   ).toEqual(["owner", "tags"]);
+});
+
+it("omits large request values and keeps complete JSON at the exact display limit", () => {
+  const exact = ["a".repeat(116)];
+  expect(shownValue(exact)).toBe(JSON.stringify(exact));
+  expect(shownValue(["a".repeat(117)])).toBeUndefined();
+  expect(shownValue(["a\nb"])).toBe(JSON.stringify(["a\nb"]));
+  expect(shownValue([Array<number>(200000).fill(1)])).toBeUndefined();
 });

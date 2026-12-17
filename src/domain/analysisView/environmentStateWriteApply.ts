@@ -1,3 +1,4 @@
+import { jsonParts } from "../jsonSerialization.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { boundedList } from "../boundedList.js";
@@ -113,8 +114,12 @@ const bodyContract = (body: WriteBody): string =>
 const SHOWN_VALUE_CHARS = 120;
 
 export const shownValue = (value: JsonValue): string | undefined => {
-  const text = JSON.stringify(value);
-  return text.length <= SHOWN_VALUE_CHARS ? text : undefined;
+  let text = "";
+  for (const part of jsonParts(value)) {
+    if (text.length + part.length > SHOWN_VALUE_CHARS) return undefined;
+    text += part;
+  }
+  return text;
 };
 
 export const bodyProblem = (
