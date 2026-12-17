@@ -12,7 +12,6 @@ import {
 } from "../domain/evidence.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 
-/** The delivered closure, which names the cited records it does not carry. */
 const named = (
   closure: UndeliveredSourceClosure | UnavailableSourceClosure | undefined,
 ): UndeliveredSourceClosure => {
@@ -78,7 +77,6 @@ it("names a captured record it does not carry, and every record that one cites",
   });
   const parent = observation([outer.evidence_id]);
   const closure = named(deliveredSourceClosure(parent, [outer, inner]));
-  // Captured records are named, never inlined beside the delivered record.
   expect(closure.records).toEqual([]);
   expect(closure.omitted_count).toBe(2);
   expect(closure.omitted).toEqual([

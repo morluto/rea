@@ -54,10 +54,6 @@ import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 import { SOURCE_CLOSURE_FIELD } from "../domain/sourceClosure.js";
 
-/**
- * Adding one member to an existing JSON object costs the member text plus its
- * separating comma: the standalone one-member object less its two braces.
- */
 const NOTE_MEMBER_OVERHEAD_BYTES = 1;
 
 interface CliEvidencePublication {
@@ -196,9 +192,6 @@ export const publishCliAnalysisEvidence = async (
     inputError.retainPartialObservation(complete);
     return projectFailure(inputError);
   }
-  // A requested bundle carries its sources, so only the default delivery needs
-  // the note. Its bytes are part of the document the caller receives, so they
-  // count against the budget the delivery decision uses.
   const sourceClosure =
     evidenceOutput === undefined
       ? await deliveredSourceClosureOf(complete, closureInput)
@@ -257,12 +250,6 @@ export const publishCliAnalysisEvidence = async (
     : answer;
 };
 
-/**
- * The note a complete delivery that writes no bundle carries: the records its
- * own record cites but does not hold, and the option that keeps them.
- * Undefined when nothing is absent, so a record that embeds its sources and
- * one that cites none stay exactly as the analysis produced them.
- */
 const deliveredSourceClosureOf = async (
   complete: Evidence,
   input: CliEvidencePublication,
@@ -278,13 +265,6 @@ const deliveredSourceClosureOf = async (
   return deliveredSourceClosure(complete, input.sourceEvidence ?? []);
 };
 
-/**
- * An over-budget result without --evidence_output: its summary, with the
- * complete Evidence kept in the private cache when that is on, and the
- * rerun arguments otherwise. An operation without a summary view keeps
- * complete delivery, as does one whose rerun would not reproduce it when
- * the cache does not keep it.
- */
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,

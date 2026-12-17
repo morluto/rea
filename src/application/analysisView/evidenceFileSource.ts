@@ -182,8 +182,6 @@ const readEvidenceFileContents = async (
     description: "Insufficient heap headroom to authenticate the Evidence file",
   });
   if (!headroom.ok) return headroom;
-  // A saved CLI result carries the delivery note beside its record; the note
-  // is separated here so the record keeps authenticating as Evidence.
   const parsed = safeParseImmutableEvidence(withoutDeliveryNote(value));
   if (!parsed.ok)
     return err(

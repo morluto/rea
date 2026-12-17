@@ -24,7 +24,6 @@ const record = createEvidence(
   },
 );
 
-/** A source-availability note this repository's one-shot CLI writes beside a record. */
 const note = {
   publication: "not_published",
   complete: false,
@@ -45,7 +44,6 @@ it("authenticates a delivered document as the record it carries", () => {
   if (!parsed.ok) throw parsed.error;
   expect(parsed.value).toEqual(bare);
   expect(parsed.value.evidence_id).toBe(bare.evidence_id);
-  // The note is a delivery fact, never a field of the authenticated record.
   expect(Object.hasOwn(parsed.value, SOURCE_CLOSURE_FIELD)).toBe(false);
 });
 
@@ -61,8 +59,6 @@ it("authenticates the same document as a sealed caller-supplied source", () => {
 
 it("keeps canonical stored Evidence strict", () => {
   const value = delivered({ [SOURCE_CLOSURE_FIELD]: note });
-  // A bundle record, a ledger record and a retained record are authenticated
-  // by the strict parsers: the delivery note is not part of that contract.
   expect(() => parseEvidence(value)).toThrow(/source_closure/u);
   expect(() => immutableEvidence(value)).toThrow(/source_closure/u);
   expect(safeParseImmutableEvidence(value).ok).toBe(false);

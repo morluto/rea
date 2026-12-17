@@ -16,8 +16,6 @@ const note = {
 };
 
 it("accepts a note that also reports an examination failure", () => {
-  // `collectSourceClosure` reports the records it did reach and the failure
-  // that stopped it from examining the rest in the same result.
   const parsed = sourceClosureSchema.safeParse({
     ...note,
     collection_failure: "EvidenceIntegrityError",

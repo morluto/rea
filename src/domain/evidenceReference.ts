@@ -26,7 +26,6 @@ export const evidenceFileReferenceSchema = z.strictObject({
 
 import { evidenceDeliverySchema } from "./sourceClosure.js";
 
-/** Input validation accepts the delivery note and passes on the canonical record. */
 const annotatedEvidenceInput = evidenceDeliverySchema.overwrite((input) => {
   if (!Object.hasOwn(input, "source_closure")) return input;
   const { source_closure: _note, ...record } = input;

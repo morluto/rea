@@ -21,11 +21,6 @@ const SOURCE_CLOSURE_INLINE_BYTES = 64 * 1024;
 const SOURCE_CLOSURE_LISTED_OMISSIONS = 64;
 const SOURCE_CLOSURE_RECOVERY =
   "No bundle was written and this invocation retains nothing after exit. Keep any records shown here, or run the operation again after following remediation; that is a new observation and may differ.";
-/**
- * A successful delivery is not a failed publication: the record reached the
- * caller and only the sources it cites are absent. Name the option that keeps
- * them beside the record, and keep the rerun caveat.
- */
 const DELIVERED_SOURCE_CLOSURE_RECOVERY =
   "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save the next result and its available linked records. This is a new observation and may differ.";
 
@@ -56,13 +51,7 @@ const collectSourceClosure = (
   captured: readonly Evidence[],
   options: {
     readonly inlineRecords: boolean;
-    /** The recovery sentence for this delivery: a failure or a success. */
     readonly recovery?: string;
-    /**
-     * Whether every captured record is reported, reachable from the
-     * observation or not. A failed publication reports all of them; a
-     * delivered record reports only the sources it cites, transitively.
-     */
     readonly includeCaptured?: boolean;
   },
 ): UndeliveredSourceClosure | undefined => {
@@ -131,18 +120,6 @@ export const undeliveredSourceClosure = (
   }
 };
 
-/**
- * What one successful complete one-shot delivery holds of the sources its
- * observation cites when the caller requested no bundle. The records stay out
- * of the delivered document, so the record beside this note is byte-identical
- * to the one the analysis produced and nothing is written; every cited
- * identity is named with why it is absent, and the recovery names the option
- * that saves the whole closure beside the record.
- *
- * Undefined when the observation cites nothing this invocation would have
- * held. An examination that fails reports its closure as unknown, as a failed
- * publication does, so a delivered record never implies absent sources.
- */
 export const deliveredSourceClosure = (
   observation: unknown,
   captured: readonly Evidence[],
@@ -155,8 +132,6 @@ export const deliveredSourceClosure = (
       includeCaptured: false,
       recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
     });
-    // Every cited source is already part of the delivered record: the call
-    // would be telling the caller to rerun for what it already has.
     return closure?.complete === true ? undefined : closure;
   } catch (cause: unknown) {
     return {

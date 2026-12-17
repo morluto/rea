@@ -57,7 +57,6 @@ const fixture = async () => {
   };
 };
 
-/** Run the registered command one-shot, as a caller without a bundle would. */
 const runMatching = async (
   input: Awaited<ReturnType<typeof fixture>>,
   outputPath?: string,
@@ -108,7 +107,6 @@ it("names the cited sources a default one-shot delivery does not carry", async (
   const { delivered, closure } = closureOf(stdout);
   expect(closure.publication).toBe("not_published");
   expect(closure.complete).toBe(false);
-  // A note names identities; it never duplicates the records themselves.
   expect(closure.records).toEqual([]);
   expect(closure.omitted_count).toBeGreaterThan(0);
   expect(closure.omitted.map(({ evidence_id: id }) => id).sort()).toEqual(
@@ -121,15 +119,10 @@ it("names the cited sources a default one-shot delivery does not carry", async (
   expect(closure.omitted.every(({ reason }) => reason === "not_inlined")).toBe(
     true,
   );
-  // The action is the caller's, and repeating the analysis is a new
-  // observation rather than a replay of this one.
   expect(closure.recovery).toContain("--evidence_output <new-bundle-path>");
   expect(closure.recovery).toContain("new observation and may differ");
   expect(evidenceDeliverySchema.safeParse(delivered).success).toBe(true);
-  // Nothing is written for a caller who chose no bundle.
   await expect(stat(input.output)).rejects.toThrow(/ENOENT/u);
-  // The record beside the note is the record the analysis produced, and a
-  // requested bundle still saves everything it cites.
   const bundled = parseEvidence(
     JSON.parse((await runMatching(input, input.output)).stdout),
   );
@@ -164,8 +157,6 @@ it("reads an annotated delivery through the file and inline Evidence sources", a
 
 it("takes an annotated delivery back inline as a paired source", async () => {
   const input = await fixture();
-  // The document one invocation delivered is the source another one accepts:
-  // its note is separated at authentication, and the record is unchanged.
   const request = join(input.root, "paired.json");
   await writeFile(
     request,
@@ -194,7 +185,6 @@ it("takes an annotated delivery back inline as a paired source", async () => {
   const { stdout, exitCode } = await runMatching(input, undefined, request);
   expect(exitCode).toBeUndefined();
   expect(stdout).not.toContain("evidence_integrity_mismatch");
-  // The annotated source was used as delivered: the result links its record.
   const { source_closure: _note, ...record } = closureOf(stdout).delivered;
   expect(parseEvidence(record).evidence_links).toContain(
     input.left.evidence_id,

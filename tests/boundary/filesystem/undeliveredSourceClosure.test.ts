@@ -125,7 +125,6 @@ it("leaves failures untouched unless a completed observation requested delivery"
   const observation = observed([held.evidence_id]);
   const requested = delivery(root, [held]);
 
-  // An ordinary failure with no output selected keeps its original shape.
   const noOutput = cancelledWith(observation);
   expect(
     await publishCliAnalysisEvidence(err(noOutput), {
