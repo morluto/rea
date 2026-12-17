@@ -16,6 +16,7 @@ import type {
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
+import { truncatedInput } from "../../domain/parseFailure.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
 import { asRecord } from "../../kernel/isRecord.js";
@@ -143,7 +144,10 @@ export const ddsLayout = (
   fileSize: number,
 ): GpuAssetLayout<DdsMetadata> => {
   if (header.length < 128)
-    throw malformed("dds", "DDS_HEADER is shorter than 124 bytes", 4);
+    throw truncatedInput("dds", "DDS header is cut off", {
+      offset: 4,
+      extent: { availableBytes: header.length, requiredBytes: 128 },
+    });
   const fields = new BinaryReader(header, true, "dds");
   const u32 = (at: number) => fields.u32(at);
   if (u32(76) !== 32)
@@ -153,7 +157,10 @@ export const ddsLayout = (
     (pfFlags & DDPF_FOURCC) !== 0 ? header.toString("latin1", 84, 88) : null;
   const hasDx10 = fourCc === "DX10";
   if (hasDx10 && header.length < 148)
-    throw malformed("dds", "DDS_HEADER_DXT10 is cut off", 128);
+    throw truncatedInput("dds", "DDS_HEADER_DXT10 is cut off", {
+      offset: 128,
+      extent: { availableBytes: header.length, requiredBytes: 148 },
+    });
   const dx10 = hasDx10
     ? {
         dxgi_format: u32(128),
@@ -307,7 +314,10 @@ export const glbLayout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<GlbMetadata>> => {
   if (header.length < 12)
-    throw malformed("glb", "GLB header is shorter than 12 bytes", 0);
+    throw truncatedInput("glb", "GLB header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 12 },
+    });
   const fields = new BinaryReader(header, true, "glb");
   const version = fields.u32(4);
   const declaredLength = fields.u32(8);
@@ -511,7 +521,10 @@ export const ktxLayout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<KtxMetadata>> => {
   if (header.length < 64)
-    throw malformed("ktx", "KTX header is shorter than 64 bytes", 0);
+    throw truncatedInput("ktx", "KTX header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 64 },
+    });
   const marker = new BinaryReader(header, true, "ktx").u32(12);
   const endianness =
     marker === 0x04030201
@@ -711,11 +724,10 @@ export const ktx2Layout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<Ktx2Metadata>> => {
   if (header.length < 80)
-    throw malformed(
-      "ktx2",
-      "KTX2 header and index are shorter than 80 bytes",
-      0,
-    );
+    throw truncatedInput("ktx2", "KTX2 header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 80 },
+    });
   const fields = new BinaryReader(header, true, "ktx2");
   const u64 = (
     reader: BinaryReader,
@@ -735,7 +747,13 @@ export const ktx2Layout = async (
   const indexOffset = 80;
   const index = await read(indexOffset, levels * 24);
   if (index.length < levels * 24)
-    throw malformed("ktx2", "KTX2 level index is cut off", indexOffset);
+    throw truncatedInput("ktx2", "KTX2 level index is cut off", {
+      offset: indexOffset,
+      extent: {
+        availableBytes: indexOffset + index.length,
+        requiredBytes: indexOffset + levels * 24,
+      },
+    });
   const indexFields = new BinaryReader(index, true, "ktx2");
   const levelRows = Array.from({ length: levels }, (_, level) => ({
     offset: u64(indexFields, indexOffset, level * 24, "level byteOffset"),
