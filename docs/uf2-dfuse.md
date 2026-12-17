@@ -40,8 +40,10 @@ never filled.
 
 Region `format_metadata` (`uf2-region`) records `family_id` (or `null`),
 `family_name`, `start_address`, `end_address`, `length`, `block_count`, and
-`first_file_block`/`last_file_block`: the zero-based positions in the file of
-the contributing blocks, not their UF2 block numbers. `family_name` is REA's
+`first_file_block`/`last_file_block`. These are the lowest and highest zero-based
+file positions of contributing blocks. Blocks in between can belong to another
+region or family. The UF2 block numbers can also differ from file order.
+`family_name` is REA's
 label, not file content. It comes from a small table copied from Microsoft's
 `uf2families.json` at commit
 [`cf3bd7f9`](https://github.com/microsoft/uf2/blob/cf3bd7f9c274b949528f8cd6a19eef2502a687d2/utils/uf2families.json),
@@ -71,14 +73,28 @@ Root `format_metadata` (`uf2`) records:
 | `region_count`, `data_bytes`, `duplicate_bytes`            | Regions, unique decoded bytes, and bytes rewritten with identical values                                               |
 
 Numbering is grouped by familyID because a bootloader ignores every field of
-another family's block, including its numbering. Within a group, a block number
-seen at several target addresses belongs to several copies of a sequence:
-esptool numbers each merged input file from 0, so inputs with equal block
-counts share a group, and each number then appears once per input. A block sent
-twice to the same address is one block. A group is complete when every number
-below its block count is present at the same count of addresses. If some numbers
-appear at more addresses than others, a copy may have lost a block, so coverage
-is unknown and a limitation names the group.
+another family's block, including its numbering. For example, esptool numbers
+each merged input file from 0, so inputs with equal block counts share a group.
+REA counts a number sent twice to the same address once for coverage. If some
+numbers appear at more addresses than others, a copy may have lost a block.
+Coverage is then unknown and a limitation names the group.
+
+Complete coverage describes the captured blocks. Even when every number appears
+at the same count of addresses, the original grouping can be unknown. With
+blocks numbered `0, 0, 1, 1` at four consecutive locations, either block 0 can
+pair with either block 1. REA reports one contiguous region and warns about the
+reuse even though `ambiguous_numbering_group_count` is zero. Check the source
+layout before treating that region as a single program. A repeated number at
+different flash addresses can also appear in a partial sequence. In that case
+the warning accompanies the missing-block report.
+
+Separate numbering sequences can also share one region. For example, a
+standalone block followed by a two-block sequence at adjacent addresses gives
+one extracted file. REA names the first pair with different block counts in an
+address space or standalone blocks at distinct addresses. Only nonempty,
+validly numbered main-flash payloads count for these warnings. Recognized
+RP2350-E10 preamble blocks and identical resends at the same address do not
+trigger them. The warnings leave coverage and extracted bytes unchanged.
 
 Raspberry Pi picotool deliberately prepends one RP2350-E10 workaround block
 whose number is 0 and declared block count is 2. Blocks matching picotool's

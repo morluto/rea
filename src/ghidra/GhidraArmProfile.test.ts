@@ -88,6 +88,62 @@ describe("bounded Ghidra ARM admission", () => {
     });
   });
 
+  it.each<[string, Partial<ArmElfMetadata>]>([
+    ["hard-float ET_DYN with PT_INTERP", { type: 3, hasInterpreter: true }],
+    [
+      "soft-float ARMv5TE ET_EXEC",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
+    ],
+    [
+      "EABI4 ET_EXEC",
+      { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
+    ],
+  ])(
+    "uses the header-selected Ghidra importer for %s",
+    async (_name, metadata) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target(metadata);
+      expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
+      const resolved = await ghidra.resolveAnalysisProfile(value);
+      if (!resolved.ok) throw resolved.error;
+      const parameters = resolved.value.profile?.parameters;
+      expect(parameters).toMatchObject({
+        arm_support_lane: "elf32-le-header-selected",
+        arm_elf: {
+          type: metadata.type ?? 2,
+          flags: metadata.flags ?? 0x05000400,
+        },
+        language_id: "auto-from-header",
+        compiler_spec_id: "auto-default",
+      });
+      expect(parameters).not.toHaveProperty("language_selection");
+      expect(ghidraArmLanguageOverride(value)).toBeUndefined();
+    },
+  );
+
+  it.each<[string, Partial<ArmElfMetadata>]>([
+    ["EABI4 ET_EXEC", { flags: 0x04000000 }],
+    [
+      "soft-float ARMv5TE ET_EXEC",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
+    ],
+  ])(
+    "refuses unsupported extensions in compatibility imports for %s",
+    async (_name, metadata) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target({
+        ...metadata,
+        extensions: [{ tag: 44, value: 2 }],
+      });
+      expect(ghidra.inspectTargetSupport(value)).toMatchObject({
+        status: "unsupported",
+        reason: expect.stringContaining("Tag_DIV_use=2"),
+      });
+      const resolved = await ghidra.resolveAnalysisProfile(value);
+      expect(resolved.ok).toBe(false);
+    },
+  );
+
   it("admits declarations that leave the divide and virtualization extensions off", () => {
     const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
     const value = target({
@@ -110,9 +166,12 @@ describe("bounded Ghidra ARM admission", () => {
   it.each([
     [{ elfClass: 64 }, "ELF32"],
     [{ byteOrder: "big" }, "little-endian"],
-    [{ type: 3 }, "ET_EXEC"],
+    [{ type: 3 }, "PT_INTERP"],
+    [{ type: 3, hasInterpreter: false }, "PT_INTERP"],
+    [{ type: 3, hasInterpreter: true, flags: 0x04000000 }, "EABI5"],
     [{ type: 0xffa0 }, "ET_EXEC"],
-    [{ flags: 0x04000400 }, "EABI5"],
+    [{ flags: 0x03000400 }, "EABI5"],
+    [{ flags: 0x05000200 }, "FLOAT_SOFT"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
     [{ flags: 0x05000000 }, "requires EF_ARM_ABI_FLOAT_HARD"],

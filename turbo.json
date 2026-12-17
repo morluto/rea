@@ -33,6 +33,7 @@
       "outputs": ["dist/**"]
     },
     "typecheck": {
+      "passThroughEnv": ["REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS"],
       "inputs": [
         "package.json",
         "package-lock.json",

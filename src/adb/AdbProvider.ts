@@ -256,8 +256,7 @@ export class AdbProvider {
         "inspect_adb_client",
         isAborted(signal) ? signal : OwnerCancellation.ownerClosed,
       );
-    if (signal?.aborted === true)
-      throw cancelledBy("inspect_adb_client", signal);
+    if (isAborted(signal)) throw cancelledBy("inspect_adb_client", signal);
     const release = this.#beginLocalProbe();
     try {
       const retried = await this.#retryPendingCleanup("inspect_adb_client", {});
@@ -751,8 +750,7 @@ export class AdbProvider {
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const signal = options?.signal;
-    if (signal?.aborted === true)
-      return err(cancelledBy(request.operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(request.operation, signal));
     let selection: AdbCommandHost;
     let identity: AdbClientIdentity;
     try {
@@ -1941,7 +1939,7 @@ export class AdbProvider {
       signal,
     );
     if (!captured.ok) return captured;
-    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
     const dimensions = readPngHeaderDimensions(captured.value.stdout);
     if (dimensions === undefined)
       return err(
@@ -1961,8 +1959,7 @@ export class AdbProvider {
           const stagedPath = join(stage.path, "screen.png");
           await writeFile(stagedPath, captured.value.stdout, { flag: "wx" });
           await syncStagedAdbFile(stagedPath, resources, operation);
-          if (signal?.aborted === true)
-            return err(cancelledBy(operation, signal));
+          if (isAborted(signal)) return err(cancelledBy(operation, signal));
           try {
             await link(stagedPath, localPath);
           } catch (cause: unknown) {
@@ -2232,7 +2229,7 @@ export class AdbProvider {
       }
     })();
     const retainCancellation = (failure: AnalysisError | undefined) =>
-      signal?.aborted === true
+      isAborted(signal)
         ? analysisErrorWithCancellation(
             failure,
             cancelledBy(operation, signal, {

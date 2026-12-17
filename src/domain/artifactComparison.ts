@@ -1,6 +1,7 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
+import { isImmutableEvidence } from "./evidence.js";
 import { z } from "zod";
 
 import {
@@ -17,6 +18,7 @@ import {
   hasCompleteInventoryCoverage,
   parseArtifactInventoryEvidence,
   type InventorySet,
+  type ParsedInventorySet,
 } from "./artifactInventoryEvidence.js";
 import {
   formatMetadataDeclaration,
@@ -122,9 +124,24 @@ type ArtifactChange = z.infer<typeof artifactChangeSchema>;
 const FORMAT_DECLARATION_UNKNOWN_LIMITATION =
   "Format metadata declarations are missing on one side or differ in kind for matching paths; omitted metadata may be a legacy or non-container observation and leaves the complete declaration unavailable.";
 
+const checkedComparisonInventories = new WeakMap<object, ParsedInventorySet>();
+
+const parsedComparisonInventory = (input: unknown): ParsedInventorySet => {
+  const cached =
+    typeof input === "object" && input !== null
+      ? checkedComparisonInventories.get(input)
+      : undefined;
+  if (cached !== undefined) return cached;
+  const parsed = parseArtifactInventoryEvidence(input);
+  const source = parsed.evidence[0];
+  if (source !== undefined && source === input && isImmutableEvidence(source))
+    checkedComparisonInventories.set(source, parsed);
+  return parsed;
+};
+
 const comparisonInventory = (input: unknown, side: "left" | "right") => {
   try {
-    return parseArtifactInventoryEvidence(input);
+    return parsedComparisonInventory(input);
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactInventoryCarrierError)) throw cause;
     throw new AnalysisInputError(
@@ -149,13 +166,9 @@ export const compareArtifacts = (
     entryCoverageComplete,
     fullyCovered,
   } = comparisonCoverage(left.inventory, right.inventory);
-  const leftOccurrencesByPath = occurrencesByPath(left.inventory.occurrences);
-  const rightOccurrencesByPath = occurrencesByPath(right.inventory.occurrences);
   const comparison = compareOccurrences(
     left.inventory,
     right.inventory,
-    leftOccurrencesByPath,
-    rightOccurrencesByPath,
     [
       ...left.evidence.map(({ evidence_id: id }) => id),
       ...right.evidence.map(({ evidence_id: id }) => id),
@@ -302,7 +315,7 @@ export const prepareUnreportedArtifactPaths = (
 
 const retainedComparisonInventory = (input: unknown): InventorySet => {
   try {
-    return parseArtifactInventoryEvidence(input).inventory;
+    return parsedComparisonInventory(input).inventory;
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactInventoryCarrierError)) throw cause;
     throw new EvidenceIntegrityError(cause.message, {
@@ -315,8 +328,6 @@ const retainedComparisonInventory = (input: unknown): InventorySet => {
 const compareOccurrences = (
   left: InventorySet,
   right: InventorySet,
-  leftByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
-  rightByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   evidenceLinks: readonly string[],
   coverage: { readonly root: boolean; readonly entries: boolean },
 ): {
@@ -345,19 +356,32 @@ const compareOccurrences = (
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
   const rightRelationsFor = relationsForOccurrence(right);
-  const paths = uniqueSorted([...leftByPath.keys(), ...rightByPath.keys()]);
+  const leftRows = left.occurrences;
+  const rightRows = right.occurrences;
+  let leftIndex = 0;
+  let rightIndex = 0;
   const output: ArtifactChange[] = [];
   let hasAmbiguousDuplicatePaths = false;
   let hasUnknownAsarPacking = false;
   let hasUnknownFormatDeclaration = false;
-  for (const path of paths) {
-    const leftMatches = leftByPath.get(path) ?? [];
-    const rightMatches = rightByPath.get(path) ?? [];
-    if (leftMatches.length > 1 || rightMatches.length > 1) {
+  while (leftIndex < leftRows.length || rightIndex < rightRows.length) {
+    const leftPath = leftRows[leftIndex]?.logical_path;
+    const rightPath = rightRows[rightIndex]?.logical_path;
+    const path =
+      leftPath === undefined ||
+      (rightPath !== undefined &&
+        compareUnicodeCodePoints(leftPath, rightPath) > 0)
+        ? rightPath!
+        : leftPath;
+    const leftStart = leftIndex;
+    const rightStart = rightIndex;
+    while (leftRows[leftIndex]?.logical_path === path) leftIndex++;
+    while (rightRows[rightIndex]?.logical_path === path) rightIndex++;
+    if (leftIndex - leftStart > 1 || rightIndex - rightStart > 1) {
       hasAmbiguousDuplicatePaths = true;
-      const integrityMismatch = [...leftMatches, ...rightMatches].some(
-        ({ hash_status: status }) => status === "mismatched",
-      );
+      const integrityMismatch =
+        hasMismatchedOccurrence(leftRows, leftStart, leftIndex) ||
+        hasMismatchedOccurrence(rightRows, rightStart, rightIndex);
       output.push({
         logical_path: path,
         classification: integrityMismatch ? "contradiction" : "unknown",
@@ -372,8 +396,10 @@ const compareOccurrences = (
       });
       continue;
     }
-    const leftOccurrence = leftMatches[0];
-    const rightOccurrence = rightMatches[0];
+    const leftOccurrence =
+      leftStart < leftIndex ? leftRows[leftStart] : undefined;
+    const rightOccurrence =
+      rightStart < rightIndex ? rightRows[rightStart] : undefined;
     const metadata = occurrenceMetadata(
       { leftOccurrence, rightOccurrence },
       { compareDirectorySourceNames },
@@ -414,6 +440,17 @@ const compareOccurrences = (
     hasUnknownAsarPacking,
     hasUnknownFormatDeclaration,
   };
+};
+
+const hasMismatchedOccurrence = (
+  rows: readonly ArtifactOccurrence[],
+  start: number,
+  end: number,
+): boolean => {
+  for (let index = start; index < end; index++) {
+    if (rows[index]!.hash_status === "mismatched") return true;
+  }
+  return false;
 };
 
 const occurrencesByPath = (occurrences: readonly ArtifactOccurrence[]) =>
@@ -800,19 +837,21 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const projection = canonicalJson({
-      parent_logical_path: parent?.logical_path ?? null,
-      mapped_artifact_id:
-        edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      child_artifact_id:
-        edge.relation === "contains" ? null : occurrence.artifact_id,
-      relation: edge.relation,
-      logical_path: occurrence.logical_path,
-      producer: edge.producer,
-    });
+    const parentPath = parent?.logical_path ?? null;
+    const projection =
+      edge.relation === "contains" && edge.producer === null
+        ? JSON.stringify(parentPath)
+        : JSON.stringify([
+            parentPath,
+            edge.relation === "maps-source" ? edge.parent_artifact_id : null,
+            edge.relation === "contains" ? null : occurrence.artifact_id,
+            edge.relation,
+            edge.producer === null ? null : canonicalJson(edge.producer),
+          ]);
     appendToMapList(output, path, projection);
   }
-  for (const values of output.values()) values.sort(compareUnicodeCodePoints);
+  for (const values of output.values())
+    if (values.length > 1) values.sort(compareUnicodeCodePoints);
   return (occurrence) => {
     if (occurrence?.artifact_id == null) return undefined;
     if (artifactOccurrenceRelationshipCoverage(occurrence) === "unknown")

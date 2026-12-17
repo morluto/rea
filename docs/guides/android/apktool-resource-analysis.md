@@ -162,8 +162,10 @@ the CLI, `--detail summary` and `--view` require `--evidence_output`.
   The `version: 2.9.0`-or-later header that Apktool 2.9+ and 3 emit selects
   their single-line string dialect: literal hashes, single quotes, empty
   strings, and the text `null` stay part of the value; producer backslashes
-  and Unicode escapes decode once. Older/tagged documents retain YAML scalar
-  semantics; double-quoted values also retain YAML string semantics.
+  and Unicode escapes decode once. Apktool 2.9 through 2.11 write `null` for
+  a missing version name or code, so a bare `null` under `versionInfo` from
+  those versions is reported as absent. Older/tagged documents retain YAML
+  scalar semantics; double-quoted values also retain YAML string semantics.
   This distinction follows the released
   [2.9.0 metadata writer](https://github.com/iBotPeaches/Apktool/blob/b64e257c9b689eb9630ad0241f2fe4f4a749955b/brut.apktool/apktool-lib/src/main/java/brut/androlib/apk/VersionInfo.java#L38-L42),
   [3.0.3 metadata writer](https://github.com/iBotPeaches/Apktool/blob/18b5e99cb56ff9451e8aa55b065dcf5bbd616975/brut.apktool/apktool-lib/src/main/java/brut/androlib/meta/VersionInfo.java#L49-L55)
