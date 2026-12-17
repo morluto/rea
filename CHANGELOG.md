@@ -661,6 +661,8 @@
 
 - Reuse authenticated content digests when binding replay from a saved analysis snapshot.
 
+- Reuse authenticated Evidence payloads when sealing restored analysis snapshots.
+
 - Report external Objective-C protocol-list bindings with their affected slots and preserve independently decoded local entries.
 
 - Report partial coverage for an EVTX file header that is dirty, fails its checksum, or states chunk numbers or a next record identifier that contradict the records present, and name a full header in limitations. Report checksum-disabled chunks as unchecked. [#19759](https://github.com/morluto/rea/issues/19759). Thanks @PCTEJA.
@@ -758,6 +760,8 @@
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
 
 - Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
+
+- Reduce temporary data for containment relationships during artifact comparison.
 
 - Explain which endpoint forms each browser and Node.js Inspector tool accepts when validation refuses an endpoint. [#19397](https://github.com/morluto/rea/pull/19397). Thanks @FrosterDL.
 
