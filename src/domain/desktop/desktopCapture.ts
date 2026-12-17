@@ -1,7 +1,8 @@
-import { boundedList } from "../boundedList.js";
 import { z } from "zod";
 
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 import { slashPrefixes } from "../../kernel/slashPrefixes.js";
+import { compareUtf16Strings } from "../canonicalOrdering.js";
 import { runtimeFile } from "./runtimeFiles.js";
 import { namedInTitles, relativeHomePath } from "./stateRoles.js";
 
@@ -113,15 +114,27 @@ export const checkpointTaken = (
     if (underSelectedFolder) return 3;
     return change.in_state_directory ? 4 : 5;
   };
-  const files = checkpoint.changes
-    .filter((change) => (change.after ?? change.before)?.type !== "directory")
-    .map((change) => ({ path: change.path, rank: rank(change) }))
-    .sort(
-      (left, right) =>
-        left.rank - right.rank ||
-        (left.path < right.path ? -1 : left.path > right.path ? 1 : 0),
+  const files: { path: string; rank: number }[] = [];
+  const compareTo = (
+    kept: (typeof files)[number],
+    priority: number,
+    path: string,
+  ) => kept.rank - priority || compareUtf16Strings(kept.path, path);
+  let fileCount = 0;
+  for (const change of checkpoint.changes) {
+    if ((change.after ?? change.before)?.type === "directory") continue;
+    fileCount++;
+    const path = change.path;
+    const priority = rank(change);
+    const last = files[MAX_ACKNOWLEDGED_FILES - 1];
+    if (last !== undefined && compareTo(last, priority, path) <= 0) continue;
+    const position = partitionPoint(
+      files.length,
+      (index) => compareTo(files[index]!, priority, path) <= 0,
     );
-  const changedFiles = boundedList(files, MAX_ACKNOWLEDGED_FILES);
+    files.splice(position, 0, { path, rank: priority });
+    if (last !== undefined) files.pop();
+  }
   return {
     kind: "checkpoint",
     name: checkpoint.name,
@@ -134,8 +147,8 @@ export const checkpointTaken = (
       (sum, file) => sum + file.size,
       0,
     ),
-    changed_files: changedFiles.items.map(({ path }) => relative(path)),
-    more_changed_files: changedFiles.omitted,
+    changed_files: files.map(({ path }) => relative(path)),
+    more_changed_files: fileCount - files.length,
   };
 };
 

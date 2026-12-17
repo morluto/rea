@@ -604,3 +604,20 @@ it.each(["__proto__", "constructor", "toString"])(
     ).toContain("accepted only");
   },
 );
+
+it("checks wide restamps without ignoring missing clocks or unrelated changes", () => {
+  const keys = Array.from({ length: 4096 }, (_, i) => "clock" + i);
+  const own = {
+    ...Object.fromEntries(keys.map((k) => [k, at(START)])),
+    tag: "a",
+  };
+  const read = {
+    ...Object.fromEntries(keys.map((k) => [k, at(START + 10)])),
+    tag: "a",
+  };
+  expect(storedRestamp(own, read, keys)).toBe(read);
+  expect(storedRestamp(own, { ...read, tag: "b" }, keys)).toBeUndefined();
+  expect(
+    storedRestamp(own, { ...read, clock4095: null }, keys),
+  ).toBeUndefined();
+});

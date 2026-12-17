@@ -148,8 +148,9 @@ const unknownFlagFailure = (
   raw: string,
 ): Result<never, CliArgvFailure> => {
   const flag = `${prefix}${raw}`;
+  const normalized = optionFlagName(raw);
   const key =
-    flags.get(optionFlagName(raw)) ?? flags.get(raw.replaceAll("-", "_"));
+    flags.get(normalized) ?? flags.get(normalized.replaceAll("-", "_"));
   if (key === undefined) return parseFailure(`Unknown flag: ${flag}`);
   const documented = `${prefix}${optionFlagName(key)}`;
   return err({
