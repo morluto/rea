@@ -2584,8 +2584,10 @@ The wrapper starts setup only when it can open its controlling terminal, both
 stdout and stderr are terminals, and you did not pass `--no-setup` or
 `--no-prompt`. Redirecting either stream to a log skips setup.
 
-If the wrapper prints a command to run setup later, use that exact command from
-an interactive terminal. It names the newly installed executable; bare `rea`
+If the wrapper prints a command to run setup later, use the executable path it
+shows, followed by `setup`, from an interactive terminal. Version 6.10.1 prints
+that path without shell quoting. If it contains spaces, quote the path, for
+example `"$HOME/.local/bin/rea" setup` if that is the path shown. Bare `rea`
 can resolve to an older installation or be missing from `PATH`.
 
 The default-branch URL tracks `main` and is not a pinned release. Use it only
