@@ -20,7 +20,7 @@ import {
   recordOfField,
   type ListStep,
 } from "./appTaskDraftSteps.js";
-import { numberedInOrder } from "./positionalKeys.js";
+import { numberedAttributes } from "./positionalKeys.js";
 import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf, spellCondition, type Condition } from "./viewSelector.js";
 import { childConditions } from "./selectorCandidates.js";
@@ -137,6 +137,24 @@ const sharing = (
       : 0;
 };
 
+export const rankSiblings = (
+  likes: readonly { item: JsonValue; index: number }[],
+  at: number,
+  shares: (item: JsonValue) => number,
+) => {
+  const ranked = likes.map(({ item, index }) => ({
+    index,
+    score: shares(item),
+  }));
+  ranked.sort(
+    (left, right) =>
+      right.score - left.score ||
+      Math.abs(left.index - at) - Math.abs(right.index - at) ||
+      left.index - right.index,
+  );
+  return ranked;
+};
+
 const siblingsOf = (
   context: GuardContext,
   step: ReturnType<typeof listSteps>[number],
@@ -162,19 +180,14 @@ const siblingsOf = (
     likes.map(({ item }) => item),
     step.member,
   );
-  likes.sort(
-    (left, right) =>
-      shares(right.item) - shares(left.item) ||
-      Math.abs(left.index - at) - Math.abs(right.index - at) ||
-      left.index - right.index,
-  );
+  const ranked = rankSiblings(likes, at, shares);
   const all = older.filter(
     (item) => isXmlElement(item) && item.name === member.name,
   );
   if (likes.length === 0) return { siblings: [], all };
   const pairing = pairMembers(newer, older, holdsTagOnly(step.list), "xml");
   return {
-    siblings: likes.flatMap(({ index }) => {
+    siblings: ranked.flatMap(({ index }) => {
       const key = pairing.newer.keys[index];
       const partner = pairing.newer.partners[index];
       const element = partner === undefined ? undefined : older[partner];
@@ -291,10 +304,10 @@ const variesAmong = (all: readonly JsonValue[]) => {
 const guardField = (
   sibling: Sibling,
   {
-    all,
+    numbered,
     varies,
   }: {
-    readonly all: readonly JsonValue[];
+    readonly numbered: (name: string) => ReadonlySet<string>;
     readonly varies: (rest: readonly string[]) => boolean;
   },
   rest: readonly string[],
@@ -306,13 +319,14 @@ const guardField = (
       .filter(({ prefix }) => prefix === "@")
       .map(({ key }) => key),
   );
+  const numberedKeys = numbered(String(sibling.element.name));
   const [best] = rankAttributes(
     Object.entries(attributesOf(sibling.element)).flatMap(([key, value]) =>
       typeof value === "string" &&
       !selected.has(key) &&
       !isIdentifyingAttribute(key) &&
       !isStamp(value) &&
-      !numberedInOrder(all, String(sibling.element.name), key) &&
+      !numberedKeys.has(key) &&
       varies(["attributes", escapeJsonPointerToken(key)])
         ? [{ key, value }]
         : [],
@@ -328,7 +342,7 @@ const siblingGuard = (
   check: Suggestion,
   place: {
     readonly step: ReturnType<typeof listSteps>[number];
-    readonly all: readonly JsonValue[];
+    readonly numbered: (name: string) => ReadonlySet<string>;
     readonly varies: (rest: readonly string[]) => boolean;
   },
   selected: Sibling,
@@ -368,7 +382,16 @@ const guardsFor = (context: GuardContext, check: Suggestion): Suggestion[] => {
   if (check.kind !== "value_equals" && check.kind !== "text_equals") return [];
   for (const step of guardSteps(context, check.pointer)) {
     const { siblings, all } = siblingsOf(context, step);
-    const place = { step, all, varies: variesAmong(all) };
+    const numbered = new Map<string, ReadonlySet<string>>();
+    const numberedOf = (name: string) => {
+      let set = numbered.get(name);
+      if (set === undefined) {
+        set = numberedAttributes(all, name);
+        numbered.set(name, set);
+      }
+      return set;
+    };
+    const place = { step, numbered: numberedOf, varies: variesAmong(all) };
     const guards: Suggestion[] = [];
     // generation-cap: siblings read while looking for a guard
     for (const sibling of siblings.slice(0, MAX_SIBLINGS_READ)) {

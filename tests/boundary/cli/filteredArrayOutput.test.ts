@@ -169,6 +169,30 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it.each(["csv", "tsv"] as const)(
+  "keeps single empty cells as records in %s exports",
+  async (format) => {
+    const rows = [
+      { name: "" },
+      { name: null },
+      {},
+      { name: 0 },
+      { name: false },
+    ];
+    const output = await runFilteredCli({ rows }, format, "rows", ["name"]);
+    const ending = format === "csv" ? "\r\n" : "\n";
+    expect(output.split(ending).slice(1)).toEqual([
+      "name",
+      '""',
+      '""',
+      '""',
+      "0",
+      "false",
+      "",
+    ]);
+  },
+);
+
 it("retains owning-view metadata when rows are selected through a nested page", async () => {
   const value = {
     normalized_result: {

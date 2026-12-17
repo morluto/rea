@@ -295,6 +295,37 @@ describe("queries the state can always answer", () => {
     }
   });
 
+  it("keeps numeric ties and case-insensitive text ties positional after sorting", () => {
+    const rows = [
+      entity({ id: 1, rank: 2, name: "delta" }),
+      entity({ id: 2, rank: 1, name: "Echo" }),
+      entity({ id: 3, rank: 2, name: "echo" }),
+      entity({ id: 4, rank: 1, name: "Foxtrot" }),
+    ];
+    const byRank = evaluateQuery(
+      { sort: { role: "sort" } },
+      singleQueryValues("?sort=rank")!,
+      rows,
+    );
+    expect(byRank?.page.map((row) => row.id)).toEqual(["2", "4", "1", "3"]);
+    expect(
+      byRank?.positional === "all"
+        ? []
+        : byRank?.positional.map((row) => row.id),
+    ).toEqual(["2", "4", "1", "3"]);
+    const byName = evaluateQuery(
+      { sort: { role: "sort" } },
+      singleQueryValues("?sort=name")!,
+      rows,
+    );
+    expect(byName?.page.map((row) => row.id)).toEqual(["1", "2", "3", "4"]);
+    expect(
+      byName?.positional === "all"
+        ? []
+        : byName?.positional.map((row) => row.id),
+    ).toEqual(["2", "3"]);
+  });
+
   it("answers a sort of an emptied collection with no entities rather than giving up", () => {
     expect(
       evaluateQuery(

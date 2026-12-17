@@ -9,6 +9,7 @@ export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
   timings: z
     .boolean()
     .default(false)
+    .optional()
     .describe("Write measured command timing to stderr."),
 });
 

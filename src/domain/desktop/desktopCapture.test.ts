@@ -284,13 +284,17 @@ describe("checkpointTaken", () => {
     expect(taken.changed_files?.[0]).toBe("Documents/home-notebook.ctd");
   });
 
-  it("names ten changed files and counts the rest", () => {
+  it("keeps the ten highest-ranked files and counts the rest regardless of input order", () => {
     const taken = checkpointTaken(
-      checkpoint(
-        Array.from({ length: 13 }, (_, index) =>
-          change(`${HOME}/cache/${String(index).padStart(2, "0")}.png`),
+      checkpoint([
+        ...Array.from({ length: 13 }, (_, index) =>
+          change(`${HOME}/cache/${String(12 - index).padStart(2, "0")}.png`),
         ),
-      ),
+        change(`${HOME}/cache/00-folder`, {
+          before: facts("directory"),
+          after: facts("directory"),
+        }),
+      ]),
       HOME,
     );
 
@@ -300,6 +304,7 @@ describe("checkpointTaken", () => {
         (_, index) => `cache/${String(index).padStart(2, "0")}.png`,
       ),
     );
+    expect(taken.changes).toBe(14);
     expect(taken.more_changed_files).toBe(3);
   });
 });
