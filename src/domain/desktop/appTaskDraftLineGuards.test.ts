@@ -1,3 +1,4 @@
+import { lineGuards } from "./appTaskDraftLineGuards.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -555,4 +556,20 @@ describe("draftTaskFiles guards of a line-keyed catalogue, as Poedit saves one",
       },
     ]);
   });
+});
+
+it("chooses matching siblings before nearby text in a large document", () => {
+  const before = Array.from({ length: 40000 }, (_, i) => "plain line " + i);
+  before[10] = "- far";
+  before[39990] = "- last";
+  expect(lineGuards(FILE, before, before.toSpliced(20000, 0, "- new"))).toEqual(
+    [{ kind: "lines_present", file: FILE, lines: ["- far", "- last"] }],
+  );
+  expect(lineGuards(FILE, before, before.toSpliced(20000, 0, "new"))).toEqual([
+    {
+      kind: "lines_present",
+      file: FILE,
+      lines: ["plain line 19999", "plain line 20000"],
+    },
+  ]);
 });
