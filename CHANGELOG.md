@@ -879,6 +879,8 @@
 
 - Accept spaces or tabs between CLI output selectors while preserving exact field names with leading whitespace. [#20489](https://github.com/morluto/rea/issues/20489).
 
+- Report the actual shape of a refused JSON Lines output selection that crosses an array. [#20625](https://github.com/morluto/rea/pull/20625). Thanks @2SinceJuly.
+
 - Preserve matching dSYM symbols when Ghidra stages a universal Mach-O slice, including big-endian companion headers and larger FAT tables. [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992.
 
 - Assign canonical inventory edge ordinals without copying every edge.
