@@ -204,7 +204,11 @@ interface Pairing {
 }
 
 const renameKeys = (
-  sides: { readonly newer: Pairing; readonly older: Pairing },
+  sides: {
+    readonly newer: Pairing;
+    readonly older: Pairing;
+    readonly numberedOnBothSides: (tag: string, key: string) => boolean;
+  },
   candidates: Candidates,
   id: string,
   { key, after, before }: NonNullable<ReturnType<typeof renamedAttribute>>,
@@ -214,8 +218,7 @@ const renameKeys = (
     ?.key;
   if (
     paired === undefined ||
-    !numberedInOrder(newer.members, candidates.name, paired) ||
-    !numberedInOrder(older.members, candidates.name, paired)
+    !sides.numberedOnBothSides(candidates.name, paired)
   )
     return undefined;
   const spelled = (side: Pairing, value: JsonValue | undefined) => {
@@ -232,6 +235,27 @@ const renameKeys = (
 };
 
 const pairRenamed = (newer: Pairing, older: Pairing) => {
+  let orderByTag: Map<string, Map<string, boolean>> | undefined;
+  const sides = {
+    newer,
+    older,
+    numberedOnBothSides: (tag: string, key: string): boolean => {
+      orderByTag ??= new Map();
+      let byKey = orderByTag.get(tag);
+      if (byKey === undefined) {
+        byKey = new Map();
+        orderByTag.set(tag, byKey);
+      }
+      let ordered = byKey.get(key);
+      if (ordered === undefined) {
+        ordered =
+          numberedInOrder(newer.members, tag, key) &&
+          numberedInOrder(older.members, tag, key);
+        byKey.set(key, ordered);
+      }
+      return ordered;
+    },
+  };
   const unpaired = new Map<string, number>();
   placesOf(older.members).forEach((place, index) => {
     if (place !== undefined && older.partners[index] === undefined)
@@ -263,7 +287,7 @@ const pairRenamed = (newer: Pairing, older: Pairing) => {
     );
     if (at < 0) return;
     const keys = renameKeys(
-      { newer, older },
+      sides,
       candidates,
       candidates.ids[at] ?? "",
       attribute,

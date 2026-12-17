@@ -727,21 +727,23 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
       stderr: expect.stringContaining("Invalid Windows test coverage report"),
     });
   }
-  await writeFile(
-    report,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      root: windowsRoot,
-      files: [
-        { name: file, state: "skipped" },
-        { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
-      ],
-    }),
-  );
-  await expect(verify()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Duplicate Windows test coverage"),
-  });
+  for (const alias of [file, file.toUpperCase()]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [
+          { name: alias, state: "skipped" },
+          { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
+        ],
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Duplicate Windows test coverage"),
+    });
+  }
   for (const state of ["skipped", "passed"]) {
     await writeFile(
       report,

@@ -106,9 +106,14 @@ export interface PythonWheelRecordRow {
   readonly algorithm: string | null;
   /** urlsafe-base64 digest without padding; null when the hash field is empty. */
   readonly digest: string | null;
-  /** Declared byte size; null when the size field is empty or not a count. */
-  readonly size: number | null;
+  readonly size: number | "out-of-range" | null;
 }
+
+const recordSize = (text: string): PythonWheelRecordRow["size"] => {
+  if (!/^\d+$/u.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : "out-of-range";
+};
 
 /** Fields a RECORD row has; a row keeps no more than these while it is read. */
 const RECORD_FIELDS = 3;
@@ -177,17 +182,22 @@ export function* pythonWheelRecordRows(
       path === "" ||
       hash === undefined ||
       size === undefined ||
-      (hash !== "" && (equals <= 0 || equals === hash.length - 1))
+      (hash !== "" && equals <= 0)
     ) {
+      yield undefined;
+      continue;
+    }
+    const digest =
+      hash === "" ? null : hash.slice(equals + 1).replace(/=+$/u, "");
+    if (digest === "") {
       yield undefined;
       continue;
     }
     yield {
       path,
       algorithm: hash === "" ? null : hash.slice(0, equals).toLowerCase(),
-      // Some writers keep base64 padding; the digest text itself is unpadded.
-      digest: hash === "" ? null : hash.slice(equals + 1).replace(/=+$/u, ""),
-      size: /^\d{1,15}$/u.test(size) ? Number(size) : null,
+      digest,
+      size: recordSize(size),
     };
   }
 }

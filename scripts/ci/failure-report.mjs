@@ -398,6 +398,7 @@ export function createGitHubApi({
       if (!Number.isFinite(cutoff))
         throw new Error("invalid_failure_index_cutoff");
       const runs = [];
+      const indexed = new Set();
       const errors = [];
       let truncated = false;
       const filter = encodeURIComponent(`>=${new Date(cutoff).toISOString()}`);
@@ -410,7 +411,7 @@ export function createGitHubApi({
             throw new Error("failure_listing_malformed");
           if (
             page.workflow_runs.length >= 100 ||
-            page.total_count > page.workflow_runs.length
+            page.total_count !== page.workflow_runs.length
           )
             truncated = true;
           for (const raw of page.workflow_runs.slice(0, 100)) {
@@ -431,6 +432,12 @@ export function createGitHubApi({
               truncated = true;
               continue;
             }
+            const key = `${run.id}:${run.run_attempt}`;
+            if (indexed.has(key)) {
+              truncated = true;
+              continue;
+            }
+            indexed.add(key);
             runs.push({
               id: run.id,
               runAttempt: Number(run.run_attempt),

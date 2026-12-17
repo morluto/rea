@@ -19,6 +19,7 @@ import {
 } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks relative paths and exit codes. MCP checks tool hints and the advertised output schema.
 const inspectMetadataJson = (cli: TestCli, path: string) =>
   cli.run({ arguments: ["inspect-maven-gradle-metadata", path, "--json"] });
 
@@ -677,13 +678,11 @@ cliTest(
 );
 
 cliTest(
-  "fails closed on a file that is not Maven POM or Gradle module metadata",
+  "preserves the foreign file identity in CLI and MCP refusals",
   async ({ cli }) => {
     const foreign = Buffer.from("hello world\n", "utf8");
     const path = await tempFile("rea-maven-cli-foreign-", "notes.txt", foreign);
-    const result = await inspectMetadataJson(cli, path);
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
+    const expected = {
       code: "unsupported_target",
       details: {
         operation: "inspect_maven_gradle_metadata",
@@ -694,7 +693,14 @@ cliTest(
           sha256: createHash("sha256").update(foreign).digest("hex"),
         },
       },
-    });
+    };
+    const result = await inspectMetadataJson(cli, path);
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_maven_gradle_metadata", { path });
+    expect(parseMcpToolError(response).error).toMatchObject(expected);
   },
 );
 

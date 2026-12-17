@@ -152,6 +152,27 @@ it("verifies deflated members against RECORD with each supported algorithm", asy
   expect(report.record_states.verified).toBe(8);
 });
 
+it("checks long decimal RECORD sizes even when the member hash agrees", async () => {
+  const sizes = new Map([
+    ["padded.py", "0000000000000002"],
+    ["large.py", "9007199254740991"],
+    ["overflow.py", "9007199254740992"],
+    ["match.py", "0000000000000001"],
+  ]);
+  const report = await parse(
+    await pythonWheelFixture({
+      members: Object.fromEntries([...sizes.keys()].map((name) => [name, "x"])),
+      editRecord: (rows) =>
+        rows.map(([path, hash, size]) => [path, hash, sizes.get(path) ?? size]),
+    }),
+  );
+  expect(stateOf(report, "padded.py")).toBe("size-mismatch");
+  expect(stateOf(report, "large.py")).toBe("size-mismatch");
+  expect(stateOf(report, "overflow.py")).toBe("size-mismatch");
+  expect(stateOf(report, "match.py")).toBe("verified");
+  expect(report.record_states.size_mismatch).toBe(3);
+});
+
 it("reports each way a member can disagree with RECORD", async () => {
   const report = await parse(
     await pythonWheelFixture({
@@ -389,6 +410,26 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   );
   expect(stateOf(elsewhere, "demo_pkg/RECORD.jws")).toBe("not-listed");
   expect(elsewhere.record?.signature_members).toEqual([]);
+});
+
+it("omits padding-only RECORD digests before matching member paths", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      editRecord: (rows) => [
+        ["demo_pkg/cli.py", "sha256===", ""],
+        ["removed.py", "sha256==", ""],
+        ...rows,
+      ],
+    }),
+  );
+  expect(stateOf(report, "demo_pkg/cli.py")).toBe("verified");
+  expect(report.record).toMatchObject({ rows: 7, rows_without_member: [] });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.malformedRecordRows(2),
+  );
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.duplicateRecordRows(1),
+  );
 });
 
 it("counts malformed and repeated RECORD rows", async () => {

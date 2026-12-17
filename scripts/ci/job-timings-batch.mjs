@@ -74,24 +74,36 @@ export async function collectJobTimingsBatch({
       break;
     }
     try {
+      const latest = new Map();
       const response = await apiJson(
         `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
         env,
         started,
         now,
       );
-      if (!Array.isArray(response.workflow_runs))
+      const { workflow_runs: runs, total_count: total } = response;
+      if (!Array.isArray(runs))
         throw new Error("run listing must contain a workflow_runs array");
+      const listed = runs.length;
+      const reachedPageLimit = listed >= MAX_RUNS_PER_WORKFLOW;
       manifest.coverage.workflowsQueried.push(workflow.name);
-      manifest.coverage.runsListed += response.workflow_runs.length;
-      if (response.workflow_runs.length >= MAX_RUNS_PER_WORKFLOW)
+      manifest.coverage.runsListed += listed;
+      if (reachedPageLimit)
         manifest.truncation.push(
           `${workflow.name} run listing reached the 100-run first-page limit.`,
         );
-      for (const run of response.workflow_runs.slice(
-        0,
-        MAX_RUNS_PER_WORKFLOW,
-      )) {
+      if (total !== undefined) {
+        if (!Number.isSafeInteger(total) || total < listed)
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            message: "Inconsistent workflow run total_count.",
+          });
+        else if (!reachedPageLimit && total > listed)
+          manifest.truncation.push(
+            `${workflow.name} run listing returned ${listed} of ${total} reported runs.`,
+          );
+      }
+      for (const run of runs.slice(0, MAX_RUNS_PER_WORKFLOW)) {
         if (
           run?.status !== "completed" ||
           !Number.isSafeInteger(run.id) ||
@@ -128,7 +140,16 @@ export async function collectJobTimingsBatch({
           continue;
         }
         attempts.add(key);
-        selected.push({
+        const previous = latest.get(run.id);
+        if (previous !== undefined) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Multiple attempts for one run in the workflow listing.",
+          });
+          if (previous.run.runAttempt > run.run_attempt) continue;
+        }
+        latest.set(run.id, {
           createdAtMs,
           run: {
             id: run.id,
@@ -142,6 +163,7 @@ export async function collectJobTimingsBatch({
           },
         });
       }
+      for (const entry of latest.values()) selected.push(entry);
     } catch (cause) {
       manifest.errors.push({
         scope: `workflow:${workflow.name}`,
