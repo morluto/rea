@@ -154,8 +154,8 @@ class NodeFileReader extends Reader<string> {
     this.size = source.initial.size;
   }
 
-  async verify(): Promise<void> {
-    await this.#source.read();
+  verify(): Promise<StableRegularFileDescriptor> {
+    return this.#source.read();
   }
 
   override async readUint8Array(
@@ -600,7 +600,7 @@ const ZIP_DEFLATE_METHOD = 8;
 
 const extractStream = (
   entry: FileEntry,
-  verifySource: () => Promise<void>,
+  verifySource: () => Promise<StableRegularFileDescriptor>,
   signal?: AbortSignal,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
@@ -621,10 +621,13 @@ const extractStream = (
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
   const writable = new WritableStream<Uint8Array>({
-    write: async (chunk) => {
+    write: (chunk) => {
       assertArtifactReadActive(signal);
-      if (!output.write(Buffer.from(chunk)))
-        await once(output, "drain", { signal: controller.signal });
+      return output.write(Buffer.from(chunk))
+        ? undefined
+        : once(output, "drain", { signal: controller.signal }).then(
+            () => undefined,
+          );
     },
     abort: (reason) => {
       output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));
