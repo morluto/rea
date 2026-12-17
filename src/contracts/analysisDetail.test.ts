@@ -148,7 +148,6 @@ const hasBudgetedDetail = (schema: unknown): boolean => {
   ) {
     return true;
   }
-  // A fixed default on a sibling alternative does not describe this detail.
   return ["anyOf", "oneOf", "allOf"].some((key) => {
     const alternatives = record[key];
     return Array.isArray(alternatives) && alternatives.some(hasBudgetedDetail);
