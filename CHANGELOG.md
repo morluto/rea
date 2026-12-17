@@ -473,6 +473,8 @@
 
 - Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
 
+- Batch reads outside selected byte windows in entropy and printable string scans.
+
 - Reject process event waits outside Node’s timer range before registering them. [#19655](https://github.com/morluto/rea/pull/19655). Thanks @ShuaixinHuang01.
 
 - Reject command timeouts beyond the supported timer range before launching a child process. [#19483](https://github.com/morluto/rea/pull/19483). Thanks @ShuaixinHuang01.
