@@ -99,6 +99,12 @@ function cooldownUntil(response, now) {
     : undefined;
   const retryMs = milliseconds(retryAfter);
   if (retryMs !== undefined) return Math.max(reset ?? 0, now + retryMs);
+  // Retry-After also permits an HTTP date. Reject permissive Date.parse normalizations.
+  if (retryAfter !== undefined) {
+    const deadline = Date.parse(retryAfter);
+    if (deadline > now && new Date(deadline).toUTCString() === retryAfter)
+      return Math.max(reset ?? 0, deadline);
+  }
   return reset !== undefined && reset > now ? reset : now + 60_000;
 }
 
