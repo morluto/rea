@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
@@ -185,29 +185,6 @@ it.each(["compact"] as const)(
     });
   },
 );
-
-it("checks complete-session closures against the existing ledger lookup", async () => {
-  const { client, session, links } = await connect();
-  const lookup = vi.spyOn(session, "hasEvidence");
-  const follow = vi.spyOn(session, "evidenceForAnalysis");
-  try {
-    expect(
-      await links({ traversal: "retained-closure", link_status: "all" }),
-    ).toMatchObject({
-      matching_records: PARTIAL.length,
-      examined_records: PARTIAL.length,
-      links: { total: 3, retained: 2, missing: 1 },
-      retained_closure: "incomplete",
-    });
-    expect(lookup).toHaveBeenCalledWith(source.evidence_id);
-    expect(lookup).toHaveBeenCalledWith(middle.evidence_id);
-    expect(follow).not.toHaveBeenCalled();
-  } finally {
-    follow.mockRestore();
-    lookup.mockRestore();
-    await client.close();
-  }
-});
 
 it("follows retained links only when asked and leaves the rest unknown", async () => {
   const { links } = await connect();

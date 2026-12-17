@@ -108,18 +108,13 @@ export const inspectEvidenceBundle = (
     return ok(selectEvidenceRecords(bundle, options.filters, options));
   if (options.detail === "links")
     return ok(
-      inspectEvidenceLinks(
-        bundle,
-        options.filters,
-        {
-          traversal: options.traversal,
-          linkedEvidenceId: options.linked_evidence_id,
-          linkStatus: options.link_status,
-          offset: options.offset,
-          limit: options.limit,
-        },
-        "hasEvidence" in source ? source : undefined,
-      ),
+      inspectEvidenceLinks(bundle, options.filters, {
+        traversal: options.traversal,
+        linkedEvidenceId: options.linked_evidence_id,
+        linkStatus: options.link_status,
+        offset: options.offset,
+        limit: options.limit,
+      }),
     );
   return ok(summarizeEvidenceBundle(bundle, options.filters, options));
 };

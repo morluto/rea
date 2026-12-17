@@ -429,7 +429,6 @@ export const inspectEvidenceLinks = (
       | undefined;
     readonly linkedEvidenceId?: string | undefined;
   } = {},
-  lookup?: Pick<EvidenceRecordLookup, "evidenceForAnalysis" | "hasEvidence">,
 ): EvidenceLinkInspection => {
   const traversal = options.traversal ?? "direct";
   const linkedEvidenceId = options.linkedEvidenceId;
@@ -438,49 +437,34 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const selection = selectedFilters(filters);
-  let retained: ReadonlyMap<string, Evidence> | undefined;
-  const localRecords = () => (retained ??= indexEvidenceById(bundle.records));
-  const hasEvidence = (id: string) =>
-    lookup === undefined ? localRecords().has(id) : lookup.hasEvidence(id);
-  // With the complete session snapshot, every retained record is already a
-  // root for an unfiltered selection.
-  let matching = bundle.records.length;
-  let examined: Set<string> | undefined;
-  if (lookup === undefined || Object.keys(selection).length !== 0) {
-    examined = new Set<string>();
-    const pending: Evidence[] = [];
-    for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
-      examined.add(evidence.evidence_id);
-      if (traversal === "retained-closure") pending.push(evidence);
-    }
-    matching = examined.size;
-    while (pending.length > 0) {
-      const record = pending.pop();
-      if (record === undefined) break;
-      for (const link of record.evidence_links) {
-        if (examined.has(link)) continue;
-        const linked =
-          lookup === undefined
-            ? localRecords().get(link)
-            : lookup.evidenceForAnalysis(link);
-        if (linked === undefined) continue;
-        examined.add(link);
-        pending.push(linked);
-      }
+  const retained = indexEvidenceById(bundle.records);
+  const examined = new Set<string>();
+  const pending: Evidence[] = [];
+  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
+    examined.add(evidence.evidence_id);
+    if (traversal === "retained-closure") pending.push(evidence);
+  }
+  const matching = examined.size;
+  while (pending.length > 0) {
+    const record = pending.pop();
+    if (record === undefined) break;
+    for (const link of record.evidence_links) {
+      if (examined.has(link)) continue;
+      const linked = retained.get(link);
+      if (linked === undefined) continue;
+      examined.add(link);
+      pending.push(linked);
     }
   }
-  const examinedCount = examined?.size ?? bundle.records.length;
   const rows: EvidenceLinkInspection["rows"] = [];
   const counts = { total: 0, retained: 0, missing: 0 };
   let hasMissingLink = false;
   let matchingLinks = 0;
   for (const evidence of bundle.records) {
     const id = evidence.evidence_id;
-    if (examined !== undefined && !examined.has(id)) continue;
-    const links = evidence.evidence_links;
-    for (const link of links.length <= 1 ? links : uniqueSorted(links)) {
-      const status = hasEvidence(link) ? "retained" : "missing";
+    if (!examined.has(id)) continue;
+    for (const link of uniqueSorted(evidence.evidence_links)) {
+      const status = retained.has(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
       if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
       counts.total += 1;
@@ -493,7 +477,7 @@ export const inspectEvidenceLinks = (
   }
   return {
     kind: "evidence-link-inspection",
-    filters: selection,
+    filters: selectedFilters(filters),
     traversal,
     ...(linkedEvidenceId === undefined
       ? {}
@@ -501,10 +485,10 @@ export const inspectEvidenceLinks = (
     link_status: linkStatus,
     total_retained_records: bundle.records.length,
     matching_records: matching,
-    examined_records: examinedCount,
+    examined_records: examined.size,
     links: counts,
     retained_closure:
-      traversal === "direct" || examinedCount === 0
+      traversal === "direct" || examined.size === 0
         ? null
         : hasMissingLink
           ? "incomplete"
