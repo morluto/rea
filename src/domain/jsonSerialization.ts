@@ -176,35 +176,9 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
 
 const STRING_CHUNK_CHARACTERS = 8192;
 
-const MAX_CACHED_ROW_KEYS = 64;
-
 export class JsonKeyEncoder {
   readonly #keys = new Map<string, string>();
   readonly #budget = new Budget(STRING_CHUNK_CHARACTERS);
-
-  #orders:
-    | Array<
-        | {
-            readonly observed: readonly string[];
-            readonly sorted: readonly string[];
-          }
-        | undefined
-      >
-    | undefined;
-
-  order(keys: string[]): readonly string[] {
-    if (keys.length > MAX_CACHED_ROW_KEYS) return keys.sort();
-    const orders = (this.#orders ??= []);
-    const known = orders[keys.length];
-    if (known !== undefined) {
-      return keys.every((key, index) => key === known.observed[index])
-        ? known.sorted
-        : keys.sort();
-    }
-    const sorted = keys.toSorted();
-    orders[keys.length] = { observed: keys, sorted };
-    return sorted;
-  }
 
   encode(key: string): string | undefined {
     if (key.length > STRING_CHUNK_CHARACTERS) return undefined;
@@ -217,7 +191,6 @@ export class JsonKeyEncoder {
 
   clear(): void {
     this.#keys.clear();
-    this.#orders = undefined;
     this.#budget.restore(0);
   }
 }

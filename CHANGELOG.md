@@ -187,8 +187,6 @@
 
 - Keep weekly CodeQL scans queued when new changes push to main.
 
-- Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
-
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
