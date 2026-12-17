@@ -766,6 +766,8 @@
 - Cancel source-map requests when a fetch host stops the abort event, and release responses that arrive after cancellation. [#19918](https://github.com/morluto/rea/pull/19918). Thanks @ShuaixinHuang01.
 
 - Accept loopback browser socket URLs in Electron target listing and page inspection. Redact socket identifiers and report incomplete transport cleanup when a listing is cancelled. [#19909](https://github.com/morluto/rea/pull/19909). Thanks @Ali-Raza-Arain.
+- Reuse encoded property names when sizing retained Evidence for authentication.
+
 - Accept a loopback browser socket when attaching a browser scenario and redact its identifier in recorded Evidence. [#19945](https://github.com/morluto/rea/pull/19945). Thanks @Ali-Raza-Arain.
 
 - Keep shared browser connections usable after screenshots and observations by skipping cleanup commands for domains the session never tried to enable. [#18956](https://github.com/morluto/rea/issues/18956).
