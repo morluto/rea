@@ -1085,6 +1085,8 @@
 
 - Update the pinned Node and Go setup actions used by CI while retaining verification and cache settings. [#16908](https://github.com/morluto/rea/pull/16908).
 
+- Run the automatic release proposal job on Linux ARM64 to reduce runner wait time.
+
 - Skip automatic release proposals on pushes to forks. [#19313](https://github.com/morluto/rea/pull/19313). Thanks @Maxx444.
 
 - Reuse authenticated Unknown histories when importing an Evidence bundle into an empty session.
