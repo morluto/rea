@@ -42,12 +42,24 @@ export function reference(prepared: Prepared, range: StructuredRasterRange) {
     complete: traversal.complete,
   };
 }
+export type MissingRasterFormat =
+  | {
+      code:
+        | "planning_refused"
+        | "source_unavailable"
+        | "layout_unavailable"
+        | "render_unavailable";
+      message: string;
+    }
+  | { code: "palette_unavailable"; message: string; theme_slot: number };
+
 export interface ExportOutcome {
   descriptor_offset: number;
   width: number;
   height: number;
   status: "exported" | "skipped";
   reason?: string;
+  missing_formats?: Partial<Record<"raw" | "png", MissingRasterFormat>>;
   /** Admitted interpretations withheld by ambiguity policy, not executable export plans. */
   alternatives?: ExportAlternative[];
   hypothesis?: { bits_per_pixel: number; offset_unit: number };

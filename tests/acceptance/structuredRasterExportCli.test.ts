@@ -6,6 +6,7 @@ import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { registryFixture } from "../fixtures/rasterRegistry.js";
+import { fgsRecordFixture } from "../fixtures/structuredRaster.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 const inspect = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -19,10 +20,10 @@ cliTest(
   "inspects family colors and exports full resources through public CLI controls",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-export-cli-");
-    const path = join(root, "source"),
+    const path = join(root, "source.dnl"),
       output = join(root, "export"),
       fixture = registryFixture();
-    await writeFile(path, fixture.bytes);
+    await writeFile(path, fgsRecordFixture(fixture.bytes));
     const color = JSON.stringify({
       kind: "record12-lut-registry",
       theme_slot: 0,
@@ -33,6 +34,8 @@ cliTest(
     });
     const shared = [
       path,
+      "--profile",
+      "fgs-records",
       "--resource-family",
       "record12-lut-registry",
       "--color-policy",
@@ -91,6 +94,12 @@ cliTest(
     const evidence = export_.outputSchema.parse(result.json);
     expect(evidence.parameters).not.toHaveProperty("formats");
     expect(evidence.normalized_result.exported).toBe(fixture.count);
+    expect(evidence.normalized_result.delivery).toEqual({
+      complete: fixture.count,
+      partial: 0,
+      raw_written: fixture.count,
+      png_written: fixture.count,
+    });
     expect(evidence.normalized_result.limits.output_bytes).toBe(
       256 * 1024 * 1024,
     );
@@ -98,7 +107,40 @@ cliTest(
     expect(sha256Hex(manifest)).toBe(
       evidence.normalized_result.manifest.sha256,
     );
-    expect((await readFile(path)).equals(Buffer.from(fixture.bytes))).toBe(
+    const partialOutput = join(root, "partial");
+    const partial = await cli.run({
+      arguments: [
+        "export-structured-raster-resources",
+        path,
+        "--profile",
+        "fgs-records",
+        "--resource-family",
+        "record12-lut-registry",
+        "--color-policy",
+        JSON.stringify({ ...JSON.parse(color), theme_slot: 255 }),
+        "--expected-sha256",
+        before.normalized_result.artifact.sha256,
+        "--output-directory",
+        partialOutput,
+        "--json",
+      ],
+    });
+    expect(partial.exitCode, partial.stdout + partial.stderr).toBe(0);
+    const receipt = export_.outputSchema.parse(partial.json).normalized_result;
+    expect(receipt.delivery).toEqual({
+      complete: 0,
+      partial: fixture.count,
+      raw_written: fixture.count,
+      png_written: 0,
+    });
+    const partialManifest = JSON.parse(
+      await readFile(join(partialOutput, "manifest.json"), "utf8"),
+    );
+    expect(partialManifest.resources[0].missing_formats.png).toMatchObject({
+      code: "palette_unavailable",
+      theme_slot: 255,
+    });
+    expect((await readFile(path)).equals(fgsRecordFixture(fixture.bytes))).toBe(
       true,
     );
   },

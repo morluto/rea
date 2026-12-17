@@ -113,6 +113,17 @@ directories and links, and checks whole-file `expected_sha256` before output.
 Source file ownership is released before publication. CLI/MCP return a compact
 Evidence receipt; MCP does not inline the exported full images.
 
+The receipt's `delivery` counts complete and partial outcomes among the
+requested formats, plus the number of RAW and PNG files written. For example,
+an admitted payload can yield RAW even when its requested theme palette is
+unavailable for PNG. This is partial delivery, not a skipped resource.
+The existing `exported` count includes both complete and partial outcomes;
+`skipped` counts outcomes with no files. Check `discovery_complete` separately
+for coverage. The manifest gives a code and explanation for each requested but
+missing format, alongside its descriptor and available source coordinates.
+If a theme slot is unavailable, choose an admitted slot, request diagnostic
+indices, or explicitly request RAW only.
+
 Export includes exact packed `.raw` payloads, full-size PNGs, `manifest.json` and
 one complete normalized `segments.jsonl` mapping. The manifest links that sidecar
 by hash and records exact source-segment references, interpretation, alternatives,

@@ -52,10 +52,17 @@ it("publishes a PNG that fits disk allowance even when rendering working buffers
       result.value.normalized_result,
     );
     expect(receipt.exported).toBe(1);
+    expect(receipt.delivery).toEqual({
+      complete: 1,
+      partial: 0,
+      raw_written: 0,
+      png_written: 1,
+    });
     expect(receipt.published_bytes).toBeLessThan(allowance);
     const manifest = JSON.parse(
       await readFile(join(input.output_directory, "manifest.json"), "utf8"),
     );
+    expect(manifest.resources[0]).not.toHaveProperty("missing_formats");
     const png = await readFile(
       join(
         input.output_directory,

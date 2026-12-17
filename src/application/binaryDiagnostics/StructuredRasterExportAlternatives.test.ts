@@ -51,6 +51,10 @@ it("publishes all skipped family registry alternatives as evidence without expor
     expect(outcome).toMatchObject({
       status: "skipped",
       files: {},
+      missing_formats: {
+        raw: { code: "planning_refused" },
+        png: { code: "planning_refused" },
+      },
       alternatives: [
         {
           provenance: "profile-declared",
@@ -111,9 +115,18 @@ it("publishes generic skipped hypotheses and their consistency evidence in the m
       await readFile(join(output_directory, "manifest.json"), "utf8"),
     );
     expect(manifest.resources).toHaveLength(10);
+    expect(result.value.normalized_result).toMatchObject({
+      exported: 0,
+      skipped: 10,
+      delivery: { complete: 0, partial: 0, raw_written: 0, png_written: 0 },
+    });
     expect(manifest.resources[0]).toMatchObject({
       status: "skipped",
       files: {},
+      missing_formats: {
+        raw: { code: "planning_refused" },
+        png: { code: "planning_refused" },
+      },
       alternatives: [
         {
           hypothesis: { bits_per_pixel: 2, offset_unit: 1 },
@@ -139,6 +152,57 @@ it("publishes generic skipped hypotheses and their consistency evidence in the m
       "manifest.json",
       "segments.jsonl",
     ]);
+  } finally {
+    await service.close();
+  }
+});
+
+it("distinguishes a complete export from RAW recovered without the requested palette", async () => {
+  const root = await createTestTempDirectory("rea-export-partial-"),
+    path = join(root, "source"),
+    output_directory = join(root, "output"),
+    fixture = registryFixture();
+  await writeFile(path, fixture.bytes);
+  const service = new StructuredRasterExportService();
+  try {
+    const result = await service.export({
+      path,
+      output_directory,
+      expected_sha256: sha256Hex(fixture.bytes),
+      resource_family: "record12-lut-registry",
+      color_policy: {
+        kind: "record12-lut-registry",
+        theme_slot: 255,
+        precision: "byte8",
+        alpha: "opaque",
+        sentinel: "disabled",
+        rgb565_color_key: null,
+      },
+    });
+    if (!result.ok) throw result.error;
+    const summary = {
+      complete: 0,
+      partial: fixture.count,
+      raw_written: fixture.count,
+      png_written: 0,
+    };
+    expect(result.value.normalized_result).toMatchObject({
+      exported: fixture.count,
+      skipped: 0,
+      delivery: summary,
+    });
+    const manifest = JSON.parse(
+      await readFile(join(output_directory, "manifest.json"), "utf8"),
+    );
+    expect(manifest.delivery).toEqual(summary);
+    expect(manifest.resources[0]).toMatchObject({
+      descriptor_offset: fixture.table,
+      status: "exported",
+      missing_formats: {
+        png: { code: "palette_unavailable", theme_slot: 255 },
+      },
+    });
+    expect(manifest.resources[0].files).not.toHaveProperty("png");
   } finally {
     await service.close();
   }

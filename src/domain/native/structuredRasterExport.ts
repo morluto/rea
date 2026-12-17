@@ -129,6 +129,12 @@ export const structuredRasterExportResultSchema = z.strictObject({
   resources: offset,
   exported: offset,
   skipped: offset,
+  delivery: z.strictObject({
+    complete: offset,
+    partial: offset,
+    raw_written: offset,
+    png_written: offset,
+  }),
   output_files: offset,
   published_bytes: offset,
   discovery_complete: z.boolean(),

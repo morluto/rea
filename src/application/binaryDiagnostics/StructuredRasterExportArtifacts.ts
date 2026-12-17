@@ -7,6 +7,8 @@ import {
 import type { SelectedRasterSnapshot } from "./SelectedRasterSnapshotReader.js";
 import {
   type Plan,
+  type ExportOutcome,
+  type MissingRasterFormat,
   type Prepared,
   invalid,
 } from "./StructuredRasterExportPlan.js";
@@ -88,6 +90,15 @@ export function preflightExport(
     if (result.status === "limit-exceeded") failLimit(result);
   }
 }
+function noteMissingFormat(
+  outcome: ExportOutcome,
+  format: "raw" | "png",
+  detail: MissingRasterFormat,
+) {
+  outcome.reason ??= detail.message;
+  (outcome.missing_formats ??= {})[format] = detail;
+}
+
 async function writeResources(
   writer: RasterExportWriter,
   prepared: Prepared,
@@ -103,7 +114,15 @@ async function writeResources(
     throwIfRasterExportCancelled(signal);
     const plan = plans[ordinal]!,
       outcome = plan.outcome;
-    if (!plan.payload) continue;
+    if (!plan.payload) {
+      for (const format of input.formats)
+        noteMissingFormat(outcome, format, {
+          code: "planning_refused",
+          message:
+            outcome.reason ?? "No admitted source payload for this resource.",
+        });
+      continue;
+    }
     const base = `resource-${String(ordinal).padStart(4, "0")}-${outcome.descriptor_offset}-${outcome.hypothesis?.bits_per_pixel ?? 0}b-u${outcome.hypothesis?.offset_unit ?? 0}`;
     if (input.formats.includes("raw")) {
       writer.assertOutputBytes(plan.payload.length);
@@ -121,7 +140,11 @@ async function writeResources(
       if (raw.status === "limit-exceeded") failLimit(raw);
       if (raw.status === "copied")
         outcome.files.raw = await writer.write(`${base}.raw`, raw.raw);
-      else outcome.reason = raw.reason;
+      else
+        noteMissingFormat(outcome, "raw", {
+          code: "source_unavailable",
+          message: raw.reason,
+        });
     }
     if (input.formats.includes("png")) {
       const policy = resolveRasterColorPolicy(
@@ -129,11 +152,27 @@ async function writeResources(
         plan.registry,
         plan.layout,
       );
-      if (!plan.layout || !policy)
-        outcome.reason =
-          outcome.reason ??
-          "No supported admitted layout or selected registry palette; no colors were guessed.";
-      else {
+      if (!plan.layout)
+        noteMissingFormat(outcome, "png", {
+          code: "layout_unavailable",
+          message:
+            outcome.reason ??
+            "No admitted renderable layout for this resource.",
+        });
+      else if (!policy) {
+        if (input.color_policy.kind === "record12-lut-registry")
+          noteMissingFormat(outcome, "png", {
+            code: "palette_unavailable",
+            theme_slot: input.color_policy.theme_slot,
+            message:
+              "The selected theme slot has no admitted palette; no colors were guessed.",
+          });
+        else
+          noteMissingFormat(outcome, "png", {
+            code: "render_unavailable",
+            message: "The requested color interpretation is unavailable.",
+          });
+      } else {
         writer.assertOutputBytes(1);
         const rendered = await renderRasterResource(
           prepared.logical.bytes,
@@ -158,7 +197,11 @@ async function writeResources(
             rendered.png,
           );
           outcome.interpretation = rendered.interpretation;
-        } else outcome.reason = rendered.reason;
+        } else
+          noteMissingFormat(outcome, "png", {
+            code: "render_unavailable",
+            message: rendered.reason,
+          });
       }
     }
     if (outcome.files.raw || outcome.files.png) outcome.status = "exported";
@@ -232,7 +275,16 @@ export async function writeExport(
       (input.resource_family === "generic"
         ? true
         : prepared.family?.coverage.complete === true),
-    exported = plans.filter((p) => p.outcome.status === "exported").length;
+    delivery = { complete: 0, partial: 0, raw_written: 0, png_written: 0 };
+  let skipped = 0;
+  for (const { outcome } of plans) {
+    if (outcome.files.raw) delivery.raw_written++;
+    if (outcome.files.png) delivery.png_written++;
+    if (outcome.status === "skipped") skipped++;
+    else if (input.formats.every((format) => outcome.files[format]))
+      delivery.complete++;
+    else delivery.partial++;
+  }
   const manifest = await writer.write(
     "manifest.json",
     encoded(
@@ -255,6 +307,7 @@ export async function writeExport(
               }
             : null,
           limits,
+          delivery,
           limitations,
           resources: plans.map((p) => p.outcome),
         },
@@ -270,8 +323,9 @@ export async function writeExport(
     manifest,
     segments,
     resources: plans.length,
-    exported,
-    skipped: plans.length - exported,
+    exported: delivery.complete + delivery.partial,
+    skipped,
+    delivery,
     output_files: writer.fileCount,
     published_bytes: writer.publishedBytes,
     discovery_complete,
