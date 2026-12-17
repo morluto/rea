@@ -134,20 +134,34 @@ const stemOf = (name: string): string => {
 const COMPANION_SUFFIXES = [".runtimeconfig.json", ".deps.json", ".pdb"];
 
 const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
-  const executables = files.filter((file) =>
-    file.facts.some((fact) => {
-      if (fact.kind !== "native-image-header") return false;
-      const name = baseName(file.path).toLowerCase();
-      return fact.value.format === "pe"
-        ? name.endsWith(".exe")
-        : !/\.(?:so(?:\.[0-9]+)*|dylib|dll|bundle|node)$/u.test(name);
-    }),
-  );
-  const depth = (file: DesktopFile): number => file.path.split("/").length;
+  const executables: DesktopFile[] = [];
   let shallowest = Infinity;
-  for (const file of executables)
-    shallowest = Math.min(shallowest, depth(file));
-  return executables.filter((file) => depth(file) === shallowest);
+  for (const file of files) {
+    if (
+      !file.facts.some((fact) => {
+        if (fact.kind !== "native-image-header") return false;
+        const name = baseName(file.path).toLowerCase();
+        return fact.value.format === "pe"
+          ? name.endsWith(".exe")
+          : !/\.(?:so(?:\.[0-9]+)*|dylib|dll|bundle|node)$/u.test(name);
+      })
+    )
+      continue;
+    let depth = 0;
+    for (
+      let at = file.path.indexOf("/");
+      at >= 0 && depth <= shallowest;
+      at = file.path.indexOf("/", at + 1)
+    )
+      depth++;
+    if (depth > shallowest) continue;
+    if (depth < shallowest) {
+      shallowest = depth;
+      executables.length = 0;
+    }
+    executables.push(file);
+  }
+  return executables;
 };
 
 const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
