@@ -33,6 +33,7 @@ import {
 } from "./evidenceBundle.js";
 import {
   evidenceFileTarget,
+  isImmutableEvidence,
   evidenceLocationSchema,
   evidenceSubjectSchema,
   rebindEvidenceToTargetPath,
@@ -337,9 +338,12 @@ const snapshotContentDigest = (
   });
 };
 
+const restoredEntryDigests = new WeakMap<AnalysisSnapshotEntry, string>();
+
 const snapshotEntryContentDigest = (
   entry: AnalysisSnapshotEntry | AnalysisSnapshotWorkflowEntry,
 ): string =>
+  restoredEntryDigests.get(entry) ??
   snapshotContentDigest(
     entry.execution.result,
     entry.execution.raw_result,
@@ -351,12 +355,20 @@ const subjectContent = (subject: Evidence["subject"]) => ({
   local_path: subject.local_path,
 });
 
-const evidenceContentDigest = (evidence: Evidence): string =>
-  snapshotContentDigest(
+const immutableEvidenceDigests = new WeakMap<Evidence, string>();
+
+const evidenceContentDigest = (evidence: Evidence): string => {
+  const cached = immutableEvidenceDigests.get(evidence);
+  if (cached !== undefined) return cached;
+  const digest = snapshotContentDigest(
     evidence.normalized_result,
     evidence.raw_result,
     evidence,
   );
+  if (isImmutableEvidence(evidence))
+    immutableEvidenceDigests.set(evidence, digest);
+  return digest;
+};
 
 interface SnapshotExecution {
   readonly result: JsonValue;
@@ -708,14 +720,19 @@ const sealSnapshot = (snapshot: AnalysisSnapshot): AnalysisSnapshot => {
 const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
   entry: Entry,
   evidence: Evidence,
-) => ({
-  ...entry,
-  execution: {
-    ...entry.execution,
-    result: evidence.normalized_result,
-    raw_result: evidence.raw_result,
-  },
-});
+  digest: string,
+) => {
+  const restored = {
+    ...entry,
+    execution: {
+      ...entry.execution,
+      result: evidence.normalized_result,
+      raw_result: evidence.raw_result,
+    },
+  };
+  restoredEntryDigests.set(restored, digest);
+  return restored;
+};
 
 const restoreSnapshot = (
   header: Pick<AnalysisSnapshot, "target" | "binding">,
@@ -814,7 +831,7 @@ const restoreSnapshot = (
       "entry",
       entry.operation,
     );
-    return restoreEntryPayload(entry, evidence);
+    return restoreEntryPayload(entry, evidence, digest);
   });
   const workflow_entries = workflowRows.map(({ entry, digest }) => {
     const provider = entry.execution.analysis_profile.provider;
@@ -829,7 +846,7 @@ const restoreSnapshot = (
       "workflow entry",
       entry.operation,
     );
-    return restoreEntryPayload(entry, evidence);
+    return restoreEntryPayload(entry, evidence, digest);
   });
   return {
     target: header.target,
