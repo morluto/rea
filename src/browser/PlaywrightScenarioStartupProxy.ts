@@ -11,8 +11,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import WebSocket, { WebSocketServer } from "ws";
 
+import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { Deadline } from "../domain/deadline.js";
+import { ellipsisExcerpt } from "../domain/excerpt.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -567,7 +569,7 @@ export const launchCoordinatedScenarioChromium = async (
   let stderrRemainder = "";
   let settled = false;
   const keepStderrLine = (line: string): void => {
-    stderrLines.push(line.slice(0, STDERR_DIAGNOSTIC_LINE_CHARS));
+    stderrLines.push(ellipsisExcerpt(line, STDERR_DIAGNOSTIC_LINE_CHARS));
     if (stderrLines.length > STDERR_DIAGNOSTIC_LINE_LIMIT) stderrLines.shift();
   };
   child.stderr?.setEncoding("utf8");
@@ -576,7 +578,7 @@ export const launchCoordinatedScenarioChromium = async (
     const parts = (stderrRemainder + chunk).split(/\r?\n/u);
     stderrRemainder = (parts.pop() ?? "").slice(
       0,
-      STDERR_DIAGNOSTIC_LINE_CHARS,
+      STDERR_DIAGNOSTIC_LINE_CHARS + 1,
     );
     for (const line of parts) keepStderrLine(line);
   });
@@ -617,7 +619,7 @@ export const launchCoordinatedScenarioChromium = async (
         waitForAbortableDelay(milliseconds, exitSettled.signal),
       ]);
     } finally {
-      exitSettled.abort();
+      exitSettled.abort(OwnerCancellation.noLongerNeeded);
     }
   };
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
