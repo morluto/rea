@@ -296,6 +296,8 @@
 
 - Speed up MCP prompt completion for Evidence and process capture IDs in large investigations.
 
+- Refine wide environment request shapes faster while preserving field order and the earliest defaults. [#19951](https://github.com/morluto/rea/pull/19951). Thanks @ShuaixinHuang01.
+
 - Speed up historical-source comparisons when many bundle modules share the same source, while preserving their Evidence. [#19840](https://github.com/morluto/rea/pull/19840). Thanks @ShuaixinHuang.
 
 - Keep weekly CodeQL scans queued when new changes push to main.

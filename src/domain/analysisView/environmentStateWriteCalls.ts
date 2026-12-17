@@ -252,22 +252,21 @@ export const refinedBody = (
   values: { readonly observed: JsonObject; readonly stored: JsonObject },
 ): WriteBody => {
   const fixed = new Set(body.fixed.map((entry) => entry.member));
-  const accepted = later.accepted.filter(
-    (member) => !body.accepted.includes(member),
-  );
+  const known = new Set(body.accepted);
+  const required = new Set(later.required);
+  const accepted = later.accepted.filter((member) => !known.has(member));
   const held = body.defaults ?? [];
+  const defaulted = new Set(held.map((entry) => entry.member));
   const defaults = [
     ...held,
-    ...(later.defaults ?? []).filter(
-      (entry) => !held.some((kept) => kept.member === entry.member),
-    ),
+    ...(later.defaults ?? []).filter((entry) => !defaulted.has(entry.member)),
   ];
   return {
     ...body,
     ...(defaults.length === 0 ? {} : { defaults }),
     identity: body.identity ?? later.identity,
     accepted: [...body.accepted, ...accepted],
-    required: body.required.filter((member) => later.required.includes(member)),
+    required: body.required.filter((member) => required.has(member)),
     fixed: [
       ...body.fixed,
       ...later.fixed.filter((entry) => !fixed.has(entry.member)),
