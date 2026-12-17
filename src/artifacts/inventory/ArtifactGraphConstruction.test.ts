@@ -14,6 +14,7 @@ import {
   indexDestinationOccurrencesByPath,
   materializeDirectoryNodes,
   resolveOccurrenceParents,
+  rekeyOccurrences,
 } from "./ArtifactGraphConstruction.js";
 import {
   ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
@@ -300,6 +301,35 @@ it("preserves a positive storage declaration without reader format", () => {
     null,
   );
   expect(occurrence.unpacked).toBe(true);
+});
+
+it("finalizes duplicate and forward parent references by their scan identities", () => {
+  const rootId = artifactIdForContent("a".repeat(64));
+  const parent = createOccurrence(entry("dir", "directory"), "dir", null);
+  const filePath = "dir/file";
+  const duplicate = (ordinal: number, parentId: string) =>
+    createOccurrence(entry(filePath, "file"), filePath, parentId, {
+      duplicateOrdinal: ordinal,
+    });
+  const first = duplicate(0, parent.occurrence_id);
+  const second = duplicate(1, parent.occurrence_id);
+  const unresolved = createOccurrence(
+    entry("other", "file"),
+    "other",
+    "unavailable-parent",
+  );
+
+  rekeyOccurrences(rootId, [first, second, parent, unresolved]);
+
+  expect(first.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(second.parent_occurrence_id).toBe(parent.occurrence_id);
+  expect(unresolved.parent_occurrence_id).toBe("unavailable-parent");
+  expect(first.occurrence_id).toBe(
+    "occ_9783c192e3d446d344413189fe51143c64b9e021c213ea1901ec458b02e7f978",
+  );
+  expect(second.occurrence_id).toBe(
+    "occ_10660f980aeb94ea266b181dfa8e6a31cae11bf684c3a7e1756d2b4e12baef02",
+  );
 });
 
 describe("occurrence parent ownership", () => {

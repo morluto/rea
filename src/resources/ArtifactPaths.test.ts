@@ -113,6 +113,26 @@ describe("English Unicode case collisions", () => {
       );
   });
 
+  it("annotates duplicate occurrences with both ancestor and terminal collisions", () => {
+    const occurrences = ["Δ/NAME", "Δ/NAME", "Δ/name", "δ/else"].map(
+      (logical_path) => ({
+        entry_kind: "file" as const,
+        logical_path,
+        limitations: [] as string[],
+      }),
+    );
+    expect(annotateEnglishUnicodeCaseCollisions(occurrences)).toBe(
+      ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
+    );
+    for (const occurrence of occurrences.slice(0, 2)) {
+      expect(occurrence.limitations).toHaveLength(2);
+      expect(occurrence.limitations[0]).toContain("is under Δ");
+      expect(occurrence.limitations[0]).toContain("with δ;");
+      expect(occurrence.limitations[1]).toContain("Δ/NAME collides");
+      expect(occurrence.limitations[1]).toContain("with Δ/name;");
+    }
+  });
+
   it("retains every spelling in a high-cardinality folded sibling group", () => {
     const count = 8_192;
     const original = "abcdefghijklm";
