@@ -253,6 +253,41 @@ it("compares complete relations when an unrelated node is omitted", () => {
   });
 });
 
+it("preserves producer facts when comparing otherwise identical relationships", () => {
+  const { inventory } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+  const producer: NonNullable<typeof edge.producer> = {
+    tool: "archive-reader",
+    arguments: ["one.js"],
+    tool_version: "1",
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  edge.producer = producer;
+  const left = commit(inventory);
+
+  edge.producer = {
+    effects: ["read"],
+    exit_code: 0,
+    executable_sha256: null,
+    tool_version: "1",
+    arguments: ["one.js"],
+    tool: "archive-reader",
+  };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([]);
+
+  edge.producer = { ...producer, arguments: ["--metadata", "one.js"] };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([
+    expectedPathChange("one.js", "changed", "relations"),
+  ]);
+});
+
 it("keeps a historical edge and its Evidence while reporting omitted coverage as unknown", () => {
   const { inventory, evidence } = relationInventory();
   const oldInventory = structuredClone(inventory);

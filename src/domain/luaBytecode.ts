@@ -13,43 +13,24 @@ import {
 } from "./parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-/**
- * Lua precompiled chunks (`.luac`), as written by the reference `luac` for
- * Lua 5.1, 5.2, 5.3 and 5.4. The layout is the one in each version's
- * `lundump.c`: a signature and version byte, a header whose fields and sizes
- * differ per version, then one function prototype tree. This module is the
- * only place that interprets those bytes.
- */
-
 export const LUA_BYTECODE_FORMAT = "lua-bytecode";
 
-/** `\x1bLua`, the signature every reference implementation writes. */
 const SIGNATURE = [0x1b, 0x4c, 0x75, 0x61] as const;
 export const LUA_BYTECODE_RECOGNITION_BYTES = 5;
-/** LUAC_DATA, the six-byte conversion check Lua 5.2 and later write. */
 const LUAC_DATA = [0x19, 0x93, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-/** LUAC_INT and LUAC_NUM: the two conversion checks for integer and float. */
 const LUAC_INT = 0x5678n;
 const LUAC_NUM_BITS = 0x4077_2800_0000_0000n; // 370.5 as an IEEE 754 double
 
-/**
- * A chunk is one unit: its prototype tree cannot be addressed without
- * walking it from the first byte. This ceiling bounds that single read.
- */
 export const LUA_BYTECODE_MAX_BYTES = 32 * 1024 * 1024;
 export const LUA_BYTECODE_FILE_BYTES_LIMIT = "lua_bytecode.file_bytes";
-/** One prototype per function definition; the ceiling stops a hostile tree. */
 export const LUA_BYTECODE_MAX_PROTOTYPES = 65_536;
 export const LUA_BYTECODE_PROTOTYPE_LIMIT = "lua_bytecode.prototypes";
 export const LUA_BYTECODE_MAX_DEPTH = 64;
 export const LUA_BYTECODE_DEPTH_LIMIT = "lua_bytecode.depth";
 export const LUA_BYTECODE_MAX_PATH_BYTES = 8 * 1024 * 1024;
 export const LUA_BYTECODE_PATH_BYTES_LIMIT = "lua_bytecode.path_bytes";
-/** Longest source name retained as text; longer ones keep their byte length. */
 const MAX_SOURCE_BYTES = 512;
-/** Most limitation lines one chunk retains, so a crafted chunk cannot fill memory. */
 const MAX_RETAINED_LIMITATIONS = 16;
-/** Largest line number the entry metadata schema (`uint32`) can carry. */
 const MAX_LINE_NUMBER = 0xffff_ffff;
 
 const VERSIONS = {
@@ -61,35 +42,25 @@ const VERSIONS = {
 
 export type LuaVersion = (typeof VERSIONS)[keyof typeof VERSIONS];
 
-/** Whether the bytes start with the Lua signature. */
 export const hasLuaBytecodeHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= LUA_BYTECODE_RECOGNITION_BYTES &&
   SIGNATURE.every((byte, index) => prefix[index] === byte);
 
 const sizesSchema = z.strictObject({
-  /** `sizeof(int)`, the width of counts and line numbers before 5.4. */
   int: uint8.nullable(),
-  /** `sizeof(size_t)`, the width of a 5.1-5.3 string length. */
   size_t: uint8.nullable(),
-  /** `sizeof(Instruction)`: four bytes in every version. */
   instruction: uint8.nullable(),
-  /** `sizeof(lua_Integer)`; 5.3 and 5.4 only. */
   integer: uint8.nullable(),
-  /** `sizeof(lua_Number)`. */
   number: uint8.nullable(),
 });
 export type LuaBytecodeSizes = z.infer<typeof sizesSchema>;
 
 const checksSchema = z.strictObject({
-  /** LUAC_DATA matched; null when the version writes none. */
   data: z.boolean().nullable(),
-  /** LUAC_INT matched; null when the version writes none. */
   integer: z.boolean().nullable(),
-  /** LUAC_NUM matched; null when the version writes none. */
   number: z.boolean().nullable(),
 });
 
-/** Header facts as declared, plus the conversion checks the version writes. */
 export const luaBytecodeMetadataSchema = z.strictObject({
   kind: z.literal("lua-bytecode"),
   version: z.enum(["5.1", "5.2", "5.3", "5.4"]),
@@ -99,23 +70,17 @@ export const luaBytecodeMetadataSchema = z.strictObject({
   header_bytes: offset,
   sizes: sizesSchema,
   checks: checksSchema,
-  /** The `is lua_Number integral?` flag; only 5.1 and 5.2 write it. */
   integral_numbers: z.boolean().nullable(),
-  /** Declared upvalue count of the main chunk; only 5.3 and 5.4 write it. */
   main_upvalues: uint8.nullable(),
   prototype_count: offset,
   max_depth: offset,
-  /** Source name of the main chunk, when the chunk carries one. */
   source: z.string().nullable(),
-  /** Bytes after the main chunk that the parser did not consume. */
   trailing_bytes: offset,
 });
 export type LuaBytecodeMetadata = z.infer<typeof luaBytecodeMetadataSchema>;
 
-/** One function prototype: the counts it declares and where its code lies. */
 export const luaBytecodeEntryMetadataSchema = z.strictObject({
   kind: z.literal("lua-bytecode-entry"),
-  /** Depth-first index; the main chunk is 0. */
   prototype: offset,
   parent: offset.nullable(),
   depth: offset,
@@ -125,20 +90,17 @@ export const luaBytecodeEntryMetadataSchema = z.strictObject({
   parameters: uint8,
   is_vararg: z.boolean(),
   max_stack: uint8,
-  /** Declared code length in instructions, and the range those bytes occupy. */
   instructions: offset,
   code: z.strictObject({ offset, length: offset }),
   constants: offset,
   upvalues: offset,
   children: offset,
-  /** Whether the chunk kept a line-info table for this prototype. */
   line_info: z.boolean(),
 });
 export type LuaBytecodeEntryMetadata = z.infer<
   typeof luaBytecodeEntryMetadataSchema
 >;
 
-/** One listed byte range: a prototype's instruction array. */
 export interface LuaBytecodeRegion {
   readonly path: string;
   readonly offset: number;
@@ -150,7 +112,6 @@ export interface LuaBytecodeLayout {
   readonly metadata: LuaBytecodeMetadata;
   readonly regions: readonly LuaBytecodeRegion[];
   readonly limitations: readonly string[];
-  /** False once a limitation is recorded. */
   readonly complete: boolean;
 }
 
@@ -183,7 +144,6 @@ class ChunkCursor {
     return this.bytes[this.at++]!;
   }
 
-  /** Read an unsigned fixed-width integer in the chunk's byte order. */
   fixed(width: number, field: string): number {
     const at = this.at;
     if (width === 1) return this.byte(field);
@@ -222,7 +182,6 @@ class ChunkCursor {
     this.at += count;
   }
 
-  /** The 5.4 unsigned integer: seven bits per byte, the last one marked 0x80. */
   varUnsigned(field: string): number {
     let value = 0;
     for (;;) {
@@ -257,12 +216,6 @@ const dataCheck = (cursor: ChunkCursor): boolean => {
   return LUAC_DATA.every((byte, index) => found[index] === byte);
 };
 
-/**
- * Refuse a declared width this decoder does not honour. The widths decide how
- * long the LUAC_INT and LUAC_NUM conversion checks are, so they are settled
- * before those checks are read: a 32-bit build writes four-byte checks, and
- * reading eight bytes of them would call a valid chunk malformed.
- */
 const assertDeclaredSizes = (
   version: LuaVersion,
   sizes: LuaBytecodeSizes,
@@ -320,7 +273,6 @@ const assertDeclaredSizes = (
     );
 };
 
-/** Read the version-specific header and establish the chunk's byte order. */
 const parseHeader = (bytes: Uint8Array): HeaderFacts => {
   if (!hasLuaBytecodeHeader(bytes))
     throw unrecognizedInput(
@@ -355,8 +307,6 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
       `Lua chunk format ${hex(formatByte)} is not the official format 0x00`,
       { offset: 5, field: "format" },
     );
-  // 5.1 and 5.2 declare byte order outright; 5.3 and 5.4 leave it to the
-  // integer conversion check below.
   const early = version === "5.1" || version === "5.2";
   const declared = early ? bytes[6] : undefined;
   if (early && declared !== 0 && declared !== 1)
@@ -368,7 +318,6 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
   const cursor = new ChunkCursor(bytes, declared !== 0);
   cursor.at = early ? 7 : 6;
 
-  // Where each declared size sits, so a refusal names the header byte it read.
   const sizeOffsets = new Map<string, number>();
   const readSize = (field: keyof LuaBytecodeSizes): number => {
     sizeOffsets.set(field, cursor.at);
@@ -402,8 +351,6 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
       sizes.int = readSize("int");
       sizes.size_t = readSize("size_t");
     }
-    // 5.4 drops the int and size_t sizes: counts are varints and a string
-    // length is a varint too.
     sizes.instruction = readSize("instruction");
     sizes.integer = readSize("integer");
     sizes.number = readSize("number");
@@ -467,11 +414,6 @@ interface ParseContext {
   readonly limitations: string[];
 }
 
-/**
- * Record one coverage limitation. A crafted chunk can declare far more
- * unreadable strings than a report can carry, so the list is bounded and its
- * last line says that the rest were dropped.
- */
 const recordLimitation = (context: ParseContext, message: string): void => {
   if (context.limitations.length < MAX_RETAINED_LIMITATIONS) {
     context.limitations.push(message);
@@ -483,7 +425,6 @@ const recordLimitation = (context: ParseContext, message: string): void => {
     );
 };
 
-/** Read a count: a 5.4 varint, or a 4-byte int in the chunk's byte order. */
 const readCount = (context: ParseContext, field: string): number => {
   const at = context.cursor.at;
   const value =
@@ -499,11 +440,6 @@ const readCount = (context: ParseContext, field: string): number => {
   return value;
 };
 
-/**
- * Read a declared line number. The report carries it as an unsigned 32-bit
- * value, so a negative 5.1-5.3 integer or a 5.4 varint past that range is a
- * malformed chunk rather than a value to pass on.
- */
 const readLineNumber = (context: ParseContext, field: string): number => {
   const at = context.cursor.at;
   const value =
@@ -519,7 +455,6 @@ const readLineNumber = (context: ParseContext, field: string): number => {
   return value;
 };
 
-/** Read a string's declared size: a 5.4 varint or a fixed-width integer. */
 const readStringSize = (context: ParseContext, field: string): number => {
   const { cursor } = context;
   if (context.version === "5.4") return cursor.varUnsigned(`${field}.size`);
@@ -532,29 +467,20 @@ const readStringSize = (context: ParseContext, field: string): number => {
   return cursor.fixed(context.sizeT, `${field}.size`);
 };
 
-/**
- * Bytes one declared string occupies: 5.1 and 5.2 write the trailing NUL, 5.3
- * and 5.4 declare the text length plus one and write only the text.
- */
 const storedStringBytes = (context: ParseContext, length: number): number =>
   context.version === "5.1" || context.version === "5.2" ? length + 1 : length;
 
-/** Skip a string's bytes without decoding them; nothing reads its text. */
 const skipString = (context: ParseContext, field: string): void => {
   const size = readStringSize(context, field);
   if (size === 0) return;
   context.cursor.skip(storedStringBytes(context, size - 1), field);
 };
 
-/** A string the chunk declares, and the text the reader retained from it. */
 interface DeclaredText {
-  /** Whether the chunk wrote a length other than zero. */
   readonly declared: boolean;
-  /** The retained text; null when the declared text was not retained. */
   readonly text: string | null;
 }
 
-/** Read a string and return the text retained from it, if it declares one. */
 const readString = (context: ParseContext, field: string): DeclaredText => {
   const { cursor } = context;
   const size = readStringSize(context, field);
@@ -582,7 +508,6 @@ const readString = (context: ParseContext, field: string): DeclaredText => {
   return { declared: true, text };
 };
 
-/** Constant tags, per version; each tag decides how many bytes follow. */
 const constantPayload = (
   context: ParseContext,
   tag: number,
@@ -590,7 +515,7 @@ const constantPayload = (
 ): "none" | "string" => {
   const { version } = context;
   if (version === "5.1" || version === "5.2") {
-    if (tag === 0) return "none"; // nil
+    if (tag === 0) return "none";
     if (tag === 1) {
       context.cursor.skip(1, `${field}.boolean`);
       return "none";
@@ -601,7 +526,7 @@ const constantPayload = (
     }
     if (tag === 4) return "string";
   } else if (version === "5.3") {
-    if (tag === 0) return "none"; // nil
+    if (tag === 0) return "none";
     if (tag === 1) {
       context.cursor.skip(1, `${field}.boolean`);
       return "none";
@@ -616,7 +541,7 @@ const constantPayload = (
     }
     if (tag === 4 || tag === 0x14) return "string";
   } else {
-    if (tag === 0 || tag === 1 || tag === 17) return "none"; // nil, false, true
+    if (tag === 0 || tag === 1 || tag === 17) return "none";
     if (tag === 3 || tag === 19) {
       context.cursor.skip(8, `${field}.number`);
       return "none";
@@ -642,10 +567,6 @@ const pathFailure = (required: number) =>
     { field: "prototypes" },
   );
 
-/**
- * Read one function prototype and, depth-first, the prototypes it nests.
- * Returns the index of the prototype it read.
- */
 const parsePrototype = (
   context: ParseContext,
   parent: number | null,
@@ -680,12 +601,8 @@ const parsePrototype = (
   context.pathBudget.charge(path.length, () =>
     pathFailure(context.pathBudget.used + path.length),
   );
-  // Reserve the depth-first slot before reading children so indexes stay in
-  // the order the chunk writes them.
   context.regions.push(undefined);
 
-  // Only a prototype that declares no source inherits the enclosing name; one
-  // that declares a source the reader cannot retain stays unknown.
   let source: string | null = inheritedSource;
   if (version === "5.1" || version === "5.3" || version === "5.4") {
     const declared = readString(context, "source");
@@ -709,11 +626,8 @@ const parsePrototype = (
     if (constantPayload(context, tag, "constants") === "string")
       skipString(context, "constants.string");
   }
-  // 5.1 and 5.2 nest the prototype list inside the constants block, so it
-  // precedes the upvalue descriptors; 5.3 and 5.4 write upvalues first.
   if (version === "5.3" || version === "5.4") {
     upvalues = readCount(context, "upvalues.count");
-    // 5.2 and 5.3 store instack and idx; 5.4 adds the upvalue kind.
     const descriptor = version === "5.4" ? 3 : 2;
     cursor.skip(upvalues * descriptor, "upvalues");
   }
@@ -775,7 +689,6 @@ const parsePrototype = (
   return index;
 };
 
-/** Interpret a Lua precompiled chunk: header facts and the prototype tree. */
 export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
   if (bytes.length > LUA_BYTECODE_MAX_BYTES)
     throw decodeLimit(

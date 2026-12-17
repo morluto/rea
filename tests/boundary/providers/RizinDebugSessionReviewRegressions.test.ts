@@ -153,7 +153,6 @@ it.skipIf(process.platform === "win32")(
     const rizinSpawn = phaseArrival();
     const manager = new RizinDebugSessionManager(process.env, {
       platform: "linux",
-      // Ownership preparation that only an abort of the start ends.
       spawnProcess: (options) =>
         new Promise<never>((_resolve, reject) => {
           options.signal?.addEventListener(
@@ -741,8 +740,6 @@ setInterval(() => {}, 1000);
       REA_DEBUGGER_COMMAND_DEADLINE_MS: "2000",
     });
 
-    // Close cannot queue a detach behind an active command. The command's
-    // deadline must still clean up the debugger using its held command turn.
     const executed = manager.execute(sessionId, "dc");
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 1500));
     const closed = await manager.close(sessionId);
@@ -766,7 +763,6 @@ setInterval(() => {}, 1000);
     if (!closed.ok) expect(closed.error.cleanupIncomplete).toBe(false);
     const pidText = await readFile(pidPath, "utf8");
     await waitForPosixProcessStopped(Number(pidText));
-    // Keep the published session addressable until its explicit close retry.
     expect(manager.status(sessionId)).toBeDefined();
     const retriedClose = await manager.close(sessionId);
     if (!retriedClose.ok) throw retriedClose.error;

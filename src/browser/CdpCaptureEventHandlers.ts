@@ -52,7 +52,6 @@ export const handleExecutionContextCreated = (
   facts: CdpExecutionContextCreatedFacts,
 ): void => {
   if (facts.contextKey === null) return;
-  // Every reuse replaces future authority, including missing or malformed claims.
   state.executionContextFrames.set(facts.contextKey, facts.frameClaim);
 };
 
@@ -160,11 +159,7 @@ const scriptMetadataStringBytes = (script: {
 const stringByteLength = (value: string | null): number =>
   value === null ? 0 : Buffer.byteLength(value, "utf8");
 
-/** Approximate fixed bytes of one retained console entry or frame object, so a
- * stream of minimal entries cannot admit millions of objects into the budget. */
 const RETAINED_EVENT_ENTRY_OVERHEAD_BYTES = 64;
-/** Approximate fixed bytes of one captured console text value wrapper beyond
- * its retained text. */
 const RETAINED_EVENT_TEXT_VALUE_BYTES = 32;
 
 const sourceMapForScript = (
@@ -190,7 +185,6 @@ const sourceMapForScript = (
   try {
     rawUrl = new URL(declaredUrl, scriptUrl).href;
   } catch (cause: unknown) {
-    // Unparseable URLs are recorded as unsupported, not as failures.
     void cause;
     state.completeness.exclude("source_maps", "unsupported_url");
     return {
@@ -285,14 +279,8 @@ export const handleRequestWillBeSent = (
     if (previous === undefined) {
       if (responseUrl.scope !== "approved")
         state.completeness.exclude("network_requests", responseUrl.reason);
-      else
-        // CDP may deliver the continuation after its predecessor was excluded
-        // by origin policy or before capture began. Keep the final request but
-        // report missing prior coverage without calling it malformed protocol.
-        state.completeness.attachLimited("network_requests");
+      else state.completeness.attachLimited("network_requests");
     } else if (responseUrl.scope !== "approved") {
-      // redirectResponse belongs to the same request ID and can contain an
-      // excluded origin. Drop the entire chain before retaining any details.
       state.completeness.exclude("network_requests", responseUrl.reason);
       releaseBodyShapes(state, requestId);
       state.network.delete(requestId);
@@ -320,8 +308,6 @@ export const handleRequestWillBeSent = (
             : encodedDataLength,
         request_timestamp:
           state.networkRequestTimestamps.get(requestId) ?? null,
-        // CDP reports redirectResponse on the next requestWillBeSent event.
-        // This is the event boundary, not a separately observed response time.
         redirect_event_timestamp: facts.timestamp ?? null,
       });
     }
@@ -472,7 +458,6 @@ export const handleConsoleAPICalled = (
     );
     return;
   }
-  // A missing inventory is unknown, not empty.
   const arguments_ = call.arguments;
   const argumentTypes = arguments_?.map((argument) =>
     cdpStringValue(argument?.type),
@@ -486,9 +471,6 @@ export const handleConsoleAPICalled = (
     state.completeness.exclude("console_events", "invalid_protocol_value");
   const type = call.type ?? "unknown";
   const textCapture = captureConsoleText(state, arguments_);
-  // The shared retained-event budget bounds the whole console inventory, so a
-  // page cannot grow the capture without limit; a refused entry stays counted
-  // as a dropped event instead of vanishing.
   const entryBytes =
     RETAINED_EVENT_ENTRY_OVERHEAD_BYTES +
     stringByteLength(type) +
@@ -689,7 +671,6 @@ export const handleWebSocketCreated = (
   try {
     parsed = new URL(sourceUrl);
   } catch (cause: unknown) {
-    // Unparseable URLs are recorded as unsupported, not as failures.
     void cause;
     state.completeness.exclude("websocket_connections", "unsupported_url");
     return;
@@ -718,12 +699,6 @@ export const handleWebSocketCreated = (
   });
 };
 
-/**
- * Record what a root navigation means for capture: an unreadable root makes
- * the capture's document unprovable, and a navigation away from the selected
- * document must stay inside the approved origins. The target session's
- * document owner has already compared the document.
- */
 export const handleRootNavigation = (
   state: CdpCaptureEventsState,
   navigation: CdpRootNavigation,

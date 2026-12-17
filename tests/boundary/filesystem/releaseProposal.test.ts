@@ -73,6 +73,24 @@ it("reports a gateway error without logging the HTML response page", () => {
   );
 });
 
+it.each(["GET", "PUT"])(
+  "identifies a failed release-notes %s without including request details",
+  (method) => {
+    const failure = Object.assign(new Error(""), {
+      name: "HttpError",
+      status: 500,
+      request: {
+        method,
+        url: "https://api.github.com/repos/fixture/rea/contents/release-notes.md?ref=private-ref",
+        headers: { authorization: "secret" },
+      },
+    });
+    expect(describeReleaseProposalError(failure)).toBe(
+      `HttpError (HTTP 500, ${method} repository contents)`,
+    );
+  },
+);
+
 beforeAll(async () => {
   upstream = await import("release-please");
   githubApi = require("release-please/build/src/github-api.js");
@@ -714,6 +732,45 @@ it("preserves an API failure instead of treating the push as ordinary", async ()
     ),
   ).rejects.toBe(failure);
   expect(loadManifest).not.toHaveBeenCalled();
+});
+
+it("uses the configured history page size and retains the same proposal", async () => {
+  const configuration = z
+    .record(z.string(), z.unknown())
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL("../../../release-please-config.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
+  const commits = [
+    ...Array.from({ length: 60 }, (_, index) => ({
+      sha: (index + 100).toString(16).padStart(40, "0"),
+      message: `fix: change ${index}`,
+      files: ["docs/testing.md"],
+    })),
+    { sha: baseline, message: "chore: release 6.7.0", files: ["package.json"] },
+  ];
+  const batched = await releaseFixture({ config: configuration, commits });
+  const baselinePages = await releaseFixture({
+    config: { ...configuration, "commit-batch-size": 10 },
+    commits,
+  });
+  const candidates = await batched.manifest.buildPullRequests();
+  const baselineCandidates = await baselinePages.manifest.buildPullRequests();
+  expect(candidates).toHaveLength(1);
+  expect(baselineCandidates).toHaveLength(1);
+  expect(candidates[0]?.body.toString()).toBe(
+    baselineCandidates[0]?.body.toString(),
+  );
+  expect(candidates[0]?.updates.map(({ path }) => path)).toEqual(
+    baselineCandidates[0]?.updates.map(({ path }) => path),
+  );
+  expect(batched.pages.map(({ num }) => num)).toEqual([50, 50]);
+  expect(batched.pages.every(({ includeFiles }) => !includeFiles)).toBe(true);
+  expect(baselinePages.pages).toHaveLength(7);
 });
 
 it("builds the root Node proposal without commit-file lookups and retains extra-file updates", async () => {

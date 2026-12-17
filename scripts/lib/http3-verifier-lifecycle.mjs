@@ -31,8 +31,6 @@ async function latest(root, report) {
 }
 
 async function withLatestLock(root, action) {
-  // Keep this pathname stable: removing it could split concurrent lock owners.
-  // SQLite releases its OS-backed lock when the connection/process closes.
   const database = new DatabaseSync(join(root, ".verification-lock.sqlite"));
   try {
     for (;;) {
@@ -45,8 +43,6 @@ async function withLatestLock(root, action) {
           (error.errcode !== 5 && error.errcode !== 6)
         )
           throw error;
-        // Yield while another process (or async operation here) owns the lock.
-        // A synchronous busy timeout would block that operation's fs callbacks.
         await setTimeout(10);
       }
     }
@@ -61,8 +57,6 @@ export async function prepareAttempt(root, inspectExisting, run) {
   const directory = join(root, "verifications", run.run_id);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await withLatestLock(root, async () => {
-    // Preserve older reports as history, without leaving an ambiguous success
-    // at the capture root. Registration is the shared marker's ordering point.
     try {
       await rename(
         join(root, "verification.json"),
@@ -98,8 +92,6 @@ export async function publishAttempt(root, directory, report) {
       await readFile(join(root, "verification-latest.json"), "utf8"),
     );
     if (current.run_id !== report.run_id) return;
-    // Ownership check and replacement share one lock with attempt registration.
-    // An older attempt still keeps its reports, but cannot replace this marker.
     await latest(root, {
       run_id: report.run_id,
       status: report.status,
@@ -131,8 +123,6 @@ export async function finishProducerGroups(captureRoot, runId) {
       },
     ]),
   );
-  // Inspect even when one close failed; the groups can outlive their bootloader
-  // parent and disappear from a plain descendant-only observation.
   const observation = [
     ...(await observeOwnedProcessGroups(
       runId,

@@ -18,7 +18,6 @@ import { FirmwareFileAccess } from "../../../src/firmware/FirmwareFiles.js";
 import { associateWasmGlue } from "../../../src/wasm/WasmGlueAdapter.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// POSIX follows `link` before `..`, so `link/../x` names target/x, not ./x.
 const layout = async (prefix: string) => {
   const root = await realpath(await createTestTempDirectory(prefix));
   await mkdir(join(root, "target/child"), { recursive: true });
@@ -35,7 +34,6 @@ describe.skipIf(process.platform === "win32")(
       await writeFile(join(root, "target/image.bin"), selected);
       await writeFile(join(root, "image.bin"), "sibling firmware");
       const work = await createTestTempDirectory("rea-firmware-snapshot-");
-      // Concatenate: path.join would collapse `link/..` itself.
       const path = `${root}/link/../image.bin`;
       const snapshot = await new FirmwareFileAccess().snapshot(
         { operation: "inspect_firmware_regions", input: { path } },
@@ -50,12 +48,10 @@ describe.skipIf(process.platform === "win32")(
 
     it("rejects a trailing separator after a regular file", async () => {
       const root = await layout("rea-trailing-separator-");
-      // A real executable, so only the trailing separator can reject it.
       await copyFile(process.execPath, join(root, "sample"));
       expect((await parseBinaryTarget(`${root}/sample`)).ok).toBe(true);
       for (const path of [`${root}/sample/`, `${root}/sample/.`]) {
         const target = await parseBinaryTarget(path);
-        // The separator makes the regular file a path component.
         expect(target, path).toMatchObject({
           ok: false,
           error: { cause: { code: "ENOTDIR" } },
@@ -98,7 +94,6 @@ describe.skipIf(process.platform === "win32")(
       async (relative) => {
         const root = await layout("rea-nondirectory-parent-output-");
         await writeFile(join(root, "file"), "original");
-        // Darwin realpath can collapse file/.. even though stat rejects it.
         const output = `${root}/${relative}`;
         for (const admit of [
           () => SafeOutputTree.checkDestination(output),
