@@ -42,6 +42,9 @@ Ghidra's `native_api.parameter_list` says where `parameters` came from and
 whether the function takes variable arguments. `basis: "signature"` means a
 stored, non-default signature fixes those parameters; `basis: "recovered"`
 means the decompiler inferred them from uses and may have missed some.
+When a recovered list is empty, check how callers set up arguments before the
+call. For example, a stripped RV32 function can have an empty recovered list
+even when its caller loads three arguments into `a0`, `a1` and `a2`.
 `variadic: true` records a variadic prototype. With a signature basis, variable
 arguments follow the listed fixed parameters. With a recovered basis, fixed
 parameters may also be missing, so their count stays unknown. No storage is

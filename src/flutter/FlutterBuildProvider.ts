@@ -54,6 +54,7 @@ import {
   AnalysisProtocolError,
   cancelledBy,
   carriedReason,
+  isAborted,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { isAbortWithReason } from "../process/SignalAbort.js";
@@ -118,7 +119,7 @@ const sha256File = async (
   try {
     const stream = createReadStream(path, { signal: owner.signal });
     for await (const chunk of stream) {
-      if (signal?.aborted === true) throw cancelledBy(operation, signal);
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
       hash.update(chunk as Buffer);
     }
     return hash.digest("hex");
@@ -711,7 +712,7 @@ export class FlutterBuildProvider {
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const cancellation = (): AnalysisCancelledError | undefined =>
-      options?.signal?.aborted === true
+      isAborted(options?.signal)
         ? cancelledBy(request.operation, options.signal)
         : undefined;
     const beforeCleanup = cancellation();
@@ -800,7 +801,7 @@ export class FlutterBuildProvider {
               : undefined,
           )
         : undefined;
-    if (signal?.aborted === true && result.ok) {
+    if (isAborted(signal) && result.ok) {
       result = err(
         cancelledBy(request.operation, signal, {
           partialObservation: createAnalysisExecutionEvidence(
@@ -812,7 +813,7 @@ export class FlutterBuildProvider {
         }),
       );
     }
-    if (signal?.aborted === true && !result.ok)
+    if (isAborted(signal) && !result.ok)
       result = err(
         analysisErrorWithCancellation(
           result.error,
@@ -924,8 +925,7 @@ export class FlutterBuildProvider {
       const headerPrefix = Buffer.alloc(ELF_HEADER_MAX_BYTES);
       let headerBytes = 0;
       for await (const chunk of stream) {
-        if (signal?.aborted === true)
-          return err(cancelledBy(operation, signal));
+        if (isAborted(signal)) return err(cancelledBy(operation, signal));
         const view = chunk as Buffer;
         headerBytes += view.copy(
           headerPrefix,
@@ -1190,7 +1190,7 @@ export class FlutterBuildProvider {
       );
       let total = 0;
       for await (const chunk of stream) {
-        if (signal?.aborted === true)
+        if (isAborted(signal))
           return err(cancelledBy("inspect_dart_aot", signal));
         const view = chunk as Buffer;
         total += view.byteLength;
@@ -1219,7 +1219,7 @@ export class FlutterBuildProvider {
         new OwnedFileHandle(await openFile(imagePath, "r")),
       );
       while (imageLength < image.length) {
-        if (signal?.aborted === true)
+        if (isAborted(signal))
           return err(cancelledBy("inspect_dart_aot", signal));
         const result = await file.handle.read(
           image,

@@ -64,7 +64,11 @@ interface NumberingGroup {
   readonly familyId: number | null;
   readonly declared: number;
   onlyRp2350Workarounds: boolean;
-  readonly first: Map<number, number | null>;
+  readonly first: Map<
+    number,
+    { coverage: number | null; payload: number | null }
+  >;
+  repeatedPayload: boolean;
   addressedNumbers: number;
   readonly further: Map<number, Set<number>>;
   previous: number;
@@ -72,6 +76,7 @@ interface NumberingGroup {
 
 interface NumberingFacts {
   readonly missing: number;
+  readonly uncertainMembership: boolean;
   readonly absent: BoundedList<string>;
   readonly ambiguous: BoundedList<string>;
 }
@@ -109,6 +114,21 @@ const familyText = (familyId: number | null): string => {
     : `family ${hex32(familyId)} (${name})`;
 };
 
+export const UF2_MEMBERSHIP_WARNING =
+  "UF2 block numbers repeat at different locations. Numbering alone cannot tell which blocks belong to each source image. Check the source layout before treating a region as one program.";
+export const uf2SequenceWarning = (
+  familyId: number | null,
+  first: { readonly declared: number; readonly address: number },
+  declared: number,
+  address: number,
+): string => {
+  const example =
+    first.declared !== declared
+      ? `different block counts (${String(first.declared)} and ${String(declared)})`
+      : `block 0 of 1 at both ${hex32(first.address)} and ${hex32(address)}`;
+  return `UF2 main-flash blocks (${familyText(familyId)}) declare ${example}. This may indicate separate numbering sequences. Check the source layout before treating adjacent bytes as one program.`;
+};
+
 const groupText = (group: NumberingGroup): string =>
   `${familyText(group.familyId)} with ${String(group.declared)} numbered blocks`;
 
@@ -123,6 +143,7 @@ export const createUf2Decoder = (
 
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
   let missing = 0;
+  let uncertainMembership = false;
   const absent: string[] = [];
   const ambiguous: string[] = [];
   let absentOmitted = 0;
@@ -136,6 +157,7 @@ const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
       else absentOmitted += 1;
     }
     if (group.further.size === 0) continue;
+    if (group.repeatedPayload) uncertainMembership = true;
     let most = 1;
     let fewest =
       group.further.size < group.addressedNumbers ? 1 : Number.MAX_SAFE_INTEGER;
@@ -153,6 +175,7 @@ const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
   }
   return {
     missing,
+    uncertainMembership,
     absent: boundedList(absent, NAMED_GROUPS, absentOmitted),
     ambiguous: boundedList(ambiguous, NAMED_GROUPS, ambiguousOmitted),
   };
@@ -162,7 +185,11 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   readonly #block = new Uint8Array(UF2_BLOCK_BYTES);
   readonly #runs: BlockRun[] = [];
   readonly #groups = new Map<string, NumberingGroup>();
-  readonly #families = new Set<number>();
+  readonly #families = new Map<
+    number | null,
+    { readonly declared: number; readonly address: number } | undefined
+  >();
+  #sequenceWarning: string | undefined;
   #arena: Uint8Array;
   #arenaWriteOffset = 0;
   #blockLength = 0;
@@ -274,12 +301,16 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
-    this.#number(
+    const workaround = isRp2350Workaround(block);
+    const numberedPayloadAddress =
+      !fileContainer && size > 0 && !workaround ? address : null;
+    const group = this.#number(
       familyId,
       readUint32At(block, 24, true),
       readUint32At(block, 20, true),
       address,
-      isRp2350Workaround(block),
+      numberedPayloadAddress,
+      workaround,
     );
     if (fileContainer) {
       this.#fileContainer += 1;
@@ -291,7 +322,23 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       return ok(undefined);
     }
     this.#flash += 1;
-    if (familyId !== null) this.#families.add(familyId);
+    const first = this.#families.get(familyId);
+    if (group !== undefined && numberedPayloadAddress !== null) {
+      if (first === undefined)
+        this.#families.set(familyId, { declared: group.declared, address });
+      else if (
+        first.declared !== group.declared ||
+        (group.declared === 1 && first.address !== address)
+      )
+        this.#sequenceWarning ??= uf2SequenceWarning(
+          familyId,
+          first,
+          group.declared,
+          address,
+        );
+    } else if (first === undefined) {
+      this.#families.set(familyId, undefined);
+    }
     return this.#addData(
       index,
       familyId,
@@ -305,11 +352,12 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     declared: number,
     blockNo: number,
     address: number | null,
+    payload: number | null,
     rp2350Workaround: boolean,
-  ): void {
+  ): NumberingGroup | undefined {
     if (declared === 0 || blockNo >= declared) {
       this.#outOfRange += 1;
-      return;
+      return undefined;
     }
     const key = `${familyId === null ? "none" : String(familyId)}:${String(declared)}`;
     let group = this.#groups.get(key);
@@ -319,6 +367,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
         declared,
         onlyRp2350Workarounds: true,
         first: new Map(),
+        repeatedPayload: false,
         addressedNumbers: 0,
         further: new Map(),
         previous: -1,
@@ -327,20 +376,29 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     }
     group.onlyRp2350Workarounds &&= rp2350Workaround;
     const first = group.first.get(blockNo);
-    if (first !== undefined) this.#repeated += 1;
-    if (first === undefined || (first === null && address !== null)) {
-      group.first.set(blockNo, address);
+    if (first === undefined) {
+      group.first.set(blockNo, { coverage: address, payload });
       if (address !== null) group.addressedNumbers += 1;
-    } else if (address !== null && first !== address) {
-      let further = group.further.get(blockNo);
-      if (further === undefined) {
-        further = new Set();
-        group.further.set(blockNo, further);
+    } else {
+      this.#repeated += 1;
+      if (first.payload === null) first.payload = payload;
+      else if (declared > 1 && payload !== null && first.payload !== payload)
+        group.repeatedPayload = true;
+      if (first.coverage === null && address !== null) {
+        first.coverage = address;
+        group.addressedNumbers += 1;
+      } else if (address !== null && first.coverage !== address) {
+        let further = group.further.get(blockNo);
+        if (further === undefined) {
+          further = new Set();
+          group.further.set(blockNo, further);
+        }
+        further.add(address);
       }
-      further.add(address);
     }
     if (blockNo <= group.previous) this.#outOfOrder += 1;
     group.previous = blockNo;
+    return group;
   }
 
   #addData(
@@ -409,6 +467,8 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       unknown.push(
         `UF2 numbering cannot show that every copy of a block sequence is complete: ${describeBoundedList(numbering.ambiguous, "; ")}.`,
       );
+    if (numbering.uncertainMembership) known.push(UF2_MEMBERSHIP_WARNING);
+    if (this.#sequenceWarning !== undefined) known.push(this.#sequenceWarning);
     if (this.#outOfRange > 0)
       unknown.push(
         `${String(this.#outOfRange)} UF2 block(s) have a block number at or above their block count, so their numbering cannot establish completeness.`,
@@ -443,7 +503,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       file_container_block_count: this.#fileContainer,
       md5_block_count: this.#md5,
       extension_tag_block_count: this.#extensionTags,
-      family_count: this.#families.size,
+      family_count: this.#families.size - (this.#families.has(null) ? 1 : 0),
       family_name_registry: UF2_FAMILY_REGISTRY,
       numbering_group_count: this.#groups.size,
       missing_block_count: numbering.missing,

@@ -145,7 +145,6 @@ jobs:
           name: opencode-windows-native-controls
           path: native/windows/build/
       - run: corepack npm run verify:windows-native:artifact
-      - run: corepack npm run build:cached
       - name: Install and exercise the exact-head package
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
