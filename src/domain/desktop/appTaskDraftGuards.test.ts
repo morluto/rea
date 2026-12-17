@@ -614,6 +614,55 @@ describe("lineGuards text bound", () => {
   });
 });
 
+describe("lineGuards around the first new line", () => {
+  it("only visits the far end to count duplicates once two nearby siblings qualify", () => {
+    const before = Array.from(
+      { length: 1000 },
+      (_, i) => `- task ${String(i)}`,
+    );
+    let tailReads = 0;
+    const after = new Proxy(before.with(1, "- changed"), {
+      get(target, key, receiver) {
+        if (key === "999") tailReads += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    expect(lineGuards("todo.txt", before, after)).toEqual([
+      {
+        kind: "lines_present",
+        file: "todo.txt",
+        lines: ["- task 0", "- task 2"],
+      },
+    ]);
+    expect(tailReads).toBe(1);
+  });
+
+  it("prefers even a single distant sibling to nearby prose and duplicated siblings", () => {
+    const before = [
+      "one",
+      "two",
+      "- same",
+      "- same",
+      "three",
+      "four",
+      "five",
+      "- far",
+    ];
+    expect(lineGuards("todo.txt", before, ["- new", ...before])).toEqual([
+      { kind: "lines_present", file: "todo.txt", lines: ["- far"] },
+    ]);
+  });
+
+  it("breaks distance ties to the left and emits the two closest lines in file order", () => {
+    const before = ["left", "near", "<tag>", "right"];
+    expect(
+      lineGuards("todo.txt", before, ["left", "near", "new", "<tag>", "right"]),
+    ).toEqual([
+      { kind: "lines_present", file: "todo.txt", lines: ["left", "near"] },
+    ]);
+  });
+});
+
 it("prefers matching types over nearer siblings in a large XML list", () => {
   const sheet = (label: string) =>
     xml(
