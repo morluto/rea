@@ -428,6 +428,7 @@
 * **gradle:** distinguish malformed variant text from missing fields ([#19355](https://github.com/morluto/rea/issues/19355)) ([965221b](https://github.com/morluto/rea/commit/965221b8ae3540ad8fa451e5f412c5f7d9212c03))
 * **gradle:** reject non-string module coordinates instead of silently dropping them ([#19264](https://github.com/morluto/rea/issues/19264)) ([9a01949](https://github.com/morluto/rea/commit/9a019491a4f483769e7878491d5551ecdfacd152))
 * **gradle:** report the artifact a Gradle dependency selects ([#19054](https://github.com/morluto/rea/issues/19054)) ([be92527](https://github.com/morluto/rea/commit/be9252727254645513739fcf93304d1e321c1c85))
+* **graphql:** allow cancellation while reporting misplaced definitions ([#20655](https://github.com/morluto/rea/issues/20655)) ([4da7198](https://github.com/morluto/rea/commit/4da71983a7e4d396635782c660940b29f819bf09))
 * **graphql:** preserve oversized retained contract rows ([#18608](https://github.com/morluto/rea/issues/18608)) ([57d6259](https://github.com/morluto/rea/commit/57d6259b1af9126b0ba2f3041d5d8c6c3a7f8e00))
 * **har:** accept captures from pinned Playwright 1.65.1 ([#18771](https://github.com/morluto/rea/issues/18771)) ([b9f157a](https://github.com/morluto/rea/commit/b9f157af17725e31f7f045ebbfcc069e94fd7a17))
 * **hardening:** read 8-byte DT_HASH entries on 64-bit s390 and Alpha ([#20451](https://github.com/morluto/rea/issues/20451)) ([9abfc44](https://github.com/morluto/rea/commit/9abfc44c35c1fb09641a6edb4371c6429f23cf74))
