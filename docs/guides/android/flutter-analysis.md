@@ -34,7 +34,10 @@ MCP `inspect_dart_aot` keeps complete output when `detail` is omitted or
 identity, all snapshot headers, structural coverage, string-pool coverage and
 original lower-bound counts without the string lists. It retains complete source
 Evidence and returns a distinct linked `inspect_analysis_view` summary. Analysis
-and the caller's ABI choice are unchanged; one-shot CLI output stays complete.
+and the caller's ABI choice are unchanged; with `detail` omitted, one-shot CLI
+output returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise.
 
 Use `normalized_result.parent_evidence_id` as the retained source for
 `inspect_analysis_view`, with `view: {kind: "dart-aot", collection: "package_uris",
