@@ -223,7 +223,7 @@ export const parseCliArgv = (
   const applyBareFlag = (name: string): boolean => {
     if (isCount(optionsSchema, name)) {
       if (!retainedInvalidLiteral.has(name))
-        options[name] = ((options[name] as number | undefined) ?? 0) + 1;
+        options[name] = Number(options[name] ?? 0) + 1;
       return true;
     }
     if (!isBoolean(optionsSchema, name)) return false;
