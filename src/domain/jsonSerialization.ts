@@ -1,6 +1,7 @@
 import { Budget } from "./budget.js";
 import {
   jsonControlEscapeLength,
+  jsonEscapeOrSurrogateIndex,
   jsonStringChunkEnd,
   JSON_STRING_CHUNK_CODE_UNITS,
 } from "./jsonStringByteLength.js";
@@ -9,7 +10,8 @@ import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 export const jsonStringCodeUnits = (value: string): number => {
   let length = value.length + 2;
-  for (let index = 0; index < value.length; index += 1) {
+  const start = value.length >= 32 ? jsonEscapeOrSurrogateIndex(value) : 0;
+  for (let index = start; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code === 34 || code === 92) length += 1;
     else if (code < 32) length += jsonControlEscapeLength(code) - 1;
@@ -182,11 +184,13 @@ export class JsonKeyEncoder {
   readonly #keys = new Map<string, string>();
   readonly #budget = new Budget(JSON_STRING_CHUNK_CODE_UNITS);
 
+  constructor(readonly suffix: "" | ":" = "") {}
+
   encode(key: string): string | undefined {
     if (key.length > JSON_STRING_CHUNK_CODE_UNITS) return undefined;
     const saved = this.#keys.get(key);
     if (saved !== undefined) return saved;
-    const text = JSON.stringify(key);
+    const text = JSON.stringify(key) + this.suffix;
     if (this.#budget.tryCharge(text.length)) this.#keys.set(key, text);
     return text;
   }

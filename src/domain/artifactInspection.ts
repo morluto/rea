@@ -999,13 +999,48 @@ export const artifactInspectionSources = (
   );
 };
 
+const validatedInspectionSnapshots = new WeakSet<object>();
+
+const isValidatedInspectionSnapshot = (
+  value: unknown,
+): value is ArtifactInspectionResult =>
+  typeof value === "object" &&
+  value !== null &&
+  validatedInspectionSnapshots.has(value);
+
+const borrowValidatedInspection = (
+  input: unknown,
+  parsed: ArtifactInspectionResult,
+): ArtifactInspectionResult => {
+  if (!canBorrowParsedJsonSnapshot(input, parsed)) return parsed;
+  validatedInspectionSnapshots.add(input);
+  return input;
+};
+
+export const parseArtifactInspectionResult = (
+  input: unknown,
+): ArtifactInspectionResult =>
+  isValidatedInspectionSnapshot(input)
+    ? input
+    : borrowValidatedInspection(
+        input,
+        artifactInspectionResultSchema.parse(input),
+      );
+
 export const readArtifactInspectionSources = (
-  result: unknown,
+  evidence: Evidence,
 ): Result<readonly Evidence[], EvidenceIntegrityError> => {
+  const result =
+    immutableJsonSnapshotMember(evidence, "normalized_result") ??
+    evidence.normalized_result;
+  if (isValidatedInspectionSnapshot(result))
+    return ok(artifactInspectionSources(result));
   const parsed = readEvidencePayload(artifactInspectionResultSchema, result);
-  if (!parsed.ok) return parsed;
-  const inspection = canBorrowParsedJsonSnapshot(result, parsed.value)
-    ? result
-    : parsed.value;
-  return ok(artifactInspectionSources(inspection));
+  return parsed.ok
+    ? ok(
+        artifactInspectionSources(
+          borrowValidatedInspection(result, parsed.value),
+        ),
+      )
+    : parsed;
 };
