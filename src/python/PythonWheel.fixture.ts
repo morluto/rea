@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
-/** File name whose components the default fixture's WHEEL tags agree with. */
 export const PYTHON_WHEEL_FIXTURE_NAME =
   "demo_pkg-1.2.3-cp312-cp312-manylinux_2_17_x86_64.whl";
 
@@ -37,7 +36,6 @@ extra = demo_pkg.plugins:Extra [cli]
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 
-/** The RECORD hash field for these bytes: `algorithm=urlsafe-base64-nopad`. */
 export const pythonWheelRecordHash = (
   bytes: Uint8Array,
   algorithm = "sha256",
@@ -45,21 +43,15 @@ export const pythonWheelRecordHash = (
   `${algorithm}=${createHash(algorithm).update(bytes).digest("base64url")}`;
 
 export interface PythonWheelFixtureOptions {
-  /** Replace or add members by logical path; `null` removes a default member. */
   readonly members?: Readonly<Record<string, string | Uint8Array | null>>;
-  /** Exact RECORD text. Omitted: a correct row for every member. */
   readonly record?: string | null;
-  /** Edit the generated RECORD rows (path, hash, size) before they are written. */
   readonly editRecord?: (
     rows: readonly (readonly [string, string, string])[],
   ) => readonly (readonly [string, string, string])[];
-  /** The .dist-info directory name. */
   readonly distInfo?: string;
-  /** Compress members with deflate instead of storing them. */
   readonly deflate?: boolean;
 }
 
-/** Inert wheel ZIP: a package, a native extension placeholder, and .dist-info. */
 export const pythonWheelFixture = async (
   options: PythonWheelFixtureOptions = {},
 ): Promise<Uint8Array> => {

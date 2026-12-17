@@ -484,9 +484,6 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
     { name: "/32", body: named.info },
     { name: ".debug_abbrev", body: named.abbrev },
   ]);
-  // With PointerToSymbolTable == 0 and NumberOfSymbols == 0, offset 0 holds
-  // "MZ\0\0" (0x00005A4D = 23117). Padding the image past 23117 bytes and
-  // placing ".debug_info\0" at DOS header offset 32 must not resolve /32.
   const zeroCount = Buffer.alloc(Math.max(base.length, 0x5a4d + 4));
   base.copy(zeroCount);
   zeroCount.write(".debug_info\0", 32, "latin1");

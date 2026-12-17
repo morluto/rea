@@ -12,7 +12,6 @@ import { GhidraSessionError } from "./GhidraSessionError.js";
 const hash = (bytes: Buffer): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** Buffered tiny-fixture input for comparison tests; production streams the descriptor. */
 export const compareDosFixture = (
   bytes: Buffer,
   sha256: string,
@@ -57,7 +56,6 @@ export const compareDosClientFixture = (
       );
 };
 
-/** Source-owned MZ with one relocated word, overlay and uninitialized allocation. */
 export const fixtureDosLoadImage = (
   overlay = Buffer.from("private-overlay-fixture"),
 ): {
@@ -159,7 +157,6 @@ export const fixtureDosLoadImage = (
   };
 };
 
-/** Authored overlapping-word control adapted from #4156; no engine is run here. */
 export const fixtureDosOverlapLoadImage = ({
   reverseTable = false,
   observedWindow = "001410",
@@ -179,7 +176,6 @@ export const fixtureDosOverlapLoadImage = ({
   bytes.writeUInt32LE(reverseTable ? 8 : 9, 28);
   bytes.writeUInt32LE(reverseTable ? 9 : 8, 32);
   const modified = Buffer.from(bytes);
-  // The reported final bytes are independent of the table order.
   modified.write(observedWindow, 56, "hex");
   const observation = fixture.observation;
   const source = observation.source_files[0];
@@ -232,7 +228,6 @@ export const fixtureDosOverlapLoadImage = ({
   return { bytes, sha256: hash(bytes), observation };
 };
 
-/** Source-owned COM image ComLoader rejects, imported by the raw fallback. */
 export const fixtureDosComLoadImage = (
   bytes: Buffer = Buffer.from("b83412c3", "hex"),
 ): {
@@ -291,7 +286,6 @@ export const fixtureDosComLoadImage = (
   };
 };
 
-/** Source-owned COM image Ghidra 12.2 ComLoader accepts, at 0000:0100. */
 export const fixtureDosComLoaderLoadImage = (): {
   bytes: Buffer;
   sha256: string;

@@ -7,6 +7,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -211,7 +212,7 @@ async function buildIndex(
       ...(unreadPage === undefined ? {} : { unreadPage }),
     });
   do {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return fail(cancelled(), { code: "cancelled" });
     if (start > 0 && performance.now() - began >= budgetMs) {
       stop = { code: "work_budget", budget_ms: budgetMs };
@@ -237,11 +238,11 @@ async function buildIndex(
       operation,
     });
     if (!page.ok && page.error instanceof HopperReplyContractError)
-      return options?.signal?.aborted
+      return isAborted(options?.signal)
         ? fail(cancelled(), { code: "cancelled" }, page.error.reply)
         : fail(page.error, { code: "invalid_page" }, page.error.reply);
     if (!page.ok)
-      return options?.signal?.aborted
+      return isAborted(options?.signal)
         ? fail(cancelled(), { code: "cancelled" })
         : fail(
             analysisClientFailureForOperation(page.error, "hopper", operation),
@@ -259,7 +260,7 @@ async function buildIndex(
       value.items.length !== value.next - start ||
       (value.oversized && value.next !== start)
     )
-      return options?.signal?.aborted
+      return isAborted(options?.signal)
         ? fail(cancelled(), { code: "cancelled" }, value)
         : fail(
             new AnalysisOutputError(
@@ -305,14 +306,15 @@ async function buildIndex(
       }
     }
     start = value.next;
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return fail(cancelled(), { code: "cancelled" });
     await reportScanProgress(options, start, total);
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return fail(cancelled(), { code: "cancelled" });
   } while (start < (total ?? 0));
   await reportScanProgress(options, start, total, true);
-  if (options?.signal?.aborted) return fail(cancelled(), { code: "cancelled" });
+  if (isAborted(options?.signal))
+    return fail(cancelled(), { code: "cancelled" });
   return ok({
     destinations,
     counts: scanCounts(stop, start, total, bytes),
@@ -499,7 +501,7 @@ export const reconcileHopperCallers = async (
           operation,
         });
   if (
-    options?.signal?.aborted &&
+    isAborted(options?.signal) &&
     (selected.ok || selected.error instanceof HopperReplyContractError)
   )
     return err(

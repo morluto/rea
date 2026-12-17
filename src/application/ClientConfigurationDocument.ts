@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { CordisDocumentError } from "./DshCordisYaml.js";
 import {
   parseClientToml,
@@ -66,7 +67,6 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
-/** The supported Muse settings format, shared by its reader and writer. */
 export const MUSE_SETTINGS_SCHEMA_VERSION = 1;
 
 export const clientConfigurationEnvironmentKey = (
@@ -87,24 +87,16 @@ export const clientServerRowsReplace = (
 
 export interface ClientConfigurationDocument {
   readonly document: Record<string, unknown>;
-  /** Source syntax or required document metadata needs repair before this
-   * client's strict reader can load the published registration. */
   readonly requiresRewrite?: true;
   readonly servers: Record<string, unknown>;
   readonly serversPath: readonly string[];
   readonly dialect: ClientRegistrationDialect;
   readonly environmentKey: "env" | "environment" | "envs";
-  /**
-   * Rows in a separate legacy table. OpenCode can fall back to these rows;
-   * Muse retains them for ownership-only removal of ambiguous documents.
-   */
   readonly legacyServers: Record<string, unknown>;
-  /** Root table holding physically distinct legacy rows, when present. */
   readonly legacyServersKey?: string;
   readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
 
-/** Required document version metadata is separate from registration ownership. */
 export const clientConfigurationHasRequiredVersion = ({
   dialect,
   document,
@@ -197,7 +189,6 @@ const CLIENT_CONFIGURATION_READERS = {
   // Claude Code loads `.claude.json` with strict JSON.parse after a UTF-8 BOM,
   // so comments and trailing commas it rejects must not be admitted as JSONC.
   claude_code: { ...STRICT_JSON_READER, bom: "accept" },
-  // Muse Code reads `settings.json` with a required numeric `schema_version`.
   muse: STRICT_JSON_READER,
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
@@ -378,12 +369,6 @@ const readClientDocument = (
           document.mcp_servers !== undefined
         ? "mcp_servers"
         : clientConfigurationServersKey(format);
-  // Muse Code disables MCP for the whole session when both the canonical
-  // `mcpServers` table and the legacy `mcp_servers` table are present, so a
-  // registration written into either one would be ignored without an error the
-  // user could see. Refuse instead of picking a table.
-  // A removal establishes ownership from either table, so it reads the
-  // ambiguous document instead of refusing it; only a write must choose one.
   if (
     format === "muse" &&
     ambiguity === "refuse" &&
@@ -393,8 +378,6 @@ const readClientDocument = (
     throw new ClientConfigurationShapeError(
       `Muse Code holds both "mcpServers" and the legacy "mcp_servers"; it disables MCP for the session when both exist, so REA will not choose one. Keep a single table (preferably "mcpServers") and run setup again.`,
     );
-  // Only version 1 is supported. The writer supplies missing versions;
-  // ownership-only removal still reads unsupported settings without changing them.
   if (
     format === "muse" &&
     ambiguity === "refuse" &&
@@ -430,8 +413,6 @@ const readClientDocument = (
       "type" in native &&
       typeof native.type === "string")
   ) {
-    // A removal must see a row that lives only in the other table, so a preserved
-    // Muse document exposes the legacy rows too.
     const legacyRows =
       format === "muse" &&
       ambiguity === "preserve" &&
@@ -496,7 +477,6 @@ export type ClientConfigurationParseFailure =
 export const parseClientConfiguration = (
   text: string,
   format: ClientConfigurationFormat | undefined,
-  /** Removal paths keep both tables so an owned row stays removable. */
   ambiguity: "refuse" | "preserve" = "refuse",
 ): Result<ClientConfigurationDocument, ClientConfigurationParseFailure> => {
   if (format === undefined || format === "unsupported")
@@ -605,11 +585,6 @@ const parseVibeConfigurationDocument = (
   };
 };
 
-/**
- * Return `parsed.document` with `servers` at its server table. A separately parsed
- * legacy member named in `removeLegacy` is removed from its own table. The
- * platform names the environment identity a Cordis entry is written with.
- */
 export const withClientServers = (
   parsed: ClientConfigurationDocument,
   servers: Record<string, unknown>,
@@ -764,7 +739,6 @@ const effectiveJsonObject = (
 
 export interface ShadowedClientServers {
   readonly servers: readonly unknown[];
-  /** Repeats in the separately parsed legacy table. */
   readonly legacyServers: readonly unknown[];
 }
 
@@ -910,7 +884,8 @@ const deleteJsonMembers = (
   text: string,
   object: Node,
   properties: readonly Node[],
-): string => applyEdits(text, jsonChildRemovalEdits(text, object, properties));
+): string =>
+  applyJsonValueEdits(text, jsonChildRemovalEdits(text, object, properties));
 
 const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
   if (node.type === "object") {
@@ -939,7 +914,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
         const child = effective.get(key);
         if (child === undefined)
           added.push(`${JSON.stringify(key)}:${JSON.stringify(next)}`);
-        else edits.push(...jsonValueEdits(text, child, next));
+        else appendAll(edits, jsonValueEdits(text, child, next));
       }
       if (added.length > 0)
         edits.push({
@@ -960,7 +935,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
       children.slice(value.length),
     );
     for (const [index, child] of children.slice(0, value.length).entries())
-      edits.push(...jsonValueEdits(text, child, value[index] ?? null));
+      appendAll(edits, jsonValueEdits(text, child, value[index] ?? null));
     if (value.length > children.length) {
       const previous = children.at(-1);
       edits.push({
@@ -990,6 +965,23 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
       ];
 };
 
+// jsonc-parser applies edits backwards and rebuilds the string after each
+// replacement. Emit untouched spans once, retaining its stable insertion order.
+const applyJsonValueEdits = (text: string, edits: Edit[]): string => {
+  if (edits.length < 2) return applyEdits(text, edits);
+  edits.sort((a, b) => a.offset - b.offset || a.length - b.length);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { offset, length, content } of edits) {
+    if (offset < cursor || offset + length > text.length)
+      throw new Error("Overlapping edit");
+    parts.push(text.slice(cursor, offset), content);
+    cursor = offset + length;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join("");
+};
+
 const JSON_CLOSE_BRACE = 2 satisfies SyntaxKind;
 const JSON_CLOSE_BRACKET = 4 satisfies SyntaxKind;
 const JSON_LINE_COMMENT = 12 satisfies SyntaxKind;
@@ -1009,7 +1001,7 @@ const strictJsonSyntax = (source: string): string => {
         edits.push({ offset, length: 1, content: "" });
     }
   }
-  return applyEdits(text, edits);
+  return applyJsonValueEdits(text, edits);
 };
 
 export interface ClientConfigurationShadowedMember {
@@ -1055,7 +1047,7 @@ const editJsonMember = (
       continue;
     }
     if (value !== undefined)
-      return ok(applyEdits(text, jsonValueEdits(text, member, value)));
+      return ok(applyJsonValueEdits(text, jsonValueEdits(text, member, value)));
     if (
       object.children?.some(
         (sibling) => sibling !== property && isJsonMember(sibling, key),
@@ -1116,7 +1108,7 @@ const editClientDocument = (
   if (editedPaths === undefined) {
     const root = parseTree(text, [], { allowTrailingComma: true });
     if (root === undefined) throw new TypeError("JSON document is missing");
-    text = applyEdits(text, jsonValueEdits(text, root, document));
+    text = applyJsonValueEdits(text, jsonValueEdits(text, root, document));
   }
   for (const path of editedPaths ?? []) {
     const edited = editJsonMember(
@@ -1162,7 +1154,6 @@ export const clientServerPath = (
   name: string,
 ): string[] => [...parsed.serversPath, name];
 
-/** Key path of a present row in the separately parsed legacy table. */
 export const legacyClientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
@@ -1207,7 +1198,6 @@ export const clientRegistrationLauncherEntry = (
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
-    // Write the canonical selector even though Muse can infer it from command.
     case "muse":
       return { type: "stdio", command: executable, args };
     case "vscode":

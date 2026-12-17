@@ -627,6 +627,12 @@ Do not rename `index.cjs` to `index.mjs` or disable protection to make startup p
 
 ### Update the owning installation
 
+For npm, the configured global package directory must match the running copy.
+If you used the Linux curl installer and npm uses a different global directory,
+run `npm_config_prefix="$HOME/.local" rea update`. This sets the prefix for
+that command. Use the prefix you installed REA into when it differs from
+`$HOME/.local`.
+
 Read-only metadata and version checks time out after 10 seconds. This does not
 interrupt a package installation already in progress. If a probe cannot be
 stopped, the updater reports a cleanup failure.
@@ -706,7 +712,7 @@ version in `.nvmrc`:
 ```bash
 git clone https://github.com/morluto/rea.git
 cd rea
-npm ci
+npm ci --include=dev
 npm run build:cached
 ```
 
@@ -731,7 +737,7 @@ fails. Use the linked `rea` or
 `node /absolute/path/to/rea/scripts/rea.mjs` forms above. Run setup through
 that entrypoint to register the checkout for your agent.
 
-After `git pull`, run `npm ci` and `npm run build:cached` again. If the
+After `git pull`, run `npm ci --include=dev` and `npm run build:cached` again. If the
 checkout's skill changed, refresh each installed copy before restarting its
 agent. For example, preview and review the Claude Code skill changes:
 
@@ -2289,7 +2295,7 @@ stay in the source manifest and lockfile. Both clients receive this same archive
 
 This distribution becomes installable after the first qualified npm release
 containing these plugin manifests. Earlier published packages are not changed
-by this source proposal. For local source development, run `npm ci && npm run build:cached` to generate
+by this source proposal. For local source development, run `npm ci --include=dev && npm run build:cached` to generate
 the runtime and packaged skill before loading the repository as a plugin.
 A source plugin uses the locally built runtime and generated skill; rebuild after
 source changes. Missing builds and mismatched version pins fail with an actionable

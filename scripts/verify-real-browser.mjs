@@ -31,11 +31,17 @@ import {
 import {
   assertScenarioCapture,
   browserScenario,
-  runScenarioCli,
+  browserScenarioInput,
+  runScenarioCli as runBrowserScenarioCli,
   scenarioProfiles,
   verifyScenarioFailureEvidence,
 } from "./lib/browser-scenario-verifier.mjs";
-import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  assertVerifierCleanupComplete,
+  completeVerifierRun,
+  createVerifierRun,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { requireOrdinaryWindowsVerifierCaller } from "./lib/windows-ordinary-user-verifier.mjs";
 import { verifyLargeScreenshotE2e } from "./lib/browser-screenshot-e2e.mjs";
@@ -65,12 +71,15 @@ process.env.REA_BROWSER_VERIFIER_URL = SCENARIO_URL_SECRET_VALUE;
 const verifierRun = createVerifierRun();
 
 await requireOrdinaryWindowsVerifierCaller();
-const executable = await browserExecutable();
+const scenarioCommands = await createVerifierCommands();
+const runScenarioCli = (scenario) =>
+  runBrowserScenarioCli(scenario, scenarioCommands);
 let site;
 let browser;
 let pageProxy;
 let report;
 await withVerifierCleanup(async () => {
+  const executable = await browserExecutable();
   site = await startBrowserVerifierSite();
   browser = await startRuntimeFixtureBrowser(
     executable,
@@ -151,8 +160,6 @@ await withVerifierCleanup(async () => {
 
   const bundle = await verifyPublicBundle(endpoint, target, site.origin);
 
-  // Equality needs the same selected facts on both sides. The earlier passive
-  // capture deliberately omits source, so it cannot establish source equality.
   const repeatedSource = await provider.inspectPage(sourceCaptureInput);
   if (!repeatedSource.ok) throw repeatedSource.error;
   const captureDiff = await compareWebCaptureEvidence(
@@ -236,21 +243,20 @@ await withVerifierCleanup(async () => {
     target,
     origin: site.origin,
   });
-  const attachedScenarioInput = browserScenario(
-    {
-      mode: "connect",
-      cdp_endpoint: endpoint,
-      target_id: target,
-    },
-    site.origin,
-  );
+  const attachedBrowser = {
+    mode: "connect",
+    cdp_endpoint: endpoint,
+    target_id: target,
+  };
   let attachedScenario;
   try {
-    attachedScenario = await runScenarioCli(attachedScenarioInput);
+    attachedScenario = await runScenarioCli(
+      browserScenarioInput(attachedBrowser, site.origin),
+    );
   } catch (cliError) {
     const direct = await createBrowserScenarioProvider(
       process.env,
-    ).captureScenario(attachedScenarioInput);
+    ).captureScenario(browserScenario(attachedBrowser, site.origin));
     if (!direct.ok) {
       const underlying = direct.error.cause;
       const details =
@@ -280,28 +286,59 @@ await withVerifierCleanup(async () => {
   if (!versionResponse.ok || browser.process.exitCode !== null)
     throw new Error("Scenario attachment terminated its external browser");
 
+  const { webSocketDebuggerUrl: socketUrl } = await versionResponse.json();
+  if (typeof socketUrl !== "string")
+    throw new Error("Chromium did not advertise a browser socket");
+  const socket = new URL(socketUrl);
+  const socketScenario = await runScenarioCli(
+    browserScenarioInput(
+      { ...attachedBrowser, cdp_endpoint: socketUrl },
+      site.origin,
+    ),
+  );
+  if (
+    socketScenario.normalized_result?.browser?.cleanup !==
+      "disconnected-external" ||
+    socketScenario.normalized_result?.browser?.process_ownership !==
+      "external" ||
+    browser.process.exitCode !== null
+  )
+    throw new Error(
+      "Browser socket scenario did not leave its external browser open",
+    );
+  if (
+    socketScenario.parameters?.browser?.cdp_endpoint !==
+      `${socket.origin}/devtools/browser/[REDACTED]` ||
+    JSON.stringify(socketScenario).includes(socket.pathname)
+  )
+    throw new Error("Browser socket scenario exposed its socket identifier");
+
   const profilesBefore = await scenarioProfiles();
   process.stderr.write("Browser verifier: scenario environment\n");
   const scenarioEnvironment = await verifyScenarioEnvironment(
     endpoint,
     target,
     site.origin,
+    runScenarioCli,
   );
   process.stderr.write("Browser verifier: scenario storage\n");
   const scenarioStorage = await verifyScenarioStorage({
     executable,
     endpoint,
     targetId: target,
+    runScenarioCli,
   });
   process.stderr.write("Browser verifier: scenario storage fingerprints\n");
   const scenarioStorageFingerprints = await verifyScenarioStorageFingerprints(
     executable,
     site.origin,
+    runScenarioCli,
   );
   process.stderr.write("Browser verifier: scenario service workers\n");
   const scenarioServiceWorkers = await verifyScenarioServiceWorkers(
     endpoint,
     target,
+    runScenarioCli,
   );
   const launchedScenario = await createBrowserScenarioProvider(
     process.env,
@@ -327,6 +364,7 @@ await withVerifierCleanup(async () => {
   const scenarioFailure = await verifyScenarioFailureEvidence(
     executable,
     site.origin,
+    scenarioCommands,
   );
   const scenarioResults = JSON.stringify([
     attachedScenario,
@@ -417,6 +455,7 @@ await withVerifierCleanup(async () => {
     verified: true,
   };
 }, [
+  () => scenarioCommands.close(),
   async () => {
     if (pageProxy !== undefined) {
       process.stderr.write("Browser verifier cleanup: closing page proxy\n");
@@ -436,11 +475,11 @@ await withVerifierCleanup(async () => {
     }
   },
 ]);
+const completedRun = await completeVerifierRun(verifierRun);
+if (process.platform !== "win32")
+  assertVerifierCleanupComplete(completedRun.process_lineage);
 process.stdout.write(
-  `${JSON.stringify({
-    verifier_run: await completeVerifierRun(verifierRun),
-    ...report,
-  })}\n`,
+  `${JSON.stringify({ verifier_run: completedRun, ...report })}\n`,
 );
 
 async function verifyPublicBundle(endpoint, target, origin) {

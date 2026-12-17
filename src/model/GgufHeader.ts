@@ -280,10 +280,6 @@ export class GgufHeader {
     metadata: ModelMetadata[];
     tensors: LocatedModelTensor[];
     limitations: string[];
-    /**
-     * Bytes past the last declared extent, excluding writer alignment padding;
-     * null while a length is unknown.
-     */
     unindexed_trailing_bytes: number | null;
   }> {
     const versionBytes = await this.reader.take(4);
@@ -492,11 +488,6 @@ export class GgufHeader {
         rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
       end = Math.max(end, row.file_offset + (row.byte_length ?? 0));
     }
-    // Alignment gaps inside the tensor data section are format-expected, and
-    // so is the padding GGUF writers add after the last tensor up to the next
-    // alignment boundary of the data section. An unindexed tail past that is
-    // not. An unknown tensor length leaves the indexed end unestablished, so
-    // no tail is named then. Like tensor payload, the padding is not read.
     const measured = completeTensors.every((row) => row.byte_length !== null);
     const tail = this.reader.size - end;
     const padding =
