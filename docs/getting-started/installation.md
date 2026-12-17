@@ -2579,8 +2579,14 @@ curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_versi
 The tag selects the script revision. `--version` selects the npm package
 version. These commands do not verify a signature on the downloaded script. The
 script prints the version, runtime, npm command, and destination before
-installing. When a controlling terminal exists, it starts `rea setup`. Otherwise,
-it prints the command to run later.
+installing. A successful package install does not mean your agents are connected.
+The wrapper starts setup only when it can open its controlling terminal, both
+stdout and stderr are terminals, and you did not pass `--no-setup` or
+`--no-prompt`. Redirecting either stream to a log skips setup.
+
+If the wrapper prints a command to run setup later, use that exact command from
+an interactive terminal. It names the newly installed executable; bare `rea`
+can resolve to an older installation or be missing from `PATH`.
 
 The default-branch URL tracks `main` and is not a pinned release. Use it only
 when that moving script is intentional:
