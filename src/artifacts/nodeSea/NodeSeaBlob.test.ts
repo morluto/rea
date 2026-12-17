@@ -362,8 +362,6 @@ it.each([
   const controller = new AbortController();
   const reason = { stage: "decoding" };
   const pending = decodeNodeSeaBlob(bytes, controller.signal);
-  // Let a batch run; cancellation must be observed before the whole table or
-  // padding scan finishes, without relying on elapsed-time assertions.
   await setImmediate();
   controller.abort(reason);
   await expect(pending).rejects.toMatchObject({

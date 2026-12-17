@@ -24,7 +24,6 @@ const example: Record<string, JsonValue> = {
   ],
 };
 
-/** Controlled browser scenario contract shared by MCP and catalog generation. */
 export const BROWSER_SCENARIO_TOOL_CONTRACTS = [
   {
     name: "capture_browser_scenario",

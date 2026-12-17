@@ -8,7 +8,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const SETTING = "GHIDRA_INSTALL_DIR";
 
-/** Save one provider setting in the REA configuration under `home`. */
 const saveSetting = async (home: string, value: string) => {
   const directory = join(home, ".config", "rea");
   await mkdir(directory, { recursive: true });
@@ -18,13 +17,11 @@ const saveSetting = async (home: string, value: string) => {
   );
 };
 
-/** The saved value a child reports for the setting, or undefined. */
 const savedValue = async (
   cli: TestCli,
   options: {
     readonly freshProcess?: boolean;
     readonly environment?: NodeJS.ProcessEnv;
-    /** A home outside the test may hold any configuration, even an invalid one. */
     readonly foreignHome?: boolean;
   } = {},
 ) => {

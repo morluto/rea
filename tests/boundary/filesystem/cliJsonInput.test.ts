@@ -317,7 +317,7 @@ describe("CLI JSON standard input", () => {
     });
   });
 
-  it("rejects oversized stdin with too-large", async () => {
+  it("reports the fixed JSON stdin ceiling and the file input option", async () => {
     const stream = Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 0x78)]);
     const result = await parseCliJsonInput("-", "test-input", undefined, {
       stdin: stream,
@@ -328,8 +328,18 @@ describe("CLI JSON standard input", () => {
         code: "resource_constraint",
         input_path: "-",
         input_reason: "too-large",
+        retry_class: "never",
+        remediation: {
+          action: expect.stringContaining("Pass a local JSON file path"),
+        },
         details: {
           resource: "memory",
+          refusal: {
+            kind: "fixed_ceiling",
+            allowance: "The CLI JSON stdin allowance",
+            limit: 8 * 1024 * 1024,
+            unit: "bytes",
+          },
         },
       },
     });
@@ -358,7 +368,6 @@ describe("CLI JSON stdin cancellation and encoding", () => {
         stdin: stream,
       });
       await reading;
-      // Let any initial chunk be consumed before aborting the next idle read.
       await new Promise<void>((resolve) => setImmediate(resolve));
       controller.abort("stop idle stdin");
       await expect(pending).resolves.toMatchObject({
@@ -443,7 +452,6 @@ describe("CLI JSON stdin cancellation and encoding", () => {
 });
 
 describe("CLI JSON file cleanup", () => {
-  /** Refuse every close, recording each owner so the test can release it. */
   const refuseCloses = (onClose?: () => void) => {
     const owners = new Set<OwnedFileHandle>();
     const close = vi
@@ -479,7 +487,6 @@ describe("CLI JSON file cleanup", () => {
       },
     });
     const [owner] = owners;
-    // The handle stays with the process owner rather than being dropped.
     expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
     close.mockRestore();
     await closeCliResources();

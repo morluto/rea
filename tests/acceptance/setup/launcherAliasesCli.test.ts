@@ -15,7 +15,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 const registrationPathWithoutRuntime = async (root: string) => {
   const restrictedPath = join(root, "path-without-runtime");
   await mkdir(restrictedPath);
-  // Linux process ownership requires procps; no JavaScript runtime is exposed.
   if (process.platform === "linux")
     await symlink("/bin/ps", join(restrictedPath, "ps"));
   return restrictedPath;
@@ -131,7 +130,6 @@ cliTest.skipIf(process.platform === "win32").for([
     });
     expect(installed.unrelated).toEqual(unrelated);
 
-    // Older REA versions accepted both live session paths as equivalent.
     const legacy = serialize({
       [rootKey]: {
         ...installed,

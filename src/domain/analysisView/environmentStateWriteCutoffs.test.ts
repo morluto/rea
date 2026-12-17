@@ -1,9 +1,6 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { expect, it } from "vitest";
-import {
-  isParam,
-  rootOf,
-  type StateRecordFacts,
-} from "./environmentStateRules.js";
+import { isParam, rootOf } from "./environmentStateRules.js";
 import { offsetDateTimeInstantFromEpochMilliseconds } from "../offsetDateTime.js";
 import { StateWriteCutoffs } from "./environmentStateWriteCutoffs.js";
 

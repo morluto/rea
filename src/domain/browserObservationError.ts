@@ -6,19 +6,18 @@ import {
   AnalysisError,
   type AnalysisCleanupObservation,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 import { AnalysisCancelledError } from "./analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { JsonValue } from "./jsonValue.js";
 import { ProviderCleanupError } from "./providerCleanupError.js";
 
-/** Describe browser cleanup failure without discarding its resource evidence. */
 export const browserCleanupObservation = (
   cause: unknown,
 ): AnalysisCleanupObservation => {
   if (cause instanceof AnalysisError && cause.cleanup !== undefined)
     return cause.cleanup;
-  // The cleanup owner keeps its concrete failure separately from generic guidance.
   const reason =
     cause instanceof ProviderCleanupError &&
     typeof cause.diagnostics?.reason === "string"
@@ -33,26 +32,21 @@ export const browserCleanupObservation = (
   };
 };
 
-/** A bounded passive browser observation failed at its CDP boundary. */
 export class BrowserObservationError extends AnalysisError {
   readonly _tag = "BrowserObservationError";
   override readonly userCategory: "cancelled" | undefined;
   override readonly userMessage: string | undefined;
-  /** Producer-supplied explanation; undefined selects the operation default. */
   readonly detail: string | undefined;
   readonly remediationAction: string | undefined;
-  /**
-   * Bytes or counts measured before admission stopped. A lower bound, not
-   * `limit.required_value`.
-   */
+  readonly deadlineRecoveryContext: string | undefined;
   readonly reportedLimits: Readonly<Record<string, JsonValue>> | undefined;
 
   constructor(
     readonly operation: BrowserObservationOperation,
     readonly reason: BrowserObservationFailureReason,
-    options?: AnalysisErrorOptions & {
+    options?: ExclusiveLimitOrRemediation & {
       readonly detail?: string;
-      readonly remediationAction?: string;
+      readonly deadlineRecoveryContext?: string | undefined;
       readonly reportedLimits?: Readonly<Record<string, JsonValue>>;
     },
   ) {
@@ -62,6 +56,7 @@ export class BrowserObservationError extends AnalysisError {
     this.userMessage =
       options?.detail ?? observationFailureMessage(operation, reason);
     this.remediationAction = options?.remediationAction;
+    this.deadlineRecoveryContext = options?.deadlineRecoveryContext;
     this.markCleanupIncomplete(
       this.cleanup !== undefined || reason === "cleanup_failed",
     );
@@ -78,21 +73,21 @@ export class BrowserObservationError extends AnalysisError {
         : undefined;
   }
 
-  /**
-   * Attribute this failure to the caller's operation without discarding
-   * producer facts; the original cause keeps the primary failure chain intact.
-   */
   forOperation(
     operation: BrowserObservationOperation,
   ): BrowserObservationError {
     if (operation === this.operation) return this;
+    const recovery =
+      this.limit !== undefined
+        ? { limit: this.limit }
+        : this.remediationAction === undefined
+          ? {}
+          : { remediationAction: this.remediationAction };
     return new BrowserObservationError(operation, this.reason, {
       cause: this.cause,
       ...(this.detail === undefined ? {} : { detail: this.detail }),
-      ...(this.remediationAction === undefined
-        ? {}
-        : { remediationAction: this.remediationAction }),
-      ...(this.limit === undefined ? {} : { limit: this.limit }),
+      ...recovery,
+      deadlineRecoveryContext: this.deadlineRecoveryContext,
       ...(this.reportedLimits === undefined
         ? {}
         : { reportedLimits: this.reportedLimits }),
@@ -126,8 +121,6 @@ const observationFailureMessage = (
   if (reason === "disconnected")
     return `${operation} lost its debugging connection. Verify that the target process is still running, refresh target discovery, and retry the observation.`;
   if (reason === "protocol_error")
-    // Covers an unreadable endpoint reply and a failure inside REA's own
-    // protocol handling, so it does not blame the endpoint.
     return `${operation} could not complete a debugging-protocol exchange. Review the reported details; repeating the unchanged request is not expected to succeed.`;
   return undefined;
 };

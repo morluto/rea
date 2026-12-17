@@ -71,6 +71,14 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX2 bytes inside the declared extent that belong to no declared region,
+  and declared regions that overlap the header, level index or each other,
+  are named in a limitation and make coverage `unknown`. The reader
+  accounts for zero-filled padding before the SGD and before uncompressed
+  levels with known format alignment. For `VK_FORMAT_UNDEFINED` levels,
+  such as UASTC, the texel block size comes from `bytesPlane0` when the DFD
+  declares a complete Khronos basic descriptor of a supported version.
+  Declared regions that fit within the file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 

@@ -1,3 +1,4 @@
+import { CliOutcome, projectedCliOutcome } from "../../../src/cliLogging.js";
 import { Writable } from "node:stream";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
@@ -165,7 +166,7 @@ describe("token windows and CLI presentation policy", () => {
         destination,
       )!;
       const handled = await output.write(
-        {
+        projectedCliOutcome({
           error: "Analysis failed",
           code: "target_unavailable",
           category: "unavailable",
@@ -173,7 +174,7 @@ describe("token windows and CLI presentation policy", () => {
           retryable: false,
           remediation: { action: "Check the path." },
           details: {},
-        },
+        }),
         {
           command: "fixture",
           duration: "0ms",
@@ -205,7 +206,7 @@ describe("token windows and CLI presentation policy", () => {
         outputPolicy: "agent-only",
         run: ({ structuredOutput }) => {
           requestsDocument = structuredOutput;
-          return { value: "😀é".repeat(100) };
+          return new CliOutcome({ value: "😀é".repeat(100) });
         },
       });
       await cli.serve(argv, {
@@ -280,7 +281,9 @@ describe("token windows and CLI presentation policy", () => {
         if (captured.output === undefined)
           throw new Error("Missing output owner");
         const cli = createCommandCli(captured.output);
-        registerCliCommand(cli, "fixture", { run: () => ({ value: 1 }) });
+        registerCliCommand(cli, "fixture", {
+          run: () => new CliOutcome({ value: 1 }),
+        });
         await cli.serve(argv, {
           stdout: (chunk) => captured.destination.write(chunk),
           exit: () => {},

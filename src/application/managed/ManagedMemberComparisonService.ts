@@ -27,17 +27,12 @@ export interface ManagedMemberComparisonExecution {
   readonly sources: readonly [Evidence, Evidence];
 }
 
-/**
- * The local paths a caller selected for each side and the inspection fields
- * both sides were inspected with, recorded as comparison request facts.
- */
 export interface ManagedMemberComparisonSelection {
   readonly leftPath: string;
   readonly rightPath: string;
   readonly inspection: Readonly<Record<string, JsonValue>>;
 }
 
-/** Authenticate both source records, then compare their parsed observations. */
 export const executeManagedMemberComparison = (
   input: unknown,
   lookup?: EvidenceLookup,
@@ -53,8 +48,6 @@ export const executeManagedMemberComparison = (
     lookup,
     {
       ...options,
-      // A detail-summary receipt is inspect_analysis_view Evidence; its
-      // parent_evidence_id is the inspect_managed_members record to compare.
       completeProducers: ["inspect_managed_members"],
     },
   );
@@ -94,10 +87,6 @@ export const executeManagedMemberComparison = (
   });
 };
 
-/**
- * Compare session-held inspections and keep members that remain unmatched or
- * ambiguous as the comparison's residual unknown.
- */
 export const compareManagedMembersExecution = (
   input: unknown,
   lookup: EvidenceLookup,

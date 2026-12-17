@@ -22,12 +22,9 @@ import type {
 import { AGENTENV_BRIDGE_SOURCES } from "./AgentEnvBridgeSources.js";
 
 const CONTROLLER = fileURLToPath(AGENTENV_BRIDGE_SOURCES.capture);
-/** The most file bytes one `data/get` brings back, so a large bundle arrives in several answers. */
 const FETCH_BATCH_BYTES = 8 * 1024 * 1024;
-/** Default time allowed for one REA command in the build computer. */
 export const BUILD_REA_TIMEOUT_S = 1800;
 
-/** Read a structured build-computer file without exposing parser excerpts. */
 export const parseBuildComputerJson = (
   bytes: Uint8Array,
   subject: string,
@@ -35,20 +32,11 @@ export const parseBuildComputerJson = (
   try {
     return JSON.parse(decodeStrictUtf8(bytes, "preserve")) as unknown;
   } catch {
-    // A parser excerpt can expose part of a value that exact redaction misses.
     throw new Error(`The build computer's ${subject} is not valid UTF-8 JSON.`);
   }
 };
 
-/**
- * Linux `MAX_ARG_STRLEN` on a 4 KiB page, excluding the NUL the kernel counts.
- * One argument past this fails with E2BIG before the process starts.
- */
 const LINUX_SINGLE_ARGUMENT_BYTES = 32 * 4096 - 1;
-/**
- * A usual Linux `ARG_MAX`, leaving room for the environment the kernel counts
- * with the arguments. A larger vector fails with E2BIG before the process starts.
- */
 export const LINUX_ARGUMENT_VECTOR_BYTES = 2 * 1024 * 1024 - 256 * 1024;
 
 const argumentVectorBytes = (argv: readonly string[]): number =>
@@ -56,7 +44,6 @@ const argumentVectorBytes = (argv: readonly string[]): number =>
 
 let source: Promise<string> | undefined;
 
-/** Pieces of `text` that each fit in one Linux argument and join back to it. */
 const controllerArgumentPieces = (text: string): readonly string[] => {
   const pieces: string[] = [];
   let start = 0;
@@ -78,11 +65,6 @@ const controllerArgumentPieces = (text: string): readonly string[] => {
   return pieces;
 };
 
-/**
- * Run one command of REA's build controller in the computer, as its user and
- * in its home, and return the JSON object it answers with. The controller's
- * source travels with the command, so nothing of it is installed.
- */
 export const runBuildController = async (
   computer: ControlledComputer,
   command:
@@ -149,12 +131,7 @@ export const runBuildController = async (
         },
       ),
     );
-  const result = await computer.exec(
-    argv,
-    // The controller's own waits end first, so it can answer.
-    timeoutS + 60,
-    signal,
-  );
+  const result = await computer.exec(argv, timeoutS + 60, signal);
   const line = result.stdout.trim().split("\n").at(-1) ?? "";
   try {
     const parsed = z
@@ -169,10 +146,8 @@ export const runBuildController = async (
   );
 };
 
-/** What REA's build controller answers a command with. The wire format stays here; the port names its fields. */
 export const answerSchema: z.ZodType<BuildControllerAnswer> = z.looseObject({
   error: z.string().optional(),
-  /** Why the controller refused a request before acting on it, such as a state path outside the home. */
   refused: z.string().optional(),
   absent: z.boolean().optional(),
   started: z.boolean().optional(),
@@ -188,14 +163,12 @@ export const answerSchema: z.ZodType<BuildControllerAnswer> = z.looseObject({
   output_bytes: z.int().nonnegative().optional(),
   stdout_bytes: z.int().nonnegative().optional(),
   stderr: z.string().optional(),
-  /** False when the supervisor published a result but the process group is not confirmed gone. */
   settled: z.boolean().optional(),
   apt: z
     .looseObject({ lists: z.int().nonnegative(), error: z.string().optional() })
     .optional(),
 });
 
-/** One controller command, its answer parsed. */
 export const controller = async (
   computer: ControlledComputer,
   command: "start" | "mark" | "stop",
@@ -206,11 +179,6 @@ export const controller = async (
     await runBuildController(computer, command, argumentsJson, options),
   );
 
-/**
- * Run one `rea` command in the computer with its output in a file under the
- * work folder, after writing the files it reads. Preserve the exit status and
- * stderr alongside the output size so callers can diagnose command failures.
- */
 export const runRea = async (
   computer: ControlledComputer,
   argv: readonly string[],
@@ -266,20 +234,12 @@ const listingSchema = z.object({
   skipped: z.array(z.string()),
 });
 
-/** One file brought back from the computer, by its path under the fetched folder. */
 export interface FetchedFile {
   readonly path: string;
   readonly bytes: Buffer;
   readonly sha256: string;
 }
 
-/**
- * Every regular file under a home folder with its size and digest, and what
- * else the folder holds. The controller writes the list to a file beside the
- * folder and REA reads it through `data/get`, within the size it answers, as
- * it reads REA's own outputs: a large bundle's list outgrows the 1 MiB a
- * command's output is cut at.
- */
 const listFolder = async (
   computer: ControlledComputer,
   folder: string,
@@ -301,17 +261,11 @@ const listFolder = async (
   return listingSchema.parse(parseBuildComputerJson(content, "file listing"));
 };
 
-/** One listed file and the answer budget a batch must fit. */
 interface ListedBatchFile {
   readonly path: string;
   readonly size: number;
 }
 
-/**
- * Files fetched together. A batch stops before its raw bytes pass
- * `rawBytes` or its base64 answer, including each file's envelope, passes
- * `answerBytes`.
- */
 const batchListedFiles = <File extends ListedBatchFile>(
   files: readonly File[],
   limits: { readonly rawBytes: number; readonly answerBytes: number },
@@ -335,21 +289,12 @@ const batchListedFiles = <File extends ListedBatchFile>(
   return batches;
 };
 
-/** The answers for one home folder: files listed, then fetched in batches of about `FETCH_BATCH_BYTES` that also fit the host answer budget. */
 const batched = (files: z.infer<typeof listingSchema>["files"]) =>
   batchListedFiles(files, {
     rawBytes: FETCH_BATCH_BYTES,
     answerBytes: guestFileAnswerWorkingBytes(guestFileAnswerCeiling()),
   });
 
-/**
- * Bring every regular file under a home folder of the computer back to REA:
- * listed with sizes and digests in the computer, fetched through `data/get`
- * in answers of at most 8 MiB of files each (a larger file comes alone),
- * each checked against its listing and handed to `sink` before the next
- * answer is asked for, so one answer at a time is held. A link or special
- * file is refused. The value counts the files and bytes handed over.
- */
 export const fetchHomeFolder = async (
   computer: ControlledComputer,
   folder: string,

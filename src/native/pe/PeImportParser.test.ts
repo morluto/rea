@@ -73,8 +73,6 @@ it.each(["standard", "delay"] as const)(
     const index = kind === "standard" ? 1 : 13;
     const directoryAt = 152 + 112 + index * 8;
     const descriptorBytes = kind === "standard" ? 20 : 32;
-    // corkami dll.dll declares import Size 0; the loader ignores Size and
-    // reads descriptors until the null one.
     for (const size of [descriptorBytes, 0]) {
       bytes.writeUInt32LE(size, directoryAt + 4);
       const report = await parseWithBothPrefixes(bytes);
@@ -316,9 +314,6 @@ it("withholds the hash beyond pefile's section parser capacity", async () => {
 });
 
 it("hashes a sub-page-aligned section pefile reads at its unrounded offset", async () => {
-  // SectionAlignment == FileAlignment == 0x80 with .idata at RVA 0x300 == file offset 0x300:
-  // pefile 2024.8.26 keeps PointerToRawData unrounded when it equals VirtualAddress
-  // (LdrpWx86FormatVirtualImage), so both readers see the same bytes and the hash is provable.
   const report = await parse(
     peImportImage({
       bits: 64,
@@ -346,8 +341,6 @@ it("hashes a sub-page-aligned section pefile reads at its unrounded offset", asy
 });
 
 it("still withholds the hash when a sub-page section rounds to a different offset", async () => {
-  // Same sub-page alignment, but PointerToRawData 0x380 differs from VirtualAddress 0x400, so
-  // pefile does round it and the native mapping is not the one pefile reads.
   const report = await parse(
     peImportImage({
       bits: 64,
@@ -378,7 +371,6 @@ it.each([false, true])(
   },
 );
 
-/** Default PE32+ KERNEL32 image with one descriptor field rewritten. */
 const withDescriptorField = (
   field: number,
   value: number,
@@ -406,7 +398,6 @@ it("hashes unmapped ordinals as pefile's ord<decimal> fallback", async () => {
     ordinal: 42,
     hint: null,
   });
-  // pefile 2024.8.26 get_imphash() over this image: MD5("user32.ord42").
   expect(report.imphash).toEqual({
     algorithm: "pefile",
     md5: "f39f7ee67c122319a74d4270d3e5c36c",
@@ -422,7 +413,6 @@ it("falls back to ord<decimal> for DLL names that shadow object members", async 
       { name: "__proto__", functions: [{ ordinal: 2 }] },
     ],
   });
-  // pefile: "constructor.ord1,__proto__.ord2".
   expect((await parse(bytes)).imphash).toEqual({
     algorithm: "pefile",
     md5: "8a4fd3988e11f8e29b11a7edc60886e6",
@@ -441,7 +431,6 @@ it("uses pefile's complete ws2_32 and wsock32 ordinal tables", async () => {
       { name: "wsock32.dll", functions: [{ ordinal: 1155 }, { ordinal: 1 }] },
     ],
   });
-  // pefile: "ws2_32.socket,ws2_32.ord999,ws2_32.wsastartup,wsock32.ord1155,wsock32.accept".
   expect((await parse(bytes)).imphash.md5).toBe(
     "79b3bdee998e474e75390fac55093cb0",
   );
@@ -527,7 +516,6 @@ it("reports each discontiguous file span a descriptor array consumes", async () 
   expect(whole.delay_import_directory?.locations).toEqual([
     { offset: 0x428, bytes: 64 },
   ]);
-  // Second section bytes move to file offset 0x400 + 0x800 + 0x200.
   const importSplit = await parseWithBothPrefixes(
     peImportImage({ ...options, splitAt: 20 }),
   );
@@ -766,11 +754,9 @@ it("withholds the import hash exactly where pefile's import symbol cap truncates
         })),
       })),
     });
-  // pefile 2024.8.26 hashes all 4096 rows here...
   expect((await parse(image([4095, 1]))).imphash.md5).toBe(
     "2217c72699a462a8ca9980afe6a852aa",
   );
-  // ...but drops D1.dll here because its 8192-thunk cap is reached first.
   const capped = await parse(image([4096, 1]));
   expect(capped.coverage.status).toBe("complete");
   expect(capped.imphash.md5).toBeNull();
@@ -823,11 +809,9 @@ it("withholds the import hash once pefile would discard a repetitive lookup tabl
       bytes.writeBigUInt64LE(first, peImportFixtureOffset(lookup + index * 8));
     return parse(bytes);
   };
-  // pefile 2024.8.26 keeps 14 repeats and hashes the lookup rows...
   expect((await repeated(14)).imphash.md5).toBe(
     "a849c88f8733c2f2171c4130e925bca6",
   );
-  // ...but discards the table at 15 and hashes the import address table instead.
   const discarded = await repeated(15);
   expect(discarded.coverage.status).toBe("complete");
   expect(discarded.imphash.md5).toBeNull();

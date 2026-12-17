@@ -11,6 +11,7 @@ import {
   type JavaScriptSemanticPrecisionInput,
 } from "./javascriptSemanticPrecision.js";
 import { createXhrOpenRequestQuery } from "./javascriptNetworkRequests.js";
+import { createWorkletModuleLoadQuery } from "./javascriptWorkletModuleLoads.js";
 import { uniqueSortedBy } from "../canonicalOrdering.js";
 import * as t from "@babel/types";
 import { JavaScriptRouteScan } from "./javascriptRouteScan.js";
@@ -54,6 +55,8 @@ import {
   finishModuleRequireCalls,
   finishSqliteStorageCalls,
   inspectCall,
+  inspectClientSdkNode,
+  finishClientSdkScanSteps,
   inspectRpcNode,
   finishRpcScanSteps,
   indexVitePreloadDependencyTable,
@@ -84,6 +87,7 @@ import {
   type ParsedJavaScriptSource,
 } from "./javascriptSourceParser.js";
 
+import { createJavaScriptClientSdkScan } from "./javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascriptRpcEndpoints.js";
 import {
   hasUncertainTypeOnlyModuleSideEffect,
@@ -96,12 +100,6 @@ import {
   type JavaScriptStaticCoverage,
 } from "./javascriptStaticCoverage.js";
 
-/**
- * Syntax-level facts for a parsed source whose member-mutation phase was
- * refused. Every finding that reads mutation facts is unexamined, so its
- * absence here is not evidence of absence; parser, comment and text facts
- * remain, marked with the refused phase.
- */
 export const memberMutationRefusedJavaScriptStaticAnalysis = (
   source: string,
   file: ParsedJavaScriptSource,
@@ -159,12 +157,6 @@ export const memberMutationRefusedJavaScriptStaticAnalysis = (
   };
 };
 
-/**
- * Static analysis that yields during its source traversal; results are
- * unchanged. A caller that also runs the semantic phase on this file passes
- * the `lexicalIndex` it built for `file.program` with this precision and
- * allowance, so both phases read one index.
- */
 export function* analyzeParsedJavaScriptStaticSourceSteps(
   source: string,
   file: ParsedJavaScriptSource,
@@ -173,7 +165,6 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
   lexicalIndex?: JavaScriptReceiverIndex,
 ): Generator<void, JavaScriptStaticAnalysis> {
   const accumulator = createJavaScriptAnalysisAccumulator(source.length);
-  // One definitions pass serves receiver classification and binding lookup.
   const index =
     lexicalIndex ??
     (yield* indexJavaScriptBindingsWithReceiversSteps(
@@ -193,6 +184,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
   const nodeBuiltinExport = createNodeBuiltinExportQuery(index);
   const findings: JavaScriptFindingContext = {
     xhrOpenRequest: createXhrOpenRequestQuery(index),
+    workletModuleLoad: createWorkletModuleLoadQuery(index),
     pathIntrinsics: createStaticPathIntrinsicQuery(index, nodeBuiltinExport),
     nodeBuiltinExport,
     browserWindowReceiver: (node, site, suffix) =>
@@ -215,6 +207,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     electronCandidateAppPathChangePossible:
       electronIdentity.candidateMayChangeAppPath,
     rpcScan: createJavaScriptRpcScan(source, receivers.rpcClientRoots, index),
+    clientSdkScan: createJavaScriptClientSdkScan(source, index),
     expressionShapes: createSemanticExpressionShapeResolver(bindings),
   };
   const routeScan = yield* JavaScriptRouteScan.createSteps(
@@ -265,7 +258,6 @@ function* traverseStaticSourceSteps(
   routeScan: JavaScriptRouteScan,
 ): Generator<void, void> {
   yield* traverseJavaScriptAstSteps(file, {
-    // Code that never runs under the bundler convention yields no findings.
     skip: (node) => findings.accumulator.unusedFactoryDefaults.has(node),
     enter: (node, parent) => {
       findings.accumulator.visitedNodes += 1;
@@ -276,6 +268,7 @@ function* traverseStaticSourceSteps(
     },
   });
   yield* finishRpcScanSteps(findings);
+  yield* finishClientSdkScanSteps(findings);
 }
 
 const finalizeStaticAnalysis = (
@@ -416,6 +409,17 @@ const finalizeStaticAnalysis = (
     ),
     source_map_urls: accumulator.sourceMaps,
     vendors: detectVendors(source),
+    ...(accumulator.sdkClients.length > 0
+      ? { sdk_clients: accumulator.sdkClients }
+      : {}),
+    ...(accumulator.deferredSdkCalls.length > 0
+      ? {
+          deferred_sdk_calls: finalizeLocatedFindings(
+            accumulator.deferredSdkCalls,
+            accumulator.moduleRangeIndex,
+          ),
+        }
+      : {}),
     electron: {
       ...(accumulator.appPathChanges.length > 0
         ? {
@@ -515,4 +519,5 @@ const inspectNode = (
       specifier: stringValue(node.source),
     });
   inspectRpcNode(node, findings);
+  inspectClientSdkNode(node, findings);
 };

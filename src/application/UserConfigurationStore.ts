@@ -47,7 +47,6 @@ import {
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import { userConfigFilePath } from "./UserConfigurationLocation.js";
 
-// Keep exact failed-close owners available for subsequent reads or edits.
 const resources = new ArtifactResourceScope();
 type ConfigSnapshot = Awaited<ReturnType<typeof readRegularFileTextSnapshot>>;
 type FileErrorOptions = ConstructorParameters<typeof ConfigurationError>[1];
@@ -95,7 +94,6 @@ const configReadFailure = (
   return failure;
 };
 
-/** Read one stable snapshot, including the mode and identity used by an edit. */
 const readConfigSnapshot = async (
   path: string,
   symlinks: "follow" | "reject",
@@ -122,7 +120,6 @@ const parseConfigSnapshot = (
   return err(configFileError(path, detail, { cause: result.error }));
 };
 
-/** Read validated saved values independently of the environment that can override them. */
 export const loadUserConfigurationDefaults = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
@@ -132,7 +129,6 @@ export const loadUserConfigurationDefaults = async (
   return input.ok ? parseConfigSnapshot(path, input.value) : input;
 };
 
-/** Resolve saved settings once for a production invocation. */
 export const loadUserConfiguration = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
@@ -331,7 +327,17 @@ const reviseConfig = async (
   return ok({ settings: next, removed });
 };
 
-/** Apply a complete edit under one cross-process lock. */
+export const invalidUserConfigRequest = (
+  settings: ConfigurationError["settings"],
+  cause?: ConfigurationError,
+): ConfigurationError =>
+  new ConfigurationError("Invalid rea config request", {
+    settings,
+    cause,
+    remediationAction:
+      "Run rea config --help, then correct the options or values in your rea config command and retry.",
+  });
+
 export const updateUserConfig = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   settings: UserSettings,
@@ -340,11 +346,15 @@ export const updateUserConfig = async (
 ): Promise<UserConfigEdit> => {
   const path = userConfigFilePath(environment, platform);
   const checked = parseUserConfig(settings);
-  if (!checked.ok) throw checked.error;
-  if (remove.some((name) => Object.hasOwn(settings, name)))
-    throw configFileError(
-      path,
-      "a setting cannot be set and unset in the same edit",
+  if (!checked.ok)
+    throw invalidUserConfigRequest(checked.error.settings, checked.error);
+  const conflicts = remove.filter((name) => Object.hasOwn(settings, name));
+  if (conflicts.length > 0)
+    throw invalidUserConfigRequest(
+      conflicts.map((setting) => ({
+        setting,
+        constraint: "a setting cannot be set and unset in the same edit",
+      })),
     );
 
   if (resources.hasPending) {

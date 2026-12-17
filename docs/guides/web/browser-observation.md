@@ -136,9 +136,11 @@ correspondence merely from their different retained registrations.
 - By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
 
 Target discovery returns the complete eligible target array in one result.
-Browser pages must have a supported HTTP(S) URL, match any requested exact-origin
-filter, and have a validated CDP transport. Otherwise allowed pages without a
-validated transport are excluded and reported in the result limitations.
+Browser pages must have a supported HTTP(S) URL that matches any requested
+exact-origin filter, or a `file:` URL that names a path in `allowed_file_paths`
+(see [Local file pages](#local-file-pages)), and a validated CDP transport.
+Otherwise allowed pages without a validated transport are excluded and reported
+in the result limitations.
 
 ## Changed regions
 
@@ -237,11 +239,14 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
@@ -254,6 +259,39 @@ Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
 estimate; the budget does not promise a bound on total process memory.
+
+## Local file pages
+
+`list_browser_targets` and `capture_web_screenshot` exclude `file:` pages
+(`excluded.unsupported_url`) unless the caller names each file in
+`allowed_file_paths` (`--allowed-file-paths`). A path must be absolute and
+normalized, and it matches a page only when the page URL names that exact file;
+the URL's query and fragment do not matter, and a URL with a host, such as
+`file://server/share/page.html`, never matches. Allowed file pages report the
+origin `file://`. HTTP(S) pages keep their own `allowed_origins` scope beside
+them.
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html --json
+rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
+  --allowed-file-paths /Users/me/site/index.html --json
+```
+
+A capture of a file page records `document_file` with the path, SHA-256 and
+size of the companion file in REA's local filesystem, read after the capture.
+The browser may use a different filesystem, even through a loopback CDP
+endpoint. This digest does not prove which bytes the browser loaded.
+A change to the file between page load and hashing is not detected. A file REA cannot read, or a path that is
+not a regular file such as a named pipe, leaves the digest `null` with a
+limitation; REA does not wait on a pipe. A file that grows, shrinks or is
+replaced while it is hashed also leaves the digest `null`. If closing the file
+fails after hashing, the digest is kept, a limitation says so, and the browser
+provider closes the file again when it shuts down. Cancelling while the file is hashed
+returns the cancellation with the finished screenshot as its
+`partial_observation`. Navigating to a file that was not allowed during
+capture is refused like leaving the origin scope. Other browser operations
+still exclude `file:` pages.
 
 Electron `file://` pages use a separate provider and target boundary; see [electron-observation.md](../javascript/electron-observation.md).
 
@@ -343,10 +381,14 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, `inspect_electron_page`, and
+  `capture_browser_scenario` connect mode accept a browser socket.
+- Website runtime attribution, Electron tools, and scenario connect mode open
+  their own browser sockets for each call and close them when the call ends, so
+  Chrome may ask you to approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on

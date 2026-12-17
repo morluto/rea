@@ -1172,10 +1172,16 @@ complete observation.
   An unreadable adopted-protocol sublist leaves its class, category or
   `objc_protocol_records` entry available with partial decode status and
   `protocol_list_unreadable`. Independently decoded metadata and every
-  readable protocol name remain available; an empty partial list does not
-  establish that its owner adopts no protocols. Existing list and record
-  limits remain in effect. Reader v3 uses a new analysis profile; snapshots
-  bound to reader v2 are incompatible and must be regenerated for this recovery.
+  readable protocol name remain available, including entries after an
+  unreadable slot. Bound list pointers and entries report their external symbol
+  and affected slots without creating a local protocol record. Repeated bindings
+  group by the complete symbol; diagnostic display quotes at most 256 source
+  UTF-16 units and retains at most 8,192 units per list, explicitly marking
+  omitted text. Those display bounds do not stop independent entry reads or
+  alter the source artifact. An empty partial list does not establish that its
+  owner adopts no protocols. Existing list and record limits remain in effect.
+  Reader v9 uses a new analysis profile; snapshots bound to earlier reader
+  profiles must be regenerated.
   The byte reader holds the whole selected file in memory, so it admits files up
   to 64 MiB / 67108864 bytes by default. Select a larger budget with
   `max_input_bytes` (CLI `--max-input-bytes`), at most 1 GiB / 1073741824
@@ -1221,6 +1227,20 @@ complete observation.
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
   the field's type, so its size is reported as unknown too.
+  The `objc_class_list` facet states which classes the image lists, apart from
+  how fully each one decodes. `examined` counts `__objc_classlist` slots and
+  `decoded` the established non-meta classes. It is partial with
+  `max_records_reached` when the record budget may have skipped a listed
+  class, `class_objects_unreadable` when a listed class object could not be
+  read, `class_list_slots_unresolved` when a slot is bound to another image's
+  symbol or its fixups are unknown, and `class_roles_unknown` when a listed
+  object's own class_ro_t and the path that first reached it disagree on
+  whether it is a metaclass; such a row has a null `is_meta_class`.
+  Class and protocol rows read from their image's own list carry
+  `list_membership`: `established` when any slot resolves to the record in this
+  image, `unresolved` when only slots whose fixups are unknown name it (its
+  bytes are read from their stored words). Records reached otherwise, such as
+  metaclasses and adopted protocols, carry no membership.
   Metadata strings are read to their NUL terminator within the image's file
   mappings. Strings shorter than 4,096 bytes have no further allowance.
   Longer strings share 4,096 characters per `max_records`: a record whose
@@ -1329,8 +1349,49 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
-`get_objc_classes` keeps names from the provider inventory. It coalesces rows
-only when their exact selected-image pointer slots decode to the same class
+`get_objc_classes` keeps names from the provider inventory and, for a Mach-O
+target with proven matching identity, reads the non-meta classes that the
+selected image's own `__objc_classlist` decodes. Those rows carry the runtime
+class name, such as a Swift `@objc` class's `_TtC…` name, so a stripped image
+without class labels still lists its classes; the literal filter applies to
+that name.
+
+Decoded classes carry the virtual addresses the image file declares. They join
+`classes`, at addresses no class label names, only when the analysis provider
+states that its program keeps those declared addresses: Ghidra does for a thin
+Mach-O that REA imported itself or restored from its own checkpoint. A
+selected Ghidra project may be rebased, a universal slice also needs the
+provider's own slice selection, and Hopper, IDA and Kuna do not state it
+because REA has not verified the base they load the image at. In those cases `file_declared_classes` lists each decoded class
+as `name` and `file_declared_address`, apart from `classes` and without
+deduplication against labels, because the program address of that class is
+unknown.
+
+`class_list_coverage` reports how much of the class list the metadata reader
+examined, separately from `identity_coverage`. `examined` counts class-list
+slots and `decoded` the established non-meta classes. Its status is:
+
+- `complete` when every listed class was found;
+- `partial`, with the reasons of the `objc_class_list` facet above:
+  `max_records_reached`, `class_objects_unreadable`,
+  `class_list_slots_unresolved` (a class read only from such slots' stored
+  words has `list_membership: "unresolved"`, is not listed here and is not
+  counted in `decoded`) and `class_roles_unknown`;
+- `unsupported` when no reader can decode the image;
+- `unknown` when the list was not read for the analyzed image, including a
+  universal file whose slice the reader read is not proven to be the selected
+  slice: its file range and raw CPU type and subtype must match, as must any
+  slice the names provider committed;
+- `not_applicable` for other formats.
+
+A filtered result with partial or unknown coverage does not establish that a
+class is absent. When the reader's input budget refuses a large image, the
+class labels are still returned, `class_list_coverage.failure` carries the
+refusal and its recovery, and `max_input_bytes` on `get_objc_classes` raises
+the budget as it does for `inspect_native_dispatch_metadata`. Cancellation,
+integrity and cleanup failures remain errors.
+
+`get_objc_classes` coalesces label rows only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
 the implicit weak-lookup ordinal `-3` until an opcode supplies another ordinal. A literal filter is
 applied to the original names before that join; if the filter selects only an
@@ -1415,10 +1476,12 @@ The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
 at most 2,048 pixels and captured only for the selected window. On macOS, REA
-compiles one owned helper per scenario, removes its temporary compiler cache
-and stops its helper on cancellation; on Windows, REA runs each capture inside
-a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
-terminate even a hung capture without abandoning host resources. REA does not
+uses the [packaged UI helper](../runtime/process-capture.md#finalization-interval)
+when available. Otherwise it compiles one helper per scenario and removes the
+temporary compiler cache on cleanup. Both paths stop the helper on cancellation.
+On Windows, REA runs each capture inside a Job-Object-owned worker process so
+cancellation and `native_ui_deadline_ms` terminate even a hung capture
+without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
@@ -1912,8 +1975,10 @@ elements. Real character references expand outside CDATA; integer and date
 literals use raw source text.
 Integers beyond the exact range of a JSON number are reported with the original
 decimal text as `{ "$plist_type": "integer", "decimal": "<exact digits>" }` when
-that source value can be associated unambiguously. Integral real values remain
-numbers. Colliding integer/real values, unclassified numbers, and malformed UID
+that source value can be associated unambiguously. Each binary integer is its
+own object with its exact value, so another number that rounds to the same
+value does not make it ambiguous. Integral real values remain numbers.
+Colliding XML integer/real values, unclassified numbers, and malformed UID
 markers remain decoded with an explicit precision limitation. The limitation
 also counts observed unsafe integer literals, including observations outside the
 selected object page. Incomplete supplemental metadata produces an explicit

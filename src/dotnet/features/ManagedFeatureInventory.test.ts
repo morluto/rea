@@ -144,7 +144,6 @@ it("counts a malformed method body and keeps the rest of the inventory", () => {
 
 it("keeps a literal's metadata issue in coverage", () => {
   const bytes = featureAssembly();
-  // Clear the GUID literal's required terminal flag.
   const text = Buffer.from(FIXTURE_GUID, "utf16le");
   const at = bytes.indexOf(text) + text.length;
   expect(bytes[at]).toBe(1);
@@ -164,6 +163,28 @@ it("names a nested enum the same way in its definition and at its call sites", (
   });
 });
 
+it("lists the enums of a core library, which defines System.Enum itself", () => {
+  const result = inventory(featureAssembly({ coreLibrary: true }));
+  expect(result.enums).toEqual([
+    {
+      type: "Demo.Mode",
+      token: "0x02000001",
+      underlying_type: "i4",
+      kind_name: true,
+      members: [
+        { name: "Simple", value: "0" },
+        { name: "Advanced", value: "5" },
+      ],
+      argument_sites: 2,
+    },
+  ]);
+  expect(result.enum_arguments).toMatchObject([
+    { enum: "Demo.Mode", defined_here: true, member: "Advanced" },
+    { enum: "External.Shade", defined_here: false, member: null },
+    { enum: "Demo.Mode", defined_here: true, member: "Simple" },
+  ]);
+});
+
 it("marks coverage partial when a callee signature references a missing TypeDef", () => {
   const result = inventory(featureAssembly({ brokenUseSignature: true }));
   expect(result.coverage).toEqual({
@@ -181,11 +202,8 @@ it("marks coverage partial when a callee signature references a missing TypeDef"
 });
 
 it("charges retained callee parameter caches against max_metadata_representation_bytes", () => {
-  // 80 distinct callees x 50 i4 parameters = 4000 cached slots (64 KiB retained)
-  // while each individual signature is small (~13 KiB transient) and emits no extra rows.
   const wide = featureAssembly({ wideCallees: { count: 80, params: 50 } });
   const narrow = featureAssembly({ wideCallees: { count: 80, params: 1 } });
-  // A budget that fits the narrow callees must reject the wide parameter cache.
   const budget = 95_000;
   expect(inventory(narrow, 1024, 1 << 20, budget).coverage.status).toBe(
     "complete",

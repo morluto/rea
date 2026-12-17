@@ -2,11 +2,6 @@ import { expect, it } from "vitest";
 
 import { invokeApktoolCli } from "../../support/cli/apktoolCli.js";
 
-/**
- * Locales the apktool input owner admits. The owner's own rejection message
- * advertises `b+zh+Hans+CN`, so the CLI cannot be narrower than this list
- * without refusing a caller-selected locale the decoding lane supports.
- */
 const OWNER_ADMITTED_LOCALES = [
   "de",
   "pt-BR",
