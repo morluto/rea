@@ -305,6 +305,8 @@
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
 
+- Publish the reconstruction readiness transcript as `readiness.log` alongside its JSON report.
+
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
 
 - Read existing pull request labels and linked-issue labels together to speed up automatic triage.
