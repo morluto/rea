@@ -165,11 +165,13 @@ const kindOf = (member: JsonValue | undefined, items: readonly JsonValue[]) => {
     : { key, value };
 };
 
-const memberCount = (items: readonly JsonValue[], kind?: Counted["kind"]) =>
-  items.filter(
-    (item) =>
-      kind === undefined || (isRecord(item) && item[kind.key] === kind.value),
-  ).length;
+const memberCount = (items: readonly JsonValue[], kind?: Counted["kind"]) => {
+  if (kind === undefined) return items.length;
+  let count = 0;
+  for (const item of items)
+    if (isRecord(item) && item[kind.key] === kind.value) count++;
+  return count;
+};
 
 const countOf = (
   file: string,
