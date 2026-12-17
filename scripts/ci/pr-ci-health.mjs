@@ -517,7 +517,9 @@ function matchExplicitPullAssociation(run, pull) {
   const headRepositoryId = positiveInteger(association.head?.repo?.id);
   const baseRepositoryId = positiveInteger(association.base?.repo?.id);
   const baseRef = association.base?.ref;
+  const headRef = association.head?.ref;
   if (
+    (typeof headRef === "string" && headRef !== pull.head.ref) ||
     (headRepositoryId !== null &&
       headRepositoryId !== pull.head.repositoryId) ||
     (baseRepositoryId !== null &&
