@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "./artifactComparison.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   artifactInventoryResultSchema,
@@ -162,6 +163,17 @@ it.each([
   },
 );
 
+it("reauthenticates an inventory whose caller can still change its contents", () => {
+  const { inventory, evidence } = relationInventory();
+  const source = Object.freeze({ ...evidence, normalized_result: inventory });
+  expect(compareArtifacts(source, evidence).status).toBe("unchanged");
+
+  inventory.manifest.edge_count += 1;
+  expect(() => compareArtifacts(source, evidence)).toThrow(
+    EvidenceIntegrityError,
+  );
+});
+
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",
   (partialSide) => {
@@ -251,6 +263,41 @@ it("compares complete relations when an unrelated node is omitted", () => {
       expectedPathChange("one.js", "changed", "relations"),
     ]),
   });
+});
+
+it("preserves producer facts when comparing otherwise identical relationships", () => {
+  const { inventory } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+  const producer: NonNullable<typeof edge.producer> = {
+    tool: "archive-reader",
+    arguments: ["one.js"],
+    tool_version: "1",
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  edge.producer = producer;
+  const left = commit(inventory);
+
+  edge.producer = {
+    effects: ["read"],
+    exit_code: 0,
+    executable_sha256: null,
+    tool_version: "1",
+    arguments: ["one.js"],
+    tool: "archive-reader",
+  };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([]);
+
+  edge.producer = { ...producer, arguments: ["--metadata", "one.js"] };
+  expect(compareArtifacts(left, commit(inventory)).changes).toEqual([
+    expectedPathChange("one.js", "changed", "relations"),
+  ]);
 });
 
 it("keeps a historical edge and its Evidence while reporting omitted coverage as unknown", () => {

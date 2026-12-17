@@ -24,7 +24,7 @@ import {
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "../domain/analysisResourceLimits.js";
 
-const VALID_SEED_BYTES = 8192;
+const VALID_SEED_BYTES = 16_384;
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err } from "../domain/result.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
