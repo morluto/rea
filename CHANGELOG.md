@@ -454,8 +454,6 @@
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
 
-- Run scheduled CI timing and failure reports on Linux ARM64 to reduce waits for an x64 runner.
-
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
 - Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
@@ -465,6 +463,8 @@
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
 
 - Include macOS-only test cases in CI when their platform checks use module constants or reverse the comparison. [#19851](https://github.com/morluto/rea/pull/19851). Thanks @2SinceJuly.
+
+- Run scheduled CI timing and failure reports on Linux ARM64 to reduce waits for an x64 runner.
 
 - Preserve unrelated files when rebuilding conformance fixtures and clear the previous manifest before a rebuild. [#19698](https://github.com/morluto/rea/issues/19698).
 
