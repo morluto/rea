@@ -2,7 +2,7 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createStubHopperProject } from "../../fixtures/hopperProjectFile.js";
@@ -29,6 +29,7 @@ import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
+import * as processEvidence from "../../../src/application/process/ProcessEvidence.js";
 import { createPromptCompletionSource } from "../../../src/server/promptCompletion.js";
 import {
   createFixtureProviderIdentity,
@@ -222,9 +223,15 @@ describe("guided prompt completion from investigation records", () => {
     if (!unknown.ok) throw unknown.error;
     const completion = createPromptCompletionSource(session, session);
 
+    const parses = vi.spyOn(processEvidence, "parseProcessCaptureEvidence");
+    onTestFinished(() => {
+      parses.mockRestore();
+    });
     expect(await completion.complete("capture", "ev_")).toEqual([
       PROCESS_CAPTURE_REFERENCE.evidence_id,
     ]);
+    expect(parses).toHaveBeenCalledTimes(2);
+    expect(parses).toHaveBeenCalledWith(invalidCapture);
     expect(await completion.complete("manifest", "agm_")).toEqual([
       inventory.manifest.manifest_id,
     ]);

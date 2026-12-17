@@ -7,7 +7,10 @@ import {
 } from "../domain/canonicalOrdering.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
-import { parseProcessCaptureEvidence } from "../application/process/ProcessEvidence.js";
+import {
+  matchesProcessCaptureWorkflow,
+  parseProcessCaptureEvidence,
+} from "../application/process/ProcessEvidence.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
 import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
@@ -176,12 +179,14 @@ const evidenceIdCandidates = (
   const exact = session.evidenceForAnalysis(prefix);
   const records = exact === undefined ? session.recordsForAnalysis() : [exact];
   const matches: string[] = [];
-  for (const record of records)
+  for (const record of records) {
+    if (kind === "capture" && !matchesProcessCaptureWorkflow(record)) continue;
     if (
       record.evidence_id.startsWith(prefix) &&
       (kind === "evidence" || parseProcessCaptureEvidence(record).ok)
     )
       matches.push(record.evidence_id);
+  }
   return matches.sort(compareUtf16Strings);
 };
 
