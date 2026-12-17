@@ -43,7 +43,8 @@ import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularF
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 
-const snapshotFixture = (): AnalysisSnapshot => {
+const snapshotFixture = (text = "unicode"): AnalysisSnapshot => {
+  const payload = { name: "main", "😀": { "\uE000": text } };
   const target = snapshotTarget(TARGET);
   const binding = snapshotBinding(PROFILE);
   const entry = createAnalysisSnapshotEntry({
@@ -52,29 +53,25 @@ const snapshotFixture = (): AnalysisSnapshot => {
     operation: "address_name",
     parameters: { address: "0x1000" },
     execution: snapshotExecution(
-      createAnalysisExecution(
-        { name: "main", "😀": { "\uE000": "unicode" } },
-        PROVIDER,
-        {
-          analysisProfile: PROFILE,
-          rawResult: { name: "main", "😀": { "\uE000": "unicode" } },
-          subject: {
-            path: TARGET.path,
-            sha256: TARGET.sha256,
-            format: TARGET.format,
-            ...(TARGET.architecture === undefined
-              ? {}
-              : { architecture: TARGET.architecture }),
-          },
+      createAnalysisExecution(payload, PROVIDER, {
+        analysisProfile: PROFILE,
+        rawResult: payload,
+        subject: {
+          path: TARGET.path,
+          sha256: TARGET.sha256,
+          format: TARGET.format,
+          ...(TARGET.architecture === undefined
+            ? {}
+            : { architecture: TARGET.architecture }),
         },
-      ),
+      }),
     ),
   });
   const evidence = createEvidence(TARGET, PROVIDER, {
     operation: "address_name",
     parameters: { address: "0x1000" },
-    result: { name: "main", "😀": { "\uE000": "unicode" } },
-    rawResult: { name: "main", "😀": { "\uE000": "unicode" } },
+    result: payload,
+    rawResult: payload,
     analysisProfile: PROFILE,
   });
   const snapshot: AnalysisSnapshot = {
@@ -130,6 +127,21 @@ describe("analysis snapshots: persistence", () => {
     close.mockRestore();
     expect(await session.close()).toEqual({ ok: true, value: null });
     expect(await session.status()).toMatchObject({ cleanup_pending: false });
+  });
+
+  it("writes multi-part snapshots with exact canonical bytes and receipt length", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-snapshot-streamed-write-",
+    );
+    const path = join(directory, "analysis.json");
+    const snapshot = snapshotFixture("x".repeat(8191) + "😀é\n".repeat(16_384));
+    const expected = Buffer.from(`${canonicalize(snapshot)}\n`, "utf8");
+    const written = await withArtifactResourceScope((resources) =>
+      writeAnalysisSnapshot(snapshot, path, false, resources),
+    );
+    if (!written.ok) throw written.error;
+    expect(written.value).toEqual({ path, bytes: expected.length });
+    expect((await readFile(path)).equals(expected)).toBe(true);
   });
 
   it("writes canonical private v2 JSON and rejects changed query identity", async () => {

@@ -50,6 +50,20 @@ it("counts refusals whose only recovery is authored prose", () => {
   expect(fixedCeilingFacts(owned, PATH).authoredOnlyRefusals).toBe(0);
 });
 
+it("distinguishes forwarded listener recovery from authored budget prose", () => {
+  const listener =
+    'new AnalysisResourceConstraintError(op, "transport", m, {}, { cause, remediationAction: cause.remediationAction, diagnostics: { listener_failure: { kind: failure.kind }, listener_phase: cause.phase } });';
+  expect(fixedCeilingFacts(listener, PATH).authoredOnlyRefusals).toBe(0);
+  const authored = [
+    listener.replace("cause.remediationAction", '"Raise max_bytes."'),
+    listener.replace("cause.remediationAction", "unrelated.remediationAction"),
+    listener.replace("listener_phase", "other_phase"),
+    listener.replace('"transport"', '"memory"'),
+    'new AnalysisResourceConstraintError(op, "transport", m, {}, { remediationAction: "Raise max_bytes." });',
+  ].join("\n");
+  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(5);
+});
+
 it("requires every declaration to be registered with a class and reason", () => {
   const declarations = new Map([
     [

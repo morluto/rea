@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable } from "node:stream";
 
 import { Budget } from "../domain/budget.js";
@@ -71,7 +72,7 @@ export class UefiArtifactReader implements ArtifactReader {
         "UEFI flash image reader is closed",
       );
     await this.#verifySource(source);
-    if (signal?.aborted === true)
+    if (isAborted(signal))
       throw new ArtifactReaderFailure(
         "cancelled",
         "UEFI entry scan cancelled",
@@ -284,7 +285,7 @@ export class UefiArtifactReader implements ArtifactReader {
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
-    if (signal?.aborted === true)
+    if (isAborted(signal))
       return Promise.reject(
         new ArtifactReaderFailure(
           "cancelled",
@@ -350,7 +351,7 @@ export class UefiArtifactReader implements ArtifactReader {
           `UEFI FFS size disagrees with the mapped header: ${entry.path}`,
           { integrityCheck: "declared-size" },
         );
-      if (signal?.aborted)
+      if (isAborted(signal))
         return new ArtifactReaderFailure(
           "cancelled",
           "UEFI flash image read cancelled",
@@ -473,7 +474,7 @@ export class UefiArtifactReader implements ArtifactReader {
     );
     let bytesRead = 0;
     while (bytesRead < buffer.length) {
-      if (signal?.aborted === true)
+      if (isAborted(signal))
         throw new ArtifactReaderFailure(
           "cancelled",
           "UEFI flash image read cancelled",
