@@ -103,7 +103,7 @@ jobs:
           path: ${{ runner.temp }}/codex-registration-failure.json
   opencode-windows-native:
     name: Build OpenCode Windows runtime controls
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,7 +145,6 @@ jobs:
           name: opencode-windows-native-controls
           path: native/windows/build/
       - run: corepack npm run verify:windows-native:artifact
-      - run: corepack npm run build:cached
       - name: Install and exercise the exact-head package
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

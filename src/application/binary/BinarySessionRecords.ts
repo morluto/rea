@@ -284,6 +284,7 @@ export abstract class BinarySessionRecords {
         : evidenceBundleForTarget(
             this.#records.immutableEvidenceBundle(),
             target.sha256,
+            "immutable",
           ),
       ownership,
     );
@@ -556,6 +557,10 @@ export abstract class BinarySessionRecords {
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
     return this.#records.listUnknownsPage(query);
+  }
+
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    return this.#records.listUnresolvedUnknownIds(prefix);
   }
 
   verifyUnknownResolution(unknownId: string): Result<

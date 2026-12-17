@@ -138,7 +138,7 @@ it("requires complete inventories, known mergeability, and immutable head identi
 });
 
 it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous branch identities", () => {
-  const pull = validPull();
+  const pull = { ...validPull(), base: { ref: "main", repositoryId: 11 } };
   const matchSingleHead = (candidate: PrCiWorkflowRun) =>
     matchRunToPullRequest({
       run: candidate,
@@ -168,6 +168,58 @@ it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous bran
     ).kind,
   ).toBe("none");
 
+  const exact = {
+    number: pull.number!,
+    head: { sha: headSha, repo: { id: pull.head.repositoryId } },
+  };
+  const stale = { number: pull.number!, head: { sha: "c".repeat(40) } };
+  for (const associations of [
+    [exact, stale],
+    [stale, exact],
+  ])
+    expect(matchSingleHead(run({ pull_requests: associations })).kind).toBe(
+      "ambiguous",
+    );
+  expect(
+    matchSingleHead(
+      run({
+        pull_requests: [{ number: pull.number!, head: { repo: { id: 999 } } }],
+      }),
+    ).kind,
+  ).toBe("none");
+  const partial = {
+    number: pull.number!,
+    head: { repo: { id: pull.head.repositoryId } },
+    base: { ref: pull.base.ref, repo: { id: pull.base.repositoryId } },
+  };
+  expect(matchSingleHead(run({ pull_requests: [partial] }))).toEqual({
+    kind: "match",
+    basis: "event_unique_head_ref_and_repository_id",
+  });
+  for (const base of [
+    { ...partial.base, ref: "other-base" },
+    { ...partial.base, repo: { id: 999 } },
+  ]) {
+    for (const association of [partial, exact]) {
+      const conflicting = { ...association, base };
+      expect(matchSingleHead(run({ pull_requests: [conflicting] })).kind).toBe(
+        "none",
+      );
+    }
+  }
+  for (const association of [partial, exact]) {
+    const withRef = (ref: string) => ({
+      ...association,
+      head: { ...association.head, ref },
+    });
+    expect(
+      matchSingleHead(run({ pull_requests: [withRef("different-branch")] }))
+        .kind,
+    ).toBe("none");
+    expect(
+      matchSingleHead(run({ pull_requests: [withRef("feature")] })).kind,
+    ).toBe("match");
+  }
   const branchRun = run({ pull_requests: [] });
   expect(
     matchRunToPullRequest({
@@ -457,69 +509,123 @@ it.each([
   },
 );
 
-it("public CLI uses only GET and produces a report from fixture GitHub responses", async () => {
-  const fixture = await createFixture();
-  const ghCalls = join(fixture.directory, "gh-calls.jsonl");
-  const ghResponse = join(fixture.directory, "gh-response.json");
-  const fakeGh = join(fixture.fakeBin, "gh");
-  await writeFile(
-    ghResponse,
-    JSON.stringify([
-      [rawPull(51, { mergeable: true, created_at: new Date().toISOString() })],
-      { total_count: 0, workflow_runs: [] },
-    ]),
-  );
-  await writeFile(
-    fakeGh,
-    `#!/usr/bin/env node\nconst fs=require("node:fs");\nconst args=process.argv.slice(2);\nfs.appendFileSync(process.env.CI_GH_CALLS, JSON.stringify(args)+"\\n");\nif(args[0]!=="api"||args[1]!=="--method"||args[2]!=="GET")process.exit(41);\nconst page=Number(new URL("https://fixture.invalid/"+args.at(-1)).searchParams.get("page"));\nconst responses=JSON.parse(fs.readFileSync(process.env.CI_GH_RESPONSE,"utf8"));\nprocess.stdout.write(JSON.stringify(responses[page===1&&args.at(-1).includes("/pulls?")?0:1]));\n`,
-  );
-  await chmod(fakeGh, 0o755);
-  const outputDirectory = join(fixture.directory, ".cache", "ci-pr-health");
-  await executeWorkflowFixture(process.execPath, [reporter], {
-    cwd: fixture.directory,
-    env: {
-      ...process.env,
-      PATH: `${fixture.fakeBin}${delimiter}${process.env.PATH ?? ""}`,
-      CI_REPOSITORY: "owner/rea",
-      CI_REPOSITORY_ID: "11",
-      CI_DEFAULT_BRANCH: "main",
-      CI_PR_HEALTH_DIRECTORY: outputDirectory,
-      CI_GH_CALLS: ghCalls,
-      CI_GH_RESPONSE: ghResponse,
-    },
-  });
-  const calls = (await readFile(ghCalls, "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(calls).toHaveLength(2);
-  expect(
-    calls.every(
-      (args: string[]) => args[1] === "--method" && args[2] === "GET",
-    ),
-  ).toBe(true);
-  const report = JSON.parse(
-    await readFile(join(outputDirectory, "report.json"), "utf8"),
-  );
-  expect(report.pullRequests[0].ci.category).toBe("missing");
-  await expect(
-    readFile(join(outputDirectory, "summary.md"), "utf8"),
-  ).resolves.toContain("missing");
-});
+it.each([
+  { scenario: "complete", rateLimited: false, category: "missing" },
+  { scenario: "rate limited", rateLimited: true, category: "deferred" },
+])(
+  "public CLI uses only GET and preserves the $scenario report",
+  async ({ rateLimited, category }) => {
+    const fixture = await createFixture();
+    const ghCalls = join(fixture.directory, "gh-calls.jsonl");
+    const ghResponse = join(fixture.directory, "gh-response.json");
+    const fakeGh = join(fixture.fakeBin, "gh");
+    const rateLimitReset = Math.floor(Date.now() / 1_000) + 60;
+    await writeFile(
+      ghResponse,
+      JSON.stringify([
+        {
+          headers: ["HTTP/2.0 200 OK"],
+          body: [
+            rawPull(51, {
+              mergeable: rateLimited ? null : true,
+              created_at: new Date().toISOString(),
+            }),
+          ],
+        },
+        rateLimited
+          ? {
+              headers: [
+                "HTTP/2.0 403 Forbidden",
+                "X-RateLimit-Remaining: 0",
+                "X-RateLimit-Reset: " + String(rateLimitReset),
+              ],
+              body: { message: "API rate limit exceeded for fixture" },
+              exitCode: 1,
+            }
+          : {
+              headers: ["HTTP/2.0 200 OK"],
+              body: { total_count: 0, workflow_runs: [] },
+            },
+      ]),
+    );
+    await writeFile(
+      fakeGh,
+      `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(process.env.CI_GH_CALLS, JSON.stringify(args) + "\\n");
+if (args[0] !== "api" || args[1] !== "--method" || args[2] !== "GET") process.exit(41);
+const endpoint = args.at(-1);
+const page = Number(new URL("https://fixture.invalid/" + endpoint).searchParams.get("page"));
+const responses = JSON.parse(readFileSync(process.env.CI_GH_RESPONSE, "utf8"));
+const response = responses[page === 1 && endpoint.includes("/pulls?") ? 0 : 1];
+if (args.includes("--include")) process.stdout.write(response.headers.join("\\r\\n") + "\\r\\n\\r\\n");
+process.stdout.write(JSON.stringify(response.body));
+process.exitCode = response.exitCode ?? 0;
+`,
+    );
+    await chmod(fakeGh, 0o755);
+    const outputDirectory = join(fixture.directory, ".cache", "ci-pr-health");
+    await executeWorkflowFixture(process.execPath, [reporter], {
+      cwd: fixture.directory,
+      env: {
+        ...process.env,
+        PATH: `${fixture.fakeBin}${delimiter}${process.env.PATH ?? ""}`,
+        CI_REPOSITORY: "owner/rea",
+        CI_REPOSITORY_ID: "11",
+        CI_DEFAULT_BRANCH: "main",
+        CI_PR_HEALTH_DIRECTORY: outputDirectory,
+        CI_GH_CALLS: ghCalls,
+        CI_GH_RESPONSE: ghResponse,
+      },
+    });
+    const calls = (await readFile(ghCalls, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(calls).toHaveLength(2);
+    expect(
+      calls.every(
+        (args: string[]) => args[1] === "--method" && args[2] === "GET",
+      ),
+    ).toBe(true);
+    const report = JSON.parse(
+      await readFile(join(outputDirectory, "report.json"), "utf8"),
+    );
+    expect(report.pullRequests).toMatchObject([
+      { number: 51, ci: { category } },
+    ]);
+    expect(report.scan.status).toBe(rateLimited ? "partial" : "complete");
+    if (rateLimited) {
+      expect(report.scan.errors).toContain("github_api_rate_limited");
+      expect(report.counts.missing).toBe(0);
+    }
+    await expect(
+      readFile(join(outputDirectory, "summary.md"), "utf8"),
+    ).resolves.toContain(category);
+  },
+);
 
-it("rejects non-GET methods before launching the GitHub client", async () => {
+it("enforces the GitHub transport method and rate-limit cooldown", async () => {
   const fixture = await createFixture();
-  const marker = join(fixture.directory, "gh-invoked");
   const preload = join(fixture.directory, "watch-gh.cjs");
   await writeFile(
     preload,
-    `const fs = require("node:fs");
-const util = require("node:util");
+    `const util = require("node:util");
 const child = require("node:child_process");
+globalThis.ghFixture = { requests: [], failure: null };
 child.execFile = () => { throw new Error("Unexpected callback invocation"); };
-child.execFile[util.promisify.custom] = async () => {
-  fs.appendFileSync(process.env.CI_GH_CALLS, "called\\n");
-  return { stdout: "{}", stderr: "" };
+child.execFile[util.promisify.custom] = async (command, args) => {
+  const fixture = globalThis.ghFixture;
+  fixture.requests.push([command, ...args]);
+  if (fixture.failure) {
+    const error = new Error("GitHub fixture rejected the request");
+    error.stdout = fixture.failure;
+    error.stderr = fixture.diagnostic;
+    throw error;
+  }
+  if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
+  return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
 require("node:module").syncBuiltinESMExports();
 `,
@@ -537,16 +643,103 @@ require("node:module").syncBuiltinESMExports();
       "-e",
       `
       import assert from "node:assert/strict";
-      import { createGhApiRequest } from ${JSON.stringify(transport)};
-      const request = createGhApiRequest();
-      const budget = { requests: 0, startedAt: Date.now(), limitMs: 10_000 };
-      await assert.rejects(request("POST", "repos/owner/rea/pulls", budget), /read-only GET/);
-      await request("GET", "repos/owner/rea/pulls", budget);
+      import { createGhApiRequest, createGhReportingClient } from ${JSON.stringify(transport)};
+      const start = 100_000;
+      const budget = { requests: 0, startedAt: start, limitMs: 120_000 };
+      const endpoint = "repos/owner/rea/pulls";
+      const gh = globalThis.ghFixture;
+      await assert.rejects(createGhApiRequest({ now: () => start })("POST", endpoint, budget), /read-only GET/);
+      assert.equal(gh.requests.length, 0);
+      const scenarios = [
+        ["secondary retry time", "429 Too Many Requests", ["Retry-After: 7"], "Slow down", 7_000],
+        ["absolute retry time", "429 Too Many Requests", ["Retry-After: Thu, 01 Jan 1970 00:03:10 GMT"], "Slow down", 90_000],
+        ["reset after absolute retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 115", "Retry-After: Thu, 01 Jan 1970 00:01:50 GMT"], "Slow down", 15_000],
+        ["primary reset", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105"], "API rate limit exceeded", 5_000],
+        ["later of reset and retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "Retry-After: 3"], "API rate limit exceeded", 5_000],
+        ["invalid headers", "403 Forbidden", ["Retry-After: soon", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 99"], "API rate limit exceeded", 60_000],
+        ["missing headers", "429 Too Many Requests", [], "Slow down", 60_000],
+        ["ordinary forbidden", "403 Forbidden", ["X-RateLimit-Remaining: 9"], "Resource not accessible", 0],
+      ];
+      for (const [name, status, headers, message, delay] of scenarios) {
+        let now = start;
+        const request = createGhApiRequest({ now: () => now });
+        gh.requests.length = 0;
+        gh.failure = ["HTTP/2.0 " + status, ...headers, "", JSON.stringify({ message })].join("\\r\\n");
+        await assert.rejects(
+          request("GET", endpoint, budget),
+          delay ? /github_api_rate_limited/ : /GitHub fixture rejected/,
+          name,
+        );
+        gh.failure = null;
+        if (delay) {
+          now += delay - 1;
+          await assert.rejects(request("GET", endpoint, budget), /github_api_rate_limited/, name);
+          assert.equal(gh.requests.length, 1, name);
+          now += 1;
+        }
+        assert.deepEqual(await request("GET", endpoint, budget), { ok: true }, name);
+        const command = ["gh", "api", "--method", "GET", "--include", endpoint];
+        assert.deepEqual(gh.requests, [command, command], name);
+      }
+
+      let now = start;
+      const client = createGhReportingClient({ now: () => now });
+      const heads = () => client.apiHeadLookup("owner/rea", ["topic"], budget);
+      const pulls = () => client.apiRequest("GET", endpoint, budget);
+      gh.requests.length = 0;
+      gh.failure = ["HTTP/2.0 429 Too Many Requests", "Retry-After: 2", "", "{}"].join("\\r\\n");
+      await assert.rejects(pulls(), /github_api_rate_limited/);
+      gh.failure = null;
+      await assert.rejects(heads(), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      now += 2_000;
+      assert.deepEqual(await heads(), { data: {} });
+      gh.failure = "{}";
+      gh.diagnostic = "gh: API rate limit exceeded (HTTP 403)";
+      await assert.rejects(heads(), /github_api_rate_limited/);
+      gh.failure = null;
+      await assert.rejects(pulls(), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 3);
+      assert.deepEqual(await createGhApiRequest({ now: () => now })("GET", endpoint, budget), { ok: true });
+      now += 60_000;
+      assert.deepEqual(await pulls(), { ok: true });
+
+      now = start;
+      const partial = createGhReportingClient({ now: () => now });
+      gh.requests.length = 0;
+      gh.graphql = { data: { repository: null }, errors: [{ type: "RATE_LIMITED" }] };
+      await assert.rejects(partial.apiHeadLookup("owner/rea", ["topic"], budget), /github_api_rate_limited/);
+      gh.graphql = undefined;
+      await assert.rejects(partial.apiRequest("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      now += 60_000;
+      assert.deepEqual(await partial.apiRequest("GET", endpoint, budget), { ok: true });
+
+      for (const [error, throttled] of [
+        [{ type: "RATE_LIMITED", message: "Request delayed" }, true],
+        [{ message: "You have exceeded a secondary rate limit." }, true],
+        [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }, false],
+      ]) {
+        now = start;
+        const scoped = createGhReportingClient({ now: () => now });
+        gh.requests.length = 0;
+        gh.failure = JSON.stringify({ data: null, errors: [error] });
+        gh.diagnostic = "gh: " + error.message;
+        await assert.rejects(scoped.apiHeadLookup("owner/rea", ["topic"], budget),
+          throttled ? /github_api_rate_limited/ : /GitHub fixture rejected/);
+        gh.failure = null;
+        if (throttled) {
+          await assert.rejects(scoped.apiRequest("GET", endpoint, budget), /github_api_rate_limited/);
+          assert.equal(gh.requests.length, 1);
+          now += 60_000;
+        }
+        assert.deepEqual(await scoped.apiRequest("GET", endpoint, budget), { ok: true });
+        assert.equal(gh.requests.length, 2);
+      }
     `,
     ],
-    { cwd: fixture.directory, env: { ...process.env, CI_GH_CALLS: marker } },
+    { cwd: fixture.directory },
   );
-  expect(await readFile(marker, "utf8")).toBe("called\n");
 });
 
 function validPull(overrides: Partial<PrCiPullRequest> = {}): PrCiPullRequest {
@@ -864,6 +1057,9 @@ it.each([
   ["an unidentified run", 2, [{ status: "completed" }]],
   ["an uncoercible ID", 2, [{ id: { toString: null } }]],
   ["a boolean ID", 2, [{ id: true }]],
+  ["an exponent ID", 2, [{ id: "8e1" }]],
+  ["a hexadecimal ID", 2, [{ id: "0x50" }]],
+  ["a whitespace-padded ID", 2, [{ id: " 80 " }]],
   ["a malformed total", null, []],
 ] as const)(
   "retains the observed run when the response has %s",
@@ -890,6 +1086,95 @@ it.each([
       runs: [{ id: 77 }],
     });
     expect(report.scan.workflowRunInventoryComplete).toBe(false);
+  },
+);
+
+it.each([
+  [
+    "an exact association with an invalid base ID",
+    { associatedSha: headSha, baseId: "0x47" },
+  ],
+  ["a partial association with an invalid base ID", { baseId: "0x47" }],
+  ["a partial association with an invalid head ID", { headId: "0x47" }],
+  [
+    "a stale explicit head SHA",
+    { associatedSha: mergeSha, baseId: "0x47", excluded: true },
+  ],
+  [
+    "a known foreign exact run repository",
+    { associatedSha: headSha, baseId: "0x47", runHeadId: 999, excluded: true },
+  ],
+  [
+    "a known foreign fallback run repository",
+    { baseId: "0x47", runHeadId: 999, excluded: true },
+  ],
+] as const)(
+  "classifies a malformed association with %s",
+  async (
+    _,
+    scenario: {
+      associatedSha?: string;
+      baseId?: string | number;
+      headId?: string | number;
+      runHeadId?: number;
+      excluded?: boolean;
+    },
+  ) => {
+    const {
+      associatedSha,
+      baseId = 11,
+      headId = 73,
+      runHeadId = 73,
+      excluded = false,
+    } = scenario;
+    const previousFailure = {
+      ...run({
+        id: 76,
+        run_attempt: 1,
+        created_at: "2026-10-13T21:00:00Z",
+        head_sha: mergeSha,
+        conclusion: "failure",
+      }),
+      pull_requests: [
+        {
+          number: 62,
+          head: { sha: headSha, repo: { id: 73 } },
+          base: { ref: "main", repo: { id: 11 } },
+        },
+      ],
+    };
+    const latest = {
+      ...run({
+        run_attempt: 1,
+        created_at: "2026-10-13T22:00:00Z",
+        head_branch: "feature-62",
+        head_sha: associatedSha === undefined ? headSha : mergeSha,
+        head_repository: { id: runHeadId },
+      }),
+      pull_requests: [
+        {
+          number: 62,
+          head: { sha: associatedSha, repo: { id: headId } },
+          base: { ref: "main", repo: { id: baseId } },
+        },
+      ],
+    };
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return { total_count: 2, workflow_runs: [latest, previousFailure] };
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(true);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: excluded ? "completed_failure" : "unknown",
+      reason: excluded ? "workflow_failure" : "workflow_run_identity_ambiguous",
+      runs: [
+        { id: 76, identityBasis: "event_pr_number_and_head_sha" },
+        ...(excluded
+          ? []
+          : [{ id: 77, identityBasis: "ambiguous_head_identity" }]),
+      ],
+    });
   },
 );
 
