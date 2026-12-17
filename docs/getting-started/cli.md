@@ -2050,6 +2050,11 @@ retain their complete typed diagnostic projection even when the selector matches
 a field such as `code` or `message`, or names a missing field. `--full-output`
 controls whether the outer `{ok, error, meta}` envelope is included.
 Selected own JSON members, including `__proto__`, remain ordinary output data.
+A comma can be followed by spaces or tabs, as in `setting, source`. If the
+result already contains the exact key with that leading whitespace, that key
+takes precedence. For array results, an exact key in any record takes
+precedence for the entire selection. To request a literal leading space or
+tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
