@@ -138,6 +138,15 @@ const facetLimitations = (
   });
 };
 
+const textPointCount = (text: string): number => {
+  let count = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    count++;
+    if (text.codePointAt(index)! > 0xffff) index++;
+  }
+  return count;
+};
+
 const compareText = (
   dimension: "pseudocode" | "assembly",
   left: string,
@@ -156,8 +165,8 @@ const compareText = (
     unresolvedDimension({
       dimension,
       links: context.links,
-      leftCount: [...left].length,
-      rightCount: [...right].length,
+      leftCount: textPointCount(left),
+      rightCount: textPointCount(right),
       limitations: [...limitations, reason],
     });
   if (context.providersDiffer)
@@ -181,7 +190,7 @@ const compareText = (
     }),
     { added_lines: 0, removed_lines: 0, hunks: 0 },
   );
-  const leftCount = [...left].length;
+  const leftCount = textPointCount(left);
   return dimensionResult({
     dimension,
     status: delta.hunks === 0 ? "unchanged" : "changed",
@@ -189,7 +198,7 @@ const compareText = (
     right,
     ...context,
     leftCount,
-    rightCount: identical ? leftCount : [...right].length,
+    rightCount: identical ? leftCount : textPointCount(right),
     textDelta: delta,
     limitations,
   });
