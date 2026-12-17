@@ -213,6 +213,43 @@ it("reads exact direct links from the current ledger without a snapshot", async 
   }
 });
 
+it("follows only targets outside the listed roots in an unfiltered closure", async () => {
+  const { client, session, links } = await connect();
+  const membership = vi.spyOn(session, "hasEvidence");
+  const follow = vi.spyOn(session, "evidenceForAnalysis");
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  try {
+    expect(await links(walk)).toMatchObject({
+      matching_records: PARTIAL.length,
+      examined_records: PARTIAL.length,
+      links: { total: 3, retained: 2, missing: 1 },
+      retained_closure: "incomplete",
+    });
+    expect(membership).toHaveBeenCalledWith(source.evidence_id);
+    expect(membership).toHaveBeenCalledWith(middle.evidence_id);
+    expect(follow.mock.calls).toEqual([[source.evidence_id]]);
+
+    expect(session.recordEvidence(source).ok).toBe(true);
+    const full = session.evidenceInspectionRecords();
+    roster.mockReturnValueOnce({ ...full, records: [top] });
+    follow.mockClear();
+    expect(await links(walk)).toMatchObject({
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+    });
+    expect(follow.mock.calls.map(([id]) => id).sort()).toEqual(
+      [middle.evidence_id, leaf.evidence_id, source.evidence_id].sort(),
+    );
+  } finally {
+    roster.mockRestore();
+    follow.mockRestore();
+    membership.mockRestore();
+    await client.close();
+  }
+});
+
 it("follows retained links only when asked and leaves the rest unknown", async () => {
   const { links } = await connect();
   const walk = { traversal: "retained-closure" };
@@ -242,6 +279,48 @@ it("follows retained links only when asked and leaves the rest unknown", async (
     retained_closure: null,
     rows: [],
   });
+});
+
+it("pages a single-root closure through the ledger lookup", async () => {
+  const records = [
+    unrelated,
+    leaf,
+    top,
+    middle,
+    ...Array.from({ length: 8 }, (_, index) =>
+      record("unrelated_" + String(index)),
+    ),
+  ];
+  const { links, session } = await connect({ records });
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  const broad = await links({ ...walk, filters: { operation: top.operation } });
+  expect(broad.rows).toHaveLength(3);
+  const orderedScan = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    for (const [offset, row] of broad.rows.entries()) {
+      expect(
+        await links({ ...walk, ...exactly(top), offset, limit: 1 }),
+      ).toEqual({
+        ...broad,
+        filters: exactly(top).filters,
+        offset,
+        limit: 1,
+        next_offset: offset + 1 < broad.rows.length ? offset + 1 : null,
+        rows: [row],
+      });
+    }
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links({ ...walk, ...exactly(top) })).toMatchObject({
+      total_retained_records: records.length + 1,
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+      links: { total: 3, retained: 3, missing: 0 },
+    });
+    expect(orderedScan).not.toHaveBeenCalled();
+  } finally {
+    orderedScan.mockRestore();
+  }
 });
 
 it("pages reconvergent closures from overlapping roots without hiding a missing leaf", async () => {
@@ -640,4 +719,31 @@ it("refuses link selections outside link delivery and names a smaller page", asy
     links: { total: 64_000, missing: 64_000 },
     next_offset: 2,
   });
+});
+
+it("refreshes paged summary link totals when a missing record is retained", async () => {
+  const { client, session, summary } = await connect();
+  try {
+    const first = await summary({ offset: 0, limit: 1 });
+    const second = await summary({ offset: 1, limit: 1 });
+    expect(first).toMatchObject({
+      total_retained_records: 4,
+      direct_links: 3,
+      missing_direct_links: 1,
+    });
+    expect(second).toMatchObject({
+      total_retained_records: 4,
+      direct_links: 3,
+      missing_direct_links: 1,
+    });
+    expect(session.recordEvidence(source).ok).toBe(true);
+    const resolved = await summary({ offset: 1, limit: 1 });
+    expect(resolved).toMatchObject({
+      total_retained_records: 5,
+      direct_links: 3,
+      missing_direct_links: 0,
+    });
+  } finally {
+    await client.close();
+  }
 });

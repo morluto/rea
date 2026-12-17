@@ -702,6 +702,32 @@ describe("parseEvtxArchive file header", () => {
     expect(archive.source_coverage.status).toBe("complete-within-scope");
   });
 
+  it("checks the highest record identifier even when it is outside the page", () => {
+    const highest = 0xfedc_ba98_7654_3210n;
+    const log = evtx([chunk(0, [record(1), record(highest), record(3)])]);
+    const options = { offset: 2, maxRecords: 1 };
+    const mismatched = parsed(log, options);
+    expect(
+      mismatched.events.map(({ event_record_id }) => event_record_id),
+    ).toEqual(["3"]);
+    expect(mismatched.chunks[0]).toMatchObject({
+      first_event_record_id: "1",
+      last_event_record_id: "3",
+    });
+    expect(mismatched.diagnostics).toMatchObject([
+      {
+        code: "next-record-id-mismatch",
+        message: expect.stringContaining(highest.toString()),
+      },
+    ]);
+    expect(mismatched.source_coverage.status).toBe("partial");
+
+    log.writeBigUInt64LE(highest + 1n, 0x18);
+    const matching = parsed(sealFileHeader(log), options);
+    expect(matching.diagnostics).toEqual([]);
+    expect(matching.source_coverage.status).toBe("complete-within-scope");
+  });
+
   it("cross-checks chunk numbers and the next record identifier", () => {
     const span = evtx([chunk(0, [record(1), record(2), record(3)])]);
     span.writeBigUInt64LE(5n, 0x08);

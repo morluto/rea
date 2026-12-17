@@ -18,6 +18,7 @@ import {
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
+  launchRegexMatchingLimitation,
   snapshotRegexConfiguration,
   type RegexConfigurationSnapshot,
 } from "../process/RegexMatcher.js";
@@ -393,7 +394,17 @@ export class KunaSessionClient implements AnalysisClient {
       }
       return ok(
         this.#execution(
-          kunaLimitations(operation, this.#deadline, this.#heapRequest),
+          [
+            ...kunaLimitations(operation),
+            ...(regex === undefined
+              ? []
+              : [
+                  launchRegexMatchingLimitation(
+                    regex.deadline,
+                    regex.heapRequest,
+                  ),
+                ]),
+          ],
           installation,
           answer.value,
         ),
@@ -1485,11 +1496,7 @@ export class KunaSessionClient implements AnalysisClient {
         cfg: unavailable("Kuna exports no basic blocks."),
       },
       limitations: [
-        ...kunaLimitations(
-          "analyze_function",
-          this.#deadline,
-          this.#heapRequest,
-        ),
+        ...kunaLimitations("analyze_function"),
         ...kunaVerificationLimitations(installation),
         ...pseudocode.value.limitations,
         KUNA_RELATIONSHIP_LIMITATION,

@@ -83,6 +83,25 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   });
 });
 
+it("reads inline names and headers that extend past a read window", async () => {
+  const inlinePayload = "a".repeat(16_230);
+  const result = await inspect(
+    arFile(
+      arMember("first.txt", "small"),
+      arMember("#1/20", "long-asset-label.txt" + inlinePayload),
+      arMember("inside.txt", "inside!"),
+      arMember("next.txt", "next"),
+    ),
+  );
+  expect([...result.contents]).toEqual([
+    ["first.txt", "small"],
+    ["long-asset-label.txt", inlinePayload],
+    ["inside.txt", "inside!"],
+    ["next.txt", "next"],
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
 it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
   const result = await inspect(
     arFile(

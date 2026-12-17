@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
+import { err, ok } from "../../domain/result.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { prepareProcessOwnershipInspection } from "../ProcessOwnershipObservation.js";
@@ -80,7 +81,9 @@ export const processCaptureHostRefusal = (
 export interface ProcessCaptureProbeOptions {
   readonly platform?: NodeJS.Platform;
   readonly readRuntimeReport?: () => object;
-  readonly loadPty?: () => Promise<typeof import("@lydell/node-pty")>;
+  readonly loadPty?: () => Promise<
+    Pick<typeof import("@lydell/node-pty"), "spawn">
+  >;
   readonly prepareOwnershipInspector?: () => Promise<void>;
 }
 
@@ -91,6 +94,9 @@ const processCaptureProbeFailureReason = (cause: unknown): string => {
   if (
     code === "ERR_MODULE_NOT_FOUND" ||
     code === "MODULE_NOT_FOUND" ||
+    (error.cause instanceof Error &&
+      "code" in error.cause &&
+      error.cause.code === "MODULE_NOT_FOUND") ||
     /cannot find module|cannot find package/iu.test(diagnostic)
   )
     return `the native PTY module is missing (${diagnostic}); reinstall REA for this host with optional dependencies enabled (for a source checkout, run npm ci)`;
@@ -103,6 +109,31 @@ const processCaptureProbeFailureReason = (cause: unknown): string => {
   if (code === "ERR_DLOPEN_FAILED")
     return `the native PTY library failed to load (${diagnostic}); check the loader error, then reinstall REA for this host with optional dependencies enabled (for a source checkout, run npm ci)`;
   return `the native PTY probe failed (${diagnostic}); check the reported operating-system or process-startup error and reinstall REA for this host with optional dependencies enabled if the native binary is missing`;
+};
+
+export const loadProcessCapturePty = async (
+  load: NonNullable<ProcessCaptureProbeOptions["loadPty"]> = () =>
+    import("@lydell/node-pty"),
+) => {
+  try {
+    return ok(await load());
+  } catch (cause: unknown) {
+    const reason = processCaptureProbeFailureReason(cause);
+    return err(
+      new AnalysisCapabilityUnavailableError(
+        "rea-process",
+        "capture_process_scenario",
+        reason,
+        {
+          cause,
+          userMessage: reason,
+          remediationAction:
+            "Reinstall REA for this platform, architecture and Node.js version with optional dependencies enabled, then restart REA.",
+          retry: "change_first",
+        },
+      ),
+    );
+  }
 };
 
 export const probeProcessCaptureCapability = async (
@@ -135,11 +166,11 @@ export const probeProcessCaptureCapability = async (
       };
     }
   }
+  const pty = await loadProcessCapturePty(options.loadPty);
+  if (!pty.ok)
+    return { available: false, backend: "node-pty", reason: pty.error.reason };
   try {
-    const { spawn } = await (
-      options.loadPty ?? (() => import("@lydell/node-pty"))
-    )();
-    const terminal = spawn("/bin/sh", ["-c", "exit 0"], {
+    const terminal = pty.value.spawn("/bin/sh", ["-c", "exit 0"], {
       cwd: tmpdir(),
       env: { HOME: tmpdir(), TERM: "xterm-256color" },
       cols: 80,

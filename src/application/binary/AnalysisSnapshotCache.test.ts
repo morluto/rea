@@ -1384,7 +1384,7 @@ it.each([1, 2])(
   },
 );
 
-it.each([6, 7, 8])("keeps reader revision %i as history", (revision) => {
+it.each([6, 7, 8, 9])("keeps reader revision %i as history", (revision) => {
   const cache = new AnalysisSnapshotCache();
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const operation = "inspect_native_dispatch_metadata" as const;
@@ -1402,8 +1402,8 @@ it.each([6, 7, 8])("keeps reader revision %i as history", (revision) => {
     },
   );
   const currentProfile = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE;
-  expect(currentProfile.provider.version).toBe("apple-metadata-reader-9");
-  expect(currentProfile.parameters.revision).toBe(9);
+  expect(currentProfile.provider.version).toBe("apple-metadata-reader-10");
+  expect(currentProfile.parameters.revision).toBe(10);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
@@ -1447,12 +1447,12 @@ it.each([6, 7, 8])("keeps reader revision %i as history", (revision) => {
   ).toBeUndefined();
 });
 
-it.each([1, 2])("keeps workflow revision %i as history", (revision) => {
+it.each([1, 2, 3])("keeps workflow revision %i as history", (revision) => {
   const cache = new AnalysisSnapshotCache();
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const operation = "inspect_native_dispatch_metadata" as const;
   const parameters = { binary: "/tmp/app" };
-  const readerRevision = revision === 1 ? 6 : 7;
+  const readerRevision = revision === 1 ? 6 : revision === 2 ? 7 : 8;
   const oldReaderProfile = createAnalysisProfile(
     {
       id: "native-macos",
@@ -1473,7 +1473,7 @@ it.each([1, 2])("keeps workflow revision %i as history", (revision) => {
     APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
     operation,
   );
-  expect(currentProfile.parameters.workflow_revision).toBe(3);
+  expect(currentProfile.parameters.workflow_revision).toBe(4);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
@@ -1816,7 +1816,7 @@ it("binds native value-trace absence semantics without changing other workflows"
   );
 });
 
-it("detaches sealed bundle and staged entry payloads on export", () => {
+it("exports detached data and reuses sealed payloads for persistence", () => {
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
   const parameters = { address: "0x1000", document: "fixture" };
@@ -1855,6 +1855,14 @@ it("detaches sealed bundle and staged entry payloads on export", () => {
   cache.stage(sealedSnapshot);
   const exported = cache.export(target, profile, sealedBundle);
   if (!exported.ok) throw exported.error;
+  const persisted = cache.export(target, profile, sealedBundle, "immutable");
+  if (!persisted.ok) throw persisted.error;
+  const encoded = serializeAnalysisSnapshot(exported.value);
+  expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
+  expect(immutableAnalysisSnapshot(persisted.value)).toBe(persisted.value);
+  expect(persisted.value.entries[0]?.execution.raw_result).toBe(
+    persisted.value.evidence_bundle.records[0]?.raw_result,
+  );
   const entry = exported.value.entries[0]!;
   const record = exported.value.evidence_bundle.records[0]!;
   for (const payload of [
@@ -1873,6 +1881,7 @@ it("detaches sealed bundle and staged entry payloads on export", () => {
     true,
   );
   expect(sealedBundle.records[0]?.normalized_result).toEqual(result);
+  expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
 });
 
 describe("snapshot recording refusals", () => {

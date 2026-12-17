@@ -67,6 +67,12 @@ it("shares a typed string scan across concurrent searches and exact address read
     expect(literal.limitations).toContainEqual(
       expect.stringContaining("not proof of absence"),
     );
+    expect(regex.limitations).toContainEqual(
+      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+    );
+    expect(literal.limitations).not.toContainEqual(
+      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+    );
     const exact = await run(client, "list_strings", { address: "0X00003020" });
     expect(exact.result).toEqual(regex.result);
     expect(
