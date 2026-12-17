@@ -96,10 +96,11 @@ const pairedMembers = (
     byKey = new Map();
     byOlder.set(older, byKey);
   }
-  const key = `${String(at.format)}\u0000${at.list}`;
+  const place = holdsTagOnly(at.list);
+  const key = JSON.stringify([at.format, place.root, place.owner]);
   let paired = byKey.get(key);
   if (paired === undefined) {
-    paired = pairMembers(newer, older, holdsTagOnly(at.list), at.format);
+    paired = pairMembers(newer, older, place, at.format);
     byKey.set(key, paired);
   }
   return paired;
