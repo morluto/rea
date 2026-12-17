@@ -720,11 +720,8 @@ function safeErrorCode(cause) {
     return "lookup_time_budget_exhausted";
   if (cause?.message === "lookup_request_budget_exhausted")
     return "lookup_request_budget_exhausted";
-  if (
-    cause?.message === "github_api_malformed_json" ||
-    cause?.message === "github_api_rate_limited"
-  )
-    return cause.message;
+  if (cause?.message === "github_api_malformed_json")
+    return "github_api_malformed_json";
   if (cause?.message?.endsWith("_malformed")) return cause.message;
   if (cause?.code === "ETIMEDOUT" || cause?.killed) return "github_api_timeout";
   return "github_api_request_failed";

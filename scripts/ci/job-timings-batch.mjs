@@ -4,11 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import {
-  isGhRateLimitError,
-  parseGitHubTimestamp,
-  validateRepository,
-} from "./github-api.mjs";
+import { parseGitHubTimestamp, validateRepository } from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -65,7 +61,6 @@ export async function collectJobTimingsBatch({
   };
   const budgetExpired = () => now() - started >= TIME_BUDGET_MS;
 
-  let rateLimited = false;
   const selected = [];
   const attempts = new Set();
   for (const workflow of WORKFLOWS) {
@@ -147,10 +142,6 @@ export async function collectJobTimingsBatch({
         scope: `workflow:${workflow.name}`,
         message: errorMessage(cause),
       });
-      if (isGhRateLimitError(cause)) {
-        rateLimited = true;
-        break;
-      }
     }
   }
 
@@ -191,7 +182,6 @@ export async function collectJobTimingsBatch({
     } catch (cause) {
       runRecord.status = "error";
       runRecord.error = errorMessage(cause);
-      if (isGhRateLimitError(cause)) rateLimited = true;
     }
   };
   // Admit the newest attempts first and keep their manifest order even when
@@ -201,7 +191,7 @@ export async function collectJobTimingsBatch({
     Array.from(
       { length: Math.min(MAX_CONCURRENT_RUNS, selected.length) },
       async () => {
-        while (!rateLimited && nextRun < selected.length && !budgetExpired())
+        while (nextRun < selected.length && !budgetExpired())
           await collectRun(selected[nextRun++].run);
       },
     ),
@@ -215,11 +205,7 @@ export async function collectJobTimingsBatch({
         message: run.error,
       });
   }
-  if (rateLimited)
-    manifest.truncation.push(
-      "GitHub API rate limit reached while collecting timings.",
-    );
-  else if (nextRun < selected.length)
+  if (nextRun < selected.length)
     manifest.truncation.push(
       "Time budget reached; selected runs remain unattempted.",
     );
