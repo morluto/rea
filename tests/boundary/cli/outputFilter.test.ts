@@ -102,8 +102,9 @@ it("parses generated key paths beyond the function argument limit", () => {
   const count = 150_000;
   const result = parseOutputFilter("a.".repeat(count) + "items[1].name");
   if (!result.ok) throw new Error(result.error.kind);
-  expect(result.value[0]).toHaveLength(count + 3);
-  expect(result.value[0]?.slice(-3)).toEqual([
+  const literal = result.value[0]?.literal;
+  expect(literal).toHaveLength(count + 3);
+  expect(literal?.slice(-3)).toEqual([
     { key: "items" },
     { index: 1 },
     { key: "name" },
@@ -114,10 +115,8 @@ it("parses a generated key run after an array selector", () => {
   const count = 150_000;
   const result = parseOutputFilter("items[1]." + "a.".repeat(count) + "name");
   if (!result.ok) throw new Error(result.error.kind);
-  expect(result.value[0]).toHaveLength(count + 3);
-  expect(result.value[0]?.slice(0, 2)).toEqual([
-    { key: "items" },
-    { index: 1 },
-  ]);
-  expect(result.value[0]?.slice(-2)).toEqual([{ key: "a" }, { key: "name" }]);
+  const literal = result.value[0]?.literal;
+  expect(literal).toHaveLength(count + 3);
+  expect(literal?.slice(0, 2)).toEqual([{ key: "items" }, { index: 1 }]);
+  expect(literal?.slice(-2)).toEqual([{ key: "a" }, { key: "name" }]);
 });
