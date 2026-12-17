@@ -525,6 +525,26 @@ it("reports partial coverage when control.tar holds no control file", async () =
   expect(report.limitations).toContain("control.tar held no control file.");
 });
 
+it("distinguishes an unreadable control file from a missing one", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        { name: "./control", content: Buffer.from([0xff]) },
+        { name: "./conffiles", content: "/etc/hello.conf\n" },
+      ],
+    }),
+  );
+  expect(report.control).toMatchObject({
+    package: null,
+    conffiles: { present: true, count: 1 },
+  });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({ kind: "malformed", field: "control" }),
+  );
+  expect(report.limitations).not.toContain("control.tar held no control file.");
+});
+
 it("reports partial coverage when debian-binary is empty", async () => {
   const report = await parse(debPackageFixture({ debianBinary: "" }));
   expect(report.ar.format_version).toBeNull();
