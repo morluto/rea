@@ -37,7 +37,7 @@ env:
 jobs:
   real-agentenv:
     name: Export and run an environment bundle with the agentenv runner
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,7 +65,12 @@ jobs:
       - name: Use the containerd image store
         run: |
           [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
-          jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          jq '
+            .features["containerd-snapshotter"] = true |
+            .["registry-mirrors"] |= (
+              ["https://mirror.gcr.io"] + ((. // []) | map(select(. != "https://mirror.gcr.io")))
+            )
+          ' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
           sudo mv "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
           sudo systemctl restart docker
           docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter
@@ -96,5 +101,15 @@ jobs:
               case ${name%@*} in *:*) docker tag "$source" "${image%@*}" ;; esac
               case $image in *@*) sudo ctr --namespace moby images tag "$source" "$image" >/dev/null ;; esac
             done
+      - name: Prepare the exported bundle Node base image
+        shell: bash
+        run: |
+          image="node:$(cat .nvmrc)-bookworm-slim"
+          if docker image inspect "$image" >/dev/null 2>&1; then exit 0; fi
+          if ! docker pull --quiet "$image"; then
+            source="public.ecr.aws/docker/library/$image"
+            docker pull --quiet "$source"
+            docker tag "$source" "$image"
+          fi
       - name: Export a bundle from the source-owned capture and run it with the agentenv runner
         run: npm run verify:agentenv:environment

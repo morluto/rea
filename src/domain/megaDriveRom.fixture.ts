@@ -22,9 +22,7 @@ export interface MegaDriveRomBuild {
   readonly ramEnd?: number;
   readonly initialSsp?: number;
   readonly resetPc?: number;
-  /** Stored checksum. Omitted, the word sum of this image is written. */
   readonly checksum?: number;
-  /** Twelve bytes at 0x1B0. Omitted, the field stays zero and RAM is absent. */
   readonly externalRam?: Uint8Array;
 }
 
@@ -38,7 +36,6 @@ const writeAscii = (
   image.write(text.slice(0, length), offset, "ascii");
 };
 
-/** A synthetic linear Mega Drive image. No copyrighted ROM bytes. */
 export const megaDriveRom = (build: MegaDriveRomBuild = {}): Buffer => {
   const imageBytes = build.imageBytes ?? 0x400;
   if (imageBytes < 0x200)
@@ -82,7 +79,6 @@ export const megaDriveRom = (build: MegaDriveRomBuild = {}): Buffer => {
   return image;
 };
 
-/** Twelve-byte external RAM field with the `RA` marker and a known type byte. */
 export const megaDriveExternalRam = (
   type: number,
   start: number,
@@ -97,12 +93,6 @@ export const megaDriveExternalRam = (
   return bytes;
 };
 
-/**
- * Interleave a linear image into an SMD copier dump. `plain.length` must be a
- * multiple of 16 KiB. Byte 0 is the block count modulo 256, byte 1 is the
- * copier ID `0x03`, and byte 2 is the split flag (`0x40` means more parts
- * follow).
- */
 export const interleaveMegaDriveSmd = (
   plain: Uint8Array,
   splitFlag = 0,

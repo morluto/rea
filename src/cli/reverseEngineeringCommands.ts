@@ -80,7 +80,6 @@ const cleanupOnlyCompleteEvidence = (
     error.partialObservation === undefined
   )
     return undefined;
-  // Only authenticated Evidence is recovered; otherwise the error stands.
   const parsed = recognizeEvidence(error.partialObservation);
   if (!parsed.ok || parsed.value === undefined) return undefined;
   const normalized = parsed.value.normalized_result;
@@ -89,7 +88,6 @@ const cleanupOnlyCompleteEvidence = (
     : undefined;
 };
 
-/** One-shot debugger cleanup: the retained owner's closeAll decides whether cleanup remains incomplete. */
 const closeDebuggerCommandSession = async (
   manager: {
     close(sessionId: string): Promise<Result<unknown, AnalysisError>>;
@@ -111,8 +109,6 @@ const closeDebuggerCommandSession = async (
   try {
     await manager.closeAll();
   } catch (cause) {
-    // This process is the only owner, so a caller gets the debugger to check
-    // rather than a retry that no later command could perform.
     const retainedPids = retainedDebuggerProcessIds(cause);
     throw new ProviderCleanupError(
       providerId,
@@ -137,7 +133,6 @@ const closeDebuggerCommandSession = async (
   }
 };
 
-/** Add one-shot reverse-engineering commands using the shared service layer. */
 export const registerReverseEngineeringCommands = (
   cli: CliInstance,
   logger: Logger,

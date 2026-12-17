@@ -10,7 +10,6 @@ import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProject
 import type { ToolAdmission } from "./analysisAdmission.js";
 import type { McpToolRequest } from "./McpToolRequest.js";
 
-/** Only untyped failures and over-budget projections need the wire diagnostic. */
 const sdkDiagnostic = (tool: string, text: string): string | undefined => {
   const prefix = `Input validation error: Invalid arguments for tool ${tool}:`;
   if (!text.startsWith(prefix)) return undefined;
@@ -18,7 +17,6 @@ const sdkDiagnostic = (tool: string, text: string): string | undefined => {
   return diagnostic.length === 0 ? undefined : diagnostic;
 };
 
-/** Keep each validator message with its own projection. Dotted paths are lossy. */
 const projectFields = (
   tool: string,
   validation: NonNullable<McpToolRequest["validation"]>,
@@ -86,7 +84,6 @@ export const mcpInputRefusal = ({
     validation === undefined
       ? undefined
       : projectFields(tool, validation, budget);
-  // A typed refusal stays a refusal even if the SDK changes its wording.
   const limited = validation !== undefined && fields === undefined;
   let issues: readonly AnalysisInputIssue[];
   if (fields === undefined) {
@@ -104,7 +101,6 @@ export const mcpInputRefusal = ({
   } else {
     issues = fields.issues;
   }
-  // Correcting the arguments alone cannot succeed while the session refuses the tool.
   const refusal = admission?.(tool);
   const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its input contract.`;
   const detail = limited

@@ -1,7 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import { xmlChildElements } from "../../domain/xmlDocument.js";
 
-/** Direct child elements with `tagName`, in document order. */
 export const childElements = (
   element: Element,
   tagName?: string,

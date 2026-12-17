@@ -1,23 +1,3 @@
-/**
- * Recompute the APK Signature Scheme v2/v3 content digest so a signer's
- * declared digest can be compared with the current bytes. A match only shows
- * that the declared digest equals the bytes; it is not a signature
- * verification, because anyone who changes the bytes can recompute the digest
- * and replace the declared one.
- *
- * The digest covers three sections, as if the APK Signing Block were absent:
- *   1. ZIP entry contents: [0, blockStart)
- *   2. Central directory:  [centralDirectoryOffset, eocdOffset)
- *   3. End of central directory, with its "central directory offset" field
- *      rewritten to blockStart.
- * Each section is split into 1 MiB chunks; chunk digest = H(0xa5 ‖ u32le(len) ‖ chunk);
- * top digest = H(0x5a ‖ u32le(chunkCount) ‖ chunkDigests…).
- *
- * Pure and dependency-free: the caller injects the hash implementation. Returns
- * `null` when the layout is not the plain v2 shape this algorithm assumes (e.g. a
- * Zip64 record between the central directory and the EOCD), so a caller reports
- * "not computed" rather than a false mismatch.
- */
 import type { ZipTail } from "./apkSigningBlock.js";
 
 export type ContentDigestAlgorithm = "sha256" | "sha512";
@@ -74,9 +54,6 @@ const rewriteEocdCdOffset = (
   rawEocd: Uint8Array,
   blockStart: number,
 ): Uint8Array => {
-  // A true copy: on a Node Buffer `.slice()` is a view over a possibly pooled
-  // ArrayBuffer, so rewriting through it would corrupt the caller's bytes. The
-  // DataView must also honour the copy's own byteOffset.
   const eocd = Uint8Array.from(rawEocd);
   new DataView(eocd.buffer, eocd.byteOffset, eocd.byteLength).setUint32(
     EOCD_CD_OFFSET_FIELD,
@@ -118,10 +95,6 @@ export const computeApkContentDigest = (
   return finalizeTopDigest(chunkDigests, algorithm, createHash);
 };
 
-/**
- * Recompute the APK v2/v3 content digest by streaming section 1 in 1 MiB
- * chunks from a random-access reader instead of buffering the whole archive.
- */
 export const computeApkContentDigestStreaming = async (
   source: {
     readonly size: number;

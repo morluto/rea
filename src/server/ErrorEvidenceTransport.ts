@@ -68,34 +68,21 @@ import { isRecord } from "../kernel/isRecord.js";
 
 const currentRequestSignal = new AsyncLocalStorage<AbortSignal>();
 
-/** Signal for the completion request currently being dispatched by the SDK. */
 export const currentMcpRequestSignal = (): AbortSignal | undefined =>
   currentRequestSignal.getStore();
 
-/**
- * One accepted JSON-RPC request. The id stays reserved until this owner's
- * reply leaves send(), or until cancellation when no reply has entered send()
- * — the SDK suppresses that reply, so nothing later will settle the id.
- */
 interface InFlightMcpRequest {
   readonly id: RequestId;
   toolName?: string;
   validation?: McpToolRequest;
-  /** Set for tools/list, including a request that sent no cursor. */
   tracksToolList: boolean;
   toolListCursor?: string;
   completion?: AbortController;
-  /**
-   * True once this owner's reply has entered send(). Cancellation must not
-   * drop the id before that send settles, or the reply would clear whichever
-   * request reused the id.
-   */
   replySettling: boolean;
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
 
-/** Replace the tool payload after the SDK codec while retaining its envelope. */
 const replaceToolResultPayload = (
   original: CallToolResult,
   replacement: CallToolResult,
@@ -116,10 +103,6 @@ const replaceToolResultPayload = (
   };
 };
 
-/**
- * Rewrite only client-facing output schemas; SDK registrations stay canonical.
- * The presentation bounds each advertised schema or omits it entirely.
- */
 const presentOutputSchemasForToolsList = (
   message: JSONRPCMessage,
   requestId: RequestId,
@@ -153,7 +136,6 @@ const presentOutputSchemasForToolsList = (
 };
 
 export class ErrorEvidenceTransport extends ForwardingTransport {
-  /** Every accepted request, including methods with no other bookkeeping. */
   private readonly inFlight = new Map<RequestId, InFlightMcpRequest>();
   private closing = false;
 
@@ -190,8 +172,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       this.receiveRequest(message, extra);
       return;
     }
-    // The SDK suppresses replies after cancellation, so send() cannot release
-    // this bookkeeping. Keep transport authentication outside retained data.
     if (
       isJSONRPCNotification(message) &&
       message.method === "notifications/cancelled"
@@ -214,12 +194,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       tracksToolList: false,
       replySettling: false,
     };
-    // Reserve the id before any await. A prompt, ping, or other method with
-    // no method map is still in flight and must not share its id.
     this.inFlight.set(message.id, owner);
-    // The pinned SDK classifies generic method schema failures as internal
-    // errors. Validate these wire requests with its canonical schemas before
-    // dispatch, leaving callback failures and negotiated-era checks to it.
     const schema = discoveryRequestSchema(message.method);
     const result = schema?.["~standard"].validate(message);
     if (result?.issues !== undefined) {
@@ -241,7 +216,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     currentInFlight.run(owner, () => this.dispatch(owner, message, extra));
   }
 
-  /** Refuse the duplicate without touching the request that already owns the id. */
   private rejectDuplicate(id: RequestId): void {
     void this.transport
       .send({
@@ -306,8 +280,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     );
     owner.validation?.cancel(cancellation);
     owner.completion?.abort(cancellation);
-    // A reply already inside send() still owns this id. Dropping it would let
-    // that reply settle the request that reused the id.
     if (!owner.replySettling) this.inFlight.delete(id);
   }
 
@@ -350,8 +322,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       id !== undefined &&
       (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message));
     const scopedOwner = currentInFlight.getStore();
-    // Prefer the request that produced this reply. The id map can already
-    // name a later request when this send continues after cancellation.
     const owner = !settlesRequest
       ? undefined
       : scopedOwner?.id === id
@@ -388,9 +358,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         isCallToolResult(message.result) &&
         message.result.isError === true
       ) {
-        // SDK failures bypass application handlers. Admit both retention and
-        // publication so reset cannot clear a newly offered reference between
-        // those two steps, and shutdown/cancellation cannot create a late write.
         const admitted = await admission(
           tool ?? "mcp_tool_error",
           request?.cancellation.signal,
@@ -420,10 +387,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
   }
 
-  /**
-   * Finish the tool that owns this reply. A non-tool reply must not finish a
-   * tool merely because that tool's id is still, or newly, in the map.
-   */
   private toolRequestForReply(
     id: RequestId | undefined,
     owner: InFlightMcpRequest | undefined,
@@ -441,12 +404,9 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     if (owner === undefined || id === undefined) return;
     if (this.inFlight.get(id) !== owner) return;
     this.inFlight.delete(id);
-    // The reply has left this process. Stop leftover completion work; an
-    // earlier cancellation already aborted the controller and keeps its reason.
     owner.completion?.abort(OwnerCancellation.ownerClosed);
   }
 
-  /** Keep the SDK wire envelope while removing private diagnostic carriers. */
   private async publish(
     message: JSONRPCMessage,
     tool: string | undefined,
@@ -455,8 +415,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     toolList: { readonly cursor: string | undefined } | undefined,
   ): Promise<void> {
     request?.beginPublication();
-    // Measure the advertised schema presentation, not the canonical schemas
-    // retained by SDK registrations, before publishing a tools/list page.
     const paged =
       toolList !== undefined &&
       isJSONRPCResultResponse(message) &&
@@ -471,9 +429,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       await this.transport.send(paged, options);
       return;
     }
-    // Oversized recovery has already consumed this private structured carrier.
     const { structuredContent: _diagnostic, ...result } = paged.result;
-    // SDK-built errors bypass ToolResultDelivery's target-content marker.
     const marked =
       tool !== undefined &&
       toolReturnsTargetContent(tool) &&
@@ -498,13 +454,9 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     )
       return message;
     const budget = this.delivery.resultBudgetBytes;
-    // Count the provenance marker exactly as the projected error did, and keep
-    // it on the replacement: the retained original may hold target content.
     const targetContent =
       carriesTargetContentMarker(message.result) ||
       (tool !== undefined && toolReturnsTargetContent(tool));
-    // The SDK can project a new result object. Reuse only the handler encoding
-    // for this request whose text and delivery requirements survived projection.
     const preencoded = request?.projectedErrorEncoding;
     const [content] = message.result.content;
     if (
@@ -514,8 +466,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       preencoded.targetContent === targetContent &&
       content?.type === "text" &&
       content.text === preencoded.text &&
-      // A budgeted partial observation's link follows the error text, and
-      // the delivery reserved its bytes.
       message.result.content
         .slice(1)
         .every((block) => block.type === "resource_link")
@@ -573,8 +523,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       isJSONRPCResultResponse(normalized) &&
       isCallToolResult(normalized.result)
     ) {
-      // The structured diagnostic is a private carrier removed before sending.
-      // Measure the actual wire result, including its preserved SDK metadata.
       const { structuredContent, ...wireResult } = normalized.result;
       encoded =
         normalized.result.content.length === 0
@@ -586,8 +534,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
             )
           : measureMcpResultWithinBudget(wireResult, budget);
       if (encoded.ok) return normalized;
-      // JSON escaping and recovery fields can exceed the budget even when
-      // the original SDK result fits. Retain that original before replacing it.
     }
     if (encoded.ok) return message;
     const operation = tool ?? "mcp_tool_error";
@@ -596,9 +542,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const originalError = isStructured
       ? analysisErrorProjectionSchema.safeParse(structured?.["error"])
       : undefined;
-    // Retain the complete original response, including SDK validation text.
-    // The SDK error contains its rendered issue, not a separate argument bag;
-    // transport authentication and caller arguments are never added here.
     const evidence = failureEvidence(
       "mcp",
       operation,
@@ -671,12 +614,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     };
   }
 
-  /**
-   * Encode a transport-constraint error inside the MCP text budget.
-   * The complete SDK diagnostic stays in retained Evidence. Its character
-   * preview can still expand past the budget when quotes and backslashes are
-   * escaped into that text, so shorten only the preview and keep the reference.
-   */
   private transportConstraintResult(
     operation: string,
     reason: string,
@@ -744,9 +681,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       !isCallToolResult(message.result)
     )
       return undefined;
-    // The SDK owns counting and refusal before Standard Schema validation.
-    // Recognize its exact wire refusal using our configured fact, without
-    // reparsing the arguments or manufacturing a complete element count.
     if (
       text ===
       `Invalid arguments for tool ${tool}: arguments contain more than the maximum of ${String(this.maximumInputElements)} elements`
@@ -799,8 +733,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       recovered.error.code !== -32602
     )
       return recovered;
-    // The SDK rejects a disabled registration before any handler runs. In a
-    // dynamic catalog that is an in-scope tool the caller has not loaded yet.
     if (
       recovered.error.message === `Tool ${tool} disabled` &&
       this.currentAdvertisedTools().unloadedTools?.has(tool) === true

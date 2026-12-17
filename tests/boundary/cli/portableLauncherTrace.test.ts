@@ -49,7 +49,6 @@ describe.runIf(process.platform === "win32")(
             windowsHide: true,
           },
         );
-        // The SDK keeps this pipe open while it waits for the launcher.
         child.stdout.resume();
         const [[exitCode], stderr] = await Promise.all([
           once(child, "close"),

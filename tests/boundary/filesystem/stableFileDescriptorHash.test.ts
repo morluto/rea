@@ -43,8 +43,6 @@ describe("hashStableRegularFileDescriptor", () => {
     }
   });
 
-  // Target admission refuses a symbolic-link final component, while generic
-  // hashing follows one; the descriptor owner applies the caller's setting.
   it.skipIf(process.platform === "win32")(
     "applies the caller's symlink setting to a path that names a link",
     async () => {

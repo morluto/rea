@@ -8,11 +8,6 @@ import {
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { gpuCodeObjectsBudgetFields } from "./gpuCodeObjectsBudgets.js";
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-/**
- * GPU inventories report known coverage: discovery, note and payload
- * producers derive `partial` from the gaps they recorded, so they never
- * report `unknown`.
- */
 export const gpuLocationSchema = z.strictObject({
   container_id: z.string().nullable(),
   offset: count,
@@ -20,7 +15,6 @@ export const gpuLocationSchema = z.strictObject({
   section_index: count.nullable(),
   section_name: z.string().nullable(),
 });
-/** Fields keep their amdpal key names because their values are declarations. */
 const gpuAmdPalHardwareStageSchema = z.strictObject({
   stage: z.string(),
   entry_point: z.string().nullable(),
@@ -227,7 +221,6 @@ export const gpuCodeObjectsObjectSchema = z.strictObject({
   }),
   limitations: z.array(z.string()),
 });
-/** Validate local identities and coordinate spaces once before consumers build lookup indexes. */
 export const gpuCodeObjectsSchema = gpuCodeObjectsObjectSchema.superRefine(
   (report, context) => {
     const objects = new Map<string, GpuObject>();
@@ -409,7 +402,6 @@ export const gpuCodeObjectsSchema = gpuCodeObjectsObjectSchema.superRefine(
     }
   },
 );
-/** Interrupted observations retain facts without claiming final source identity or completeness. */
 export const gpuCodeObjectsPartialSchema = z.strictObject({
   kind: z.literal("gpu-code-objects-partial"),
   artifact: z.strictObject({

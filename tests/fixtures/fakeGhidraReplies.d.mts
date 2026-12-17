@@ -2,7 +2,6 @@ import type { JsonValue } from "../../src/domain/jsonValue.js";
 
 type Params = Readonly<Record<string, JsonValue>>;
 
-/** Every method the fake's handshake advertises on a writable bridge. */
 export const FAKE_GHIDRA_CAPABILITIES: readonly string[];
 export function fakeGhidraSessionInfo(options: {
   readonly runId: string;
@@ -23,7 +22,6 @@ export function fakeGhidraFileOffsetReply(address: string):
     };
 export function fakeGhidraStringItem(address: string, value: string): JsonValue;
 
-/** Successful inventory replies the fake Ghidra serves, keyed by method. */
 export const FAKE_GHIDRA_INVENTORY_REPLIES: Readonly<
   Record<string, (params?: Params) => JsonValue>
 >;
@@ -31,5 +29,4 @@ export function fakeGhidraInventoryReply(
   method: string,
   params?: Params,
 ): JsonValue | undefined;
-/** Every inventory method fakeGhidraInventoryReply answers. */
 export const FAKE_GHIDRA_INVENTORY_METHODS: readonly string[];

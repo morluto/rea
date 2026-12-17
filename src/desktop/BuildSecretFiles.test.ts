@@ -9,10 +9,8 @@ import {
   readBuildSecretFile,
 } from "./BuildSecretFiles.js";
 
-// A made-up value, never a real credential.
 const VALUE = "e-Plum7-Kite-Throwaway-42";
 
-/** A secrets folder holding `files` by handle, each written with its mode. */
 const folder = async (
   files: Readonly<Record<string, { text: string; mode: number }>>,
 ) => {
@@ -43,8 +41,6 @@ describe("build secret files", () => {
     expect(buildSecretsDirectory({ HOME: "/h" }, "linux")).toBe(
       "/h/.config/rea/build-secrets",
     );
-    // An absolute XDG_CONFIG_HOME decides the folder without consulting the
-    // host account, which a Unix UID without a passwd entry cannot answer.
     expect(buildSecretsDirectory({ XDG_CONFIG_HOME: "/cfg" }, "linux")).toBe(
       "/cfg/rea/build-secrets",
     );
@@ -54,7 +50,6 @@ describe("build secret files", () => {
     const directory = await folder({
       master: { text: `${VALUE}\n`, mode: 0o600 },
       crlf: { text: `${VALUE}\r\n`, mode: 0o400 },
-      // An editor's UTF-8 signature is not part of the secret it saved.
       bom: { text: `﻿${VALUE}\n`, mode: 0o600 },
     });
     expect(await readBuildSecretFile(directory, "bom")).toEqual({

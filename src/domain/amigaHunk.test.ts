@@ -82,7 +82,6 @@ it("recognizes names and library lists within the parser allowance", () => {
   expect(parseAmigaHunk(load).residentLibraries).toEqual(libraries);
   const overAllowance = Buffer.alloc(8);
   overAllowance.writeUInt32BE(0x3e7, 0);
-  // One longword past the 65536-byte name allowance.
   overAllowance.writeUInt32BE(65_536 / 4 + 1, 4);
   expect(
     amigaHunkPrefixDecision(overAllowance, overAllowance.length + 8),
@@ -256,7 +255,6 @@ it("skips a SAS/C debug block that comes before the first hunk", () => {
     );
     return bytes;
   };
-  // Header, a two-longword HEADDBGV01 debug block, then one code hunk.
   const file = parseAmigaHunk(
     Buffer.concat([
       longs(0x3f3, 0, 1, 0, 0, 1),
@@ -330,7 +328,6 @@ it.each(["code", "data"] as const)(
 );
 
 it("leaves an object hunk's declared size unknown until its size word is read", () => {
-  // HUNK_UNIT, empty name, HUNK_CODE, then end of file.
   const cut = Buffer.alloc(12);
   cut.writeUInt32BE(0x3e7, 0);
   cut.writeUInt32BE(0, 4);
@@ -811,7 +808,6 @@ it("keeps a size-table row whose extended memory flags are truncated", () => {
 });
 
 it("keeps an object hunk whose extended memory flags are truncated", () => {
-  // HUNK_UNIT, empty name, extended HUNK_CODE, then end of file.
   const bytes = Buffer.alloc(12);
   bytes.writeUInt32BE(0x3e7, 0);
   bytes.writeUInt32BE(0, 4);

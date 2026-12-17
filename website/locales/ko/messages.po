@@ -9253,110 +9253,120 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:204
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "섹션을 Markdown으로 복사"
+
+#: website/public/assets/main.js:225
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "직접 복사"
+
+#: website/public/assets/main.js:71 website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copied"
 msgstr "복사됨"
 
-#: website/public/assets/main.js:84
+#: website/public/assets/main.js:82
 msgctxt "runtime"
 msgid "Selected"
 msgstr "선택됨"
 
-#: website/public/assets/main.js:75
+#: website/public/assets/main.js:73
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr "코드를 클립보드에 복사했습니다."
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:84
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr "코드를 선택했습니다. 키보드로 복사하세요."
 
-#: website/public/assets/main.js:12
+#: website/public/assets/main.js:10
 #, python-brace-format
 msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr "GitHub에서 REA 보기 ({count})"
 
-#: website/public/assets/dino-demo.js:77
+#: website/public/assets/dino-demo.js:75
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "거리 {distance}"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "선인장에 부딪혔습니다. 다른 속도로 시도해 보세요."
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Space 키 또는 점프 ↑"
 
-#: website/public/assets/dino-demo.js:97
+#: website/public/assets/dino-demo.js:95
 msgctxt "runtime"
 msgid "Play again"
 msgstr "다시 플레이"
 
-#: website/public/assets/dino-demo.js:97
-#: website/public/assets/dino-demo.js:111
+#: website/public/assets/dino-demo.js:95
+#: website/public/assets/dino-demo.js:109
 msgctxt "runtime"
 msgid "Play"
 msgstr "시작"
 
-#: website/public/assets/dino-demo.js:172
+#: website/public/assets/dino-demo.js:169
 msgctxt "runtime"
 msgid "Pause"
 msgstr "일시 중지"
 
-#: website/public/assets/dino-demo.js:112
+#: website/public/assets/dino-demo.js:110
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "시작을 누르고 선인장을 뛰어넘으세요."
 
-#: website/public/assets/dino-demo.js:147
+#: website/public/assets/dino-demo.js:145
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr "선인장에 부딪혔습니다. 시작을 다시 누르거나 속도를 바꿔 다시 시작하세요."
 
-#: website/public/assets/dino-demo.js:173
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "실행 중입니다. Space 키나 점프 버튼을 누르면 선인장을 뛰어넘습니다."
 
-#: website/public/assets/dino-demo.js:184
-#: website/public/assets/dino-demo.js:220
-#: website/public/assets/dino-demo.js:226
+#: website/public/assets/dino-demo.js:181
+#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:222
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "일시 중지했습니다. 시작을 눌러 계속하세요."
 
-#: website/public/assets/dino-demo.js:204
+#: website/public/assets/dino-demo.js:201
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "고정 속도: {speed}. Space 키나 점프 버튼을 누르면 선인장을 뛰어넘습니다."
 
-#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:204
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "고정 속도: {speed}. 시작 버튼을 눌러 시험해 보세요."
 
-#: website/public/assets/dino-demo.js:216
+#: website/public/assets/dino-demo.js:213
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "복구한 규칙: 6에서 시작해 13을 향해 가속합니다."
 
-#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:214
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "고정 속도: {speed}."
 
-#: website/public/assets/dino-demo.js:251
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
@@ -9364,7 +9374,7 @@ msgid ""
 msgstr ""
 "복원한 규칙을 재현했습니다. 소수점 이하 셋째 자리까지 반올림하면 네 값 모두 조건을 통제한 원본 게임의 검증 결과와 일치합니다."
 
-#: website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:250
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -10602,12 +10612,12 @@ msgctxt "page:showcase/notion/index.html"
 msgid "main/{ph0} · clipboard receiver"
 msgstr "main/{ph0} · 클립보드 수신 측"
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:44
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr "라이트 모드로 전환"
 
-#: website/public/assets/theme.js:48
+#: website/public/assets/theme.js:45
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr "다크 모드로 전환"
@@ -17266,6 +17276,27 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "가이드 검색"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "일치하는 가이드 없음"
+
+#: website/public/assets/guide-search.js:79
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "가이드를 검색할 수 없습니다"
+
+#: website/public/assets/guide-search.js:70
+#, python-brace-format
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "검색 결과 ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

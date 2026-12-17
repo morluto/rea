@@ -1,9 +1,3 @@
-/**
- * Given a real ASAR member stream and destination preparation in progress:
- * - cancellation returns its original cause, closes the stream, and rolls back;
- * - a denied rollback retains its owner until same-client cleanup/retry succeeds;
- * - without cancellation, extraction publishes the original bytes.
- */
 import { createPackage } from "@electron/asar";
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -48,7 +42,6 @@ it.each(["cancel", "denied-rollback", "control"] as const)(
         ...args: Parameters<SafeOutputTree["write"]>
       ) {
         source = args[1];
-        // The real write has entered its first destination-filesystem await.
         const pending = originalWrite.apply(this, args);
         if (mode !== "control") controller.abort(reason);
         return pending;

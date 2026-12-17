@@ -2,10 +2,15 @@ import {
   fileSubjectTarget,
   changedEvidenceSubject,
 } from "../../tests/fixtures/evidenceSubject.js";
-import { artifactInventoryResultSchema } from "./artifactGraph.js";
 import {
+  artifactInventoryResultSchema,
+  type ArtifactOccurrence,
+} from "./artifactGraph.js";
+import {
+  artifactGraphDigest,
   artifactIdForContent,
   artifactManifestId,
+  occurrenceIdForLocation,
 } from "./artifactIdentity.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
@@ -72,6 +77,19 @@ it.each([
   expect(() => parseArtifactInventoryEvidence(carrier)).toThrow(
     EvidenceIntegrityError,
   );
+  const nested = freezeJsonSnapshot({
+    ...inspection,
+    substeps: [
+      {
+        ...inspection.substeps[0]!,
+        evidence_id: carrier.evidence_id,
+        evidence: carrier,
+      },
+    ],
+  });
+  expect(() => parseArtifactInspectionInventoryResult(nested, target)).toThrow(
+    ArtifactInventoryValidationError,
+  );
 });
 
 it("accepts an inspection whose carrier, declaration, and substep identities agree", () => {
@@ -81,9 +99,6 @@ it("accepts an inspection whose carrier, declaration, and substep identities agr
 });
 
 it("reuses an admitted snapshot instead of authenticating it twice", () => {
-  // Adapters seal their admitted record once; every later parse of that same
-  // object is a snapshot hit, so the nested inventory is never re-hashed a
-  // second time on the way into a workflow.
   const sealed = immutableEvidence(inspectionEvidence(inspection));
   const parsed = parseArtifactInventoryEvidence(sealed);
   expect(parsed.evidence[0]).toBe(sealed);
@@ -151,7 +166,6 @@ it("keeps the supplied sealed inventory Evidence as the inspection's substep and
   ]);
   expect(artifactInspectionSources(inspection)[0]).toBe(sealed);
 
-  // An unsealed copy is authenticated and sealed before it is kept.
   const copy = structuredClone(inventoryEvidence);
   const kept = createArtifactInspection(copy).substeps[0]!.evidence;
   expect(isImmutableEvidence(kept)).toBe(true);
@@ -165,6 +179,19 @@ it("retains the authenticated parent's nested facts without a second inventory c
   expect(parsed.inventory.nodes[0]).toBe(
     owned.substeps[0]!.evidence.normalized_result.nodes[0],
   );
+});
+
+it("keeps mutable inspection pages detached and reuses a sealed file snapshot", () => {
+  const input = structuredClone(inspection);
+  const mutable = parseArtifactInspectionInventoryResult(input, target);
+  const page = mutable.inspection.substeps[0]!.evidence.normalized_result;
+  expect(mutable.inventory.nodes[0]).not.toBe(page.nodes[0]);
+  const sealed = freezeJsonSnapshot(input);
+  const nested = sealed.substeps[0]!.evidence;
+  expect(isImmutableEvidence(nested)).toBe(false);
+  const parsed = parseArtifactInspectionInventoryResult(sealed, target);
+  expect(parsed.inventory.nodes[0]).toBe(nested.normalized_result.nodes[0]);
+  expect(parsed.inventory).toEqual(mutable.inventory);
 });
 
 it.each([0, 1])(
@@ -195,6 +222,81 @@ it.each([0, 1])(
     );
   },
 );
+
+it("assembles shuffled inventory pages in path and duplicate ordinal order", () => {
+  const inventory = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  const root = inventory.occurrences[0]!;
+  const rootArtifactId = inventory.manifest.root_artifact_id;
+  const row = (
+    logicalPath: string,
+    entryKind: "file" | "directory",
+    duplicateOrdinal?: number,
+  ): ArtifactOccurrence => ({
+    ...root,
+    occurrence_id: occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath,
+      entryKind,
+      ...(duplicateOrdinal === undefined ? {} : { duplicateOrdinal }),
+    }),
+    artifact_id: null,
+    parent_occurrence_id: root.occurrence_id,
+    logical_path: logicalPath,
+    entry_kind: entryKind,
+    artifact_kind: entryKind === "directory" ? "container" : "resource",
+    artifact_format: entryKind === "directory" ? "directory" : "file",
+    hash_status: "unavailable",
+  });
+  const first = row("alpha", "file");
+  const firstDuplicate = row("alpha", "directory", 1);
+  const middle = row("middle", "file");
+  const last = row("omega", "directory");
+  const lastDuplicate = row("omega", "file", 1);
+  const occurrences = [
+    root,
+    first,
+    firstDuplicate,
+    middle,
+    last,
+    lastDuplicate,
+  ];
+  const graphSha256 = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  const manifest = {
+    ...inventory.manifest,
+    occurrence_count: occurrences.length,
+    graph_sha256: graphSha256,
+    manifest_id: artifactManifestId(rootArtifactId, graphSha256),
+  };
+  const page = (rows: ArtifactOccurrence[], includeNodes: boolean) =>
+    createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...inventory,
+        manifest,
+        nodes: includeNodes ? inventory.nodes : [],
+        occurrences: rows,
+      },
+    });
+  const shuffled = [lastDuplicate, firstDuplicate, middle];
+  const firstPage = page(shuffled, true);
+  const secondPage = page([last, first, root], false);
+
+  expect(
+    parseArtifactInventoryEvidence([firstPage, secondPage]).inventory,
+  ).toMatchObject({
+    complete: true,
+    occurrences,
+  });
+  expect(firstPage.normalized_result).toMatchObject({ occurrences: shuffled });
+});
 
 it("keeps a commitment failure discovered across individually incomplete pages as Evidence integrity", () => {
   const complete = artifactInventoryResultSchema.parse(

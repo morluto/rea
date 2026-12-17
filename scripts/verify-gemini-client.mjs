@@ -47,9 +47,6 @@ const [{ toolContract }, { contractsForToolFamilies }] = await Promise.all([
 ]);
 const command = process.env.REA_VERIFY_GEMINI_COMMAND ?? "gemini";
 const mode = process.argv[2] ?? "call";
-// npm installs of Gemini CLI provide a JavaScript entry point; on Windows only a gemini.cmd shim reaches
-// PATH, which Node does not spawn without a shell, so a selected .js entry runs under this Node. It is
-// resolved once, because the preflight runs from the caller's directory and the client from the workspace.
 const entryPoint = /\.(c|m)?js$/iu.test(command) ? resolve(command) : undefined;
 const launch = (args) =>
   entryPoint === undefined
@@ -105,7 +102,6 @@ await withVerifierCleanup(async () => {
       GEMINI_CLI_HOME: profile,
       GEMINI_CLI_SYSTEM_SETTINGS_PATH: join(lab, "system-settings.json"),
       GEMINI_CLI_SYSTEM_DEFAULTS_PATH: join(lab, "system-defaults.json"),
-      // Preserve the caller's bounded Node heap instead of the launcher's host-memory auto-sizing.
       GEMINI_CLI_NO_RELAUNCH: "1",
       GEMINI_CLI_TRUST_WORKSPACE: "true",
       REA_PROCESS_RUN_ID: verifier.run_id,

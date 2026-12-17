@@ -38,10 +38,6 @@ type ElectronPathField =
   | "application_path"
   | "application_root";
 
-/**
- * Why a selected path was not admitted. Host permission denial is not
- * malformed caller input: the path may be correct, but REA cannot read it.
- */
 type PathAdmissionFailure =
   | {
       readonly kind: "invalid";
@@ -71,8 +67,6 @@ const resolveInputPath = async (
   selected: string,
 ): Promise<Result<string, PathAdmissionFailure>> => {
   try {
-    // Darwin realpath can collapse file/.. even though native lookup rejects
-    // that traversal. Admit the selected path before canonicalizing it.
     const metadata = await stat(selected);
     if (field === "application_root" && !metadata.isDirectory()) {
       const cause = new Error("not a directory");
@@ -102,11 +96,6 @@ const resolveInputPath = async (
   }
 };
 
-/**
- * Resolve the executable and require a launchable regular file before any
- * spawn. Denied resolution or metadata reads are host access failures; a
- * readable file without execute permission is an invalid selection.
- */
 const resolveExecutablePath = async (
   selected: string,
 ): ReturnType<typeof resolveInputPath> => {
@@ -144,11 +133,6 @@ const notExecutable = (
   cause,
 });
 
-/**
- * Admit every selected path before any provider work. Invalid selections are
- * reported together as input issues; a host access denial is reported only
- * when no selection is invalid, because correcting the request comes first.
- */
 const canonicalizeInput = async (
   input: ElectronActiveObservationInput,
 ): Promise<Result<CanonicalElectronActiveObservationInput, AnalysisError>> => {
@@ -191,7 +175,6 @@ const canonicalizeInput = async (
   });
 };
 
-/** Canonicalize request paths and execute one provider-owned Electron run. */
 export const captureElectronScenario = async (
   provider: ElectronActiveObservationPort | undefined,
   input: ElectronActiveObservationInput,

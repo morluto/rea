@@ -47,7 +47,6 @@ const pagedCollection = <Name extends string>(collection: Name) =>
     ...page,
   });
 
-/** Retained firmware facts selected by collection, exact filters and stable pages. */
 export const uefiFirmwareViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -85,9 +84,7 @@ export const uefiFirmwareViewRequestSchema = z.discriminatedUnion(
 );
 type UefiFirmwareView = z.output<typeof uefiFirmwareViewRequestSchema>;
 
-/** Section lists longer than this stay in the sections collection. */
 export const UEFI_FILE_ROW_SECTION_LIMIT = 32;
-/** Enough of each section to size, verify and extract it without a sections page. */
 const fileSectionSchema = sectionRecord.pick({
   type_name: true,
   offset: true,
@@ -130,7 +127,6 @@ export const uefiFirmwareViewItemsSchema = z.union([
   z.array(inspection.shape.psp_candidates.element.extend(sourceIndex)),
 ]);
 
-/** Fixed-size counts shared by summaries and pages; rows stay in pages. */
 export const uefiFirmwarePageContextSchema = inspection
   .pick({ parser: true, input_size: true, flash_image: true, coverage: true })
   .extend({
@@ -160,7 +156,6 @@ interface SectionEntry {
   readonly file: string;
   readonly section: UefiSectionRecord;
 }
-/** Flattened rows and counts derived once per retained report. */
 interface FirmwareIndex {
   readonly files: readonly FileEntry[];
   readonly sections: readonly SectionEntry[];
@@ -218,7 +213,6 @@ const firmwareSummary = (r: UefiInspectResult, index: FirmwareIndex): Summary =>
 type FilesView = Extract<UefiFirmwareView, { collection: "files" }>;
 type SectionsView = Extract<UefiFirmwareView, { collection: "sections" }>;
 
-/** Undefined when no filter is set, so unfiltered pages slice directly. */
 const fileFilter = (view: FilesView) =>
   view.guids === undefined &&
   view.ui_names === undefined &&
@@ -298,7 +292,6 @@ const selectedRows = (
   }
 };
 
-/** Page retained UEFI cartography without rerunning the parser or reopening the image. */
 export const projectUefiFirmwareView = createReportProjector(
   inspection,
   ["summary", "uefi-firmware"],

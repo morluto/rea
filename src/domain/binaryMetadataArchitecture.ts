@@ -1,6 +1,5 @@
 import { BINARY_ARCHITECTURES } from "./binaryTargetTypes.js";
 
-/** Preserve reader spellings while retaining recognized Evidence CPU families. */
 export const binaryMetadataArchitecture = (architecture: string) => {
   switch (architecture) {
     case "386":

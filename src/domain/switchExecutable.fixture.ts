@@ -8,18 +8,14 @@ export const MODULE_ID = Buffer.from(
 );
 
 export interface NsoFixtureOptions {
-  /** Loaded bytes for text, rodata, data. */
   readonly segments?: readonly [Buffer, Buffer, Buffer];
   readonly compress?: readonly [boolean, boolean, boolean];
   readonly hashCheck?: readonly [boolean, boolean, boolean];
-  /** Store a wrong SHA-256 for this segment index. */
   readonly corruptHash?: number;
   readonly extraFlags?: number;
-  /** Drop this many bytes from the end of the file. */
   readonly truncateBy?: number;
 }
 
-/** Text starts with a branch and the MOD0 offset at text+4. */
 export const defaultText = (): Buffer => {
   const text = Buffer.alloc(32, 0x11);
   text.writeUInt32LE(0x14000002, 0);

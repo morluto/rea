@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
@@ -7,7 +7,6 @@ import { readStableArtifact } from "../../../src/resources/readStableArtifact.js
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { spawnFailure } from "./spawnFailure.js";
 
-/** Inject producer faults around real command and workspace ownership. */
 export const createArtifactProducerFaults = ({
   mode,
   failCleanup,
@@ -17,6 +16,8 @@ export const createArtifactProducerFaults = ({
   snapshot,
   diskFullMessage,
   probeArguments = [],
+  limiterProbes = false,
+  oversizedAtCall = 2,
 }: {
   readonly mode: string;
   readonly failCleanup: boolean;
@@ -26,6 +27,8 @@ export const createArtifactProducerFaults = ({
   readonly snapshot: { readonly name: string; readonly contents: string };
   readonly diskFullMessage: string;
   readonly probeArguments?: readonly string[];
+  readonly limiterProbes?: boolean;
+  readonly oversizedAtCall?: number;
 }) => {
   const controller = new AbortController();
   let calls = 0;
@@ -37,16 +40,19 @@ export const createArtifactProducerFaults = ({
 
   const launcher: typeof spawnOwnedProviderProcess = async (input) => {
     calls++;
-    // Version and caller-declared probes are not producer runs; the
-    // post-run abort must land after the producer command.
+    const limiterProbe = limiterProbes && !input.arguments.includes("--");
+    if (mode === "probe-launch-capacity" && limiterProbe)
+      throw spawnFailure("EAGAIN", input.command);
     if (
+      !limiterProbe &&
       !input.arguments.includes("--version") &&
       !probeArguments.some((argument) => input.arguments.includes(argument))
     )
       producerLaunched = true;
-    if (mode === "launch-failure" && !input.arguments.includes("--version"))
+    const producer = !limiterProbe && !input.arguments.includes("--version");
+    if (mode === "launch-failure" && producer)
       throw spawnFailure("E2BIG", input.command);
-    if (mode === "file-limit" && !input.arguments.includes("--version")) {
+    if (mode === "file-limit" && producer) {
       const stdout = { text: "", bytes: 0, observedBytes: 0 };
       const stderr = {
         text: "before file limit\n",
@@ -65,13 +71,17 @@ export const createArtifactProducerFaults = ({
       command: process.execPath,
       arguments: [launchScript, ...input.arguments],
       expectedCommand: process.execPath,
+      ...(limiterProbes
+        ? {
+            env: { ...input.env, REA_FIXTURE_LIMITER: basename(input.command) },
+          }
+        : {}),
     });
-    if (mode === "wait" && !input.arguments.includes("--version"))
+    if (mode === "wait" && producer)
       spawned.process.stdout?.once("data", () => controller.abort());
-    if (mode === "process-cleanup" && !input.arguments.includes("--version"))
+    if (mode === "process-cleanup" && producer)
       return {
         ...spawned,
-        // The decoder exits by itself; only the cleanup proof is withheld.
         cleanup: async () =>
           mayStopDecoder
             ? { cleaned: true, signaled: false }
@@ -107,7 +117,11 @@ export const createArtifactProducerFaults = ({
   };
 
   const readArtifact: typeof readStableArtifact = async (...args) => {
-    if (mode === "oversized-tool" && calls === 2 && args[0] === script) {
+    if (
+      mode === "oversized-tool" &&
+      calls === oversizedAtCall &&
+      args[0] === script
+    ) {
       const { truncate } = await import("node:fs/promises");
       await truncate(script, 64 * 1024 * 1024 + 1);
     }

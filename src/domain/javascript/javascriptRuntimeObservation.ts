@@ -9,7 +9,6 @@ const runtimeEndpoint = {
   inspector_endpoint: inspectorEndpointSchema,
 };
 
-/** Input for listing targets exposed by an explicit Node/Electron Inspector endpoint. */
 export const listJavaScriptRuntimeTargetsInputSchema = z.strictObject({
   ...runtimeEndpoint,
 });
@@ -27,7 +26,6 @@ const observedJavaScriptRuntimeKindSchema = javascriptRuntimeKindSchema.or(
   z.literal("unknown"),
 );
 
-/** Input for one passive attach-only V8 Inspector observation. */
 export const observeJavaScriptRuntimeInputSchema = z.strictObject({
   ...runtimeEndpoint,
   target_id: z.string().min(1),
@@ -63,7 +61,6 @@ export type JavaScriptRuntimeLocation = z.infer<
   typeof javascriptRuntimeLocationSchema
 >;
 
-/** Discovery metadata can identify an endpoint target without verifying its file location. */
 export const javascriptRuntimeUnresolvedLocationSchema = z.strictObject({
   kind: z.literal("unresolved"),
   reported_url: z
@@ -77,7 +74,6 @@ export const javascriptRuntimeUnresolvedLocationSchema = z.strictObject({
   ]),
 });
 
-/** Verified locations and explicitly unresolved discovery metadata. */
 export const javascriptRuntimeTargetLocationSchema = z.union([
   javascriptRuntimeLocationSchema,
   javascriptRuntimeUnresolvedLocationSchema,
@@ -98,7 +94,6 @@ const javascriptRuntimeTargetSchema = z.strictObject({
   location: javascriptRuntimeTargetLocationSchema,
 });
 
-/** Complete V8 Inspector target inventory exposed by the selected endpoint. */
 export const javascriptRuntimeTargetListSchema = z.strictObject({
   runtime: javascriptRuntimeVersionSchema,
   targets: z.array(javascriptRuntimeTargetSchema),
@@ -165,7 +160,6 @@ const javascriptRuntimeContextSchema = z.strictObject({
   origin: z.string().nullable(),
 });
 
-/** Deterministic passive script/context snapshot from one bounded window. */
 export const javascriptRuntimeObservationSchema = z.strictObject({
   runtime: javascriptRuntimeVersionSchema,
   target: javascriptRuntimeTargetSchema.extend({
