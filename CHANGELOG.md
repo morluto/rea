@@ -609,6 +609,7 @@
 
 - Preserve browser network completions and reported durations when the request start is outside the supported timestamp range.
 
+- Run real browser, runtime, and source-map verification on Linux ARM64 using Google's signed Chrome package.
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
 
 - Remove URL credentials from scheme-relative JavaScript endpoints while preserving explicit ports and retaining ambiguous references as unresolved. [#19327](https://github.com/morluto/rea/pull/19327). Thanks @pedrocormann.
