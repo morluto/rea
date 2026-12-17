@@ -646,8 +646,6 @@
 
 - Reuse canonical path order to validate duplicate ordinals in artifact inventories.
 
-- Skip case folding where an artifact path has no sibling spellings.
-
 - Speed up creation detection when captured imports return many IDs and prior reads are available. [#19876](https://github.com/morluto/rea/pull/19876). Thanks @ShuaixinHuang.
 
 - Open typed analysis views directly from a retained summary ID while preserving exact JSON access to the summary. [#19463](https://github.com/morluto/rea/pull/19463). Thanks @ambujone.
@@ -683,6 +681,8 @@
 - Share one shutdown attempt during release audits so overlapping cleanup calls see the same outcome and a later call can retry after failure. [#19828](https://github.com/morluto/rea/pull/19828). Thanks @ShuaixinHuang01.
 
 - Reduce path collision analysis overhead in large artifact inventories.
+
+- Skip case folding where an artifact path has no sibling spellings.
 
 - Preserve build paths from large Go linker argument lists in release-exposure audits. [#19805](https://github.com/morluto/rea/pull/19805). Thanks @ShuaixinHuang01.
 
