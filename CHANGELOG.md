@@ -704,6 +704,8 @@
 
 - Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
 
+- Reduce temporary data for containment relationships during artifact comparison.
+
 - Explain which endpoint forms each browser and Node.js Inspector tool accepts when validation refuses an endpoint. [#19397](https://github.com/morluto/rea/pull/19397). Thanks @FrosterDL.
 
 - Exclude shadowed browser network calls from web bundle endpoint candidates. Keep receiverless `navigator.sendBeacon` calls as unverified candidates. [#19871](https://github.com/morluto/rea/pull/19871). Thanks @ShuaixinHuang.

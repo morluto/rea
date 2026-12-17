@@ -300,6 +300,49 @@ it("preserves producer facts when comparing otherwise identical relationships", 
   ]);
 });
 
+it("compares containment parents and producer commands independently", () => {
+  const { inventory, evidence: original } = relationInventory();
+  const member = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "one.js",
+  )!;
+  const second = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "two.js",
+  )!;
+  const edge = inventory.edges.find(
+    ({ occurrence_id }) => occurrence_id === member.occurrence_id,
+  )!;
+
+  const originalParent = member.parent_occurrence_id;
+  member.parent_occurrence_id = second.occurrence_id;
+  const differentParent = commit(inventory);
+  member.parent_occurrence_id = originalParent;
+
+  edge.producer = {
+    tool: "fixture",
+    arguments: ["left", "right"],
+    tool_version: null,
+    executable_sha256: null,
+    exit_code: 0,
+    effects: ["read"],
+  };
+  const originalProducer = commit(inventory);
+  edge.producer.arguments.reverse();
+  const differentProducer = commit(inventory);
+
+  for (const [left, right] of [
+    [original, differentParent],
+    [original, originalProducer],
+    [originalProducer, differentProducer],
+  ] as const) {
+    expect(compareArtifacts(left, right).changes).toEqual([
+      expectedPathChange("one.js", "changed", "relations"),
+    ]);
+  }
+  expect(compareArtifacts(originalProducer, originalProducer).changes).toEqual(
+    [],
+  );
+});
+
 it("keeps a historical edge and its Evidence while reporting omitted coverage as unknown", () => {
   const { inventory, evidence } = relationInventory();
   const oldInventory = structuredClone(inventory);
