@@ -76,8 +76,6 @@
 
 ### Fixes
 
-- Retry a silent Interface Builder fixture compiler exit once within the existing compile budget.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -688,6 +686,8 @@
 - Bound retained Interface Builder pages by serialized size while preserving document filters, decoder truncation, oversized rows and continuation. [#18601](https://github.com/morluto/rea/pull/18601). Thanks @ShuaixinHuang01.
 
 - Preserve distinct binary integers in Interface Builder attributes, including values referenced through a UID. [#20205](https://github.com/morluto/rea/issues/20205).
+
+- Retry a silent Interface Builder fixture compiler exit once within the existing compile budget.
 
 - Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong. Split long property attributes in one pass, count the names that coverage reasons copy before joining them, and read each failed string once. [#20006](https://github.com/morluto/rea/pull/20006).
 
