@@ -251,6 +251,11 @@ function familyWithKeepKey(env, prefixName, keepName) {
 
 function familiesFromEnv(env) {
   const families = [
+    familyWithKeepKey(
+      env,
+      "CACHE_DEEP_ARM64_PREFIX",
+      "CACHE_DEEP_ARM64_KEEP_KEY",
+    ),
     familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_DEEP_PREFIX", "CACHE_DEEP_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_KNIP_PREFIX", "CACHE_KNIP_KEEP_KEY"),
