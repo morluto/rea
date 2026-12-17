@@ -217,18 +217,27 @@ export async function retainCaches({
       throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
     validatedFamilies.set(selection.prefix, selection);
   }
+  const owners = new Map();
+  const inventory = async (prefix) => {
+    const caches = await listAllCaches(request, repository, prefix);
+    for (const cache of caches) {
+      const id = cache?.id;
+      if (owners.has(id) && owners.get(id) !== prefix)
+        throw new Error("Conflicting ID across multiple cache families");
+      owners.set(id, prefix);
+    }
+    return caches;
+  };
   const plan = [];
   for (const family of validatedFamilies.values()) {
-    const caches = await listAllCaches(request, repository, family.prefix);
+    const caches = await inventory(family.prefix);
     plan.push({
       prefix: family.prefix,
       deletions: selectFamilyDeletions(caches, family),
     });
   }
   const npmDeletions = dedupeNpmDownloads
-    ? selectNpmDownloadDuplicateDeletions(
-        await listAllCaches(request, repository, "npm-download-"),
-      )
+    ? selectNpmDownloadDuplicateDeletions(await inventory("npm-download-"))
     : [];
   if (!dryRun)
     for (const entry of [
