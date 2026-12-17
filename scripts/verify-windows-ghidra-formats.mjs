@@ -197,7 +197,9 @@ await withVerifierFixture(fixture, async () => {
           assert.equal(refusal.status, 1);
           assertUnsupported(JSON.parse(refusal.stdout));
           assertUnsupported(
-            requireMcpToolError(await call("open_binary", { path })),
+            requireMcpToolError(
+              await call("open_binary", { path, provider_id: "ghidra" }),
+            ),
           );
         }
         assert.deepEqual(
