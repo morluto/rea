@@ -131,9 +131,12 @@ describe("Turbo snapshot retention", () => {
     ).toEqual([1, 2]);
   });
 
-  it("keeps two generations of the deep and Knip snapshot families", () => {
+  it.each([
+    "knip-meta-v1-Linux-",
+    "knip-meta-v2-Linux-X64-",
+    "knip-meta-v2-Linux-ARM64-",
+  ])("keeps two generations of deep and Knip snapshots for %s", (knip) => {
     const deep = "rea-static-deep-v1-Linux-X64-";
-    const knip = "knip-meta-v1-Linux-";
     expect(
       selectPrefixDeletions(
         [
@@ -189,6 +192,9 @@ describe("Turbo snapshot retention", () => {
     ).toThrow(/one Turbo family/u);
     expect(() =>
       selectPrefixDeletions([], { prefix: "knip-meta-v1-" }),
+    ).toThrow(/one Turbo family/u);
+    expect(() =>
+      selectPrefixDeletions([], { prefix: "knip-meta-v2-Linux-" }),
     ).toThrow(/one Turbo family/u);
     expect(() =>
       selectPrefixDeletions(

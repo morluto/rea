@@ -485,6 +485,13 @@ it("rejects conflicting self declarations and nonzero sector padding", () => {
   const member = layout.primaryRecords.get("a.txt")! - start;
   extent[member] = 0;
   check(member + 2, "directory_padding");
+
+  bytes.copy(extent, 0, start, start + extent.length);
+  const last = extent.length - 1;
+  extent[last] = 1;
+  check(last, "directory_padding");
+  extent[last - 71] = 1;
+  check(last - 71, "directory_padding");
 });
 
 it("includes the gap between an attribute unit and the first interleaved data unit", () => {

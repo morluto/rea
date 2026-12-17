@@ -34,6 +34,7 @@ import { requirePermissionDenial } from "../../../tests/fixtures/permissionDenia
 import {
   DATABASE,
   HOME,
+  NOTE,
   capture,
   change,
   checkpoint,
@@ -927,6 +928,22 @@ describe("inspectDesktopApplicationState database sidecars", () => {
       ],
       changes: [{ kind: "unreadable" }],
     });
+
+    const paths = [NOTE, database, NOTE];
+    const selected = await inspectDesktopApplicationState(
+      folder,
+      judging,
+      undefined,
+      { paths },
+    );
+    if (!("normalized_result" in selected)) throw selected;
+    expect(selected.parameters.paths).toEqual(paths);
+    expect(
+      desktopApplicationStateSchema.parse(selected.normalized_result).paths,
+    ).toEqual([
+      byPath.get(".config/notes/log.db"),
+      byPath.get("Documents/today.txt"),
+    ]);
   });
 
   it("refuses a database whose rollback journal existed but was not retained", async () => {
