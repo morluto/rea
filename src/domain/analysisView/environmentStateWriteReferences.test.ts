@@ -164,6 +164,19 @@ describe("objects that repeat the entity a member names", () => {
     ).toBeUndefined();
   });
 
+  it("keeps list references ambiguous across collections of the same type", () => {
+    const tag = { id: "2", name: "Winter" };
+    const primary = held("/api/tags", "2", tag);
+    const other = {
+      ...held("/api/tags", "2", { ...tag, name: "Summer" }),
+      collection: "/api/archive/tags",
+    };
+    const infer = (entities: readonly StateEntity[]) =>
+      referenceRule("tags", [tag], { tagIds: ["2"] }, () => entities);
+    expect(infer([primary, other])).toBeUndefined();
+    expect(infer([primary])).toMatchObject({ many: true, type: "/api/tags" });
+  });
+
   it("refuses a call naming an entity the environment does not hold, or holds in several collections", () => {
     const rule: Extract<FieldRule, { rule: "reference" }> = {
       field: "shelf",
@@ -231,4 +244,54 @@ describe("arrays an application stores sorted", () => {
       ]),
     });
   });
+});
+
+describe("scalar reference candidates", () => {
+  it("keeps distinct member and type pairs ambiguous across spaces", () => {
+    const nested = { name: "Map Room", floor: "upper" };
+    expect(
+      referenceRule("shelf", nested, { "owner a": 1, owner: 2 }, (id) => [
+        held(id === "1" ? "b" : "a b", id, nested),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("counts same-type peers even when only one projects the nested fields", () => {
+    expect(
+      referenceRule("shelf", SHELF, { shelf_id: 2 }, (id) => [
+        held("shelves", id, SHELF),
+        held("shelves", id, { ...SHELF, floor: "lower" }),
+      ]),
+    ).toBeUndefined();
+  });
+});
+
+it("rejects mixed targets near the start of a large list and ambiguous matches", () => {
+  const values = Array.from({ length: 20000 }, (_, i) => ({ id: i + 1 }));
+  const body = { tag_ids: values.map((item) => item.id) };
+  const visited: string[] = [];
+  expect(
+    referenceRule("tags", values, body, (id) => {
+      visited.push(id);
+      return [held(id === "1" ? "alpha" : "beta", id, { id: Number(id) })];
+    }),
+  ).toBeUndefined();
+  expect(visited).toEqual(["1", "2"]);
+  const one = [{ id: 1 }];
+  const sent = { tag_ids: [1] };
+  expect(
+    referenceRule("tags", one, sent, (id) => [
+      held("a", id, { id: 1 }),
+      held("b", id, { id: 1 }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    referenceRule("tags", one, sent, (id) => [
+      held("a", id, { id: 1 }),
+      held("a", id, { id: 2 }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    referenceRule("tags", one, sent, (id) => [held("a", id, { id: 1 })]),
+  ).toMatchObject({ member: "tag_ids", type: "a", many: true });
 });

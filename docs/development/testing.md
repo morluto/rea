@@ -87,20 +87,29 @@ For example:
 
 ```bash
 npm run test:local -- src/config.test.ts
+npm run test:focused -- tests/acceptance/applications/runtime.test.ts --dry-run
 npm run test:focused -- tests/acceptance/applications/runtime.test.ts
 npm run test:changed -- --base origin/main
 npm run test:changed -- --dry-run
 ```
 
-`test:focused` accepts exact repository-relative test file paths. Source-only
-paths do not build; boundary, acceptance, process-global, or unfamiliar `tests/`
-paths build conservatively. Tests use Vitest concurrency and isolated
-workspaces; commands do not hold a broad test lock. Build and documentation
-writers retain checkout-local locks for their shared output files. Explicit
-selections do not use `--changed` or permit zero-test success.
-The dry-run option reports the chosen merge base, scope and build prerequisite
-without executing tests or building. A missing Git base reports how to fetch
+Pass exact repository-relative test file paths to `test:focused`. Each file
+must belong to exactly one project in
+[`scripts/lib/test-projects.mjs`](https://github.com/morluto/rea/blob/main/scripts/lib/test-projects.mjs).
+If `test:focused` reports `No test project owns`, it stopped before building
+or running tests. Check the include and exclude patterns for the intended
+project and move the new file to a matching directory.
+
+Use `--dry-run` to check the selection and `needsBuild` without building or
+running tests. Source-only selections skip the build. Selecting any boundary,
+acceptance or process-global test requires a build. For `test:changed`,
+the plan also reports the merge base. A missing Git base reports how to fetch
 it or select another revision.
+
+Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
+broad test lock. Build and documentation writers retain checkout-local locks
+for their shared output files. Explicit selections do not use `--changed` or
+permit zero-test success.
 
 Source typechecking needs no compiled runtime or generated test metadata.
 The `compile` task emits JavaScript with the pinned TypeScript 7 compiler,
@@ -1357,9 +1366,9 @@ partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
 Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs twelve built-dependent shards after the build.
-Those thirteen test jobs still select every portable test. Full qualification keeps twelve
-complete Vitest shards with coverage. Neither tier retries tests. Canonical
+build and static checks, and runs ten built-dependent shards after the build.
+These jobs select every portable test. Full qualification keeps twelve complete
+Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
@@ -1430,7 +1439,9 @@ not bound runner queue waiting. Timeouts still fail the required gate.
 
 The separate `CI timings` workflow also diagnoses missing, startup-failed,
 queued/running, approval-required, canceled, and failed PR CI through bounded,
-read-only API scans. Incomplete pagination or changing identity stays unknown.
+read-only API scans. When the open-PR scan reaches its page budget, the workflow
+can match an observed run through a complete lookup for that exact head ref.
+Unverified or changing identities stay unknown.
 It never closes/reopens PRs, reruns workflows, posts comments, or changes gates.
 The timing manifest retains each run's event and head branch, including explicit
 unknowns, so PR runs cannot consume the eligible-main comparison budget.

@@ -414,6 +414,16 @@ describe("parseYaraXDiagnostics on recorded yr stderr", () => {
     ]);
   });
 
+  it("keeps every line of a single unknown diagnostic beyond the argument limit", () => {
+    const header = "error: unexpected diagnostic";
+    const count = 160_000;
+    const block = header + "\n  first\n" + "  line\n".repeat(count) + "  last";
+    const result = parseYaraXDiagnostics(block, "/snapshot/t.bin");
+    expect(result.reportedErrors).toEqual([block]);
+    expect(result.unrecognized).toHaveLength(count + 3);
+    expect(result.unrecognized.join("\n")).toBe(block);
+  });
+
   it("keeps an error yr has no documented form for, and still reports it", () => {
     const parsed = parseYaraXDiagnostics(
       "error: something new happened\nthread 'main' panicked at src/x.rs:1:1:\n",

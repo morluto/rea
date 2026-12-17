@@ -23,7 +23,10 @@ import {
   createJavaScriptArtifactRootNode,
 } from "./JavaScriptArtifactGraphStructure.js";
 import { addJavaScriptStaticFindingsSteps } from "./JavaScriptArtifactGraphFindings.js";
-import { applicationContainerIdentity } from "./JavaScriptArtifactGraphContext.js";
+import {
+  applicationManifestPath,
+  applicationContainerIdentity,
+} from "./JavaScriptArtifactGraphContext.js";
 import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
@@ -478,4 +481,37 @@ it("projects package parse status from the package observation", () => {
     package_parse_status: "included",
     json_parse_status: null,
   });
+});
+
+it("selects the shallowest available manifest among many packages", () => {
+  const paths = [
+    ...Array.from(
+      { length: 8192 },
+      (_, i) => "group/" + String(i) + "/package.json",
+    ),
+    "z/package.json",
+    "a/package.json",
+    "node_modules/package.json",
+  ];
+  const entries = paths.map((path) =>
+    skippedEntry({ ...skippedFile(), path, kind: "package-json" }),
+  );
+  const packages = [...paths, "package.json"].map((path) => ({
+    path,
+    sha256: SHA256,
+    status: "included" as const,
+    name: "fixture",
+    version: null,
+    main: null,
+    main_status: "default" as const,
+    main_entrypoint: "index.js",
+    renderer_declarations: {},
+    renderer_entrypoint: null,
+    limitation: null,
+  }));
+  expect(
+    applicationManifestPath(
+      contextFor({ ...artifactAnalysisFixture(entries), packages }),
+    ),
+  ).toBe("a/package.json");
 });

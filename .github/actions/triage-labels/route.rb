@@ -42,18 +42,37 @@ module TriageLabels
     labels.concat(linked_labels.grep(/\A(?:area|provider): /)).uniq
   end
 
-  def self.api(*args)
-    output, status = Open3.capture2("gh", "api", *args)
-    raise "GitHub API request failed (exit #{status.exitstatus})" unless status.success?
-    output
+  def self.api(*args, retry_connection: false, capture: Open3.method(:capture3), wait: Kernel.method(:sleep))
+    loop do
+      output, error, status = capture.call("gh", "api", *args)
+      $stderr.write(error)
+      return output if status.success?
+
+      unless retry_connection && error.lines.first&.chomp == "error connecting to api.github.com"
+        raise "GitHub API request failed (exit #{status.exitstatus})"
+      end
+
+      retry_connection = false
+      warn "Retrying GitHub API read after a connection failure"
+      wait.call(1)
+    end
   end
 
-  def self.closing_issue_labels(repo, number, request)
+  def self.read_api(*args)
+    api(*args, retry_connection: true)
+  end
+
+  def self.pr_label_inputs(repo, number, request)
     owner, name = repo.split("/", 2)
     query = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
         repository(owner: $owner, name: $name) {
           pullRequest(number: $number) {
+            state
+            title
+            changedFiles
+            files(first: 100) { totalCount nodes { path } pageInfo { hasNextPage } }
+            labels(first: 100) { totalCount nodes { name } }
             closingIssuesReferences(first: 100, after: $endCursor) {
               nodes { repository { nameWithOwner } labels(first: 100) { nodes { name } } }
               pageInfo { endCursor hasNextPage }
@@ -62,13 +81,45 @@ module TriageLabels
         }
       }
     GRAPHQL
-    rows = request.call("graphql", "-f", "query=#{query}", "-f", "owner=#{owner}", "-f", "name=#{name}",
-               "-F", "number=#{number}", "--paginate", "--jq",
-               ".data.repository.pullRequest.closingIssuesReferences.nodes[] | {repo:.repository.nameWithOwner,labels:[.labels.nodes[].name]} | @json")
-    rows.each_line.flat_map do |line|
-      issue = JSON.parse(line)
-      issue.fetch("repo").casecmp?(repo) ? issue.fetch("labels") : []
+    projection = <<~JQ
+      .data.repository.pullRequest | {
+        state, title, label_count: .labels.totalCount, labels: [.labels.nodes[].name],
+        changed_files: .changedFiles, files: .files,
+        linked_issues: [.closingIssuesReferences.nodes[] | {repo: .repository.nameWithOwner, labels: [.labels.nodes[].name]}]
+      } | @json
+    JQ
+    pages = request.call("graphql", "-f", "query=#{query}", "-f", "owner=#{owner}", "-f", "name=#{name}",
+                         "-F", "number=#{number}", "--paginate", "--jq", projection)
+    rows = pages.lines.map { |line| JSON.parse(line) }
+    item = rows.fetch(0)
+    return unless item.fetch("state") == "OPEN"
+
+    title = item.fetch("title")
+    existing = item.fetch("labels")
+    if existing.length != item.fetch("label_count")
+      issue = JSON.parse(request.call("repos/#{repo}/issues/#{number}"))
+      return unless issue.fetch("state") == "open"
+
+      title = issue.fetch("title")
+      existing = issue.fetch("labels").map { |label| label.fetch("name") }
     end
+    linked_labels = rows.flat_map do |page|
+      page.fetch("linked_issues").flat_map do |issue|
+        issue.fetch("repo").casecmp?(repo) ? issue.fetch("labels") : []
+      end
+    end
+    page = item["files"]
+    paths = page&.dig("nodes")&.map { |node| node&.dig("path") }
+    if paths && page.dig("pageInfo", "hasNextPage") == false &&
+       paths.length == page["totalCount"] && paths.length == item["changed_files"] &&
+       paths.all? { |path| path.is_a?(String) }
+      files = paths
+    else
+      pages = request.call("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
+                           "--jq", "[.[].filename] | @json")
+      files = pages.each_line.flat_map { |line| JSON.parse(line) }
+    end
+    {title: title, labels: existing, linked_labels: linked_labels, files: files}
   end
 
   def self.pr_numbers(repo, repository_id, run, request)
@@ -103,25 +154,28 @@ module TriageLabels
     end.uniq
   end
 
-  def self.apply(repo:, number:, is_pr:, request: method(:api))
+  def self.apply(repo:, number:, is_pr:, request: nil)
+    read = request || method(:read_api)
     config = YAML.safe_load_file(CONFIG)
     issue_path = "repos/#{repo}/issues/#{number}"
-    item = JSON.parse(request.call(issue_path))
-    return unless item.fetch("state") == "open"
+    if is_pr
+      item = pr_label_inputs(repo, number, read)
+      return unless item
 
-    labels = if is_pr
-      pages = request.call("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
-                  "--jq", "[.[].filename] | @json")
-      files = pages.each_line.flat_map { |page| JSON.parse(page) }
-      for_pr(config, item.fetch("title"), files, closing_issue_labels(repo, number, request))
+      labels = for_pr(config, item.fetch(:title), item.fetch(:files), item.fetch(:linked_labels))
+      existing = item.fetch(:labels)
     else
-      for_issue(config, item.fetch("title"), item["body"])
+      item = JSON.parse(read.call(issue_path))
+      return unless item.fetch("state") == "open"
+
+      labels = for_issue(config, item.fetch("title"), item["body"])
+      existing = item.fetch("labels").map { |label| label.fetch("name") }
     end
-    missing = labels - item.fetch("labels").map { |label| label.fetch("name") }
+    missing = labels - existing
     return if missing.empty?
 
     # The additive endpoint preserves labels written concurrently by maintainers or other automation.
-    request.call("#{issue_path}/labels", "--method", "POST", *missing.flat_map { |label| ["-f", "labels[]=#{label}"] })
+    (request || method(:api)).call("#{issue_path}/labels", "--method", "POST", *missing.flat_map { |label| ["-f", "labels[]=#{label}"] })
     puts "Added labels to ##{number}: #{missing.join(", ")}"
   end
 end
@@ -135,10 +189,10 @@ if $PROGRAM_NAME == __FILE__
               [Integer(event.fetch("issue").fetch("number"))]
             when "workflow_run"
               repository_id = Integer(ENV.fetch("GITHUB_REPOSITORY_ID"))
-              TriageLabels.pr_numbers(repo, repository_id, event.fetch("workflow_run"), TriageLabels.method(:api))
+              TriageLabels.pr_numbers(repo, repository_id, event.fetch("workflow_run"), TriageLabels.method(:read_api))
             when "schedule"
               # Overlap runs so a delayed search index or skipped run can recover on the next pass.
-              TriageLabels.recent_pr_numbers(repo, Time.now - 3 * 60 * 60, TriageLabels.method(:api))
+              TriageLabels.recent_pr_numbers(repo, Time.now - 3 * 60 * 60, TriageLabels.method(:read_api))
             else
               []
             end

@@ -57,6 +57,31 @@ describe("GPU asset recognition", () => {
   });
 });
 
+describe("GPU asset header truncation", () => {
+  it.each([
+    ["dds", 127, 128, 4, ddsBc7Fixture(0)],
+    ["dds", 147, 148, 128, ddsBc7Fixture(0)],
+    ["ktx", 63, 64, 0, ktxFixture()],
+    ["ktx2", 79, 80, 0, ktx2Fixture()],
+    ["ktx2", 103, 104, 80, ktx2Fixture()],
+    ["glb", 11, 12, 0, glbFixture()],
+  ] as const)(
+    "reports %s cut off at byte %i",
+    async (format, availableBytes, requiredBytes, offset, bytes) => {
+      await expect(
+        read(format, bytes.subarray(0, availableBytes)),
+      ).rejects.toMatchObject({
+        parseFailure: {
+          kind: "truncated",
+          format,
+          offset,
+          extent: { availableBytes, requiredBytes },
+        },
+      });
+    },
+  );
+});
+
 describe("DDS headers", () => {
   it.each([
     ["BC4S", 8],
@@ -771,6 +796,52 @@ describe("KTX headers", () => {
       ]);
     },
   );
+
+  it.each([
+    { case: "exact padding", padding: 12, complete: true },
+    { case: "unspecified plane size", padding: 12, planeBytes: 0 },
+    { case: "extra padding", padding: 28 },
+    { case: "inconsistent DFD length", padding: 12, descriptorBytes: 28 },
+    { case: "short basic block", padding: 12, blockBytes: 16 },
+    { case: "basic block past the DFD", padding: 12, blockBytes: 56 },
+    { case: "unknown basic block version", padding: 12, version: 3 },
+  ])("accounts for KTX2 mip padding with $case", async (sample) => {
+    const base = ktx2Fixture();
+    const dfd = Buffer.from(
+      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
+      "hex",
+    );
+    dfd.writeUInt32LE(sample.descriptorBytes ?? dfd.length, 0);
+    dfd.writeUInt16LE(sample.version ?? 2, 8);
+    dfd.writeUInt16LE(sample.blockBytes ?? 40, 10);
+    dfd[20] = sample.planeBytes ?? 16;
+    const bytes = Buffer.concat([
+      base.subarray(0, 104),
+      dfd,
+      Buffer.alloc(sample.padding),
+      base.subarray(148),
+    ]);
+    bytes.writeUInt32LE(0, 12);
+    bytes.writeUInt32LE(0, 44);
+    bytes.writeBigUInt64LE(BigInt(148 + sample.padding), 80);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual(
+      sample.complete
+        ? [{ status: "complete", limitations: [] }]
+        : [
+            {
+              status: "unknown",
+              limitations: [
+                `${String(sample.padding)} byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.`,
+              ],
+            },
+          ],
+    );
+  });
 
   it("does not let an empty KTX2 level extend the declared extent", async () => {
     const bytes = ktx2Fixture();
