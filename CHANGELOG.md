@@ -153,6 +153,8 @@
 
 - Report unexplained bytes in XAR headers and compressed tables of contents in macOS package coverage. Flag a declared TOC size that disagrees with the decoded data. [#19865](https://github.com/morluto/rea/pull/19865). Thanks @PCTEJA.
 
+- Speed up ISO 9660 directory padding checks while preserving malformed-byte offsets.
+
 - Check macOS installer cpio headers against their stored bytes and preserve earlier entries when a later header is invalid. [#20078](https://github.com/morluto/rea/pull/20078). Thanks @xu91102.
 
 - Reduce ASAR inventory work for ordinary decimal member sizes while preserving size limitations for invalid declarations.
