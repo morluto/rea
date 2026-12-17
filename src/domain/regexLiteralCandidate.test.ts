@@ -201,3 +201,13 @@ it("has zero false negatives against ECMAScript /u and /iu plus downstream fold 
     }
   }
 });
+
+it("bounds a long alternation prefix without splitting its last Unicode point", () => {
+  const prefix = "a".repeat(1023) + "😀";
+  expect(
+    extractRequiredRegexLiteral(
+      prefix + "b".repeat(100000) + "|" + prefix + "c",
+      true,
+    ),
+  ).toBe(prefix);
+});
