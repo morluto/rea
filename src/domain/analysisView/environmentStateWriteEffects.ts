@@ -791,30 +791,31 @@ const contradictsGeneratedClock = (
   after: JsonObject,
   rules: readonly FieldRule[],
   explained: ReturnType<typeof explainUpdate>,
-): boolean =>
-  rules.some((rule) => {
+): boolean => {
+  if (!rules.some((rule) => rule.rule === "clock")) return false;
+  const exempt = new Set(explained.unstamped);
+  const advanced = new Set<string>();
+  for (const candidate of explained.rules) {
+    if (candidate.rule === "held-clock") exempt.add(candidate.field);
+    if (candidate.rule === "clock") advanced.add(candidate.field);
+  }
+  return rules.some((rule) => {
     if (
       rule.rule !== "clock" ||
       !Object.hasOwn(after, rule.field) ||
-      explained.unstamped.includes(rule.field) ||
-      explained.rules.some(
-        (candidate) =>
-          candidate.field === rule.field && candidate.rule === "held-clock",
-      )
+      exempt.has(rule.field)
     )
       return false;
     const previous = readClock(ownMember(before, rule.field));
     if (previous === undefined) return false;
     const next = readClock(after[rule.field]);
     return (
-      !explained.rules.some(
-        (candidate) =>
-          candidate.field === rule.field && candidate.rule === "clock",
-      ) ||
+      !advanced.has(rule.field) ||
       next === undefined ||
       compareValues(after[rule.field], ownMember(before, rule.field))! <= 0
     );
   });
+};
 
 const contradictsPlan = (
   draft: WriteDraft,
