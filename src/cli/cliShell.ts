@@ -13,6 +13,8 @@ import type {
   CliRegistrationContext,
 } from "./cliCommandRegistration.js";
 import type { CliResultOutput } from "./cliResultOutput.js";
+import { cliOptionValueFlags } from "./argvParser.js";
+import { cliCommand } from "./commandRegistry.js";
 import { runCliCommand } from "./runCliCommand.js";
 import { completionHelpNote, createCliCompletions } from "./completions.js";
 import { serveDiscovery } from "./discovery.js";
@@ -99,7 +101,12 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
   ): Promise<void> {
     if (completions.complete(arguments_, serveOptions ?? {}))
       return Promise.resolve();
-    const global = parseCliGlobalArguments(arguments_);
+    const global = parseCliGlobalArguments(arguments_, (name) => {
+      const entry = cliCommand(cli, name);
+      return entry === undefined
+        ? undefined
+        : new Set(cliOptionValueFlags(entry.definition));
+    });
     if (completions.writeScript(global, serveOptions ?? {}))
       return Promise.resolve();
     if (isMcpRegistrationCommand(global))

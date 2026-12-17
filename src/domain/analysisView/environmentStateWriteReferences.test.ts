@@ -265,3 +265,33 @@ describe("scalar reference candidates", () => {
     ).toBeUndefined();
   });
 });
+
+it("rejects mixed targets near the start of a large list and ambiguous matches", () => {
+  const values = Array.from({ length: 20000 }, (_, i) => ({ id: i + 1 }));
+  const body = { tag_ids: values.map((item) => item.id) };
+  const visited: string[] = [];
+  expect(
+    referenceRule("tags", values, body, (id) => {
+      visited.push(id);
+      return [held(id === "1" ? "alpha" : "beta", id, { id: Number(id) })];
+    }),
+  ).toBeUndefined();
+  expect(visited).toEqual(["1", "2"]);
+  const one = [{ id: 1 }];
+  const sent = { tag_ids: [1] };
+  expect(
+    referenceRule("tags", one, sent, (id) => [
+      held("a", id, { id: 1 }),
+      held("b", id, { id: 1 }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    referenceRule("tags", one, sent, (id) => [
+      held("a", id, { id: 1 }),
+      held("a", id, { id: 2 }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    referenceRule("tags", one, sent, (id) => [held("a", id, { id: 1 })]),
+  ).toMatchObject({ member: "tag_ids", type: "a", many: true });
+});

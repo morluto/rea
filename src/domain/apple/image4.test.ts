@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, it } from "vitest";
 
 import { ParseFailureError } from "../parseFailure.js";
@@ -50,11 +52,11 @@ import {
 
 const sourceOf = (
   bytes: Buffer,
-  onRead?: (length: number) => void,
+  onRead?: (length: number, offset: number) => void,
 ): Image4ByteSource => ({
   length: bytes.length,
   read: async (offset, length) => {
-    onRead?.(length);
+    onRead?.(length, offset);
     return bytes.subarray(offset, Math.min(bytes.length, offset + length));
   },
 });
@@ -336,6 +338,100 @@ it("exposes IMG4 payload, manifest and redacted restore info", async () => {
       )
       .equals(restore),
   ).toBe(true);
+});
+
+it("hashes the encoded Image4 payload in bounded positional reads", async () => {
+  const chunk = 64 * 1024;
+  const payload = Buffer.concat([
+    Buffer.alloc(chunk, 0x19),
+    Buffer.alloc(chunk, 0x2b),
+    Buffer.alloc(chunk, 0x37),
+    Buffer.alloc(chunk, 0x4d),
+    Buffer.from("tail"),
+  ]);
+  const element = im4p({ type: "ibot", payload });
+  const digest = createHash("sha384").update(element).digest();
+  const bytes = img4(element, im4m({ digest }));
+  const offset = bytes.indexOf(element);
+  expect(offset).toBeGreaterThanOrEqual(0);
+  const remainderOffset = offset + 4 * chunk;
+  const reads: Array<readonly [number, number]> = [];
+
+  const result = await inspectImage4(
+    sourceOf(bytes, (length, at) => reads.push([at, length])),
+  );
+
+  expect(result).toMatchObject({ kind: "image4", limitations: [] });
+  expect(
+    reads.filter(([at, length]) => length >= chunk || at === remainderOffset),
+  ).toEqual([
+    [offset, chunk],
+    [offset + chunk, chunk],
+    [offset + 2 * chunk, chunk],
+    [offset + 3 * chunk, chunk],
+    [remainderOffset, element.length - 4 * chunk],
+  ]);
+});
+
+it("compares the manifest DGST with the encoded IM4P digest", async () => {
+  const payload = Buffer.from("kernel-bytes");
+  const element = im4p({ type: "ibot", payload });
+  for (const [algorithm, label, length] of [
+    ["sha1", "SHA-1", 20],
+    ["sha384", "SHA-384", 48],
+  ] as const) {
+    const matching = await image4(
+      img4(
+        element,
+        im4m({ digest: createHash(algorithm).update(element).digest() }),
+      ),
+    );
+    expect(matching.limitations).toEqual([]);
+
+    const mismatched = await image4(
+      img4(element, im4m({ digest: Buffer.alloc(length, 0xab) })),
+    );
+    expect(mismatched.limitations).toEqual([
+      `Image4 manifest DGST does not match the ${label} digest of the encoded IM4P element.`,
+    ]);
+  }
+
+  const redescribed = await image4(
+    img4(
+      im4p({ type: "ibot", description: "Other", payload }),
+      im4m({ digest: createHash("sha384").update(element).digest() }),
+    ),
+  );
+  expect(redescribed.limitations).toEqual([
+    "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+  ]);
+
+  const unknownLength = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(32, 0xab) })),
+  );
+  expect(unknownLength.limitations).toEqual([
+    "Image4 manifest DGST is 32 bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.",
+  ]);
+
+  const omitted = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(65, 0xab) })),
+  );
+  expect(omitted.limitations).toContain(
+    "Image4 manifest DGST value was omitted; it was not compared to the payload.",
+  );
+
+  const compressed = im4p({
+    type: "ibot",
+    payload: Buffer.from("bvx2-stored-bytes"),
+  });
+  const storedMatch = await image4(
+    img4(
+      compressed,
+      im4m({ digest: createHash("sha384").update(compressed).digest() }),
+    ),
+  );
+  expect(storedMatch.facts.payload?.compression).toBe("bvx2");
+  expect(storedMatch.limitations).toEqual([]);
 });
 
 it("leaves a missing or non-decimal manifest version unknown", async () => {

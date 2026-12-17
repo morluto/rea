@@ -15,7 +15,11 @@ import {
   staticCheckArtifactName,
   validRepoPath,
 } from "./artifacts.mjs";
-import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
+import {
+  createGhApiRequest,
+  sameGitHubRepository,
+  parseGitHubTimestamp,
+} from "./github-api.mjs";
 import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
 import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
@@ -387,13 +391,30 @@ export function createGitHubApi({
     budget.requests += 1;
     return await apiRequest("GET", endpoint, budget);
   };
+  const blobs = new Map();
+  const blobAt = (repository, ref, path) => {
+    if (safeSha(ref) === null)
+      return getContentBlobSha(repository, ref, path, request);
+    const key = JSON.stringify([repository, ref, path]);
+    const existing = blobs.get(key);
+    if (existing) return existing;
+    const pending = getContentBlobSha(repository, ref, path, request).catch(
+      (error) => {
+        blobs.delete(key);
+        throw error;
+      },
+    );
+    blobs.set(key, pending);
+    return pending;
+  };
   return {
     async listRecentFailures(repository, createdAfter) {
       validateRepository(repository);
-      const cutoff = Date.parse(createdAfter);
+      const cutoff = parseGitHubTimestamp(createdAfter);
       if (!Number.isFinite(cutoff))
         throw new Error("invalid_failure_index_cutoff");
       const runs = [];
+      const indexed = new Set();
       const errors = [];
       let truncated = false;
       const filter = encodeURIComponent(`>=${new Date(cutoff).toISOString()}`);
@@ -406,7 +427,7 @@ export function createGitHubApi({
             throw new Error("failure_listing_malformed");
           if (
             page.workflow_runs.length >= 100 ||
-            page.total_count > page.workflow_runs.length
+            page.total_count !== page.workflow_runs.length
           )
             truncated = true;
           for (const raw of page.workflow_runs.slice(0, 100)) {
@@ -422,11 +443,17 @@ export function createGitHubApi({
               run.conclusion !== conclusion ||
               !isGitHubId(run.id) ||
               !isGitHubId(run.run_attempt) ||
-              !(Date.parse(run.created_at) >= cutoff)
+              !(parseGitHubTimestamp(run.created_at) >= cutoff)
             ) {
               truncated = true;
               continue;
             }
+            const key = `${run.id}:${run.run_attempt}`;
+            if (indexed.has(key)) {
+              truncated = true;
+              continue;
+            }
+            indexed.add(key);
             runs.push({
               id: run.id,
               runAttempt: Number(run.run_attempt),
@@ -547,8 +574,8 @@ export function createGitHubApi({
       for (const path of paths) {
         if (!validRepoPath(path)) continue;
         const [left, right] = await Promise.all([
-          getContentBlobSha(repository, ancestor, path, request),
-          getContentBlobSha(repository, descendant, path, request),
+          blobAt(repository, ancestor, path),
+          blobAt(repository, descendant, path),
         ]);
         result[path] = left === right;
       }

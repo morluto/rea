@@ -38,7 +38,10 @@ code units; follow `coverage.next_offset`. The page preserves `source_status` an
 `reported_total_bytes`: exhausting retained text does not make a partial decoded
 manifest complete. Complete source Evidence remains exportable under the existing
 session lifetime. Servers without retention reject summary before starting JADX.
-One-shot CLI output remains complete by default. Select `--detail summary` with
+One-shot CLI output returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` for the full result inline. Select `--detail summary` with
 `--evidence_output /local/capture.json` to retain complete Evidence before returning
 a linked view. Older servers require the existing complete request after schema discovery. APK authenticity and runtime behavior remain
 unverified.
@@ -638,18 +641,27 @@ observed, because such a ZIP may not be an APK. Nested members take a ZIP or
 ASAR family from their bytes; an unread member keeps an unknown format.
 Inventory keeps ZIP names that differ only in case and records that a
 case-insensitive destination cannot store both spellings. Extraction fails
-only when that destination directory cannot keep both names. Project that
-Evidence with the execution-free inventory tool:
+only when that destination directory cannot keep both names. Project the
+inspection with the CLI and `jq`. The `inventory_evidence` array takes complete
+Evidence objects:
 
 ```sh
-rea project-android-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.apk --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-android-application-graph projection-input.json --json
 ```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_android_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```

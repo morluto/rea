@@ -56,6 +56,25 @@ retained reference that the session cannot resolve is refused with
 `invalid_request` and `details.reason: "missing"`; import the bundle that
 holds it, then retry.
 
+For a large comparison, set `detail: "summary"` to receive the comparison status,
+counts, source manifest IDs, and the number of retained change rows. Pass
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` as its retained
+Evidence source. Use `view: {kind: "artifact-comparison", offset: 0, limit: 20}`
+for change rows and follow `coverage.next_offset`. Use `{kind: "evidence-json"}`
+for the full record, or `export_evidence_bundle` to save it locally. The CLI equivalent uses
+`compare-artifacts --detail summary --evidence_output PATH` and saves complete
+Evidence and both source inventories in the bundle. Complete delivery is the
+default in both interfaces.
+
+For Evidence bundles, set `detail: "summary"` on `compare_bundles` to receive
+the status, bundle digests, counts, and retained comparison ID. Use that ID in
+`inspect_analysis_view` with `view: {kind: "bundle-comparison", offset: 0, limit: 20}`
+to read exact changes. One-sided membership remains unresolved. Read or export
+the complete Evidence through the same retained-record tools.
+For the CLI's `compare` command, use
+`--filter-output 'status,summary,changes[0,3]'` to select counts and three rows
+from the JSON result.
+
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
 summary. File-local records take precedence over the session lookup. Unrelated
@@ -601,9 +620,17 @@ To discover existing records without their large payloads, call
 `get_evidence_bundle` with `detail: "summary"`. Its `result.records` contain
 Evidence IDs, artifact/provider identities, analysis-profile digests and native
 procedure metadata. Optional `filters` match exact `evidence_id`, `operation`,
-`target_sha256`, `analysis_profile_digest` or `procedure_address`. For a supported
-parent operation, use a discovered ID with a compatible `inspect_analysis_view`;
-neither discovery nor retained selection starts a provider. For records without
+`target_sha256`, `analysis_profile_digest` or `procedure_address`. The address
+filter uses the stored entry address from `analyze_function` or the refreshed
+dossier in `annotate_native_function`. For an edit, the recorded name and
+address must agree with the annotation readback. If older records lack those
+facts, search by operation or Evidence ID. A retained annotation can recover a
+proposed edit even when the checkpoint never saved it.
+
+For an edit, use `detail: "records"` or page the `evidence-json` view. For
+native analysis facets, filter by `operation: "analyze_function"` and use
+its Evidence ID with a compatible `inspect_analysis_view`. Neither
+discovery nor retained selection starts a provider. For records without
 a supported view, use `detail: "records"` to retrieve selected complete records,
 or export the bundle to a caller-selected path. Record and bundle delivery are
 subject to the MCP response budget. Summary rows are not complete records.
@@ -614,7 +641,9 @@ pages do not start a provider or create another decompilation. An
 `analyze_function` dossier is a different observation.
 `retention: "complete-record"` describes stored Evidence, while
 `native_dossier.value_flow` independently reports truncation, unavailable or
-unknown metadata. Missing omission counts remain null.
+unknown metadata. A missing or null flow is `not-recorded`. An observed
+flow missing required omission counts has status `unknown`. Only an
+`observed` summary reports those counts.
 
 Summary output carries every matching record when neither `offset` nor `limit`
 is supplied. To page metadata, supply either field: `offset` defaults to 0 and
@@ -636,8 +665,9 @@ records in canonical bundle (Evidence ID) order with `offset` (default 0) and
 `limit` (default 8), and reports `matching_records`, `total_retained_records`
 and `next_offset`. Each record is the retained Evidence itself, with an
 unchanged ID, subject digest, provider, profile and readback, so it works for
-any operation, including records that `inspect_analysis_view` does not support
-such as annotations. `missing_evidence_links` lists direct `evidence_links` of
+any operation. For annotations, `inspect_analysis_view` can page the
+stored JSON with `evidence-json`. Native analysis facets require their own
+supported parent operation. `missing_evidence_links` lists direct `evidence_links` of
 the returned records that this session or bundle does not retain; links are not
 traversed. A selection is not an Evidence bundle: it omits manifests and
 residual unknowns, cannot be imported, and describes historical observations
@@ -1169,10 +1199,13 @@ characters. Summaries report the selected artifact's identity, validation,
 available counts, decoded WAT digest/length and exact tool profile. Runtime
 execution and network acquisition remain `not-performed`. A valid WAT digest
 is checked at the owning model boundary for current output and portable input.
-The original producer still returns complete Evidence by default. When its
-complete MCP reply exceeds the frame, use the exact reported retained
-reference with these views, or export the complete source. Views do not run
-WABT again and do not turn decoded WAT into original source.
+With `detail` omitted, the original producer returns complete Evidence inline
+when it fits the [agent result budget](limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Request
+`detail: "complete"` for the full result. When a complete MCP reply exceeds
+the frame, follow the reported recovery. Use any retained reference it
+provides with these views or to export the complete source. Views do not
+run WABT again and do not turn decoded WAT into original source.
 For counts, validation and WAT identity, select `detail: "summary"` on the first
 `inspect_wasm_artifact` call. It retains the original complete source without
 attempting oversized delivery, and returns the same summary with an exact
@@ -1375,8 +1408,11 @@ missing from the complete inventory; it is not an implicit unavailable entry.
 For `analyze_javascript_application` and `capture_process_scenario`, discovery
 checks whether REA can supervise a child process. This can run `ps` on Linux,
 check the selected packaged helper or Swift toolchain on macOS, or inspect the
-Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
-application. A successful check cannot guarantee the next launch will work.
+Windows helper for the JavaScript worker. On Linux and macOS, capture also needs a loadable native
+terminal module. Discovery does not compile Swift, open a terminal or run the
+selected application. A successful check cannot guarantee the next launch will work.
+If only the terminal module is missing, static JavaScript analysis and
+`compare_process_captures` remain available.
 
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
@@ -2716,12 +2752,15 @@ whose tools the registration advertises; an operation omitted from those
 projections because of the scope is not callable through this registration,
 and `tools/list` remains the canonical catalog. Availability is derived from
 the complete provider facts before those sets are narrowed, so hiding a direct
-tool does not report an advertised composed tool as unavailable. Guided
-prompts follow the scope too: a workflow is advertised only when every tool in
-its suggested steps belongs to a selected family, so a partially available
-workflow is omitted from `prompts/list` instead of rendering a disabled call;
-`prompts/get` reports it as not found. A scope can omit all guided prompts;
-doctor treats a server without the prompts capability as an empty inventory.
+tool does not report an advertised composed tool as unavailable.
+
+If a [guided prompt](../getting-started/mcp-prompts.md#prompt-inventory)
+requires an out-of-scope tool, `prompts/list` omits the workflow and
+`prompts/get` reports it as not found. If an optional
+step needs an out-of-scope tool, only that step is omitted. The same selection
+applies to `guided_workflows` when its `application` family is enabled.
+Doctor treats a server without the prompts capability as an empty inventory.
+
 Recovery instructions recommend runtime settings tools only when `application`
 is advertised; otherwise they explain launch settings and how to widen the scope.
 The server identity digest and

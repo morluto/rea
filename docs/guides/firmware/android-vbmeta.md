@@ -154,9 +154,17 @@ rather than `complete`, and the summary descriptor counts cover only the
 decoded prefix. The header and the stored-range children are still reported.
 `descriptor_failure` is null when every descriptor decodes. Coverage is
 `complete` only when every descriptor decodes and the major version is
-supported, and any trailing bytes have been verified as NUL padding. An
-unsupported major version leaves coverage `unknown` even when every descriptor
-decodes.
+supported, any trailing bytes have been verified as NUL padding, and the
+auxiliary block is fully accounted for. An unsupported major version leaves
+coverage `unknown` even when every descriptor decodes.
+
+Inside the auxiliary block, the public key, public key metadata, and
+descriptor table are the only listed ranges. Verified NUL padding between or
+after them adds no limitation. A gap containing non-NUL data, or declared
+ranges that overlap each other, leave coverage `unknown`, with a limitation
+naming the unaccounted byte count, range count, and first file offset, or the
+overlapping range count and its first file offset. Parsed descriptors and
+stored children remain available.
 
 The reader checks trailing padding in chunks of at most 65,536 bytes, up to
 the selected `artifact_limits.android_vbmeta.auxiliary_block_bytes` allowance.

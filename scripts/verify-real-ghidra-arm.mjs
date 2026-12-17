@@ -26,7 +26,10 @@ import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { BinaryReader } from "../dist/domain/binaryContainer.js";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
-import { buildArmFixture } from "../tests/conformance/ghidra/arm-fixture.mjs";
+import {
+  buildArmCompatibilityFixtures,
+  buildArmFixture,
+} from "../tests/conformance/ghidra/arm-fixture.mjs";
 import {
   requireMcpToolError,
   requireMcpOperationResult,
@@ -289,7 +292,7 @@ try {
 
     const refusals = [];
     for (const [label, mask, set] of [
-      ["legacy-eabi", 0xff000000, 0x04000000],
+      ["eabi3", 0xff000000, 0x03000000],
       ["be8", 0x00800000, 0x00800000],
     ]) {
       const original = await readFile(fixture.path);
@@ -321,7 +324,7 @@ try {
         );
         const error = requireMcpToolError(rejected);
         const text = JSON.stringify(error);
-        assert.match(text, label === "legacy-eabi" ? /EABI5/u : /BE8/u);
+        assert.match(text, label === "eabi3" ? /EABI5/u : /BE8/u);
         refusals.push({ variant: label, error });
       } finally {
         if (connection !== undefined)
@@ -503,6 +506,56 @@ try {
       fixture.sha256,
       "Analysis modified the source executable",
     );
+    const compatibility = [];
+    for (const variant of await buildArmCompatibilityFixtures(workspace, {
+      exec: execute,
+    })) {
+      const resolved = await parseBinaryTarget(variant.path);
+      if (!resolved.ok) throw resolved.error;
+      assert.equal(resolved.value.architecture, "arm");
+      assert.equal(resolved.value.arm?.type, variant.type);
+      assert.equal(resolved.value.arm?.flags, variant.flags);
+      assert.equal(
+        resolved.value.arm?.hasInterpreter === true,
+        variant.hasInterpreter,
+      );
+      const analyzed = await execute(
+        process.execPath,
+        [
+          entrypoint,
+          ...(await completeEvidenceCliArguments([
+            "function",
+            variant.path,
+            "rea_arm_compatibility",
+            "--provider",
+            "ghidra",
+            "--json",
+          ])),
+        ],
+        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      const evidence = parseEvidence(JSON.parse(analyzed.stdout));
+      assert.equal(evidence.subject?.identity.sha256, resolved.value.sha256);
+      assert.equal(
+        evidence.analysis_profile?.parameters.arm_support_lane,
+        "elf32-le-header-selected",
+      );
+      assert.equal(
+        evidence.analysis_profile?.parameters.language_id,
+        "auto-from-header",
+      );
+      const dossier = functionDossierSchema.parse(evidence.normalized_result);
+      assert.match(dossier.pseudocode, /\* 3\b/u);
+      assert.match(dossier.pseudocode, /\+ 7\b/u);
+      assert.equal(
+        createHash("sha256")
+          .update(await readFile(variant.path))
+          .digest("hex"),
+        resolved.value.sha256,
+        "Analysis modified the source executable",
+      );
+      compatibility.push({ ...variant, sha256: resolved.value.sha256 });
+    }
     reports.push({
       ...fixture,
       independent_reader: independent,
@@ -512,11 +565,13 @@ try {
         "attributes-declared Tag_CPU_arch v7 admission",
         "pinned ARM:LE:32:v7 language checked after import",
         "ARM and Thumb-2 probe encodings",
-        "typed refusals for legacy EABI, BE8, v8-A, Realtime profile, and absent attributes",
+        "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
+        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],
       refusals,
+      compatibility,
       status: "passed",
     });
   };
