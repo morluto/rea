@@ -39,7 +39,7 @@ export const linuxLimiterRemediation = (configurationKey: string): string =>
   `Check that ${configurationKey} (default /usr/bin/prlimit) names an absolute, executable util-linux prlimit.`;
 export const PCAP_LIMITER_REMEDIATION =
   linuxLimiterRemediation(PRLIMIT_COMMAND_ENV);
-const LIMITER_PROBE_LIMITS = {
+export const LIMITER_PROBE_LIMITS = {
   command_timeout_ms: 20_000,
   output_bytes: 64 * 1024,
 } as const;
