@@ -42,6 +42,7 @@
 * **elf:** add per-call max_candidate_bytes budget to inspect_elf_debug_link ([#14863](https://github.com/morluto/rea/issues/14863)) ([56cca5f](https://github.com/morluto/rea/commit/56cca5fd3ca905a308c3419873ff696156a1e596))
 * **elf:** inspect kernel symbol strings and extended modversions ([#14394](https://github.com/morluto/rea/issues/14394)) ([b473ee4](https://github.com/morluto/rea/commit/b473ee46c60f395944227880d959afc4eeb4980d))
 * **evidence:** cluster artifacts from retained Evidence references and summaries ([#4589](https://github.com/morluto/rea/issues/4589)) ([7878d98](https://github.com/morluto/rea/commit/7878d98f302bb33db38055cb206eeffb00f98ce5))
+* **evidence:** summarize bundle comparisons and page retained changes ([#20096](https://github.com/morluto/rea/issues/20096)) ([7a8c39d](https://github.com/morluto/rea/commit/7a8c39dcf0ebd59acbcebd16e8b75ce2be75f64d))
 * **evtx:** read records carrying a serialized event XML document ([#15538](https://github.com/morluto/rea/issues/15538)) ([ee89f9b](https://github.com/morluto/rea/commit/ee89f9bbd3bf1620b539ffae9915918efc1032de))
 * **firmware:** recover load base and symbols from leftover ELF dynamic tables ([#17026](https://github.com/morluto/rea/issues/17026)) ([55b7c38](https://github.com/morluto/rea/commit/55b7c382cee276b9c30081620eea5e37f4247e20))
 * **ghidra:** admit recordless MIPS32 Release 1 soft-float relocatables ([#19544](https://github.com/morluto/rea/issues/19544)) ([697a12b](https://github.com/morluto/rea/commit/697a12bd9a4966c91ce6147858148ccb09781487))
