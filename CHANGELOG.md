@@ -952,6 +952,8 @@
 
 - Keep later work and drain behind the active task when a queued reservation is cancelled. [#19663](https://github.com/morluto/rea/pull/19663). Thanks @ShuaixinHuang.
 
+- Speed up budgeted Evidence JSON paging by sizing Unicode characters within their serialized chunks.
+
 - Stream canonical Evidence bundle hashes during comparisons while preserving existing digests and Unicode handling. [#18374](https://github.com/morluto/rea/pull/18374). Thanks @Kazumi565.
 
 - Wake idle file reads when another listener stops propagation on the shared cancellation signal. [#19601](https://github.com/morluto/rea/pull/19601). Thanks @ShuaixinHuang01.
