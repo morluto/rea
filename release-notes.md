@@ -1664,6 +1664,7 @@
 * **targets:** add Flash SWF files to supported targets ([#15305](https://github.com/morluto/rea/issues/15305)) ([759796f](https://github.com/morluto/rea/commit/759796fcb952821d16557c965119d5d919eccbc9))
 * **tar:** show how to page saved archive inventories from the CLI ([#20651](https://github.com/morluto/rea/issues/20651)) ([91b9891](https://github.com/morluto/rea/commit/91b9891556e6b0c7f3f948f8d5c2d9c9952b280f))
 * **testing:** describe durable workflow assertions ([#19501](https://github.com/morluto/rea/issues/19501)) ([8664e13](https://github.com/morluto/rea/commit/8664e1304dc19f0dc02a58babbb62fa7b383973b))
+* **testing:** explain why focused tests reject unowned paths ([#20664](https://github.com/morluto/rea/issues/20664)) ([96b4592](https://github.com/morluto/rea/commit/96b4592fd0f0aee39891c36bf14471daa5fc1587))
 * **testing:** link to test deadlines and explain wait budgets ([#19559](https://github.com/morluto/rea/issues/19559)) ([3e74913](https://github.com/morluto/rea/commit/3e74913bd6d627f36f69da1c1b0fb0f806f04a58))
 * **uefi:** state that flash admission accepts any aligned firmware volume ([#19328](https://github.com/morluto/rea/issues/19328)) ([d02cee1](https://github.com/morluto/rea/commit/d02cee1fac0b3d0dc4d445de3afbc4c23a63f53a))
 * **vsix:** say where extension_kind comes from without a declaration ([#20471](https://github.com/morluto/rea/issues/20471)) ([86b62d4](https://github.com/morluto/rea/commit/86b62d44898c8869ff726f87ed75b33877ac6552))
