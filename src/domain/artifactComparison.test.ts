@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "./artifactComparison.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   artifactInventoryResultSchema,
@@ -117,6 +118,56 @@ const relationInventory = (
 };
 
 it.each([
+  {
+    side: "left",
+    hashStatus: "verified",
+    classification: "unknown",
+    dimensions: ["availability"],
+  },
+  {
+    side: "right",
+    hashStatus: "mismatched",
+    classification: "contradiction",
+    dimensions: ["availability", "integrity"],
+  },
+] as const)(
+  "keeps duplicate path groups $classification with $hashStatus bytes on the $side",
+  ({ side, hashStatus, classification, dimensions }) => {
+    const { inventory: left } = relationInventory();
+    const { inventory: right } = relationInventory("3");
+    const grouped = side === "left" ? left : right;
+    const duplicate = grouped.occurrences[1]!;
+    grouped.occurrences.splice(2, 0, {
+      ...duplicate,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: grouped.manifest.root_artifact_id,
+        logicalPath: duplicate.logical_path,
+        entryKind: duplicate.entry_kind,
+        duplicateOrdinal: 1,
+      }),
+      hash_status: hashStatus,
+    });
+    grouped.manifest.occurrence_count++;
+    const compared = compareArtifacts(commit(left), commit(right));
+    expect(
+      compared.changes.filter(({ logical_path }) => logical_path !== "."),
+    ).toEqual([
+      expect.objectContaining({
+        logical_path: "one.js",
+        classification,
+        dimensions,
+        left_occurrence_id: null,
+        right_occurrence_id: null,
+      }),
+      expect.objectContaining({
+        logical_path: "two.js",
+        classification: "changed",
+      }),
+    ]);
+  },
+);
+
+it.each([
   { absent: "left", absentCoverage: "complete", classification: "added" },
   { absent: "right", absentCoverage: "complete", classification: "removed" },
   { absent: "left", absentCoverage: "unknown", classification: "unknown" },
@@ -161,6 +212,17 @@ it.each([
     expect(result.summary.removed).toBe(classification === "removed" ? 1 : 0);
   },
 );
+
+it("reauthenticates an inventory whose caller can still change its contents", () => {
+  const { inventory, evidence } = relationInventory();
+  const source = Object.freeze({ ...evidence, normalized_result: inventory });
+  expect(compareArtifacts(source, evidence).status).toBe("unchanged");
+
+  inventory.manifest.edge_count += 1;
+  expect(() => compareArtifacts(source, evidence)).toThrow(
+    EvidenceIntegrityError,
+  );
+});
 
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",

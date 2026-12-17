@@ -395,7 +395,8 @@ it.each([
       },
     });
     if (failure === "budget") {
-      for (let id = 1; id <= 250; id++) await contentApi.getRun(repository, id);
+      for (let id = 1; id <= 250; id++)
+        await contentApi.getRun(repository, id, 1);
     }
     input.api.getBlobIdentity = contentApi.getBlobIdentity;
     const result = await report(input);

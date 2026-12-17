@@ -33,10 +33,27 @@ const answerSchema = z.object({
   description: z.string(),
 });
 
+const lastLineOf = (text: string): string => {
+  const trimmed = text.trim();
+  const start = trimmed.lastIndexOf("\n") + 1;
+  return trimmed.slice(start);
+};
+
+const lastLinesOf = (text: string, count: number): string[] => {
+  const trimmed = text.trim();
+  if (trimmed === "") return [];
+  const lines: string[] = [];
+  let end = trimmed.length;
+  while (end > 0 && lines.length < count) {
+    const start = trimmed.lastIndexOf("\n", end - 1) + 1;
+    lines.push(trimmed.slice(start, end));
+    end = start - 1;
+  }
+  return lines.reverse();
+};
+
 const readJudgeAnswer = (stdout: string): Awaited<ReturnType<ScreenJudge>> => {
-  const answer = answerSchema.parse(
-    JSON.parse(stdout.trim().split("\n").at(-1) ?? ""),
-  );
+  const answer = answerSchema.parse(JSON.parse(lastLineOf(stdout)));
   return {
     id: answer.id,
     passed: answer.result,
@@ -124,7 +141,7 @@ export class ScreenJudgeProcess {
                   "check_build_task",
                   {
                     cause,
-                    userMessage: `The bundle's screen judge failed: ${cause.snapshot?.stderr.text.trim().split("\n").slice(-3).join(" ") || cause.message}`,
+                    userMessage: `The bundle's screen judge failed: ${lastLinesOf(cause.snapshot?.stderr.text ?? "", 3).join(" ") || cause.message}`,
                   },
                 ),
         };
