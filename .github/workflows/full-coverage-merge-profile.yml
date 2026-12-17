@@ -83,7 +83,7 @@ jobs:
 
           with output.open("wb") as log:
               child = subprocess.Popen([
-                  "node", "--cpu-prof", f"--cpu-prof-dir={temp}", f"--cpu-prof-name={report.name}",
+                  "node", "--max-old-space-size=6144", "--cpu-prof", f"--cpu-prof-dir={temp}", f"--cpu-prof-name={report.name}",
                   "node_modules/vitest/vitest.mjs", "--merge-reports", "--coverage.enabled", "--coverage.provider=v8",
                   "--coverage.reportsDirectory=coverage", "--coverage.reporter=text", "--coverage.reporter=json-summary",
                   "--coverage.reporter=lcov", "--reporter=dot", "--reporter=junit", "--reporter=json",
@@ -121,6 +121,8 @@ jobs:
           assert {key: measured[key] for key in count_keys} == {key: recorded[key] for key in count_keys}
           print(json.dumps({
               "measurement": "CPU-profiled full report merge",
+              "heap_limit_mib": 6144,
+              "host_memory_bytes": int(re.search(r"^MemTotal:\s+(\d+) kB$", Path("/proc/meminfo").read_text(), re.MULTILINE)[1]) * 1024,
               "elapsed_seconds": round(elapsed, 3),
               "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 3),
               "sampled_peak_family_rss_bytes": peak_rss,
