@@ -700,6 +700,8 @@
 
 - Report unsupported Ghidra hosts before suggesting installation when Ghidra is absent. Keep explicit path errors actionable.
 
+- Check that the Windows native self-test can write inside its private runtime directory before reporting native controls ready. [#5225](https://github.com/morluto/rea/issues/5225).
+
 - Direct Windows Ghidra users who select an ELF executable or shared library to the WSL2 and Linux recovery instructions. Thanks @Tapraj-Pathak.
 
 - Keep the default Android class-search page size out of MCP Evidence unless the caller sets it. An explicit limit of 256 stays visible, matching the CLI.
