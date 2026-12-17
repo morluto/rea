@@ -39,3 +39,12 @@ jobs:
           python3 -m pip install -r website/requirements.txt
       - name: Check shared HTML, links, assets and contributor workflows
         run: python3 scripts/website.py check
+      - name: Verify showcase keyboard navigation in Chromium
+        run: |
+          if browser="$(command -v google-chrome)"; then
+            export REA_BROWSER_EXECUTABLE="$browser"
+          else
+            unset REA_BROWSER_EXECUTABLE
+            ./node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+          fi
+          dbus-run-session -- node --test website/showcase-tabs.test.mjs

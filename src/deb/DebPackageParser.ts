@@ -245,10 +245,10 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
         Buffer.from(bytes.subarray(dataStart, dataStart + nameLength)),
       );
       const decoded = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
-      if (decoded === null)
+      if (decoded === null || decoded.length === 0)
         return formatFailure(
           "malformed",
-          "BSD ar name is not valid UTF-8 or contains an interior NUL.",
+          "BSD ar name is empty, not valid UTF-8, or contains an interior NUL.",
         );
       name = decoded;
       dataStart += nameLength;
@@ -278,20 +278,20 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
           ? { members, error: memberNameTooLong(resolved.error.required) }
           : formatFailure("malformed", "Invalid GNU ar name reference.");
       const decoded = decodeUtf8PreservingBomOrNull(resolved.value);
-      if (decoded === null || decoded.includes("\0"))
+      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
         return formatFailure(
           "malformed",
-          "GNU ar name is not valid UTF-8 or contains a NUL.",
+          "GNU ar name is empty, not valid UTF-8, or contains a NUL.",
         );
       name = decoded;
     } else {
       const decoded = decodeUtf8PreservingBomOrNull(
         Buffer.from(descriptor.value, "latin1"),
       );
-      if (decoded === null || decoded.includes("\0"))
+      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
         return formatFailure(
           "malformed",
-          "ar name is not valid UTF-8 or contains a NUL.",
+          "ar name is empty, not valid UTF-8, or contains a NUL.",
         );
       name = decoded;
     }

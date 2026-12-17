@@ -260,6 +260,33 @@ it("retains available quality diagnostics after failure without keeping canceled
   expect(options["if-no-files-found"]).toBe("warn");
 });
 
+it("skips routing after cancelled title runs and keeps the other routing events", async () => {
+  const { route } = await workflow("labeler.yml");
+  const condition = z.string().parse(route?.if);
+  const routes = (
+    eventName: string,
+    trigger?: { event: string; conclusion: string },
+  ) =>
+    evaluateCondition(condition, {
+      github: { event_name: eventName, event: { workflow_run: trigger } },
+    });
+
+  expect(routes("issues")).toBe(true);
+  expect(routes("schedule")).toBe(true);
+  expect(routes("pull_request")).toBe(false);
+  for (const conclusion of ["success", "failure", "timed_out"]) {
+    expect(routes("workflow_run", { event: "pull_request", conclusion })).toBe(
+      true,
+    );
+  }
+  expect(
+    routes("workflow_run", { event: "pull_request", conclusion: "cancelled" }),
+  ).toBe(false);
+  expect(routes("workflow_run", { event: "push", conclusion: "success" })).toBe(
+    false,
+  );
+});
+
 it("runs workflow validation inside required static checks when selected", async () => {
   const jobs = await workflow();
   expect(jobs.workflows).toBeUndefined();
