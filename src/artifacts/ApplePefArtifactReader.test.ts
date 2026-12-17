@@ -235,7 +235,6 @@ it("charges repeated stored sections against the selected expansion allowance", 
     ],
   });
   const path = await writePef("repeated-sections.pef", bytes);
-  // The 96-byte header and two occurrences of the same 32-byte range.
   const required = 160;
   await expect(
     scanCanonicalArtifactInventory(path, {

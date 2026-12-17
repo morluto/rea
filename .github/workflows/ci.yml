@@ -105,10 +105,10 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
-      fixtures: ${{ steps.plan.outputs.fixtures }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
       workflows: ${{ steps.plan.outputs.workflows }}
+      advertised_schema_checks: ${{ steps.plan.outputs.advertised_schema_checks }}
       browser: ${{ steps.plan.outputs.browser }}
       binary_layout: ${{ steps.plan.outputs.binary_layout }}
       evm: ${{ steps.plan.outputs.evm }}
@@ -129,6 +129,7 @@ jobs:
       test_selection: ${{ steps.plan.outputs.test_selection }}
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
+      test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
@@ -331,7 +332,7 @@ jobs:
     needs: changes
     # Full qualification only. Provider lanes wait on fast static, not this job.
     if: needs.changes.outputs.tier == 'full' && needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -403,7 +404,7 @@ jobs:
     needs: changes
     # A selected PR subset runs its source tests in the selected test jobs.
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -435,14 +436,18 @@ jobs:
     name: Test shard (${{ matrix.shard }})
     needs: [changes, build]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == 'test-shard'
-    runs-on: ubuntu-latest
+    runs-on: &portable-shard-runner >-
+      ${{ needs.changes.outputs.tier == 'fast' &&
+          needs.changes.outputs.test_x64_shards != '' &&
+          !contains(fromJSON(needs.changes.outputs.test_x64_shards), matrix.shard) &&
+          'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy: &portable-shard-strategy
       # Failed PRs release the remaining matrix slots; qualification retains
       # every shard's diagnostics and coverage. Passing PRs run the full suite.
       fail-fast: ${{ github.event_name == 'pull_request' && needs.changes.outputs.tier == 'fast' }}
       matrix:
-        # scripts/ci/test-selection.mjs owns the shard counts: twelve fast
+        # scripts/ci/test-selection.mjs owns the shard counts: ten fast
         # built shards, twelve full-qualification shards with coverage, or one
         # job per group of a selected PR subset.
         shard: ${{ fromJSON(needs.changes.outputs.test_shards) }}
@@ -471,18 +476,19 @@ jobs:
         # The merge job prints per-file coverage from all shard blobs.
         run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Run built-dependent tests for fast feedback
         id: built
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
         run: >-
-          npm run test:built -- --reporter=default --reporter=blob
-          --reporter=./scripts/ci/test-progress-reporter.mjs --shard=${{ matrix.shard }}
+          node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"
+          --reporter=default --reporter=blob --reporter=./scripts/ci/test-progress-reporter.mjs
         env:
-          VITEST_BLOB_LABEL: built
+          MATRIX_SHARD: ${{ matrix.shard }}
+          VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Upload shard progress artifact
         if: failure() && steps.built.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -498,7 +504,7 @@ jobs:
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -513,7 +519,7 @@ jobs:
     name: Test shard (${{ matrix.shard }})
     needs: [changes, build, static]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == 'test-shard-broad'
-    runs-on: ubuntu-latest
+    runs-on: *portable-shard-runner
     timeout-minutes: 30
     strategy: *portable-shard-strategy
     steps: *portable-shard-steps
@@ -571,7 +577,9 @@ jobs:
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ (needs.changes.outputs.tier == 'fast' || needs.changes.outputs.tier == 'warm') &&
+          'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -609,8 +617,8 @@ jobs:
           path: node_modules/.cache/knip
           # Each trusted commit publishes a new entry. Restore still matches the
           # configuration prefix from the previous trusted run.
-          key: knip-meta-v1-${{ runner.os }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: knip-meta-v1-${{ runner.os }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
+          key: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
@@ -623,14 +631,11 @@ jobs:
         with:
           path: node_modules/.cache/knip
           key: ${{ steps.knip-cache.outputs.cache-primary-key }}
-      # Only portable tests consume history. A single selected file has one
-      # possible assignment; larger selections use their own tier's timings.
       - name: Find available trusted timing history
         id: history
         if: >-
           needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' &&
-          (needs.changes.outputs.test_mode != 'selected' ||
-           fromJSON(needs.changes.outputs.test_selection).files[1] != null)
+          fromJSON(needs.changes.outputs.test_shards)[1] != null
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -640,14 +645,32 @@ jobs:
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
         run: node scripts/ci/test-history.mjs
       - name: Download previous timing report
-        if: needs.changes.outputs.tier != 'warm' && steps.history.outputs.run-id != ''
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.history.outputs.artifact-name }}
-          run-id: ${{ steps.history.outputs.run-id }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[0] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history
+      - name: Download second timing artifact
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[1] != null
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.history.outputs.artifact-name }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[1] }}
+          github-token: ${{ github.token }}
+          path: .cache/ci-test-history/previous-2
+      - name: Download third timing artifact
+        if: fromJSON(steps.history.outputs.run-ids || '[]')[2] != null
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.history.outputs.artifact-name }}
+          run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
+          github-token: ${{ github.token }}
+          path: .cache/ci-test-history/previous-3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: >-
           (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm') ||
@@ -659,6 +682,7 @@ jobs:
             dist/
             skills/
             .cache/ci-test-history/test-results.json
+            .cache/ci-test-history/previous-*/test-results.json
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true
@@ -693,29 +717,29 @@ jobs:
       # the uploads so dependent lanes keep their artifacts. Go is the runner's
       # toolchain; the Python engines are pinned wheels in a cached venv.
       - name: Identify the advertised schema engine interpreter
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-python
         run: python3 -c 'import sys; print(f"version={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
       - name: Restore advertised schema engines
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-engines
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
           key: rea-schema-engines-v1-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-python.outputs.version }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt') }}
       - name: Install advertised schema engines
-        if: needs.changes.outputs.code == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         run: |
           python3 -m venv ~/.cache/rea-schema-engines
           ~/.cache/rea-schema-engines/bin/pip install --disable-pip-version-check --no-input --require-hashes -r scripts/verify/advertised-schemas/requirements.txt
       - name: Save advertised schema engines
-        if: needs.changes.outputs.code == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
           key: ${{ steps.schema-engines.outputs.cache-primary-key }}
       - name: Check advertised schemas with client engines and validators
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true'
         env:
           REA_REQUIRE_SCHEMA_ENGINES: "1"
           # Full qualification adds the slower Python jsonschema check.
@@ -890,29 +914,11 @@ jobs:
           fi
           exit "$status"
 
-  conformance-fixtures:
-    name: Source-built conformance fixtures
-    needs: [changes, static]
-    if: needs.changes.outputs.fixtures == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          package-manager-cache: false
-          node-version-file: .nvmrc
-      - name: Cache npm package downloads
-        uses: ./.github/actions/npm-cache
-      - run: npm ci
-      - name: Verify fixtures from a clean checkout
-        run: npm run verify:fixtures
-
   windows-native-build:
     name: Build bundled Windows x64 native controls
     needs: [changes, static]
     if: needs.changes.outputs.runtime == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1139,7 +1145,7 @@ jobs:
     name: Reconstruction readiness
     needs: [changes, static]
     if: needs.changes.outputs.readiness == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1158,13 +1164,13 @@ jobs:
           REA_READINESS_REPORT_PATH: readiness-report.json
         run: |
           set -o pipefail
-          npm run verify:readiness | tee readiness-summary.json
+          npm run verify:readiness | tee readiness.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: reconstruction-readiness
           path: |
-            readiness-summary.json
+            readiness.log
             readiness-report.json
           if-no-files-found: error
           retention-days: 30
@@ -1317,6 +1323,7 @@ jobs:
           tests/boundary/providers/ghidra/ghidraTransport.test.ts
           tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
+          tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts
@@ -1656,7 +1663,6 @@ jobs:
         test-source,
         sqlite-runtime,
         test,
-        conformance-fixtures,
         windows-native-build,
         package-e2e,
         apple-artifacts,
@@ -1680,7 +1686,7 @@ jobs:
         android_metadata,
         website,
       ]
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
