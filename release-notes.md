@@ -558,6 +558,7 @@
 * **nuget:** keep a nested .nuspec in its folder role ([#19157](https://github.com/morluto/rea/issues/19157)) ([e8d0ff2](https://github.com/morluto/rea/commit/e8d0ff27e14c2dd8f3ce687265c9addc279a04d5))
 * **nuget:** keep root files out of folder roles ([09ce004](https://github.com/morluto/rea/commit/09ce004d068cb693263a86405ce9cdc354352f16))
 * **nuget:** read developmentDependency from package metadata ([#19155](https://github.com/morluto/rea/issues/19155)) ([23a2fbe](https://github.com/morluto/rea/commit/23a2fbe144b724ac258093e3da1b084f071e9cc2))
+* **nuget:** report missing manifest targets across OPC relationships ([#20648](https://github.com/morluto/rea/issues/20648)) ([6411fad](https://github.com/morluto/rea/commit/6411fadbaf69d4fc407bc369844891a20b05714c))
 * **nuget:** skip folder lookup for files at the package root ([#19240](https://github.com/morluto/rea/issues/19240)) ([09ce004](https://github.com/morluto/rea/commit/09ce004d068cb693263a86405ce9cdc354352f16))
 * **nvs:** explain when max_entries caps output ([#19405](https://github.com/morluto/rea/issues/19405)) ([6536227](https://github.com/morluto/rea/commit/65362279a8ec730bff8c77e82a19610c1bd2fb37))
 * **objc:** list classes decoded from the Mach-O class list in get_objc_classes ([#15176](https://github.com/morluto/rea/issues/15176)) ([c148f99](https://github.com/morluto/rea/commit/c148f99351936dbfab4fe123c4c0e1fe7532fd13))
