@@ -339,6 +339,8 @@
 
 - Read existing pull request labels and linked-issue labels together to speed up automatic triage.
 
+- Read changed paths with pull request labels during triage and keep paginated file lookup for incomplete results.
+
 - Require complete qualification job history and known rerun attempts before resuming release recovery. [#19927](https://github.com/morluto/rea/pull/19927). Thanks @ShuaixinHuang01.
 
 - Run Static checks on Linux ARM64 to reduce waits for x64 runners.
