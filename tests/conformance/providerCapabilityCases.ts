@@ -31,7 +31,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   artifactGraph: {
     cases: ["tests/acceptance/artifactAdmittedIdentityMcp.test.ts"],
   },
-  binaryHardening: { cases: ["tests/acceptance/binaryHardeningCli.test.ts"] },
+  binaryHardening: { cases: ["tests/boundary/mcp/binaryHardeningMcp.test.ts"] },
   binaryLayout: { cases: ["tests/boundary/mcp/binaryDiagnosticsMcp.test.ts"] },
   browserObservation: {
     cases: ["tests/acceptance/browser/observationDurationCli.test.ts"],

@@ -1,6 +1,5 @@
 {
   "tests/acceptance/androidSuperImageCli.test.ts + tests/boundary/mcp/androidSuperImageMcp.test.ts": 1,
-  "tests/acceptance/binaryHardeningCli.test.ts + tests/boundary/mcp/binaryHardeningMcp.test.ts": 1,
   "tests/acceptance/debPackageCli.test.ts + tests/boundary/mcp/debPackageMcp.test.ts": 1,
   "tests/acceptance/devicetreeCli.test.ts + tests/boundary/mcp/devicetreeMcp.test.ts": 1,
   "tests/acceptance/electronFusesCli.test.ts + tests/boundary/mcp/electronFusesMcp.test.ts": 1,

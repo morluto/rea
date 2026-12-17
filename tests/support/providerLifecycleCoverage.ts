@@ -1225,7 +1225,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-binary-hardening": inProcess(
     covered(
       test(
-        "tests/acceptance/binaryHardeningCli.test.ts",
+        "tests/boundary/mcp/binaryHardeningMcp.test.ts",
         "reads ELF and PE hardening through the CLI and MCP",
       ),
     ),
