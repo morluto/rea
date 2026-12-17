@@ -1,9 +1,11 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { streamChunkToBuffer } from "./StreamBytes.js";
+
+const EMPTY_SHA256 = createHash("sha256").digest("hex");
 
 export interface StreamDigest {
   readonly sha256: string;
@@ -28,19 +30,21 @@ export const digestReadableToCompletion = async (
   integrityAlgorithm?: "sha256" | "md5",
   observe?: StreamDigestObserver,
 ): Promise<StreamDigest> => {
-  const hash = createHash("sha256");
+  let hash: Hash | undefined;
   const md5 = integrityAlgorithm === "md5" ? createHash("md5") : undefined;
   let bytes = 0;
   for await (const raw of stream) {
     abortIfNeeded(signal);
     const chunk = streamChunkToBuffer(raw);
     bytes += chunk.length;
-    hash.update(chunk);
-    md5?.update(chunk);
+    if (chunk.length > 0) {
+      (hash ??= createHash("sha256")).update(chunk);
+      md5?.update(chunk);
+    }
     observe?.(chunk);
   }
   return {
-    sha256: hash.digest("hex"),
+    sha256: hash?.digest("hex") ?? EMPTY_SHA256,
     ...(md5 === undefined ? {} : { md5: md5.digest("hex") }),
     bytes,
   };

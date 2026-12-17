@@ -20,8 +20,6 @@ const BUNDLED_BROWSER_COMPOSITION = {
   ...BROWSER_COMPOSITION,
   bundledSource: true,
 };
-// Dependencies and composition modules used by one command family; startup
-// must not resolve them just to register the complete command catalog.
 const DEFERRED_IMPORTS = [
   {
     name: "inspect-byte-entropy",

@@ -349,6 +349,54 @@ it.each([false, true])(
   },
 );
 
+it("bounds concurrent mergeability lookups and retains report order on mixed outcomes", async () => {
+  const numbers = Array.from({ length: 42 }, (_, index) => 100 + index);
+  const requested: number[] = [];
+  let active = 0;
+  let peak = 0;
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return numbers.map((number) => rawPull(number));
+    if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
+      return { workflow_runs: [] };
+    const number = Number(endpoint.split("/").at(-1));
+    requested.push(number);
+    active += 1;
+    peak = Math.max(peak, active);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (number === 100) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return rawPull(number, { draft: true });
+      }
+      if (number === 101) throw new Error("github_api_malformed_json");
+      return rawPull(number, { mergeable: number !== 102 });
+    } finally {
+      active -= 1;
+    }
+  });
+
+  expect(active).toBe(0);
+  expect(peak).toBe(4);
+  expect(requested).toEqual(numbers.slice(0, 40));
+  expect(report.pullRequests.map(({ number }) => number)).toEqual(numbers);
+  expect(report.pullRequests.slice(0, 3).map(({ ci }) => ci.category)).toEqual([
+    "unknown",
+    "unknown",
+    "merge_conflict",
+  ]);
+  expect(report.scan).toMatchObject({
+    status: "partial",
+    apiRequests: 42,
+    pullRequestDetailsFetched: 40,
+    errors: [
+      "pull_request_eligibility_changed_during_scan",
+      "github_api_malformed_json",
+      "pull_request_mergeability_lookup_budget_exhausted",
+    ],
+  });
+});
+
 it("keeps the result unknown when the head changes between API snapshots", async () => {
   const apiRequest: NonNullable<
     Parameters<typeof collectPrCiHealth>[0]["apiRequest"]
