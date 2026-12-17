@@ -105,6 +105,7 @@
 * **apk:** skip cancelled signature scans during queue handoff ([#19461](https://github.com/morluto/rea/issues/19461)) ([eaab0df](https://github.com/morluto/rea/commit/eaab0dfe3e9b67adb57d60d47eb79bd9da6695ba))
 * **apktool:** preserve oversized retained resource strings ([#18609](https://github.com/morluto/rea/issues/18609)) ([a0cbab7](https://github.com/morluto/rea/commit/a0cbab74dacbede5d4308989a217ed32e33eec67))
 * **apple:** bound retained Interface Builder pages by bytes ([#18601](https://github.com/morluto/rea/issues/18601)) ([1d0b047](https://github.com/morluto/rea/commit/1d0b047072b07b28819fb303e1db6d269eaa4d1d))
+* **apple:** compare Image4 manifest DGST with the payload digest ([#20371](https://github.com/morluto/rea/issues/20371)) ([fdb56ac](https://github.com/morluto/rea/commit/fdb56acbafa53038cb6317c463330776fcd23637))
 * **apple:** grade arm64 process slices as dyld does with keys off ([#11839](https://github.com/morluto/rea/issues/11839)) ([86e8f9b](https://github.com/morluto/rea/commit/86e8f9bac7c6642459777e8a283f806f63694b1b))
 * **apple:** join UIKit NIB image placeholders to asset catalogs ([#20204](https://github.com/morluto/rea/issues/20204)) ([5a276fb](https://github.com/morluto/rea/commit/5a276fba608e86790b5fc4eead68789c1202ddf6))
 * **apple:** preserve exact Interface Builder binary integers ([#20210](https://github.com/morluto/rea/issues/20210)) ([25c1c00](https://github.com/morluto/rea/commit/25c1c002a8872999cc9df128f575714a21413e13))
