@@ -285,6 +285,7 @@
 * **cli:** limit Markdown table padding and empty cells ([#19318](https://github.com/morluto/rea/issues/19318)) ([95856c7](https://github.com/morluto/rea/commit/95856c7d43da0f48d0a879583f38f0e1b397f4bf))
 * **cli:** preserve command status after complete pipe reads ([#4038](https://github.com/morluto/rea/issues/4038)) ([fe128d5](https://github.com/morluto/rea/commit/fe128d518b0fc887d15d43cf9e40e520164134c6))
 * **cli:** preserve exit status for cancelled commands ([#20011](https://github.com/morluto/rea/issues/20011)) ([1a4b499](https://github.com/morluto/rea/commit/1a4b499840cadba673bd9c1dfbff73f8779802c6))
+* **cli:** preserve form feeds at Markdown text edges ([#20630](https://github.com/morluto/rea/issues/20630)) ([fde94f9](https://github.com/morluto/rea/commit/fde94f953ec8bcc1308b95bc0106ba51f219508e))
 * **cli:** preserve nested big integers in Markdown cells ([#20076](https://github.com/morluto/rea/issues/20076)) ([c2f780e](https://github.com/morluto/rea/commit/c2f780e95a60b8707cc6727404ad13ab62399aac))
 * **cli:** preserve output filters after legacy slices ([94c16cf](https://github.com/morluto/rea/commit/94c16cf9d1145448106aeb6c8c1d0b085381fc40))
 * **cli:** preserve successful provider status when its data describes an error ([#19802](https://github.com/morluto/rea/issues/19802)) ([ef7a987](https://github.com/morluto/rea/commit/ef7a9879885f1e2048dbadf90fa73604c6291632))
