@@ -74,6 +74,7 @@ export async function collectJobTimingsBatch({
       break;
     }
     try {
+      const latest = new Map();
       const response = await apiJson(
         `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
         env,
@@ -139,7 +140,16 @@ export async function collectJobTimingsBatch({
           continue;
         }
         attempts.add(key);
-        selected.push({
+        const previous = latest.get(run.id);
+        if (previous !== undefined) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Multiple attempts for one run in the workflow listing.",
+          });
+          if (previous.run.runAttempt > run.run_attempt) continue;
+        }
+        latest.set(run.id, {
           createdAtMs,
           run: {
             id: run.id,
@@ -153,6 +163,7 @@ export async function collectJobTimingsBatch({
           },
         });
       }
+      for (const entry of latest.values()) selected.push(entry);
     } catch (cause) {
       manifest.errors.push({
         scope: `workflow:${workflow.name}`,
