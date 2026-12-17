@@ -88,6 +88,19 @@ export async function collectJobTimingsBatch({
         manifest.truncation.push(
           `${workflow.name} run listing reached the 100-run first-page limit.`,
         );
+      else if (response.total_count !== undefined) {
+        const total = response.total_count;
+        const listed = response.workflow_runs.length;
+        if (!Number.isSafeInteger(total) || total < listed)
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            message: "Inconsistent workflow run total_count.",
+          });
+        else if (total > listed)
+          manifest.truncation.push(
+            `${workflow.name} run listing returned ${listed} of ${total} reported runs.`,
+          );
+      }
       for (const run of response.workflow_runs.slice(
         0,
         MAX_RUNS_PER_WORKFLOW,
