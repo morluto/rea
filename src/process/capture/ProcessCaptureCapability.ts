@@ -111,7 +111,6 @@ const processCaptureProbeFailureReason = (cause: unknown): string => {
   return `the native PTY probe failed (${diagnostic}); check the reported operating-system or process-startup error and reinstall REA for this host with optional dependencies enabled if the native binary is missing`;
 };
 
-/** Importing the native binding checks the installation without starting a shell. */
 export const loadProcessCapturePty = async (
   load: NonNullable<ProcessCaptureProbeOptions["loadPty"]> = () =>
     import("@lydell/node-pty"),
