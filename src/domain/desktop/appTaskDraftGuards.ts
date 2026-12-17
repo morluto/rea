@@ -162,9 +162,13 @@ const siblingsOf = (
     likes.map(({ item }) => item),
     step.member,
   );
-  likes.sort(
+  const ranked = likes.map(({ item, index }) => ({
+    index,
+    score: shares(item),
+  }));
+  ranked.sort(
     (left, right) =>
-      shares(right.item) - shares(left.item) ||
+      right.score - left.score ||
       Math.abs(left.index - at) - Math.abs(right.index - at) ||
       left.index - right.index,
   );
@@ -174,7 +178,7 @@ const siblingsOf = (
   if (likes.length === 0) return { siblings: [], all };
   const pairing = pairMembers(newer, older, holdsTagOnly(step.list), "xml");
   return {
-    siblings: likes.flatMap(({ index }) => {
+    siblings: ranked.flatMap(({ index }) => {
       const key = pairing.newer.keys[index];
       const partner = pairing.newer.partners[index];
       const element = partner === undefined ? undefined : older[partner];

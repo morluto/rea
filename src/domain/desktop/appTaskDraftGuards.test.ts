@@ -609,3 +609,43 @@ describe("lineGuards text bound", () => {
     ]);
   });
 });
+
+it("prefers matching types over nearer siblings in a large XML list", () => {
+  const sheet = (label: string) =>
+    xml(
+      "<doc>" +
+        Array.from(
+          { length: 1001 },
+          (_, i) =>
+            '<item id="item' +
+            i +
+            '" ValueType="' +
+            (i % 2 ? "odd" : "even") +
+            '">' +
+            (i === 500 ? label : "value" + i) +
+            "</item>",
+        ).join("") +
+        "</doc>",
+    );
+  const guards = draftGuards(
+    {
+      file: FILE,
+      ends: { baseline: sheet("Old"), final: sheet("New") },
+      named: () => true,
+      noisy: () => false,
+      chars: 2000,
+    },
+    [
+      {
+        kind: "text_equals",
+        file: FILE,
+        pointer: "/root/children/[name=item][@id=item500]",
+        value: "New",
+      },
+    ],
+  );
+  expect(guards.map(pointerOf)).toEqual([
+    "/root/children/[name=item][@id=item498]",
+    "/root/children/[name=item][@id=item502]",
+  ]);
+});
