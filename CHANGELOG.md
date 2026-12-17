@@ -74,8 +74,6 @@
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
-- Run fast portable test files on Linux ARM64 and preserve x64-only cases in a Linux x64 shard.
-
 - Name the type of failed GitHub request in release proposal logs.
 
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
@@ -484,6 +482,8 @@
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
 
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
+
+- Run fast portable test files on Linux ARM64 and preserve x64-only cases in a Linux x64 shard.
 
 - Include macOS-only test cases in CI when their platform checks use module constants or reverse the comparison. [#19851](https://github.com/morluto/rea/pull/19851). Thanks @2SinceJuly.
 
