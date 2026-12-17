@@ -115,6 +115,77 @@ const connect = async (
   return { client, session, reply, select };
 };
 
+it("finds saved edits by the refreshed procedure identity across all record selections", async () => {
+  const procedure = { address: "CODE:0x40", name: "renamed" };
+  const edit = (identity: typeof procedure) =>
+    createEvidence(target("a"), GHIDRA, {
+      operation: "annotate_native_function",
+      parameters: { procedure: "previous_name", name: procedure.name },
+      result: {
+        annotations: { ...identity, comment: "pending" },
+        dossier: {
+          procedure,
+          native_value_flow: { available: false, reason: "Not recovered" },
+        },
+      },
+      evidenceLinks: [pseudocode.evidence_id],
+    });
+  const saved = edit(procedure);
+  const mismatched = [
+    edit({ ...procedure, address: "INTMEM:0x40" }),
+    edit({ ...procedure, name: "previous_name" }),
+  ];
+  const { reply, select } = await connect({
+    records: [saved, ...mismatched, annotatedA, pseudocode],
+  });
+  const filters = {
+    procedure_address: procedure.address,
+    operation: "annotate_native_function",
+  };
+  const summary = await reply({ detail: "summary", filters });
+  expect(summary.structuredContent).toMatchObject({
+    result: {
+      matching_records: 1,
+      records: [
+        {
+          evidence_id: saved.evidence_id,
+          native_dossier: {
+            available: true,
+            procedure_address: procedure.address,
+            procedure_name: procedure.name,
+            value_flow: { status: "unavailable", reason: "Not recovered" },
+          },
+        },
+      ],
+    },
+  });
+  expect((await select({ filters })).selection.records).toEqual([saved]);
+  for (const record of [saved, ...mismatched]) {
+    const exact = await select({
+      filters: { ...filters, evidence_id: record.evidence_id },
+    });
+    expect(exact.selection.records).toEqual(record === saved ? [saved] : []);
+  }
+  const missing = await select({
+    filters: {
+      evidence_id: annotatedA.evidence_id,
+      procedure_address: "0x100000430",
+    },
+  });
+  expect(missing.selection.records).toEqual([]);
+  for (const record of [...mismatched, annotatedA]) {
+    const byId = await select({ filters: { evidence_id: record.evidence_id } });
+    expect(byId.selection.records).toEqual([record]);
+  }
+  const links = await reply({ detail: "links", filters, link_status: "all" });
+  expect(links.structuredContent).toMatchObject({
+    result: {
+      matching_records: 1,
+      links: { total: 1, retained: 1, missing: 0 },
+    },
+  });
+});
+
 it("looks up exact record pages without enumerating inspection records", async () => {
   const { select, session } = await connect();
   const bundle = vi.spyOn(session, "evidenceInspectionRecords");
@@ -150,6 +221,57 @@ it("looks up exact record pages without enumerating inspection records", async (
     expect(bundle).not.toHaveBeenCalled();
   } finally {
     bundle.mockRestore();
+  }
+});
+
+it("reads only the requested unfiltered record page", async () => {
+  const { client, select, session } = await connect();
+  const snapshot = session.evidenceInspectionRecords();
+  const offset = canonical(LEDGER).findIndex(
+    (record) => record.evidence_id === trace.evidence_id,
+  );
+  const visited: number[] = [];
+  const records = new Proxy(snapshot.records, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key))
+        visited.push(Number(key));
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const inspection = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockReturnValue({ ...snapshot, records });
+  const hasEvidence = vi.spyOn(session, "hasEvidence");
+  try {
+    const { selection } = await select({ filters: {}, offset, limit: 1 });
+    expect(selection).toMatchObject({
+      filters: {},
+      total_retained_records: LEDGER.length,
+      matching_records: LEDGER.length,
+      offset,
+      limit: 1,
+      next_offset: offset + 1 < LEDGER.length ? offset + 1 : null,
+      records: [{ evidence_id: trace.evidence_id }],
+      missing_evidence_links: [unretainedSource.evidence_id],
+    });
+    expect(visited).toEqual([offset]);
+    expect(hasEvidence.mock.calls).toHaveLength(2);
+    expect(hasEvidence).toHaveBeenCalledWith(pseudocode.evidence_id);
+    expect(hasEvidence).toHaveBeenCalledWith(unretainedSource.evidence_id);
+    visited.length = 0;
+    hasEvidence.mockClear();
+    const pastEnd = await select({ offset: Number.MAX_SAFE_INTEGER, limit: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: LEDGER.length,
+      records: [],
+      next_offset: null,
+    });
+    expect(visited).toEqual([]);
+    expect(hasEvidence).not.toHaveBeenCalled();
+  } finally {
+    hasEvidence.mockRestore();
+    inspection.mockRestore();
+    await client.close();
   }
 });
 

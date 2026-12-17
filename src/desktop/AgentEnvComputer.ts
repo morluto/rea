@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import {
   AnalysisResourceConstraintError,
+  isAborted,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import { Deadline } from "../domain/deadline.js";
@@ -415,7 +416,7 @@ export class AgentEnvComputer implements ControlledComputer {
       return { computer, frame };
     } catch (cause: unknown) {
       await client?.close().catch(() => undefined);
-      if (signal.aborted) throw signal.reason;
+      if (isAborted(signal)) throw signal.reason;
       if (cause instanceof ComputerStartFailure) throw cause;
       throw new ComputerStartFailure(
         `The computer came up but REA could not use it: ${errorMessage(cause)}`,

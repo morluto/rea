@@ -1,5 +1,19 @@
 import { matchesGlob } from "node:path";
 
+export const LINUX_X64_BUILT_TEST_FILES = Object.freeze([
+  "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+  "tests/boundary/binaryDiagnostics/pwntoolsInputBoundAdmission.test.ts",
+  "tests/boundary/binaryDiagnostics/pwntoolsLayoutProvider.test.ts",
+  "tests/boundary/binaryDiagnostics/recordedCrashProvider.test.ts",
+  "tests/boundary/evm/evmoleInterfaceProvider.test.ts",
+  "tests/boundary/filesystem/desktopNeededOrigin.test.ts",
+  "tests/boundary/javascript-recovery/wakaruFileOwnership.test.ts",
+  "tests/boundary/javascript-recovery/wakaruIntegration.test.ts",
+  "tests/boundary/mcp/evmLimiterAvailability.test.ts",
+  "tests/boundary/mcp/javascriptRecoveryMcp.test.ts",
+  "tests/process-global/firmwarePublicationDeadline.test.ts",
+]);
+
 const groupedProjects = (group, projects) =>
   projects.map(({ name, ...settings }) => ({ name, group, ...settings }));
 

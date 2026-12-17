@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   AnalysisTimeoutError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { idaRegistrationTimeoutGuidance } from "./IdaConfiguration.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -52,7 +53,7 @@ export const readSettledHealth = async (
   const remaining = (): number => timeoutMs - (clock.now() - started);
   let lastBusy: LastBusyHealth | undefined;
   for (;;) {
-    if (signal?.aborted) throw cancelledBy("server_health", signal);
+    if (isAborted(signal)) throw cancelledBy("server_health", signal);
     const budgetMs = remaining();
     if (budgetMs <= 0)
       throw lastBusy === undefined
@@ -98,7 +99,7 @@ export const readSettledHealth = async (
       if (isAbortOf(cause, signal)) throw cancelledBy("server_health", signal);
       throw cause;
     }
-    if (signal?.aborted) throw cancelledBy("server_health", signal);
+    if (isAborted(signal)) throw cancelledBy("server_health", signal);
     if (remaining() <= 0) throw expired();
   }
 };

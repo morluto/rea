@@ -107,14 +107,19 @@ the reader waits for active region streams to close.
 
 Inventory does not establish the CPU, byte order or memory map, or that a
 declared start address is executable. To disassemble a region, extract it and
-open the region file with `open_binary` using format `raw-binary`, an
-architecture you choose, and `entry_point` set to the region start address;
-raw-binary maps file offset 0 at `entry_point`. Each region is opened
-separately, so references between regions are not resolved. A caller-selected
-Ghidra language and base address for raw-binary imports is tracked in
-[#4246](https://github.com/morluto/rea/issues/4246); Thumb-only Cortex-M images
-may be refused or decoded in ARM state until
-[#5744](https://github.com/morluto/rea/issues/5744) is resolved.
+open the region file with `open_binary` using format `raw-binary` and an
+architecture you choose. For the default raw-binary load, set `entry_point`
+to the region start address to map file offset 0 there. Each region is opened
+separately, so references between regions are not resolved.
+
+For a Thumb-only Cortex-M region, use `architecture: "arm"`, an
+`architecture_variant` such as `armv7-m`, and `base_address` set to the region
+start. If the region starts with its vector table, omit `entry_point` to read
+Reset from it. For a code-only region, supply the even `entry_point` explicitly.
+See [ARM M-profile images](providers/raw-binary.md#arm-m-profile-images).
+The proposal for a caller-selected Ghidra language and a separate load base
+outside ARM M-profile images remains open in
+[#4246](https://github.com/morluto/rea/issues/4246).
 
 ## Verification
 

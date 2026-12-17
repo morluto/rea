@@ -56,6 +56,7 @@ import { traceJavaScriptSemanticsEvidence } from "../application/javascript/Java
 import { compareStaticAndObservedEndpointsEvidence } from "../application/javascript/StaticObservedEndpointComparisonService.js";
 import { inspectEvtxArchiveEvidence } from "../application/evtxArchive/EvtxArchiveService.js";
 import { inspectNtfsJournalEvidence } from "../application/ntfs/NtfsJournalService.js";
+import { inspectCargoManifestEvidence } from "../application/cargoManifest/CargoManifestService.js";
 import { evaluateReconstructionCoverage } from "../application/ReconstructionCoverageService.js";
 import { exportEnvironmentBundleTool } from "../application/environment/environmentBundleTool.js";
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
@@ -75,7 +76,7 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
@@ -234,6 +235,10 @@ export const bindSessionDerivedTools = ({
   },
   compare_artifacts: {
     admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { evidenceForAnalysis, signal, resources }) => {
@@ -263,6 +268,10 @@ export const bindSessionDerivedTools = ({
   },
   compare_bundles: {
     admission: "sdk",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { signal, resources }) => {
@@ -364,6 +373,17 @@ export const bindApplicationWorkflowTools = (
         inspectionExecution(
           await inspectNtfsJournalEvidence(input, resources, signal),
         ),
+    },
+    inspect_cargo_manifest: {
+      admission: "sdk",
+      workflow: async (input, { signal }) => {
+        const inspected = await inspectCargoManifestEvidence(input, resources, {
+          signal,
+        });
+        return inspectionExecution(
+          inspected.ok ? ok(inspected.value.evidence) : inspected,
+        );
+      },
     },
     inspect_evtx_archive: {
       admission: "application",
@@ -648,7 +668,7 @@ export const bindSessionRecordTools = ({
         "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
-      if (signal.aborted)
+      if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
       const imported = session.importEvidenceBundle(loaded.value);
       return imported.ok

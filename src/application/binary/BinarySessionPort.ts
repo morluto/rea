@@ -127,7 +127,9 @@ export interface BinarySessionPort
     path: string,
     signal?: AbortSignal,
   ): Promise<Result<AnalysisSnapshot, AnalysisError>>;
-  exportAnalysisSnapshot(): Result<AnalysisSnapshot, AnalysisError>;
+  exportAnalysisSnapshot(
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError>;
   importAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
   ): Result<number, AnalysisError>;
