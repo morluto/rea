@@ -523,6 +523,36 @@ function fixtureEnvironment(
   };
 }
 
+it.each([true, false])(
+  "collects only the newest listed attempt per workflow run (latest first: %s)",
+  async (latestFirst) => {
+    const at = new Date().toISOString();
+    const first = {
+      id: 52,
+      run_attempt: 1,
+      status: "completed",
+      created_at: at,
+      conclusion: "failure",
+    };
+    const latest = { ...first, run_attempt: 2, conclusion: "success" };
+    const fixture = await createFixture([
+      { workflow_runs: latestFirst ? [latest, first] : [first, latest] },
+      { workflow_runs: [] },
+      ["52-1", completedJobs(52, 1, "Build", "failure", at, 10)],
+      ["52-2", completedJobs(52, 2, "Build", "success", at, 10)],
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.runs).toMatchObject([
+      { id: 52, runAttempt: 2, status: "collected", conclusion: "success" },
+    ]);
+    expect(manifest.coverage.selectedRuns).toBe(1);
+    expect(manifest.errors).toMatchObject([
+      { scope: "workflow:CI", runId: 52 },
+    ]);
+  },
+);
+
 it.each(["CI", "Release"] as const)(
   "preserves the first observation when %s repeats an attempt",
   async (repeatsIn) => {
@@ -568,35 +598,5 @@ it.each(["CI", "Release"] as const)(
       ),
     );
     expect(first.jobs).toMatchObject([{ name: "First observation" }]);
-  },
-);
-
-it.each([true, false])(
-  "collects only the newest listed attempt per workflow run (latest first: %s)",
-  async (latestFirst) => {
-    const at = new Date().toISOString();
-    const first = {
-      id: 52,
-      run_attempt: 1,
-      status: "completed",
-      created_at: at,
-      conclusion: "failure",
-    };
-    const latest = { ...first, run_attempt: 2, conclusion: "success" };
-    const fixture = await createFixture([
-      { workflow_runs: latestFirst ? [latest, first] : [first, latest] },
-      { workflow_runs: [] },
-      ["52-1", completedJobs(52, 1, "Build", "failure", at, 10)],
-      ["52-2", completedJobs(52, 2, "Build", "success", at, 10)],
-    ]);
-    await runBatch(fixture);
-    const manifest = await readBatchManifest(fixture.outputDirectory);
-    expect(manifest.runs).toMatchObject([
-      { id: 52, runAttempt: 2, status: "collected", conclusion: "success" },
-    ]);
-    expect(manifest.coverage.selectedRuns).toBe(1);
-    expect(manifest.errors).toMatchObject([
-      { scope: "workflow:CI", runId: 52 },
-    ]);
   },
 );

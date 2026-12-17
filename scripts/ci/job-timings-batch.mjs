@@ -74,6 +74,7 @@ export async function collectJobTimingsBatch({
       break;
     }
     try {
+      const latest = new Map();
       const response = await apiJson(
         `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
         env,
@@ -88,7 +89,6 @@ export async function collectJobTimingsBatch({
         manifest.truncation.push(
           `${workflow.name} run listing reached the 100-run first-page limit.`,
         );
-      const latest = new Map();
       for (const run of response.workflow_runs.slice(
         0,
         MAX_RUNS_PER_WORKFLOW,
