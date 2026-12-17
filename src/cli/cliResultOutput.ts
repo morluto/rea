@@ -38,7 +38,7 @@ import {
 import type { CliResultControls } from "./cliResultControls.js";
 import { formatCliCallToAction, type CallToAction } from "./outputEnvelope.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
-import type { OutputFilterPath } from "./outputFilter.js";
+import { resolveOutputFilter, type OutputFilterPath } from "./outputFilter.js";
 import { writeCliJsonLines } from "./jsonLinesOutput.js";
 import {
   ToonOutputCleanupFailure,
@@ -323,17 +323,19 @@ export const createCliResultOutput = (
       : undefined;
     const selectedMetadata =
       cliControls === undefined ? metadata : { ...metadata, cliControls };
-    const filterPaths = options.filterPaths?.ok
-      ? options.filterPaths.value
+    const filterSelections = options.filterSelections?.ok
+      ? options.filterSelections.value
       : undefined;
     const operationFailure = metadata.failure
       ? value
-      : format === "jsonl" || options.fullOutput || filterPaths !== undefined
+      : format === "jsonl" ||
+          options.fullOutput ||
+          filterSelections !== undefined
         ? outcome.failurePayload
         : undefined;
     const ownsDocument =
       operationFailure !== undefined ||
-      (filterPaths !== undefined && filterPaths.length > 0) ||
+      (filterSelections !== undefined && filterSelections.length > 0) ||
       (options.tokenWindow && !options.tokenCount) ||
       (options.fullOutput &&
         (options.tokenCount || selectedMetadata.cliControls !== undefined));
@@ -433,8 +435,8 @@ export const createCliResultOutput = (
         writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
       );
     }
-    const filterPaths = options.filterPaths?.ok
-      ? options.filterPaths.value
+    const filterPaths = options.filterSelections?.ok
+      ? resolveOutputFilter(value, options.filterSelections.value)
       : undefined;
     const reportSelection =
       reportedFailure !== undefined &&
