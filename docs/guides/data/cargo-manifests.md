@@ -38,6 +38,11 @@ Each dependency keeps the manifest text that produced it:
 | `target`           | the `cfg(...)` or target triple from the containing table                                                                     |
 | `source_pointer`   | JSON Pointer into the parsed manifest                                                                                         |
 
+[Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
+allows a member to inherit a dependency with `workspace = true, optional = true`,
+but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
+the declaration and reports `invalid-dependency-declaration` at its source pointer.
+
 For editions through 2021, the legacy `[project]` table also declares a package.
 The source pointer stays `/project`. If both tables appear, `[package]` takes
 precedence. Edition 2024 and later reject the alias. When the edition is
