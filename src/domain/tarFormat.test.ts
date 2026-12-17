@@ -119,7 +119,10 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       Buffer.from("11 uname="),
       Buffer.from([0xff, 0x0a]),
     ]);
-    const payload = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const records = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const backing = new Uint8Array(records.length + 2).fill(0xff);
+    backing.set(records, 1);
+    const payload = backing.subarray(1, -1);
     const seen: [string, Uint8Array][] = [];
     const error = walkPaxRecords(payload, (key, value) => {
       seen.push([Buffer.from(key).toString("utf8"), value]);

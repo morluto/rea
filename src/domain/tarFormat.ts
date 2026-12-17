@@ -1,5 +1,6 @@
 import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
+import { bufferView } from "./binaryContainer.js";
 import { isStrictUtf8 } from "./strictUtf8.js";
 
 export const TAR_BLOCK_BYTES = 512;
@@ -300,6 +301,7 @@ export const walkPaxRecords = (
   bytes: Uint8Array,
   onRecord: (key: Uint8Array, value: Uint8Array, stop: () => void) => void,
 ): TarPaxRecordError | undefined => {
+  const view = bufferView(bytes);
   let offset = 0;
   let stopped = false;
   const stop = () => {
@@ -311,9 +313,7 @@ export const walkPaxRecords = (
     const space = bytes.indexOf(0x20, offset);
     if (space === -1 || space - offset > 20)
       return { offset, reason: "pax record has no length field" };
-    const lengthText = Buffer.from(bytes.subarray(offset, space)).toString(
-      "latin1",
-    );
+    const lengthText = view.toString("latin1", offset, space);
     if (!/^[1-9][0-9]*$/u.test(lengthText))
       return { offset, reason: "pax record length is not a decimal number" };
     const length = Number(lengthText);
@@ -354,7 +354,7 @@ export const parsePaxRecords = (
   let invalidValue = false;
   const error = walkPaxRecords(bytes, (key, value) => {
     if (invalidValue) return;
-    const keyword = Buffer.from(key).toString("utf8");
+    const keyword = bufferView(key).toString("utf8");
     if (
       keyword.startsWith(SCHILY_XATTR_PREFIX) &&
       keyword.length > SCHILY_XATTR_PREFIX.length &&
@@ -367,7 +367,7 @@ export const parsePaxRecords = (
       invalidValue = true;
       return;
     }
-    const text = Buffer.from(value).toString(utf8 ? "utf8" : "latin1");
+    const text = bufferView(value).toString(utf8 ? "utf8" : "latin1");
     records.set(keyword, text);
     if (utf8) latin1.delete(keyword);
     else latin1.add(keyword);

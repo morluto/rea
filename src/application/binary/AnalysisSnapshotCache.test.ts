@@ -1816,7 +1816,7 @@ it("binds native value-trace absence semantics without changing other workflows"
   );
 });
 
-it("detaches sealed bundle and staged entry payloads on export", () => {
+it("exports detached data and reuses sealed payloads for persistence", () => {
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
   const parameters = { address: "0x1000", document: "fixture" };
@@ -1855,6 +1855,14 @@ it("detaches sealed bundle and staged entry payloads on export", () => {
   cache.stage(sealedSnapshot);
   const exported = cache.export(target, profile, sealedBundle);
   if (!exported.ok) throw exported.error;
+  const persisted = cache.export(target, profile, sealedBundle, "immutable");
+  if (!persisted.ok) throw persisted.error;
+  const encoded = serializeAnalysisSnapshot(exported.value);
+  expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
+  expect(immutableAnalysisSnapshot(persisted.value)).toBe(persisted.value);
+  expect(persisted.value.entries[0]?.execution.raw_result).toBe(
+    persisted.value.evidence_bundle.records[0]?.raw_result,
+  );
   const entry = exported.value.entries[0]!;
   const record = exported.value.evidence_bundle.records[0]!;
   for (const payload of [
@@ -1873,6 +1881,7 @@ it("detaches sealed bundle and staged entry payloads on export", () => {
     true,
   );
   expect(sealedBundle.records[0]?.normalized_result).toEqual(result);
+  expect(serializeAnalysisSnapshot(persisted.value)).toBe(encoded);
 });
 
 describe("snapshot recording refusals", () => {
