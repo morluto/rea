@@ -1,4 +1,4 @@
-import { WINDOWS_DEVICE_NAME_STEMS } from "../domain/portablePathSegment.js";
+import { isWindowsReservedDeviceName } from "../domain/portablePathSegment.js";
 
 export type AdbHostFileNameReason =
   | "empty_file_name"
@@ -11,11 +11,6 @@ export type AdbHostFileNameReason =
 export type AdbHostFileNameResult =
   | { readonly ok: true; readonly fileName: string }
   | { readonly ok: false; readonly reason: AdbHostFileNameReason };
-
-const WINDOWS_RESERVED_BASENAME = new RegExp(
-  `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
-  "iu",
-);
 
 /**
  * Derive the final component of a device POSIX path without normalizing the
@@ -38,7 +33,7 @@ export const adbHostFileName = (
   if (platform === "win32") {
     if (/[\\:*?"<>|]/u.test(fileName) || hasWindowsControl(fileName))
       return { ok: false, reason: "unsupported_character" };
-    if (WINDOWS_RESERVED_BASENAME.test(fileName))
+    if (isWindowsReservedDeviceName(fileName))
       return { ok: false, reason: "reserved_name" };
     if (/[. ]$/u.test(fileName))
       return { ok: false, reason: "trailing_dot_or_space" };
