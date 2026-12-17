@@ -152,6 +152,8 @@
 
 - Reuse Shannon entropy terms across fixed-size blocks in byte entropy scans.
 
+- Allow cancellation while reporting GraphQL definitions supplied in the wrong schema or operations file. [#20655](https://github.com/morluto/rea/pull/20655).
+
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
 - Preserve CLI exit status 130 for SIGINT and 143 for SIGTERM when reporting cancelled commands, including commands with CSV or TSV output. Thanks @r1shabhsharma05 for the [original exit-status fix](https://github.com/morluto/rea/pull/14028/commits/60b8715a04c57d5fdf92fe1e9887fb09b98d519b).
