@@ -217,7 +217,6 @@ export async function retainCaches({
       throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
     validatedFamilies.set(selection.prefix, selection);
   }
-  // Deletion uses repository-wide numeric IDs, even though inventories are scoped by prefix.
   const owners = new Map();
   const inventory = async (prefix) => {
     const caches = await listAllCaches(request, repository, prefix);
