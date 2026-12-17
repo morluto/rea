@@ -79,6 +79,25 @@ it("retains an Amiga unit name that passes the classification prefix", () => {
   );
 });
 
+it.each([
+  ["data.bin", "resource", "file"],
+  ["empty.asar", "resource", "file"],
+  ["empty.map", "source-map", "source-map"],
+  ["empty.js", "javascript", "javascript-bundle"],
+  ["empty.plist", "plist", "plist"],
+] as const)(
+  "keeps the path role when %s contains no bytes",
+  (path, kind, format) => {
+    const evidence = createArtifactClassificationProbe().finish(0);
+    expect(classifyArtifactContent(path, evidence, 0)).toEqual({
+      kind,
+      format,
+      contentFormat: "file",
+      contentArchitecture: null,
+    });
+  },
+);
+
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
   const probe = createArtifactClassificationProbe();

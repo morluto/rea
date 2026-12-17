@@ -108,6 +108,23 @@ it("recovers the same PCK directory after raising encoded metadata admission", a
   }
 });
 
+it("reads a member offset that crosses the directory read window", async () => {
+  const path = "a".repeat(64 * 1024 - 12) + ".txt";
+  const pack = buildGodotPck(4, [
+    { path, data: "one" },
+    { path: "next.txt", data: "next" },
+  ]);
+  await withReader(pack, async (reader) => {
+    const entries = await list(reader);
+    expect(entries).toMatchObject([
+      { path, byteOffset: 104, declaredSize: 3 },
+      { path: "next.txt", byteOffset: 107, declaredSize: 4 },
+    ]);
+    expect(await text(await reader.open(entries[0]!))).toBe("one");
+    expect(await text(await reader.open(entries[1]!))).toBe("next");
+  });
+});
+
 it("refuses a fully framed path over the remaining metadata budget", async () => {
   const path = await writePck(
     buildGodotPck(2, [
