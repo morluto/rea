@@ -4,6 +4,7 @@ import {
 } from "./artifactIntegrity.js";
 import { posix } from "node:path";
 
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import type {
   ArtifactEdge,
@@ -26,13 +27,13 @@ export const logicalPathEscapesRoot = (path: string): boolean =>
   path.startsWith("/");
 
 export const artifactIdForContent = (sha256: string): string =>
-  `art_${digestCanonicalValue({ sha256 }, "Artifact")}`;
+  `art_${sha256Hex(JSON.stringify({ sha256 }))}`;
 
 export const artifactIdForNode = (
   node: Pick<ArtifactNode, "sha256" | "content_state">,
 ): string =>
   node.content_state === "virtual"
-    ? `art_${digestCanonicalValue({ sha256: node.sha256, content_state: "virtual" }, "Artifact")}`
+    ? `art_${sha256Hex(JSON.stringify({ content_state: "virtual", sha256: node.sha256 }))}`
     : artifactIdForContent(node.sha256);
 
 export const occurrenceIdForLocation = (input: {
@@ -40,20 +41,21 @@ export const occurrenceIdForLocation = (input: {
   readonly logicalPath: string;
   readonly entryKind: ArtifactOccurrence["entry_kind"];
   readonly duplicateOrdinal?: number;
-}): string =>
-  input.logicalPath === "."
-    ? `occ_${digestCanonicalValue({ root: input.rootArtifactId }, "Artifact")}`
-    : `occ_${digestCanonicalValue(
-        {
-          root_artifact_id: input.rootArtifactId,
-          logical_path: input.logicalPath,
+}): string => {
+  const facts =
+    input.logicalPath === "."
+      ? { root: input.rootArtifactId }
+      : {
+          duplicate_ordinal: input.duplicateOrdinal,
           entry_kind: input.entryKind,
-          ...(input.duplicateOrdinal === undefined
-            ? {}
-            : { duplicate_ordinal: input.duplicateOrdinal }),
-        },
-        "Artifact",
-      )}`;
+          logical_path: input.logicalPath,
+          root_artifact_id: input.rootArtifactId,
+        };
+  const ordinal = facts.duplicate_ordinal;
+  if (ordinal !== undefined && !Number.isFinite(ordinal))
+    return `occ_${digestCanonicalValue(facts, "Artifact")}`;
+  return `occ_${sha256Hex(JSON.stringify(facts))}`;
+};
 
 export const artifactGraphDigest = (input: {
   readonly nodes: readonly ArtifactNode[];
@@ -75,9 +77,11 @@ export const artifactManifestId = (
   rootArtifactId: string,
   graphSha256: string,
 ): string =>
-  `agm_${digestCanonicalValue(
-    { root_artifact_id: rootArtifactId, graph_sha256: graphSha256 },
-    "Artifact",
+  `agm_${sha256Hex(
+    JSON.stringify({
+      graph_sha256: graphSha256,
+      root_artifact_id: rootArtifactId,
+    }),
   )}`;
 
 export const artifactContradictionId = (input: {
@@ -98,13 +102,12 @@ export const artifactEdgeId = (
   edge: Pick<ArtifactEdge, "parent_artifact_id" | "relation" | "occurrence_id">,
   occurrence: Pick<ArtifactOccurrence, "artifact_id" | "logical_path">,
 ): string =>
-  `edge_${digestCanonicalValue(
-    {
-      parent_artifact_id: edge.parent_artifact_id,
+  `edge_${sha256Hex(
+    JSON.stringify({
       child_artifact_id: occurrence.artifact_id,
-      relation: edge.relation,
-      occurrence_id: edge.occurrence_id,
       logical_path: occurrence.logical_path,
-    },
-    "Artifact",
+      occurrence_id: edge.occurrence_id,
+      parent_artifact_id: edge.parent_artifact_id,
+      relation: edge.relation,
+    }),
   )}`;

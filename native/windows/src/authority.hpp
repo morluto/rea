@@ -240,6 +240,7 @@ napi_value identity(napi_env env, HANDLE handle, const std::wstring& path,
                     const std::wstring& filesystem);
 void createRuntime(const std::wstring& parent, const std::wstring& prefix,
                    std::unique_ptr<Runtime>& owner);
+void verifyRuntimeFileWrite(Runtime& root);
 void cleanupFailedRuntime(std::unique_ptr<Runtime>& owner, Failure& primary);
 void closeRuntime(Runtime& runtime);
 napi_value filesystemCall(napi_env env, const std::wstring& operation,

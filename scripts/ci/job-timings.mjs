@@ -223,19 +223,29 @@ function normalizeReport({ identity, jobs, observedAt }) {
 }
 
 function normalizeJob(job) {
-  const skipped = job.conclusion === "skipped";
-  const hasStarted = ["in_progress", "completed"].includes(job.status);
-  const queue = skipped
-    ? unknownDuration("job was skipped")
-    : !hasStarted
+  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
+  const startedStatus = ["in_progress", "completed"].includes(job.status);
+  const unassigned =
+    startedStatus &&
+    job.runner_id === 0 &&
+    !job.runner_name &&
+    steps.length === 0;
+  const unmeasured =
+    job.conclusion === "skipped"
+      ? "job was skipped"
+      : unassigned
+        ? "job runner start was not observed"
+        : null;
+  const queue = unmeasured
+    ? unknownDuration(unmeasured)
+    : !startedStatus
       ? unknownDuration("job start is not established by its status")
       : duration(job.created_at, job.started_at);
-  const execution = skipped
-    ? unknownDuration("job was skipped")
+  const execution = unmeasured
+    ? unknownDuration(unmeasured)
     : job.status === "completed"
       ? duration(job.started_at, job.completed_at)
       : unknownDuration("job is not completed");
-  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
   return {
     id: job.id,
     url: stringOrNull(job.html_url),
