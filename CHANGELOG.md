@@ -465,6 +465,8 @@
 
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
+- Scan long ASCII spans in batches when file string inspection selects UTF-8 only.
+
 - Run pull-request native MCP catalog checks on Linux ARM64 to reduce runner waits.
 
 - Return a delivery error when structured CLI output closes before acknowledging the write. [#19835](https://github.com/morluto/rea/pull/19835). Thanks @ShuaixinHuang01.
