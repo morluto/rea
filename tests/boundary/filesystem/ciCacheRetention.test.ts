@@ -720,3 +720,29 @@ it.each([
     expect(reads).toBe(0);
   },
 );
+
+it("aborts all retention when one cache ID changes families between listings", async () => {
+  const first = "rea-static-v1-Linux-X64-";
+  const second = "rea-portable-build-v2-Linux-X64-";
+  const deleted: number[] = [];
+  await expect(
+    retainCaches({
+      repository: "owner/rea",
+      families: [{ prefix: first, keepKey: first + "1" }, { prefix: second }],
+      request: async (_method, endpoint) => {
+        const prefix = endpoint.includes(first) ? first : second;
+        const ids = prefix === first ? [1] : [1, 2, 3];
+        return {
+          total_count: ids.length,
+          actions_caches: ids.map((id) =>
+            cache(id, prefix + id, "2026-10-20T0" + id + ":00:00Z"),
+          ),
+        };
+      },
+      deleteCache: async (id) => {
+        deleted.push(id);
+      },
+    }),
+  ).rejects.toThrow("multiple cache families");
+  expect(deleted).toEqual([]);
+});
