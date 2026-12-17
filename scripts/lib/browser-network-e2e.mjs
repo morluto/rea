@@ -104,6 +104,30 @@ export async function verifyBrowserNetworkEvidence(
       () => assertBrowserNetworkEvidence(swapped, site.origin),
       /associated with a different same-URL request/,
     );
+    const timing = structuredClone(cli);
+    const request = timing.events.items.find(
+      (event) => event.kind === "request",
+    );
+    const finished = timing.events.items.find(
+      (event) => event.kind === "request-finished",
+    );
+    assert.ok(request && finished);
+    const verifyTiming = () =>
+      assertBrowserNetworkEvidence(timing, site.origin);
+    const observed = request.observed_at;
+    request.observed_at = 0;
+    assert.throws(verifyTiming, /has no observation time/);
+    request.observed_at = observed;
+    const started = finished.started_at;
+    finished.started_at = 0;
+    assert.throws(verifyTiming, /has no browser start or duration/);
+    finished.started_at = started;
+    for (const duration of [NaN, Infinity, -1]) {
+      finished.elapsed_ms = duration;
+      assert.throws(verifyTiming, /has no browser start or duration/);
+    }
+    finished.elapsed_ms = 0;
+    verifyTiming();
     transport = browserVerifierMcpTransport(entrypoint, env);
     client = browserVerifierMcpClient("network-real-e2e");
     let mcpProof;

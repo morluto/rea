@@ -2,10 +2,15 @@ import {
   fileSubjectTarget,
   changedEvidenceSubject,
 } from "../../tests/fixtures/evidenceSubject.js";
-import { artifactInventoryResultSchema } from "./artifactGraph.js";
 import {
+  artifactInventoryResultSchema,
+  type ArtifactOccurrence,
+} from "./artifactGraph.js";
+import {
+  artifactGraphDigest,
   artifactIdForContent,
   artifactManifestId,
+  occurrenceIdForLocation,
 } from "./artifactIdentity.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
@@ -217,6 +222,81 @@ it.each([0, 1])(
     );
   },
 );
+
+it("assembles shuffled inventory pages in path and duplicate ordinal order", () => {
+  const inventory = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  const root = inventory.occurrences[0]!;
+  const rootArtifactId = inventory.manifest.root_artifact_id;
+  const row = (
+    logicalPath: string,
+    entryKind: "file" | "directory",
+    duplicateOrdinal?: number,
+  ): ArtifactOccurrence => ({
+    ...root,
+    occurrence_id: occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath,
+      entryKind,
+      ...(duplicateOrdinal === undefined ? {} : { duplicateOrdinal }),
+    }),
+    artifact_id: null,
+    parent_occurrence_id: root.occurrence_id,
+    logical_path: logicalPath,
+    entry_kind: entryKind,
+    artifact_kind: entryKind === "directory" ? "container" : "resource",
+    artifact_format: entryKind === "directory" ? "directory" : "file",
+    hash_status: "unavailable",
+  });
+  const first = row("alpha", "file");
+  const firstDuplicate = row("alpha", "directory", 1);
+  const middle = row("middle", "file");
+  const last = row("omega", "directory");
+  const lastDuplicate = row("omega", "file", 1);
+  const occurrences = [
+    root,
+    first,
+    firstDuplicate,
+    middle,
+    last,
+    lastDuplicate,
+  ];
+  const graphSha256 = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  const manifest = {
+    ...inventory.manifest,
+    occurrence_count: occurrences.length,
+    graph_sha256: graphSha256,
+    manifest_id: artifactManifestId(rootArtifactId, graphSha256),
+  };
+  const page = (rows: ArtifactOccurrence[], includeNodes: boolean) =>
+    createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...inventory,
+        manifest,
+        nodes: includeNodes ? inventory.nodes : [],
+        occurrences: rows,
+      },
+    });
+  const shuffled = [lastDuplicate, firstDuplicate, middle];
+  const firstPage = page(shuffled, true);
+  const secondPage = page([last, first, root], false);
+
+  expect(
+    parseArtifactInventoryEvidence([firstPage, secondPage]).inventory,
+  ).toMatchObject({
+    complete: true,
+    occurrences,
+  });
+  expect(firstPage.normalized_result).toMatchObject({ occurrences: shuffled });
+});
 
 it("keeps a commitment failure discovered across individually incomplete pages as Evidence integrity", () => {
   const complete = artifactInventoryResultSchema.parse(

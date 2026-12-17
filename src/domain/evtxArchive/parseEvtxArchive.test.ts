@@ -138,6 +138,37 @@ describe("parseEvtxArchive", () => {
     expect(evtxArchiveSchema.safeParse(parsed(empty)).success).toBe(true);
   });
 
+  it("reads a report saved before the reader decoded XML", () => {
+    const current = parsed(evtx([chunk(0, [record(1)])]));
+    const saved = {
+      ...current,
+      events: current.events.map((event) => ({
+        event_id: event.event_id,
+        ordinal: event.ordinal,
+        chunk_number: event.chunk_number,
+        chunk_offset: event.chunk_offset,
+        event_record_id: event.event_record_id,
+        header_timestamp: event.header_timestamp,
+        header_timestamp_ms: event.header_timestamp_ms,
+        record_bytes: event.record_bytes,
+      })),
+      summary: { chunks: 1, events: 1, diagnostics: 0 },
+      source_coverage: {
+        scope: "record-headers",
+        status: "complete-within-scope",
+        event_xml: "not-decoded",
+        typed_payload_values: "not-decoded",
+        templates: "not-resolved",
+        record_checksums: "not-verified",
+        network: "not-contacted",
+      },
+    };
+    const checked = evtxArchiveSchema.safeParse(saved);
+    expect(checked.success).toBe(true);
+    if (checked.success)
+      expect(checked.data.events[0]?.user_id).toBeUndefined();
+  });
+
   it("keeps record numbers distinct across wrapped logs", () => {
     const archive = parsed(
       evtx([chunk(1, [record(1)]), chunk(1, [record(1)])]),
@@ -231,6 +262,101 @@ describe("parseEvtxArchive", () => {
     const archive = parseChunk(5, [record(9)], 9);
     expect(archive.diagnostics.map((entry) => entry.code)).not.toContain(
       "first-record-id-mismatch",
+    );
+  });
+});
+
+const xmlRecord = (recordId: number, eventId: number): Buffer => {
+  const payload = Buffer.concat([
+    Buffer.from(
+      `<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>${String(eventId)}</EventID><Channel>Security</Channel></System><EventData><Data Name="User">alice</Data></EventData></Event>`,
+      "utf16le",
+    ),
+  ]);
+  const bytes = Buffer.alloc(24 + payload.length + 4);
+  bytes.writeUInt32LE(0x00002a2a, 0);
+  bytes.writeUInt32LE(bytes.length, 4);
+  bytes.writeBigUInt64LE(BigInt(recordId), 8);
+  bytes.writeBigUInt64LE(0n, 16);
+  payload.copy(bytes, 24);
+  bytes.writeUInt32LE(bytes.length, bytes.length - 4);
+  return bytes;
+};
+
+const xmlRecordText = (recordId: number, xml: string): Buffer => {
+  const payload = Buffer.from(xml, "utf8");
+  const bytes = Buffer.alloc(24 + payload.length + 4);
+  bytes.writeUInt32LE(0x00002a2a, 0);
+  bytes.writeUInt32LE(bytes.length, 4);
+  bytes.writeBigUInt64LE(BigInt(recordId), 8);
+  bytes.writeBigUInt64LE(0n, 16);
+  payload.copy(bytes, 24);
+  bytes.writeUInt32LE(bytes.length, bytes.length - 4);
+  return bytes;
+};
+
+describe("parseEvtxArchive record XML", () => {
+  it("attaches each record's own XML fields and leaves filler payloads reported", () => {
+    const archive = parsed(evtx([chunk(0, [xmlRecord(1, 4624), record(2)])]));
+    expect(archive.events.map((event) => event.xml_event_id)).toEqual([
+      "4624",
+      null,
+    ]);
+    expect(archive.events[0]?.channel).toBe("Security");
+    expect(archive.events[0]?.data).toEqual([{ name: "User", value: "alice" }]);
+    expect(archive.events[0]?.xml_problem).toBeNull();
+    expect(archive.events[1]?.xml_problem).toBe("binary-xml");
+    expect(archive.summary.events_without_xml).toBe(1);
+    expect(archive.events.map((event) => event.event_record_id)).toEqual([
+      "1",
+      "2",
+    ]);
+    expect(archive.source_coverage.event_xml).toBe("partial");
+    expect(archive.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it("keeps file diagnostics and totals separate from the selected page's XML", () => {
+    const log = evtx([chunk(0, [xmlRecord(1, 4624), record(2)])]);
+    log.writeUInt32LE(0x3, 0x78);
+    const first = parsed(log, { maxRecords: 1 });
+    expect(first.summary).toMatchObject({ events: 2, events_without_xml: 0 });
+    expect(first.source_coverage).toMatchObject({
+      status: "partial",
+      event_xml: "decoded",
+    });
+    expect(first.events[0]?.xml_event_id).toBe("4624");
+    expect(first.diagnostics.map(({ code }) => code)).toEqual([
+      "file-header-dirty",
+      "record-limit-reached",
+    ]);
+    expect(first.limitations.join(" ")).toContain("marks the log full");
+    const last = parsed(log, { offset: 1, maxRecords: 1 });
+    expect(last.summary).toMatchObject({ events: 2, events_without_xml: 1 });
+    expect(last.source_coverage.event_xml).toBe("partial");
+    expect(last.events[0]?.xml_problem).toBe("binary-xml");
+  });
+
+  it("reports every listed record's XML as decoded when all documents parse", () => {
+    const archive = parsed(evtx([chunk(0, [xmlRecord(1, 1)])]));
+    expect(archive.source_coverage.event_xml).toBe("decoded");
+    expect(archive.source_coverage.xml_projection_limit).toBe("not-reached");
+    expect(archive.summary.events_without_xml).toBe(0);
+  });
+
+  it("carries the node ceiling and count when a record's XML exceeds it", () => {
+    const huge = `<Event><System/><EventData>${"<Data>x</Data>".repeat(4_500)}</EventData></Event>`;
+    const archive = parsed(
+      evtx([chunk(0, [xmlRecord(1, 1), xmlRecordText(2, huge)])]),
+    );
+    const refused = archive.events[1];
+    expect(refused?.xml_problem).toBe("node-limit");
+    expect(refused?.xml_node_limit).toMatchObject({
+      maximum: 8_192,
+      required: expect.any(Number),
+    });
+    expect(archive.source_coverage.event_xml).toBe("partial");
+    expect(archive.source_coverage.xml_projection_limit).toBe(
+      "refused-every-undecoded-record",
     );
   });
 });
@@ -574,6 +700,32 @@ describe("parseEvtxArchive file header", () => {
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
     expect(archive.diagnostics).toEqual([]);
     expect(archive.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it("checks the highest record identifier even when it is outside the page", () => {
+    const highest = 0xfedc_ba98_7654_3210n;
+    const log = evtx([chunk(0, [record(1), record(highest), record(3)])]);
+    const options = { offset: 2, maxRecords: 1 };
+    const mismatched = parsed(log, options);
+    expect(
+      mismatched.events.map(({ event_record_id }) => event_record_id),
+    ).toEqual(["3"]);
+    expect(mismatched.chunks[0]).toMatchObject({
+      first_event_record_id: "1",
+      last_event_record_id: "3",
+    });
+    expect(mismatched.diagnostics).toMatchObject([
+      {
+        code: "next-record-id-mismatch",
+        message: expect.stringContaining(highest.toString()),
+      },
+    ]);
+    expect(mismatched.source_coverage.status).toBe("partial");
+
+    log.writeBigUInt64LE(highest + 1n, 0x18);
+    const matching = parsed(sealFileHeader(log), options);
+    expect(matching.diagnostics).toEqual([]);
+    expect(matching.source_coverage.status).toBe("complete-within-scope");
   });
 
   it("cross-checks chunk numbers and the next record identifier", () => {

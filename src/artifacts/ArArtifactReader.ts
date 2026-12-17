@@ -45,6 +45,9 @@ const logicalMemberPath = (name: string): string | null => {
   }
 };
 
+const AR_HEADER_WINDOW_BYTES = 16 * 1024;
+const AR_HEADER_PREFETCH_GAP_BYTES = 2 * 1024;
+
 export class ArArtifactReader extends PositionalArtifactReader<
   ArMetadata,
   ArtifactEntry
@@ -78,6 +81,20 @@ export class ArArtifactReader extends PositionalArtifactReader<
     const entries: ArtifactEntry[] = [];
     const limitations: string[] = [];
     let offset = AR_MAGIC.length;
+    let nearPreviousHeader = false;
+    let headerWindow:
+      | { readonly offset: number; readonly bytes: Buffer }
+      | undefined;
+    const readFromWindow = (
+      position: number,
+      length: number,
+    ): Buffer | undefined => {
+      if (headerWindow === undefined) return undefined;
+      const start = position - headerWindow.offset;
+      return start >= 0 && length <= headerWindow.bytes.length - start
+        ? headerWindow.bytes.subarray(start, start + length)
+        : undefined;
+    };
     let headers = 0;
     let symbolTables = 0;
     let leadingCoffLinkerMembers = 0;
@@ -106,7 +123,16 @@ export class ArArtifactReader extends PositionalArtifactReader<
         limit("header_count", headers + 1);
         break;
       }
-      const bytes = await readPrefix(offset, AR_HEADER_BYTES);
+      let bytes = readFromWindow(offset, AR_HEADER_BYTES);
+      if (bytes === undefined) {
+        if (nearPreviousHeader) {
+          const window = await readPrefix(offset, AR_HEADER_WINDOW_BYTES);
+          headerWindow = { offset, bytes: window };
+          bytes = window.subarray(0, AR_HEADER_BYTES);
+        } else {
+          bytes = await readPrefix(offset, AR_HEADER_BYTES);
+        }
+      }
       const allowCoffEcIndex =
         archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&
@@ -141,7 +167,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_bytes", nameBytes);
           break;
         }
-        const raw = arInlineName(await read(dataOffset, nameBytes));
+        const raw = arInlineName(
+          readFromWindow(dataOffset, nameBytes) ??
+            (await read(dataOffset, nameBytes)),
+        );
         sourcePath = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
         dataOffset += nameBytes;
         memberBytes -= nameBytes;
@@ -247,6 +276,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
           });
         }
       }
+      nearPreviousHeader = next - offset <= AR_HEADER_PREFETCH_GAP_BYTES;
       offset = next;
     }
     if (absoluteNames > 0)

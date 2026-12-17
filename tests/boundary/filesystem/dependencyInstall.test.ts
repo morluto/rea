@@ -30,14 +30,16 @@ const fixture = async (
 ) => {
   const root = await createTestTempDirectory("rea-deps-");
   await mkdir(join(root, "node_modules"));
+  const manifest = {
+    dependencies: { alpha: "1.0.0" },
+    devDependencies: { beta: "2.0.0" },
+  };
+  await writeFile(join(root, "package.json"), JSON.stringify(manifest));
   await writeFile(
     join(root, "package-lock.json"),
     JSON.stringify({
       packages: {
-        "": {
-          dependencies: { alpha: "1.0.0" },
-          devDependencies: { beta: "2.0.0" },
-        },
+        "": manifest,
         "node_modules/alpha": {
           version: "1.0.0",
           integrity: integrities?.locked,
@@ -83,6 +85,33 @@ describe("dependency install freshness", () => {
       encoding: "utf8",
     });
     expect(result.status, result.stderr).toBe(0);
+  });
+
+  it.each([
+    [
+      {
+        dependencies: { alpha: "1.0.0" },
+        devDependencies: { beta: "2.0.0", gamma: "3.0.0" },
+      },
+      "devDependencies.gamma",
+    ],
+    [
+      { dependencies: { alpha: "2.0.0" }, devDependencies: { beta: "2.0.0" } },
+      "dependencies.alpha",
+    ],
+    [{ dependencies: { alpha: "1.0.0" } }, "devDependencies.beta"],
+  ])("rejects root declaration drift at %j", async (manifest, dependency) => {
+    const root = await fixture();
+    await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+    await rm(join(root, "node_modules", ".package-lock.json"));
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(dependency);
+    expect(result.stderr).toContain("npm install --include=dev");
+    expect(result.stderr).not.toContain("Run `npm ci --include=dev`");
   });
 
   it("reports a direct version mismatch with one remediation", async () => {

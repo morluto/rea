@@ -244,6 +244,48 @@ it("follows retained links only when asked and leaves the rest unknown", async (
   });
 });
 
+it("pages a single-root closure through the ledger lookup", async () => {
+  const records = [
+    unrelated,
+    leaf,
+    top,
+    middle,
+    ...Array.from({ length: 8 }, (_, index) =>
+      record("unrelated_" + String(index)),
+    ),
+  ];
+  const { links, session } = await connect({ records });
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  const broad = await links({ ...walk, filters: { operation: top.operation } });
+  expect(broad.rows).toHaveLength(3);
+  const orderedScan = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    for (const [offset, row] of broad.rows.entries()) {
+      expect(
+        await links({ ...walk, ...exactly(top), offset, limit: 1 }),
+      ).toEqual({
+        ...broad,
+        filters: exactly(top).filters,
+        offset,
+        limit: 1,
+        next_offset: offset + 1 < broad.rows.length ? offset + 1 : null,
+        rows: [row],
+      });
+    }
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links({ ...walk, ...exactly(top) })).toMatchObject({
+      total_retained_records: records.length + 1,
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+      links: { total: 3, retained: 3, missing: 0 },
+    });
+    expect(orderedScan).not.toHaveBeenCalled();
+  } finally {
+    orderedScan.mockRestore();
+  }
+});
+
 it("pages reconvergent closures from overlapping roots without hiding a missing leaf", async () => {
   const missing = record("find_strings");
   const shared = record("get_project_health", [missing.evidence_id]);
