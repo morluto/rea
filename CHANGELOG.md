@@ -718,6 +718,8 @@
 
 - Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
 
+- Skip packaged schema engine setup and validation on fast pull requests that change only test files excluded from the runtime build.
+
 - Report the last observed analysis phase when a JavaScript source reaches its timeout. [#7510](https://github.com/morluto/rea/issues/7510).
 
 - Stop reporting Node.js timer schedules when a regular expression is passed as the callback. [#19812](https://github.com/morluto/rea/pull/19812). Thanks @SwintexD.

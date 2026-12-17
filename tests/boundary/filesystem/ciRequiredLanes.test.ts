@@ -1671,7 +1671,29 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
 });
 
 it("requires every client schema engine and adds meta-validation only for full builds", async () => {
-  const steps = stepsSchema.parse((await workflow()).jobs.build?.steps);
+  const { jobs } = await workflow();
+  const steps = stepsSchema.parse(jobs.build?.steps);
+  expect(jobs.changes?.outputs).toMatchObject({
+    advertised_schema_checks:
+      "${{ steps.plan.outputs.advertised_schema_checks }}",
+  });
+  const gate = "needs.changes.outputs.advertised_schema_checks == 'true'";
+  for (const [name, cacheMissOnly] of [
+    ["Identify the advertised schema engine interpreter", false],
+    ["Restore advertised schema engines", false],
+    ["Install advertised schema engines", true],
+    ["Save advertised schema engines", true],
+  ] as const) {
+    const conditions = steps
+      .filter((step) => step.name === name)
+      .map((step) => step.if);
+    expect(conditions, name).toEqual([
+      cacheMissOnly
+        ? `${gate} && steps.schema-engines.outputs.cache-hit != 'true'`
+        : gate,
+    ]);
+  }
+
   const script = "scripts/verify-advertised-schemas.mjs";
   const checks = steps.filter((step) => step.run?.includes(script));
   expect(checks).toHaveLength(1);
@@ -1681,8 +1703,16 @@ it("requires every client schema engine and adds meta-validation only for full b
   const options = check.env?.SCHEMA_CHECK_OPTIONS?.trim();
   expect(options).toMatch(/^\$\{\{.*\}\}$/su);
 
-  const context = (tier: string, code: string) => ({
-    needs: { changes: { outputs: { tier, code } } },
+  const context = (tier: string, advertisedSchemaChecks: string) => ({
+    needs: {
+      changes: {
+        outputs: {
+          tier,
+          code: "true",
+          advertised_schema_checks: advertisedSchemaChecks,
+        },
+      },
+    },
   });
   expect(stepConditionValue(check.if, context("fast", "false"))).toBe(false);
   for (const tier of ["fast", "warm", "full"]) {

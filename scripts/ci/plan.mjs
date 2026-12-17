@@ -55,6 +55,7 @@ if (process.env.GITHUB_OUTPUT)
       matrix: JSON.stringify(matrix),
       test_selection: JSON.stringify(activeSelection),
       confirm_apple_tests: plan.confirmAppleTests,
+      advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
