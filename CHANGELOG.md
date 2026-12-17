@@ -304,6 +304,7 @@
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
 
 - Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
+- Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
 - Run rolling Node.js SQLite compatibility checks on Linux ARM64 and keep the pinned Node.js check on Linux x64.
 
