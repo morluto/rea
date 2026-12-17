@@ -84,7 +84,10 @@ import {
 } from "../providers/sourceReadCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
-import { hopperCapabilities } from "./HopperProviderCapabilities.js";
+import {
+  hopperCapabilities,
+  hopperOperationLimitations,
+} from "./HopperProviderCapabilities.js";
 import {
   HOPPER_LAUNCHER_MISSING_REMEDIATION,
   HOPPER_PROVIDER_IDENTITY,
@@ -425,7 +428,13 @@ export class HopperProvider implements AnalysisProviderCandidate {
       operation: AnalysisOperation,
       normalized: JsonValue,
       rawResult: JsonValue | null = null,
-      reconciliationReason?: string,
+      {
+        reconciliationReason,
+        searchMode = "literal",
+      }: {
+        readonly reconciliationReason?: string | undefined;
+        readonly searchMode?: "literal" | "regex";
+      } = {},
     ) =>
       createAnalysisExecution(normalized, executionProvider, {
         rawResult,
@@ -464,9 +473,12 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   : "REA loaded a verified thin Mach-O image prepared from the original source. Identity and file offsets refer to the original file. The owned temporary image and its Hopper document close together, including on MCP shutdown.",
               ]),
           ...(encryption?.limitations ?? []),
-          ...(this.capabilities().find(
-            (descriptor) => descriptor.operation === operation,
-          )?.limitations ?? []),
+          ...hopperOperationLimitations(
+            operation,
+            this.config.regexMatchingDeadline,
+            this.config.regexWorkerHeapRequest,
+            searchMode,
+          ),
           ...(operation === "read_bytes"
             ? [
                 "Hopper byte reads stop at the containing segment's exclusive end; a readable prefix is returned with complete=false when the requested range crosses it.",
@@ -557,7 +569,11 @@ export class HopperProvider implements AnalysisProviderCandidate {
                     operation,
                     projectHopperAddressReferences(native.value),
                     hopperReplyJson(native.value),
-                    hopperAddressReferencesReason(native.value),
+                    {
+                      reconciliationReason: hopperAddressReferencesReason(
+                        native.value,
+                      ),
+                    },
                   ),
                 );
               let nativeReply: Result<
@@ -591,19 +607,22 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   operation,
                   reconciled.value.result,
                   reconciled.value.rawResult,
-                  reconciled.value.reason,
+                  { reconciliationReason: reconciled.value.reason },
                 ),
               );
             }
-            const result =
+            const usesRegex =
               (operation === "search_strings" ||
                 operation === "search_procedures") &&
-              parameters.mode === "regex"
-                ? await regexSearch.execute(operation, parameters, options)
-                : await call(hopperBridgeMethod(operation));
+              parameters.mode === "regex";
+            const result = usesRegex
+              ? await regexSearch.execute(operation, parameters, options)
+              : await call(hopperBridgeMethod(operation));
             if (!result.ok) return result;
             return ok(
-              projectExecution(operation, hopperReplyJson(result.value)),
+              projectExecution(operation, hopperReplyJson(result.value), null, {
+                searchMode: usesRegex ? "regex" : "literal",
+              }),
             );
           });
         } catch (cause: unknown) {
