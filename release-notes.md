@@ -840,6 +840,7 @@
 * **mcp:** skip catalog hashing for complete tools lists ([#19633](https://github.com/morluto/rea/issues/19633)) ([d77e57b](https://github.com/morluto/rea/commit/d77e57b644fa77a9f7e74e8420b55b6411af3bd0))
 * **mcp:** skip redundant resource link sizing ([#20125](https://github.com/morluto/rea/issues/20125)) ([823dbe4](https://github.com/morluto/rea/commit/823dbe46940780665e41aa56eedcaf25ac08b71d))
 * **mcp:** speed up escaped reply metering ([#20248](https://github.com/morluto/rea/issues/20248)) ([b52a665](https://github.com/morluto/rea/commit/b52a665ee62d12be94657cf3a115ed23d69daf3a))
+* **mcp:** streamline complete Evidence resource reads ([#20104](https://github.com/morluto/rea/issues/20104)) ([15c2c59](https://github.com/morluto/rea/commit/15c2c59a1b8962828f5339c5767604a148292ba5))
 * **n64:** normalize ROM byte order in owned buffers ([#20307](https://github.com/morluto/rea/issues/20307)) ([13453a5](https://github.com/morluto/rea/commit/13453a598c2011e3685b66ff812f0269bb36e4a0))
 * **native:** batch long ASCII spans in UTF-8 file scans ([#20453](https://github.com/morluto/rea/issues/20453)) ([b7a6305](https://github.com/morluto/rea/commit/b7a6305e6b6cedcb0f09d986a1f280e11a069f68))
 * **native:** batch reads outside selected byte windows ([#20132](https://github.com/morluto/rea/issues/20132)) ([1416050](https://github.com/morluto/rea/commit/1416050e6ae223ff6f85c91fefb33f26f71cc9eb))
