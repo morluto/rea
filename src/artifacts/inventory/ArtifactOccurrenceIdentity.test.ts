@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import canonicalize from "canonicalize";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,6 +17,7 @@ import {
   artifactGraphDigest,
   artifactIdForContent,
   artifactManifestId,
+  occurrenceIdForLocation,
 } from "../../domain/artifactIdentity.js";
 import { compareArtifacts } from "../../domain/artifactComparison.js";
 import { parseArtifactInventoryEvidence } from "../../domain/artifactInventoryEvidence.js";
@@ -41,6 +44,48 @@ const observeArchive = async (order: readonly string[]) => {
 };
 
 describe("content identity and occurrence facts", () => {
+  it("preserves canonical digests for occurrence and edge identities", () => {
+    const id = (prefix: string, facts: Record<string, unknown>) =>
+      prefix + createHash("sha256").update(canonicalize(facts)!).digest("hex");
+    const rootArtifactId = `art_${"a".repeat(64)}`;
+    const logicalPath = 'Resources/日本語/🦊-"quote"-\\-\r\n';
+    const entryKind = "file";
+    const input = { rootArtifactId, logicalPath, entryKind } as const;
+    const facts = {
+      root_artifact_id: rootArtifactId,
+      logical_path: logicalPath,
+      entry_kind: entryKind,
+    };
+    expect(occurrenceIdForLocation({ ...input, logicalPath: "." })).toBe(
+      id("occ_", { root: rootArtifactId }),
+    );
+    expect(occurrenceIdForLocation(input)).toBe(id("occ_", facts));
+    expect(occurrenceIdForLocation({ ...input, logicalPath: "\ud800" })).toBe(
+      "occ_f82e853e04e3e33e316d9456716b5fa784cbb8b2cbbc265dd6484eb8344880e4",
+    );
+    expect(() =>
+      occurrenceIdForLocation({ ...input, duplicateOrdinal: Number.NaN }),
+    ).toThrow("NaN is not allowed");
+    const occurrenceId = occurrenceIdForLocation({
+      ...input,
+      duplicateOrdinal: 2,
+    });
+    expect(occurrenceId).toBe(id("occ_", { ...facts, duplicate_ordinal: 2 }));
+    const edge = {
+      parent_artifact_id: rootArtifactId,
+      occurrence_id: occurrenceId,
+      relation: "contains",
+    } as const;
+    const child = { artifact_id: null, logical_path: logicalPath };
+    expect(artifactEdgeId(edge, child)).toBe(
+      id("edge_", {
+        ...edge,
+        child_artifact_id: null,
+        logical_path: logicalPath,
+      }),
+    );
+  });
+
   it("retains all roles and permissions for identical bytes in either archive order", async () => {
     const left = await observeArchive(names);
     const right = await observeArchive([...names].reverse());

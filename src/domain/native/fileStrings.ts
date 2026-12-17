@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ParameterBudget } from "../parameterBudget.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { isPrintableAsciiOrTab } from "../printableAscii.js";
 
 const offsetSchema = z
   .number()
@@ -203,6 +204,7 @@ export const createFileStringScanner = (options: {
   };
 
   const lanes: { push(byte: number, offset: number): void; end(): void }[] = [];
+  let pushUtf8Chunk: ((bytes: Uint8Array, offset: number) => void) | undefined;
   if (options.encodings.includes("utf-8")) {
     let run: Run | undefined;
     let sequenceStart = 0;
@@ -253,8 +255,8 @@ export const createFileStringScanner = (options: {
       }
       sequenceStart = offset;
     };
-    lanes.push({
-      push(byte, offset) {
+    const lane = {
+      push(byte: number, offset: number) {
         if (needed === 0) return lead(byte, offset);
         if (byte < lower || byte > upper) {
           needed = 0;
@@ -282,7 +284,45 @@ export const createFileStringScanner = (options: {
         needed = 0;
         run = close(run, "utf-8", split);
       },
-    });
+    };
+    lanes.push(lane);
+    if (options.encodings.length === 1) {
+      pushUtf8Chunk = (bytes, offset) => {
+        if (overflow !== undefined) return;
+        for (let index = 0; index < bytes.length;) {
+          const active = run;
+          if (
+            needed === 0 &&
+            active !== undefined &&
+            active.characters >= options.minLength &&
+            isPrintableAsciiOrTab(bytes[index]!)
+          ) {
+            const start = index++;
+            while (index < bytes.length && isPrintableAsciiOrTab(bytes[index]!))
+              index += 1;
+            const span = index - start;
+            const visible = Math.min(
+              span,
+              MAX_FILE_STRING_VALUE_CHARACTERS - active.characters,
+            );
+            if (visible > 0)
+              active.value += Buffer.from(
+                bytes.buffer,
+                bytes.byteOffset + start,
+                visible,
+              ).toString("latin1");
+            active.characters += span;
+            active.bytes += span;
+          } else {
+            lane.push(bytes[index]!, offset + index);
+            index += 1;
+            if (overflow !== undefined) return;
+          }
+          if (strings.length + qualifyingOpenRuns <= maxStrings)
+            lastFittingEnd = offset + index;
+        }
+      };
+    }
   }
   for (const encoding of ["utf-16le", "utf-16be"] as const) {
     if (!options.encodings.includes(encoding)) continue;
@@ -327,15 +367,17 @@ export const createFileStringScanner = (options: {
     get overflowed(): boolean {
       return overflow !== undefined;
     },
-    push(bytes: Uint8Array, offset: number): void {
-      if (overflow !== undefined) return;
-      for (let index = 0; index < bytes.length; index += 1) {
-        for (const lane of lanes) lane.push(bytes[index]!, offset + index);
+    push:
+      pushUtf8Chunk ??
+      function push(bytes: Uint8Array, offset: number): void {
         if (overflow !== undefined) return;
-        if (strings.length + qualifyingOpenRuns <= maxStrings)
-          lastFittingEnd = offset + index + 1;
-      }
-    },
+        for (let index = 0; index < bytes.length; index += 1) {
+          for (const lane of lanes) lane.push(bytes[index]!, offset + index);
+          if (overflow !== undefined) return;
+          if (strings.length + qualifyingOpenRuns <= maxStrings)
+            lastFittingEnd = offset + index + 1;
+        }
+      },
     finish():
       | {
           readonly strings: FileString[];

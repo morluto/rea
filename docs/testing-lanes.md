@@ -889,6 +889,12 @@ classification job records its selection and broad-fallback reasons in the run
 summary. Representative Git-diff cases live in
 `tests/boundary/filesystem/ciChangeScope.test.ts`.
 
+Fast built tests use Linux ARM64 for portable files and one Linux x64 shard for
+files with x64-only cases. Register these files in
+`LINUX_X64_BUILT_TEST_FILES` in `scripts/lib/test-projects.mjs` when adding or
+moving such cases. A selected plan with any registered file uses x64 for its
+shards. Full qualification uses x64 for the complete suite.
+
 `CI required` checks classification and every selected lane,
 rejecting failed, cancelled, or unexpectedly skipped work. It rejects missing or
 unknown tiers and requires every canonical scope to be explicitly `true` or
