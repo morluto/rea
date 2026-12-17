@@ -2300,6 +2300,36 @@ it("refuses a referenced storage record the archive lacks, naming the record", a
   });
 });
 
+it.each([
+  ["shorter", 20],
+  ["longer", 28],
+] as const)(
+  "refuses a storage record %s than the bytes its persistent ID declares",
+  async (_case, recordBytes) => {
+    const archive = (bytes: number) =>
+      storedZip([
+        ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+        ["archive/data/0", Buffer.alloc(bytes)],
+        ["archive/data/1", Buffer.alloc(8)],
+        ["archive/version", Buffer.from("3\n")],
+      ]);
+    const control = await inspected(archive(24));
+    expect(control.pytorch?.storages[0]).toMatchObject({
+      key: "0",
+      byte_length: 24,
+      record_bytes: 24,
+      validation: "consistent",
+    });
+    const error = await refusal(archive(recordBytes));
+    expect(error).toMatchObject({
+      details: { failure_kind: "malformed", field: "archive/data/0" },
+    });
+    expect(error.message).toContain(
+      `archive/data/0 has ${String(recordBytes)} bytes; its persistent ID declares 24 bytes`,
+    );
+  },
+);
+
 it("scans a long backslash run in UNICODE text once", async () => {
   const report = await inspected(
     pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),

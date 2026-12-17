@@ -660,6 +660,16 @@ export const storageRows = (
         ? null
         : safe(elementCount * BigInt(known.itemsize), "storage length");
     const recordBytes = source?.recordBytes ?? null;
+    if (
+      source?.record != null &&
+      recordBytes !== null &&
+      byteLength !== null &&
+      recordBytes !== byteLength
+    )
+      rejectModel(
+        `PyTorch storage ${key} record ${source.record} has ${String(recordBytes)} bytes; its persistent ID declares ${String(byteLength)} bytes`,
+        { field: source.record },
+      );
     const consistent =
       byteLength !== null &&
       ((recordBytes !== null && recordBytes === byteLength) ||

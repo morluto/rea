@@ -531,7 +531,8 @@ the end records, and stops when the request is cancelled.
   ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
   `tensor_data_offset` are `null`, `data_offset` is relative to the storage
   record and `source_offset` is relative to `data.pkl`. A storage that the
-  pickle references but the archive lacks is malformed. A TorchScript archive
+  pickle references but the archive lacks, or whose record size differs from
+  the bytes its persistent ID declares, is malformed. A TorchScript archive
   can also contain a `constants.pkl` stream and related `constants/<key>`
   storage records. REA skips that stream and its storage records. When the
   stream is present, `coverage.storage_sizes` and `coverage.tensor_ranges`
