@@ -778,6 +778,8 @@
 
 - Format only the reported EVTX record IDs and timestamps while keeping full-log validation and chunk facts.
 
+- Report Bun standalone inventory coverage as unknown when declared module-graph bytes are not referenced by any module, the module table, or `compile_exec_argv`, while keeping referenced modules available. [#20354](https://github.com/morluto/rea/issues/20354). Thanks @PCTEJA.
+
 - Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.
 
 - Size automatically budgeted Evidence JSON pages before computing their view and Evidence digests.
