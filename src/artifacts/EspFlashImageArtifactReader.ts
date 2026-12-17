@@ -98,7 +98,7 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
           ]
         : []),
       ...facts.limitations,
-      ...erasedSlotLimitations(images, written),
+      ...slotLimitations(images, written),
     ];
     return {
       entries: plan.regions.map((region) =>
@@ -204,19 +204,35 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
   }
 }
 
-const erasedSlotLimitations = (
+const slotLimitations = (
   images: ReadonlyMap<EspFlashRegion, EspFlashImageFacts>,
   written: ReadonlyMap<EspFlashRegion, EspFlashWrittenExtent>,
 ): string[] =>
-  [...images].flatMap(([region, image]) => {
-    const extent = written.get(region);
-    const limitation =
-      region.partition === undefined ||
-      image.status !== "erased" ||
-      extent === undefined
-        ? undefined
-        : espErasedSlotLimitation(region.path, extent);
-    return limitation === undefined ? [] : [limitation];
+  [...images].flatMap(([region, facts]) => {
+    if (region.partition === undefined) return [];
+    if (facts.status === "erased") {
+      const extent = written.get(region);
+      const limitation =
+        extent === undefined
+          ? undefined
+          : espErasedSlotLimitation(region.path, extent);
+      return limitation === undefined ? [] : [limitation];
+    }
+    const image = facts.image;
+    if (
+      region.availability !== "truncated" ||
+      image === null ||
+      image.image_end === null ||
+      image.image_end > region.available
+    )
+      return [];
+    const end =
+      image.appended_sha256.status === "not-appended"
+        ? "checksum"
+        : "checksum and appended SHA-256";
+    return [
+      `The dump contains the first ${String(image.image_end)} bytes of ${region.path} through the ${end}. The missing ${String(region.length - region.available)} partition bytes follow that range. Check integrity and signatures separately.`,
+    ];
   });
 
 const regionEntry = (

@@ -203,3 +203,47 @@ cliTest(
     );
   },
 );
+
+cliTest(
+  "distinguishes a missing partition tail from a short ESP image digest",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-image-end-");
+    const path = join(directory, "download.bin");
+    const inspect = async (image: Buffer, held: number) => {
+      const dump = espFlashDump({
+        bootloader: {
+          at: 0,
+          bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+        },
+        parts: [{ at: 0x1_0000, bytes: image }],
+      });
+      await writeFile(path, dump.subarray(0, 0x1_0000 + held));
+      const { inspection } = rootMetadata(
+        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+      );
+      expect(inspection.limitations).toContainEqual(
+        expect.stringMatching(/Partition factory .*truncated/u),
+      );
+      return inspection.limitations;
+    };
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
+    const extent = expect.stringContaining(
+      "bytes of partitions/factory.bin through",
+    );
+    expect(await inspect(app, app.length - 1)).not.toContainEqual(extent);
+    expect(await inspect(app, app.length)).toContainEqual(
+      expect.stringContaining(
+        `first ${String(app.length)} bytes of partitions/factory.bin through the checksum and appended SHA-256`,
+      ),
+    );
+    const plain = espImage({
+      segments: ESP32C3_APP_SEGMENTS,
+      hashAppended: false,
+    });
+    expect(await inspect(plain, plain.length + 8)).toContainEqual(
+      expect.stringContaining(
+        `first ${String(plain.length)} bytes of partitions/factory.bin through the checksum.`,
+      ),
+    );
+  },
+);
