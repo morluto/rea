@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "./artifactComparison.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   artifactInventoryResultSchema,
@@ -161,6 +162,17 @@ it.each([
     expect(result.summary.removed).toBe(classification === "removed" ? 1 : 0);
   },
 );
+
+it("reauthenticates an inventory whose caller can still change its contents", () => {
+  const { inventory, evidence } = relationInventory();
+  const source = Object.freeze({ ...evidence, normalized_result: inventory });
+  expect(compareArtifacts(source, evidence).status).toBe("unchanged");
+
+  inventory.manifest.edge_count += 1;
+  expect(() => compareArtifacts(source, evidence)).toThrow(
+    EvidenceIntegrityError,
+  );
+});
 
 it.each(["left", "right"] as const)(
   "does not infer a relation change from an omitted edge on the %s",

@@ -538,6 +538,8 @@
 
 - Cancel stalled UEFI LZMA worker frame writes even when another listener stops abort propagation.
 
+- Reuse validated sealed inventories across repeated artifact comparisons and retained path lookups.
+
 - Reuse inventory container readers and the retained root descriptor during release-exposure inspection, preserving selected-file identity and retryable cleanup. [#19314](https://github.com/morluto/rea/pull/19314). Thanks @xu91102.
 
 - Avoid keeping an index of file bodies during Debian package data inventory. [#19868](https://github.com/morluto/rea/pull/19868). Thanks @ShuaixinHuang01.
