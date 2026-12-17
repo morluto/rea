@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisTimeoutError,
@@ -445,6 +446,24 @@ it("keeps the remaining cleanup owner across operation and startup handoffs", as
     if (admitted.ok) throw new Error("Expected an admission error");
     expect(admitted.error).toBeInstanceOf(GhidraAdmissionSessionError);
     expect(projected.cleanupPrimary).toBeInstanceOf(AnalysisTimeoutError);
+    expect(projected.cleanupResources).toEqual([
+      "first-fixture",
+      "second-fixture",
+    ]);
+    for (const lifetime of ["invocation", "continuing"] as const) {
+      expect(projectAnalysisError(projected, lifetime)).toMatchObject({
+        code: "cleanup_incomplete",
+        category: "timeout",
+        details: {
+          diagnostics: {
+            cleanup_error: {
+              code: "cleanup_incomplete",
+              category: "execution_failure",
+            },
+          },
+        },
+      });
+    }
 
     releaseOwnedCleanup(first);
     for (const failure of [timeout, ping, projected, admitted.error]) {

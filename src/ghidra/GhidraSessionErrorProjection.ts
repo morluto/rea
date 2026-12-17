@@ -21,7 +21,10 @@ import {
 } from "../config/ghidraCheckpointSaveWait.js";
 import { z } from "zod";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  analysisErrorWithCleanupFailure,
+} from "../domain/analysisErrorCleanup.js";
 import { artifactFilePrimaryFacts } from "../resources/index.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { GhidraRemoteError } from "./protocol.js";
@@ -158,11 +161,23 @@ export const projectSessionError = (
     primary.retainPartialObservation(failure.partialObservation);
   if (failure.capturedOutput !== undefined)
     primary.retainCapturedOutput(failure.capturedOutput);
-  const cleanup = failure.cleanupIncomplete ? failure : failure.cleanupFailure;
+  const closeFailure = failure.cleanupFailure;
+  const cleanupOwner = failure.cleanupIncomplete ? failure : closeFailure;
   const projected =
-    cleanup === undefined
+    cleanupOwner === undefined
       ? primary
-      : analysisErrorWithCleanupDependencies(primary, cleanup, operation);
+      : analysisErrorWithCleanupDependencies(
+          primary,
+          cleanupOwner,
+          operation,
+          (primary, cleanup) =>
+            analysisErrorWithCleanupFailure(
+              primary,
+              cleanup,
+              operation,
+              closeFailure?.cleanupIncomplete ? closeFailure : cleanup,
+            ),
+        );
   for (const secondary of failure.secondaryFailures)
     projected.retainSecondaryFailure(secondary);
   return projected;
