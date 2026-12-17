@@ -1,0 +1,84 @@
+name: Alpine musl package smoke
+
+on:
+  push:
+    branches: [test/rea-alpine-musl-smoke]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+            image: node:26.12.1-alpine3.24@sha256:65fb44a19eb983bc475aebef8ca3416da172e5b7b0e52418cca100997959ca6e
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            image: node:26.12.1-alpine3.24@sha256:fd33a7843535150ca8a82dcb26dece521dfedf020f532d4726d2705e067c9068
+    steps:
+      - name: Verify the released CLI and MCP startup on musl
+        env:
+          IMAGE: ${{ matrix.image }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          case "$EXPECTED_ARCH:$(uname -m)" in
+            x64:x86_64|arm64:aarch64) ;;
+            *) exit 1 ;;
+          esac
+          probe=$(cat <<'SH'
+          work=$(mktemp -d)
+          cd "$work" || exit 1
+          test "$(id -u)" -ne 0
+          if [ "$VARIANT" = procps ]; then
+            case "$(ps --version)" in
+              *procps*) ;;
+              *) exit 1 ;;
+            esac
+          else
+            test "$(readlink -f "$(command -v ps)")" = /bin/busybox
+          fi
+          ldd "$(command -v node)" > loader.txt
+          grep -q 'ld-musl-' loader.txt
+          node -e 'require("node:assert/strict").equal(process.arch, process.env.EXPECTED_ARCH)'
+          npm install --no-audit --no-fund rea-agents@7.1.0
+          node -e '
+            const pkg = require("./package-lock.json").packages["node_modules/rea-agents"];
+            require("node:assert/strict").equal(pkg.integrity, "sha512-hUVnKHWF5V2E6S8qFzNsCb80Zy4agVynuv1+4ZzHV0Wt8vVZx2M3OESjrOKORLi5fPYysCnWhAoz4mh+obBkFg==");
+          '
+          cli=./node_modules/.bin/rea
+          fixture=$(node -p 'process.execPath')
+          "$cli" --version
+          "$cli" inspect-elf-dependencies "$fixture" --json > elf.json
+          node -e 'const x = require("./elf.json"); require("node:assert/strict").equal(x.operation, "inspect_elf_dependencies")'
+          status=0
+          "$cli" mcp doctor --json > doctor.json || status=$?
+          node -e '
+            const assert = require("node:assert/strict");
+            const report = require("./doctor.json");
+            const status = Number(process.argv[1]);
+            const variant = process.env.VARIANT;
+            const { healthy, inventory } = report;
+            console.log(JSON.stringify({ arch: process.arch, variant, status, healthy, tools: inventory?.tools }));
+            if (status !== 0) console.log(JSON.stringify(report).slice(0, 4000));
+            if (variant === "procps" || status === 0) {
+              assert.equal(status, 0);
+              assert.equal(healthy, true);
+              assert.ok(inventory.tools.observed > 0);
+              assert.equal(inventory.tools.observed, inventory.tools.expected);
+            }
+          ' "$status"
+          SH
+          )
+          for variant in busybox procps; do
+            docker run --rm -i -e EXPECTED_ARCH -e VARIANT="$variant" "$IMAGE" sh -eu -c '
+              if [ "$VARIANT" = procps ]; then apk add --no-cache procps-ng; fi
+              exec su -s /bin/sh node -c "sh -eu -s"
+            ' <<< "$probe"
+          done
