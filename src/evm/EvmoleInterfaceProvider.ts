@@ -666,6 +666,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
         operation: OPERATION,
         provider: EVMOLE_PROVIDER_IDENTITY.id,
         probe: async (selected, arguments_) => {
+          let probeCleanupRetained = false;
           const output = await runOwnedCommand(
             {
               command: selected.invocationPath,
@@ -690,19 +691,44 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
               ...(this.launcher === undefined
                 ? {}
                 : { launcher: this.launcher }),
-              retainCleanup,
+              retainCleanup: (owner, cleanup) => {
+                probeCleanupRetained = true;
+                retainCleanup(owner, cleanup);
+              },
             },
-          );
+          ).catch((cause: unknown) => {
+            if (
+              cause instanceof OwnedCommandFailure &&
+              cause.reason === "process" &&
+              cause.snapshot !== null &&
+              cause.cleanupOwner === undefined &&
+              cause.cleanupFailure === null
+            )
+              throw new ProviderAdapterError(
+                EVMOLE_PROVIDER_IDENTITY.id,
+                OPERATION,
+                {
+                  cause,
+                  capturedOutput: capturedProviderOutput(cause.snapshot),
+                  diagnostics: {
+                    reason:
+                      "The selected limiter could not be run or exited unsuccessfully",
+                    exit_code: cause.snapshot.exitCode ?? null,
+                  },
+                },
+              );
+            throw cause;
+          });
           const probeOutput = capturedProviderOutput(output);
-          if (output.exitCode !== 0)
+          if (probeCleanupRetained)
             throw new ProviderAdapterError(
               EVMOLE_PROVIDER_IDENTITY.id,
               OPERATION,
               {
                 capturedOutput: probeOutput,
                 diagnostics: {
-                  reason: "The selected limiter exited unsuccessfully",
-                  exit_code: output.exitCode ?? null,
+                  reason:
+                    "The selected limiter probe left an unresolved process",
                 },
               },
             );
