@@ -786,6 +786,8 @@
 
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
 
+- Defer ISO descriptor and FAT slice state in artifact classification.
+
 - Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
 
 - Reduce temporary data for containment relationships during artifact comparison.
