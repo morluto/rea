@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { conditionValue } from "../../support/workflowSteps.js";
 import {
   executeWorkflowFixture,
   workflowGit,
@@ -289,6 +290,77 @@ it("lets the daily force-full setting bypass the GitHub API", async () => {
   expect(decision.reason).toContain("Forced");
 });
 
+it("keeps the forced daily qualification out of the routine pending slot", async () => {
+  const { concurrency } = await workflowContract();
+  const ref = "refs/heads/main";
+  const routing = (
+    eventName: string,
+    schedule = "",
+    options: {
+      number?: number;
+      labelNames?: string[];
+      sourceSha?: string;
+    } = {},
+  ) => {
+    const evaluate = (part: string) =>
+      conditionValue(
+        part.replaceAll(
+          "github.event.pull_request.labels.*.name",
+          "pullRequestLabelNames",
+        ),
+        {
+          github: {
+            event_name: eventName,
+            event: { schedule, pull_request: { number: options.number } },
+            ref,
+          },
+          inputs: { source_sha: options.sourceSha ?? "" },
+          pullRequestLabelNames: options.labelNames ?? [],
+          contains: (labels: string[], label: string) => labels.includes(label),
+        },
+      );
+    return {
+      group: concurrency.group.replace(/\$\{\{[\s\S]*?\}\}/gu, (part) =>
+        String(evaluate(part)),
+      ),
+      cancel: evaluate(concurrency["cancel-in-progress"]),
+    };
+  };
+
+  expect(routing("schedule", "23 3 * * *")).toEqual({
+    group: `ci-qualification-daily-${ref}`,
+    cancel: false,
+  });
+  for (const schedule of [
+    "23 1,5,7,11,13,17,19,23 * * *",
+    "23 9,15,21 * * *",
+  ]) {
+    expect(routing("schedule", schedule)).toEqual({
+      group: `ci-qualification-${ref}`,
+      cancel: false,
+    });
+  }
+  expect(routing("workflow_dispatch", "23 3 * * *")).toEqual({
+    group: `ci-qualification-${ref}`,
+    cancel: false,
+  });
+  expect(routing("push")).toEqual({
+    group: `ci-feedback-${ref}`,
+    cancel: false,
+  });
+  expect(routing("pull_request", "", { number: 23 })).toEqual({
+    group: "ci-feedback-23",
+    cancel: true,
+  });
+  expect(
+    routing("pull_request", "", { number: 23, labelNames: ["ci:full"] }),
+  ).toEqual({ group: "ci-qualification-23", cancel: false });
+  expect(routing("push", "", { sourceSha: validSha })).toEqual({
+    group: `ci-qualification-${validSha}`,
+    cancel: false,
+  });
+});
+
 async function workflowContract() {
   const workflowPath = new URL(
     "../../../.github/workflows/ci.yml",
@@ -297,12 +369,16 @@ async function workflowContract() {
   const parsed = parse(await readFile(workflowPath, "utf8"));
   return z
     .object({
+      concurrency: z.object({
+        group: z.string(),
+        "cancel-in-progress": z.string(),
+      }),
       jobs: z.record(
         z.string(),
         z.object({ needs: z.unknown().optional() }).passthrough(),
       ),
     })
-    .parse(parsed).jobs;
+    .parse(parsed);
 }
 
 async function requiredRun(
@@ -315,7 +391,7 @@ async function requiredRun(
   await workflowGit(directory, ["add", "."]);
   await workflowGit(directory, ["commit", "-m", "fixture source"]);
   const head = await workflowGit(directory, ["rev-parse", "HEAD"]);
-  const jobs = await workflowContract();
+  const { jobs } = await workflowContract();
   const results: Record<
     string,
     { result: string; outputs?: Record<string, string> }
