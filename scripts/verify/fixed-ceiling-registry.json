@@ -116,6 +116,13 @@
       "reason": "The 1 MiB discovery reservation is a resource policy without a control, calibrated for concurrent discovery requests."
     }
   },
+  "src/application/perfData/PerfDataService.ts": {
+    "\"max_file_bytes\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The perf.data reader buffers the entire recording. Callers can lower max_file_bytes but cannot raise the 64 MiB input cap."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",

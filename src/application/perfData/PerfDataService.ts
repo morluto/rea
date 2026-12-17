@@ -10,6 +10,7 @@ import {
   AnalysisInputError,
   fixedCeilingConstraint,
 } from "../../domain/analysisErrorCore.js";
+import { fixedProducerInputAllowance } from "../../domain/fixedAllowanceRemediation.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
@@ -55,12 +56,10 @@ const readFailure = (failure: unknown, input: InspectPerfDataInput) => {
               operation,
               "file-size",
               cause.message,
-              {
-                name: "max_file_bytes",
-                limit: PERF_DATA_MAX_FILE_BYTES,
-                unit: "bytes",
-                kind: "input",
-              },
+              fixedProducerInputAllowance(
+                PERF_DATA_MAX_FILE_BYTES,
+                "max_file_bytes",
+              ).fixedAllowance,
               { cause },
             )
           : parseLimitConstraint(
