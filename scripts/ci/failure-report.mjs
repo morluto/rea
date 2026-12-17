@@ -391,6 +391,22 @@ export function createGitHubApi({
     budget.requests += 1;
     return await apiRequest("GET", endpoint, budget);
   };
+  const blobs = new Map();
+  const blobAt = (repository, ref, path) => {
+    if (safeSha(ref) === null)
+      return getContentBlobSha(repository, ref, path, request);
+    const key = JSON.stringify([repository, ref, path]);
+    const existing = blobs.get(key);
+    if (existing) return existing;
+    const pending = getContentBlobSha(repository, ref, path, request).catch(
+      (error) => {
+        blobs.delete(key);
+        throw error;
+      },
+    );
+    blobs.set(key, pending);
+    return pending;
+  };
   return {
     async listRecentFailures(repository, createdAfter) {
       validateRepository(repository);
@@ -558,8 +574,8 @@ export function createGitHubApi({
       for (const path of paths) {
         if (!validRepoPath(path)) continue;
         const [left, right] = await Promise.all([
-          getContentBlobSha(repository, ancestor, path, request),
-          getContentBlobSha(repository, descendant, path, request),
+          blobAt(repository, ancestor, path),
+          blobAt(repository, descendant, path),
         ]);
         result[path] = left === right;
       }
