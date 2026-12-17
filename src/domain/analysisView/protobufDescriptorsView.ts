@@ -3,22 +3,17 @@ import { z } from "zod";
 import { protobufDescriptorsSchema } from "../managed/protobufDescriptors.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { boundedList } from "../boundedList.js";
-import { createSummaryTextBound } from "./analysisViewText.js";
+import { createSummaryTextBound, omissionNotice } from "./analysisViewText.js";
 
-/** Files listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_FILES = 32;
-/** Missing imports listed in the summary; the count covers all of them. */
 const SUMMARY_MISSING = 16;
-/** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 
 const count = z.int().nonnegative();
 
-/** Per-file counts and the set's identity; the set's bytes stay in the complete parent. */
 export const protobufDescriptorsSummarySchema = protobufDescriptorsSchema
   .pick({ artifact: true, coverage: true })
   .extend({
-    /** A sample of the imports neither recovered nor bundled; the count is complete. */
     missing_dependencies: z.array(z.string()),
     missing_dependency_count: count,
     files: z.array(
@@ -40,7 +35,6 @@ export const protobufDescriptorsSummarySchema = protobufDescriptorsSchema
     limitation_count: count,
   });
 
-/** Summarize retained descriptor recovery without reading the assembly again. */
 export const projectProtobufDescriptorsView = createSummaryReportProjector(
   protobufDescriptorsSchema,
   "Protobuf descriptor Evidence supports the summary view.",
@@ -76,18 +70,11 @@ export const projectProtobufDescriptorsView = createSummaryReportProjector(
       text_truncated: text.truncated,
       limitation_count: report.limitations.length,
     };
+    const { evidenceId } = parent;
     const required = [
-      ...(listed.omitted > 0
-        ? [
-            `The summary omits ${String(listed.omitted)} of ${String(report.descriptors.length)} files; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-          ]
-        : []),
-      ...(missing.omitted > 0
-        ? [
-            `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-          ]
-        : []),
-      ...text.truncationNotice(parent.evidenceId),
+      ...omissionNotice(listed, "files", evidenceId, "omits"),
+      ...omissionNotice(missing, "missing imports", evidenceId),
+      ...text.truncationNotice(evidenceId),
     ];
     return artifactSummaryView(parent, view, {
       operation: "recover_protobuf_descriptors",

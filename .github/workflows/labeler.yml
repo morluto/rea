@@ -1,0 +1,67 @@
+name: Triage labels
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request:
+    paths:
+      - .github/labeler.yml
+      - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/labeler.yml
+      - .github/actions/triage-labels/**
+  workflow_run:
+    workflows: [PR title]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: triage-labels-${{ github.event_name }}-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  test-rules:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/labeler.yml
+            /.github/ISSUE_TEMPLATE/
+            /.github/actions/triage-labels/
+      - run: ruby .github/actions/triage-labels/route_test.rb
+
+  route:
+    if: >-
+      github.event_name == 'issues' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion != 'cancelled')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: ${{ github.event_name == 'schedule' && 10 || 3 }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Read trusted labeling rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/labeler.yml
+            /.github/actions/triage-labels/
+      - name: Apply routing labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby .github/actions/triage-labels/route.rb

@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { spawn } from "@lydell/node-pty";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { parse as parseToml } from "smol-toml";
 
@@ -24,6 +24,9 @@ import type {
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+import { createCliShell } from "../../../src/cli/cliShell.js";
+import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
 
 const execute = async (
   command: string,
@@ -215,10 +218,6 @@ cliTest(
   },
 );
 
-/**
- * Approval asks about one change, or names the count when the host can also
- * install Hopper. Either question is the consent prompt.
- */
 const setupApprovalQuestion = /Apply this change\?|Apply these \d+ changes\?/u;
 
 const runSetupInTty = async (
@@ -228,7 +227,6 @@ const runSetupInTty = async (
   environment: NodeJS.ProcessEnv = {},
   { terminalStdin = true }: { readonly terminalStdin?: boolean } = {},
 ): Promise<{ readonly exitCode: number; readonly output: string }> => {
-  // Without a terminal stdin, only stdout and stderr stay on the terminal.
   const command = terminalStdin
     ? { file: process.execPath, args: ["scripts/rea.mjs", "setup"] }
     : {
@@ -241,7 +239,6 @@ const runSetupInTty = async (
       };
   const terminal = spawn(command.file, [...command.args, ...arguments_], {
     cwd: process.cwd(),
-    // Client locations such as CODEX_HOME must follow the temporary home.
     env: {
       ...process.env,
       ...isolatedSetupEnvironment(home),
@@ -290,7 +287,6 @@ const manualConnectorFixture = async (): Promise<{
   await writeFile(hopper, "#!/bin/sh\necho 'Hopper Disassembler v6.0.0'\n", {
     mode: 0o755,
   });
-  // Linux's executable probe runs ldd before accepting this inert launcher.
   await writeFile(join(bin, "ldd"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const runner of ["npx", "npm", "bun"])
     await writeFile(join(bin, runner), "#!/bin/sh\nexit 99\n", {
@@ -360,6 +356,73 @@ describe("manual connector approval", () => {
 });
 
 describe("TTY setup dry run", () => {
+  it.skipIf(process.stdout.isTTY === true).each([
+    { terminal: true, json: false },
+    { terminal: false, json: false },
+    { terminal: true, json: true },
+  ])(
+    "uses the selected setup destination with piped stdout ($terminal, $json)",
+    async ({ terminal, json }) => {
+      const home = await createTestTempDirectory("rea-cli-setup-destination-");
+      const argv = [
+        "setup",
+        "--dry-run",
+        "--client",
+        "codex",
+        "--skill=false",
+        ...(json ? ["--format", "json"] : []),
+      ];
+      const captured = captureResultOutput(argv, terminal);
+      if (captured.output === undefined)
+        throw new Error("Missing output owner");
+      const registration = CLI_COMMAND_REGISTRATIONS.setup;
+      const cli = createCliShell({
+        selectedEnvironment: {
+          ...isolatedSetupEnvironment(home),
+          PATH: process.env.PATH,
+        },
+        registrations: [{ registration, module: await registration.load() }],
+        resultOutput: captured.output,
+      });
+      const errors: string[] = [];
+      const stderr = vi
+        .spyOn(process.stderr, "write")
+        .mockImplementation((chunk) => {
+          errors.push(String(chunk));
+          return true;
+        });
+      let exitCode = 0;
+      try {
+        await cli.serve(argv, {
+          stdout: (chunk) => captured.destination.write(chunk),
+          exit: (code) => {
+            exitCode = code;
+          },
+        });
+      } finally {
+        stderr.mockRestore();
+      }
+      const human = errors.join("");
+      expect(exitCode, human + captured.text()).toBe(0);
+      if (terminal && !json) {
+        expect(human).toContain("Connect REA to Codex");
+        expect(human).toContain(join(home, ".codex/config.toml"));
+        expect(human).toContain("Dry run complete. No changes were made.");
+        expect(captured.text()).toBe("");
+      } else {
+        expect(human).not.toContain("Dry run complete. No changes were made.");
+        expect(captured.text()).toContain("plannedActions");
+        if (json)
+          expect(JSON.parse(captured.text())).toMatchObject({
+            status: "planned",
+          });
+      }
+      await expect(
+        access(join(home, ".codex/config.toml")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
   it("prints the plan and no-mutation notice for a TTY dry run", async () => {
     const home = await createTestTempDirectory("rea-cli-setup-dry-run-");
     const { exitCode, output } = await runSetupInTty(home, [
@@ -920,7 +983,12 @@ describe("interactive setup completion", () => {
     host: {
       readonly providers: readonly string[];
       readonly platform: NodeJS.Platform;
-    } = { providers: ["hopper", "ghidra"], platform: "linux" },
+      readonly offerHopper: boolean;
+    } = {
+      providers: ["hopper", "ghidra"],
+      platform: "linux",
+      offerHopper: false,
+    },
   ) =>
     execute(
       process.execPath,
@@ -942,7 +1010,7 @@ describe("interactive setup completion", () => {
               identity: { skill: { state: "aligned" }, registrations },
             },
           })};`,
-          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
+          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify({ platform: host.platform, offerHopper: host.offerHopper })}) });`,
         ].join("\n"),
       ],
       {
@@ -986,6 +1054,7 @@ describe("interactive setup completion", () => {
       {
         providers: ["jadx"],
         platform: "win32",
+        offerHopper: false,
       },
     );
     expect(windows.stderr).toContain(
@@ -1000,6 +1069,7 @@ describe("interactive setup completion", () => {
       {
         providers: [],
         platform: "darwin",
+        offerHopper: true,
       },
     );
     expect(mac.stderr).toContain(
@@ -1013,6 +1083,7 @@ describe("interactive setup completion", () => {
       {
         providers: ["ghidra"],
         platform: "win32",
+        offerHopper: false,
       },
     );
     expect(ready.stderr).not.toContain("rea.tools/get-started");
@@ -1171,8 +1242,6 @@ const runJourney = async (
   return new Promise<JourneyResult>((resolvePromise, reject) => {
     let output = "";
     let nextStep = 0;
-    // Each step waits for its prompt after the previous one, so a prompt
-    // that renders again is matched at its new appearance.
     let searchFrom = 0;
     let settled = false;
     const terminal = spawn(

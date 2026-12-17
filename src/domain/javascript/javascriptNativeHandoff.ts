@@ -1,4 +1,4 @@
-import { uniqueSortedBy } from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { evidenceFileTarget, type Evidence } from "../evidence.js";
 import type {
@@ -12,7 +12,6 @@ import { nativeExportObservationFacts } from "./javascriptNativeExportFacts.js";
 
 type NativeHandoff = ApplicationFeatureTraceResult["native_handoffs"][number];
 
-/** Build provider-neutral addon targets and link exact-subject native Evidence. */
 export const buildJavaScriptNativeHandoffs = (
   graph: JavaScriptApplicationGraph,
   selectedNativeNodeIds: ReadonlySet<string>,
@@ -25,9 +24,6 @@ export const buildJavaScriptNativeHandoffs = (
         kind === "native-addon" && selectedNativeNodeIds.has(node_id),
     )
     .flatMap((node) => {
-      // Observations may describe only a containing archive. A native target
-      // requires the node owner's exact byte identity, independently of its
-      // path, availability labels or the artifact supporting an observation.
       if (node.identity.strategy !== "content-digest") return [];
       const digest = node.identity.sha256;
       const linked = nativeEvidence.filter(
@@ -48,7 +44,10 @@ export const buildJavaScriptNativeHandoffs = (
             linked.length === 0
               ? ("requires-provider-analysis" as const)
               : ("evidence-linked" as const),
-          providers: uniqueProviders(linked),
+          providers: uniqueSortedBy(
+            linked.map(({ provider }) => provider),
+            ({ id, name, version }) => `${id}\0${name}\0${version ?? ""}`,
+          ),
           evidence_ids: linked
             .map(({ evidence_id: id }) => id)
             .sort(compareUnicodeCodePoints),
@@ -110,13 +109,5 @@ const requestedExports = (nodes: readonly ApplicationNode[]): string[] => {
       return [...facts.requested, ...facts.members];
     }),
   );
-  return [...new Set(values)].sort(compareUnicodeCodePoints);
+  return uniqueSorted(values);
 };
-
-const uniqueProviders = (
-  evidence: readonly Evidence[],
-): NativeHandoff["providers"] =>
-  uniqueSortedBy(
-    evidence.map(({ provider }) => provider),
-    ({ id, name, version }) => `${id}\0${name}\0${version ?? ""}`,
-  );

@@ -88,6 +88,9 @@ disagreement is reported as a fact, not a refusal:
   end stays listed with a limitation; a partial trailing chunk header inside the form
   makes coverage unknown. Bytes after the RIFF end are trailing and are not
   inventoriable WAVE members.
+- A RIFF `fmt ` chunk whose `cbSize` extends past its own body has a
+  truncated extent and unknown coverage. Verified fields and in-bounds
+  chunks remain available.
 - A Bink frame-offset table that ends past the file is not listed. A region
   is never clipped.
 

@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** One-shot summaries export the same complete observations used by MCP retained pages. */
 export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
   registerContractCommand(
     cli,
@@ -36,7 +35,7 @@ export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
         expected_sha256: {
           name: "expected_sha256",
           description:
-            "Inventory SHA-256 as 64 lowercase hex digits; required with --object_ids",
+            "Inventory SHA-256 as 64 lowercase hex digits; required with --object-ids",
         },
         object_ids: {
           name: "object_ids",

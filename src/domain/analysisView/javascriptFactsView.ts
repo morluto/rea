@@ -1,6 +1,10 @@
 import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
 import { appendToMapList } from "../appendToMapList.js";
-import { selectViewRows } from "./selectViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import {
+  createRowByteBudget,
+  type RowByteBudget,
+} from "./analysisViewPageBudget.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
@@ -20,7 +24,6 @@ const propertyScalarSchema = z.union([
   z.null(),
 ]);
 
-/** Exact selection over retained locations, node kinds and property values. */
 const javascriptFactsWhereSchema = z
   .strictObject({
     paths: z
@@ -44,7 +47,6 @@ const javascriptFactsWhereSchema = z
   })
   .default({});
 
-/** A homogeneous batch over exact retained observation locations and node kinds. */
 export const javascriptFactsViewRequestSchema = z.strictObject({
   kind: z.literal("javascript-facts"),
   where: javascriptFactsWhereSchema,
@@ -63,7 +65,6 @@ export const javascriptFactsViewRequestSchema = z.strictObject({
   limit: z.number().int().positive().default(64),
 });
 
-/** Original identities and provenance, with only caller-selected properties. */
 export const javascriptFactRowSchema = applicationNodeSchema
   .pick({ node_id: true, kind: true, identity: true })
   .extend(
@@ -78,7 +79,6 @@ export const javascriptFactRowSchema = applicationNodeSchema
     available_property_keys: z.array(propertyKeySchema).exactOptional(),
   });
 
-/** Distinct retained property-value combinations, counted without materializing rows. */
 export const javascriptFactGroupsViewRequestSchema = z.strictObject({
   kind: z.literal("javascript-fact-groups"),
   where: javascriptFactsWhereSchema,
@@ -92,7 +92,6 @@ export const javascriptFactGroupsViewRequestSchema = z.strictObject({
   limit: z.number().int().positive().default(256),
 });
 
-/** One distinct combination; rows are ordered by the canonical JSON of their group_by values. */
 export const javascriptFactGroupRowSchema = z.strictObject({
   properties: applicationNodeObservationSchema.shape.properties,
   observation_count: z.int().positive(),
@@ -266,7 +265,6 @@ const seekBucketOffsets = (
   return { cursors, skipped };
 };
 
-/** Merge sorted, disjoint buckets by canonical observation ordinal. */
 const mergeBucketOrdinals = (
   buckets: readonly (readonly number[])[],
   cursors: Uint32Array,
@@ -358,12 +356,38 @@ const selectMultiBucketPage = (
   return page;
 };
 
+const selectFactsSlice = (
+  entries: readonly FactEntry[],
+  offset: number,
+  limit: number,
+  project: (entry: FactEntry) => FactRow,
+  budget: RowByteBudget | undefined,
+  bucket?: readonly number[],
+): { readonly rows: FactRow[]; readonly total: number } => {
+  const count = bucket?.length ?? entries.length;
+  const start = Math.min(Math.max(0, offset), count);
+  const end = Math.min(count, start + Math.max(0, limit));
+  const rows: FactRow[] = [];
+  for (
+    let position = start;
+    position < end && (budget === undefined || budget.canAdmitMore());
+    position += 1
+  ) {
+    const index = bucket === undefined ? position : bucket[position]!;
+    const row = project(entries[index]!);
+    if (budget === undefined || budget.admit(row as unknown as JsonValue))
+      rows.push(row);
+  }
+  return { rows, total: count };
+};
+
 const projectIndexedFacts = (
   index: FactsIndex,
   view: FactRequest,
   kinds: ReadonlySet<string> | null,
   paths: ReadonlySet<string> | null,
   keys: readonly string[],
+  budget: RowByteBudget | undefined,
 ): { readonly rows: FactRow[]; readonly total: number } => {
   const buckets = collectMatchingBuckets(index, kinds, paths);
   const project = (entry: FactEntry) =>
@@ -373,11 +397,11 @@ const projectIndexedFacts = (
       keys,
       view.include_available_property_keys,
     );
-  if (buckets === undefined)
-    return selectViewRows(index.all, view, undefined, project);
-  if (buckets.length === 0) return { rows: [], total: 0 };
-  if (buckets.length === 1)
-    return selectViewRows(index.all, view, undefined, project, buckets[0]!);
+  const slice = (offset: number, bucket?: readonly number[]) =>
+    selectFactsSlice(index.all, offset, view.limit, project, budget, bucket);
+  if (buckets?.length === 0) return { rows: [], total: 0 };
+  if (buckets === undefined || buckets.length === 1)
+    return slice(view.offset, buckets?.[0]);
   let total = 0;
   for (const bucket of buckets) total += bucket.length;
   if (view.offset >= total || view.limit <= 0) return { rows: [], total };
@@ -387,22 +411,17 @@ const projectIndexedFacts = (
     view.limit,
     total,
   );
-  return {
-    rows: ordinals.map((ordinal) => project(index.all[ordinal]!)),
-    total,
-  };
+  return { rows: slice(0, ordinals).rows, total };
 };
 
 type PropertyFilter = readonly (readonly [string, ReadonlySet<unknown>])[];
 
-/** Values are JSON scalars, so set membership is exact JSON equality. */
 const propertyFilter = (where: FactWhere): PropertyFilter | null => {
   if (where.properties === undefined) return null;
   const byKey = new Map<string, ReadonlySet<unknown>>();
   for (const { key, values } of where.properties) {
     const listed = new Set<unknown>(values);
     const existing = byKey.get(key);
-    // Repeated keys must all hold; intersect their allowed values.
     byKey.set(
       key,
       existing === undefined
@@ -436,7 +455,6 @@ const factSelection = (where: FactWhere) => {
   return { paths, kinds, properties };
 };
 
-/** Every observation matching the exact selection, in retained graph order. */
 const forEachMatchingFact = (
   nodes: readonly ApplicationNode[],
   index: FactsIndex | undefined,
@@ -486,15 +504,19 @@ const forEachMatchingFact = (
   }
 };
 
-/** One scan, O(page) retained rows; never materialize a whole node or graph. */
 export const projectJavaScriptFacts = (
   nodes: readonly ApplicationNode[],
   view: FactRequest,
   cacheOwner?: object,
+  pageEnvelope?: JsonValue,
 ): { readonly rows: FactRow[]; readonly total: number } => {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
+  const budget =
+    pageEnvelope === undefined
+      ? undefined
+      : createRowByteBudget(pageEnvelope, "retain");
   const index = getFactsIndex(nodes, cacheOwner);
   if (index !== undefined && selection.properties === null)
     return projectIndexedFacts(
@@ -503,25 +525,30 @@ export const projectJavaScriptFacts = (
       selection.kinds,
       selection.paths,
       keys,
+      budget,
     );
   const rows: FactRow[] = [];
   let total = 0;
   forEachMatchingFact(nodes, index, selection, (node, observation) => {
     total += 1;
-    if (total <= view.offset || rows.length >= view.limit) return;
-    rows.push(
-      buildFactRow(
-        node,
-        observation,
-        keys,
-        view.include_available_property_keys,
-      ),
+    if (
+      total <= view.offset ||
+      rows.length >= view.limit ||
+      (budget !== undefined && !budget.canAdmitMore())
+    )
+      return;
+    const row = buildFactRow(
+      node,
+      observation,
+      keys,
+      view.include_available_property_keys,
     );
+    if (budget === undefined || budget.admit(row as unknown as JsonValue))
+      rows.push(row);
   });
   return { rows, total };
 };
 
-/** Keep only the sorted prefix needed by a shallow page. */
 const factGroupPage = <Group>(
   groups: ReadonlyMap<string, Group>,
   { offset, limit }: FactGroupsRequest,
@@ -536,7 +563,6 @@ const factGroupPage = <Group>(
       if (first === undefined || compare(entry, first) < 0) first = entry;
     return first === undefined ? [] : [first];
   }
-  // For deep pages the usual sort avoids repeatedly ordering a large prefix.
   if (end > groups.size / 4)
     return [...groups].sort(compare).slice(offset, end);
 
@@ -550,11 +576,11 @@ const factGroupPage = <Group>(
   return candidates.sort(compare).slice(offset, end);
 };
 
-/** Count distinct selected property combinations over every matching observation. */
 export const projectJavaScriptFactGroups = (
   nodes: readonly ApplicationNode[],
   view: FactGroupsRequest,
   cacheOwner?: object,
+  pageEnvelope?: JsonValue,
 ): { readonly rows: FactGroupRow[]; readonly total: number } => {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
@@ -573,8 +599,7 @@ export const projectJavaScriptFactGroups = (
     getFactsIndex(nodes, cacheOwner),
     selection,
     (node, observation) => {
-      const properties = projectFactProperties(observation.properties, keys);
-      // Key order follows group_by, so canonical JSON identifies the combination.
+      const { properties } = observation;
       const identity = canonicalJson(
         keys.map((key) =>
           Object.hasOwn(properties, key) ? [properties[key]] : [],
@@ -591,8 +616,6 @@ export const projectJavaScriptFactGroups = (
         });
       else {
         existing.observations += 1;
-        // Matching facts follow graph order, where each node ID is unique and
-        // all observations for that node are contiguous.
         if (existing.lastNodeId !== node.node_id) {
           existing.nodeCount += 1;
           existing.lastNodeId = node.node_id;
@@ -600,10 +623,20 @@ export const projectJavaScriptFactGroups = (
       }
     },
   );
-  const rows = factGroupPage(groups, view).map(([, group]) => ({
-    properties: group.properties,
-    observation_count: group.observations,
-    node_count: group.nodeCount,
-  }));
+  const budget =
+    pageEnvelope === undefined
+      ? undefined
+      : createRowByteBudget(pageEnvelope, "retain");
+  const rows: FactGroupRow[] = [];
+  for (const [, group] of factGroupPage(groups, view)) {
+    if (budget !== undefined && !budget.canAdmitMore()) break;
+    const row: FactGroupRow = {
+      properties: projectFactProperties(group.properties, keys),
+      observation_count: group.observations,
+      node_count: group.nodeCount,
+    };
+    if (budget === undefined || budget.admit(row as unknown as JsonValue))
+      rows.push(row);
+  }
   return { rows, total: groups.size };
 };

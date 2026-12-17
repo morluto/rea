@@ -1,58 +1,171 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { expect } from "vitest";
+import { afterAll, expect, onTestFinished } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { bamlDocumentSchema } from "../../src/domain/managed/baml.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
+import { createServer } from "../../src/server/createServer.js";
 import {
   baml,
   bamlDocument,
   knownProperty,
   knownType,
 } from "../fixtures/baml.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
+import { budgetedSummaryOf } from "../fixtures/mcpClientProjection.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
+import { createSharedCliRunner } from "../support/cli/cliFixture.js";
+import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
+import { expectInspectionHints } from "../support/mcp/fileInspection.js";
+import {
+  callStructured,
+  mcpTest,
+  successfulTool,
+  type TestMcp,
+} from "../support/mcp/mcpFixture.js";
 
-const completeEvidenceSchema = toolContract(
-  "inspect_baml",
-).outputSchema.safeExtend({ normalized_result: bamlDocumentSchema });
+const operation = "inspect_baml";
+const command = "inspect-baml";
+const flag = "--max-elements";
+const runCli = createSharedCliRunner(afterAll);
+const contract = toolContract(operation);
+const completeEvidenceSchema = contract.outputSchema.safeExtend({
+  normalized_result: bamlDocumentSchema,
+});
 
-const write = async () => {
-  const path = join(
-    await createTestTempDirectory("rea-baml-cli-"),
-    "view.baml",
-  );
-  await writeFile(
-    path,
-    bamlDocument(
-      baml.stringInfo(0, "Accent"),
-      baml.elementStart(knownType("System.Windows.Controls.Border")),
-      baml.propertyWithExtension(
-        knownProperty("Border.Background"),
-        -knownType("System.Windows.DynamicResourceExtension"),
-        0,
-      ),
-      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
-      baml.elementEnd(),
-      baml.elementEnd(),
+const connectBudgeted = async (mcp: TestMcp) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("BAML inspection must not start a deep provider");
+  });
+  onTestFinished(async () => {
+    const result = await session.close();
+    if (!result.ok) throw result.error;
+  });
+  const client = await mcp.connect(
+    createServer(
+      { kind: "session", session },
+      { environment: testDeliveryEnvironment(process.env, "budgeted") },
     ),
+    undefined,
+    undefined,
+    "budgeted",
   );
-  return path;
+  return { client, session };
 };
 
-cliTest(
-  "inspect-baml decodes elements and resource references",
-  async ({ cli }) => {
-    const path = await write();
-    const result = await cli.run({
-      arguments: ["inspect-baml", path, "--json"],
-    });
+const resourceDocument = () =>
+  bamlDocument(
+    baml.stringInfo(0, "Accent"),
+    baml.elementStart(knownType("System.Windows.Controls.Border")),
+    baml.propertyWithExtension(
+      knownProperty("Border.Background"),
+      -knownType("System.Windows.DynamicResourceExtension"),
+      0,
+    ),
+    baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+    baml.elementEnd(),
+    baml.elementEnd(),
+  );
+
+const gridDocument = (count: number) =>
+  bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.FrameworkElement"),
+      3,
+      "Name",
+    ),
+    baml.elementStart(knownType("System.Windows.Controls.Grid")),
+    ...Array.from({ length: count }, (_, index) =>
+      Buffer.concat([
+        baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+        baml.property(0, `Label${String(index)}`),
+        baml.elementEnd(),
+      ]),
+    ),
+    baml.elementEnd(),
+  );
+
+const write = (name: string, bytes: Buffer) =>
+  createTestTempFile("rea-baml-", name, bytes);
+
+mcpTest(
+  "advertises inspect_baml and matches CLI and MCP element limits on the same tree",
+  async ({ mcp }) => {
+    const { client } = await connectBudgeted(mcp);
+    await expectInspectionHints(client, operation);
+    const path = await write("main.baml", gridDocument(2));
+    const original = completeEvidenceSchema.parse(
+      await callStructured(client, operation, { path }),
+    ).normalized_result;
+    expect(original.elements.map(({ type, name }) => [type, name])).toEqual([
+      ["System.Windows.Controls.Grid", null],
+      ["System.Windows.Controls.TextBlock", "Label0"],
+      ["System.Windows.Controls.TextBlock", "Label1"],
+    ]);
+
+    const cli = (limit: number) =>
+      runCli([command, path, flag, String(limit), "--json"]);
+    for (const limit of [1, 2]) {
+      const result = await cli(limit);
+      expect(result.exitCode).toBe(1);
+      const { error } = parseMcpToolError(
+        await client.callTool({
+          name: operation,
+          arguments: { path, max_elements: limit, detail: "complete" },
+        }),
+      );
+      expect(error.code).toBe("resource_constraint");
+      const budget = error.details?.limit;
+      if (!isRecord(budget)) throw new Error("Missing BAML element limit");
+      expect(budget).toMatchObject({
+        parameter: "max_elements",
+        effective_value: limit,
+        unit: "count",
+      });
+      expect(budget).not.toHaveProperty("cli_flag");
+      expect(result.json).toEqual({
+        ...error,
+        details: { ...error.details, limit: { ...budget, cli_flag: flag } },
+        remediation: { action: expect.stringContaining(flag) },
+      });
+    }
+    const result = await cli(3);
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = completeEvidenceSchema.parse(result.json).normalized_result;
-    expect(report.elements.map(({ type }) => type)).toEqual([
+    const reply = await callStructured(client, operation, {
+      path,
+      max_elements: 3,
+      detail: "complete",
+    });
+    expectCliMcpEvidenceParity(result.json, reply, path);
+    const exact = completeEvidenceSchema.parse(reply);
+    expect(exact.parameters).toMatchObject({ max_elements: 3 });
+    expect(exact.normalized_result).toEqual(original);
+  },
+);
+
+mcpTest(
+  "compares BAML resources and trailing-byte coverage across CLI, MCP and the retained summary",
+  async ({ mcp }) => {
+    const { client, session } = await connectBudgeted(mcp);
+    const inspect = async (path: string) => {
+      const result = await runCli([command, path, "--json"]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const reply = await callStructured(client, operation, {
+        path,
+        detail: "complete",
+      });
+      expectCliMcpEvidenceParity(result.json, reply, path);
+      return completeEvidenceSchema.parse(reply).normalized_result;
+    };
+
+    const bytes = resourceDocument();
+    const clean = await inspect(await write("clean.baml", bytes));
+    expect(clean.elements.map(({ type }) => type)).toEqual([
       "System.Windows.Controls.Border",
       "System.Windows.Controls.TextBlock",
     ]);
-    expect(report.resource_references).toEqual([
+    expect(clean.resource_references).toEqual([
       {
         element: 0,
         property: "Border.Background",
@@ -60,19 +173,59 @@ cliTest(
         key: "Accent",
       },
     ]);
+    expect(clean.coverage.status).toBe("complete");
+    expect(clean.limitations).toEqual([]);
+
+    const path = await write(
+      "trailing.baml",
+      Buffer.concat([bytes, Buffer.alloc(16, 0xaa)]),
+    );
+    const trailing = await inspect(path);
+    expect(trailing.elements).toEqual(clean.elements);
+    expect(trailing.bindings).toEqual(clean.bindings);
+    expect(trailing.resource_references).toEqual(clean.resource_references);
+    expect(trailing.coverage).toEqual({ ...clean.coverage, status: "partial" });
+    expect(trailing.limitations).toEqual([
+      "16 byte(s) follow DocumentEnd and were not read.",
+    ]);
+
+    const summary = contract.outputSchema.parse(
+      await callStructured(client, operation, { path, detail: "summary" }),
+    ).normalized_result;
+    if (!("kind" in summary) || summary.kind !== "summary")
+      throw new Error("Expected retained BAML summary");
+    expect(summary.summary.coverage.status).toBe("partial");
+    expect(summary.limitations).toEqual(trailing.limitations);
+    const retained = session.evidenceById(summary.parent_evidence_id);
+    expect(bamlDocumentSchema.parse(retained?.normalized_result)).toEqual(
+      trailing,
+    );
   },
 );
 
-cliTest(
-  "inspect-baml names the element budget it exhausted",
-  async ({ cli }) => {
-    const path = await write();
-    const result = await cli.run({
-      arguments: ["inspect-baml", path, "--max-elements", "1", "--json"],
+mcpTest(
+  "summarizes a large document by default and retains complete Evidence",
+  async ({ mcp }) => {
+    const { client } = await connectBudgeted(mcp);
+    const path = await write("large.baml", gridDocument(600));
+    const summarized = await successfulTool(client, operation, { path });
+    const summary = contract.outputSchema.parse(budgetedSummaryOf(summarized));
+    expect(summary.operation).toBe("inspect_analysis_view");
+    expect(summary.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_operation: operation,
+      summary: {
+        root_type: "System.Windows.Controls.Grid",
+        element_count: 601,
+        named_element_count: 600,
+      },
     });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      details: { limit: { parameter: "max_elements", effective_value: 1 } },
+    const complete = await callStructured(client, operation, {
+      path,
+      detail: "complete",
     });
+    expect(
+      completeEvidenceSchema.parse(complete).normalized_result.elements,
+    ).toHaveLength(601);
   },
 );

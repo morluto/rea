@@ -1,8 +1,7 @@
 import { mipsElfWriters } from "../../fixtures/mipsElfWriters.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { open, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open, readFile } from "node:fs/promises";
 import { it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { readMipsElfMetadata } from "../../../src/application/MipsElfMetadata.js";
@@ -13,7 +12,7 @@ import {
   ghidraMipsProfileParameters,
   ghidraMipsUnsupportedReason,
 } from "../../../src/ghidra/GhidraMipsProfile.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 const relOffset = 4096;
 const fixture = (little: boolean, count = 2): Buffer => {
@@ -48,12 +47,8 @@ const fixture = (little: boolean, count = 2): Buffer => {
   }
   return bytes;
 };
-const writeFixture = async (bytes: Buffer) => {
-  const directory = await createTestTempDirectory("rea-mips-shared-test-");
-  const path = join(directory, "shared.elf");
-  await writeFile(path, bytes);
-  return path;
-};
+const writeFixture = (bytes: Buffer) =>
+  createTestTempFile("rea-mips-shared-test-", "shared.elf", bytes);
 const inspectSource = async (path: string) => {
   const handle = await open(path, "r");
   try {
@@ -121,7 +116,7 @@ for (const little of [true, false]) {
   it(`retains the dynamic PIE flag and refuses the shared-library lane (${little ? "LE" : "BE"})`, async () => {
     const bytes = fixture(little);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    view.setUint32(36, 0x70001005, little); // Standard MIPS32r2 o32, without MIPS16 ASE.
+    view.setUint32(36, 0x70001005, little);
     view.setUint32(100, 40, little);
     view.setUint32(104, 40, little);
     view.setUint32(280, 0x6ffffffb, little); // DT_FLAGS_1
@@ -217,7 +212,7 @@ it.each([3, 21])(
   async (count) => {
     const bytes = fixture(true);
     const base = 0x800000;
-    bytes.writeUInt32LE(0x70001007, 36); // Plain MIPS32 PIC: the standard shared lane.
+    bytes.writeUInt32LE(0x70001007, 36);
     bytes.copy(bytes, 1024, 256, 288);
     bytes.writeUInt16LE(count, 44);
     bytes.writeUInt32LE(base, 60);
@@ -241,7 +236,6 @@ it.each([3, 21])(
           ? [{ headerIndex: 20, virtualAddress: 0x200000 }]
           : []),
       ]);
-    // The lower address at header index 20 is past Ghidra's cutoff.
     assert.equal(ghidraMipsElfImageBase(target), "400000");
   },
 );
@@ -273,8 +267,6 @@ it("does not treat uncaptured ABI declaration headers as an inspected absence", 
     expectBinaryTargetError(admitted).reason,
     /truncated ELF section header table/u,
   );
-  // The specialized inspector still retains unknown source facts if used on
-  // damaged evidence; normal target admission refuses its impossible extent.
   const declarations = await inspectSource(path);
   assert.ok(declarations.ok);
   assert.equal(declarations.value.abiFlags, null);

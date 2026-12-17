@@ -47,7 +47,8 @@ reports how many schemas the client actually sent inline.
 
 The **Native MCP registration** workflow runs pinned client versions on changes
 to the covered paths and on manual dispatch. Its weekly Linux jobs check the
-current npm releases. Linux client jobs run in containers with tracked source
+current npm releases. Linux pull-request jobs use ARM64 runners. Scheduled and
+manual runs use Linux x64 runners. Linux client jobs run in containers with tracked source
 and no injected GitHub credentials or runner mounts. The OpenCode Windows job
 runs on a hosted Windows runner. It builds and installs the tested revision in
 temporary directories, then saves the call receipt and package provenance. The
@@ -179,6 +180,12 @@ select tools for the task instead of assuming that discovery implies model fit.
 The checks exercised HTTP and stdio, not browser interaction with the Web UI.
 
 ## End-to-end, integration and golden evidence
+
+When `REA_VERIFY_RUNTIME_ROOT` selects an installed package, the Claude, Command
+Code, Copilot, DeepSeek, Gemini, Grok, native-agent, OMP and Qwen lanes check the
+client's catalog, input schemas and Evidence against the contracts in that
+package's `dist/`, not this checkout's. Each lane keeps its own compatibility
+checks.
 
 The optional `verify:qwen-client`, `verify:pi-client`, and `verify:hermes-client`
 lanes require an installed native client. Select its executable with

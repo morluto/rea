@@ -9,7 +9,7 @@ import {
   type WebBundleAnalysis,
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
-import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import { selectByteBoundedViewRowsWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -18,6 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
   byteBoundedItemsPage,
@@ -111,17 +112,8 @@ export const webBundleViewItemsSchema = z.union([
 
 const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
 
-/**
- * Call sites each source unknown repeats on every summary and page. The
- * shared fields are copied into every view before the page budget applies,
- * so per-call detail stays a small prefix; the parent keeps every call site.
- */
 const VIEW_CALL_SITES = 20;
 
-/**
- * A web bundle's unknowns as views repeat them: per-call detail is a prefix,
- * with the count of call sites only the parent Evidence lists.
- */
 export const webBundleViewSourceUnknownsSchema = z.array(
   webBundleAnalysisSchema.shape.unknowns.element.extend({
     call_sites_omitted: z.int().min(1).exactOptional(),
@@ -132,14 +124,12 @@ const viewSourceUnknowns = (
   unknowns: WebBundleAnalysis["unknowns"],
 ): z.output<typeof webBundleViewSourceUnknownsSchema> =>
   unknowns.map((unknown) => {
-    if (unknown.call_sites === undefined) return unknown;
-    const { items, omitted } = boundedList(unknown.call_sites, VIEW_CALL_SITES);
-    return omitted === 0
-      ? unknown
-      : { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
+    const sites = unknown.call_sites;
+    if (sites === undefined || sites.length <= VIEW_CALL_SITES) return unknown;
+    const { items, omitted } = boundedList(sites, VIEW_CALL_SITES);
+    return { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
   });
 
-/** Historical projection of completed analyze_web_bundle Evidence. */
 export const projectWebBundleView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -158,21 +148,13 @@ export const projectWebBundleView = (
   if (!parsed.ok) return parsed;
   const report: WebBundleAnalysis = parsed.value;
 
-  const sourceLimitations = [
-    ...new Set([...parent.limitations, ...report.limitations]),
-  ];
-
   const shared = {
     ...viewParentIdentity(parent, "analyze_web_bundle"),
     artifact: parent.artifact ?? null,
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,
     source_unknowns: viewSourceUnknowns(report.unknowns),
-    limitations: boundedViewMessages(
-      sourceLimitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       [
         "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
@@ -191,12 +173,11 @@ export const projectWebBundleView = (
       { collection },
     );
 
-  const finishPage = <Page>(collection: string, result: Page) =>
-    viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge(collection)
-      : ok(result);
-
   if (selected.kind === "summary" || selected.collection === "summary") {
+    const finishSummary = <Page>(result: Page) =>
+      viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+        ? tooLarge("summary")
+        : ok(result);
     const summary: z.output<typeof webBundleSummarySchema> = {
       target_url: report.capture.target_url,
       target_origin: report.capture.target_origin,
@@ -214,19 +195,20 @@ export const projectWebBundleView = (
         routes: report.observations.routes.length,
       },
       completeness: report.completeness,
-      limitation_count: sourceLimitations.length,
+      limitation_count: new Set([...parent.limitations, ...report.limitations])
+        .size,
     };
 
     const coverage = completeWithinViewCoverage(1);
     if (selected.kind === "summary")
-      return finishPage("summary", {
+      return finishSummary({
         kind: "summary" as const,
         view: selected,
         ...shared,
         summary,
         coverage,
       });
-    return finishPage("summary", {
+    return finishSummary({
       kind: "web-bundle" as const,
       view: selected,
       ...shared,
@@ -261,7 +243,7 @@ export const projectWebBundleView = (
       coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    const selectedRows = selectByteBoundedViewRows(
+    const selectedRows = selectByteBoundedViewRowsWithSingleRowFallback(
       indices?.size === 0 || filters.some((filter) => filter?.size === 0)
         ? []
         : rows,
@@ -282,13 +264,11 @@ export const projectWebBundleView = (
         facet: view.collection,
       },
     );
-    if (!selectedRows.ok) return tooLarge(view.collection);
 
-    return finishPage(
-      view.collection,
+    return ok(
       byteBoundedItemsPage(baseEnvelope, {
-        ...selectedRows.value,
-        rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
+        ...selectedRows,
+        rows: webBundleViewItemsSchema.parse(selectedRows.rows),
       }),
     );
   };

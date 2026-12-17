@@ -1,3 +1,4 @@
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import { isRecord } from "../../kernel/isRecord.js";
 import { ok } from "../result.js";
 import {
   byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
 import { nameFilter } from "./namePrefixFilter.js";
@@ -42,12 +43,10 @@ export const DECODE_ANDROID_RESOURCES_OPERATION =
 const decodeSchema = apktoolResultSchemas.decode_android_resources;
 type ResourcesView = z.output<typeof apktoolResourcesViewRequestSchema>;
 
-/** A decoded table's facts without its string rows, which page separately. */
 export const apktoolStringTableSummarySchema = stringTableSchema
   .omit({ strings: true })
   .extend({ returned_count: z.int().nonnegative() });
 
-/** The decode without manifest text or string rows. */
 export const apktoolResourcesSummarySchema = decodeSchema
   .omit({ manifest: true, strings: true, string_tables: true })
   .extend({
@@ -63,7 +62,6 @@ export const apktoolResourcesSummarySchema = decodeSchema
     string_tables: z.array(apktoolStringTableSummarySchema).optional(),
   });
 
-/** One decoded string with the table it came from. */
 export const apktoolStringRowSchema = z.strictObject({
   locale: z.string().nullable(),
   name: z.string().min(1),
@@ -84,23 +82,13 @@ const summarizeTable = ({ strings, ...table }: StringTable) => ({
   returned_count: strings.length,
 });
 
-/**
- * Every decoded string with the table it came from, built once per retained
- * decode. A decode that reported string_tables owns its rows there; otherwise
- * the primary strings are the selected table's.
- */
-const decodedRows = new WeakMap<ApktoolDecodeResult, readonly StringRow[]>();
-const stringRows = (report: ApktoolDecodeResult): readonly StringRow[] => {
-  const known = decodedRows.get(report);
-  if (known !== undefined) return known;
-  const rows = decodedTables(report).flatMap((table) =>
+const buildStringRows = (report: ApktoolDecodeResult): readonly StringRow[] =>
+  decodedTables(report).flatMap((table) =>
     table.strings.map((row) => ({ locale: table.locale, ...row })),
   );
-  decodedRows.set(report, rows);
-  return rows;
-};
 
-/** The decode's own record that it read no strings, when it says so. */
+const cachedStringRows = cachedImmutableJsonIndex(buildStringRows);
+
 const stringsUnread = (parent: AnalysisViewParent) =>
   isRecord(parent.parameters) && parent.parameters.include_strings === false;
 
@@ -120,7 +108,6 @@ const summarize = (
   };
 };
 
-/** One page of string rows across the selected decoded tables. */
 const stringsPage = <Shared extends object>(
   parent: AnalysisViewParent,
   report: ApktoolDecodeResult,
@@ -132,7 +119,6 @@ const stringsPage = <Shared extends object>(
       "This decode did not read strings (include_strings false); decode again with include_strings true to page them.",
       "facet",
     );
-  const rows = stringRows(report);
   const locales = filterSet(view.locales);
   if (locales !== undefined) {
     const decoded = new Set(decodedTables(report).map((table) => table.locale));
@@ -156,23 +142,20 @@ const stringsPage = <Shared extends object>(
     kind: "android-resources" as const,
     facet: "strings" as const,
     view,
-    // Each selected table's own completeness travels with every page.
     tables: (report.string_tables ?? []).flatMap((table) =>
       matchesLocale(table.locale) ? [summarizeTable(table)] : [],
     ),
     decode_coverage: report.coverage,
   };
-  const page = selectByteBoundedViewRows(
-    rows,
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+    cachedStringRows(report) ?? buildStringRows(report),
     view,
     { matches, project: (row) => row },
     byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
-  if (!page.ok) return page;
-  return ok(byteBoundedItemsPage(context, page.value));
+  return ok(byteBoundedItemsPage(context, selected));
 };
 
-/** Project a retained decode's summary, one strings page or one manifest page. */
 export const projectApktoolResourcesView = (
   parent: AnalysisViewParent,
   request: AdmittedView,

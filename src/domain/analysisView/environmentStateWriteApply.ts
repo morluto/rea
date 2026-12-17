@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { boundedList } from "../boundedList.js";
 import { ellipsisExcerpt } from "../excerpt.js";
@@ -45,9 +46,8 @@ import {
   replaceDelimited,
   slugOf,
   spelledLike,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
-/** The value with each UUID at the pointers (`*` for any array index) replaced by `fresh(uuid)`, others kept. */
 export const renewUuids = (
   value: JsonValue,
   pointers: readonly string[],
@@ -70,10 +70,8 @@ export const renewUuids = (
   return renew(value, "");
 };
 
-/** A refusal message naming what the call did wrong; the state is left unchanged. */
 type Applied<T> = Result<T, string>;
 
-/** A generated value or a typed refusal when the store cannot safely provide one. */
 export type GenerateValue = (
   rule: GeneratedRule,
 ) => Applied<JsonValue | undefined>;
@@ -81,7 +79,6 @@ export type GenerateValue = (
 const kindOf = (value: JsonValue | undefined): string =>
   value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 
-/** The JSON types `stored` holds members in, for those `observed` shows no value of. */
 export const storedKinds = (
   members: readonly string[],
   observed: JsonObject,
@@ -96,11 +93,9 @@ export const storedKinds = (
       : [];
   });
 
-/** Members a refusal names, each cut to `LISTED_NAME_CHARS`; the plan in the state Evidence holds every one whole. */
 const LISTED_MEMBERS = 12;
 const LISTED_NAME_CHARS = 120;
 
-/** Captured member names quoted, so a separator in one cannot read as another, and bounded in count and length. */
 const listed = (members: readonly string[]): string => {
   if (members.length === 0) return "none";
   const { items, omitted } = boundedList(members, LISTED_MEMBERS);
@@ -112,26 +107,27 @@ const listed = (members: readonly string[]): string => {
     : shown;
 };
 
-/** What a body may hold, for refusal messages. */
 const bodyContract = (body: WriteBody): string =>
   `accepted members: ${listed(body.accepted)}; members accepted only with their recorded value: ${listed(body.fixed.map(({ member }) => member))}; required: ${listed(body.required)}`;
 
-/** Recorded values up to this many characters are shown where a served write names them; a longer one is only named. */
 const SHOWN_VALUE_CHARS = 120;
 
-/** A recorded value as JSON text, when short enough to show. */
 export const shownValue = (value: JsonValue): string | undefined => {
   const text = JSON.stringify(value);
   return text.length <= SHOWN_VALUE_CHARS ? text : undefined;
 };
 
-/** Why a call's body does not fit the members the capture showed, if it does not; `shapes` gives each accepted member's JSON type, else the body's recorded kind. */
 export const bodyProblem = (
   body: WriteBody,
   call: WriteCall,
   shapes: { readonly entity: JsonObject; readonly id?: string },
 ): string | undefined => {
   const sent = call.body ?? {};
+  const accepted = new Set(body.accepted);
+  const blanks =
+    body.blank === undefined
+      ? undefined
+      : groupByNonNullKey(body.blank, (entry) => entry.member);
   const fixed = new Map(body.fixed.map((entry) => [entry.member, entry.sent]));
   const kinds = new Map(body.kinds.map((entry) => [entry.member, entry.kind]));
   for (const [member, value] of Object.entries(sent)) {
@@ -145,15 +141,9 @@ export const bodyProblem = (
         return `Member ${member} is accepted only with the value the capture sent, ${shownValue(fixed.get(member)!) ?? "too long to show here"}, because the application stored it differently or other recorded fields go with it (${bodyContract(body)}).`;
       continue;
     }
-    if (!body.accepted.includes(member))
+    if (!accepted.has(member))
       return `Member ${member} is not one the capture showed stored (${bodyContract(body)}).`;
-    // A recorded call sent this member empty, as a form does for a field left as it was.
-    if (
-      body.blank?.some(
-        (entry) => entry.member === member && same(entry.sent, value),
-      ) === true
-    )
-      continue;
+    if (blanks?.get(member)?.some((entry) => same(entry.sent, value))) continue;
     const recorded = ownMember(shapes.entity, member);
     const kind =
       recorded === undefined || recorded === null
@@ -170,7 +160,6 @@ export const bodyProblem = (
   return undefined;
 };
 
-/** The value at a JSON pointer inside a body, following array indexes and members. */
 export const valueAt = (
   body: JsonValue,
   pointer: string,
@@ -178,9 +167,6 @@ export const valueAt = (
   let value: JsonValue | undefined = body;
   for (const token of jsonPointerTokens(pointer)) {
     if (Array.isArray(value)) {
-      // JSON Pointer array indexes are canonical decimal tokens; coercing
-      // arbitrary text would make /01 alias /1 and can turn huge indexes into
-      // Infinity.
       if (!/^(?:0|[1-9]\d*)$/u.test(token)) return undefined;
       const index = Number(token);
       if (!Number.isSafeInteger(index)) return undefined;
@@ -192,13 +178,11 @@ export const valueAt = (
   return value;
 };
 
-/** A path value spelled as the observed value: a number when the observed value is one. */
 const pathValue = (observed: JsonValue | undefined, text: string): JsonValue =>
   typeof observed === "number" && integerOf(text) !== undefined
     ? Number(text)
     : text;
 
-/** A generated field from a recorded call, reproduced with the same nested-clock renderer serving uses. */
 export const recordedGeneratedValue = (
   rule: GeneratedRule,
   base: JsonValue | undefined,
@@ -221,7 +205,6 @@ export const recordedGeneratedValue = (
       );
 };
 
-/** One field's value under a rule that reads the call or generates. */
 const ruledValue = (
   rule: FieldRule,
   observed: JsonObject,
@@ -254,11 +237,7 @@ const ruledValue = (
     case "made-object":
       return generate(rule);
     case "echo":
-      return ok(
-        Object.hasOwn(body, rule.field)
-          ? echoed(rule, body[rule.field]!)
-          : undefined,
-      );
+      return ok(statedValue(rule, body));
     case "copy": {
       const value = valueAt(body, rule.from);
       return value === undefined
@@ -280,7 +259,6 @@ const ruledValue = (
   }
 };
 
-/** A string field rebuilt around the new value of the generated field it embeds. */
 const templated = (
   observed: JsonObject,
   written: JsonObject,
@@ -296,13 +274,12 @@ const templated = (
     : undefined;
 };
 
-/** Apply the rules that derive from fields already written or the call: slugs, templates, stamps and composed strings; why a composed string cannot be rebuilt, if one cannot. */
 const derive = (
   rules: readonly FieldRule[],
   observed: JsonObject,
   written: JsonObject,
   sent: JsonObject,
-): string | undefined => {
+): Applied<JsonObject> => {
   for (const rule of rules) {
     if (rule.rule === "slug") {
       const from = ownMember(sent, rule.from);
@@ -316,7 +293,6 @@ const derive = (
     else if (rule.rule === "derived" && Object.hasOwn(sent, rule.member))
       setOwnMember(written, rule.field, rule.value);
   }
-  // Composed strings read the fields the rules above wrote.
   for (const rule of rules)
     if (rule.rule === "composed") {
       const value = composedValue(rule.parts, written);
@@ -324,14 +300,15 @@ const derive = (
         const sources = new Set(
           rule.parts.flatMap((part) => ("from" in part ? [part.from] : [])),
         );
-        return `The write composes ${JSON.stringify(rule.field)} from ${listed([...sources])}, and the entity holds no value one of them can spell.`;
+        return err(
+          `The write composes ${JSON.stringify(rule.field)} from ${listed([...sources])}, and the entity holds no value one of them can spell.`,
+        );
       }
       setOwnMember(written, rule.field, value);
     }
-  return undefined;
+  return ok(written);
 };
 
-/** Members stored only under another name, with the value of the field each is copied whole into, for type checks. */
 const copiedShapes = (
   rules: readonly FieldRule[],
   observed: JsonObject,
@@ -345,20 +322,24 @@ const copiedShapes = (
     }),
   );
 
-/** A create's call with the members it left out that recorded calls sent empty, as the earliest sent them; one a call that left it out showed a default for keeps that default, and one `unheld` names stays left out. */
 const withBlanks = (
   body: WriteBody,
   call: WriteCall,
   unheld: ReadonlySet<string>,
 ): WriteCall => {
   const given = call.body ?? {};
-  const left = (body.blank ?? []).filter(
-    ({ member }, index, blank) =>
-      !Object.hasOwn(given, member) &&
-      !unheld.has(member) &&
-      !(body.defaults ?? []).some((entry) => entry.member === member) &&
-      blank.findIndex((entry) => entry.member === member) === index,
-  );
+  if (!body.blank?.length) return call;
+  const excluded = new Set(body.defaults?.map(({ member }) => member));
+  const left = body.blank.filter(({ member }) => {
+    if (
+      Object.hasOwn(given, member) ||
+      unheld.has(member) ||
+      excluded.has(member)
+    )
+      return false;
+    excluded.add(member);
+    return true;
+  });
   return left.length === 0
     ? call
     : {
@@ -370,7 +351,6 @@ const withBlanks = (
       };
 };
 
-/** The fields of a created entity: the observed entity with every ruled field taken from the call or generated. */
 export const createdFields = (
   plan: Pick<StateWritePlan, "rules" | "body">,
   observed: JsonObject,
@@ -380,7 +360,6 @@ export const createdFields = (
   idField?: string,
 ): Applied<JsonObject> => {
   if (plan.body === null) return err("The tool has no modelled body.");
-  // A reference the observed entity lacks is one a create left out and stored nothing for, as a call leaving it out does.
   const unheld = new Set(
     plan.rules.flatMap((rule) =>
       rule.rule === "reference" && !Object.hasOwn(observed, rule.field)
@@ -388,7 +367,6 @@ export const createdFields = (
         : [],
     ),
   );
-  // A member a `sequence` with `sent` numbers when a call leaves it out takes the next number, not an empty value one sent.
   const numbered = new Set(
     plan.rules.flatMap((rule) =>
       rule.rule === "sequence" && rule.sent === true ? [rule.field] : [],
@@ -426,11 +404,9 @@ export const createdFields = (
       delete written[rule.field];
   }
   ownMadeMembers(plan.rules, written, idField);
-  const unspelled = derive(plan.rules, observed, written, call.body ?? {});
-  return unspelled === undefined ? ok(written) : err(unspelled);
+  return derive(plan.rules, observed, written, call.body ?? {});
 };
 
-/** Set each made object's members that hold the entity's identity to the identity it was written with, generated or sent. */
 const ownMadeMembers = (
   rules: readonly FieldRule[],
   written: JsonObject,
@@ -451,13 +427,11 @@ const ownMadeMembers = (
   }
 };
 
-/** An identity spelled as a recorded member spells it: a string, or a number when the identity is one. */
 const spelledIdentity = (
   exemplar: JsonValue | undefined,
   id: JsonValue,
 ): JsonValue => (typeof exemplar === "string" ? (scalarText(id) ?? id) : id);
 
-/** Rules an update gives a new value on every call. */
 const REGENERATED: ReadonlySet<FieldRule["rule"]> = new Set([
   "clock",
   "nested-clock",
@@ -471,7 +445,6 @@ const regenerated = (
   { rule: "clock" | "nested-clock" | "held-clock" | "unique" }
 > => REGENERATED.has(rule.rule);
 
-/** The value an echo or constant rule writes for a sent member, or a set rule on every call; undefined when it writes none. */
 const statedValue = (
   rule: FieldRule,
   sent: JsonObject,
@@ -482,7 +455,6 @@ const statedValue = (
   return rule.rule === "echo" ? echoed(rule, sent[rule.field]!) : rule.value;
 };
 
-/** The fields of an updated entity: sent echoed members, the constants the plan recorded, generated and derived changes. */
 export const updatedFields = (
   plan: Pick<StateWritePlan, "rules" | "body" | "address">,
   entity: { readonly before: JsonObject; readonly observed: JsonObject },
@@ -502,7 +474,6 @@ export const updatedFields = (
   const members = Object.keys(sent).filter(
     (member) => member !== plan.body?.identity,
   );
-  // An item action names its change in its path, so it may send nothing.
   if (members.length === 0 && plan.address?.by !== "action")
     return err(
       `The call sends none of the members an update applies (${bodyContract(plan.body)}).`,
@@ -531,7 +502,6 @@ export const updatedFields = (
         );
     } else if (
       regenerated(rule) ||
-      // Child rows are renewed only on an entity that holds them.
       (rule.rule === "renewed" && Object.hasOwn(before, rule.field))
     ) {
       const value = generate(rule);
@@ -540,7 +510,6 @@ export const updatedFields = (
         setOwnMember(written, rule.field, value.value);
     }
   }
-  // A member the call leaves out takes the default a whole-object update showed; one a reference names by its member is not left out.
   for (const { member, value } of plan.body.defaults ?? [])
     if (
       !Object.hasOwn(sent, member) &&
@@ -552,18 +521,9 @@ export const updatedFields = (
       )
     )
       setOwnMember(written, member, value);
-  const unspelled = derive(
-    plan.rules.filter(
-      (rule) => rule.rule !== "slug" || Object.hasOwn(sent, rule.from),
-    ),
-    observed,
-    written,
-    sent,
-  );
-  return unspelled === undefined ? ok(written) : err(unspelled);
+  return derive(plan.rules, observed, written, sent);
 };
 
-/** Why a document write's body does not fit what the capture showed: members its plan accepts, as the JSON types the document holds, a member a replacing write dropped keeping the type the initial document showed. */
 export const documentBodyProblem = (
   plan: Pick<StateWritePlan, "body" | "observation">,
   call: WriteCall,
@@ -583,7 +543,6 @@ export const documentBodyProblem = (
   });
 };
 
-/** A document after a write: the body's members merged into, or replacing, the object at the pointer. */
 export const writtenDocument = (
   plan: Pick<StateWritePlan, "merge" | "observation">,
   before: JsonValue,
@@ -598,23 +557,22 @@ export const writtenDocument = (
   return ok(replaceAt(before, pointer, value));
 };
 
-/** The fields a create stores only when a call sends their member: references and echoes of members not every call sent, with no default. */
 export const optionalFields = (
   plan: Pick<StateWritePlan, "effect" | "rules" | "body">,
 ): string[] => {
   if (plan.effect !== "create" || plan.body === null) return [];
-  const { required, defaults = [] } = plan.body;
+  const required = new Set(plan.body.required);
+  const defaulted = new Set(plan.body.defaults?.map(({ member }) => member));
   return plan.rules.flatMap((rule) =>
-    (rule.rule === "reference" && !required.includes(rule.member)) ||
+    (rule.rule === "reference" && !required.has(rule.member)) ||
     (rule.rule === "echo" &&
-      !required.includes(rule.field) &&
-      !defaults.some(({ member }) => member === rule.field))
+      !required.has(rule.field) &&
+      !defaulted.has(rule.field))
       ? [rule.field]
       : [],
   );
 };
 
-/** Fields an item view of the type shows that no initial entity of the type holds, which only later reads showed. */
 export const laterItemFields = (
   views: Iterable<StateView>,
   entities: readonly StateEntity[],
@@ -623,12 +581,14 @@ export const laterItemFields = (
 ): Set<string> => {
   const fields = new Set<string>();
   for (const view of views)
-    if (view.shape === "item" && view.type === type)
+    if (view.shape === "item" && view.type === type) {
+      const required = new Set(view.required_fields);
       for (const field of view.fields)
-        if (!view.required_fields.includes(field) && !fields.has(field)) {
+        if (!required.has(field) && !fields.has(field)) {
           retain?.(ENTRY_BYTES);
           fields.add(field);
         }
+    }
   for (const entity of entities)
     if (entity.type === type)
       for (const held of [
@@ -639,22 +599,17 @@ export const laterItemFields = (
   return fields;
 };
 
-/** A write's answer body from its recorded response: the entity or identity rendered in, nothing, or the recorded body; optional fields show only when written. */
 export const writtenResponse = (
   response: WriteResponse,
   recorded: JsonValue | undefined,
   written: {
     readonly fields: JsonObject | undefined;
     readonly id: string;
-    /** Generated clocks keep the response's spelling independently of the stored entity's. */
     readonly clocks?: readonly string[];
-    /** Members the call sent, which the answer shows as stored. */
     readonly sent?: readonly string[];
-    /** Pointers into the entity to values the recorded answer had not loaded, which the answer keeps as recorded. */
     readonly unloaded?: readonly string[];
   },
   optional: readonly string[] = [],
-  /** Fields only later reads showed, which the answer leaves out when the entity does not hold them. */
   later: ReadonlySet<string> = new Set(),
 ): Applied<JsonValue | undefined> => {
   if (response.shape === "empty") return ok(undefined);
@@ -675,8 +630,9 @@ export const writtenResponse = (
   if (!isObject(shown) || written.fields === undefined)
     return err("The recorded response does not carry the entity.");
   const held = (field: string) => Object.hasOwn(written.fields!, field);
+  const optionalNames = optional.length ? new Set(optional) : undefined;
   const missing = Object.keys(shown).filter(
-    (field) => !held(field) && !optional.includes(field) && !later.has(field),
+    (field) => !held(field) && !optionalNames?.has(field) && !later.has(field),
   );
   if (missing.length > 0)
     return err(
@@ -686,21 +642,19 @@ export const writtenResponse = (
     ...Object.keys(shown).filter(held),
     ...optional.filter((field) => !Object.hasOwn(shown, field) && held(field)),
   ];
+  const sent = written.sent?.length ? new Set(written.sent) : undefined;
+  const clocks = written.clocks?.length ? new Set(written.clocks) : undefined;
   const entity = Object.fromEntries(
     fields.map((field): [string, JsonValue] => {
       const value = ownMember(written.fields!, field)!;
       const answered = ownMember(shown, field);
-      // An answer spells an empty list or map the call did not send as its recording did.
       if (
         answered !== undefined &&
-        written.sent?.includes(field) !== true &&
+        !sent?.has(field) &&
         emptySpellings(answered, value)
       )
         return [field, answered];
-      const clock =
-        written.clocks?.includes(field) === true
-          ? readClock(answered)
-          : undefined;
+      const clock = clocks?.has(field) ? readClock(answered) : undefined;
       return [
         field,
         clock === undefined ? value : respellClock(value, clock.format),
@@ -712,7 +666,6 @@ export const writtenResponse = (
       const tokens = jsonPointerTokens(path);
       const kept = memberAt(shown, tokens);
       if (kept !== undefined) return updateMemberAt(rendered, tokens, kept);
-      // A member the answer left out of an object it showed stays out.
       return isObject(memberAt(shown, tokens.slice(0, -1)))
         ? updateMemberAt(rendered, tokens, undefined)
         : rendered;
@@ -722,7 +675,6 @@ export const writtenResponse = (
   return ok(replaceAt(recorded, pointer, answer));
 };
 
-/** The value under these member names, nested objects included. */
 const memberAt = (
   value: JsonValue | undefined,
   tokens: readonly string[],
@@ -732,7 +684,6 @@ const memberAt = (
     value,
   );
 
-/** Update an existing object member, removing it when the value is undefined. */
 const updateMemberAt = (
   object: JsonObject,
   tokens: readonly string[],
@@ -751,7 +702,6 @@ const updateMemberAt = (
     : object;
 };
 
-/** The shared bulk renderer: fixed acknowledgements, or one first-template element per written entity, each with the single answer's optional and later fields. */
 export const writtenBulkResponse = (
   response: WriteResponse,
   recorded: JsonValue | undefined,
@@ -783,7 +733,6 @@ export const writtenBulkResponse = (
   return ok(elements);
 };
 
-/** An entity with updated fields: view-specific values of the fields that changed give way to the new values, and it cites no records. */
 export const updatedEntity = (
   entity: StateEntity,
   fields: JsonObject,
@@ -793,7 +742,6 @@ export const updatedEntity = (
       (field) => !same(ownMember(entity.fields, field), fields[field]),
     ),
   );
-  // Written values are no longer the ones the cited records show.
   return {
     ...entity,
     fields,

@@ -12,7 +12,7 @@ const cases = [
   {
     name: "matching wildcard",
     exports: { "./*": "./*.cjs" },
-    status: "unavailable",
+    status: "resolved",
     possibleOwner: true,
     nodeAllowed: true,
   },
@@ -69,8 +69,6 @@ cliTest.for(
       "oracle.cjs":
         'const {createRequire}=require("node:module");const loader=createRequire(require("node:path").join(__dirname,"a/main.cjs"));try{console.log(JSON.stringify({path:loader.resolve("fixture/window").split(require("node:path").sep).join("/")}));}catch(error){console.log(JSON.stringify({code:error.code}));}',
     });
-    // This authored control asks the native resolver for a path; it never
-    // executes the Electron source whose ownership is under analysis.
     const oracle = await runNodeJsonControl(root, "oracle.cjs");
     expect(oracle).toEqual(
       nodeAllowed

@@ -37,7 +37,8 @@ const region = (
   role: MediaAssetRegion["role"],
   offset: number,
   length: number,
-): MediaAssetRegion => ({ path, role, index: 0, offset, length });
+  index = 0,
+): MediaAssetRegion => ({ path, role, index, offset, length });
 
 /**
  * Admit one more listed region against `artifact_limits.media_asset.
@@ -58,32 +59,21 @@ export const admitMediaAssetRegions = (
       requiredValue,
     );
 };
-/**
- * OpusTags vendor bytes delivered inline as the root `vendor` fact. This is a
- * delivery bound, not an admission: a longer vendor is omitted from the root
- * with a limitation and stays complete in the extractable comment pages.
- */
 const MAX_VENDOR_BYTES = 4096;
-/**
- * `sizeof(XMA2WAVEFORMATEX)` in the public xma2defs.h: an 18-byte
- * WAVEFORMATEX whose cbSize is 34, followed by the XMA2 fields.
- */
 const XMA2_FMT_READ_BYTES = 52;
 const XMA2WAVEFORMATEX_EXTRA_BYTES = 34;
-/** WAVEFORMATEX through cbSize. */
 const WAVEFORMATEX_BYTES = 18;
 
 const OPUS_TAGS = Buffer.from("OpusTags", "latin1");
 const OPUS_HEAD_BYTES = 19;
-// Two stream counts and at most one index per output channel (an octet).
 const MAX_INDEXED_OPUS_HEAD_BYTES = OPUS_HEAD_BYTES + 2 + 0xff;
 const TAGS_PREFIX_LIMIT = 12 + MAX_VENDOR_BYTES;
 
 /** RFC 3533 header_type bits. */
 const OGG_CONTINUED_PACKET = 0x01;
 const OGG_BEGINNING_OF_STREAM = 0x02;
+const OGG_END_OF_STREAM = 0x04;
 
-/** A page that ends past the file, with the end it declares when known. */
 interface OggPageCutOff {
   readonly kind: "truncated";
   readonly requiredEnd: number;
@@ -100,16 +90,14 @@ interface OggPageRecord {
   readonly sequence: number;
   readonly serial: number;
   readonly headerType: number;
+  readonly granule: bigint;
   readonly offset: number;
   readonly length: number;
-  /** Start of the page payload, which is the start of its first packet. */
   readonly packetOffset: number;
-  /** Bytes of the first packet (or continuation) on this page. */
   readonly packetLength: number;
-  /** The first packet does not end on this page: every lacing value is 255. */
   readonly continues: boolean;
-  /** Payload bytes after the first packet ends: further packets on the page. */
-  readonly bytesAfterFirstPacket: number;
+  /** A further lacing entry starts another packet, even when it is empty. */
+  readonly startsAnotherPacket: boolean;
 }
 
 type ReadBoundedRange = (
@@ -117,7 +105,6 @@ type ReadBoundedRange = (
   length: number,
 ) => Promise<Buffer | "truncated">;
 
-/** One Ogg page's capture header and segment payload extent, read by position. */
 const readOggPage = async (
   readRange: ReadBoundedRange,
   at: number,
@@ -139,13 +126,14 @@ const readOggPage = async (
   let payloadBytes = 0;
   let firstPacketBytes = 0;
   let firstPacketEnded = false;
+  let startsAnotherPacket = false;
   for (let index = 0; index < segments; index++) {
     const lacing = segmentTable[index]!;
     payloadBytes += lacing;
     if (!firstPacketEnded) {
       firstPacketBytes += lacing;
       if (lacing < 255) firstPacketEnded = true;
-    }
+    } else startsAnotherPacket = true;
   }
   const headerLength = 27 + segments;
   const length = headerLength + payloadBytes;
@@ -155,12 +143,13 @@ const readOggPage = async (
     sequence,
     serial,
     headerType,
+    granule: fields.i64(6),
     offset: at,
     length,
     packetOffset: at + headerLength,
     packetLength: firstPacketBytes,
     continues: !firstPacketEnded,
-    bytesAfterFirstPacket: payloadBytes - firstPacketBytes,
+    startsAnotherPacket,
   };
 };
 
@@ -170,7 +159,16 @@ const opusIndexedRouting = (
   packetOffset: number,
   channelCount: number,
   mappingFamily: number,
+  limitations: string[],
 ): Pick<OggOpusMetadata, "channel_mapping_table"> => {
+  // RFC 7845 sections 5.1 and 5.1.1. Preserve the declared routing even
+  // when it cannot describe a usable output configuration.
+  if (channelCount === 0)
+    limitations.push("OpusHead declares zero output channels.");
+  if (mappingFamily === 0 && channelCount > 2)
+    limitations.push("OpusHead family 0 only supports mono or stereo.");
+  if (mappingFamily === 1 && channelCount > 8)
+    limitations.push("OpusHead family 1 supports at most eight channels.");
   if (mappingFamily !== 1 && mappingFamily !== 2 && mappingFamily !== 255)
     return {};
   const mapStart = OPUS_HEAD_BYTES + 2;
@@ -181,23 +179,37 @@ const opusIndexedRouting = (
       "the OpusHead packet ends before its channel mapping table is complete",
       packetOffset + packet.length,
     );
+  const streams = packet[OPUS_HEAD_BYTES]!;
+  const coupled = packet[OPUS_HEAD_BYTES + 1]!;
+  const decoded = streams + coupled;
+  const indices = [...packet.subarray(mapStart, mapEnd)];
+  if (streams === 0) limitations.push("OpusHead declares zero streams.");
+  if (coupled > streams)
+    limitations.push("OpusHead has more coupled streams than total streams.");
+  if (decoded > 255) limitations.push("OpusHead exceeds 255 decoded channels.");
+  // Repeated indices are permitted and 255 denotes silence.
+  const invalid = indices.findIndex(
+    (index) => index !== 255 && index >= decoded,
+  );
+  if (invalid !== -1)
+    limitations.push(
+      `OpusHead output ${String(invalid)} selects index ${String(indices[invalid])} but the decoded channel count is ${String(decoded)}.`,
+    );
   return {
     channel_mapping_table: {
-      stream_count: packet[OPUS_HEAD_BYTES]!,
-      coupled_stream_count: packet[OPUS_HEAD_BYTES + 1]!,
-      output_channel_map: [...packet.subarray(mapStart, mapEnd)],
+      stream_count: streams,
+      coupled_stream_count: coupled,
+      output_channel_map: indices,
     },
   };
 };
 
-/** Ogg Opus: OpusHead / OpusTags pages and remaining examined pages. */
 export const oggOpusLayout = async (
   header: Buffer,
   fileSize: number,
   read: AssetRead,
   limits: MediaAssetReaderLimits,
 ): Promise<MediaAssetLayout<OggOpusMetadata>> => {
-  /** Read a bounded range by position without growing a prefix buffer across pages. */
   const readRange: ReadBoundedRange = async (offset, length) => {
     if (length <= 0) return Buffer.alloc(0);
     if (offset + length > fileSize) return "truncated";
@@ -207,9 +219,21 @@ export const oggOpusLayout = async (
     return bytes.length < length ? "truncated" : bytes;
   };
 
-  const pages: OggPageRecord[] = [];
+  const serials: number[] = [];
+  const pageSequences: number[] = [];
+  const regions: MediaAssetRegion[] = [];
+  const retainPage = (page: OggPageRecord): number => {
+    const { offset, length, serial, sequence } = page;
+    const index = serials.length;
+    const path = `pages/${String(index)}.bin`;
+    serials.push(serial);
+    pageSequences.push(sequence);
+    regions.push(region(path, "ogg-page", offset, length, index));
+    return offset + length;
+  };
   const tagsPrefixChunks: Buffer[] = [];
   let tagsPrefixBytes = 0;
+  let headPage: OggPageRecord | undefined;
   let headPacket: Buffer | undefined;
   const limitations: string[] = [];
   let at = 0;
@@ -217,14 +241,14 @@ export const oggOpusLayout = async (
   let lastCommentPage: OggPageRecord | undefined;
   let tagsComplete = false;
   let otherStreamPages = 0;
-  let secondPacketNotTags = false;
+  let brokenHeader = false;
   while (at < fileSize) {
-    admitMediaAssetRegions(pages.length + 1, limits);
+    admitMediaAssetRegions(serials.length + 1, limits);
     const page = await readOggPage(readRange, at, fileSize);
     if (page === "malformed")
       throw malformed(
         "ogg-opus",
-        pages.length === 0
+        headPage === undefined
           ? "Ogg capture pattern is missing or version is not 0"
           : "Ogg page capture pattern is missing or version is not 0",
         at,
@@ -234,7 +258,7 @@ export const oggOpusLayout = async (
       break;
     }
 
-    if (pages.length === 0) {
+    if (headPage === undefined) {
       const headBytes = await readRange(
         page.packetOffset,
         Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
@@ -243,37 +267,67 @@ export const oggOpusLayout = async (
         cutOff = { kind: "truncated", requiredEnd: page.offset + page.length };
         break;
       }
+      headPage = page;
       headPacket = headBytes;
-      pages.push(page);
-      at = page.offset + page.length;
+      at = retainPage(page);
+      if (page.granule !== 0n)
+        limitations.push("The OpusHead granule position must be zero.");
+      // A later page cannot establish the second packet if the first
+      // packet is still open or another packet already began here.
+      if (page.continues || page.startsAnotherPacket) {
+        limitations.push(
+          page.continues
+            ? "OpusHead continues beyond its page; OpusTags was not located."
+            : "Another packet starts on the OpusHead page; later pages were not interpreted as OpusTags.",
+        );
+        brokenHeader = true;
+        break;
+      }
+      if ((page.headerType & OGG_CONTINUED_PACKET) !== 0) {
+        limitations.push("OpusHead is marked as continuing a previous packet.");
+        brokenHeader = true;
+        break;
+      }
+      if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
+        limitations.push("The stream ends on OpusHead before OpusTags.");
+        brokenHeader = true;
+        break;
+      }
       continue;
     }
 
     // RFC 3533 multiplexing: pages of other logical streams may sit between
     // the Opus stream's header pages. opusfile skips them while it waits for
     // OpusTags from the OpusHead serial; they are listed as pages here.
-    if (page.serial !== pages[0]!.serial) {
+    if (page.serial !== headPage.serial) {
       otherStreamPages += 1;
-      pages.push(page);
-      at = page.offset + page.length;
+      at = retainPage(page);
       continue;
     }
 
-    // Check packet continuity before reading any of the next page's payload.
-    if (lastCommentPage !== undefined) {
-      if ((page.headerType & OGG_CONTINUED_PACKET) === 0) {
-        limitations.push(
-          `The page at offset ${String(page.offset)} does not set the continued-packet flag for OpusTags.`,
-        );
-        break;
-      }
-      const expectedSequence = (lastCommentPage.sequence + 1) >>> 0;
-      if (page.sequence !== expectedSequence) {
-        limitations.push(
-          `OpusTags expected Ogg page sequence ${String(expectedSequence)} but found ${String(page.sequence)} at offset ${String(page.offset)}.`,
-        );
-        break;
-      }
+    const previous = lastCommentPage ?? headPage;
+    const expectedSequence = (previous.sequence + 1) >>> 0;
+    if (page.sequence !== expectedSequence) {
+      limitations.push(
+        `OpusTags expected Ogg page sequence ${String(expectedSequence)} but found ${String(page.sequence)} at offset ${String(page.offset)}.`,
+      );
+      brokenHeader = true;
+      break;
+    }
+    if ((page.headerType & OGG_BEGINNING_OF_STREAM) !== 0) {
+      limitations.push("Unexpected beginning-of-stream flag on OpusTags.");
+      brokenHeader = true;
+      break;
+    }
+    const continued = (page.headerType & OGG_CONTINUED_PACKET) !== 0;
+    if (continued !== (lastCommentPage !== undefined)) {
+      limitations.push(
+        continued
+          ? "The first OpusTags page has a continued-packet flag."
+          : `The page at offset ${String(page.offset)} does not set the continued-packet flag for OpusTags.`,
+      );
+      brokenHeader = true;
+      break;
     }
     const prefixLength =
       lastCommentPage === undefined && page.packetLength < OPUS_TAGS.length
@@ -294,7 +348,7 @@ export const oggOpusLayout = async (
         !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
     ) {
       // RFC 7845 section 3 requires OpusTags as the stream's second packet.
-      secondPacketNotTags = true;
+      brokenHeader = true;
       limitations.push(
         `The Opus stream's second packet, on the page at offset ${String(page.offset)}, is not OpusTags; no comment header was read.`,
       );
@@ -305,15 +359,25 @@ export const oggOpusLayout = async (
       tagsPrefixBytes += chunk.length;
     }
     lastCommentPage = page;
-    pages.push(page);
-    at = page.offset + page.length;
+    at = retainPage(page);
+    if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
+      limitations.push(
+        page.continues
+          ? "The stream ends inside OpusTags; no continuation was read."
+          : "The stream ends on OpusTags; later bytes are not its audio.",
+      );
+      brokenHeader = true;
+      if (page.continues) break;
+    }
     if (!page.continues) {
+      if (page.granule !== 0n)
+        limitations.push("The final OpusTags granule position must be zero.");
       tagsComplete = true;
       break;
     }
   }
 
-  if (pages.length === 0) {
+  if (headPage === undefined) {
     if (cutOff !== undefined)
       throw truncatedInput("ogg-opus", "the first Ogg page is cut off", {
         offset: 0,
@@ -322,17 +386,8 @@ export const oggOpusLayout = async (
     throw malformed("ogg-opus", "no Ogg pages were read", 0);
   }
   let truncated = cutOff !== undefined;
-  // RFC 7845 section 3: OpusHead is alone on its page, and the audio data
-  // begins on a fresh page after OpusTags. Bytes that break this are not read
-  // as header fields; they are named here.
-  const headPage = pages[0]!;
-  if (headPage.continues || headPage.bytesAfterFirstPacket > 0)
-    limitations.push(
-      "The OpusHead page carries more than the single OpusHead packet RFC 7845 allows; only the OpusHead packet was read.",
-    );
-  // Completing OpusTags ends the walk immediately after retaining that page.
   const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
-  if (lastTagsPage !== undefined && lastTagsPage.bytesAfterFirstPacket > 0)
+  if (lastTagsPage?.startsAnotherPacket === true)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
     );
@@ -351,7 +406,6 @@ export const oggOpusLayout = async (
     !truncated &&
     at >= fileSize
   )
-    // A finished page still declared packet continuation past EOF.
     truncated = true;
 
   if (
@@ -381,8 +435,6 @@ export const oggOpusLayout = async (
 
   let vendor: string | null = null;
   if (tagsComplete) {
-    // Only the packet prefix that holds the vendor is assembled; comment
-    // payloads, which may be large pictures, stay in their page regions.
     const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);
     if (tagsPrefix.length < 12)
       limitations.push(
@@ -413,20 +465,13 @@ export const oggOpusLayout = async (
   }
 
   const pageEnd = at;
-  const regions: MediaAssetRegion[] = pages.map((page, index) => ({
-    path: `pages/${String(index)}.bin`,
-    role: "ogg-page" as const,
-    index,
-    offset: page.offset,
-    length: page.length,
-  }));
   let declaredEnd = pageEnd;
   // RFC 7845 requires an OpusTags packet; a file that ends before it holds
   // an incomplete header, not a complete stream.
   const endedBeforeTags =
     !truncated &&
     lastCommentPage === undefined &&
-    !secondPacketNotTags &&
+    !brokenHeader &&
     at >= fileSize;
   if (endedBeforeTags) {
     truncated = true;
@@ -441,15 +486,10 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
-  } else if (tagsComplete && pageEnd < fileSize) {
-    // Bytes after the identification/comment pages are the opaque audio stream.
-    regions.push({
-      path: "audio.bin",
-      role: "ogg-page",
-      index: pages.length,
-      offset: pageEnd,
-      length: fileSize - pageEnd,
-    });
+  } else if (tagsComplete && !brokenHeader && pageEnd < fileSize) {
+    const length = fileSize - pageEnd;
+    const index = serials.length;
+    regions.push(region("audio.bin", "ogg-page", pageEnd, length, index));
     declaredEnd = fileSize;
   }
   const fitted = fitRegions("ogg-opus", regions, fileSize, declaredEnd);
@@ -463,8 +503,8 @@ export const oggOpusLayout = async (
   return {
     metadata: {
       kind: "ogg-opus",
-      serials: pages.map((page) => page.serial),
-      page_sequences: pages.map((page) => page.sequence),
+      serials,
+      page_sequences: pageSequences,
       channel_count: channelCount,
       pre_skip: preSkip,
       input_sample_rate: inputSampleRate,
@@ -475,32 +515,27 @@ export const oggOpusLayout = async (
         headPage.packetOffset,
         channelCount,
         mappingFamily,
+        limitations,
       ),
       vendor,
-      pages_read: pages.length,
+      pages_read: serials.length,
       extent_check: extent,
     },
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
-    regionsExamined: tagsComplete && !truncated ? "complete" : "unknown",
+    regionsExamined:
+      tagsComplete && !brokenHeader && !truncated ? "complete" : "unknown",
   };
 };
 
-/**
- * A FourCC is four arbitrary bytes. Entry paths use it only when it is
- * alphanumeric after trailing spaces, so a crafted ID cannot add separators,
- * dot segments or control characters; the exact ID stays in `chunks[].id`.
- */
 const chunkFileSuffix = (id: string): string => {
   const trimmed = id.replace(/ +$/u, "");
   return /^[A-Za-z0-9]{1,4}$/u.test(trimmed) ? trimmed : "bin";
 };
 
-/** A FourCC for messages, with non-printable bytes escaped. */
 const chunkLabel = (id: string): string =>
   JSON.stringify(id).slice(1, -1) || "chunk";
 
-/** RIFF WAVE XMA2: chunk table and declared fmt / XMA2 fields. */
 export const riffXma2Layout = async (
   header: Buffer,
   fileSize: number,
@@ -508,7 +543,6 @@ export const riffXma2Layout = async (
   limits: MediaAssetReaderLimits,
 ): Promise<MediaAssetLayout<RiffXma2Metadata>> => {
   let buffer = header;
-  /** Extend only through `end`; never fill opaque chunk payloads. */
   const ensure = async (end: number): Promise<Buffer> => {
     if (buffer.length >= end || buffer.length >= fileSize) return buffer;
     const more = await read(
@@ -518,7 +552,6 @@ export const riffXma2Layout = async (
     buffer = Buffer.concat([buffer, more]);
     return buffer;
   };
-  /** Read a bounded range by position without requiring prior bytes in buffer. */
   const readRange = async (
     offset: number,
     length: number,
@@ -555,7 +588,8 @@ export const riffXma2Layout = async (
   const declaredEnd = 8 + riffDeclaredSize;
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
-  const completeChunks: RiffXma2Metadata["chunks"] = [];
+  const regions: MediaAssetRegion[] = [];
+  let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
   const limitations: string[] = [];
@@ -571,18 +605,8 @@ export const riffXma2Layout = async (
     const dataAt = at + 8;
     const payloadEnd = dataAt + size;
     const alignedEnd = payloadEnd + (size & 1);
-    const chunk = { id, offset: dataAt, length: size };
-    chunks.push(chunk);
-    if (payloadEnd <= containerEnd && alignedEnd > containerEnd) {
-      // Writers commonly omit the pad byte after an odd-sized final chunk.
-      // The chunk's own bytes are all present, so it stays listed.
-      completeChunks.push(chunk);
-      limitations.push(
-        `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} has an odd size and ends at the RIFF form end ${String(containerEnd)} without its pad byte.`,
-      );
-      at = payloadEnd;
-      break;
-    }
+    if (chunks.length > 0 && id === "fmt ") laterFmt++;
+    chunks.push({ id, offset: dataAt, length: size });
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -590,7 +614,16 @@ export const riffXma2Layout = async (
       );
       break;
     }
-    completeChunks.push(chunk);
+    const index = regions.length;
+    const path = `chunks/${String(index)}.${chunkFileSuffix(id)}`;
+    regions.push(region(path, "riff-chunk", dataAt, size, index));
+    if (alignedEnd > containerEnd) {
+      limitations.push(
+        `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} has an odd size and ends at the RIFF form end ${String(containerEnd)} without its pad byte.`,
+      );
+      at = payloadEnd;
+      break;
+    }
     at = alignedEnd;
   }
   if (at < containerEnd && at + 8 > containerEnd) {
@@ -600,15 +633,12 @@ export const riffXma2Layout = async (
     );
   }
 
-  // Recognition claims only a WAVE whose first chunk is `fmt `; this is that
-  // chunk. Like FFmpeg's wavdec, a later fmt chunk is not interpreted.
   const fmt = chunks[0];
   if (fmt?.id !== "fmt ")
     throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
-  const laterFmt = chunks.slice(1).filter((chunk) => chunk.id === "fmt ");
-  if (laterFmt.length > 0)
+  if (laterFmt > 0)
     limitations.push(
-      `${String(laterFmt.length)} further fmt chunk(s) follow the first; only the first was interpreted.`,
+      `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,
     );
   const fmtRead = Math.min(fmt.length, XMA2_FMT_READ_BYTES);
   const fmtCutOff = () =>
@@ -647,8 +677,14 @@ export const riffXma2Layout = async (
   const avgBytesPerSec = fmtFields.u32(8);
   const blockAlign = fmtFields.u16(12);
   const bitsPerSample = fmtFields.u16(14);
-  // A 16-byte PCMWAVEFORMAT-style fmt has no cbSize: unknown, not zero.
   const extraBytes = fmtRead >= WAVEFORMATEX_BYTES ? fmtFields.u16(16) : null;
+  const extraBytesAvailable = fmt.length - WAVEFORMATEX_BYTES;
+  if (extraBytes !== null && extraBytes > extraBytesAvailable) {
+    incompleteFraming = true;
+    limitations.push(
+      `RIFF fmt cbSize declares ${String(extraBytes)} extra bytes. The chunk holds ${String(extraBytesAvailable)} extra bytes.`,
+    );
+  }
   const hasXma2Fields =
     fmtRead >= XMA2_FMT_READ_BYTES &&
     extraBytes !== null &&
@@ -673,13 +709,24 @@ export const riffXma2Layout = async (
       }
     : null;
 
-  const regions: MediaAssetRegion[] = completeChunks.map((chunk, index) => ({
-    path: `chunks/${String(index)}.${chunkFileSuffix(chunk.id)}`,
-    role: "riff-chunk" as const,
-    index,
-    offset: chunk.offset,
-    length: chunk.length,
-  }));
+  // Keep the original fmt fields and byte coverage independent of whether
+  // the declared stream geometry and playback interval are usable.
+  if (channels === 0) limitations.push("WAVE fmt declares zero channels.");
+  if (samplesPerSec === 0)
+    limitations.push("WAVE fmt declares a zero sample rate.");
+  if (xma2 !== null) {
+    const streams = xma2.num_streams;
+    if (streams === 0) limitations.push("XMA2 declares zero streams.");
+    else if (channels < streams || channels > 2 * streams)
+      limitations.push(
+        `XMA2 declares ${String(channels)} channels across ${String(streams)} streams, each carrying one or two channels.`,
+      );
+    if (xma2.play_begin > xma2.samples_encoded)
+      limitations.push("XMA2 playback starts beyond the encoded samples.");
+    else if (xma2.play_begin + xma2.play_length > xma2.samples_encoded)
+      limitations.push("XMA2 playback ends beyond the encoded samples.");
+  }
+
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);
   const allLimitations = [...limitations, ...fitted.limitations];
   const extent: AssetExtent = incompleteFraming ? "truncated" : fitted.extent;
@@ -705,33 +752,12 @@ export const riffXma2Layout = async (
   };
 };
 
-/**
- * The fixed Bink header through the audio track count. Layout as read by
- * FFmpeg's demuxer (libavformat/bink.c `read_header`): signature, file size
- * minus 8, frame count, largest frame size, an unnamed word, width, height,
- * frame-rate numerator and denominator, video flags, audio track count.
- */
 const BINK2_FIXED_HEADER_BYTES = 44;
-/**
- * Revisions FFmpeg's probe accepts for `KB2`. Revisions `i`, `j` and `k`
- * carry one further word after the audio track count; for any other byte the
- * position of the tables that follow is unknown.
- */
 const BINK2_KNOWN_REVISIONS = new Set("adfghijk");
 const BINK2_EXTRA_WORD_REVISIONS = new Set("ijk");
-/**
- * Audio track count FFmpeg rejects above as an invalid header
- * (`BINK_MAX_AUDIO_TRACKS`); each track adds 12 table bytes.
- */
 const BINK_MAX_AUDIO_TRACKS = 256;
-/**
- * Video flag bits after which vgmstream (src/meta/bik.c) reads further header
- * words (6 or 12 16-bit values) before the audio tables, and FFmpeg reads
- * none. The references disagree, so the table position stays unknown.
- */
 const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
 
-/** Bink 2: header fields, audio track tables and the frame-offset table. */
 export const bink2Layout = (
   header: Buffer,
   fileSize: number,
@@ -764,7 +790,6 @@ export const bink2Layout = (
       `Bink header declares ${String(audioTrackCount)} audio tracks; Bink demuxers accept at most ${String(BINK_MAX_AUDIO_TRACKS)}`,
       40,
     );
-  // The size field stores the file size minus 8.
   const declaredEnd = declaredSizeField + 8;
   const known =
     revisionChar !== null && BINK2_KNOWN_REVISIONS.has(revisionChar);
@@ -792,8 +817,6 @@ export const bink2Layout = (
     (revisionChar !== null && BINK2_EXTRA_WORD_REVISIONS.has(revisionChar)
       ? 4
       : 0);
-  // Per track: max decoded size words, then (sample rate, flags) pairs, then
-  // track IDs, each as one 32-bit word per track.
   const tracksEnd = tracksOffset + 12 * audioTrackCount;
   if (unplaced !== undefined || tracksEnd > declaredEnd) {
     const fitted = fitRegions("bink2", [], fileSize, declaredEnd);
@@ -831,7 +854,6 @@ export const bink2Layout = (
     };
   });
   const tableOffset = tracksEnd;
-  // frame_count + 1 offsets; a u32 count keeps this a safe integer.
   const tableBytes = (frameCount + 1) * 4;
   const framesOffset = tableOffset + tableBytes;
   const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
@@ -866,7 +888,6 @@ export const bink2Layout = (
   };
 };
 
-/** Vulkan pipeline cache VersionOne header; body is opaque. */
 export const vulkanPipelineCacheLayout = (
   header: Buffer,
   fileSize: number,

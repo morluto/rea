@@ -1,4 +1,5 @@
 import { appendToMapList } from "./appendToMapList.js";
+import { sameOrderedStrings } from "./canonicalOrdering.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import {
@@ -93,7 +94,6 @@ export const compareDimensions = (
   });
 };
 
-/** An empty undeclared facet is not evidence of observed absence. */
 const facetLimitations = (
   snapshot: FunctionSnapshot,
   dimension: DimensionName,
@@ -246,7 +246,6 @@ const compareStringsAndNames = (
         names_and_literals: rightNames,
       },
       ...context,
-      // Names that cannot be placed in the function leave the side's count unknown.
       leftCount:
         leftNames === null ? null : leftStrings.length + leftNames.length,
       rightCount:
@@ -254,33 +253,33 @@ const compareStringsAndNames = (
       textDelta: null,
       limitations,
     });
-  if (stringFacts.changed)
-    return result("changed", [
-      ...stringFacts.limitations,
-      ...(leftNamesAndLiterals === null || rightNamesAndLiterals === null
-        ? [
-            "Reference source locations could not be normalized to function offsets.",
-          ]
-        : []),
-      ...(complete
-        ? []
-        : [
-            "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
-          ]),
-    ]);
-  if (leftNamesAndLiterals === null || rightNamesAndLiterals === null)
-    return unresolvedDimension({
+  const missingLocations =
+    "Reference source locations could not be normalized to function offsets.";
+  const coverageLimitations = complete
+    ? []
+    : [
+        "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
+      ];
+  const unresolved = (limitations: readonly string[]) =>
+    unresolvedDimension({
       dimension: "strings_names",
       links: context.links,
       leftCount: null,
       rightCount: null,
-      limitations: [
-        "Reference source locations could not be normalized to function offsets.",
-      ],
+      limitations,
     });
+  if (stringFacts.changed)
+    return result("changed", [
+      ...stringFacts.limitations,
+      ...(leftNamesAndLiterals === null || rightNamesAndLiterals === null
+        ? [missingLocations]
+        : []),
+      ...coverageLimitations,
+    ]);
+  if (leftNamesAndLiterals === null || rightNamesAndLiterals === null)
+    return unresolved([missingLocations]);
   if (!sameComparisonValues(leftNamesAndLiterals, rightNamesAndLiterals))
     return result("changed", stringFacts.limitations);
-  // A retained literal differs only when the opposite dossier establishes its absence.
   if (swiftLiteralSitesConflict(left, right)) {
     const leftAll = nameAndSwiftProjection(left);
     const rightAll = nameAndSwiftProjection(right);
@@ -291,22 +290,10 @@ const compareStringsAndNames = (
     )
       return result("changed", stringFacts.limitations, leftAll, rightAll);
   }
-  const limitations = [
-    ...stringFacts.limitations,
-    ...(complete
-      ? []
-      : [
-          "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
-        ]),
-  ];
-  if (limitations.length === 0) return result("unchanged");
-  return unresolvedDimension({
-    dimension: "strings_names",
-    links: context.links,
-    leftCount: null,
-    rightCount: null,
-    limitations,
-  });
+  const limitations = [...stringFacts.limitations, ...coverageLimitations];
+  return limitations.length === 0
+    ? result("unchanged")
+    : unresolved(limitations);
 };
 
 type ReferencedStringFact = ReturnType<
@@ -351,7 +338,6 @@ const compareReferencedStrings = (
       continue;
     }
     if (leftRows === undefined || rightRows === undefined) {
-      // Only an unlocated row on the missing side could occupy this offset.
       const missingSideHasUnlocated =
         leftRows === undefined ? leftUnlocated : rightUnlocated;
       if (missingSideHasUnlocated)
@@ -395,12 +381,10 @@ const compareReferencedStrings = (
       limitations.add(
         `Typed string metadata is unavailable at source offset ${offset}.`,
       );
-    if (leftRow.content === null || rightRow.content === null) {
-      if (leftRow.content !== null || rightRow.content !== null)
-        limitations.add(
-          `Referenced string content is unavailable on one side at source offset ${offset}.`,
-        );
-    }
+    if ((leftRow.content === null) !== (rightRow.content === null))
+      limitations.add(
+        `Referenced string content is unavailable on one side at source offset ${offset}.`,
+      );
   }
   return { changed, limitations: [...limitations] };
 };
@@ -458,10 +442,7 @@ const sameMultiset = (
 ): boolean => {
   const leftValues = [...left].sort();
   const rightValues = [...right].sort();
-  return (
-    leftValues.length === rightValues.length &&
-    leftValues.every((value, index) => value === rightValues[index])
-  );
+  return sameOrderedStrings(leftValues, rightValues);
 };
 
 const relationshipDimension = (

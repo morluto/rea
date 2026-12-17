@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { fc, it as fcIt } from "@fast-check/vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   carriesTargetContentMarker,
   encodeToolResult,
   errorTextWireBytes,
+  mcpResultStringAllowance,
+  MCP_RESULT_STRING_LIMIT,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
 
@@ -18,10 +22,10 @@ describe("MCP result encoding budget", () => {
   it.each([
     { result: ["中文", "😀", "\ud800", '"\\\n'] },
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
+    { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
   ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {
-    const expected = Buffer.byteLength(
-      JSON.stringify(projectedResult(candidate)),
-    );
+    const wire = JSON.stringify(projectedResult(candidate));
+    const expected = Buffer.byteLength(wire);
     const encoded = encodeToolResult(candidate, expected);
     if (!encoded.ok) throw new Error("Expected complete encoding");
     expect(encoded.text).toBe(JSON.stringify(candidate));
@@ -29,6 +33,7 @@ describe("MCP result encoding budget", () => {
     expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
       ok: false,
       bytesAtLeast: expected,
+      codeUnitsAtLeast: wire.length,
     });
   });
 
@@ -102,8 +107,6 @@ describe("MCP result encoding budget", () => {
         throw new Error("The remainder must not be read");
       },
     });
-    // Only an already-known first property is visited before exhausting the
-    // budget. The serializer's property discovery must not eagerly read values.
     expect(encodeToolResult(candidate, 1000)).toMatchObject({
       ok: false,
       constraint: "receive-buffer",
@@ -127,7 +130,39 @@ describe("error text wire size", () => {
   });
 });
 
-describe("zero-allocation escaped JSON measurement parity", () => {
+describe("reserved single-string reply allowance", () => {
+  it("projects the refused string limit as a fixed ceiling with its narrowing step", () => {
+    const error = new AnalysisResourceConstraintError(
+      "inspect_fixture",
+      "transport",
+      "The complete response exceeds REA's reserved single-string limit.",
+      { constraint: "string-length" },
+      mcpResultStringAllowance("Page the retained Evidence instead."),
+    );
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.fixedAllowance).toMatchObject({
+      name: "The MCP response single-string allowance",
+      kind: "capture",
+      limit: MCP_RESULT_STRING_LIMIT,
+      unit: "code_units",
+      narrowing: "Page the retained Evidence instead.",
+    });
+    const projected = projectAnalysisError(error);
+    expect(projected.details?.["refusal"]).toMatchObject({
+      kind: "fixed_ceiling",
+      allowance: "The MCP response single-string allowance",
+      allowance_kind: "capture",
+      limit: MCP_RESULT_STRING_LIMIT,
+      unit: "code_units",
+      narrowing: "Page the retained Evidence instead.",
+    });
+    expect(projected.remediation.action).toContain(
+      "Page the retained Evidence instead.",
+    );
+  });
+});
+
+describe("serialized fragment measurement parity", () => {
   fcIt.prop([fc.string({ unit: "binary-ascii" })])(
     "matches JSON.stringify and Buffer.byteLength across ASCII control and punctuation ranges",
     (sample) => {

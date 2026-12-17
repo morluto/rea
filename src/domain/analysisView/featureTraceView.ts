@@ -12,8 +12,13 @@ import {
   applicationFeatureTraceResultSchema,
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
-import { boundedViewMessages } from "./analysisViewCoverage.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import {
+  boundedViewLimitations,
+  boundedViewMessages,
+} from "./analysisViewCoverage.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -28,7 +33,7 @@ import {
   javascriptFactBasis,
   javascriptFactBasisSchema,
 } from "./javascriptModuleReferences.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "trace_application_feature" as const;
 const trace = applicationFeatureTraceResultSchema.shape;
@@ -90,7 +95,6 @@ const handoffsRequestSchema = z.strictObject({
   collection: z.literal("native_handoffs"),
 });
 
-/** Page one collection of a completed feature trace in its retained order. */
 export const featureTraceViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -104,7 +108,6 @@ export const featureTraceViewRequestSchema = z.discriminatedUnion(
 
 type FeatureTraceViewRequest = z.output<typeof featureTraceViewRequestSchema>;
 
-/** Compact node identity and support; full observations are opt-in. */
 const featureTraceNodeRowSchema = applicationNodeSchema
   .pick({ node_id: true, kind: true, identity: true })
   .extend({
@@ -116,11 +119,6 @@ const featureTraceNodeRowSchema = applicationNodeSchema
     observations: applicationNodeSchema.shape.observations.exactOptional(),
   });
 
-/**
- * Each collection's request bound to its own rows, so a reply cannot pair one
- * collection with another's rows. Rows are the producer's exact records or the
- * compact node projection.
- */
 export const featureTraceViewCollections = {
   paths: { request: pathsRequestSchema, rows: z.array(trace.paths.element) },
   nodes: {
@@ -138,7 +136,6 @@ export const featureTraceViewCollections = {
   },
 } as const;
 
-/** Trace identity and coverage repeated with every view so selected rows stay traceable. */
 export const featureTraceViewContextSchema = z.strictObject({
   trace_id: trace.trace_id,
   source_evidence_id: trace.source_evidence_id,
@@ -153,7 +150,6 @@ export const featureTraceViewContextSchema = z.strictObject({
   evidence_links: trace.evidence_links,
 });
 
-/** Summary context adds the producer's already paged no-match discovery. */
 export const featureTraceSummarySchema = featureTraceViewContextSchema.extend({
   semantic_discovery: trace.semantic_discovery,
   limitation_count: z.int().nonnegative(),
@@ -198,8 +194,7 @@ const nodeRow = (
   ...(includeObservations ? { observations: node.observations } : {}),
 });
 
-/** One page per collection, built in its own branch so view and rows stay correlated. */
-const tracePage = <Shared extends object>(
+const tracePage = <Shared extends { readonly parent_evidence_id: string }>(
   result: ApplicationFeatureTraceResult,
   view: FeatureTraceViewRequest,
   shared: Shared,
@@ -209,13 +204,17 @@ const tracePage = <Shared extends object>(
     rows: readonly Source[],
     matches: ((row: Source) => boolean) | undefined,
     project: (row: Source) => Row,
-  ) =>
-    selectedReportView(
-      shared,
+  ) => {
+    const base = { ...shared, kind: selection.kind, view: selection };
+    const page = selectViewPageWithSingleRowFallback(
+      rows,
       selection,
-      {},
-      selectViewRows(rows, selection, matches, project),
+      { matches, project },
+      base,
+      `feature trace ${selection.collection}`,
     );
+    return ok({ ...base, ...page });
+  };
   if (view.collection === "seed_matches")
     return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
@@ -260,7 +259,6 @@ const tracePage = <Shared extends object>(
   );
 };
 
-/** Select retained trace facts without re-running traversal or changing its coverage. */
 export const projectFeatureTraceView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -278,18 +276,13 @@ export const projectFeatureTraceView = (
   if (!parsed.ok) return parsed;
   const result = parsed.value;
   const limitations = [
-    ...parent.limitations,
     ...result.limitations,
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -304,7 +297,7 @@ export const projectFeatureTraceView = (
       ...(result.semantic_discovery === undefined
         ? {}
         : { semantic_discovery: result.semantic_discovery }),
-      limitation_count: new Set(limitations).size,
+      limitation_count: new Set([...parent.limitations, ...limitations]).size,
     });
   return tracePage(result, view, { ...shared, ...context });
 };

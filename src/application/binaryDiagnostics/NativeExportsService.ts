@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeExportsPort } from "../../ports/binaryDiagnostics/NativeExportsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -12,15 +13,7 @@ import { observedFileEvidence } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_native_exports";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NativeExportsService {
-  constructor(readonly provider: NativeExportsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
-  /** Read one explicitly selected PE or ELF image's export table. */
+export class NativeExportsService extends BinaryDiagnosticService<NativeExportsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

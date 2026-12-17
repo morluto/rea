@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { requirePermissionDenial } from "../../../tests/fixtures/permissionDenial.js";
 import {
   appendFile,
@@ -26,6 +27,12 @@ import {
   exportEnvironmentBundle,
   readEnvironmentExportInputs,
 } from "./environmentExport.js";
+
+const publishedBundleReceiptSchema = z.strictObject({
+  kind: z.literal("environment-bundle-publication"),
+  directory: z.string(),
+  files: z.array(z.strictObject({ path: z.string(), bytes: z.int() })),
+});
 
 const readBundleInputs = async (root: string) => {
   const files = await writeEnvironmentServeFiles(root);
@@ -264,13 +271,9 @@ it("reports a committed bundle when final descriptor cleanup fails", async () =>
       ]),
     });
     expect(await readdir(directory)).not.toEqual([]);
-    const receipt = result.error.partialObservation;
-    if (
-      receipt === undefined ||
-      !("kind" in receipt) ||
-      receipt.kind !== "environment-bundle-publication"
-    )
-      throw new Error("Expected published bundle receipt");
+    const receipt = publishedBundleReceiptSchema.parse(
+      result.error.partialObservation,
+    );
     for (const file of receipt.files)
       expect((await readFile(join(directory, file.path))).length).toBe(
         file.bytes,
@@ -401,7 +404,6 @@ it.skipIf(process.platform === "win32")(
     const directory = join(root, "bundle");
     const original = SafeOutputTree.prototype.write;
     let writes = 0;
-    // The real host refuses the second file once the directory is read-only.
     const writer = vi
       .spyOn(SafeOutputTree.prototype, "write")
       .mockImplementation(async function (this: SafeOutputTree, ...args) {
@@ -437,7 +439,6 @@ it.skipIf(process.platform === "win32")(
 it.each([
   {
     failure: "pathless descriptor failure",
-    // A disk-full `FileHandle.write()` reports a code and syscall, no path.
     error: () =>
       Object.assign(new Error("ENOSPC: no space left on device, write"), {
         code: "ENOSPC",

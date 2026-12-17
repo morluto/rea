@@ -2,20 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * Node validates the command before anything else, so a command it refuses
- * throws synchronously and no child process exists.
- *
- * Measured on Node 24.22.1 for spawn, execFile, exec and fork:
- *
- *   spawn() / spawn(null) / spawn(undefined) -> THREW ERR_INVALID_ARG_TYPE
- *   spawn(5) / spawn(true) / spawn({})       -> THREW ERR_INVALID_ARG_TYPE
- *   spawn([])                                -> THREW ERR_INVALID_ARG_TYPE
- *   spawn("no\0de")                          -> THREW ERR_INVALID_ARG_VALUE
- *   spawn("") / execFile("") / exec("")      -> THREW ERR_INVALID_ARG_VALUE
- *   fork("")                                 -> child
- *   spawn(" ") / spawn("node")               -> child
- */
 const spawnsFor = (call: string) =>
   analyzeJavaScriptSemantics(
     `import { spawn, execFile, exec, fork } from "node:child_process";\nfunction g(command, args) { ${call}; }`,
@@ -74,11 +60,6 @@ it.each([
   expect(spawnsFor(call)).toEqual([method]);
 });
 
-/**
- * Options Node validates while normalizing the spawn, measured on Node 24.22.1.
- * Each member is checked only by the methods that forward it: execFile drops the
- * boolean flags and serialization, and exec replaces a non-string shell.
- */
 it.each([
   ["a negative timeout", 'spawn("node", [], { timeout: -1 })'],
   ["a fractional timeout", 'execFile("node", [], { timeout: 1.5 }, () => {})'],

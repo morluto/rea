@@ -31,6 +31,7 @@ import { InvestigationRecords } from "../../../src/application/investigation/Inv
 import { BinaryLayoutService } from "../../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import {
   jsonObjectSchema,
@@ -63,14 +64,13 @@ import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
+import { ggufFixture } from "../../fixtures/model/model.js";
 import {
   createIl2cppBinaryFixture,
   FIXTURE_RETURN_TYPE_NAME,
 } from "../../fixtures/il2cpp/binary.js";
-import {
-  analysisViewResultSchema,
-  il2cppMetadataSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { il2cppMetadataSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import {
   BINARY_LAYOUT_TEST_PROVIDER,
   binaryLayoutFixture,
@@ -82,6 +82,185 @@ import type { RelationshipCoverage } from "../../../src/domain/relationshipCover
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves retained layout symbol bytes across %s pages",
+  async (kind) => {
+    const layout = analysisViewLayoutFixture();
+    const template = layout.symbols[0]!;
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(20_000) : [4, 250_000, 4];
+    let offset = 512;
+    const originals = lengths.map((length, index) =>
+      Buffer.from(`${index}:` + "é".repeat(length), "utf8"),
+    );
+    layout.symbols = originals.map((bytes, index) => {
+      const location = {
+        offset: `0x${offset.toString(16)}`,
+        bytes: `0x${(bytes.length + 1).toString(16)}`,
+      };
+      offset += bytes.length + 1;
+      return {
+        ...template,
+        entry_index: index,
+        name_offset: location.offset,
+        name: {
+          ...template.name,
+          display: bytes.toString("utf8"),
+          bytes_base64: bytes.toString("base64"),
+          location,
+        },
+      };
+    });
+    layout.artifact.bytes = offset;
+    const { client, session } = await connect();
+    const parent = analysisViewLayoutEvidence(layout);
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const rows: typeof layout.symbols = [];
+    const offsets: Array<number | null> = [];
+    let next: number | null = 0;
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: {
+            kind: "page",
+            collection: "symbols",
+            offset: next,
+            limit: layout.symbols.length,
+          },
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "page" || page.view.collection !== "symbols")
+        throw new Error("Expected a symbol page");
+      expect(page.parent_evidence_id).toBe(parent.evidence_id);
+      expect(page.coverage.total).toBe(layout.symbols.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+      rows.push(...(page.items as typeof layout.symbols));
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(offsets.length).toBeLessThanOrEqual(layout.symbols.length);
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    expect(rows).toEqual(layout.symbols);
+    expect(
+      rows.map((row, index) =>
+        Buffer.from(row.name.bytes_base64!, "base64").equals(originals[index]!),
+      ),
+    ).toEqual(originals.map(() => true));
+  },
+);
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves model artifact metadata rows across %s byte-bounded pages",
+  async (kind) => {
+    const root = await createTestTempDirectory("rea-model-view-mcp-");
+    const path = join(root, `${kind}.gguf`);
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(90_000) : [8, 1_200_000, 8];
+    const fixture = ggufFixture({
+      tensors: [],
+      metadata: lengths.map((length, index) => {
+        const value = Buffer.from(
+          `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+          "utf8",
+        );
+        return {
+          key: `custom.entry_${String(index).padStart(2, "0")}`,
+          type: 8,
+          value: Buffer.concat([
+            (() => {
+              const len = Buffer.alloc(8);
+              len.writeBigUInt64LE(BigInt(value.length));
+              return len;
+            })(),
+            value,
+          ]),
+        };
+      }),
+    });
+    await writeFile(path, fixture.bytes);
+    const { client } = await connect();
+    const initial = await client.callTool({
+      name: "inspect_model_artifact",
+      arguments: {
+        path,
+        detail: "summary",
+        view: { collection: "metadata", offset: 0, limit: lengths.length },
+      },
+    });
+    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+    const first = analysisViewResultSchema.parse(
+      parseEvidence(initial.structuredContent).normalized_result,
+    );
+    if (first.kind !== "model-artifact" || first.view.collection !== "metadata")
+      throw new Error("Expected a model-artifact metadata page");
+    const pages = [first];
+    let next = first.coverage.next_offset;
+    const offsets: Array<number | null> = [next];
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: first.parent_evidence_id,
+          },
+          view: {
+            kind: "model-artifact",
+            collection: "metadata",
+            offset: next,
+            limit: lengths.length,
+          },
+        },
+      });
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "model-artifact" || page.view.collection !== "metadata")
+        throw new Error("Expected a model-artifact metadata page");
+      pages.push(page);
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(pages.length).toBeLessThanOrEqual(lengths.length);
+    }
+    for (const page of pages) {
+      expect(page.parent_evidence_id).toBe(first.parent_evidence_id);
+      expect(page.coverage.total).toBe(lengths.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    const rows = pages.flatMap((page) => page.items);
+    expect(rows).toHaveLength(lengths.length);
+    expect(
+      rows.map((row) => [row.index, "value" in row ? row.value : null]),
+    ).toEqual(
+      lengths.map((length, index) => [
+        index,
+        `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+      ]),
+    );
+  },
+);
 
 const connect = async (
   binaryLayout?: BinaryLayoutService,
@@ -96,7 +275,6 @@ const connect = async (
     clientIdentity: { name: "analysis-view-mcp", version: "1" },
     schemaValidator: schemaValidation,
     serverOptions: {
-      // These schema conformance cases exercise full nested constraints.
       environment: {
         ...process.env,
         REA_MCP_MAX_INPUT_ELEMENTS:
@@ -196,7 +374,6 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
     method_indices: [0],
   });
   expect(otherOwner.items).toEqual([]);
-  // Version 27 intentionally retains unavailable native display names as null.
   source = await inspect(27);
   for (const collection of [
     "return_types",
@@ -340,6 +517,144 @@ it("directs unsupported parent views to the evidence-json view", async () => {
     });
     expect(JSON.parse((view as { text: string }).text)).toEqual(parent);
   }
+});
+
+it("reads a summary's parent views through the summary's own evidence_id", async () => {
+  const { client, session } = await connect();
+  const parent = analysisViewJavaScriptEvidence(
+    analysisViewJavaScriptAnalysisWithSource(),
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = (source: unknown, view: unknown) =>
+    client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view },
+    });
+  const evidence = (response: Awaited<ReturnType<typeof read>>) => {
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return parseEvidence(response.structuredContent);
+  };
+  const retained = (id: string) => ({
+    kind: "retained-evidence",
+    evidence_id: id,
+  });
+  const summary = evidence(
+    await read(retained(parent.evidence_id), { kind: "summary" }),
+  );
+  expect(summary.normalized_result).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: parent.evidence_id,
+  });
+  const modules = {
+    kind: "javascript",
+    collection: "modules",
+    projection: "references",
+    where: { path: "renderer.js" },
+    limit: 1,
+  };
+  const direct = evidence(await read(retained(parent.evidence_id), modules));
+  for (const source of [
+    retained(summary.evidence_id),
+    { kind: "inline", evidence: summary },
+  ]) {
+    const view = evidence(await read(source, modules));
+    expect(view.evidence_links).toEqual([parent.evidence_id]);
+    expect(view.normalized_result).toEqual(direct.normalized_result);
+  }
+  const { toolDefinition } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_analysis_view",
+    schemaValidation.assertions,
+  );
+  const imports = evidence(
+    await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: retained(summary.evidence_id),
+          view: {
+            ...modules,
+            where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+          },
+        },
+      },
+      { toolDefinition },
+    ),
+  );
+  expect(imports.normalized_result).toMatchObject({
+    kind: "javascript",
+    rows: [],
+    coverage: { total: 0, exhausted: true },
+  });
+  const page = evidence(
+    await read(retained(summary.evidence_id), { kind: "evidence-json" }),
+  );
+  expect(
+    JSON.parse((page.normalized_result as { readonly text: string }).text),
+  ).toEqual(summary);
+
+  const root = await createTestTempDirectory("rea-summary-bundle-mcp-");
+  const bundle = join(root, "bundle.json");
+  await writeFile(
+    bundle,
+    JSON.stringify(createEvidenceBundle([parent, summary])),
+  );
+  const { client: other } = await connect();
+  const fromFile = (view: unknown) =>
+    other.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "evidence-file",
+          path: bundle,
+          evidence_id: summary.evidence_id,
+        },
+        view,
+      },
+    });
+  const bundled = evidence(await fromFile(modules));
+  expect(bundled.evidence_links).toEqual([parent.evidence_id]);
+  expect(bundled.normalized_result).toEqual(direct.normalized_result);
+  const bundledPage = evidence(await fromFile({ kind: "evidence-json" }));
+  expect(
+    JSON.parse(
+      (bundledPage.normalized_result as { readonly text: string }).text,
+    ),
+  ).toEqual(summary);
+
+  const summaryOnly = join(root, "summary.json");
+  await writeFile(summaryOnly, JSON.stringify(createEvidenceBundle([summary])));
+  const summaryFile = {
+    kind: "evidence-file",
+    path: summaryOnly,
+    evidence_id: summary.evidence_id,
+  };
+  const retainedParent = evidence(await read(summaryFile, modules));
+  expect(retainedParent.evidence_links).toEqual([parent.evidence_id]);
+  expect(retainedParent.normalized_result).toEqual(direct.normalized_result);
+  const missingParent = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: summaryFile, view: modules },
+  });
+  expect(parseMcpToolError(missingParent)).toMatchObject({
+    error: {
+      details: {
+        reason: "missing",
+        evidence_id: parent.evidence_id,
+        diagnostics: { input_path: ["source"] },
+      },
+    },
+  });
+
+  const orphan = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: { kind: "inline", evidence: summary }, view: modules },
+  });
+  expect(parseMcpToolError(orphan)).toMatchObject({
+    error: {
+      details: { reason: "missing", evidence_id: parent.evidence_id },
+    },
+  });
 });
 
 it("reads all JSON pages from retained Evidence without spending investigation storage", async () => {
@@ -604,7 +919,6 @@ it("discovers an oversized native dossier by exact metadata and reads its retain
     const retained = session.recordEvidence(record);
     if (!retained.ok) throw retained.error;
   }
-  // The summary stays compact however large the retained pseudocode is.
   const summary = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -652,7 +966,6 @@ it("discovers an oversized native dossier by exact metadata and reads its retain
   const result = toolContract("get_evidence_bundle").outputSchema.parse(
     response.structuredContent,
   ).result;
-  // Two analyze_function records plus the retained summary view.
   expect(result).toMatchObject({
     kind: "evidence-bundle-summary",
     total_retained_records: 3,
@@ -890,7 +1203,6 @@ it("locates malformed PCAP results within inline and retained view sources", asy
     },
   ] as const;
   for (const { result, path, reason } of cases) {
-    // Authenticated fixture Evidence can still contain malformed operation data.
     const evidence = createEvidence(
       {
         path: "/recordings/input.pcap",
@@ -990,8 +1302,6 @@ it("rejects self-contained WASM and EVM Evidence views when the subject format d
 });
 
 it("admits portable captures before SDK Evidence parsing and preserves capture caveats", async () => {
-  // Reach portable-capture memory admission with the 100,000-header fixture;
-  // the lower transport default has separate coverage.
   const { client } = await connect(undefined, undefined, 524_288);
   const dense = analysisViewCaptureEvidence(analysisViewObjectDenseCapture());
   const refused = await client.callTool({
@@ -1303,7 +1613,6 @@ it("reads successive native source pages directly from a completed-result transp
   );
   onTestFinished(() => harness.close());
   const { mcp: client, session, calls } = harness;
-  // Complete delivery of an oversized dossier fails transport and points at the retained parent.
   const failed = await client.callTool({
     name: "analyze_function",
     arguments: { procedure: "0x401000", detail: "complete" },
@@ -1865,7 +2174,6 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
 });
 
 it("extracts an environment state identically from retained, portable and file MCP Evidence", async () => {
-  // Full inline capture conformance explicitly selects its transport allowance.
   const { client, session } = await connect(undefined, undefined, 8_192);
   const {
     ajv,
@@ -2143,7 +2451,6 @@ it("projects an environment manifest identically from retained, portable and fil
   }
   expect(outputs[0]).toEqual(outputs[1]);
   expect(outputs[2]).toEqual(outputs[0]);
-  // JSON Schema cannot express "absolute"; the tool refuses a relative path when called.
   const relative = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {

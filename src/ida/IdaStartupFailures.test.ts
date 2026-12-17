@@ -145,8 +145,6 @@ it.each([
         truncated: true,
       },
     };
-    // The producer authors the outcome; an aborted caller alone cannot turn
-    // an established startup timeout into cancellation.
     const primary =
       kind === "cancellation"
         ? new AnalysisCancelledError("ida_mcp_connect", {

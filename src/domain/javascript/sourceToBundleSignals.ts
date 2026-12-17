@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 
 import { addToMapSet } from "../addToMapSet.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { sortByStringKey, uniqueSorted } from "../canonicalOrdering.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -32,7 +32,6 @@ type CurrentPathKind =
 interface CurrentPath {
   readonly kind: CurrentPathKind;
   readonly value: string;
-  /** Artifact-relative map resolution identifies one path, not its suffixes. */
   readonly allowSuffix: boolean;
 }
 
@@ -44,7 +43,6 @@ interface CurrentProjection {
   readonly paths: readonly CurrentPath[];
 }
 
-/** Indexed current-node facts used by deterministic source matching. */
 export interface SourceToBundleCandidateIndex {
   readonly nodes: ReadonlyMap<string, CurrentProjection>;
   readonly byDigest: ReadonlyMap<string, ReadonlySet<string>>;
@@ -53,8 +51,6 @@ export interface SourceToBundleCandidateIndex {
 }
 
 const RELEVANT_NODE_KINDS = new Set([
-  // Non-JavaScript source files such as JSON are projected as artifacts.
-  // Their content digests and paths still identify historical source files.
   "artifact",
   "javascript-asset",
   "javascript-module",
@@ -78,38 +74,33 @@ const signalWeight = (kind: SourceToBundleSignal["kind"]): number => {
   return entry[1];
 };
 
-/** Keep source-bearing application nodes in stable identifier order. */
 export const sourceBearingNodes = (
   nodes: readonly ApplicationNode[],
 ): ApplicationNode[] =>
-  nodes
-    .filter(({ kind }) => RELEVANT_NODE_KINDS.has(kind))
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.node_id, right.node_id),
-    );
+  sortByStringKey(
+    nodes.filter(({ kind }) => RELEVANT_NODE_KINDS.has(kind)),
+    "node_id",
+  );
 
-/** Keep historical source files in stable path order. */
 export const historicalSourceFiles = (
   graph: HistoricalSourceGraph,
 ): SourceFile[] =>
-  graph.entries
-    .filter(
+  sortByStringKey(
+    graph.entries.filter(
       (entry): entry is SourceFile =>
         entry.kind === "file" && entry.classifications.includes("source"),
-    )
-    .sort((left, right) => compareUnicodeCodePoints(left.path, right.path));
+    ),
+    "path",
+  );
 
-/** Build deterministic candidate indices without assigning fuzzy matches. */
 export const buildSourceToBundleCandidateIndex = (
   nodes: readonly ApplicationNode[],
 ): SourceToBundleCandidateIndex => {
-  const indexedNodes = new Map<string, CurrentProjection>();
+  const indexedNodes = projectCurrentOccurrences(nodes);
   const byDigest = new Map<string, Set<string>>();
   const byPathSuffix = new Map<string, Set<string>>();
   const byBasename = new Map<string, Set<string>>();
-  for (const projection of projectCurrentOccurrences(nodes)) {
-    const key = projectionKey(projection);
-    indexedNodes.set(key, projection);
+  for (const [key, projection] of indexedNodes) {
     for (const digest of projection.digests) addToMapSet(byDigest, digest, key);
     for (const path of projection.paths) {
       for (const suffix of path.allowSuffix
@@ -130,7 +121,6 @@ export const buildSourceToBundleCandidateIndex = (
   };
 };
 
-/** Candidate identifiers ordered by strongest available signal, then ID. */
 export const candidateIdsForSource = (
   source: SourceFile,
   index: SourceToBundleCandidateIndex,
@@ -157,7 +147,6 @@ export const candidateIdsForSource = (
   return output;
 };
 
-/** Whether an indexed candidate carries any content digest to compare. */
 export const candidateHasDigest = (
   index: SourceToBundleCandidateIndex,
   candidate: SourceToBundleCandidate,
@@ -165,7 +154,6 @@ export const candidateHasDigest = (
   (index.nodes.get(sourceToBundleCandidateIdentity(candidate))?.digests.size ??
     0) > 0;
 
-/** Score one indexed candidate from explicit, caller-visible signals. */
 export const scoreSourceToBundleCandidate = (
   source: SourceFile,
   nodeId: string,
@@ -198,12 +186,7 @@ const fileOccurrenceKey = (occurrence: JavaScriptFileOccurrence): string =>
     occurrence.path,
     occurrence.sha256,
   ]);
-const projectionKey = (projection: CurrentProjection): string =>
-  projection.occurrence === undefined
-    ? projection.node.node_id
-    : fileOccurrenceKey(projection.occurrence);
 
-/** Matching and multiplicity share the producing occurrence identity. */
 export const sourceToBundleCandidateIdentity = (
   candidate: SourceToBundleCandidate,
 ): string =>
@@ -218,7 +201,7 @@ interface OccurrenceGroup {
 
 const projectCurrentOccurrences = (
   nodes: readonly ApplicationNode[],
-): CurrentProjection[] => {
+): Map<string, CurrentProjection> => {
   const groups = new Map<string, CurrentProjection>();
   for (const node of nodes) {
     const occurrences = new Map<string, OccurrenceGroup>();
@@ -243,7 +226,7 @@ const projectCurrentOccurrences = (
     for (const [key, group] of occurrences)
       groups.set(key, projectCurrentNode(node, group, groups.get(key)));
   }
-  return [...groups.values()];
+  return groups;
 };
 
 const projectCurrentNode = (
@@ -277,7 +260,6 @@ const projectCurrentNode = (
       if (typeof sourceDigest === "string" && isDigest(sourceDigest))
         digests.add(sourceDigest);
       for (const key of PATH_PROPERTIES) {
-        // A resolved declaration already has an owning artifact-path fact.
         if (
           key === "declared_path" &&
           typeof properties.resolved_path === "string"
@@ -319,54 +301,62 @@ const candidateSignals = (
   current: CurrentProjection,
 ): SourceToBundleSignal[] => {
   const signals: SourceToBundleSignal[] = [];
+  const addPathSignal = (
+    kind: SourceToBundleSignal["kind"],
+    sourceValue: string,
+    matches: (path: CurrentPath) => boolean,
+  ): void => {
+    const values: string[] = [];
+    for (const path of current.paths)
+      if (matches(path)) values.push(path.value);
+    if (values.length > 0) signals.push(signal(kind, sourceValue, values));
+  };
+
   if (source.sha256 !== null && current.digests.has(source.sha256))
     signals.push(signal("exact-source-digest", source.sha256, [source.sha256]));
-  const sourceMapPaths = matchingPaths(
+  addPathSignal(
+    "source-map-original-path",
     source.path,
-    current.paths.filter(({ kind }) => kind === "source-map-original"),
+    ({ kind, value, allowSuffix }) =>
+      kind === "source-map-original" &&
+      matchesPath(value, source.path, allowSuffix),
   );
-  if (sourceMapPaths.length > 0)
-    signals.push(
-      signal("source-map-original-path", source.path, sourceMapPaths),
-    );
-  const unicodeEquivalentPaths = matchingUnicodePaths(
+  const canonicalSource = source.path.normalize("NFC");
+  addPathSignal(
+    "unicode-equivalent-path",
     source.path,
-    current.paths,
+    ({ value, allowSuffix }) =>
+      !matchesPath(value, source.path, allowSuffix) &&
+      matchesPath(value.normalize("NFC"), canonicalSource, allowSuffix),
   );
-  if (unicodeEquivalentPaths.length > 0)
-    signals.push(
-      signal("unicode-equivalent-path", source.path, unicodeEquivalentPaths),
-    );
-  const otherPaths = current.paths.filter(
-    ({ kind }) => kind !== "source-map-original",
+  addPathSignal(
+    "current-path-exact",
+    source.path,
+    ({ kind, value }) =>
+      kind !== "source-map-original" && value === source.path,
   );
-  const exactPaths = otherPaths
-    .filter(({ value }) => value === source.path)
-    .map(({ value }) => value);
-  if (exactPaths.length > 0)
-    signals.push(signal("current-path-exact", source.path, exactPaths));
-  const suffixPaths = otherPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        allowSuffix &&
-        value !== source.path &&
-        value.endsWith(`/${source.path}`),
-    )
-    .map(({ value }) => value);
-  if (suffixPaths.length > 0)
-    signals.push(signal("current-path-suffix", source.path, suffixPaths));
+  addPathSignal(
+    "current-path-suffix",
+    source.path,
+    ({ kind, value, allowSuffix }) =>
+      kind !== "source-map-original" &&
+      allowSuffix &&
+      value !== source.path &&
+      value.endsWith(`/${source.path}`),
+  );
   const basename = posix.basename(source.path);
-  const basenamePaths = current.paths
-    .filter(({ value }) => posix.basename(value) === basename)
-    .map(({ value }) => value);
-  if (basenamePaths.length > 0)
-    signals.push(signal("basename-match", basename, basenamePaths));
+  addPathSignal(
+    "basename-match",
+    basename,
+    ({ value }) => posix.basename(value) === basename,
+  );
   const extension = posix.extname(source.path).toLowerCase();
-  const extensionPaths = current.paths
-    .filter(({ value }) => posix.extname(value).toLowerCase() === extension)
-    .map(({ value }) => value);
-  if (extension !== "" && extensionPaths.length > 0)
-    signals.push(signal("language-extension", extension, extensionPaths));
+  if (extension !== "")
+    addPathSignal(
+      "language-extension",
+      extension,
+      ({ value }) => posix.extname(value).toLowerCase() === extension,
+    );
   return signals;
 };
 
@@ -396,30 +386,6 @@ const matchesPath = (
   source: string,
   allowSuffix: boolean,
 ): boolean => value === source || (allowSuffix && value.endsWith(`/${source}`));
-
-const matchingPaths = (
-  sourcePath: string,
-  currentPaths: readonly CurrentPath[],
-): string[] =>
-  currentPaths
-    .filter(({ value, allowSuffix }) =>
-      matchesPath(value, sourcePath, allowSuffix),
-    )
-    .map(({ value }) => value);
-
-const matchingUnicodePaths = (
-  sourcePath: string,
-  currentPaths: readonly CurrentPath[],
-): string[] => {
-  const canonicalSource = sourcePath.normalize("NFC");
-  return currentPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        !matchesPath(value, sourcePath, allowSuffix) &&
-        matchesPath(value.normalize("NFC"), canonicalSource, allowSuffix),
-    )
-    .map(({ value }) => value);
-};
 
 const addPath = (
   paths: CurrentPath[],

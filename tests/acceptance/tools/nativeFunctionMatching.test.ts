@@ -8,6 +8,7 @@ import {
   type TestCli,
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -253,6 +254,36 @@ const verifyPortableCli = async (
   });
   expect(incomplete.json).toMatchObject({
     code: "invalid_request",
+  });
+  const page = await cli.run({
+    arguments: inspectViewBundleArgs(
+      {
+        source: reference(evidenceId),
+        view: {
+          kind: "function-matches",
+          collection: "functions",
+          sides: ["left"],
+          fields: ["name"],
+          offset: 1,
+          limit: 1,
+        },
+      },
+      outputPath,
+    ),
+  });
+  expect(page.exitCode, page.stderr).toBe(0);
+  expect(parseEvidence(page.json).normalized_result).toMatchObject({
+    parent_evidence_id: evidenceId,
+    coverage: { total: 2, next_offset: null, exhausted: true },
+    items: [
+      {
+        function_id: `${left.evidence_id}/1`,
+        inventory_evidence_id: left.evidence_id,
+        source_index: 1,
+        address: "0x20",
+        name: "old_name",
+      },
+    ],
   });
 };
 
@@ -521,7 +552,6 @@ cliTest(
       "left_observations",
       "right_observations",
     ] as const) {
-      // Keep fresh-process coverage for both source-admission routes on left.
       const run = (invocation: CliInvocation) =>
         cli.run({ ...invocation, freshProcess: field === "left" });
       const observation = field.endsWith("observations");
@@ -674,8 +704,6 @@ cliTest(
 cliTest(
   "native matching admits the request representation before authenticating observation carriers",
   async () => {
-    // Reach the native matching representation boundary with this intentionally
-    // oversized carrier fixture, rather than stopping at MCP's lower default.
     const { call } = await connectLocalToolsMcp({
       REA_MCP_MAX_INPUT_ELEMENTS: "1048576",
     });

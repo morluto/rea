@@ -5,6 +5,7 @@ import {
   requireAuthenticationHeadroom,
 } from "./JsonAuthenticationHeadroom.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
 it("stops a bounded representation scan before visiting an over-budget tail", () => {
   const value = {
@@ -59,6 +60,38 @@ it("checks escaped complete JSON against serialization capacity independently of
     }),
   ).toEqual({ ok: true, value: undefined });
 });
+
+it.each(["inspect_analysis_view", "inspect_wasm_artifact"])(
+  "projects REA process heap recovery during %s",
+  (operation) => {
+    const result = requireAuthenticationHeadroom(
+      { result: "synthetic" },
+      {
+        operation,
+        path: "/fixture.json",
+        description: "Cannot authenticate",
+        availableBytes: 0,
+      },
+    );
+    if (result.ok) throw new Error("Expected authentication refusal");
+    for (const caller of ["invocation", "continuing"] as const) {
+      const error = projectAnalysisError(result.error, caller);
+      expect(error).toMatchObject({
+        code: "resource_constraint",
+        retry_class: "change_first",
+      });
+      expect(error.remediation.action).toContain(
+        "heap headroom in the REA process",
+      );
+      expect(error.remediation.action).toContain(
+        "--max-old-space-size=<MiB> on the Node command",
+      );
+      expect(error.remediation.action).toContain(
+        "If the command does not set a heap flag",
+      );
+    }
+  },
+);
 
 describe("JSON authentication headroom", () => {
   it("measures source IDs without first constructing their array", () => {
@@ -117,6 +150,16 @@ describe("JSON authentication headroom", () => {
     ).toEqual({ ok: true, value: undefined });
   });
 
+  it("sizes repeated escaped property names and names beyond the key encoder window", () => {
+    const key = 'quoted"\\\n😀\ud800';
+    const longKey = key.repeat(4_096);
+    const rows = [{ [key]: 1 }, { [longKey]: null }, { [key]: 3 }];
+
+    expect(estimateJsonStorage(rows).serializedUtf16Bytes).toBe(
+      JSON.stringify(rows).length * 2,
+    );
+  });
+
   it("does not queue every row while deciding whether a wide report can fit", () => {
     let pending = 0;
     const rows: { admission_probe: boolean }[] = [];
@@ -127,8 +170,6 @@ describe("JSON authentication headroom", () => {
           return true;
         },
       };
-      // Observe reading a row separately from examining its scalar. A width
-      // queue reads every row first; an iterator finishes each row before advancing.
       Object.defineProperty(rows, index, {
         enumerable: true,
         get: () => {

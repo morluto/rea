@@ -14,7 +14,7 @@ import {
   denoElf,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
-import { tarFixture } from "../../src/artifacts/tar/tar.fixture.js";
+import { tarFixture } from "../fixtures/tar.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import {
   ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
@@ -189,8 +189,6 @@ test("rejects malformed directory dimensions before suggesting a budget increase
 }) => {
   const path = workspace.path("unrepresentable-directory.pck");
   const bytes = buildGodotPck(2, [{ path: "main.gd", data: "extends Node\n" }]);
-  // The v2 directory follows its 96-byte header and four-byte entry count.
-  // Change only the declared length; do not allocate the claimed path.
   bytes.writeUInt32LE(0xffffffff, 100);
   await writeFile(path, bytes);
   const result = await cli.run({
@@ -444,12 +442,10 @@ test("names artifact.member_count and both routes when the launch seed refuses a
       },
     },
   });
-  // A one-invocation caller is told the per-call field and the launch seed.
   const action = (refused.json as { remediation: { action: string } })
     .remediation.action;
   expect(action).toContain("artifact_limits.dotnet_bundle.entry_count");
   expect(action).toContain("REA_ARTIFACT_MEMBER_COUNT");
-  // The caller's own field wins over the session value for this call.
   const selected = await cli.run({
     arguments: [
       ...command,
@@ -465,7 +461,6 @@ test("names artifact.member_count and both routes when the launch seed refuses a
   });
   expect(raised.exitCode, raised.stderr).toBe(0);
   const inspected = readInspection(raised.json);
-  // The caller selected nothing; the session value is the accepted policy.
   expect(inspected.source.parameters).toEqual({ integrity_policy: "fail" });
   expect(inspected.inventory.effective_limits).toMatchObject({
     dotnet_bundle: { entry_count: 2 },
@@ -485,7 +480,6 @@ test("admits explicit member counts without reading an invalid artifact.member_c
   await writeFile(path, bytes);
   const command = ["inspect-artifact", path, "--json"];
   const environment = { REA_ARTIFACT_MEMBER_COUNT: "invalid" };
-  // Every field the setting backs is selected, so the seed is not consulted.
   const explicit = await cli.run({
     arguments: [
       ...command,
@@ -504,7 +498,6 @@ test("admits explicit member counts without reading an invalid artifact.member_c
     environment,
   });
   expect(explicit.exitCode, explicit.stderr).toBe(0);
-  // A field left to the session value still reports the invalid seed.
   const fallback = await cli.run({ arguments: command, environment });
   expect(fallback.exitCode).toBe(1);
   expect(fallback.json).toMatchObject({ code: "configuration_invalid" });
@@ -517,7 +510,6 @@ test("rejects unknown reader-policy fields before opening the selected artifact"
   for (const policy of [
     { unknown: 1 },
     { node_sea: { argument_count: 1, unknown: 1 } },
-    // An indexed Deno fallback path has two parts, so one is unrepresentable.
     { deno: { path_parts: 1 } },
   ]) {
     const invalid = await cli.run({

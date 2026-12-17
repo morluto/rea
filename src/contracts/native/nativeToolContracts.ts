@@ -55,12 +55,13 @@ const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
 
 const native = <
   Name extends keyof typeof nativeOutputSchemas,
-  Schema extends z.ZodObject,
+  Shape extends z.ZodRawShape,
+  Config extends z.core.$ZodObjectConfig,
 >(
   name: Name,
   audit: EffectAudit,
   description: string,
-  inputSchema: Schema,
+  inputSchema: z.ZodObject<Shape, Config>,
   retainedSummary?: ToolContract["retainedSummary"],
 ) => {
   const outputSchema = requireOutputSchema(nativeOutputSchemas, name);
@@ -86,7 +87,6 @@ const native = <
   } satisfies ToolContract<Name, typeof strictInputSchema, typeof outputSchema>;
 };
 
-/** Ordered single-line symbols; `swift-demangle` ends each result with LF. */
 export const swiftSymbolsSchema = z.array(
   z
     .string()
@@ -95,7 +95,6 @@ export const swiftSymbolsSchema = z.array(
     .regex(/^[^\x00]*$/u, "Swift symbols cannot contain NUL."),
 );
 
-/** Cross-platform native desktop window observation and scenario contracts. */
 export const NATIVE_UI_TOOL_CONTRACTS = [
   native(
     "observe_native_ui",
@@ -125,11 +124,9 @@ export const NATIVE_UI_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** macOS-only native binary and runtime tool contracts. */
 export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "observe_native_calls",
-    // The owned process can change files, show UI and use the network.
     toolEffects({
       mutatesSession: true,
       writesFilesystem: true,
@@ -160,7 +157,7 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "inspect_signature",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Inspect the selected Mach-O slice's signing identity, hashes, authorities, requirement, entitlements and hardened-runtime state from a digest-verified snapshot. Other slices are checked for unsigned state with separate metadata coverage. Returns command provenance; native_command_timeout_ms bounds each codesign command independently of output admission.",
+    "Inspect the selected Mach-O slice's signing identity, hashes, authorities, requirement, entitlements (with derived CarPlay categories, including video) and hardened-runtime state from a digest-verified snapshot. Other slices are checked for unsigned state with separate metadata coverage. Returns command provenance; native_command_timeout_ms bounds each codesign command independently of output admission.",
     z.object({
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
@@ -168,7 +165,7 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "inspect_plist",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Parse Info.plist from an open binary or bundle-resource session, or select path within that session. Use open_binary or open_bundle_resources first. Returns normalized JSON from a private temporary copy of the selected plist. native_command_timeout_ms bounds each file/plutil command independently of input, decode and nesting limits. XML requires plutil validation and may be refused at a shallower depth.",
+    "Parse Info.plist from an open binary or bundle-resource session, or select path within that session. Use open_binary or open_bundle_resources first. Returns normalized JSON from a private temporary copy of the selected plist, with its bundle metadata and any CarPlay scene declaration. native_command_timeout_ms bounds each file/plutil command independently of input, decode and nesting limits. XML requires plutil validation and may be refused at a shallower depth.",
     z.object({
       path: localPathStringSchema
         .optional()
@@ -197,7 +194,6 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Windows-only read-only runtime process sampling contracts. */
 export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   native(
     "sample_windows_process",
@@ -207,7 +203,6 @@ export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Provider-neutral native operations in public catalog order. */
 export const NATIVE_TOOL_CONTRACTS = [
   ...NATIVE_UI_TOOL_CONTRACTS,
   ...NATIVE_WINDOWS_TOOL_CONTRACTS,

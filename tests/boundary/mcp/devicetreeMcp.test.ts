@@ -73,15 +73,20 @@ mcpTest(
       ).normalized_result;
       if (!("parent_evidence_id" in result))
         throw new Error("Expected summary view");
-      expect(result.summary.unresolved_reference_count).toBe(1);
+      expect(result.summary).toMatchObject({
+        reservation_count: 1,
+        reference_count: 2,
+        unresolved_reference_count: 1,
+      });
       await unlink(path);
+      const source = {
+        kind: "retained-evidence",
+        evidence_id: result.parent_evidence_id,
+      } as const;
       const page = await client.callTool({
         name: "inspect_analysis_view",
         arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: result.parent_evidence_id,
-          },
+          source,
           view: {
             kind: "devicetree",
             collection: "properties",
@@ -107,6 +112,47 @@ mcpTest(
           ],
         },
       });
+      const reservations = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source,
+          view: { kind: "devicetree", collection: "reservations", limit: 1 },
+        },
+      });
+      expect(reservations.isError, JSON.stringify(reservations)).not.toBe(true);
+      expect(reservations.structuredContent).toMatchObject({
+        normalized_result: {
+          kind: "devicetree",
+          items: [{ address: "0x80000000", size: "0x1000", source_index: 0 }],
+          coverage: { total: 1, next_offset: null },
+        },
+      });
+
+      for (const [selection, message] of [
+        [
+          { collection: "properties" },
+          "A properties page requires an exact node path.",
+        ],
+        [
+          { collection: "properties", path: "/missing" },
+          "The selected node path is absent from this Evidence.",
+        ],
+        [
+          { collection: "reservations", path: "/" },
+          "path selects only nodes or properties.",
+        ],
+      ] as const) {
+        const refused = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: { source, view: { kind: "devicetree", ...selection } },
+        });
+        expect(parseMcpToolError(refused).error).toMatchObject({
+          code: "invalid_request",
+          details: {
+            issues: [{ path: ["view"], reason: "invalid_value", message }],
+          },
+        });
+      }
     } finally {
       await session.close();
     }
@@ -122,7 +168,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-dtb-mcp-bootargs-");
       const path = join(root, "board.dtb");
-      // Quotes double under JSON escaping; the value must not ride on every page.
       const bootargs = '"'.repeat(3 * 1024 * 1024);
       await writeFile(
         path,
@@ -137,8 +182,6 @@ mcpTest(
         name: "inspect_devicetree",
         arguments: { path, detail: "summary", max_file_bytes: 16777216 },
       });
-      // The complete summary exceeds the response budget; its retained parent
-      // must still page, so pages cannot repeat the summary strings.
       const { error } = parseMcpToolError(response);
       expect(error.code).toBe("resource_constraint");
       const receipt = session.evidenceById(
@@ -338,8 +381,6 @@ mcpTest(
           arguments: { path: deepPath, max_depth: 256, detail: "summary" },
         }),
       ).error;
-      // At the schema maximum the reason states the fact only, so it cannot
-      // contradict the remediation that says the limit cannot be raised.
       expect(atCeiling).toMatchObject({
         code: "resource_constraint",
         message: "Devicetree exceeds max_depth (256).",

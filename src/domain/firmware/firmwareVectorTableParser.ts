@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type { ArchitectureVariant } from "../architectureVariant.js";
@@ -31,12 +32,9 @@ import {
   type SharedHandlerGroup,
 } from "./firmwareVectorTable.js";
 
-/** InitialSP and Reset: the two words every ARM M-profile and M68K table begins with. */
 const POINTER_TABLE_REQUIRED_LEADING_SLOTS = 2;
-/** Number of architectural exception slots before external interrupt 0 on ARM M-profile. */
 const ARM_EXTERNAL_IRQ_BASE = 16;
 const WORD_BYTES = 4;
-/** Words left after the 32-bit address space ends. */
 const ADDRESS_SPACE_END = 0x1_0000_0000;
 
 type ArmSlotIdentity = Pick<
@@ -149,11 +147,8 @@ const collectSharedHandlers = (
   targets: readonly { readonly slotIndex: number; readonly address: string }[],
 ): SharedHandlerGroup[] => {
   const byAddr = new Map<string, number[]>();
-  for (const item of targets) {
-    const list = byAddr.get(item.address);
-    if (list === undefined) byAddr.set(item.address, [item.slotIndex]);
-    else list.push(item.slotIndex);
-  }
+  for (const item of targets)
+    appendToMapList(byAddr, item.address, item.slotIndex);
   const groups: SharedHandlerGroup[] = [];
   for (const [target_code_address, slot_indices] of byAddr) {
     if (slot_indices.length >= 2) {
@@ -173,32 +168,20 @@ const summarizeSvdBindings = (
   activeIrqNumbers: readonly number[],
 ) => {
   const { svdSupplied: supplied, svdMap } = options;
-  if (!supplied) {
-    return {
-      supplied: false,
-      mapped_irq_count: 0,
-      ambiguous_irq_count: 0,
-      unmapped_active_irq_count: activeIrqNumbers.length,
-    };
-  }
-  // not-an-allowance: summary tallies over decoded vector entries
-  let mapped = 0;
-  // not-an-allowance: summary tallies over decoded vector entries
-  let ambiguous = 0;
-  // not-an-allowance: summary tallies over decoded vector entries
-  let unmapped = 0;
+  const summary = {
+    supplied,
+    mapped_irq_count: 0,
+    ambiguous_irq_count: 0,
+    unmapped_active_irq_count: supplied ? 0 : activeIrqNumbers.length,
+  };
+  if (!supplied) return summary;
   for (const irq of activeIrqNumbers) {
     const hit = svdMap.get(irq);
-    if (hit === undefined) unmapped += 1;
-    else if (hit.primaryName !== null) mapped += 1;
-    else ambiguous += 1;
+    if (hit === undefined) summary.unmapped_active_irq_count += 1;
+    else if (hit.primaryName !== null) summary.mapped_irq_count += 1;
+    else summary.ambiguous_irq_count += 1;
   }
-  return {
-    supplied: true,
-    mapped_irq_count: mapped,
-    ambiguous_irq_count: ambiguous,
-    unmapped_active_irq_count: unmapped,
-  };
+  return summary;
 };
 
 export interface ParseFirmwareVectorTableOptions {
@@ -215,7 +198,6 @@ export interface ParseFirmwareVectorTableOptions {
   readonly tableBytes: Buffer;
   readonly svdSupplied: boolean;
   readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
-  /** CMSIS-SVD declarations the profile parser could not bind. */
   readonly svdSkipped: readonly string[];
 }
 
@@ -288,7 +270,6 @@ const decodeArmVectorEntries = (
   return { entries, activeTargets, activeIrqs };
 };
 
-/** Minimum byte length required to decode the leading slots of `architecture`. */
 export const minimumVectorTableBytes = (
   architecture: FirmwareVectorArchitecture,
 ): number => {
@@ -428,7 +409,6 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     trap_entry_address: slots[0]?.target_code_address ?? null,
     riscv_table_shape: shape,
     riscv_slots: slots,
-    // Every slot with a jump target is an active target.
     recognized_riscv_slot_count: recognizedSlots,
     shared_handler_groups: collectSharedHandlers(activeTargets),
     svd_interrupts: summarizeSvdBindings(options, activeIrqs),
@@ -700,7 +680,6 @@ const buildArmVectorReport = (
   };
 };
 
-/** Decode ARM M-profile, ARM A/R, RISC-V, AVR, or M68K interrupt/trap vector slots from `tableBytes`. */
 export const parseFirmwareVectorTable = (
   options: ParseFirmwareVectorTableOptions,
 ): Result<FirmwareVectorTable, ParseFailureError<"malformed">> => {

@@ -30,6 +30,7 @@ import {
 import {
   javascriptRecoveryResultSchema,
   type JavaScriptRecoveryInput,
+  type JavaScriptRecoveryPartialObservation,
 } from "../../domain/javascript/javascriptRecovery.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -59,10 +60,8 @@ interface PendingRecoveryCleanup {
   tree: SafeOutputTree | undefined;
 }
 
-/** Serialized recovery adapter retaining failed process, workspace and publication cleanup. */
 export class WakaruProvider implements JavaScriptRecoveryPort {
   readonly #resources = new ArtifactResourceScope();
-  #tail: Promise<void> = Promise.resolve();
   readonly #closeState = new QueuedProviderClose();
   #pendingCleanup:
     | {
@@ -76,27 +75,17 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: WakaruLauncher,
-    /** The host Wakaru runs on; selects the supported-host gate and environment rules. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Recover selected scripts using validated reports and verified output bytes. */
   recover(
     input: JavaScriptRecoveryInput,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (this.#closeState.requested)
-      return Promise.resolve(err(this.#closedError()));
-    const operation = this.#tail.then(() =>
-      this.#closeState.requested
-        ? err(this.#closedError())
-        : this.#recover(input, options),
+    return this.#closeState.run(
+      () => this.#recover(input, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   #closedError(): AnalysisCapabilityUnavailableError {
@@ -113,7 +102,6 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const pending = await this.#retire();
     if (pending !== undefined) return err(pending);
-    // Capture configuration after queue/cleanup admission; later requests may select updates.
     const environment = snapshotEnvironment(
       this.environment,
       this.host.platform,
@@ -263,8 +251,6 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
         if (root !== undefined) residuals.push(root);
         root = undefined;
       }
-      // Cleanup can settle after the caller cancels. Preserve the established
-      // physical outcome and record the exact later cancellation on its primary.
       const signal = options?.signal;
       if (signal?.aborted === true) {
         const analysisFailure =
@@ -319,7 +305,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
                     result: javascriptRecoveryResultSchema.parse(
                       execution.result,
                     ),
-                  },
+                  } satisfies JavaScriptRecoveryPartialObservation,
                 }
               : (failure instanceof AnalysisError ||
                     failure instanceof ArtifactReaderFailure) &&
@@ -359,7 +345,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
   }
 
   async close(): Promise<void> {
-    return this.#closeState.closeAfter(this.#tail, () => this.#retire());
+    return this.#closeState.close(() => this.#retire());
   }
 
   async #retire(): Promise<ProviderCleanupError | undefined> {

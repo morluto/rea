@@ -4,6 +4,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
@@ -26,7 +27,7 @@ import {
   readImmutableEvidenceBundle,
   readComparisonEvidenceBundles,
   writeEvidenceBundle,
-  evidenceBundleExportReceipt,
+  evidenceBundleExportResult,
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
 import {
@@ -35,7 +36,6 @@ import {
   type RunOwnedOptions,
 } from "../providers/runOwned.js";
 
-/** Validate a standalone bundle and report its complete record/revision counts. */
 export const importEvidenceBundleCommand = async (
   path: string,
   signal?: AbortSignal,
@@ -60,14 +60,12 @@ export const importEvidenceBundleCommand = async (
   );
 };
 
-/** Validate a source bundle and atomically export canonical bytes. */
 export const exportEvidenceBundleCommand = async (
   sourcePath: string,
   outputPath: string,
   overwrite: boolean,
   signal?: AbortSignal,
 ): Promise<Result<JsonValue, AnalysisError>> => {
-  // The sealed snapshot lets the writer reuse this authentication.
   const loaded = await withBundleReadResources(
     (resources) =>
       readImmutableEvidenceBundle(
@@ -88,33 +86,24 @@ export const exportEvidenceBundleCommand = async (
         overwrite,
         signal,
         "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       ),
     {
       providerId: "rea",
       operation: "export_evidence_bundle",
       signal,
-      // Deliver interrupts queued during publication cleanup before deciding
-      // whether a written bundle survives cancellation.
       close: dispatchQueuedInterrupts,
       diagnostics: (receipt) => ({ evidence_bundle: { ...receipt } }),
     },
   );
-  return projectWrite(loaded.value, written);
+  return evidenceBundleExportResult(loaded.value, written);
 };
 
-/** Selected Evidence delivered after its complete bundle was committed. */
 export interface PublishedEvidenceDelivery {
   readonly delivered: Evidence;
   readonly evidenceBundle: PublishedEvidenceFile;
 }
 
-/**
- * Publish a complete bundle, then deliver Evidence already projected from it.
- * Cancellation observed before commit leaves no output and retains the
- * complete Evidence. A committed publication wins a later cancellation race;
- * its receipt stays in the typed cancellation as diagnostics.evidence_bundle,
- * and a cleanup failure after commit keeps its own published receipt.
- */
 export const publishEvidenceDelivery = async (input: {
   readonly bundle: EvidenceBundle;
   readonly complete: Evidence;
@@ -124,8 +113,6 @@ export const publishEvidenceDelivery = async (input: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<Result<PublishedEvidenceDelivery, AnalysisError>> => {
   const { signal, operation } = input;
-  // Partial analysis can hold only some of its linked sources. Both delivery
-  // adapters must establish closure before committing a complete source bundle.
   const sources = indexEvidenceById(input.bundle.records);
   const closure = resolveInvestigationEvidenceClosure(
     { evidenceForAnalysis: (id) => sources.get(id) },
@@ -140,13 +127,9 @@ export const publishEvidenceDelivery = async (input: {
     signal,
     operation,
   );
-  // Deliver interrupts queued during final publication cleanup before the
-  // command's signal owner accepts completion and removes its listeners.
   await dispatchQueuedInterrupts();
   if (!written.ok) {
     const original = written.error;
-    // This publication workflow never overwrites. The standalone export
-    // command retains its own overwrite-capable recovery guidance.
     const failure =
       original instanceof EvidenceFileError && original.reason === "exists"
         ? withInheritedCleanupOwnership(
@@ -175,18 +158,17 @@ export const publishEvidenceDelivery = async (input: {
   return ok({ delivered: input.delivered, evidenceBundle: written.value });
 };
 
-/** A delivery failure can follow commit; its receipt then owns the source closure. */
 export const evidenceDeliveryCommitted = (error: AnalysisError): boolean =>
   error.diagnostics?.evidence_bundle !== undefined ||
   (error instanceof EvidenceFileError && error.published !== undefined);
 
-/** Publish a completed bundle and retry its exact staged-output cleanup owner. */
 const persistEvidenceBundleCommand = async (
   bundle: EvidenceBundle,
   outputPath: string,
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
   const written = await writeEvidenceBundle(
@@ -196,11 +178,10 @@ const persistEvidenceBundleCommand = async (
     resources,
     signal,
     operation,
+    recovery,
   );
   if (written.ok) return written;
 
-  // Confirmed release resolves the bound error to its primary outcome; a
-  // failed retry leaves that error incomplete with its exact retained owner.
   await resources.close().catch(() => undefined);
   if (
     !written.error.cleanupIncomplete &&
@@ -215,15 +196,12 @@ const persistEvidenceBundleCommand = async (
   return written;
 };
 
-/** Compare two validated canonical Evidence bundles without session state. */
 export const compareEvidenceBundlesCommand = async (input: {
   readonly leftPath: string;
   readonly rightPath: string;
   readonly recordPairs?: readonly BundleRecordPair[];
   readonly signal?: AbortSignal;
 }): Promise<Result<JsonValue, AnalysisError>> => {
-  // Sealed snapshots let comparison and its bundle digests reuse this
-  // authentication instead of re-validating every record twice more.
   return withBundleReadResources(
     async (resources) => {
       const loaded = await readComparisonEvidenceBundles(
@@ -250,13 +228,6 @@ export const compareEvidenceBundlesCommand = async (input: {
   );
 };
 
-const projectWrite = (
-  bundle: EvidenceBundle,
-  written: Result<PublishedEvidenceFile, AnalysisError>,
-): Result<JsonValue, AnalysisError> =>
-  written.ok ? ok(evidenceBundleExportReceipt(bundle, written.value)) : written;
-
-/** Standalone bundle discovery shares the same read owner as import and comparison. */
 export const inspectEvidenceBundleCommand = async (
   input: Parameters<typeof inspectEvidenceBundle>[1] & {
     readonly path: string;
@@ -278,7 +249,6 @@ export const inspectEvidenceBundleCommand = async (
   );
 };
 
-/** Final read cleanup retries the exact leases already bound to a failed read. */
 const withBundleReadResources = async <Value extends JsonValue>(
   read: (
     resources: ArtifactResourceScope,
@@ -287,22 +257,18 @@ const withBundleReadResources = async <Value extends JsonValue>(
   signal?: AbortSignal,
 ): Promise<Result<Value, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  let readFailed = false;
   return finalizeBundleWork(() => read(resources), {
     providerId: "rea",
     operation,
     signal,
-    inspectPrimary: (primary) => {
-      readFailed = !primary.ok;
-    },
-    close: async () => {
+    close: async (primary) => {
       try {
         await resources.close();
       } catch (cause: unknown) {
         // A failed read already owns its retained leases and observes their
         // resolution in place; a retry must not replace that failure. Only
         // a completed read leaves a close failure without another owner.
-        if (!readFailed) throw cause;
+        if (primary.ok) throw cause;
       } finally {
         await dispatchQueuedInterrupts();
       }
@@ -312,11 +278,6 @@ const withBundleReadResources = async <Value extends JsonValue>(
   });
 };
 
-/**
- * Finalize bundle work through runOwned. An unexpected throw is a defect the
- * adapters report as such, so it is rethrown after cleanup instead of being
- * typed as a provider failure.
- */
 const finalizeBundleWork = async <Value>(
   work: () => Promise<Result<Value, AnalysisError>>,
   options: RunOwnedOptions<Value>,

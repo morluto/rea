@@ -77,6 +77,39 @@ it("enforces absolute expiry before the timer callback while preserving observed
   expect(cancelled?.cause).toBe(reason);
 });
 
+it.each(["analysis", "publication"] as const)(
+  "reports the selected %s deadline at the timer ceiling",
+  (phase) => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(100);
+    const maximum = 2_147_483_647;
+    const deadline = startFirmwareDeadline(phase, maximum);
+    now.mockReturnValue(deadline.expiresAtMs);
+    const expired = firmwarePhaseInterruption(
+      "extract_firmware",
+      deadline.signal,
+      deadline,
+    );
+    if (expired === undefined) throw new Error("Expected elapsed deadline");
+    expect(projectAnalysisError(expired)).toMatchObject({
+      code: "provider_timeout",
+      details: {
+        limit: {
+          parameter: `${phase}_timeout_ms`,
+          effective_value: maximum,
+          minimum: 1,
+          maximum,
+          default_value: 120_000,
+          unit: "ms",
+          applies_at: "next_call",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("already at the maximum"),
+      },
+    });
+  },
+);
+
 it("defaults and preserves the caller's publication budget at the shared contract", () => {
   const parse = (input: Record<string, unknown>) =>
     firmwareRequestSchema.parse({
@@ -99,7 +132,6 @@ it("defaults and preserves the caller's publication budget at the shared contrac
     );
 });
 
-/** A selected-file read that the phase signal cancelled with `reason`. */
 const cancelledRead = (reason: unknown) =>
   new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
     cause: reason,
@@ -152,7 +184,6 @@ it("keeps a distinct caller cancellation when the phase deadline has also expire
     engine: "unblob",
     operation: "extract_firmware",
     phase: {
-      // The caller aborted the phase signal before its deadline did.
       signal: AbortSignal.abort(reason),
       deadline: {
         phase: "publication",

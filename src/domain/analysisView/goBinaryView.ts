@@ -1,3 +1,4 @@
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
@@ -17,19 +18,17 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
   artifactReportContext,
   boundedViewMessages,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  filterSet,
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -44,7 +43,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Exact filters intersect; empty arrays select none. Offsets count matching rows. */
 export const goBinaryViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,
@@ -140,7 +138,6 @@ export const readGoMetadataReport = createMetadataReportReader(
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
 
-/** Unknowns owned by the Go build-information view. Other projections reuse them. */
 export const goBinaryUnknowns = (
   report: GoBinary,
 ): {
@@ -177,7 +174,6 @@ export const goBinaryUnknowns = (
   return { required, values };
 };
 
-/** Query the existing metadata owner's facts; never reopen or reinterpret a file. */
 export const projectGoBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -261,8 +257,6 @@ export const projectGoBinaryView = (
           }),
     });
   }
-  const indices = filterSet(view.indices);
-  const fields = filterSet<string>(view.fields);
   const projectPage = <
     Request extends z.output<typeof goBinaryViewRequestSchema>,
     Source extends Record<string, unknown>,
@@ -272,31 +266,44 @@ export const projectGoBinaryView = (
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
+    const fields = filterSet<string>(rows === null ? undefined : view.fields);
     const selectedFields =
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const { items, coverage } =
-      rows === null
-        ? { items: [], coverage: unavailableViewCoverage() }
-        : selectedViewPage(
-            request.offset,
-            selectViewRows(
-              rows,
-              request,
-              matches,
-              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-              indices,
-            ),
-          );
     const collection: Request["collection"] = request.collection;
-    return ok({
+    type PageRow = Partial<Source> & { index: number };
+    const envelope = (rows: PageRow[]) => ({
       kind: "go" as const,
       view: request,
       ...shared,
-      page: { collection, rows: items },
-      coverage,
+      page: { collection, rows },
     });
+    const pageEnvelope = envelope([]);
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectViewPageWithSingleRowFallback(
+            rows,
+            request,
+            {
+              matches,
+              project: (row, index) => ({
+                index,
+                ...pickFields(row, selectedFields),
+              }),
+              candidateIndices: filterSet(request.indices),
+            },
+            pageEnvelope,
+            `Go ${collection}`,
+          );
+    if (fallbackEnvelopeTooLarge(items.length, pageEnvelope, coverage))
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The Go view exceeds the page byte allowance before adding any rows.",
+        { collection },
+      );
+    return ok({ ...envelope(items as unknown as PageRow[]), coverage });
   };
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)

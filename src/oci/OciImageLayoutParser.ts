@@ -1,3 +1,5 @@
+import { detachText } from "../kernel/detachText.js";
+import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
@@ -41,7 +43,6 @@ import {
 } from "../resources/index.js";
 import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 
-/** Limitation wording owned by the parser; tests assert delivery through these. */
 export const OCI_IMAGE_LAYOUT_LIMITATIONS = {
   directoryOnly:
     "This workflow reads an OCI image-layout directory without decompressing layers, executing the image, or contacting a registry. Tar image layouts are not inspected.",
@@ -61,7 +62,6 @@ export class OciImageLayoutRefusal extends ParseFailureError {
   }
 }
 
-/** Traversal identity of index.json, kept outside the blob digest keys. */
 const ROOT_INDEX_IDENTITY = "root:index.json";
 
 const OCI_INDEX_MEDIA_TYPE = "application/vnd.oci.image.index.v1+json";
@@ -71,18 +71,12 @@ const BASE_LIMITATIONS = [
   OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
 ] as const;
 
-/** Present string as written; blank or whitespace-only values count as absent. */
-const nonempty = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
-
 const isStringArray = (value: unknown): value is readonly string[] => {
   if (!Array.isArray(value)) return false;
   for (const item of value) if (typeof item !== "string") return false;
   return true;
 };
 
-// Charge each serialized pair before retaining it. Descriptors whose
-// annotations are omitted still count malformed values for diagnostics.
 const stringRecordsOf = (
   value: unknown,
   field: string,
@@ -129,7 +123,6 @@ const platformOf = (
   };
 };
 
-// OCI and Docker v2 indexes and manifests both require the number 2.
 const schemaVersionDefect = (value: unknown): string | undefined => {
   if (value === 2) return undefined;
   if (value === undefined) return "lacks schemaVersion";
@@ -182,10 +175,6 @@ const descriptorOf = (
   };
 };
 
-/**
- * Why a descriptor's required size is unusable, or undefined when it is a
- * non-negative safe integer.
- */
 const descriptorSizeDefect = (value: unknown): string | undefined => {
   if (!isRecord(value)) return undefined;
   const size = value.size;
@@ -196,11 +185,6 @@ const descriptorSizeDefect = (value: unknown): string | undefined => {
     : `size ${describeSizeValue(size)} is not a non-negative integer`;
 };
 
-/**
- * A bounded description of an unusable size member. The value is untrusted,
- * so containers and long strings are named by type and length, never
- * serialized.
- */
 const describeSizeValue = (size: unknown): string => {
   if (typeof size === "number" || typeof size === "boolean")
     return String(size);
@@ -213,10 +197,6 @@ const describeSizeValue = (size: unknown): string => {
   return "(an object)";
 };
 
-/**
- * Why a descriptor's present platform or annotations cannot be modeled in
- * full. `descriptorOf` still keeps the readable parts; null counts as absent.
- */
 const descriptorMetadataDefects = (
   value: unknown,
   annotationDefect: string | undefined,
@@ -244,11 +224,9 @@ const descriptorMetadataDefects = (
   return defects;
 };
 
-/** Untrusted digest text that `descriptorDefect` embeds for a rejected record. */
 const rejectedDescriptorDigest = (value: unknown): string | null =>
   isRecord(value) ? nonempty(value.digest) : null;
 
-/** What a descriptor that `descriptorOf` cannot model is missing. */
 const descriptorDefect = (value: unknown): string => {
   if (!isRecord(value)) return "is not a JSON object";
   const digest = rejectedDescriptorDigest(value);
@@ -267,7 +245,6 @@ interface JsonDocument {
   readonly bytes: number;
 }
 
-/** `required` is the file's size; a read that outgrew it has none. */
 const jsonLimit = (label: string, maximum: number, required?: number) =>
   decodeLimit(
     OCI_IMAGE_LAYOUT_FORMAT,
@@ -288,10 +265,6 @@ class BlobOversize extends Error {
   }
 }
 
-/**
- * A bounded description of a JSON member name. The name is untrusted
- * and can be as long as the blob, so a long one is named by length only.
- */
 const describeMemberName = (name: string): string =>
   name.length <= 64
     ? JSON.stringify(name)
@@ -303,12 +276,6 @@ interface JsonFileBytes {
   readonly bytes: number;
 }
 
-/**
- * Read and hash one JSON file through the reader, then hand its bytes to
- * `finish` inside the read. With an identity `finish`, the returned hash has
- * passed the reader's own checks, so a caller can keep it even when the bytes
- * later fail to decode.
- */
 const readJsonFile = async <Value>(
   reader: DirectoryArtifactReader,
   entry: DirectoryArtifactEntry,
@@ -349,9 +316,6 @@ const readJsonFile = async <Value>(
     );
   } catch (cause: unknown) {
     if (cause instanceof ParseFailureError) throw cause;
-    // DirectoryArtifactReader.inspectFile wraps a callback failure as a plain
-    // "io" error; reader-owned failures such as "integrity", "cancelled" or
-    // "limit" (and any failure carrying cleanup) keep their reader facts.
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "io" &&
@@ -369,7 +333,6 @@ const isJsonFileBytes = (value: unknown): value is JsonFileBytes =>
   typeof value.sha256 === "string" &&
   typeof value.bytes === "number";
 
-/** Decode bytes `readJsonFile` admitted as strict UTF-8 JSON. */
 const decodeJsonDocument = (
   file: JsonFileBytes,
   label: string,
@@ -415,9 +378,7 @@ interface ReferencedBlob {
   digest: string;
   mediaType: string | null;
   declaredSize: number | null;
-  /** Every distinct size the descriptors referencing this blob declared, in declaration order. */
   declaredSizes: number[];
-  /** Membership index for declaredSizes, so many shared references stay linear. */
   declaredSizeSet: Set<number>;
 }
 
@@ -480,10 +441,6 @@ const jsonStringBytes = (value: string): number =>
     ? Buffer.byteLength(JSON.stringify(value), "utf8")
     : jsonByteLength(value);
 
-// UTF-16 keeps unpaired surrogates in a name byte-for-byte.
-const detached = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
-
 const nullableStringBytesDelta = (value: string | null): number =>
   value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;
 
@@ -523,10 +480,8 @@ const envBindings = (
     const envValue =
       includeValues && separator !== -1 ? item.slice(separator + 1) : null;
     chargeArrayItem(charge, bindings.length, stringRecordBytes(name, envValue));
-    // A V8 slice keeps the whole NAME=value string alive, so a redacted
-    // binding keeps a standalone copy of its name.
     bindings.push({
-      name: envValue === null && separator !== -1 ? detached(name) : name,
+      name: envValue === null && separator !== -1 ? detachText(name) : name,
       value: envValue,
     });
   }
@@ -650,21 +605,11 @@ const EMPTY_CONFIG_FACTS = {
   history: [],
 } satisfies Partial<OciImageLayoutImage>;
 
-// Fixed JSON skeleton of ConfigFacts (braces, keys, colons, commas, and the
-// empty `[]` for always-array fields), leaving each nullable field's value
-// and each array's elements to be charged incrementally as they are built.
 const CONFIG_FACTS_BASE_BYTES =
   jsonByteLength(EMPTY_CONFIG_FACTS) -
   Object.values(EMPTY_CONFIG_FACTS).filter((value) => value === null).length *
     NULL_JSON_BYTES;
 
-/**
- * Keys of a config set such as ExposedPorts or Volumes. An empty key names
- * nothing, so it is omitted and reported as a defect instead of becoming an
- * empty fact. OCI defines these sets as objects whose member values are JSON
- * objects (`{}`); nonempty keys with non-object values are still kept as
- * declared and reported as a defect.
- */
 const configKeys = (
   value: unknown,
   label: string,
@@ -700,10 +645,6 @@ const configKeys = (
   return named;
 };
 
-/**
- * rootfs.diff_ids as nonempty strings. Members that are not are omitted and
- * reported, so a damaged config keeps its other facts.
- */
 const diffIdsOf = (
   rootfs: Record<string, unknown>,
   defects: string[],
@@ -745,10 +686,6 @@ const configSubobject = (
   return {};
 };
 
-/**
- * A string config field. A present value of another type is reported rather
- * than read as an omitted declaration; null is treated as omitted.
- */
 const stringField = (
   value: unknown,
   label: string,
@@ -769,7 +706,6 @@ const stringField = (
   return result;
 };
 
-/** A string-array config field such as Cmd, reported when malformed. */
 const stringArrayField = (
   value: unknown,
   label: string,
@@ -794,7 +730,6 @@ const stringArrayField = (
   return items;
 };
 
-/** Config labels, with a defect for a non-object or non-string values. */
 const labelsField = (
   value: unknown,
   defects: string[],
@@ -809,13 +744,6 @@ const labelsField = (
   return labels;
 };
 
-/**
- * Image facts from one config document, with the defects that left any of
- * them out. Defects are reported once per config blob by the caller.
- * Serialized fact bytes are charged against `allowance` incrementally as
- * records are built so expanding inputs such as sparse `history` arrays
- * refuse before allocating every record.
- */
 const parseConfig = (
   value: unknown,
   includeEnvValues: boolean,
@@ -883,11 +811,9 @@ const parseConfig = (
   };
 };
 
-/** OCI's `algorithm:encoded` grammar, for digests this parser cannot verify. */
 const OCI_DIGEST_GRAMMAR =
   /^([a-z0-9]+(?:[+._-][a-z0-9]+)*):([a-zA-Z0-9=_-]+)$/u;
 
-/** Resolve presence at the layout path even when the digest cannot be verified. */
 const blobLayoutPath = (
   digest: string,
   parsed: ReturnType<typeof parseOciDigest>,
@@ -897,7 +823,6 @@ const blobLayoutPath = (
   return match === null ? undefined : `blobs/${match[1]!}/${match[2]!}`;
 };
 
-/** What the directory listing establishes about one blob path. */
 type BlobLookup =
   | { readonly state: "listed"; readonly entry: DirectoryArtifactEntry }
   | { readonly state: "omitted"; readonly omission: ArtifactTraversalOmission }
@@ -938,7 +863,6 @@ const refuse = (
   );
 };
 
-/** Inventory one admitted OCI image-layout directory without layer decompression. */
 export const parseOciImageLayout = async (
   reader: DirectoryArtifactReader,
   input: InspectOciImageLayoutInput,
@@ -948,16 +872,12 @@ export const parseOciImageLayout = async (
   try {
     return await inventoryOciImageLayout(reader, input, observed, signal);
   } catch (cause: unknown) {
-    // A refusal after oci-layout was hashed, such as a later manifest, config
-    // or descriptor budget, keeps that completed observation.
     if (
       cause instanceof ParseFailureError &&
       !(cause instanceof OciImageLayoutRefusal) &&
       observed.layout !== undefined
     )
       refuse(cause.failure, observed.layout, cause);
-    // A reader failure after that point, such as an unreadable blob, keeps
-    // the observation too unless the reader already attached its own.
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.partialObservation === undefined &&
@@ -988,15 +908,12 @@ const inventoryOciImageLayout = async (
     limitations.push(OCI_IMAGE_LAYOUT_LIMITATIONS.envRedacted);
 
   const entries: DirectoryArtifactEntry[] = [];
-  // Silence from the reader is not a completeness claim.
   const traversal: { current: ArtifactReaderTraversal } = {
     current: {
       status: "unknown",
       limitations: ["Directory traversal did not report its coverage."],
     },
   };
-  // Directories outside blobs/ are skipped on purpose; any other omission is
-  // an entry the inventory cannot account for.
   const omitted: ArtifactTraversalOmission[] = [];
   let admittedEntries = 0;
   try {
@@ -1040,10 +957,6 @@ const inventoryOciImageLayout = async (
   for (const entry of entries) byPath.set(entry.path, entry);
   const omittedByPath = new Map<string, ArtifactTraversalOmission>();
   for (const omission of omitted) omittedByPath.set(omission.path, omission);
-  // A blob omitted as a non-regular entry was observed by the reader and must
-  // not read as missing. A blob under a symlinked blobs or blobs/<algorithm>
-  // directory was never listed, so its absence from the listing proves nothing.
-  // Every blob lookup goes through here so neither reads as missing.
   const lookupBlob = (path: string): BlobLookup => {
     const entry = byPath.get(path);
     if (entry !== undefined) return { state: "listed", entry };
@@ -1082,9 +995,6 @@ const inventoryOciImageLayout = async (
       (file) => file,
     );
   } catch (cause: unknown) {
-    // A read can complete and still fail when its descriptor close fails or
-    // is cancelled. The reader keeps the completed bytes on that failure, so
-    // their hash is recorded before the failure itself is rethrown.
     const completed = artifactFileCompletion(cause)?.value;
     if (isJsonFileBytes(completed))
       observed.layout = {
@@ -1095,8 +1005,6 @@ const inventoryOciImageLayout = async (
       };
     throw cause;
   }
-  // The completed hash is kept before decoding, so a malformed oci-layout
-  // refusal still carries the file identity the reader admitted.
   const layoutObservation: FileSnapshotPartialObservation = {
     kind: "file-snapshot-hash",
     path: "oci-layout",
@@ -1154,8 +1062,6 @@ const inventoryOciImageLayout = async (
       layoutObservation,
     );
   }
-  // manifests is required; a wrong-typed member is a damaged index, not an
-  // empty one.
   if (!Array.isArray(indexDocument.value.manifests)) {
     throw new OciImageLayoutRefusal(
       malformedInput(
@@ -1193,9 +1099,6 @@ const inventoryOciImageLayout = async (
     existing.declaredSizeSet.add(declaredSize);
   };
 
-  // A descriptor whose required size is unusable keeps its other facts, but
-  // its blob cannot be size-checked against that declaration, so the defect
-  // is reported instead of disappearing into a null size.
   const reportDescriptorDefects = (
     where: string,
     value: unknown,
@@ -1209,8 +1112,6 @@ const inventoryOciImageLayout = async (
         `${where} ${defect}; its declared size is not checked.`,
         ownerDigest,
       );
-    // Damaged platform or annotations are reported rather than read as
-    // absent; the readable entries stay on the descriptor.
     for (const metadataDefect of descriptorMetadataDefects(
       value,
       annotationDefect,
@@ -1224,11 +1125,6 @@ const inventoryOciImageLayout = async (
 
   const indexes: OciImageLayoutIndex[] = [];
   const images: OciImageLayoutImage[] = [];
-  // Traversal is keyed by the resolved blob path, so descriptors whose
-  // digests differ only in accepted hex casing read and walk one blob once
-  // while each keeps its source spelling in the report.
-  // A spelling that does not parse keeps its own namespace, so text such as
-  // "blobs/sha256/<hex>" never collides with the accepted digest's key.
   const traversalKey = (digest: string): string => {
     const parsed = parseOciDigest(digest);
     return parsed === undefined
@@ -1236,9 +1132,6 @@ const inventoryOciImageLayout = async (
       : `blob:${ociBlobPath(parsed)}`;
   };
   const visited = new Set<string>();
-  // Decoded descriptors have their own allowance: max_entries bounds the
-  // directory walk, and a shared layer is a single file but one descriptor
-  // in every manifest that references it.
   let descriptorsDecoded = 0;
   const chargeDescriptor = (): void => {
     descriptorsDecoded += 1;
@@ -1250,18 +1143,11 @@ const inventoryOciImageLayout = async (
       );
   };
 
-  // Each config blob is read and parsed once; images sharing it reuse those
-  // facts. Every image still carries its own copy of them in the report, so
-  // the serialized size of those facts spends max_config_bytes once per image
-  // before the image is added. The facts are charged rather than the source
-  // document because they can be larger: each `{}` history entry becomes a
-  // record with four null fields.
   const configs = new Map<
     string,
     { facts: ConfigFacts; bytes: number } | undefined
   >();
   let configBytesExpanded = 0;
-  // Facts are charged as they are built, so a refusal knows no total.
   const configBytesLimit = () =>
     decodeLimit(
       OCI_IMAGE_LAYOUT_FORMAT,
@@ -1273,11 +1159,6 @@ const inventoryOciImageLayout = async (
     if (configBytesExpanded > input.max_config_bytes) throw configBytesLimit();
   };
 
-  // Index entries keep their text, annotations included, in the report;
-  // accepted subjects, configs and layers keep their digest and media type in
-  // image rows, the reference map, findings and blob rows; and rejected
-  // descriptors embed their untrusted digest in findings. All of that text
-  // spends max_descriptor_bytes before being retained.
   let descriptorBytesRetained = 0;
   const spendDescriptorBytes = (bytes: number): void => {
     descriptorBytesRetained += bytes;
@@ -1315,11 +1196,7 @@ const inventoryOciImageLayout = async (
     if (digest !== null) spendDescriptorBytes(Buffer.byteLength(digest));
   };
 
-  // A referenced index, manifest or config that could not be read leaves its
-  // facts unexamined, whatever finding explains why.
   let referencedJsonSkipped = false;
-  // An index or manifest left unexamined may reference any blob, so the
-  // walk no longer proves which blobs nothing references.
   let referenceGraphTruncated = false;
   const readReferencedJson = async (
     digest: string,
@@ -1391,8 +1268,6 @@ const inventoryOciImageLayout = async (
       return undefined;
     }
     try {
-      // The bytes count once the read completes, before decoding, so a
-      // malformed document still shows in json_bytes_read.
       return await readJsonFile(
         reader,
         entry,
@@ -1405,9 +1280,6 @@ const inventoryOciImageLayout = async (
         },
       );
     } catch (cause: unknown) {
-      // Only a format failure is a finding about the blob. Reader failures,
-      // including a close failure after a complete read, keep their own
-      // facts and reach the caller.
       if (!(cause instanceof ParseFailureError) || cause.kind === "limit")
         throw cause;
       recordFinding("malformed_blob_json", cause.failure.detail, digest, path);
@@ -1415,9 +1287,6 @@ const inventoryOciImageLayout = async (
     }
   };
 
-  // Indexes are walked breadth-first so each one is first reached at the
-  // shallowest depth any path gives it; a deeper first visit through a shared
-  // index would otherwise hide what it reaches within max_index_depth.
   const queuedIndexes = new Set<string>();
   const indexQueue: { digest: string; mediaType: string; depth: number }[] = [];
   const enqueueIndex = (
@@ -1425,9 +1294,6 @@ const inventoryOciImageLayout = async (
     mediaType: string,
     depth: number,
   ): void => {
-    // Breadth-first, an index already queued was reached at this depth or a
-    // shallower one. Its declaration is still checked against this
-    // reference's media type.
     if (queuedIndexes.has(traversalKey(digest))) {
       admitAgain("Index", traversalKey(digest), digest, mediaType);
       return;
@@ -1445,15 +1311,6 @@ const inventoryOciImageLayout = async (
     indexQueue.push({ digest, mediaType, depth });
   };
 
-  // An OCI 1.1 subject names the manifest an index or manifest refers to.
-  // The subject may legitimately be absent from the layout, so only a
-  // subject blob present at its layout path joins the referenced set, where
-  // it is hashed and no longer reported as unreferenced. A present subject
-  // manifest is queued and walked after its owner finishes, and a present
-  // subject index goes through the breadth-first queue one level below its
-  // owner, so the blobs it names are not reported as unreferenced either. A
-  // present subject with an unfamiliar media type is still reported as
-  // unknown.
   const rememberSubject = async (
     owner: string,
     ownerDigest: string,
@@ -1484,8 +1341,6 @@ const inventoryOciImageLayout = async (
     const parsed = parseOciDigest(descriptor.digest);
     const path = blobLayoutPath(descriptor.digest, parsed);
     if (path === undefined) {
-      // A malformed subject reference cannot be resolved, so the walk can no
-      // longer prove which blobs nothing references.
       referenceGraphTruncated = true;
       recordFinding(
         "malformed_blob_json",
@@ -1495,8 +1350,6 @@ const inventoryOciImageLayout = async (
       return;
     }
     const lookup = lookupBlob(path);
-    // An unexamined subject may exist and name further blobs, so the walk
-    // can no longer prove which blobs nothing references.
     if (lookup.state === "unexamined") {
       referenceGraphTruncated = true;
       return;
@@ -1504,8 +1357,6 @@ const inventoryOciImageLayout = async (
     if (lookup.state === "missing") return;
     remember(descriptor.digest, descriptor.media_type, descriptor.size);
     if (!isOciKnownMediaType(descriptor.media_type)) {
-      // A present opaque subject is not walked, so whatever it references is
-      // unknown and no blob can be called unreferenced.
       referenceGraphTruncated = true;
       recordFinding(
         "unknown_media_type",
@@ -1514,9 +1365,6 @@ const inventoryOciImageLayout = async (
       );
       return;
     }
-    // A digest this parser cannot verify is not read; the blob pass reports
-    // the unsupported algorithm. An unread index or manifest subject may
-    // still name further blobs.
     if (parsed === undefined) {
       if (
         isOciIndexMediaType(descriptor.media_type) ||
@@ -1531,13 +1379,6 @@ const inventoryOciImageLayout = async (
       await walkManifest(descriptor.digest, descriptor.media_type, ownerDepth);
   };
 
-  // A referenced index or manifest may repeat its media type in its own
-  // optional mediaType member. A present declaration is checked against the
-  // descriptor type the walk admitted it under, so conflicting format
-  // evidence is diagnosed; the members are still read and reported. A
-  // document that declares an unknown type, or a type of another document
-  // kind, may hold members the admitted kind does not read, so the walk no
-  // longer proves which blobs nothing references.
   const checkDeclaredMediaType = (
     owner: string,
     digest: string,
@@ -1560,8 +1401,6 @@ const inventoryOciImageLayout = async (
       (isOciManifestMediaType(declared) && isOciManifestMediaType(admitted));
     if (!sameKind) referenceGraphTruncated = true;
     if (!isOciKnownMediaType(declared)) {
-      // The finding quotes the untrusted declaration, so its escaped text
-      // spends max_descriptor_bytes before the finding is retained.
       spendDescriptorBytes(Buffer.byteLength(JSON.stringify(declared)));
       recordFinding(
         "unknown_media_type",
@@ -1577,14 +1416,6 @@ const inventoryOciImageLayout = async (
     );
   };
 
-  // A document reached again is not decoded or walked again, but each
-  // distinct media type a descriptor admits it under is still checked
-  // against the declaration its first decode recorded, so conflict findings
-  // and completeness do not depend on descriptor order. A media type that
-  // names a document not yet decoded waits for that decode. Only a string
-  // declaration is kept; a non-string one is rejected whatever it holds, so
-  // null stands in for it rather than retaining untrusted JSON no budget
-  // charges.
   const declarations = new Map<
     string,
     {
@@ -1668,9 +1499,6 @@ const inventoryOciImageLayout = async (
       );
       return;
     }
-    // No descriptor names the root index.json, so it is admitted as an index:
-    // an index declaration of either family stands, and any other declared
-    // type is checked against the OCI index type like a nested index.
     const admitted =
       identity !== ROOT_INDEX_IDENTITY || isOciIndexMediaType(mediaType)
         ? mediaType
@@ -1711,7 +1539,6 @@ const inventoryOciImageLayout = async (
     const indexEntries: OciImageLayoutIndex["entries"] = [];
     for (const [position, item] of manifests.entries()) {
       chargeDescriptor();
-      // Annotations spend max_descriptor_bytes as each record is built.
       const parsedEntry = descriptorOf(item, spendDescriptorBytes);
       if (parsedEntry === undefined) {
         referenceGraphTruncated = true;
@@ -1734,8 +1561,6 @@ const inventoryOciImageLayout = async (
       );
       remember(descriptor.digest, descriptor.media_type, descriptor.size);
       if (!isOciKnownMediaType(descriptor.media_type)) {
-        // An opaque entry is not walked, so whatever it references is
-        // unknown and no blob can be called unreferenced.
         referenceGraphTruncated = true;
         recordFinding(
           "unknown_media_type",
@@ -1765,14 +1590,10 @@ const inventoryOciImageLayout = async (
     }
   };
 
-  // Manifests are drained iteratively so a chain of local subject links
-  // finishes each owner (charging its config bytes, recording its image, and
-  // dropping its parsed JSON document) before reading the next manifest.
   const manifestQueue: { digest: string; mediaType: string; depth: number }[] =
     [];
   let drainingManifests = false;
 
-  /** `depth` is that of the index whose walk reached this manifest. */
   const walkOneManifest = async (
     digest: string,
     mediaType: string,
@@ -1816,8 +1637,6 @@ const inventoryOciImageLayout = async (
         `Manifest ${digest} ${manifestVersionDefect}; its config and layers are read as a version 2 manifest.`,
         digest,
       );
-    // config is required; a manifest without one is as damaged as one whose
-    // config descriptor cannot be modeled.
     const parsedConfigDescriptor = descriptorOf(document.value.config);
     const configDescriptor = parsedConfigDescriptor?.descriptor;
     if (configDescriptor === undefined) {
@@ -1871,8 +1690,6 @@ const inventoryOciImageLayout = async (
           `Layer media type ${JSON.stringify(descriptor.media_type)} is unknown.`,
           descriptor.digest,
         );
-      // Presence is observed at the layout path even when the digest
-      // algorithm cannot be verified, matching the blob inventory.
       const parsed = parseOciDigest(descriptor.digest);
       const path = blobLayoutPath(descriptor.digest, parsed);
       const lookup = path === undefined ? undefined : lookupBlob(path);
@@ -1908,9 +1725,6 @@ const inventoryOciImageLayout = async (
           `Config media type ${JSON.stringify(configDescriptor.media_type)} is unknown.`,
           configDescriptor.digest,
         );
-      // Only image config media types are decoded as JSON. Any other config,
-      // such as an artifact's application/octet-stream blob, stays an opaque
-      // reference that the blob pass still hashes.
       const decodeConfig =
         configDescriptor.media_type !== null &&
         isOciConfigMediaType(configDescriptor.media_type);
@@ -1935,8 +1749,6 @@ const inventoryOciImageLayout = async (
             input.max_config_bytes - configBytesExpanded,
             configBytesLimit,
           );
-          // A defective member is omitted from the facts rather than
-          // failing the whole inventory, and the config is reported once.
           for (const defect of parsedConfig.defects)
             recordFinding(
               "malformed_blob_json",
@@ -1973,8 +1785,6 @@ const inventoryOciImageLayout = async (
     if (drainingManifests) return;
     drainingManifests = true;
     try {
-      // Advance a cursor rather than shift(): shifting relocates the rest of
-      // the queue on every step, which is quadratic for wide layouts.
       for (let cursor = 0; cursor < manifestQueue.length; cursor += 1) {
         const next = manifestQueue[cursor];
         if (next === undefined) break;
@@ -1991,9 +1801,6 @@ const inventoryOciImageLayout = async (
     nonempty(indexRoot.media_type) ??
     OCI_INDEX_MEDIA_TYPE;
   const rootDigest = `sha256:${indexDocument.sha256}`;
-  // index.json is its own file, not the blob stored under its digest. A
-  // descriptor naming that digest reads and walks the blob, whose bytes may
-  // differ, so the root keeps a traversal identity outside the blob keys.
   await walkIndex(
     rootDigest,
     topMediaType,
@@ -2001,8 +1808,6 @@ const inventoryOciImageLayout = async (
     0,
     ROOT_INDEX_IDENTITY,
   );
-  // Cursor, not shift(): many index references would otherwise make draining
-  // the breadth-first queue quadratic.
   for (let cursor = 0; cursor < indexQueue.length; cursor += 1) {
     const next = indexQueue[cursor];
     if (next === undefined) break;
@@ -2016,11 +1821,7 @@ const inventoryOciImageLayout = async (
 
   const blobs: OciImageLayoutBlob[] = [];
   let blobsHashed = 0;
-  // Reference membership is by resolved blob path: a descriptor spelling
-  // such as uppercase hex resolves to the same file as its canonical form.
   const referencedPaths = new Set<string>();
-  // Per-blob findings may already have been emitted while walking the
-  // reference graph; index them once so each check is constant time.
   const findingKey = (kind: OciImageLayoutFinding["kind"], digest: string) =>
     `${kind}\u0000${digest}`;
   const emittedFindings = new Set(
@@ -2057,9 +1858,6 @@ const inventoryOciImageLayout = async (
         );
   };
 
-  // Digest spellings that differ only in accepted hex casing resolve to one
-  // file, so each file is hashed once and every spelling reuses the result,
-  // including an oversize refusal, with its own row and checks.
   const hashedByPath = new Map<
     string,
     Awaited<ReturnType<typeof hashBlob>> | BlobOversize
@@ -2137,7 +1935,6 @@ const inventoryOciImageLayout = async (
       blobs.push(blobRecord(...rowIdentity, "other"));
       continue;
     }
-    // Each reference's declaration is checked against the one file.
     checkDeclaredSizes(digest, path, entry, reference.declaredSizes);
     if (parsed === undefined) {
       blobs.push(
@@ -2210,15 +2007,10 @@ const inventoryOciImageLayout = async (
     }
   }
 
-  // Unreferenced status is only definite once the whole reference graph was
-  // examined; otherwise blobs outside the walked part keep their inventory
-  // row with an unknown referenced status.
   if (referenceGraphTruncated)
     limitations.push(
       "The reference graph was not fully examined, so blobs it did not reach are listed with an unknown referenced status instead of being reported as unreferenced.",
     );
-  // A symlink at blobs or blobs/<algorithm> is not followed, so whatever it
-  // points at is unexamined, not absent, and the inventory cannot be complete.
   for (const entry of entries) {
     if (entry.kind !== "symlink") continue;
     if (

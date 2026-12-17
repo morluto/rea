@@ -1,16 +1,19 @@
-import { CallerAbort } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  CallerAbort,
+} from "../domain/analysisErrorCore.js";
 
-/** Process signal boundary injectable without emitting signals into a test runner. */
+type CommandCancellationExitStatus = 130 | 143;
+
 export interface CommandCancellationHost {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   exitCode?: number | string | null | undefined;
 }
 
-/** Own process signals until both the operation and its resources settle. */
 export class CommandCancellationScope {
   readonly #controller = new AbortController();
-  #exitStatus: 130 | 143 | undefined;
+  #exitStatus: CommandCancellationExitStatus | undefined;
   #finished = false;
   #closed = false;
 
@@ -23,26 +26,27 @@ export class CommandCancellationScope {
     return this.#controller.signal;
   }
 
-  get exitStatus(): 130 | 143 | undefined {
+  get exitStatus(): CommandCancellationExitStatus | undefined {
     return this.#exitStatus;
   }
 
   readonly #interrupt = () => this.#abort("SIGINT", 130);
   readonly #terminate = () => this.#abort("SIGTERM", 143);
 
-  #abort(signal: "SIGINT" | "SIGTERM", status: 130 | 143): void {
+  #abort(
+    signal: "SIGINT" | "SIGTERM",
+    status: CommandCancellationExitStatus,
+  ): void {
     this.#exitStatus ??= status;
     this.#controller.abort(CallerAbort.forProcessSignal(signal));
     if (this.#finished) this.finish();
   }
 
-  /** Publish the disposition while a failed resource close still owns signals. */
   finish(): void {
     this.#finished = true;
     if (this.#exitStatus !== undefined) this.host.exitCode = this.#exitStatus;
   }
 
-  /** Release signal ownership only after the resource owner confirms cleanup. */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -52,14 +56,42 @@ export class CommandCancellationScope {
   }
 }
 
-/** Translate one-shot CLI interrupts into awaited cleanup and conventional exit codes. */
+const cancellationStatuses = new WeakMap<
+  object,
+  CommandCancellationExitStatus
+>();
+
+export const commandCancellationStatus = (
+  outcome: unknown,
+): CommandCancellationExitStatus | undefined =>
+  typeof outcome === "object" && outcome !== null
+    ? cancellationStatuses.get(outcome)
+    : undefined;
+
 export const withCommandCancellation = async <Value>(
   operation: (signal: AbortSignal) => Promise<Value>,
   host: CommandCancellationHost = process,
 ): Promise<Value> => {
   const scope = new CommandCancellationScope(host);
   try {
-    return await operation(scope.signal);
+    const value = await operation(scope.signal);
+    if (
+      scope.exitStatus !== undefined &&
+      typeof value === "object" &&
+      value !== null
+    )
+      cancellationStatuses.set(value, scope.exitStatus);
+    return value;
+  } catch (cause: unknown) {
+    if (
+      scope.exitStatus !== undefined &&
+      cause instanceof Error &&
+      (cause === scope.signal.reason ||
+        (cause instanceof AnalysisCancelledError &&
+          cause.cause === scope.signal.reason))
+    )
+      cancellationStatuses.set(cause, scope.exitStatus);
+    throw cause;
   } finally {
     scope.close();
   }

@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { addElectronIpcBoundaries } from "./ElectronBoundaryGraphIpc.js";
 import { createElectronIpcContext } from "./ElectronBoundaryAnalysis.js";
 import { expect, it } from "vitest";
@@ -29,7 +30,6 @@ const SHA256 = "a".repeat(64);
 const REASON =
   "main.js: Resource constraint during analyze_javascript_application: Owned JavaScript worker exhausted its heap while analyzing main.js during static";
 
-/** Preserve the explicit artifact filename when analyzing owned test fixtures. */
 const analyzeOwnedSource = (source: string, path: string) => {
   const parsed = parseJavaScriptSource(source, path);
   if (parsed === null) throw new Error(`Unable to parse ${path}`);
@@ -75,8 +75,6 @@ const contextFor = (
       graph_sha256: SHA256,
     },
     nodes: [{ artifact_id: `art_${SHA256}`, sha256: SHA256, size: 1 }],
-    // These fixtures model complete directory traversal; source-analysis gaps
-    // remain on the individual files and do not imply missing inventory paths.
     coverage: { scope: "root", status: "complete" },
   } as unknown as ArtifactInventorySnapshot;
   const files = analysis.files.map(({ file }) => file);
@@ -238,9 +236,7 @@ it.each([false, true])(
         new Set(["b"]),
       );
     addJavaScriptArtifactFiles(context);
-    const steps = addJavaScriptStaticFindingsSteps(context);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
+    completeSteps(addJavaScriptStaticFindingsSteps(context));
     const role = context.accumulator
       .nodes()
       .find(({ kind }) => kind === "electron-renderer");
@@ -371,8 +367,7 @@ it.each([
     context.applicationRootsBySource.set(main.path, new Set(["a"]));
     context.applicationRootsBySource.set(other.path, new Set(["b"]));
     addJavaScriptArtifactFiles(context);
-    const steps = addJavaScriptStaticFindingsSteps(context);
-    while (!steps.next().done) {}
+    completeSteps(addJavaScriptStaticFindingsSteps(context));
     const roles = context.accumulator
       .nodes()
       .filter(({ kind }) => kind === "electron-renderer");
@@ -382,8 +377,6 @@ it.each([
     );
     for (const [path, expected] of [
       [main.path, changed ? null : "a/index.html"],
-      // Existing loader ownership also allows an unchecked source to import
-      // the other app's module; no process isolation has been established.
       [other.path, changed ? null : "b/index.html"],
     ] as const) {
       const role = roles.find(({ observations }) =>

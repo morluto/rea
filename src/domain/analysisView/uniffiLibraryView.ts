@@ -2,17 +2,14 @@ import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { uniffiLibrarySchema } from "../native/uniffiLibrary.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
-import { createSummaryTextBound } from "./analysisViewText.js";
+import { createSummaryTextBound, omissionNotice } from "./analysisViewText.js";
 import { boundedList } from "../boundedList.js";
 
-/** Namespaces listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_NAMESPACES = 32;
-/** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 
 const count = z.int().nonnegative();
 
-/** Per-namespace counts; objects, members and symbols stay in the complete parent. */
 export const uniffiLibrarySummarySchema = uniffiLibrarySchema
   .pick({ artifact: true, format: true, architecture: true, coverage: true })
   .extend({
@@ -33,7 +30,6 @@ export const uniffiLibrarySummarySchema = uniffiLibrarySchema
     limitation_count: count,
   });
 
-/** Summarize a retained UniFFI library report without reading the file again. */
 export const projectUniffiLibraryView = createSummaryReportProjector(
   uniffiLibrarySchema,
   "UniFFI library Evidence supports the summary view.",
@@ -66,11 +62,7 @@ export const projectUniffiLibraryView = createSummaryReportProjector(
       limitation_count: report.limitations.length,
     };
     const required = [
-      ...(listed.omitted > 0
-        ? [
-            `The summary omits ${String(listed.omitted)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-          ]
-        : []),
+      ...omissionNotice(listed, "namespaces", parent.evidenceId, "omits"),
       ...text.truncationNotice(parent.evidenceId, "A namespace name"),
     ];
     return artifactSummaryView(parent, view, {

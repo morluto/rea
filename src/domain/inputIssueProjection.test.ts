@@ -141,10 +141,7 @@ describe("input issue projection", () => {
             message: "Supply either left or right",
           });
       });
-    const parsed = schema.safeParse({});
-    if (parsed.success) throw new Error("expected invalid input");
-
-    expect(projectInputIssues(parsed.error.issues, {})).toEqual([
+    expect(projectRejectedInput(schema, {})).toEqual([
       {
         path: [],
         reason: "invalid_value",
@@ -434,7 +431,6 @@ describe("discriminated union input issue projection", () => {
     ]);
     const input = { kind: "node-id", match: "invalid_match" };
     const projected = projectRejectedInput(schema, input);
-    // Should narrow to node-id branch only, ignoring missing 'route' from branch 2
     expect(projected).toEqual([
       {
         path: ["match"],
@@ -457,7 +453,6 @@ describe("discriminated union input issue projection", () => {
     ]);
     const input = { kind: "node", node_id: "jag_node_1" };
     const projected = projectRejectedInput(schema, input);
-    // Should NOT emit missing value, unknown node_id, or missing endpoint from non-matching branches
     expect(projected).toEqual([
       {
         path: ["kind"],
@@ -479,9 +474,7 @@ describe("discriminated union input issue projection", () => {
         operations: z.string().optional(),
       }),
     ]);
-    const project = (input: Record<string, unknown>) =>
-      projectRejectedInput(schema, input);
-    expect(project({ detail: "bogus" })).toEqual([
+    expect(projectRejectedInput(schema, { detail: "bogus" })).toEqual([
       {
         path: ["detail"],
         reason: "invalid_value",
@@ -500,8 +493,9 @@ describe("discriminated union input issue projection", () => {
       { path: ["id"], reason: "missing_argument", expected: "string" },
       { path: ["endpoint"], reason: "unknown_argument" },
     ]);
-    // A field only the other alternative declares still selects it.
-    expect(project({ detail: "bogus", operations: "q" })).toEqual([
+    expect(
+      projectRejectedInput(schema, { detail: "bogus", operations: "q" }),
+    ).toEqual([
       { path: ["format"], reason: "invalid_value", expected: ["sdl"] },
       {
         path: ["detail"],
@@ -526,9 +520,7 @@ describe("discriminated union input issue projection", () => {
         z.strictObject({ left: z.string(), right: z.string() }),
       ]),
     });
-    const project = (input: Record<string, unknown>) =>
-      projectRejectedInput(schema, input);
-    expect(project({ sources: {}, pair: {} })).toEqual([
+    expect(projectRejectedInput(schema, { sources: {}, pair: {} })).toEqual([
       {
         path: ["sources"],
         reason: "missing_argument",
@@ -545,15 +537,63 @@ describe("discriminated union input issue projection", () => {
         message: "Provide before and after, or left and right.",
       },
     ]);
-    // Another failure selects the alternative the input chose instead.
     expect(
-      project({ sources: { members: 1 }, pair: { before: "a", after: "b" } }),
+      projectRejectedInput(schema, {
+        sources: { members: 1 },
+        pair: { before: "a", after: "b" },
+      }),
     ).toEqual([
       {
         path: ["sources", "members"],
         reason: "invalid_type",
         expected: "string",
       },
+    ]);
+  });
+
+  it("asks for one argument set when the input completes several alternatives", () => {
+    const schema = z.strictObject({
+      pair: z.union([
+        z.strictObject({ before: z.string(), after: z.string() }),
+        z.strictObject({
+          left: z.string(),
+          right: z.string(),
+          rules: z.string().optional(),
+        }),
+      ]),
+    });
+    const project = (pair: Record<string, unknown>) =>
+      projectRejectedInput(schema, { pair });
+    const conflict = {
+      path: ["pair"],
+      reason: "invalid_value",
+      expected: [
+        ["before", "after"],
+        ["left", "right", "rules"],
+      ],
+      message:
+        "Provide only one of these argument sets: before and after, or left and right and rules.",
+    };
+    expect(
+      project({ before: "a", after: "b", left: "c", right: "d", rules: "e" }),
+    ).toEqual([conflict]);
+    expect(
+      project({ left: "c", right: "d", rules: "e", before: "a", after: "b" }),
+    ).toEqual([conflict]);
+    const input = { pair: { before: "a", after: "b", left: "c", right: "d" } };
+    const parsed = schema.safeParse(input);
+    if (parsed.success) throw new Error("expected invalid input");
+    expect(
+      projectFlattenedIssueGroups(parsed.error.issues, input, 32_768),
+    ).toEqual(projectInputIssues(parsed.error.issues, input));
+    expect(
+      projectFlattenedIssueGroups(parsed.error.issues, input, 700),
+    ).toBeUndefined();
+    expect(project({ before: "a", after: "b", extra: "c" })).toEqual([
+      { path: ["pair", "extra"], reason: "unknown_argument" },
+    ]);
+    expect(project({ before: "a", after: "b", left: "c" })).toEqual([
+      { path: ["pair", "left"], reason: "unknown_argument" },
     ]);
   });
 

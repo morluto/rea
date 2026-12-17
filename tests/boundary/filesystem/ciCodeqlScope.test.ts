@@ -3,6 +3,7 @@ import { matchesGlob } from "node:path";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { conditionValue } from "../../support/workflowSteps.js";
 import {
   CODEQL_LANGUAGES,
   planCodeqlLanguages,
@@ -34,6 +35,7 @@ const workflowDocument = z
     }),
     permissions: z.object({ contents: z.literal("read") }),
     concurrency: z.object({
+      group: z.string(),
       "cancel-in-progress": z.string(),
     }),
     jobs: z.object({
@@ -146,17 +148,32 @@ it("retains all packaged entrypoints and the existing local-input threat model",
       ),
     );
   expect(manifest.files.filter(excluded)).toEqual([]);
-  // Non-prose packaged files remain active triggers on main and pull requests.
   expect(
     manifest.files
       .filter((path) => !path.endsWith(".md"))
       .filter(triggerIgnored),
   ).toEqual([]);
   expect(configuration["threat-models"]).toEqual(["local"]);
-  // A narrow allowlist would silently drop new production roots. Explicitly
-  // traverse the hidden configuration directory without excluding the root.
   expect(configuration.paths).toContain(".");
   expect(configuration.paths).toContain("docs/.vitepress");
+});
+
+it("queues weekly CodeQL scans independently of main pushes", () => {
+  const group = (eventName: string, pullRequest?: number) =>
+    conditionValue(workflowDocument.concurrency.group, {
+      github: {
+        event_name: eventName,
+        ref: pullRequest ? "refs/pull/42/merge" : "refs/heads/main",
+        event: { pull_request: { number: pullRequest } },
+      },
+      format: (template: string, value: string | number) =>
+        template.replace("{0}", String(value)),
+    });
+
+  expect(group("schedule")).toBe("codeql-production-scheduled-refs/heads/main");
+  expect(group("push")).toBe("codeql-production-refs/heads/main");
+  expect(group("workflow_dispatch")).toBe(group("push"));
+  expect(group("pull_request", 42)).toBe("codeql-production-42");
 });
 
 it("uses the scope in a bounded workflow gated on administrator activation", () => {
@@ -172,7 +189,6 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
   const scopeCheckout = workflowDocument.jobs.scope.steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  // Numeric 0 is falsy in Actions expressions; keep the nonzero branch first.
   expect(scopeCheckout?.with?.["fetch-depth"]).toBe(
     "${{ github.event_name != 'pull_request' && 1 || 0 }}",
   );

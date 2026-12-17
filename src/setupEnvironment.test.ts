@@ -295,7 +295,6 @@ it.each([
 ] as const)(
   "registers the $runner launcher from a Windows CLI environment snapshot",
   ({ userAgent, runner }) => {
-    // The CLI snapshot canonicalizes Windows variable names to upper case.
     const environment = snapshotEnvironment(
       { npm_command: "exec", npm_config_user_agent: userAgent },
       "win32",
@@ -329,9 +328,6 @@ it.each([
 ] as const)(
   "installs Linux Hopper from the selected doctor host's $architecture classification",
   async ({ architecture, hopperSetupSupported, code, downloads }) => {
-    // Installation must follow the doctor host's facts, never the ambient
-    // os-release and process.arch. A refused download keeps the supported case
-    // from writing or invoking a package manager.
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(null, { status: 403 }));

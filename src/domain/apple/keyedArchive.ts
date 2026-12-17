@@ -15,16 +15,11 @@ import {
 } from "../parseFailure.js";
 import { projectPlistValue } from "./plistValue.js";
 
-/**
- * The selected file is intact but is another kind of file, so another tool
- * applies. A malformed NSKeyedArchiver archive is not this error.
- */
 export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   override readonly name = "KeyedArchiveKindError";
 
   constructor(
     message: string,
-    /** What the selected file is instead. */
     readonly fileKind: "nib-archive" | "property-list",
   ) {
     super({
@@ -36,12 +31,23 @@ export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   }
 }
 
-/** Select one archive within the active bundle and optionally one named root. */
 export const keyedArchiveInputSchema = z.strictObject({
-  path: localPathStringSchema.default("."),
+  path: localPathStringSchema
+    .optional()
+    .describe(
+      'Archive path relative to the active app bundle; required for bundles. For a standalone archive, omit it or use "." or the archive basename.',
+    ),
   root: z.string().optional(),
   offset: z.number().int().min(0).default(0),
-  limit: z.number().int().min(1).max(20_000).default(20_000),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(20_000)
+    .default(256)
+    .describe(
+      "Maximum objects per page. Defaults to 256; page with offset and the result next_offset, up to 20000 per page.",
+    ),
 });
 const linkSchema = z.strictObject({
   source: z.int().nonnegative().nullable(),
@@ -50,14 +56,12 @@ const linkSchema = z.strictObject({
   status: z.enum(["resolved", "nil", "unresolved", "malformed"]),
   raw: jsonValueSchema,
 });
-/** Archive object identity is its original $objects index, never a recursive copy. */
 export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
   z.string(),
   {
     archive_path: z.string(),
     archive_sha256: z.string(),
     archive_format: z.enum(["binary-plist", "xml-plist"]),
-    /** The `$archiver` the archive declares, such as `NSKeyedArchiver` or `SCNKeyedArchiver`. */
     archiver: z.string(),
     roots: jsonObjectSchema,
     objects: z.array(
@@ -103,19 +107,12 @@ const record = (
     ? value
     : undefined;
 
-/**
- * The declared archiver of a keyed archive, or undefined for another plist.
- * Foundation decodes a keyed archive whatever its $archiver names; SceneKit
- * writes SCNKeyedArchiver. Another name is an archive only with an $objects
- * table and $top roots, so an ordinary plist keeps the workflow that reads it.
- */
 const keyedArchiver = (
   archive: Record<string, JsonValue> | undefined,
   wrappedScalars: WeakSet<object>,
 ): string | undefined => {
   const archiver = archive?.$archiver;
   if (typeof archiver !== "string") return undefined;
-  // A UID projects as an object too, but it is not a $top roots dictionary.
   const top = archive?.$top;
   return archiver === "NSKeyedArchiver" ||
     (Array.isArray(archive?.$objects) &&
@@ -136,22 +133,36 @@ const archiverMismatch = (
 };
 
 const KEYED_ARCHIVE_FORMAT = "keyed-archive";
-/** Decode allowances for one archive; this release has no runtime override. */
 const MAX_OBJECT_TABLE_ENTRIES = 200_000;
 const MAX_VALUES_PER_SCAN = 200_000;
 const MAX_REFERENCE_EDGES = 200_000;
 
-/** Interpret decoded Foundation values without instantiating archive classes. */
+const countNestedValues = (
+  pending: JsonValue[],
+  selects: (value: object) => boolean,
+): number => {
+  let count = 0;
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    if (item === null || typeof item !== "object") continue;
+    if (selects(item)) count += 1;
+    else
+      for (const child of Array.isArray(item) ? item : Object.values(item))
+        pending.push(child);
+  }
+  return count;
+};
+
 export const projectKeyedArchive = (
   value: unknown,
   selection: { root?: string | undefined; offset: number; limit: number },
 ) => {
-  // Classify generated scalar wrappers by their producer identity, never by
-  // a caller-controlled $plist_type field in an ordinary dictionary.
   const wrappedScalars = new WeakSet<object>();
-  const projected = projectPlistValue(value, (scalar) =>
-    wrappedScalars.add(scalar),
-  );
+  const decodedIntegers = new Map<object, string>();
+  const projected = projectPlistValue(value, (scalar) => {
+    wrappedScalars.add(scalar);
+    if (scalar.$plist_type === "integer" && typeof scalar.decimal === "string")
+      decodedIntegers.set(scalar, scalar.decimal);
+  });
   const archive = record(projected.value, wrappedScalars);
   const archiver = keyedArchiver(archive, wrappedScalars);
   if (archive === undefined || archiver === undefined)
@@ -210,10 +221,6 @@ export const projectKeyedArchive = (
     }
     return pending;
   };
-  // Nesting needs no bound here: projectPlistValue above refuses the whole
-  // archive past MAX_PLIST_DEPTH, and every scanned value sits at least two
-  // levels below the archive root ($top or $objects, then its key or index).
-  // The queue is popped from the end, so enqueue in reverse order.
   const scan = (source: number | null, pending: Pending[]) => {
     let visited = 0;
     while (pending.length > 0) {
@@ -268,10 +275,6 @@ export const projectKeyedArchive = (
         );
     }
   };
-  // Root names belong to the `$top` map, not to the encoded value. Scanning
-  // that wrapper makes a sole scalar root named `UID` look like a UID marker.
-  // Seed one scan with each value under its key to preserve paths and share
-  // the existing aggregate visit budget across every root.
   scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
@@ -319,6 +322,14 @@ export const projectKeyedArchive = (
     negativeZeroRealCount: projected.negativeZeroRealCount,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
+    decodedIntegerDecimals: [...decodedIntegers.values()],
+    emittedDecodedIntegerCount:
+      decodedIntegers.size === 0
+        ? 0
+        : countNestedValues(
+            [...Object.values(roots), ...page.map((object) => object.value)],
+            (item) => decodedIntegers.has(item),
+          ),
     archiver,
     roots,
     objects: page,

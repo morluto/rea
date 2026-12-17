@@ -31,12 +31,10 @@ type ClassView = z.output<typeof androidClassViewRequestSchema>;
 const shape = classSchema.shape;
 const mappingSchema = shape.mapping.unwrap();
 
-/** Overloaded method names listed in a summary, most overloads first. */
 const SUMMARY_OVERLOADED_NAMES = 64;
 
 const count = z.int().nonnegative();
 
-/** The class's identity and counts, with its member lists paged separately. */
 export const androidClassSummarySchema = z.strictObject({
   engine: shape.engine,
   class_name: shape.class_name,
@@ -65,11 +63,9 @@ export const androidClassSummarySchema = z.strictObject({
     ),
 });
 
-/** One declared method with its position among the class's methods. */
 export const androidClassMethodRowSchema = shape.methods.element.extend({
   index: count,
 });
-/** One declared field with its position among the class's fields. */
 export const androidClassFieldRowSchema = shape.fields.element.extend({
   index: count,
 });
@@ -125,22 +121,14 @@ const selectMemberPage = <View extends ClassView, Source, Row>(
   rows: readonly Source[],
   view: View,
   owner: ByteBoundedPageOwner,
-  selection: Parameters<typeof selectByteBoundedViewRows<Source, Row>>[2],
+  project: (row: Source, index: number) => Row,
+  matches?: (row: Source) => boolean,
 ) => {
+  const selection = { matches, project };
   const selected = selectByteBoundedViewRows(rows, view, selection, owner);
   if (!selected.ok) return selected;
   return ok(byteBoundedItemsPage({ view }, selected.value));
 };
-
-const selectPlainMemberPage = <View extends ClassView, Row>(
-  rows: readonly Row[],
-  view: View,
-  owner: ByteBoundedPageOwner,
-) =>
-  selectMemberPage(rows, view, owner, {
-    matches: undefined,
-    project: (row: Row) => row,
-  });
 
 const selectNamedMemberPage = <
   View extends Extract<ClassView, { facet: "methods" | "fields" }>,
@@ -159,13 +147,10 @@ const selectNamedMemberPage = <
       : (row: Row) =>
           (name === undefined || name(row.name)) &&
           (flag === undefined || readFlag(row) === flag);
-  return selectMemberPage(rows, view, owner, {
-    matches,
-    project: (row, index) => ({ ...row, index }),
-  });
+  const project = (row: Row, index: number) => ({ ...row, index });
+  return selectMemberPage(rows, view, owner, project, matches);
 };
 
-/** One page of the selected member facet, with the total that match. */
 const selectMembers = (
   value: AndroidClass,
   view: ClassView,
@@ -189,18 +174,17 @@ const selectMembers = (
         (row) => row.dex_static_value !== null,
       );
     case "inner-classes":
-      return selectPlainMemberPage(value.inner_classes, view, owner);
+      return selectMemberPage(value.inner_classes, view, owner, (row) => row);
     case "mapping-symbols":
       if (value.mapping === undefined)
         return invalidAnalysisView(
           "This inspection selected no mapping; pass mapping_path to inspect_android_class first.",
           "facet",
         );
-      return selectPlainMemberPage(value.mapping.symbols, view, owner);
+      return selectMemberPage(value.mapping.symbols, view, owner, (row) => row);
   }
 };
 
-/** Project a retained class inspection's summary or one member page. */
 export const projectAndroidClassView = (
   parent: AnalysisViewParent,
   request: AdmittedView,
@@ -217,7 +201,6 @@ export const projectAndroidClassView = (
     );
   const parsed = readClass(parent);
   if (!parsed.ok) return parsed;
-  // The engine artifact digest is the JAR; it cannot identify the APK.
   const artifactContext = subjectContext(
     parent,
     INSPECT_ANDROID_CLASS_OPERATION,

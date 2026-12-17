@@ -3,7 +3,6 @@ import { z } from "zod";
 import { debPackageSchema } from "../deb/debPackage.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/** Package identity and counts; member rows and relationships stay in the complete parent. */
 export const debPackageSummarySchema = debPackageSchema
   .pick({
     artifact: true,
@@ -21,15 +20,6 @@ export const debPackageSummarySchema = debPackageSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const relationshipGroupCount = (
-  relationships: Record<string, readonly unknown[] | null>,
-): number =>
-  Object.values(relationships).reduce(
-    (total, groups) => total + (groups?.length ?? 0),
-    0,
-  );
-
-/** Summarize retained Debian package facts without reopening the .deb. */
 export const projectDebPackageView = createSummaryReportProjector(
   debPackageSchema,
   "Debian package Evidence supports the summary view.",
@@ -44,7 +34,10 @@ export const projectDebPackageView = createSummaryReportProjector(
       relationship_group_count:
         report.control === null
           ? 0
-          : relationshipGroupCount(report.control.relationships),
+          : Object.values(report.control.relationships).reduce(
+              (total, groups) => total + (groups?.length ?? 0),
+              0,
+            ),
       maintainer_script_count: report.control?.maintainer_scripts.length ?? 0,
       data_entry_count: report.data_entries.length,
       issue_count: report.issues.length,

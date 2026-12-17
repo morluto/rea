@@ -1,11 +1,11 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../domain/byteSource.js";
 import {
   hasGodotPckHeader,
   readGodotPckTrailerFacts,
   type GodotPckTrailerFacts,
 } from "../domain/godotPckFormat.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { readExactArtifactSource } from "./ArtifactFileRange.js";
 import { assertArtifactReadActive } from "../resources/index.js";
 
 export interface GodotPckLocation {
@@ -14,7 +14,6 @@ export interface GodotPckLocation {
   readonly embedded: boolean;
 }
 
-/** Located pack facts borrowed with the descriptor that produced them. */
 export interface GodotPckAdmission {
   readonly kind: "godot-pck";
   readonly source: StableRegularFileDescriptor;
@@ -26,7 +25,6 @@ type DeclaredGodotPckTrailer = Extract<
   { readonly state: "declared" }
 >;
 
-/** A malformed declaration remains distinct from an examined missing marker. */
 export type EmbeddedGodotPckObservation =
   | { readonly state: "absent" }
   | {
@@ -40,10 +38,6 @@ export type EmbeddedGodotPckObservation =
       readonly header: Buffer;
     };
 
-/**
- * Observe an admitted source of at least 12 bytes. Caller-owned exact reads retain
- * admission, cancellation, budgets and range evidence; read failures propagate.
- */
 export const observeEmbeddedGodotPck = async (
   size: number,
   headerBytes: 4 | 20,
@@ -61,27 +55,19 @@ export const observeEmbeddedGodotPck = async (
   return { state: "located", declaration, start, header };
 };
 
-/** Recognize a standalone header or the exact engine trailer; never scan payloads. */
 export const locateGodotPck = async (
-  handle: Pick<FileHandle, "read">,
-  size: number,
+  source: ByteSource,
   signal?: AbortSignal,
-  prefix?: Uint8Array,
 ): Promise<GodotPckLocation | undefined> => {
   assertArtifactReadActive(signal);
+  const { size } = source;
   if (!Number.isSafeInteger(size) || size < 4) return undefined;
-  const magic =
-    prefix !== undefined && prefix.length >= 4
-      ? Buffer.from(prefix.buffer, prefix.byteOffset, 4)
-      : await readArtifactFileBytes("godot-pck", handle, 0, 4, size, signal);
+  const read = (offset: number, length: number, end: number) =>
+    readExactArtifactSource("godot-pck", source, offset, length, end, signal);
+  const magic = await read(0, 4, size);
   if (hasGodotPckHeader(magic)) return { start: 0, end: size, embedded: false };
   if (size < 12) return undefined;
-  const observation = await observeEmbeddedGodotPck(
-    size,
-    4,
-    (offset, bytes, end) =>
-      readArtifactFileBytes("godot-pck", handle, offset, bytes, end, signal),
-  );
+  const observation = await observeEmbeddedGodotPck(size, 4, read);
   if (observation.state !== "located") return undefined;
   return {
     start: observation.start,

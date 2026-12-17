@@ -1,5 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
@@ -7,10 +8,6 @@ import {
   type ArReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { AR_MAGIC } from "../domain/arFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { arMember } from "./ar.fixture.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 
@@ -20,18 +17,14 @@ const arFile = (...members: Buffer[]): Buffer =>
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
   const reader = new ArArtifactReader(path, undefined, limits);
-  const entries: ArtifactEntry[] = [];
-  const coverage: ArtifactReaderTraversal[] = [];
   try {
     let failure: unknown;
-    try {
-      for await (const entry of reader.entries(undefined, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        entries.push(entry);
-    } catch (cause) {
-      failure = cause;
-    }
+    const { entries, coverage } = await collectEntriesWithCoverage(
+      reader,
+      (cause) => {
+        failure = cause;
+      },
+    );
     const contents = new Map<string, string>();
     for (const entry of entries) {
       if (entry.kind === "file")
@@ -90,9 +83,26 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   });
 });
 
+it("reads inline names and headers that extend past a read window", async () => {
+  const inlinePayload = "a".repeat(16_230);
+  const result = await inspect(
+    arFile(
+      arMember("first.txt", "small"),
+      arMember("#1/20", "long-asset-label.txt" + inlinePayload),
+      arMember("inside.txt", "inside!"),
+      arMember("next.txt", "next"),
+    ),
+  );
+  expect([...result.contents]).toEqual([
+    ["first.txt", "small"],
+    ["long-asset-label.txt", inlinePayload],
+    ["inside.txt", "inside!"],
+    ["next.txt", "next"],
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
 it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
-  // lib.exe writes two "/" linker members, then a "//" longnames member
-  // whose entries are NUL-terminated (PE/COFF specification, section 7).
   const result = await inspect(
     arFile(
       arMember("/", "first-linker"),
@@ -116,8 +126,6 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
 });
 
 it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
-  // llvm-lib /def and lld-link /implib keep NUL-terminated names and pad the
-  // odd-length table to an even size with "\n" inside its declared size.
   const result = await inspect(
     arFile(
       arMember("/", "first-linker"),
@@ -159,9 +167,69 @@ it.each([
   },
 );
 
+const coffLinkerMembers = [
+  arMember("/", "first-linker"),
+  arMember("/", "second-linker"),
+] as const;
+const coffNameTable = arMember("//", "long-object-name.obj\0");
+
+it.for([
+  {
+    label: "after /SYM64/ and a second linker member",
+    preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[1]],
+    symbolIndex: true,
+  },
+  {
+    label: "after a linker member and /SYM64/",
+    preceding: [coffLinkerMembers[0], arMember("/SYM64/", "gnu-index")],
+    symbolIndex: false,
+  },
+  {
+    label: "after a name table and an ordinary COFF member",
+    preceding: [...coffLinkerMembers, coffNameTable, arMember("/0", "prior")],
+    symbolIndex: false,
+  },
+  {
+    label: "when the name table precedes the two linker members",
+    preceding: [coffNameTable, ...coffLinkerMembers],
+    symbolIndex: false,
+  },
+])("reads an EC index $label", async ({ preceding, symbolIndex }) => {
+  const result = await inspect(
+    arFile(
+      ...preceding,
+      arMember("/<ECSYMBOLS>/", "ec-index"),
+      arMember("next.obj/", "next"),
+    ),
+  );
+  expect(result.entries.at(-1)?.path).toBe("next.obj");
+  expect(result.coverage).toEqual([
+    symbolIndex
+      ? { status: "complete", limitations: [] }
+      : {
+          status: "unknown",
+          limitations: [
+            "1 ar member name(s) could not be decoded or represented as safe paths.",
+          ],
+        },
+  ]);
+});
+
+it("lists an EC index in a thin archive as an external member", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      ...coffLinkerMembers,
+      arMember("/<ECSYMBOLS>/", "", 8),
+    ]),
+  );
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.entries.map(({ formatMetadata }) => formatMetadata)).toEqual([
+    expect.objectContaining({ source_path: "/<ECSYMBOLS>/", external: true }),
+  ]);
+});
+
 it("lists absolute member names under their last component", async () => {
-  // lib.exe records the absolute object path it was given; `llvm-ar t`
-  // lists the recorded name and `llvm-ar x` writes its last component.
   const result = await inspect(
     arFile(
       arMember("/", "first-linker"),

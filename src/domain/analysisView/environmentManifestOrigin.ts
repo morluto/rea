@@ -1,12 +1,21 @@
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 
-/** Records and JSON-like records seen at one origin. */
 export interface OriginStats {
   records: number;
   jsonLike: number;
 }
 
-/** The origin with the most JSON-like records, then most records, then lowest code points: the application a capture records. */
+export const countOriginRecord = (
+  origins: Map<string, OriginStats>,
+  origin: string,
+  jsonLike: boolean,
+): void => {
+  const stats = origins.get(origin) ?? { records: 0, jsonLike: 0 };
+  stats.records += 1;
+  if (jsonLike) stats.jsonLike += 1;
+  origins.set(origin, stats);
+};
+
 export const primaryOrigin = (
   origins: ReadonlyMap<string, Readonly<OriginStats>>,
 ): string | null => {

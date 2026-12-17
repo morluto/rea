@@ -164,7 +164,6 @@ describe("DDS headers", () => {
   );
 
   it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
-    // Four texels have two four-byte RGB pairs in each of three rows.
     const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
     const header = bytes.subarray(0, 128);
     header.write(fourCc, 84, "latin1");
@@ -302,7 +301,6 @@ describe("GLB headers", () => {
 });
 
 describe("declared-extent edge cases", () => {
-  /** A legacy uncompressed DDS: 24-bit RGB, 1x2, rows padded to `pitch`. */
   const rgbDds = (pitch: number, mips = 1): Buffer => {
     const bytes = ddsBc7Fixture(0).subarray(0, 128);
     bytes.writeUInt32LE(0x1 | 0x2 | 0x4 | 0x8 | 0x1000, 8);
@@ -392,7 +390,6 @@ describe("declared-extent edge cases", () => {
     "keeps coverage unknown for %s instead of counting it external",
     async (_case, from, to) => {
       const text = glbFixture({ external: true }).toString("latin1");
-      // Pad the replacement so chunk lengths and alignment are unchanged.
       const edited = Buffer.from(
         text.replace(from, to.padEnd(from.length, " ")),
         "latin1",
@@ -617,6 +614,7 @@ describe("KTX headers", () => {
       "dfd.bin",
       "levels/0.bin",
     ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
   it.each([
@@ -638,6 +636,203 @@ describe("KTX headers", () => {
     const result = await read("ktx2", ktx2Fixture().subarray(0, 180));
     expect(result.metadata?.extent_check).toBe("truncated");
     expect(result.entries.map((entry) => entry.path)).toEqual(["dfd.bin"]);
+  });
+
+  it("keeps KTX2 coverage unknown for bytes between declared regions", async () => {
+    const base = ktx2Fixture();
+    const bytes = Buffer.concat([
+      base.subarray(0, 148),
+      Buffer.alloc(4096, 0xaa),
+      base.subarray(148),
+    ]);
+    bytes.writeBigUInt64LE(148n + 4096n, 80);
+    const result = await read("ktx2", bytes);
+    expect(result.metadata?.extent_check).toBe("consistent");
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "4096 byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps KTX2 coverage unknown when a level aliases the header", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeBigUInt64LE(0n, 80);
+    bytes.writeBigUInt64LE(212n, 88);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 declared KTX2 region(s), the first at offset 0, overlap bytes already claimed by the header, level index or another declared region.",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps KTX2 coverage unknown when KVD aliases the DFD", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeUInt32LE(104, 56);
+    bytes.writeUInt32LE(44, 60);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "kvd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "1 declared KTX2 region(s), the first at offset 104, overlap bytes already claimed by the header, level index or another declared region.",
+        ],
+      },
+    ]);
+  });
+
+  it("accepts zero KTX2 alignment padding before the SGD", async () => {
+    const base = ktx2Fixture();
+    const bytes = Buffer.concat([
+      base.subarray(0, 148),
+      Buffer.alloc(4),
+      Buffer.alloc(8, 0x5a),
+      base.subarray(148),
+    ]);
+    bytes.writeUInt32LE(1, 44);
+    bytes.writeBigUInt64LE(152n, 64);
+    bytes.writeBigUInt64LE(8n, 72);
+    bytes.writeBigUInt64LE(160n, 80);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "sgd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it.each([
+    ["BC7", 145, 12],
+    ["R64G64B64", 116, 20],
+  ] as const)(
+    "accepts zero KTX2 mip padding for %s levels",
+    async (_name, vkFormat, padding) => {
+      const base = ktx2Fixture();
+      const bytes = Buffer.concat([
+        base.subarray(0, 148),
+        Buffer.alloc(padding),
+        base.subarray(148),
+      ]);
+      bytes.writeUInt32LE(vkFormat, 12);
+      bytes.writeUInt32LE(0, 44);
+      bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it.each([
+    ["zero bytes beyond the format alignment", 37, 0, 4, 0],
+    ["nonzero mip padding", 145, 0, 12, 0xaa],
+    ["padding before a supercompressed level", 145, 2, 12, 0],
+  ] as const)(
+    "keeps KTX2 coverage unknown for %s",
+    async (_name, vkFormat, scheme, padding, fill) => {
+      const base = ktx2Fixture();
+      const bytes = Buffer.concat([
+        base.subarray(0, 148),
+        Buffer.alloc(padding, fill),
+        base.subarray(148),
+      ]);
+      bytes.writeUInt32LE(vkFormat, 12);
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `${String(padding)} byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.`,
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    { case: "exact padding", padding: 12, complete: true },
+    { case: "unspecified plane size", padding: 12, planeBytes: 0 },
+    { case: "extra padding", padding: 28 },
+    { case: "inconsistent DFD length", padding: 12, descriptorBytes: 28 },
+    { case: "short basic block", padding: 12, blockBytes: 16 },
+    { case: "basic block past the DFD", padding: 12, blockBytes: 56 },
+    { case: "unknown basic block version", padding: 12, version: 3 },
+  ])("accounts for KTX2 mip padding with $case", async (sample) => {
+    const base = ktx2Fixture();
+    const dfd = Buffer.from(
+      "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
+      "hex",
+    );
+    dfd.writeUInt32LE(sample.descriptorBytes ?? dfd.length, 0);
+    dfd.writeUInt16LE(sample.version ?? 2, 8);
+    dfd.writeUInt16LE(sample.blockBytes ?? 40, 10);
+    dfd[20] = sample.planeBytes ?? 16;
+    const bytes = Buffer.concat([
+      base.subarray(0, 104),
+      dfd,
+      Buffer.alloc(sample.padding),
+      base.subarray(148),
+    ]);
+    bytes.writeUInt32LE(0, 12);
+    bytes.writeUInt32LE(0, 44);
+    bytes.writeBigUInt64LE(BigInt(148 + sample.padding), 80);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual(
+      sample.complete
+        ? [{ status: "complete", limitations: [] }]
+        : [
+            {
+              status: "unknown",
+              limitations: [
+                `${String(sample.padding)} byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.`,
+              ],
+            },
+          ],
+    );
+  });
+
+  it("does not let an empty KTX2 level extend the declared extent", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeBigUInt64LE(216n, 80);
+    bytes.writeBigUInt64LE(0n, 88);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual(["dfd.bin"]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "KTX2 level 0 declares bytes 216..216 but the file ends at 212; the file is truncated and the region was not listed.",
+          "64 byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.",
+        ],
+      },
+    ]);
   });
 });
 

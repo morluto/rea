@@ -1,9 +1,9 @@
 import {
   buildManagedPeFixture,
+  fatMethodBody,
   managedUserStringHeap,
 } from "../../scripts/fixtures/managed/pe.mjs";
 
-/** The GUID literal the fixture's Main loads, as written. */
 export const FIXTURE_GUID = "{44ECA225-98F6-489C-B97A-03163E83CE7E}";
 const USER_STRINGS = [FIXTURE_GUID, "not a guid"];
 
@@ -16,25 +16,14 @@ const token = (value: number): number[] => [
   value >>> 24,
 ];
 
-/**
- * Demo.Mode (an enum: Simple = 0, Advanced = 5) and Demo.Program, whose Main
- * passes Mode.Advanced to Use(Mode), passes 2 and Mode.Simple to the external
- * External.Painter.Paint(External.Shade, Demo.Mode), loads a GUID literal and
- * another string, and calls Use with a value merged from two branches.
- */
 export interface FeatureAssemblyOptions {
-  /** Mode is `: uint` with Advanced = 0xffffffff, pushed as ldc.i4.m1. */
   readonly unsigned?: boolean;
-  /** Use(Mode)'s parameter carries a modopt before its type. */
   readonly modifier?: boolean;
-  /** Use's body header is malformed. */
   readonly brokenUse?: boolean;
-  /** Mode is nested in Program. */
   readonly nested?: boolean;
-  /** Use's signature names a missing TypeDef row. */
   readonly brokenUseSignature?: boolean;
-  /** Extra distinct non-enum callees with many parameters called from Main. */
   readonly wideCallees?: { readonly count: number; readonly params: number };
+  readonly coreLibrary?: boolean;
 }
 
 export const featureAssembly = (
@@ -51,7 +40,6 @@ export const featureAssembly = (
           0x28,
           ...token(0x0600_0003 + index),
         ]);
-  // One instruction per row, with its IL offset.
   const main = [
     [options.unsigned === true ? 0x15 : 0x1b], // 0: ldc.i4.5, or ldc.i4.m1
     [0x28, ...use], // 1: call Use(Mode)
@@ -71,22 +59,16 @@ export const featureAssembly = (
     ...wideCalls,
     [0x2a], // 37: ret
   ].flat();
-  const bodyOf = (il: readonly number[]): Buffer => {
-    if (il.length < 64) return tiny(il);
-    const header = Buffer.alloc(12);
-    // Fat header: CorILMethod_FatFormat (3) | size=3 dwords (3 << 12).
-    header.writeUInt16LE(0x3003, 0);
-    header.writeUInt16LE(8, 2);
-    header.writeUInt32LE(il.length, 4);
-    header.writeUInt32LE(0, 8);
-    return Buffer.concat([header, Buffer.from(il)]);
-  };
-  // TypeDefOrRef coded indexes: TypeDef row n is n << 2, TypeRef row n is (n << 2) | 1.
+  const bodyOf = (il: readonly number[]): Buffer =>
+    il.length < 64 ? tiny(il) : fatMethodBody(Buffer.from(il));
   const mode = 1 << 2;
   const shade = (4 << 2) | 1;
+  const pastLastMethod = 3 + (extraCallees?.count ?? 0);
   return buildManagedPeFixture({
     typeRefs: [
-      { name: "Enum", namespace: "System" },
+      options.coreLibrary === true
+        ? { name: "Unused", namespace: "External" }
+        : { name: "Enum", namespace: "System" },
       { name: "Object", namespace: "System" },
       { name: "Shade", namespace: "External" },
       { name: "Painter", namespace: "External" },
@@ -94,10 +76,8 @@ export const featureAssembly = (
     types: [
       {
         name: "Mode",
-        // A nested type has no namespace of its own.
         namespace: options.nested === true ? "" : "Demo",
-        extendsRaw: (2 << 2) | 1,
-        // Sealed; public, or nested public.
+        extendsRaw: options.coreLibrary === true ? 3 << 2 : (2 << 2) | 1,
         flags: options.nested === true ? 0x0000_0102 : 0x0000_0101,
         fieldList: 1,
         methodList: 1,
@@ -109,6 +89,24 @@ export const featureAssembly = (
         fieldList: 4,
         methodList: 1,
       },
+      ...(options.coreLibrary === true
+        ? [
+            {
+              name: "Enum",
+              namespace: "System",
+              extendsRaw: 4 << 2,
+              fieldList: 4,
+              methodList: pastLastMethod,
+            },
+            {
+              name: "ValueType",
+              namespace: "System",
+              extendsRaw: (3 << 2) | 1,
+              fieldList: 4,
+              methodList: pastLastMethod,
+            },
+          ]
+        : []),
     ],
     fields: [
       {
@@ -127,7 +125,6 @@ export const featureAssembly = (
         signature: Buffer.from([0x06, 0x11, mode]),
       },
     ],
-    // HasConstant coded indexes: Field row n is n << 2.
     constants: [
       {
         typeCode: options.unsigned === true ? 0x09 : 0x08,
@@ -145,7 +142,6 @@ export const featureAssembly = (
     methods: [
       {
         name: "Use",
-        // modopt(System.Object) is TypeRef row 3; TypeDef row 99 does not exist.
         signature: Buffer.from(
           options.brokenUseSignature === true
             ? [0x00, 0x01, 0x01, 0x11, 0x81, 0x8c]
@@ -169,7 +165,6 @@ export const featureAssembly = (
             body: tiny([0x2a]),
           }))),
     ],
-    // MemberRefParent coded index: TypeRef row n is (n << 3) | 1.
     memberRefs: [
       {
         parentRaw: (5 << 3) | 1,
