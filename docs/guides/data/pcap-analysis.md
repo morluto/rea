@@ -42,7 +42,9 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 ## Inspect only the needed facts
 
 MCP `inspect_pcap_capture` accepts `path` and optional `detail: "summary"`.
-Complete delivery remains the default. Summary commits and retains the same
+With `detail` omitted, `inspect_pcap_capture` returns complete Evidence inline
+when it fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Summary commits and retains the same
 complete Evidence, returning identity, capture metadata, observed counts,
 retained counts, source coverage and diagnostic lengths without large lists.
 Then use its `normalized_result.parent_evidence_id` with
