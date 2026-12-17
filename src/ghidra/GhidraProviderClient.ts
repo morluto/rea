@@ -688,7 +688,9 @@ export const createGhidraProviderClient = (input: {
     target.architecture === "arm" &&
     target.format === "elf"
       ? [
-          "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+          pinnedLanguage === undefined
+            ? "The ELF float ABI declaration does not verify Ghidra's modeled calling convention."
+            : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
         ]
       : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
