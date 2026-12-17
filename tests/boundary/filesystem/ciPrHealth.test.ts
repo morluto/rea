@@ -600,6 +600,8 @@ require("node:module").syncBuiltinESMExports();
       assert.equal(gh.requests.length, 0);
       const scenarios = [
         ["secondary retry time", "429 Too Many Requests", ["Retry-After: 7"], "Slow down", 7_000],
+        ["absolute retry time", "429 Too Many Requests", ["Retry-After: Thu, 01 Jan 1970 00:03:10 GMT"], "Slow down", 90_000],
+        ["reset after absolute retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 115", "Retry-After: Thu, 01 Jan 1970 00:01:50 GMT"], "Slow down", 15_000],
         ["primary reset", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105"], "API rate limit exceeded", 5_000],
         ["later of reset and retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "Retry-After: 3"], "API rate limit exceeded", 5_000],
         ["invalid headers", "403 Forbidden", ["Retry-After: soon", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 99"], "API rate limit exceeded", 60_000],
