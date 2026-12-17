@@ -491,8 +491,6 @@
 
 - Classify Electron `protocol.handle` calls for `http` and `https` as interception of built-in schemes. [#19329](https://github.com/morluto/rea/pull/19329). Thanks @pedrocormann.
 
-- Defer ISO descriptor and FAT slice state in artifact classification.
-
 - Report Cutter's fixed descriptor discovery cap and confirm when it blocked a command before dispatch. [#14234](https://github.com/morluto/rea/issues/14234).
 
 - Import the selected slice of universal Mach-O binaries in Ghidra and report file offsets in the original container. [#6392](https://github.com/morluto/rea/pull/6392). Thanks @cpruijsen.
@@ -582,6 +580,8 @@
 - Honor the selected CLI output stream for terminal presentation, including agent-only results and formatted errors.
 
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
+
+- Defer ISO descriptor and FAT slice state in artifact classification.
 
 - Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
 
