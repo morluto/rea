@@ -409,6 +409,7 @@
 * **firmware:** report the expired phase budget and respect the publication timeout ceiling ([#19271](https://github.com/morluto/rea/issues/19271)) ([0d345aa](https://github.com/morluto/rea/commit/0d345aa29a5038392cdcca99be97ba632c8cd714))
 * **flutter:** bound retained Dart AOT string pages by bytes ([#19088](https://github.com/morluto/rea/issues/19088)) ([e91a183](https://github.com/morluto/rea/commit/e91a1839063be014ea8dd9184eab6c539390c75f))
 * **flutter:** forward caller aborts to active file digest streams ([#19928](https://github.com/morluto/rea/issues/19928)) ([838baac](https://github.com/morluto/rea/commit/838baacb3e1685920a1479f4e2d0db19960422dd))
+* **gba:** distinguish an entry branch before the ROM from a non-branch ([#20669](https://github.com/morluto/rea/issues/20669)) ([b464928](https://github.com/morluto/rea/commit/b46492835536dfb282d68c474762ef1d8a00d47f))
 * **gdb:** deliver cancellation during session startup and pending commands ([#19786](https://github.com/morluto/rea/issues/19786)) ([5003c4a](https://github.com/morluto/rea/commit/5003c4a51919f2603da9b3ed438576b3990f8565))
 * **ghidra:** add structured startup-timeout diagnostics ([#6142](https://github.com/morluto/rea/issues/6142)) ([d126c50](https://github.com/morluto/rea/commit/d126c5074c7623b5370fd77b6054607f8b5462c2))
 * **ghidra:** admit MIPS32 shared libraries with an interpreter ([#18759](https://github.com/morluto/rea/issues/18759)) ([e50ba4b](https://github.com/morluto/rea/commit/e50ba4b4032e6f7a2a6e627f1419b9670bc66a8c))
