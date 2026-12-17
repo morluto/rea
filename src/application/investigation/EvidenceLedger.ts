@@ -284,7 +284,7 @@ export class EvidenceLedger {
       );
     }
     this.#commit(checked.value);
-    this.#commitAccounting(admitted.value);
+    this.#commitAccounting(admitted.value, checked.value);
     return ok({
       recordsAdded,
       unknownsAdded,
@@ -748,8 +748,8 @@ export class EvidenceLedger {
     return ok({ deltaBytes: delta, recordBytes });
   }
 
-  #commitAccounting(changes: RetentionChanges): void {
-    this.#cachedImmutableBundle = undefined;
+  #commitAccounting(changes: RetentionChanges, bundle?: EvidenceBundle): void {
+    this.#cachedImmutableBundle = bundle;
     this.#cachedInspectionRecords = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);
