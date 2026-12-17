@@ -44,6 +44,8 @@
 
 - Recognize Supabase SDK endpoints and serve captured PostgREST filters with SQL escape and Unicode matching. [#18766](https://github.com/morluto/rea/pull/18766). Preserve marker-backed RPC inference without treating known local exports as clients. Thanks @1yash0804. Keep module namespaces distinct from exported clients. Learn PostgREST filters only from successful list responses and preserve recorded errors. Derive SDK HTTP methods from call-time options, preserving proven nullish defaults. Preserve client provenance through simple synchronous helper returns. Respect opaque helper rebinding and primitive receiver values. Prefer successful checked requests when a recorded list recovers. Preserve configured Supabase URL prefixes through local and cross-file client bindings. Decline unsupported PostgREST filter values and unobserved text collation instead of synthesizing successful list responses. Require Boolean or decimal evidence before generalizing type-specific filter syntax. Retain captured filter type evidence when mutable collections become empty, so deleted rows do not return through recorded replay.
 
+- Request MCP bundle-comparison summaries and exact change pages without replaying complete results.
+
 - Analyze ARMv7-A ELF32 executables with Ghidra, preserving AEABI declarations and pinned ARM/Thumb decoding through CLI, MCP and snapshots. Accept valid padded ELF section headers without allocating their full table. [#1922](https://github.com/morluto/rea/pull/1922). Thanks @BaaRai.
 
 - Reduce small physical reads when processing adjacent members in ZIP archives.
@@ -96,7 +98,11 @@
 
 ### Fixes
 
+- Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
+
 - Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
+
+- Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
@@ -106,7 +112,9 @@
 
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
 
-- Name the type of failed GitHub request in release proposal logs.
+- Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
+
+- Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
 
 - Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
 
@@ -120,9 +128,15 @@
 
 - Preserve the complete text and line order of long unclassified YARA-X diagnostics. [#20087](https://github.com/morluto/rea/pull/20087). Thanks @xu91102.
 
+- Preserve empty rows in single-column CSV and TSV exports. [#20511](https://github.com/morluto/rea/pull/20511). Thanks @WoWHellgarve-HolyDeeW and @xu91102, who reported the same bug in [#10296](https://github.com/morluto/rea/pull/10296).
+
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
 
+- Inspect OCI images with a null runtime config without marking the image malformed. [#20339](https://github.com/morluto/rea/pull/20339). Thanks @mvanhorn.
+
 - Report unreached tail objects in truncated systemd journals and preserve overflow diagnostics for oversized offsets. [#20231](https://github.com/morluto/rea/pull/20231). Thanks @751836594.
+
+- Include PyTorch tensors used as dictionary keys and preserve a tensor's unique value path when it also appears as a key. [#20464](https://github.com/morluto/rea/pull/20464). Thanks @mvanhorn.
 
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
@@ -133,6 +147,8 @@
 - Preserve CLI exit status 130 for SIGINT and 143 for SIGTERM when reporting cancelled commands, including commands with CSV or TSV output. Thanks @r1shabhsharma05 for the [original exit-status fix](https://github.com/morluto/rea/pull/14028/commits/60b8715a04c57d5fdf92fe1e9887fb09b98d519b).
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
+
+- Keep malformed header lines and their continuations out of the preceding Python wheel metadata field. [#20480](https://github.com/morluto/rea/pull/20480). Thanks @2SinceJuly.
 
 - Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
 
@@ -150,7 +166,11 @@
 
 - Reuse exact stream lookups when paging retained qlog contributions, ranges, or final sizes.
 
+- Give Hopper callers recovery steps for unreadable replies and operations cancelled before sending a request. [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
+
 - Avoid repeated view projection lookups when identifying sortable environment array fields. [#20094](https://github.com/morluto/rea/pull/20094). Thanks @xu91102.
+
+- Report nonzero unaccounted bytes and overlapping ranges inside the Android vbmeta auxiliary block as unknown coverage while preserving verified NUL padding, parsed descriptors, and stored children. [#20363](https://github.com/morluto/rea/pull/20363). Thanks @PCTEJA.
 
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
@@ -225,6 +245,8 @@
 
 - Preserve complete Android vbmeta coverage for verified NUL padding. Report unexplained or unexamined trailing bytes with their count and starting offset while retaining parsed descriptors and stored children. [#20058](https://github.com/morluto/rea/pull/20058) Thanks @Plastic-time.
 
+- Reuse the session lookup for retained Evidence link inspection.
+
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
 
 - Return an MCP Invalid Params error for malformed percent-encoding in retained Evidence resource URIs. [#20320](https://github.com/morluto/rea/pull/20320). Thanks @2SinceJuly.
@@ -232,6 +254,8 @@
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
 - Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
+
+- Start all three CodeQL analyses on main pushes, schedules and manual runs without a separate language selection job.
 
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
@@ -246,6 +270,8 @@
 - Reuse line membership for large desktop text checks while preserving the first failing request and incomplete-view results. [#19888](https://github.com/morluto/rea/pull/19888). Thanks @ShuaixinHuang.
 - Check desktop draft guard attribute numbering once per sibling list instead of once per sibling attribute.
 
+- Speed up desktop task drafting by reusing repeated pointer lookups within each draft pass. [#20481](https://github.com/morluto/rea/pull/20481). Thanks @2SinceJuly.
+
 - Cancel queued binary-session calls promptly while a session transition is still in progress. [#19748](https://github.com/morluto/rea/pull/19748). Thanks @ShuaixinHuang01.
 
 - Reduce temporary allocations when decoding binary property lists with large arrays and dictionaries.
@@ -255,6 +281,8 @@
 - Reuse file-decoded snapshot entry payloads during validation and authentication.
 
 - Keep oversized input schemas within the advertised limit while preserving required fields and their types. [#19793](https://github.com/morluto/rea/pull/19793). Thanks @ShuaixinHuang.
+
+- Disclose ar symbol and name table members outside their leading positions instead of omitting them from the inventory with complete coverage. [#20360](https://github.com/morluto/rea/issues/20360).
 
 - Name unavailable sides and their diagnostics in managed member comparisons. [#4516](https://github.com/morluto/rea/pull/4516). Thanks @Wendy-hub.
 
@@ -300,7 +328,9 @@
 
 - Keep counters independent when replaying captured creates whose field names contain slashes or collection paths. [#20032](https://github.com/morluto/rea/pull/20032). Thanks @ShuaixinHuang01.
 
-- Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations.
+- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
+
+- Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
 
 - Speed up historical-source comparisons when many bundle modules share the same source, while preserving their Evidence. [#19840](https://github.com/morluto/rea/pull/19840). Thanks @ShuaixinHuang.
 
@@ -330,6 +360,8 @@
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
 
 - Read existing pull request labels and linked-issue labels together to speed up automatic triage.
+
+- Read changed paths with pull request labels during triage and keep paginated file lookup for incomplete results.
 
 - Require complete qualification job history and known rerun attempts before resuming release recovery. [#19927](https://github.com/morluto/rea/pull/19927). Thanks @ShuaixinHuang01.
 
@@ -366,6 +398,10 @@
 - Reduce packaged MCP startup work by omitting unused code from its runtime bundles.
 
 - Build and verify source-owned conformance fixtures once per CI run as part of reconstruction readiness.
+
+- Build the Windows OpenCode test package once through npm's packaging hook.
+
+- Run installed-package and portable Windows CI checks in parallel.
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
@@ -404,6 +440,8 @@
 - Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion. [#19477](https://github.com/morluto/rea/pull/19477). Thanks @xu91102.
 
 - Cancel queued firmware inspections promptly while an earlier request is still running. [#19767](https://github.com/morluto/rea/pull/19767). Thanks @xu91102 and @ShuaixinHuang.
+
+- Warn when UF2 numbering cannot establish which captured blocks belong to the same image. [#20525](https://github.com/morluto/rea/pull/20525). Thanks @Entrpi.
 
 - Speed up ESP image inspection when large ranges contain only erased flash.
 
@@ -462,6 +500,8 @@
 - Reject installed direct packages whose manifest version differs from the lockfile before a source build or cache restore. [#19916](https://github.com/morluto/rea/pull/19916). Thanks @Zarl-prog.
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
+
+- Skip the timing history lookup and download when all selected portable tests run in one shard.
 
 - Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
@@ -556,6 +596,8 @@
 - Use supplied, packaged Swift helpers for macOS process and UI observation while preserving compiler fallback, explicit cache choices, cleanup and actionable helper-launch failures. [#19319](https://github.com/morluto/rea/pull/19319). Thanks @IanHollow.
 
 - Keep the Swift compiler or SDK lookup error and its diagnostic when a macOS process prerequisite check is cancelled after the failure.
+
+- Preserve macOS process environment restrictions when the kernel rejects the initial token read.
 
 - Retire an abandoned macOS process-helper compilation even when another listener stops abort propagation.
 
@@ -744,6 +786,8 @@
 
 - Reject duplicate or descending GNU property types before deriving ELF hardening facts. [#10208](https://github.com/morluto/rea/pull/10208). Thanks @wunianze666-netizen.
 
+- Report stack protector and Fortify imports correctly on 64-bit s390 and Alpha with eight-byte ELF `DT_HASH` entries. [#20451](https://github.com/morluto/rea/pull/20451). Thanks @mvanhorn.
+
 - Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
 
 - Skip packaged schema engine setup and validation on fast pull requests that change only test files excluded from the runtime build.
@@ -762,6 +806,7 @@
 
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
 - Run fast CI package builds on Linux ARM64 to reduce runner wait time and separate Knip caches by architecture.
+- Build warm package outputs on Linux ARM64 so main can populate the same build caches used by fast CI.
 
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
@@ -830,6 +875,7 @@
 
 - Honor the selected CLI output stream for terminal presentation, including agent-only results and formatted errors.
 
+- Advertise `--timings` as an optional CLI global with a default of `false` in command schemas and manifests. [#20432](https://github.com/morluto/rea/pull/20432). Thanks @mvanhorn.
 - Read embedded artifact inventory provenance only when a linked record is unavailable in the supplied sources.
 
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
@@ -924,6 +970,8 @@
 - Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
 
 - Limit setup’s optional analysis-tool suggestions to compatible hosts and offer Hopper only where setup can install it.
+
+- Stop CI reports from repeating GitHub API requests after a rate-limit response. Retain collected observations and record incomplete lookups.
 
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
 
@@ -1164,6 +1212,7 @@
 
 - Keep JavaScript member-mutation analysis working when a stored value has many possible sources. [#20033](https://github.com/morluto/rea/pull/20033). Thanks @ShuaixinHuang01.
 
+- List modules in PyInstaller archives built with Python 3.15 using bytecode magic 3666. [#20440](https://github.com/morluto/rea/pull/20440).
 - Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)

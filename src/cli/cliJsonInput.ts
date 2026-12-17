@@ -31,6 +31,7 @@ import {
   measuredHeapConstraint,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -67,7 +68,7 @@ export const parseCliJsonInput = async (
       ...projectAnalysisError(cancelledBy(operation, carriedReason(cause))),
     },
   });
-  if (signal?.aborted) return cancelled(signal.reason);
+  if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
   try {
     const inline = safeParseJson(value);

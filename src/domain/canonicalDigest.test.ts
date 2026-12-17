@@ -68,6 +68,44 @@ describe("incremental canonical digest", () => {
     }
   });
 
+  it("reuses ordering only for rows with matching keys", () => {
+    const rows = [
+      { z: 1, a: 2, "😀": { c: 1, a: 2, b: 3 } },
+      { z: 3, a: 4, "😀": { c: 3, a: 2, b: 1 } },
+      { a: 5, "😀": 6, z: 7 },
+      { d: 8, a: 9, "": 10 },
+      ...Array.from({ length: 2 }, () =>
+        Object.fromEntries(
+          Array.from({ length: 65 }, (_, key) => [`field${64 - key}`, key]),
+        ),
+      ),
+    ];
+    expect(serializeCanonicalValue(rows)).toBe(canonicalize(rows));
+    expect(digestCanonicalValue(rows)).toBe(strictDigest(rows));
+  });
+
+  it("keeps a cached row layout independent of the caller's keys", () => {
+    const encoder = createCanonicalKeyEncoder();
+    const keys = ["z", "a", "b"];
+    encoder.order(keys);
+    keys.splice(0, keys.length, "y", "x", "w");
+
+    const row = { y: 1, x: 2, w: 3 };
+    expect(digestCanonicalValue(row, "Fixture", encoder)).toBe(
+      strictDigest(row),
+    );
+  });
+
+  it("does not retain oversized row layouts", () => {
+    const encoder = createCanonicalKeyEncoder();
+    const keys = ["x".repeat(16_384), "c", "b"];
+    const first = encoder.order([...keys]);
+    const second = encoder.order([...keys]);
+
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first);
+  });
+
   it("rejects unsupported roots, non-finite numbers, BigInt and ancestor cycles", () => {
     for (const value of [undefined, Symbol("root"), () => undefined])
       expect(() => digestCanonicalValue(value, "Fixture")).toThrow(

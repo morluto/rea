@@ -3,8 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  createGhApiRequest,
-  createGhPullRequestHeadLookup,
+  createGhReportingClient,
   parseGitHubTimestamp,
   validateRepository,
 } from "./github-api.mjs";
@@ -39,9 +38,7 @@ export async function collectPrCiHealth({
   lookbackHours,
   now = Date.now(),
   apiRequest,
-  apiHeadLookup = apiRequest === undefined
-    ? createGhPullRequestHeadLookup()
-    : undefined,
+  apiHeadLookup,
 }) {
   const identity = validateInputs({
     repository,
@@ -53,9 +50,13 @@ export async function collectPrCiHealth({
   });
   const observedAt = new Date(now).toISOString();
   const cutoff = now - identity.lookbackHours * 60 * 60 * 1_000;
+  const github = createGhReportingClient();
   const snapshot = await collectApiSnapshot({
-    apiRequest: apiRequest ?? createGhApiRequest(),
-    apiHeadLookup,
+    apiRequest: apiRequest ?? github.apiRequest,
+    apiHeadLookup:
+      apiHeadLookup === undefined && apiRequest === undefined
+        ? github.apiHeadLookup
+        : apiHeadLookup,
     identity,
     cutoff,
   });
@@ -887,8 +888,11 @@ function safeErrorCode(cause) {
     return "lookup_time_budget_exhausted";
   if (cause?.message === "lookup_request_budget_exhausted")
     return "lookup_request_budget_exhausted";
-  if (cause?.message === "github_api_malformed_json")
-    return "github_api_malformed_json";
+  if (
+    cause?.message === "github_api_malformed_json" ||
+    cause?.message === "github_api_rate_limited"
+  )
+    return cause.message;
   if (cause?.message?.endsWith("_malformed")) return cause.message;
   if (cause?.code === "ETIMEDOUT" || cause?.killed) return "github_api_timeout";
   return "github_api_request_failed";

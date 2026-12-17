@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { pairMembers } from "./memberPairing.js";
-import { locatePointer, memberLookup } from "./viewPointer.js";
+import {
+  locatePointer,
+  memberLookup,
+  withPointerCache,
+} from "./viewPointer.js";
 
 const element = (
   name: string,
@@ -146,6 +150,54 @@ describe("locatePointer", () => {
       expect.objectContaining({ kind: "unresolved" }),
       undefined,
     ]);
+  });
+});
+
+describe("selector field matching", () => {
+  it("checks selector fields by value before asking whether a member owns the key", () => {
+    const rows = Array.from({ length: 200 }, (_, index) =>
+      element("row", { id: `r${String(index)}`, x: String(index) }),
+    );
+    const wide: JsonValue = { root: element("data", {}, rows) };
+    const hasOwn = Object.hasOwn;
+    let checks = 0;
+    const spy = vi
+      .spyOn(Object, "hasOwn")
+      .mockImplementation(function (target, key) {
+        checks += 1;
+        return hasOwn(target, key);
+      });
+    let located: ReturnType<typeof locatePointer>;
+    try {
+      located = locatePointer(
+        wide,
+        "/root/children/[name=row][@id=r199]",
+        "xml",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(located).toMatchObject({ kind: "value", value: rows[199] });
+    expect(checks).toBeLessThan(300);
+  });
+
+  it("requires matching fields and their attributes container to be own properties", () => {
+    const match = (member: JsonValue, selector: string) =>
+      locatePointer({ members: [member] }, `/members/${selector}`, "xml").kind;
+    const inheritedId = {};
+    Object.setPrototypeOf(inheritedId, { id: "x" });
+    const inheritedAttributes = {};
+    Object.setPrototypeOf(inheritedAttributes, { attributes: { id: "x" } });
+
+    expect(match(inheritedId, "[id=x]")).toBe("none");
+    expect(match({ attributes: inheritedId }, "[@id=x]")).toBe("none");
+    expect(match(inheritedAttributes, "[@id=x]")).toBe("none");
+    expect(
+      match(element("row", { id: "constructor" }), "[@id=constructor]"),
+    ).toBe("value");
+    expect(match({ id: "x", attributes: { id: "x" } }, "[id=x][@id=x]")).toBe(
+      "value",
+    );
   });
 });
 
@@ -430,5 +482,80 @@ describe("pairMembers by ranked attributes", () => {
       "[name=PAGEOBJECT][@ANNAME=Headline]",
       "[name=PAGEOBJECT][@ANNAME=Details]",
     ]);
+  });
+});
+
+describe("withPointerCache", () => {
+  it("reuses one located result for repeated lookups inside the callback and drops the cache after it", () => {
+    const first = locatePointer(
+      VIEW,
+      "/root/children/[name=Object][@name=Hole]/attributes/type",
+      "xml",
+    );
+    const cached = withPointerCache(() => {
+      const before = locatePointer(
+        VIEW,
+        "/root/children/[name=Object][@name=Hole]/attributes/type",
+        "xml",
+      );
+      const again = locatePointer(
+        VIEW,
+        "/root/children/[name=Object][@name=Hole]/attributes/type",
+        "xml",
+      );
+      expect(again).toBe(before);
+      return before;
+    });
+    expect(cached).toMatchObject({ kind: "value", value: "Part::Cylinder" });
+    expect(cached).not.toBe(first);
+  });
+
+  it("does not cache across formats or pointers in the same view", () => {
+    const pointer = "/root/children/[>name=Object]";
+    expect(locatePointer(VIEW, pointer, "xml")).toMatchObject({
+      kind: "none",
+      reason: "[>name=Object] matches no member",
+    });
+    expect(locatePointer(VIEW, pointer, "json")).toMatchObject({
+      kind: "unresolved",
+    });
+    withPointerCache(() => {
+      expect(locatePointer(VIEW, pointer, "xml")).toMatchObject({
+        kind: "none",
+        reason: "[>name=Object] matches no member",
+      });
+      expect(locatePointer(VIEW, pointer, "json")).toMatchObject({
+        kind: "unresolved",
+      });
+      expect(locatePointer(VIEW, "/root/children/0", "xml")).toMatchObject({
+        kind: "value",
+        value: "text between",
+      });
+      expect(
+        locatePointer(VIEW, "/root/children/missing", "xml"),
+      ).toMatchObject({ kind: "none" });
+    });
+  });
+
+  it("looks the pointer up again after its scope ends instead of returning the cached object", () => {
+    const pointer = "/root/children/0";
+    const inside = withPointerCache(() => locatePointer(VIEW, pointer, "xml"));
+    const outside = locatePointer(VIEW, pointer, "xml");
+    expect(outside).toMatchObject({ kind: "value", value: "text between" });
+    expect(outside).not.toBe(inside);
+  });
+
+  it("restores the outer cache after a nested call returns", () => {
+    const outer = withPointerCache(() => {
+      const first = locatePointer(VIEW, "/root/children/0", "xml");
+      const nested = withPointerCache(() =>
+        locatePointer(VIEW, "/root/children/0", "xml"),
+      );
+      const again = locatePointer(VIEW, "/root/children/0", "xml");
+      expect(nested).not.toBe(first);
+      expect(again).toBe(first);
+      return first;
+    });
+    expect(outer).toMatchObject({ kind: "value", value: "text between" });
   });
 });

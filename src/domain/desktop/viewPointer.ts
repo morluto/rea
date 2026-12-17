@@ -121,13 +121,22 @@ const selects = (
   member: JsonValue,
   conditions: readonly Condition[],
   format: string | null | undefined,
-) =>
-  isRecord(member) &&
-  conditions.every((condition) =>
-    condition.prefix === ">"
-      ? holdsInside(member, condition, format)
-      : fieldOf(member, condition) === condition.value,
-  );
+): boolean => {
+  if (!isRecord(member)) return false;
+  for (const condition of conditions) {
+    if (condition.prefix === ">") {
+      if (!holdsInside(member, condition, format)) return false;
+      continue;
+    }
+    const fields = condition.prefix === "@" ? member.attributes : member;
+    if (!isRecord(fields)) return false;
+    if (fields[condition.key] !== condition.value) return false;
+    if (!Object.hasOwn(fields, condition.key)) return false;
+    if (condition.prefix === "@" && !Object.hasOwn(member, "attributes"))
+      return false;
+  }
+  return true;
+};
 
 export const selectorTest = (
   selector: string,
@@ -137,6 +146,18 @@ export const selectorTest = (
   return conditions === undefined
     ? undefined
     : (member) => selects(member, conditions, format);
+};
+
+let activePointerCache: WeakMap<object, Map<string, Located>> | undefined;
+
+export const withPointerCache = <T>(callback: () => T): T => {
+  const previous = activePointerCache;
+  activePointerCache = new WeakMap();
+  try {
+    return callback();
+  } finally {
+    activePointerCache = previous;
+  }
 };
 
 /**
@@ -151,6 +172,32 @@ export const selectorTest = (
  * read as a selector, so a path's `/` is written `~1`.
  */
 export const locatePointer = (
+  view: JsonValue | null,
+  pointer: string,
+  format: string | null | undefined,
+): Located => {
+  const cache = activePointerCache;
+  if (
+    cache === undefined ||
+    view === null ||
+    typeof view !== "object" ||
+    pointer === ""
+  )
+    return locatePointerUncached(view, pointer, format);
+  let byKey = cache.get(view);
+  if (byKey === undefined) {
+    byKey = new Map();
+    cache.set(view, byKey);
+  }
+  const key = `${String(format)}\u0000${pointer}`;
+  const cached = byKey.get(key);
+  if (cached !== undefined) return cached;
+  const located = locatePointerUncached(view, pointer, format);
+  byKey.set(key, located);
+  return located;
+};
+
+const locatePointerUncached = (
   view: JsonValue | null,
   pointer: string,
   format: string | null | undefined,

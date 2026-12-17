@@ -44,9 +44,10 @@ of them would call a valid chunk malformed.
 
 ## Prototypes
 
-Every prototype is one member at `prototypes/<index>/code.bin`, numbered in
-the order the chunk writes them: the main chunk is `0`, then its children in
-file order, depth first. `source_location` is the file range of that
+Every prototype is one member at `prototypes/NNNN/code.bin`, numbered in
+the order the chunk writes them, with the index padded with zeros to at least
+four digits: the main chunk is `prototypes/0000/code.bin`, then its children
+in file order, depth first. `source_location` is the file range of that
 prototype's instruction array, so extraction writes those bytes unchanged.
 
 `kind: "lua-bytecode-entry"` on a member reports:
@@ -92,14 +93,14 @@ Otherwise coverage is `unknown` and a limitation names the problem:
   is still read up to that point, and `trailing_bytes` reports the remainder.
 - A source name longer than 512 bytes, or one that is not valid UTF-8. The
   length is reported and the text is `null`.
-- A constant tag the version does not write, or a declared size the reader
-  cannot honour.
 
 The reader retains the first 16 limitations of one chunk. A chunk that would
 produce more reports that the rest are not listed, so a crafted chunk cannot
 fill the report with repeated lines.
 
 A truncated chunk is refused with the field and offset that ran out. A
+constant tag the version does not write is refused as malformed, and a
+declared size the reader cannot honour is refused as unsupported. A
 `linedefined` or `lastlinedefined` that is negative, or above 4,294,967,295,
 is refused as malformed. So is a
 prototype tree that exceeds the prototype, nesting or path ceilings below.
@@ -117,7 +118,7 @@ instruction bytes also count toward `artifact_limits.expanded_bytes`.
 
 ## Using the extracted code
 
-Extraction writes `prototypes/<index>/code.bin` for each prototype: that
+Extraction writes `prototypes/NNNN/code.bin` for each prototype: that
 prototype's instruction array, starting at its first instruction. Disassembly
 happens outside REA. The instruction encoding is the version's own: 5.1 and
 5.2 use the 32-bit ABC layout, 5.3 adds the `Bx`/`Ax` split, and 5.4 changes

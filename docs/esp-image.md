@@ -127,6 +127,14 @@ example `segment-00.bin`, so two builds pair segments by position. Its
 (`esp-image-segment`) records `index`, `load_addr`, `data_len`,
 `header_offset` and `classification`.
 
+For ESP32-family and ESP8266 images the inventory reports one pair
+of segments whose declared address ranges overlap. It chooses the lowest
+first segment index, then the lowest matching second index.
+It skips empty ranges and segments classified as `not-loaded`, including
+ESP32 padding at address zero. A shared address can refer to two file
+positions even when their bytes are equal. Check all segments for the
+range you need. Both files remain available for extraction.
+
 `classification` follows ESP-IDF's bootloader (`should_map` and
 `should_load` in `esp_image_format.c`) on a cold boot:
 

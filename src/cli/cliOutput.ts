@@ -103,12 +103,15 @@ export const structuredOutputRequested = (
   controls.tokenCount ||
   controls.filterOutput !== undefined;
 
+const nonControlIndices = (global: CliGlobalArguments): ReadonlySet<number> =>
+  new Set([...global.timingIndices, ...global.optionValueIndices]);
+
 export const readCliOutputArguments = (
   global: CliGlobalArguments,
 ): ParsedCliOutputArguments => {
   const tokens = global.arguments;
   const values = new Set(global.outputValues.map(({ index }) => index));
-  const timing = new Set(global.timingIndices);
+  const skipped = nonControlIndices(global);
   const rootVersion = global.flags.has("--version");
   let format: CliOutputFormat = "toon";
   let versionEligible = true;
@@ -123,7 +126,7 @@ export const readCliOutputArguments = (
   let tokenOffset: number | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
     const argument = tokens[index]!;
-    if (values.has(index) || timing.has(index)) continue;
+    if (values.has(index) || skipped.has(index)) continue;
     if (
       argument !== "--version" &&
       argument !== "--json" &&

@@ -24,6 +24,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisTimeoutError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -356,7 +357,7 @@ export const runFirmwareCommand = async (context: {
       onDiagnostic: (event) => {
         if (event.type === "output" && event.truncated === true) {
           diagnosticTruncated = true;
-          if (!diagnosticController.signal.aborted)
+          if (!isAborted(diagnosticController.signal))
             diagnosticController.abort(
               new DOMException(
                 "Firmware diagnostic capture budget exceeded",
