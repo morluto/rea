@@ -306,7 +306,6 @@ cliTest(
         (node) =>
           "tagName" in node &&
           node.tagName === "h2" &&
-          // Remove only the permalink suffix. Edge whitespace belongs to the key.
           renderedText(node)
             .replace(/ \u200b$/u, "")
             .endsWith(`.${key}`),

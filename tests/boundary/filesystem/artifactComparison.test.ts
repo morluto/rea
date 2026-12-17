@@ -794,12 +794,10 @@ describe("duplicate archive occurrence ownership", () => {
     ).toBe(2);
 
     const leftPages = fragmentInventoryEvidence(left, 2);
-    const parsedPages = parseArtifactInventoryEvidence(leftPages);
-    expect(
-      parsedPages.inventory.occurrences.filter(
-        ({ logical_path }) => logical_path === "x.txt",
-      ),
-    ).toHaveLength(2);
+    const parsedPages = parseArtifactInventoryEvidence(leftPages.toReversed());
+    expect(parsedPages.inventory.occurrences).toEqual(
+      parsed.inventory.occurrences,
+    );
 
     const comparison = compareArtifacts(
       leftPages,
