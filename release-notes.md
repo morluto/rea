@@ -565,6 +565,7 @@
 * **objc:** list classes decoded from the Mach-O class list in get_objc_classes ([#15176](https://github.com/morluto/rea/issues/15176)) ([c148f99](https://github.com/morluto/rea/commit/c148f99351936dbfab4fe123c4c0e1fe7532fd13))
 * **objc:** point class-label refusals to available dispatch metadata ([#19725](https://github.com/morluto/rea/issues/19725)) ([0bf5533](https://github.com/morluto/rea/commit/0bf5533bb2de957e7bd2f11b09c57bc01c34c328))
 * **oci:** treat a null runtime config as omitted ([#20339](https://github.com/morluto/rea/issues/20339)) ([0e209ae](https://github.com/morluto/rea/commit/0e209ae11c65122e635a6c9360639c437f06d10b))
+* **ogg:** report the file offset of unsupported OpusHead versions ([#20667](https://github.com/morluto/rea/issues/20667)) ([6656bb1](https://github.com/morluto/rea/commit/6656bb1b45d64c972024064659dfec4613064485))
 * **package:** trace portable PowerShell launcher hops ([#18785](https://github.com/morluto/rea/issues/18785)) ([e327c0a](https://github.com/morluto/rea/commit/e327c0ab945c620ee460cdf5c3e356e1f6675343))
 * **packaging:** respect devOptional packages in portable dependency checks ([#19051](https://github.com/morluto/rea/issues/19051)) ([7f4d6a9](https://github.com/morluto/rea/commit/7f4d6a92e19d6cca5c23eaeefd090eecc5f57969))
 * **pcap:** preserve repeated DNS fields beyond the argument limit ([#19787](https://github.com/morluto/rea/issues/19787)) ([9a113fe](https://github.com/morluto/rea/commit/9a113feb6f5619e03473daf06d17e68358a0dc8f))
