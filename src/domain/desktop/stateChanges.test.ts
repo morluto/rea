@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -6,7 +6,8 @@ import {
   diffStateViews,
   sqliteRowKey,
 } from "./stateChanges.js";
-import { keyfileView } from "./stateFormats.js";
+import { keyfileView, xmlView } from "./stateFormats.js";
+import * as memberPairing from "./memberPairing.js";
 import { locatePointer, resolvePointer } from "./viewPointer.js";
 
 const xmlArchive = (
@@ -697,5 +698,40 @@ describe("diffStateViews zip archives", () => {
     expect(diffStateViews("zip", listing(read), listing(read)).complete).toBe(
       true,
     );
+  });
+});
+
+describe("diffStateViews member pairing reuse", () => {
+  it("pairs each sibling list once for both directions of a named XML comparison", () => {
+    const view = (text: string): JsonValue => {
+      const parsed = xmlView(text);
+      if (parsed === undefined) throw new Error(`not XML: ${text}`);
+      return parsed;
+    };
+    const before = view(
+      '<Sheet><Cells><Cell id="a" text="one"/><Cell id="b" text="two"/></Cells></Sheet>',
+    );
+    const after = view(
+      '<Sheet><Cells><Cell id="a" text="changed"/><Cell id="c" text="new"/></Cells></Sheet>',
+    );
+    const spy = vi.spyOn(memberPairing, "pairMembers");
+    try {
+      const difference = diffNamedMembers(before, after, "xml");
+      const calls = spy.mock.calls.map(
+        ([newer, older]) => `${JSON.stringify(newer)}|${JSON.stringify(older)}`,
+      );
+      expect(new Set(calls).size).toBe(calls.length);
+      expect(difference.changed).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=a]/attributes/text",
+      );
+      expect(difference.added).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=c]",
+      );
+      expect(difference.removed).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=b]",
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
