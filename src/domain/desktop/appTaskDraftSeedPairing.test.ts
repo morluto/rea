@@ -54,11 +54,13 @@ describe("a renamed member list paired once per draft", () => {
         },
       ]),
     );
-    expect(file.values.map(({ kind }) => kind)).toEqual([
-      "changed",
-      "changed",
-      "changed",
-      "changed",
-    ]);
+    expect(file.values).toMatchObject(
+      Array.from({ length: 4 }, (_, index) => ({
+        kind: "changed",
+        pointer: `/root/children/[name=row][@id=n${String(index)}]/attributes/id`,
+        before: `r${String(index)}`,
+        after: `n${String(index)}`,
+      })),
+    );
   });
 });
