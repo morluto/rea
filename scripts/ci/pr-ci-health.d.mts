@@ -73,6 +73,7 @@ export function collectPrCiHealth(options: {
   lookbackHours?: number;
   now?: number;
   apiRequest?: GitHubApiRequest;
+  apiHeadLookup?: GitHubPullRequestHeadLookup;
 }): Promise<PrCiHealthReport>;
 
 export function classifyPrCi(input: {
@@ -88,6 +89,7 @@ export function matchRunToPullRequest(input: {
   pull: PrCiPullRequest;
   identityCounts: Map<string, number>;
   inventoryComplete?: boolean;
+  headUniquenessProven?: boolean;
 }): { kind: "none" } | { kind: "ambiguous" } | { kind: "match"; basis: string };
 
 export function writePrCiHealthReport(
@@ -95,4 +97,7 @@ export function writePrCiHealthReport(
   outputDirectory?: string,
 ): Promise<{ jsonPath: string; markdownPath: string }>;
 
-import type { GitHubApiRequest } from "./github-api.mjs";
+import type {
+  GitHubApiRequest,
+  GitHubPullRequestHeadLookup,
+} from "./github-api.mjs";
