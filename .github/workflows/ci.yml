@@ -577,7 +577,9 @@ jobs:
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'
-    runs-on: ${{ needs.changes.outputs.tier == 'fast' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: >-
+      ${{ (needs.changes.outputs.tier == 'fast' || needs.changes.outputs.tier == 'warm') &&
+          'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
