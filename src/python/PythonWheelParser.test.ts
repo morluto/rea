@@ -412,6 +412,26 @@ it("gives RECORD signature members their own state, since RECORD does not list t
   expect(elsewhere.record?.signature_members).toEqual([]);
 });
 
+it("omits padding-only RECORD digests before matching member paths", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      editRecord: (rows) => [
+        ["demo_pkg/cli.py", "sha256===", ""],
+        ["removed.py", "sha256==", ""],
+        ...rows,
+      ],
+    }),
+  );
+  expect(stateOf(report, "demo_pkg/cli.py")).toBe("verified");
+  expect(report.record).toMatchObject({ rows: 7, rows_without_member: [] });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.malformedRecordRows(2),
+  );
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.duplicateRecordRows(1),
+  );
+});
+
 it("counts malformed and repeated RECORD rows", async () => {
   const report = await parse(
     await pythonWheelFixture({
