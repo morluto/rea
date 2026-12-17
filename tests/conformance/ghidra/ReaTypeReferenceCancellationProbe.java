@@ -84,6 +84,54 @@ public class ReaTypeReferenceCancellationProbe extends GhidraScript {
         return result;
     }
 
+    private void requireNestedUnionsSearchedOnce(Method search, GhidraScript bridge, Object descriptor) throws Exception {
+        java.util.Set<Address> storage = new java.util.LinkedHashSet<>();
+        for (String name : List.of("nested_union_storage", "_nested_union_storage"))
+            for (ghidra.program.model.symbol.Symbol symbol : currentProgram.getSymbolTable().getGlobalSymbols(name))
+                storage.add(symbol.getAddress());
+        require("unique_nested_union_storage", storage.size() == 1);
+        Address location = storage.iterator().next();
+        ghidra.program.model.data.DataTypeManager types = currentProgram.getDataTypeManager();
+        int transaction = currentProgram.startTransaction("REA nested union probe");
+        try {
+            ghidra.program.model.data.Union leaf = (ghidra.program.model.data.Union) types.resolve(
+                new ghidra.program.model.data.UnionDataType("ReaProbeNest0"), null);
+            leaf.add(ghidra.program.model.data.UnsignedIntegerDataType.dataType, "leaf", null);
+            leaf.add(ghidra.program.model.data.UnsignedIntegerDataType.dataType, "other", null);
+            List<ghidra.program.model.data.Union> levels = new ArrayList<>(List.of(leaf));
+            for (int level = 1; level <= 40; level++)
+                levels.add((ghidra.program.model.data.Union) types.resolve(
+                    new ghidra.program.model.data.UnionDataType("ReaProbeNest" + level), null));
+            for (int level = levels.size() - 1; level > 0; level--) {
+                levels.get(level).add(levels.get(level - 1), "left", null);
+                levels.get(level).add(levels.get(level - 1), "right", null);
+            }
+            ghidra.program.model.data.DataType outer = levels.get(levels.size() - 1);
+            currentProgram.getListing().clearCodeUnits(location, location.add(outer.getLength() - 1), false);
+            currentProgram.getListing().createData(location, outer);
+            JsonObject query = new JsonObject();
+            query.add("document", JsonNull.INSTANCE);
+            query.addProperty("type", leaf.getPathName());
+            query.addProperty("field", "leaf");
+            query.add("procedure", JsonNull.INSTANCE);
+            query.addProperty("discover_types", false);
+            query.addProperty("max_functions", 1);
+            query.addProperty("max_references", 100);
+            query.addProperty("limit", 100);
+            query.add("cursor", JsonNull.INSTANCE);
+            JsonObject result = (JsonObject) search.invoke(bridge, query, descriptor);
+            require("overlapping_nested_unions_searched_once",
+                result.getAsJsonArray("references").asList().stream().anyMatch(item -> {
+                    JsonObject row = item.getAsJsonObject();
+                    return row.get("address").getAsString().equals(address(location)) &&
+                        row.get("source").getAsString().equals("listing-typed-data") &&
+                        row.get("access").getAsString().equals("declaration");
+                }));
+        } finally {
+            currentProgram.endTransaction(transaction, false);
+        }
+    }
+
     @Override public void run() throws Exception {
         String[] args = getScriptArgs();
         if (args.length != 2) throw new IllegalArgumentException("Expected bridge directory and target SHA-256");
@@ -207,6 +255,7 @@ public class ReaTypeReferenceCancellationProbe extends GhidraScript {
                 ((Map<?, ?>) cache.get(bridge)).clear();
                 JsonObject recovered = (JsonObject) search.invoke(bridge, query, descriptor);
                 require("same_session_recovers", recovered.getAsJsonArray("references").equals(baseline.getAsJsonArray("references")));
+                requireNestedUnionsSearchedOnce(search, bridge, descriptor);
                 JsonObject report = new JsonObject();
                 report.addProperty("status", "passed");
                 report.addProperty("ghidra_version", Application.getApplicationVersion());

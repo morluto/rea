@@ -2380,15 +2380,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
         DataIterator data = currentProgram.getListing().getDefinedData(true);
         while (data.hasNext()) {
             monitor.checkCancelled();
-            collectListingFieldReferences(rows, data.next(), declared, fieldName, scope);
+            collectListingFieldReferences(rows, data.next(), declared, fieldName, scope, new HashSet<>());
             monitor.incrementProgress(1);
         }
     }
 
+    private record ListingFieldVisit(Address address, DataType type) {}
+
     private void collectListingFieldReferences(
-            TypeReferenceRows rows, Data data, DataType declared, String fieldName, Function scope)
+            TypeReferenceRows rows, Data data, DataType declared, String fieldName, Function scope,
+            Set<ListingFieldVisit> visited)
             throws CancelledException {
         monitor.checkCancelled();
+        if (!visited.add(new ListingFieldVisit(data.getMinAddress(), data.getDataType()))) return;
         Data representative = data;
         while (representative != null &&
                 representative.getBaseDataType() instanceof ghidra.program.model.data.Array) {
@@ -2434,7 +2438,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             monitor.checkCancelled();
             Data component = representative.getComponent(i);
             if (component != null)
-                collectListingFieldReferences(rows, component, declared, fieldName, scope);
+                collectListingFieldReferences(rows, component, declared, fieldName, scope, visited);
         }
     }
 

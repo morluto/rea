@@ -69,6 +69,7 @@ union Word { unsigned word; unsigned char bytes[4]; };
 union Word word = { .word = 23 };
 typedef union Word WordAlias;
 WordAlias alias_word = { .word = 23 };
+unsigned nested_union_storage = 29;
 struct Pair { int first; int second; };
 struct Pair pair = { 3, 9 };
 typedef struct Pair PairAlias;
@@ -759,6 +760,7 @@ __attribute__((noinline, visibility("default"))) unsigned rea_thunk_untyped_call
     "all_observed_rows_delivered",
     "wire_partial_retained",
     "same_session_recovers",
+    "overlapping_nested_unions_searched_once",
   ])
     assert.ok(cancellation.checks.includes(check), check);
   assert.equal(await sha256File(target), digest);
