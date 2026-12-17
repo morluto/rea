@@ -17,7 +17,6 @@
   "tests/acceptance/vsixPackageCli.test.ts + tests/boundary/mcp/vsixPackageMcp.test.ts": 1,
   "tests/acceptance/webRuntimeCli.test.ts + tests/boundary/mcp/webRuntimeMcp.test.ts": 1,
   "tests/acceptance/webSourceLocationCli.test.ts + tests/boundary/mcp/webSourceLocationMcp.test.ts": 1,
-  "tests/acceptance/yaraMatchesCli.test.ts + tests/boundary/mcp/yaraMatchesMcp.test.ts": 1,
   "tests/boundary/cli/adbCli.test.ts + tests/boundary/mcp/adbMcp.test.ts": 1,
   "tests/boundary/cli/analysisViewCli.test.ts + tests/boundary/mcp/analysisViewMcp.test.ts": 1,
   "tests/boundary/cli/browserCli.test.ts + tests/boundary/mcp/browserMcp.test.ts": 1,
