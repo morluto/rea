@@ -64,13 +64,17 @@ jobs:
           CLIENT_PACKAGE: ${{ matrix.package }}
           CLIENT_VERSION: ${{ github.event_name == 'schedule' && 'latest' || matrix.version }}
         run: |
-          image="node:$(cat .nvmrc)-bookworm"
-          if ! docker image inspect "$image" >/dev/null 2>&1; then
-            for attempt in 1 2 3; do
-              if docker pull "$image"; then break; fi
-              if [ "$attempt" = 3 ]; then exit 1; fi
-              sleep "$((attempt * 5))"
-            done
+          image_tag="node:$(cat .nvmrc)-bookworm"
+          image="mirror.gcr.io/library/$image_tag"
+          if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull "$image"; then
+            image="public.ecr.aws/docker/library/$image_tag"
+            if ! docker image inspect "$image" >/dev/null 2>&1; then
+              for attempt in 1 2 3; do
+                if docker pull "$image"; then break; fi
+                if [ "$attempt" = 3 ]; then exit 1; fi
+                sleep "$((attempt * 5))"
+              done
+            fi
           fi
 
           # Only tracked source and these three inputs enter the container.
