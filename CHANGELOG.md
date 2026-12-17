@@ -333,6 +333,8 @@
 
 - Run the documentation CI job on Linux ARM64 to reduce runner queue time.
 
+- Run the final CI gate on GitHub's ubuntu-slim runner to reduce scheduling delays.
+
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
 
 - Run historical web network capture verification on GitHub-hosted Linux ARM64 to reduce runner waits.
