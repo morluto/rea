@@ -957,6 +957,8 @@
 
 - Preserve Unicode spaces at the edges of Markdown headings and paragraphs in CLI reports. [#19939](https://github.com/morluto/rea/pull/19939). Thanks @Plastic-time.
 
+- Preserve leading and trailing form feeds in CLI Markdown output so distinct keys and values stay distinguishable. [#20630](https://github.com/morluto/rea/pull/20630). Thanks @2SinceJuly.
+
 - Keep Markdown tables compact when records contain long values or have few fields in common, while preserving the displayed values. [#19318](https://github.com/morluto/rea/pull/19318). Thanks @ArianFouladfar.
 
 - Preserve exact decimal values for large integers in nested Markdown cells and mixed arrays. [#20076](https://github.com/morluto/rea/pull/20076). Thanks @ShuaixinHuang.
