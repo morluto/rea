@@ -168,6 +168,25 @@ it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous bran
     ).kind,
   ).toBe("none");
 
+  const exact = {
+    number: pull.number!,
+    head: { sha: headSha, repo: { id: pull.head.repositoryId } },
+  };
+  const stale = { number: pull.number!, head: { sha: "c".repeat(40) } };
+  for (const associations of [
+    [exact, stale],
+    [stale, exact],
+  ])
+    expect(matchSingleHead(run({ pull_requests: associations })).kind).toBe(
+      "ambiguous",
+    );
+  expect(
+    matchSingleHead(
+      run({
+        pull_requests: [{ number: pull.number!, head: { repo: { id: 999 } } }],
+      }),
+    ).kind,
+  ).toBe("none");
   const branchRun = run({ pull_requests: [] });
   expect(
     matchRunToPullRequest({

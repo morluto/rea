@@ -510,6 +510,10 @@ function matchExplicitPullAssociation(run, pull) {
     (item) => item?.number === pull.number,
   );
   if (matchingNumber.length === 0) return "other";
+  if (matchingNumber.length > 1) return "ambiguous";
+  const associatedRepo = positiveInteger(matchingNumber[0].head?.repo?.id);
+  if (associatedRepo !== null && associatedRepo !== pull.head.repositoryId)
+    return "other";
   const exactHead = matchingNumber.find(
     (item) =>
       isSha(item?.head?.sha) && item.head.sha.toLowerCase() === pull.head.sha,
