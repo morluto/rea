@@ -146,11 +146,12 @@ const emitCanonical = (
           keys[0] = keys[1]!;
           keys[1] = firstKey;
         }
+      } else if (keys.length > 2) {
+        // Match canonicalize/RFC 8785, including supplementary-plane keys.
+        keys.sort();
       }
-      const ordered =
-        keys.length > 2 ? (rowKeys?.order(keys) ?? keys.sort()) : keys;
-      for (let index = 0; index < ordered.length; index += 1) {
-        const key = ordered[index]!;
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index]!;
         if (record[key] === undefined || typeof record[key] === "symbol")
           continue;
         const item: unknown = record[key];
