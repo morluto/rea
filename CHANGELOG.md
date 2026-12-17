@@ -284,6 +284,8 @@
 
 - Resolve SDK endpoints faster in bundles with many wildcard re-exports. [#19875](https://github.com/morluto/rea/pull/19875). Thanks @ShuaixinHuang.
 
+- Speed up failed-read attribution when several environment updates write overlapping fields. [#19943](https://github.com/morluto/rea/pull/19943). Thanks @ShuaixinHuang01.
+
 - Classify fields in generated create-result objects with one membership index. [#19949](https://github.com/morluto/rea/pull/19949). Thanks @ShuaixinHuang.
 
 - Reuse parsed byte-entropy pages when creating retained Evidence to reduce copies on large results.
