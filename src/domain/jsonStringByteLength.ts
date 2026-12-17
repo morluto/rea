@@ -9,7 +9,6 @@ export const jsonControlEscapeLength = (unit: number): number =>
     ? 2
     : 6;
 
-// Escapes and surrogates require more than a raw prefix measurement.
 const JSON_ESCAPE_OR_SURROGATE = /["\\\u0000-\u001f\ud800-\udfff]/;
 
 export const jsonEscapeOrSurrogateIndex = (value: string): number => {

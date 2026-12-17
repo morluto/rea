@@ -427,6 +427,8 @@
 
 - Size long escaped JSON strings faster while preserving bounded budget checks and exact UTF-8 lengths.
 
+- Speed up JSON size estimation for Evidence with longer strings.
+
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
 - Run pull-request native MCP catalog checks on Linux ARM64 to reduce runner waits.
@@ -721,8 +723,6 @@
 - Render nested Markdown sections without exhausting the formatter's call stack, preserving heading order and paths. [#20040](https://github.com/morluto/rea/pull/20040). Thanks @ShuaixinHuang.
 
 - Avoid repeated XML run lookups when drafting desktop text checks. [#19934](https://github.com/morluto/rea/pull/19934). Thanks @ShuaixinHuang01.
-
-- Speed up JSON size estimation for Evidence with longer strings.
 
 - Reuse CLI summaries for retained Evidence and avoid hashing records that exceed cache capacity. [#17898](https://github.com/morluto/rea/pull/17898).
 
