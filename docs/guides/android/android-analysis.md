@@ -38,7 +38,9 @@ code units; follow `coverage.next_offset`. The page preserves `source_status` an
 `reported_total_bytes`: exhausting retained text does not make a partial decoded
 manifest complete. Complete source Evidence remains exportable under the existing
 session lifetime. Servers without retention reject summary before starting JADX.
-One-shot CLI output remains complete by default. Select `--detail summary` with
+One-shot CLI output returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Select `--detail summary` with
 `--evidence_output /local/capture.json` to retain complete Evidence before returning
 a linked view. Older servers require the existing complete request after schema discovery. APK authenticity and runtime behavior remain
 unverified.

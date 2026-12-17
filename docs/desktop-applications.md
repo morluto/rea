@@ -75,8 +75,10 @@ accepts its own selected path directly: the ASAR, or the unpacked
 
 ## CLI
 
-The one-shot CLI returns complete Evidence by default. For compact output,
-explicitly retain it in a bundle:
+The one-shot CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and its retained summary otherwise. For compact output, explicitly retain it
+in a bundle:
 
 ```bash
 rea inspect-desktop-application /artifacts/MyApplication \
