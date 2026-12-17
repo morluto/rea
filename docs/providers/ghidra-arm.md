@@ -10,12 +10,12 @@ REA preserves ELF class, byte order, `e_type`, raw `e_flags`, a validated
 `PT_INTERP` declaration when present, and inspected `.ARM.attributes`.
 The supported little-endian ELF32 shapes are:
 
-| ELF shape | Ghidra import language |
-| --- | --- |
-| EABI5 hard-float ARMv7-A `ET_EXEC` | Pinned `ARM:LE:32:v7`, default compiler spec |
-| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP` | Header-selected |
-| EABI5 soft-float ARMv5TE `ET_EXEC` | Header-selected |
-| EABI4 `ET_EXEC` | Header-selected |
+| ELF shape                                          | Ghidra import language                       |
+| -------------------------------------------------- | -------------------------------------------- |
+| EABI5 hard-float ARMv7-A `ET_EXEC`                 | Pinned `ARM:LE:32:v7`, default compiler spec |
+| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP` | Header-selected                              |
+| EABI5 soft-float ARMv5TE `ET_EXEC`                 | Header-selected                              |
+| EABI4 `ET_EXEC`                                    | Header-selected                              |
 
 The ARMv7-A cases require the ARMv7 Application profile. Declarations of
 `Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero

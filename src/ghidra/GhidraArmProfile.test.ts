@@ -121,6 +121,29 @@ describe("bounded Ghidra ARM admission", () => {
     },
   );
 
+  it.each<[string, Partial<ArmElfMetadata>]>([
+    ["EABI4 ET_EXEC", { flags: 0x04000000 }],
+    [
+      "soft-float ARMv5TE ET_EXEC",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
+    ],
+  ])(
+    "refuses unsupported extensions in compatibility imports for %s",
+    async (_name, metadata) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target({
+        ...metadata,
+        extensions: [{ tag: 44, value: 2 }],
+      });
+      expect(ghidra.inspectTargetSupport(value)).toMatchObject({
+        status: "unsupported",
+        reason: expect.stringContaining("Tag_DIV_use=2"),
+      });
+      const resolved = await ghidra.resolveAnalysisProfile(value);
+      expect(resolved.ok).toBe(false);
+    },
+  );
+
   it("admits declarations that leave the divide and virtualization extensions off", () => {
     const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
     const value = target({

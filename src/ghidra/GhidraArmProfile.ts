@@ -104,39 +104,40 @@ const selectArmLane = (
     return err(
       "Conflicting EF_ARM_ABI_FLOAT_SOFT and EF_ARM_ABI_FLOAT_HARD declarations do not establish a calling convention.",
     );
-  if (eabiVersion === EF_ARM_EABI_VER4 && fixedAddress)
-    return ok(headerSelectedLane);
-  if (eabiVersion !== EF_ARM_EABI_VER5)
-    return err(
-      "This Ghidra ARM lane requires EABI5 or an EABI4 ET_EXEC image; other ABI and load combinations need separate verification.",
-    );
-  if (
-    softFloat &&
+  const compatibility =
     fixedAddress &&
-    metadata.cpuArch === ARM_CPU_ARCH_V5TE &&
-    (metadata.cpuArchProfile == null || metadata.cpuArchProfile === "\u0000")
-  )
-    return ok(headerSelectedLane);
-  if (softFloat)
-    return err(
-      "EF_ARM_ABI_FLOAT_SOFT is supported for ARMv5TE ET_EXEC images; other soft-float targets need separate verification.",
-    );
-  if (!hardFloat)
-    return err(
-      "This Ghidra ARM lane requires EF_ARM_ABI_FLOAT_HARD; images with an unspecified float convention need their own verified build.",
-    );
-  if (metadata.cpuArch === undefined || metadata.cpuArch === null)
-    return err(
-      "This Ghidra ARM lane requires .ARM.attributes declaring Tag_CPU_arch v7; an image without a readable declaration cannot establish the verified ISA, and the ELF header alone does not identify the CPU architecture.",
-    );
-  if (metadata.cpuArch !== ARM_CPU_ARCH_V7)
-    return err(
-      `This Ghidra ARM lane admits Tag_CPU_arch v7 only, and this image declares ${armCpuArchName(metadata.cpuArch)}; that ISA needs its own verified build before admission.`,
-    );
-  if (metadata.cpuArchProfile !== ARM_CPU_ARCH_PROFILE_A)
-    return err(
-      `This Ghidra ARM lane admits the ARMv7 Application profile only, and this image declares ${armCpuArchProfileName(metadata.cpuArchProfile)}; the verified build covers armv7-a.`,
-    );
+    (eabiVersion === EF_ARM_EABI_VER4 ||
+      (eabiVersion === EF_ARM_EABI_VER5 &&
+        softFloat &&
+        metadata.cpuArch === ARM_CPU_ARCH_V5TE &&
+        (metadata.cpuArchProfile == null ||
+          metadata.cpuArchProfile === "\u0000")));
+  if (!compatibility) {
+    if (eabiVersion !== EF_ARM_EABI_VER5)
+      return err(
+        "This Ghidra ARM lane requires EABI5 or an EABI4 ET_EXEC image; other ABI and load combinations need separate verification.",
+      );
+    if (softFloat)
+      return err(
+        "EF_ARM_ABI_FLOAT_SOFT is supported for ARMv5TE ET_EXEC images; other soft-float targets need separate verification.",
+      );
+    if (!hardFloat)
+      return err(
+        "This Ghidra ARM lane requires EF_ARM_ABI_FLOAT_HARD; images with an unspecified float convention need their own verified build.",
+      );
+    if (metadata.cpuArch === undefined || metadata.cpuArch === null)
+      return err(
+        "This Ghidra ARM lane requires .ARM.attributes declaring Tag_CPU_arch v7; an image without a readable declaration cannot establish the verified ISA, and the ELF header alone does not identify the CPU architecture.",
+      );
+    if (metadata.cpuArch !== ARM_CPU_ARCH_V7)
+      return err(
+        `This Ghidra ARM lane admits Tag_CPU_arch v7 only, and this image declares ${armCpuArchName(metadata.cpuArch)}; that ISA needs its own verified build before admission.`,
+      );
+    if (metadata.cpuArchProfile !== ARM_CPU_ARCH_PROFILE_A)
+      return err(
+        `This Ghidra ARM lane admits the ARMv7 Application profile only, and this image declares ${armCpuArchProfileName(metadata.cpuArchProfile)}; the verified build covers armv7-a.`,
+      );
+  }
   const extension = metadata.extensions?.find(
     ({ tag, value }) =>
       (tag === TAG_DIV_USE && value === 2) ||
@@ -145,9 +146,9 @@ const selectArmLane = (
   );
   if (extension !== undefined)
     return err(
-      `This Ghidra ARM lane admits armv7-a without the hardware-divide, ThumbEE or virtualization extensions, and this image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}; that extension needs its own verified build before admission.`,
+      `Ghidra ARM analysis requires separate verification for hardware divide, ThumbEE, and virtualization extensions. This image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}.`,
     );
-  return ok(fixedAddress ? pinnedLane : headerSelectedLane);
+  return ok(fixedAddress && !compatibility ? pinnedLane : headerSelectedLane);
 };
 
 export const ghidraArmUnsupportedReason = (
