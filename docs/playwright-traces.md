@@ -12,8 +12,9 @@ rea inspect-playwright-trace /absolute/trace.zip --detail summary \
 
 MCP defaults to a compact summary and retains complete supported Evidence.
 The CLI returns complete Evidence inline when it fits the
-[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and its retained summary otherwise. `--detail summary` and selected pages
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` for the full result inline. `--detail summary` and selected pages
 require an absent `--evidence_output` destination, so later queries can read
 the original parent.
 
