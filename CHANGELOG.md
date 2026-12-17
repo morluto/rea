@@ -870,6 +870,8 @@
 
 - Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong. Split long property attributes in one pass, count the names that coverage reasons copy before joining them, and read each failed string once. [#20006](https://github.com/morluto/rea/pull/20006).
 
+- Reuse validated inventory page metadata when assembling fragmented Evidence.
+
 - Use PE and ELF export Evidence to verify managed native declaration names and report incomplete inventory coverage. [#15422](https://github.com/morluto/rea/pull/15422). Thanks @Jackzigen.
 
 - Keep P/Invoke module identity unresolved when the observed path has no filename, even when the Evidence has a display name. [#20072](https://github.com/morluto/rea/issues/20072).
