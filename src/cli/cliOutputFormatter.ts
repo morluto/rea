@@ -301,6 +301,11 @@ const markdownTableEntities: Readonly<Record<string, string>> = {
   "<": "&lt;",
   ">": "&gt;",
   ":": "&#58;",
+  ";": "&#59;",
+  ")": "&#41;",
+  "\r": "<br>",
+  "\n": "<br>",
+  "\r\n": "<br>",
 };
 
 const escapeTableCell = (value: string): string =>
@@ -312,11 +317,9 @@ const escapeTableCell = (value: string): string =>
     )
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
     .replace(
-      /[&<>:]|;(?=-?[)(])/g,
-      (character) => markdownTableEntities[character] ?? "&#59;",
-    )
-    .replace(/([xXB8]-)\)/g, "$1&#41;")
-    .replace(/\r\n|\r|\n/g, "<br>");
+      /[&<>:]|;(?=-?[)(])|(?<=[xXB8]-)\)|\r\n?|\n/g,
+      (match) => markdownTableEntities[match]!,
+    );
 
 const encodeMarkdownWhitespace = (whitespace: string): string =>
   whitespace.replace(/\s/g, (character) => `&#${character.charCodeAt(0)};`);
