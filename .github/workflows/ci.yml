@@ -446,7 +446,7 @@ jobs:
       # every shard's diagnostics and coverage. Passing PRs run the full suite.
       fail-fast: ${{ github.event_name == 'pull_request' && needs.changes.outputs.tier == 'fast' }}
       matrix:
-        # scripts/ci/test-selection.mjs owns the shard counts: twelve fast
+        # scripts/ci/test-selection.mjs owns the shard counts: ten fast
         # built shards, twelve full-qualification shards with coverage, or one
         # job per group of a selected PR subset.
         shard: ${{ fromJSON(needs.changes.outputs.test_shards) }}
