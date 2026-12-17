@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger } from "../../domain/safeNonNegativeInteger.js";
 import type { CDPSession } from "playwright-core";
 import { z } from "zod";
 
@@ -84,11 +85,7 @@ const inventory = z.array(z.unknown());
 
 const indexedDbVersion = z
   .unknown()
-  .transform((value) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-      ? value
-      : undefined,
-  )
+  .transform((value) => (isSafeNonNegativeInteger(value) ? value : undefined))
   .optional();
 
 const CDP_COMMAND_REPLIES = {

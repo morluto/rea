@@ -7,6 +7,7 @@ import {
 } from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
+import { matchesMagic } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
 import { ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
@@ -27,6 +28,9 @@ export const AUDITD_ORDERING_NODE_LIMIT = 256;
 export const AUDITD_RETAINED_EVENT_TYPE_LIMIT = 64;
 export const AUDITD_RETAINED_OMITTED_TYPE_LIMIT = 64;
 const HEADER_DECODE_CHUNK = 4096;
+
+const TYPE_PREFIX = Buffer.from("type=", "ascii");
+const NODE_PREFIX = Buffer.from("node=", "ascii");
 
 const RECORD_HEADER =
   /^(?:node=(?<node>\S+) )?type=(?<type>\S+) msg=audit\((?<sec>\d+)\.(?<millis>\d{1,3}):(?<serial>\d+)\):(?: (?<body>[\s\S]*))?$/u;
@@ -443,7 +447,8 @@ const occurrenceKey = (
   `${node ?? ""}\u0000${String(seconds)}.${String(millis)}:${String(serial)}`;
 
 export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
-  if (prefix.length === 0) return false;
+  if (!matchesMagic(prefix, TYPE_PREFIX) && !matchesMagic(prefix, NODE_PREFIX))
+    return false;
   const newline = prefix.indexOf(0x0a);
   const firstLine = decodeHeaderBytes(
     newline < 0 ? prefix : prefix.subarray(0, newline),

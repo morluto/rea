@@ -5,6 +5,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -53,14 +54,14 @@ export class BuildComputerLongRuns {
     readonly stderr: string;
   }> {
     const { signal } = options;
-    if (signal.aborted) throw cancelledBy(OPERATION, signal);
+    if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
     const previous = await this.release();
     if (!previous.verified)
       throw this.#cleanupFailure(
         previous.reason,
-        signal.aborted ? cancelledBy(OPERATION, signal) : undefined,
+        isAborted(signal) ? cancelledBy(OPERATION, signal) : undefined,
       );
-    if (signal.aborted) throw cancelledBy(OPERATION, signal);
+    if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
     const token = randomUUID();
     const job: Job = {
       path: `${options.work}/jobs/${token}`,
@@ -162,7 +163,7 @@ export class BuildComputerLongRuns {
         };
       }
     } catch (cause: unknown) {
-      const primary = signal.aborted
+      const primary = isAborted(signal)
         ? cancelledBy(OPERATION, signal)
         : cause instanceof AnalysisError
           ? cause
@@ -170,14 +171,18 @@ export class BuildComputerLongRuns {
               userMessage: errorMessage(cause),
               cause,
             });
-      if (signal.aborted && cause instanceof AnalysisError && cause !== primary)
+      if (
+        isAborted(signal) &&
+        cause instanceof AnalysisError &&
+        cause !== primary
+      )
         primary.retainSecondaryFailure(cause);
       if (observedCommand !== undefined)
         primary.retainDiagnostics({ completed_command: observedCommand });
       if (!this.#jobs.has(job)) throw primary;
       const released = await this.#cancel(job);
       const completed = released.completed ?? observedCommand;
-      if (signal.aborted && !(primary instanceof AnalysisCancelledError))
+      if (isAborted(signal) && !(primary instanceof AnalysisCancelledError))
         analysisErrorWithCancellation(primary, cancelledBy(OPERATION, signal));
       if (released.verified) {
         if (completed !== undefined)
