@@ -131,7 +131,6 @@ it("preserves a split UTF-8 path in module profiles and startup failures", async
       if (!(stderr instanceof PassThrough)) {
         throw new Error("Expected the startup probe's piped stderr");
       }
-      // Supply two distinct data events before the real MCP child starts.
       stderr.write(diagnostic.subarray(0, split));
       stderr.write(diagnostic.subarray(split));
       if (repeatDiagnostic) stderr.write(diagnostic);

@@ -57,6 +57,8 @@ import {
   interleaveMegaDriveSmd,
   megaDriveRom,
 } from "./megaDriveRom.fixture.js";
+import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
@@ -257,12 +259,15 @@ it("leaves bytes no recognizer claims to the native and named-format routes", ()
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
-  const dosMz = Buffer.alloc(1536);
+  const mbn = mbnLegacyImage({
+    code: Buffer.alloc(256),
+    signature: Buffer.alloc(0),
+    certificateChain: Buffer.alloc(0),
+  });
+  expect(recognize(mbn)).toMatchObject(recognizedFormat("qualcomm-mbn"));
+  const dosMz = Buffer.from(mbn);
   dosMz.set([0x4d, 0x5a], 0);
-  dosMz.writeUInt16LE(3, 4);
-  dosMz.writeUInt16LE(4, 8);
-  dosMz.writeUInt16LE(256, 16);
-  dosMz.writeUInt16LE(256, 20);
+  expect(hasQualcommMbnHeader(dosMz)).toBe(true);
   expect(recognize(dosMz)).toBeUndefined();
 });
 
