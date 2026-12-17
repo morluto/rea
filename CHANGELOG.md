@@ -241,6 +241,8 @@
 
 - Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
 
+- Defer SHA-256 and format probe allocation until artifact streams yield bytes, preserving empty stream digests and classification.
+
 - Report unexplained NSO bytes after all stored segments as unknown coverage, preserving segment bytes and digests. [#20061](https://github.com/morluto/rea/pull/20061) Thanks @Plastic-time.
 
 - Resolve SDK endpoints faster in bundles with many wildcard re-exports. [#19875](https://github.com/morluto/rea/pull/19875). Thanks @ShuaixinHuang.
