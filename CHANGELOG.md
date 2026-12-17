@@ -994,6 +994,8 @@
 
 - Keep Debian package reports readable when a version epoch is invalid and flag the affected field. [#19317](https://github.com/morluto/rea/pull/19317). Thanks @ArianFouladfar.
 
+- Reuse verified suffixes in ELF section-name strings.
+
 - Bound retained ELF dependency pages by serialized size while preserving filters, source indices, oversized rows and continuation. [#18553](https://github.com/morluto/rea/pull/18553). Thanks @ShuaixinHuang01.
 
 - Preserve provider-reported pseudocode language and representation in bulk decompile exports, and resume matching files written by older versions. [#19365](https://github.com/morluto/rea/pull/19365). Thanks @imawais004.
