@@ -31,7 +31,12 @@ const splitPaths = (expression: string) => {
     if (character === "," && !inSlice) {
       paths.push(current);
       current = "";
-    } else current += character;
+    } else if (!(
+      paths.length > 0 &&
+      current === "" &&
+      /[ \t]/u.test(character)
+    ))
+      current += character;
   }
   if (current !== "") paths.push(current);
   return { paths, unexpectedClose };

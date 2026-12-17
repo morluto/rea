@@ -77,6 +77,15 @@ const namedRowsDocument = freezeRecursively({
   rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
 });
 
+it("selects fields after comma and space in CLI output", async () => {
+  const output = await runFilteredCli(
+    { name: "sample", source: "local" },
+    "json",
+    "name, source",
+  );
+  expect(JSON.parse(output)).toEqual({ name: "sample", source: "local" });
+});
+
 it.each([
   ["rows[0].name", ["first"]],
   ["rows[1].name", ["second"]],
