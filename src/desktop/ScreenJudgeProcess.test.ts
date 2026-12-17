@@ -12,6 +12,7 @@ import type {
   ProviderProcessSupervisor,
 } from "../process/ProviderProcess.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ScreenJudgeProcess } from "./ScreenJudgeProcess.js";
 import { waitFor } from "../../tests/support/testWait.js";
@@ -333,5 +334,79 @@ it("keeps a completed answer when cancellation arrives during successful cleanup
     },
   });
   expect((failure as Error).cause).toBe(reason);
+  expect(await judge.close()).toMatchObject({ verified: true });
+});
+
+it("quotes the last three stderr lines and reads the last stdout line without splitting", async () => {
+  const text = `judge log\n${JSON.stringify({
+    id: "x",
+    result: true,
+    description: "observed",
+  })}\n`;
+  const stderr = "first\nsecond\nthird\nfourth\n";
+  const snapshot = {
+    exitCode: 0,
+    stdout: {
+      text,
+      bytes: Buffer.byteLength(text),
+      observedBytes: Buffer.byteLength(text),
+    },
+    stderr: {
+      text: stderr,
+      bytes: Buffer.byteLength(stderr),
+      observedBytes: Buffer.byteLength(stderr),
+    },
+    signal: null,
+  };
+  vi.mocked(runOwnedCommand).mockRejectedValueOnce(
+    new OwnedCommandFailure("process", "exited 1", snapshot, null),
+  );
+  const judge = new ScreenJudgeProcess({});
+  const split = vi.spyOn(String.prototype, "split");
+  let failure: unknown;
+  try {
+    failure = await judge
+      .judge(
+        "/verifier",
+        { id: "x", kind: "screen_judge", question: "ready?" },
+        new Uint8Array([1]),
+        new AbortController().signal,
+      )
+      .catch((cause: unknown) => cause);
+  } finally {
+    const calls: unknown[][] = split.mock.calls;
+    const newlineSplits = calls.filter(([separator]) => separator === "\n");
+    split.mockRestore();
+    expect(newlineSplits).toEqual([]);
+  }
+  const adapter = failure as ProviderAdapterError;
+  expect(adapter).toBeInstanceOf(ProviderAdapterError);
+  expect(projectAnalysisError(adapter).details?.diagnostics).toMatchObject({
+    completed_judge_result: { id: "x", passed: true },
+  });
+  expect(adapter.userMessage).toBe(
+    "The bundle's screen judge failed: second third fourth",
+  );
+  expect(await judge.close()).toMatchObject({ verified: true });
+});
+
+it("falls back to the failure message when the judge wrote no stderr", async () => {
+  vi.mocked(runOwnedCommand).mockRejectedValueOnce(
+    new OwnedCommandFailure("process", "exited 2", null, null),
+  );
+  const judge = new ScreenJudgeProcess({});
+  const failure: unknown = await judge
+    .judge(
+      "/verifier",
+      { id: "x", kind: "screen_judge", question: "ready?" },
+      new Uint8Array([1]),
+      new AbortController().signal,
+    )
+    .catch((cause: unknown) => cause);
+  const adapter = failure as ProviderAdapterError;
+  expect(adapter).toBeInstanceOf(ProviderAdapterError);
+  expect(adapter.userMessage).toBe(
+    "The bundle's screen judge failed: exited 2",
+  );
   expect(await judge.close()).toMatchObject({ verified: true });
 });

@@ -103,6 +103,19 @@ export const readRetainedEvidenceResource = (
   return { contents: [{ uri: uri.href, mimeType: MIME_TYPE, text }] };
 };
 
+const decodeEvidenceId = (uri: URL, raw: string): string => {
+  try {
+    return decodeURIComponent(raw);
+  } catch (cause: unknown) {
+    if (!(cause instanceof URIError)) throw cause;
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      `Resource URI ${uri.href} is not valid percent-encoding.`,
+      { uri: uri.href, reason: "invalid_uri" },
+    );
+  }
+};
+
 export const registerRetainedEvidenceResource = (
   server: McpServer,
   read: () => {
@@ -124,7 +137,7 @@ export const registerRetainedEvidenceResource = (
       const id = variables.evidence_id;
       return readRetainedEvidenceResource(
         uri,
-        typeof id === "string" ? decodeURIComponent(id) : "",
+        typeof id === "string" ? decodeEvidenceId(uri, id) : "",
         lookup,
         budgetBytes,
       );
