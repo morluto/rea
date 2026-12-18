@@ -92,6 +92,23 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                     self.assertEqual(check(routes), invalid)
 
 
+    def test_template_anchor_does_not_satisfy_html_fragment_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title></head><body>'
+                '<h1>Guide</h1>'
+                '<template><a name="draft"></a></template>'
+                '<a name="published"></a>'
+                '<a href="#draft">Draft</a><a href="#published">Published</a>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertIn("index.html: missing HTML fragment: #draft", errors)
+        self.assertFalse(any("#published" in error for error in errors), errors)
+
+
     def test_incomplete_sharing_metadata_names_the_page_and_fields(self):
         prepare = load_script("prepare-website")
         fields = {

@@ -72,11 +72,23 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
+_HTML_TEMPLATE = "{http://www.w3.org/1999/xhtml}template"
+
+
+def _active_elements(node):
+    for child in node:
+        if child.tag == _HTML_TEMPLATE:
+            continue
+        yield child
+        yield from _active_elements(child)
+
+
 def html_named_anchors(source):
     document = html5lib.parse(source, scripting=True)
     return {
-        name for node in document.iter("{http://www.w3.org/1999/xhtml}a")
-        if (name := node.get("name"))
+        name for node in _active_elements(document)
+        if node.tag == "{http://www.w3.org/1999/xhtml}a"
+        and (name := node.get("name"))
     }
 
 
