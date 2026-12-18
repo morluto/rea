@@ -318,6 +318,21 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("node scripts/ci/test-group.mjs selected 1/1")).toBe(
     "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
   );
+  const portableCommandSteps = steps.filter((step) =>
+    step.run?.includes("tests/process-global/portableCommand.test.ts"),
+  );
+  expect(portableCommandSteps.map((step) => step.if)).toEqual([
+    curatedCapabilities,
+  ]);
+  expect(portableCommandSteps[0]?.name).toBe(
+    "Run curated Windows capability tests",
+  );
+  expect(portableCommandSteps[0]?.run).toMatch(
+    /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
+  );
+  expect(portableCommandSteps[0]?.run).not.toMatch(
+    /(?:^|\s)(?:-t|--testNamePattern|--tagsFilter)(?:[=\s]|$)/u,
+  );
   const inspectorSteps = steps.filter(
     (step) =>
       step.run === "node scripts/verify/inspector/runtime-observation.mjs",
@@ -331,7 +346,6 @@ it("schedules Windows capability, compiler, installed package, and portable chec
       .filter((step) => step.if === "matrix.suite == 'portable'")
       .map((step) => step.name),
   ).toEqual([
-    "Verify portable MCP full-duplex stdio",
     "Prepare portable runtime",
     "Verify portable runtime with Windows PowerShell 5.1",
     "Verify portable runtime with PowerShell 7",
