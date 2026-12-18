@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { byteBoundedList } from "../boundedList.js";
+import { byteBoundedList, byteBoundedMappedList } from "../boundedList.js";
 import {
   autoitAutohotkeyFieldsSchema,
   autoitAutohotkeySchema,
@@ -100,8 +100,10 @@ export const projectAutoitAutohotkeyView = (
       report.packer_sections,
       PACKER_SECTION_BYTES,
     ),
-    autohotkey_scripts: byteBoundedList(
-      report.autohotkey_scripts.map((script) => ({
+    autohotkey_scripts: byteBoundedMappedList(
+      report.autohotkey_scripts,
+      SCRIPT_LIST_BYTES,
+      (script) => ({
         resource: script.resource,
         offset: script.offset,
         bytes: script.bytes,
@@ -110,8 +112,7 @@ export const projectAutoitAutohotkeyView = (
         encoding: script.encoding,
         text_omitted: script.text_omitted,
         lines: lineCount(script),
-      })),
-      SCRIPT_LIST_BYTES,
+      }),
     ),
     limitation_count: report.limitations.length,
   };

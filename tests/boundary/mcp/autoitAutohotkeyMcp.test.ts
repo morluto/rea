@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   AU3_CONTAINER_MAGIC,
   autoitAutohotkeySchema,
@@ -11,9 +11,14 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 
 // distinct-adapter: MCP checks advertised annotations and source-range Evidence; CLI checks script text, .a3x input and budgeted summaries.
-const completeEvidence = toolContract(
-  "inspect_autoit_autohotkey",
-).outputSchema.safeExtend({ normalized_result: autoitAutohotkeySchema });
+const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
+  (item) => item.name === "inspect_autoit_autohotkey",
+);
+if (contract === undefined)
+  throw new Error("Missing inspect_autoit_autohotkey contract");
+const completeEvidence = contract.outputSchema.safeExtend({
+  normalized_result: autoitAutohotkeySchema,
+});
 
 fileInspectionTest(
   "advertises inspect_autoit_autohotkey and identifies an AutoIt overlay",

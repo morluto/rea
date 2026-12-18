@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   AU3_CONTAINER_MAGIC,
   autoitAutohotkeySchema,
@@ -11,9 +11,14 @@ import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-const completeEvidence = toolContract(
-  "inspect_autoit_autohotkey",
-).outputSchema.safeExtend({ normalized_result: autoitAutohotkeySchema });
+const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
+  (item) => item.name === "inspect_autoit_autohotkey",
+);
+if (contract === undefined)
+  throw new Error("Missing inspect_autoit_autohotkey contract");
+const completeEvidence = contract.outputSchema.safeExtend({
+  normalized_result: autoitAutohotkeySchema,
+});
 
 const ahkImage = (text: string) =>
   peResourceFixture(
