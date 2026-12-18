@@ -417,7 +417,7 @@ class WebsiteSearchChecks(unittest.TestCase):
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span></a>'
-                  '<span aria-hidden="true"> → </span><!-- build note -->Start<br>here'
+                  '<span aria-hidden="true"> → </span><!-- build note --><template>Draft name</template>Start<br>here'
                   '<a href="/other-decoration"><span hidden>Icon</span></a></p>')
         data = PREPARE.breadcrumb_list(source, "https://rea.tools/guide/")
         self.assertEqual(data["itemListElement"], [
