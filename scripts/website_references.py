@@ -41,8 +41,9 @@ def reference_attributes(tag):
     return ("href", "src", "poster") if tag == "video" else ("href", "src")
 
 
-def srcset_references(value):
-    """Yield image candidates from a srcset value, leaving descriptors to the browser."""
+def srcset_references(tag, value):
+    if tag not in ("img", "source") or not value:
+        return
     space = " \t\n\f\r"
     position = 0
     while position < len(value):
@@ -57,7 +58,13 @@ def srcset_references(value):
         if reference.endswith(","):
             reference = reference.rstrip(",")
         else:
-            while position < len(value) and value[position] != ",":
+            in_parens = False
+            while position < len(value):
+                character = value[position]
+                if character == "," and not in_parens:
+                    break
+                if character in "()":
+                    in_parens = character == "("
                 position += 1
         if reference:
             yield reference
@@ -74,11 +81,10 @@ class _ReferenceParser(HeadTitleParser):
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value
             )
-            if tag in ("img", "source"):
-                self.references.extend(
-                    reference for key, value in attrs if key == "srcset"
-                    for reference in srcset_references(value or "")
-                )
+            self.references.extend(
+                reference for key, value in attrs if key == "srcset"
+                for reference in srcset_references(tag, value)
+            )
 
 
 def html_references(source):

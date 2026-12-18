@@ -204,8 +204,7 @@ class HtmlReferences(PageMetadata):
             reference = attributes.get(attribute)
             if reference is not None:
                 self.references.append(reference)
-        if tag in ("img", "source"):
-            self.references.extend(srcset_references(attributes.get("srcset") or ""))
+        self.references.extend(srcset_references(tag, attributes.get("srcset")))
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
 

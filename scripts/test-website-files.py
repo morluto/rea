@@ -74,22 +74,25 @@ class WebsiteSrcsetChecks(unittest.TestCase):
                 '<html lang="en"><head><title>Guide</title>'
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1>'
-                '<img src="present.png" srcset="present.png 1x, missing.png 2x">'
-                '<source srcset="wide.png 480w, missing-wide.png 960w">'
+                '<img src="present.png" srcset="present,comma.png 1x, missing.png 2x">'
+                '<picture><source srcset="wide.png 480w, missing-wide.png 960w">'
+                '<img srcset="present.png future(1, phantom.png), last.png 3x"></picture>'
                 '<img srcset="data:image/png;base64,AAAA 1x">'
                 '<template><img srcset="inert.png 1x"></template>'
                 '</body></html>',
                 encoding="utf-8",
             )
             (site / "present.png").touch()
+            (site / "present,comma.png").touch()
             (site / "wide.png").touch()
             _, references, _, errors = VERIFY.check_site(site)
             errors = [error for error in errors if error.startswith("index.html:")]
-        self.assertEqual(references, 5)
         self.assertEqual(errors, [
             "index.html: missing local target: missing.png",
             "index.html: missing local target: missing-wide.png",
+            "index.html: missing local target: last.png",
         ])
+        self.assertEqual(references, 7)
 
     def test_markdown_srcset_candidates_are_repository_targets(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -97,7 +100,7 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             (root / "website").mkdir()
             (root / "website/present.png").touch()
             (root / "website/guide.md").write_text(
-                '<img srcset="present.png 1x, missing.png 2x">\n',
+                '<img srcset="present.png future(1, phantom.png), missing.png 2x">\n',
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
