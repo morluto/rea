@@ -160,6 +160,7 @@
 * **baml:** report a short MSBAML header as truncated ([#20995](https://github.com/morluto/rea/issues/20995)) ([29f1cdd](https://github.com/morluto/rea/commit/29f1cddbe5d193efd08b9abe62d71d5d8c3d8886))
 * **beam:** bound retained table pages by bytes ([#18564](https://github.com/morluto/rea/issues/18564)) ([b80e4b6](https://github.com/morluto/rea/commit/b80e4b604573a8e6f649afa495e11b5dd098aed6))
 * **bflt:** report a header cut short after its magic as truncated ([#20926](https://github.com/morluto/rea/issues/20926)) ([0820321](https://github.com/morluto/rea/commit/08203219855db93838edaffe1d1db4e49e65e94e))
+* **bink2:** report a magic-only header as truncated ([#21153](https://github.com/morluto/rea/issues/21153)) ([5d3e7e4](https://github.com/morluto/rea/commit/5d3e7e4d4e6f9e734c481c988f21aaf2609addcb))
 * **browser:** accept a browser socket in Electron tools ([#19909](https://github.com/morluto/rea/issues/19909)) ([c07206a](https://github.com/morluto/rea/commit/c07206a3fffd16167e336f11c0fae4c5adb1270a))
 * **browser:** accept a browser socket in scenario connect mode ([#19945](https://github.com/morluto/rea/issues/19945)) ([0af6e29](https://github.com/morluto/rea/commit/0af6e29105a3b31d0365bf7b7e963fbde1f5f7fa))
 * **browser:** accept a browser socket in website runtime tools ([#19576](https://github.com/morluto/rea/issues/19576)) ([eac0756](https://github.com/morluto/rea/commit/eac0756b682fcf05aa83b179f7600530c0d9ec1a))
