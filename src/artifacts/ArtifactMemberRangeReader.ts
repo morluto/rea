@@ -65,6 +65,7 @@ export type ArtifactResourceReleaseAttempt =
 export interface MemberRangeBudgets {
   readonly metadataReadBytes: Budget;
   readonly expandedBytes: Budget;
+  readonly memberBytes: number;
 }
 
 export interface ArtifactMemberRangeReader {

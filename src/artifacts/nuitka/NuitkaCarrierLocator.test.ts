@@ -464,6 +464,23 @@ describe("PE certificate and compression boundaries", () => {
     ).toBeLessThanOrEqual(bytes.length);
   });
 
+  it("ignores residual security-directory bytes when NumberOfRvaAndSizes declares fewer directories", async () => {
+    const payload = validKax();
+    const base = peRdataCarrier(payload);
+    const residual = Buffer.alloc(16, 0x99);
+    const bytes = Buffer.concat([base.bytes, residual]);
+    const securityAt = 0x80 + 4 + 20 + 112 + 4 * 8;
+    bytes.writeUInt32LE(4, securityAt - 32);
+    bytes.writeUInt32LE(base.bytes.length, securityAt);
+    bytes.writeUInt32LE(residual.length, securityAt + 4);
+
+    const candidate = await locatedCandidate(bytes);
+
+    expect(candidate?.carrier).toBe("pe-section");
+    expect(candidate?.payloadOffset).toBe(base.payloadOffset);
+    expect(candidate?.payloadLength).toBe(payload.length);
+  });
+
   it("stays absent when the KAY global frame window exceeds the decoder allowance", async () => {
     const frame = Buffer.concat([
       Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xa8]),

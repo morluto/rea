@@ -40,6 +40,7 @@ const streamReader = (content: Buffer) => ({
 const budgets = (metadataMaximum = 1 << 20, expandedMaximum = 1 << 20) => ({
   metadataReadBytes: new Budget(metadataMaximum),
   expandedBytes: new Budget(expandedMaximum),
+  memberBytes: Number.MAX_SAFE_INTEGER,
 });
 
 const expectRead = async (

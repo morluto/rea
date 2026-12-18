@@ -34,17 +34,22 @@ import { DEFAULT_NUITKA_READER_LIMITS } from "../domain/artifactReaderLimits.js"
 import {
   corruptKayPerFilePayload,
   elfRoDataCarrier,
+  fatMachoCarrier,
   kaxPayload,
   kayGlobalPayload,
+  kayPerFilePayload,
   bytecodeChunkPart,
   constantValuesChunkPart,
   headerlessIncbinRegion,
+  machoConstCarrier,
+  MACHO_CPUTYPE_ARM64,
   NUITKA_BYTECODE_CHUNK_NAME,
 } from "./nuitka/Nuitka.fixture.js";
 
 const DEFAULT_BUDGETS = (): MemberRangeBudgets => ({
   metadataReadBytes: new Budget(64 * 1024 * 1024),
   expandedBytes: new Budget(64 * 1024 * 1024),
+  memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
 });
 
 const nuitkaElfCarrier = (): Buffer =>
@@ -165,6 +170,28 @@ describe("ArtifactMemberEmbeddedFormatAnnotator claims", () => {
     expect(occurrence.format_metadata?.kind).toBe("nuitka");
   });
 
+  it("annotates a swapped-endianness FAT Mach-O member the direct check accepts", async () => {
+    const carrier = machoConstCarrier(
+      kaxPayload({
+        dialect: "posix",
+        members: [{ name: "hello", flags: 1, content: Buffer.from("print") }],
+      }),
+      MACHO_CPUTYPE_ARM64,
+    ).bytes;
+    const bytes = fatMachoCarrier(
+      [{ cpuType: MACHO_CPUTYPE_ARM64, image: carrier }],
+      {
+        swapped: true,
+      },
+    ).bytes;
+    const { occurrence, outcome } = await annotationOver({ bytes });
+    expect(outcome.status).toBe("annotated");
+    expect(occurrence.artifact_format).toBe("nuitka");
+    const metadata = occurrence.format_metadata;
+    if (metadata?.kind !== "nuitka") return;
+    expect(metadata.carrier).toBe("macho-section");
+  });
+
   it("annotates a member whose native header arrives across several short chunks", async () => {
     const bytes = nuitkaElfCarrier();
     const entry = entryFor(bytes);
@@ -230,6 +257,7 @@ describe("ArtifactMemberEmbeddedFormatAnnotator claims", () => {
       rangeReader: openMemberStreamRangeReader(entry, replayReader, {
         metadataReadBytes: new Budget(64 * 1024 * 1024),
         expandedBytes: new Budget(64 * 1024 * 1024),
+        memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
       }),
     });
     expect(outcome.status).toBe("conflict");
@@ -254,12 +282,35 @@ describe("ArtifactMemberEmbeddedFormatAnnotator claims", () => {
       budgets: {
         metadataReadBytes: new Budget(64 * 1024 * 1024),
         expandedBytes: new Budget(0),
+        memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
       },
     });
     expect(outcome.status).toBe("limited");
     if (outcome.status !== "limited") return;
     expect(outcome.limitation).toContain("not fully examined");
     expect(outcome.limitation).toContain("expanded_bytes");
+    expect(occurrence.artifact_format).toBe("file");
+    expect(occurrence.format_metadata).toBeUndefined();
+  });
+
+  it("applies the caller's member_bytes budget before inflating a per-file member", async () => {
+    const bytes = elfRoDataCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [{ name: "hello", flags: 1, content: Buffer.from("print") }],
+      }),
+    ).bytes;
+    const { occurrence, outcome } = await annotationOver({
+      bytes,
+      budgets: {
+        metadataReadBytes: new Budget(64 * 1024 * 1024),
+        expandedBytes: new Budget(64 * 1024 * 1024),
+        memberBytes: 1,
+      },
+    });
+    expect(outcome.status).toBe("limited");
+    if (outcome.status !== "limited") return;
+    expect(outcome.limitation).toContain("member_bytes");
     expect(occurrence.artifact_format).toBe("file");
     expect(occurrence.format_metadata).toBeUndefined();
   });
@@ -296,6 +347,7 @@ describe("ArtifactMemberEmbeddedFormatAnnotator claims", () => {
       rangeReader: openMemberStreamRangeReader(entry, replayReader, {
         metadataReadBytes: new Budget(64 * 1024 * 1024),
         expandedBytes: new Budget(64 * 1024 * 1024),
+        memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
       }),
     });
     expect(outcome.status).toBe("annotated");
@@ -359,6 +411,7 @@ describe("ArtifactMemberEmbeddedFormatAnnotator claims", () => {
         rangeReader: openMemberStreamRangeReader(entry, replayReader, {
           metadataReadBytes: new Budget(64 * 1024 * 1024),
           expandedBytes: new Budget(64 * 1024 * 1024),
+          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
         }),
       });
     };
