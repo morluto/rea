@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.
+
 - Skip native MCP registration runs for changes confined to the Vitest project inventory.
 
 ### Features
