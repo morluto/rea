@@ -40,10 +40,15 @@ await test("hero video pauses when the light theme hides its scene and resumes i
 
   globalThis.window = browserWindow;
   globalThis.getComputedStyle = browserWindow.getComputedStyle;
+  const documentListeners = new Map();
   globalThis.document = {
+    hidden: false,
     getElementById: () => null,
     querySelector: (selector) => (selector === ".home-art" ? art : null),
     querySelectorAll: () => [],
+    addEventListener(type, listener) {
+      documentListeners.set(type, listener);
+    },
   };
   t.after(() => {
     delete globalThis.window;
@@ -67,4 +72,14 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   windowListeners.get("website-theme-change")();
   assert.equal(video.paused, false, "the scene resumes when it is visible");
   assert.deepEqual(calls, ["play", "pause", "play"]);
+
+  document.hidden = true;
+  documentListeners.get("visibilitychange")();
+  assert.equal(video.paused, true, "a hidden page stops the scene");
+  assert.deepEqual(calls, ["play", "pause", "play", "pause"]);
+
+  document.hidden = false;
+  documentListeners.get("visibilitychange")();
+  assert.equal(video.paused, false, "returning to the page resumes the scene");
+  assert.deepEqual(calls, ["play", "pause", "play", "pause", "play"]);
 });

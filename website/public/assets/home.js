@@ -233,7 +233,11 @@ function initializeHeroArt() {
   const video = art.querySelector("video");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const syncPlayback = () => {
-    if (reduced.matches || getComputedStyle(art).display === "none") {
+    if (
+      reduced.matches ||
+      document.hidden ||
+      getComputedStyle(art).display === "none"
+    ) {
       if (!video.paused) video.pause();
       return;
     }
@@ -243,6 +247,7 @@ function initializeHeroArt() {
   syncPlayback();
   reduced.addEventListener("change", syncPlayback);
   window.addEventListener("website-theme-change", syncPlayback);
+  document.addEventListener("visibilitychange", syncPlayback);
 }
 
 initializeHeroArt();
