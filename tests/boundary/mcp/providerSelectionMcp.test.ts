@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -285,14 +286,29 @@ it.skipIf(process.platform === "win32")(
       target_at_open_completion: selected(secondAlias),
     });
     expect(await current()).toMatchObject(selected(secondAlias));
-    expect(
+    const bundle = parseEvidenceBundle(
       structured(await call("get_evidence_bundle", { detail: "complete" }))
         .result,
-    ).toMatchObject({
-      records: [
-        { evidence_id: first.evidence_id, caller_input_path: firstAlias },
-      ],
-    });
+    );
+    expect(bundle.records).toHaveLength(2);
+    expect(
+      bundle.records.filter(
+        ({ predicate_type }) => predicate_type === "rea.provider-selection",
+      ),
+    ).toMatchObject([
+      {
+        operation: "open_binary",
+        caller_input_path: firstAlias,
+        subject: { local_path: canonical, identity: { sha256: digest } },
+      },
+    ]);
+    expect(
+      bundle.records.filter(
+        ({ predicate_type }) => predicate_type === "rea.analysis",
+      ),
+    ).toMatchObject([
+      { evidence_id: first.evidence_id, caller_input_path: firstAlias },
+    ]);
 
     expect(structured(await open(canonical)).result).not.toHaveProperty(
       "caller_input_path",

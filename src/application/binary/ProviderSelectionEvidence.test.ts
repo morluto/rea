@@ -182,6 +182,20 @@ describe("provider selection Evidence", () => {
     });
   });
 
+  it("preserves a relative caller path without changing the selection identity", () => {
+    const decision = selection();
+    const callerInputPath = "./alias/../fixture.bin";
+    const recorded = createProviderSelectionEvidence(
+      { ...TARGET, callerInputPath },
+      decision,
+    );
+    if (!recorded.ok) throw recorded.error;
+    expect(recorded.value).toEqual({
+      ...observation(decision),
+      caller_input_path: callerInputPath,
+    });
+  });
+
   it("separates candidate observations, the REA decision, and absent caller rationale", () => {
     const evidence = observation(selection());
     expect(evidence.normalized_result).toMatchObject({

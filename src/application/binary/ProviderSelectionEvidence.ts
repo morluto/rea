@@ -52,15 +52,23 @@ export const createProviderSelectionEvidence = (
 ): Result<Evidence, AnalysisError> => {
   try {
     return ok(
-      createEvidence(target, PROVIDER_SELECTION_PROVIDER, {
-        predicateType: "rea.provider-selection",
-        operation: "open_binary",
-        parameters: { provider_id: selection.requestedProviderId },
-        result: selectionObservation(selection),
-        confidence: "derived",
-        authority: "analyst-inference",
-        limitations: [...SELECTION_LIMITATIONS, ...stateLimitation(selection)],
-      }),
+      createEvidence(
+        target,
+        PROVIDER_SELECTION_PROVIDER,
+        {
+          predicateType: "rea.provider-selection",
+          operation: "open_binary",
+          parameters: { provider_id: selection.requestedProviderId },
+          result: selectionObservation(selection),
+          confidence: "derived",
+          authority: "analyst-inference",
+          limitations: [
+            ...SELECTION_LIMITATIONS,
+            ...stateLimitation(selection),
+          ],
+        },
+        { callerTarget: target },
+      ),
     );
   } catch (cause: unknown) {
     return err(
