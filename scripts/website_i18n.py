@@ -97,6 +97,10 @@ def localized_path(relative, code):
     return Path(relative) if code == "en" else Path(code) / relative
 
 
+def localized_figure_path(relative, code):
+    return Path("assets/localized") / code / relative.relative_to("assets")
+
+
 def language_markup(root, relative, code="en", available=None, suggestions=None):
     """Render a keyboard-accessible same-page selector and reciprocal hreflang links.
 
@@ -563,7 +567,7 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     if lookup.as_posix() in available and code != "en":
         relative = Path(code) / relative
     if relative.as_posix() in figures and code != "en":
-        relative = Path("assets/localized") / code / relative.relative_to("assets")
+        relative = localized_figure_path(relative, code)
     destination = os.path.relpath(site / relative, output_path.parent).replace(os.sep, "/")
     if parsed.path.endswith("/") and not destination.endswith("/"):
         destination += "/"
@@ -714,7 +718,16 @@ def build_translations(root, destination, finalize=None):
     template = extract_catalogs(root, check=True)
     inventory = languages(root)
     pages = reading_pages(site)
-    catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in inventory[1:]}
+    editions = inventory[1:]
+    figure_paths = sorted((site / "assets/figures").glob("*.svg")) if editions else []
+    for language in editions:
+        code = language["code"]
+        routes = [localized_path(path.relative_to(site), code) for path in pages]
+        routes.extend(localized_figure_path(path.relative_to(site), code) for path in figure_paths)
+        for route in routes:
+            if (site / route).exists():
+                raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
+    catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in editions}
     units = list(runtime_units(root))
     runtime_labels = {path: read_runtime(root, path, units=units) for path in pages}
     required = {
@@ -735,12 +748,11 @@ def build_translations(root, destination, finalize=None):
             output = staging / relative
             output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative], suggestions), encoding="utf-8")
         figure_sources = {}
-        if inventory[1:]:
-            for path in sorted((site / "assets/figures").glob("*.svg")):
-                source = path.read_text(encoding="utf-8")
-                spans = [(key, node.open_end, node.end_start) for key, node in figure_units(source, path.name)]
-                figure_sources[path] = source, spans
-        for language in inventory[1:]:
+        for path in figure_paths:
+            source = path.read_text(encoding="utf-8")
+            spans = [(key, node.open_end, node.end_start) for key, node in figure_units(source, path.name)]
+            figure_sources[path] = source, spans
+        for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
             figures = set()
@@ -751,7 +763,7 @@ def build_translations(root, destination, finalize=None):
                     if key in messages
                 ]
                 translated = apply_edits(source, edits)
-                output = staging / "assets/localized" / language["code"] / path.relative_to(site / "assets")
+                output = staging / localized_figure_path(path.relative_to(site), language["code"])
                 output.parent.mkdir(parents=True, exist_ok=True)
                 output.write_text(translated, encoding="utf-8")
                 figures.add(path.relative_to(site).as_posix())
