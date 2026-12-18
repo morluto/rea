@@ -191,6 +191,29 @@ it("refuses a UBI# file too short to hold the erase-counter header", () => {
   });
 });
 
+it("reports a UBI# file too short for the erase-counter header as truncated", async () => {
+  const header = twoVolumeUbiImage().subarray(0, 64);
+  for (const size of [4, 32, 63]) {
+    const truncated = Buffer.from(header.subarray(0, size));
+    expect(await parse(truncated)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "ubi-image",
+          offset: 0,
+          field: "erase-counter",
+          extent: { availableBytes: size, requiredBytes: 64 },
+        },
+      },
+    });
+  }
+  expect(await parse(Buffer.from("NOPE"))).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
+  });
+});
+
 it("skips PEBs with a bad EC or VID header CRC and names the limitation", async () => {
   const records = RECORDS;
   const bytes = ubiImage([
