@@ -1828,6 +1828,7 @@
 * **elf:** reuse debug link budget recovery coverage ([#20654](https://github.com/morluto/rea/issues/20654)) ([999fbca](https://github.com/morluto/rea/commit/999fbca235c4f0f12403c2e3f1fb3f2e5e3aaf13))
 * **elf:** target debug-link cancellation at candidate comparison ([#20049](https://github.com/morluto/rea/issues/20049)) ([4d1b7ce](https://github.com/morluto/rea/commit/4d1b7ce21ba2634dacd3859f231d1a694264a797))
 * **environment:** keep bundle parity independent of path quoting ([#20062](https://github.com/morluto/rea/issues/20062)) ([b2cbed1](https://github.com/morluto/rea/commit/b2cbed1ff9325938eaf3578f703bcfbdf250d4f7))
+* **environment:** mark the serve CLI and MCP boundary suites as distinct adapters ([#20768](https://github.com/morluto/rea/issues/20768)) ([3b87a07](https://github.com/morluto/rea/commit/3b87a079af13aa6248b3e99081283c7643405391))
 * **environment:** share object-body fixture assertion ([#18820](https://github.com/morluto/rea/issues/18820)) ([3742473](https://github.com/morluto/rea/commit/374247356b83b9b52c0ecdb644b13db85f1fdf5f))
 * **erlang:** reuse BEAM MCP boundary checks ([#20638](https://github.com/morluto/rea/issues/20638)) ([5f5db38](https://github.com/morluto/rea/commit/5f5db384c95269b4732c9d6485da8379932a6ae3))
 * **erlang:** verify multibyte import continuation over MCP ([#19285](https://github.com/morluto/rea/issues/19285)) ([170e56e](https://github.com/morluto/rea/commit/170e56ecc23d366dbfe3cde7df1d00a56c9afa91))
