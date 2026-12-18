@@ -29,6 +29,7 @@ import {
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
+import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
   immutableEvidence,
@@ -446,7 +447,8 @@ const formatProbes = (
   if (format === "bflt") return bfltProbes(inventory);
   if (format === "esp-image") return espFlashDumpProbes(inventory);
   if (format === "esp-flash-image") return espFlashImageProbes(inventory);
-  if (format === "zip") return zipPackageProbes(inventory);
+  if (format === "zip" || isZipJvmArchiveFormat(format))
+    return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&

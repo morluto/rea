@@ -34,9 +34,17 @@ export const ZIP_APPLICATION_PACKAGE_FORMATS = [
   "app-pack",
 ] as const;
 
+export const ZIP_JVM_ARCHIVE_FORMATS = ["jar", "war", "ear"] as const;
+
+export const isZipJvmArchiveFormat = (
+  format: string,
+): format is (typeof ZIP_JVM_ARCHIVE_FORMATS)[number] =>
+  ZIP_JVM_ARCHIVE_FORMATS.some((candidate) => candidate === format);
+
 export const ZIP_PACKAGE_FORMATS = [
   "zip",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,
+  ...ZIP_JVM_ARCHIVE_FORMATS,
 ] as const;
 export type ZipPackageFormat = (typeof ZIP_PACKAGE_FORMATS)[number];
 
@@ -219,7 +227,7 @@ export const zipPackageFormatForPath = (
   if (lower.endsWith(".appx") || lower.endsWith(".appxbundle")) return "appx";
   if (lower.endsWith(".hap")) return "hap";
   if (lower.endsWith(".hsp")) return "hsp";
-  return undefined;
+  return ZIP_JVM_ARCHIVE_FORMATS.find((format) => lower.endsWith(`.${format}`));
 };
 
 export const zipRootPackageFormat = (path: string): ZipPackageFormat =>

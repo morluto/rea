@@ -65,6 +65,9 @@ See [provider setup](#choosing-a-deep-analysis-provider) for other options.
 
 For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
 
+Use `inspect-artifact` or `inspect_artifact` to list stored entries in a JAR, WAR
+or EAR. These formats use the built-in ZIP reader and require no JDK.
+
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop installations   | Runtime candidates, supporting files, component markers and next probes                                                            | Built-in bounded directory/header inspection; [desktop applications](../desktop-applications.md)                                                                 |

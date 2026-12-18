@@ -499,6 +499,16 @@ rea extract-artifact ./nand.ubi --json
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
 
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
 overlap and archive expansion checks. The native streaming decoder keeps the

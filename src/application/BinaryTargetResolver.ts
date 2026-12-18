@@ -110,6 +110,7 @@ import {
 } from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
+  isZipJvmArchiveFormat,
   zipRootPackageFormat,
 } from "../domain/zipPackageFormat.js";
 
@@ -742,7 +743,11 @@ const zipRootFormatByContent = async (
   read: (position: number, length: number) => Promise<Uint8Array>,
 ) => {
   const named = zipRootPackageFormat(path);
-  if (named !== "zip" || path.toLowerCase().endsWith(".aab")) return named;
+  if (
+    (named !== "zip" && !isZipJvmArchiveFormat(named)) ||
+    path.toLowerCase().endsWith(".aab")
+  )
+    return named;
   return (await zipDeclaresAndroidPackage(size, read)) === true ? "apk" : named;
 };
 
