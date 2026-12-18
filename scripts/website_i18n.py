@@ -697,6 +697,15 @@ def build_translations(root, destination, finalize=None):
         print(f"Prepared {len(pages) * len(inventory)} reading pages in {len(inventory)} languages.")
         if finalize is not None:
             finalize(staging)
-        if destination.exists():
-            shutil.rmtree(destination)
-        staging.rename(destination)
+        if not destination.exists():
+            staging.rename(destination)
+            return
+        # Keep the old build outside staging cleanup even if restoration fails.
+        previous = destination.with_name(Path(directory).name + "-previous")
+        destination.rename(previous)
+        try:
+            staging.rename(destination)
+        except OSError:
+            previous.rename(destination)
+            raise
+        shutil.rmtree(previous)

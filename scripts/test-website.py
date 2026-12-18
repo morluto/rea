@@ -1013,6 +1013,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 result = (site / "ar/faq/index.html").read_text()
                 self.assertIn(f'<aside class="container translation-notice" {attributes}>', result)
 
+    def test_failed_publish_rename_restores_previous_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text("previous")
+            (root / "website/public").mkdir()
+            rename = Path.rename
+
+            def fail_publish(path, target):
+                if path.name == "site" and target == site:
+                    raise PermissionError("publish denied")
+                return rename(path, target)
+
+            with patch("website_i18n.extract_catalogs", return_value=[]), \
+                    patch("website_i18n.languages", return_value=[{"code": "en"}]), \
+                    patch.object(Path, "rename", fail_publish):
+                with self.assertRaisesRegex(PermissionError, "publish denied"):
+                    build_translations(root, site)
+            self.assertEqual((site / "index.html").read_text(), "previous")
+
     def test_broken_placeholders_and_inline_markup_fail_before_replacing_preview(self):
         with self.translated_project() as root:
             page = root / "website/public/index.html"
