@@ -61,9 +61,7 @@ function prefersMarkdown(accept) {
           (range.charset === undefined || range.charset === "utf-8"),
       );
       if (matches.length) {
-        const specific = matches.filter(
-          (range) => range.charset !== undefined,
-        );
+        const specific = matches.filter((range) => range.charset !== undefined);
         return Math.max(
           ...(specific.length ? specific : matches).map((range) => range.q),
         );
