@@ -2740,6 +2740,30 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertIn("<style/>.draft { color: red; }</style>", result)
         Document(result)
 
+    def test_self_closing_text_uses_the_integration_point_namespace(self):
+        protected = (
+            '<math><mtext><title/>Formula</title><svg><title/></svg></mtext></math>',
+            '<math><annotation-xml encoding="TEXT/HTML"><textarea/>Example</textarea>'
+            '</annotation-xml></math>',
+            '<svg><foreignObject><title/>Diagram</title></foreignObject><title/></svg>',
+        )
+        for fragment in protected:
+            with self.subTest(fragment=fragment):
+                source = "<main><p>Hello</p>" + fragment + "</main>"
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", {("page:guide", "Hello"): "Bonjour"}),
+                    "<main><p>Bonjour</p>" + fragment + "</main>",
+                )
+
+    def test_self_closing_raw_text_is_preserved_through_translation(self):
+        raw = "<xmp/>Use <name> &amp;</xmp><iframe/>Fallback <name></iframe>"
+        source = "<main><p>Hello</p>" + raw + "</main>"
+        self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], ["Hello"])
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", {("page:guide", "Hello"): "Bonjour"}),
+            "<main><p>Bonjour</p>" + raw + "</main>",
+        )
+
     def test_plain_translations_avoid_fragment_parses_but_inline_slots_are_checked(self):
         source = "<p>Hello</p><p>Read <em>this</em></p>"
         messages = {("page:demo", "Hello"): "A < B & C",

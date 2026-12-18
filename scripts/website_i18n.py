@@ -15,11 +15,13 @@ from urllib.parse import quote, unquote, urlunsplit
 
 import polib
 
+from website import html_start_context
 from website_references import local_reference, reference_attributes
 
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-RAW_TEXT = {"script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes"}
+RAW_TEXT = {"script", "style", "xmp", "iframe", "noembed", "noframes"}
+TEXT_ELEMENTS = RAW_TEXT | {"title", "textarea"}
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
 PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
 PROTECTED = {"code", "kbd", "pre", "script", "style", "svg", "math"}
@@ -142,7 +144,10 @@ class Node:
         self.attribute_spans = None
         self.children = []
         self.parent = parent
-        self.in_template = tag == "template" or (parent is not None and parent.in_template)
+        self.html_context = html_start_context(parent.html_context if parent else None, tag, attrs)
+        self.in_template = (tag == "template" and self.html_context[1] == "html") or (
+            parent is not None and parent.in_template
+        )
 
 
 class Document(HTMLParser):
@@ -191,25 +196,18 @@ class Document(HTMLParser):
                     )
         node.parent.children.append(node)
         self.nodes.append(node)
-        if tag not in VOID:
+        if node.html_context[1] != "html" or tag not in VOID:
             self.stack.append(node)
-
-    def in_foreign_content(self):
-        for node in reversed(self.stack):
-            if node.tag in {"svg", "math"}:
-                return True
-            if node.tag in {"foreignobject", "desc", "title"}:
-                return False
-        return False
+        return node
 
     def handle_startendtag(self, tag, attrs):
-        html = not self.in_foreign_content()
-        self.handle_starttag(tag, attrs)
-        if tag in VOID or tag == "template":
-            return
-        if html and tag in RAW_TEXT:
-            self.set_cdata_mode(tag)
-            return
+        node = self.handle_starttag(tag, attrs)
+        if node.html_context[1] == "html":
+            if tag in VOID or tag == "template":
+                return
+            if tag in TEXT_ELEMENTS:
+                self.set_cdata_mode(tag)
+                return
         self.stack.pop()
 
     def handle_endtag(self, tag):
@@ -308,7 +306,7 @@ def document_prose_units(document, path):
         return "page:" + path
 
     def visit(node):
-        if skipped(node) or node.tag in {"head", "document"}:
+        if skipped(node) or node.tag in RAW_TEXT or node.tag in {"head", "document"}:
             if node.tag == "document":
                 for child in node.children:
                     if isinstance(child, Node):

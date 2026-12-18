@@ -242,6 +242,31 @@ def link_relations(attributes):
     return (attributes.get("rel") or "").lower().split()
 
 
+def _accepts_html_children(element, tag):
+    name, namespace, html_integration = element
+    if html_integration or namespace == "html":
+        return True
+    if namespace != "math":
+        return False
+    if name == "annotation-xml":
+        return tag == "svg"
+    return name in ("mi", "mo", "mn", "ms", "mtext") and tag not in ("mglyph", "malignmark")
+
+
+def html_start_context(parent, tag, attrs):
+    """Classify the element and whether its children enter HTML."""
+    namespace = "html" if parent is None or _accepts_html_children(parent, tag) else parent[1]
+    if namespace == "html" and tag in ("svg", "math"):
+        namespace = tag
+    html_integration = (
+        namespace == "svg" and tag in ("foreignobject", "desc", "title")
+    ) or (
+        namespace == "math" and tag == "annotation-xml"
+        and (dict(attrs).get("encoding") or "").lower() in ("text/html", "application/xhtml+xml")
+    )
+    return tag, namespace, html_integration
+
+
 class _TemplateContent:
     FOREIGN_HTML_STARTS = frozenset((
         "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
@@ -256,40 +281,21 @@ class _TemplateContent:
     def __init__(self):
         self.elements = []
 
-    @staticmethod
-    def _accepts_html(element, tag):
-        name, namespace, html_integration = element
-        if html_integration or namespace == "html":
-            return True
-        if namespace != "math":
-            return False
-        if name == "annotation-xml":
-            return tag == "svg"
-        return name in ("mi", "mo", "mn", "ms", "mtext") and tag not in ("mglyph", "malignmark")
-
     def start(self, tag, attrs, self_closing):
-        namespace = "html"
-        if self.elements and not self._accepts_html(self.elements[-1], tag):
-            namespace = self.elements[-1][1]
-            if tag in self.FOREIGN_HTML_STARTS or (
-                tag == "font" and any(name in ("color", "face", "size") for name, _ in attrs)
-            ):
-                while self.elements and not self._accepts_html(self.elements[-1], tag):
-                    self.elements.pop()
-                namespace = "html"
-        if namespace == "html" and tag in ("svg", "math"):
-            namespace = tag
+        context = html_start_context(self.elements[-1] if self.elements else None, tag, attrs)
+        if context[1] != "html" and (
+            tag in self.FOREIGN_HTML_STARTS or
+            (tag == "font" and any(name in ("color", "face", "size") for name, _ in attrs))
+        ):
+            while self.elements and not _accepts_html_children(self.elements[-1], tag):
+                self.elements.pop()
+            context = html_start_context(self.elements[-1] if self.elements else None, tag, attrs)
+        namespace = context[1]
         if namespace == "html":
             if tag != "template" and tag not in self.HTML_VOID_ELEMENTS:
-                self.elements.append((tag, namespace, False))
+                self.elements.append(context)
         elif not self_closing:
-            html_integration = (
-                namespace == "svg" and tag in ("foreignobject", "desc", "title")
-            ) or (
-                namespace == "math" and tag == "annotation-xml"
-                and (dict(attrs).get("encoding") or "").lower() in ("text/html", "application/xhtml+xml")
-            )
-            self.elements.append((tag, namespace, html_integration))
+            self.elements.append(context)
         return namespace
 
     def end(self, tag):
