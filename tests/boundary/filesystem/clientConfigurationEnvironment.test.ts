@@ -161,9 +161,23 @@ it("writes the selected headless startup budget on first setup and preserves a l
   expect((await read()).mcpServers.rea.toolTimeoutMs).toBe(1_000_000);
 });
 
-it.each(["binary-ninja-headless", "auto"])(
-  "derives deadlines for %s only from relevant expressions",
-  async (provider) => {
+it.each([
+  ["binary-ninja-headless", "REA_GHIDRA_STARTUP_TIMEOUT_MS", false],
+  ["binary-ninja-headless", "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS", false],
+  ["binary-ninja-headless", "REA_HOPPER_STARTUP_TIMEOUT_MS", false],
+  ["binary-ninja-headless", "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS", true],
+  ["binary-ninja-headless", "REA_JEB_MCP_TIMEOUT_MS", true],
+  ["ghidra", "REA_HOPPER_STARTUP_TIMEOUT_MS", false],
+  ["ghidra", "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS", true],
+  ["hopper", "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS", false],
+  ["hopper", "REA_GHIDRA_STARTUP_TIMEOUT_MS", false],
+  ["hopper", "REA_HOPPER_STARTUP_TIMEOUT_MS", true],
+  ["auto", "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS", false],
+  ["auto", "REA_GHIDRA_STARTUP_TIMEOUT_MS", true],
+  ["auto", "REA_HOPPER_STARTUP_TIMEOUT_MS", true],
+] as const)(
+  "derives the %s deadline with expression-backed %s",
+  async (provider, setting, required) => {
     const parsed = expectResultValue(
       parseClientConfiguration(
         `- insert:
@@ -172,7 +186,7 @@ it.each(["binary-ninja-headless", "auto"])(
       config:
         env:
           REA_ANALYSIS_PROVIDER: ${provider}
-          REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: !!js caller.timeout
+          ${setting}: !!js caller.timeout
 `,
         "dsh",
       ),
@@ -185,14 +199,16 @@ it.each(["binary-ninja-headless", "auto"])(
       undefined,
       "linux",
     );
-    if (provider === "auto") expect(details.ok).toBe(true);
-    else
+    if (required) {
       expect(details).toMatchObject({
         ok: false,
-        error: {
-          settings: [{ setting: "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS" }],
-        },
+        error: { settings: [{ setting }] },
       });
+      return;
+    }
+    const resolved = expectResultValue(details);
+    expect(resolved.timeoutInputs.analysisProvider).toBe(provider);
+    expect(resolved.unresolvedSettings).toEqual(new Set([setting]));
   },
 );
 

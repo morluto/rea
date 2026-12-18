@@ -33,7 +33,10 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
-import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
+import {
+  mcpStartupSources,
+  type McpToolTimeoutInputs,
+} from "../config/mcpStartupPolicy.js";
 import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
 
 export interface ProviderRequestBudgetResolver {
@@ -59,21 +62,26 @@ interface ResolvedClientRegistrationEnvironmentDetails extends ClientRegistratio
   readonly timeoutInputs: McpToolTimeoutInputs;
 }
 
-const TIMEOUT_INPUT_SETTINGS: ReadonlySet<string> = new Set([
-  "REA_ANALYSIS_PROVIDER",
-  "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS",
-  "REA_GHIDRA_STARTUP_TIMEOUT_MS",
-  "REA_HOPPER_STARTUP_TIMEOUT_MS",
-  "REA_JEB_MCP_TIMEOUT_MS",
-]);
-
 const isTimeoutInput = (
   setting: string,
   environment: Readonly<Record<string, string>>,
-): boolean =>
-  TIMEOUT_INPUT_SETTINGS.has(setting) ||
-  (environment.REA_ANALYSIS_PROVIDER === "binary-ninja-headless" &&
-    setting === "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS");
+): boolean => {
+  const sources = mcpStartupSources(environment.REA_ANALYSIS_PROVIDER);
+  switch (setting) {
+    case "REA_ANALYSIS_PROVIDER":
+    case "REA_JEB_MCP_TIMEOUT_MS":
+      return true;
+    case "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS":
+      return sources.binaryNinja;
+    case "REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS":
+    case "REA_GHIDRA_STARTUP_TIMEOUT_MS":
+      return sources.ghidra;
+    case "REA_HOPPER_STARTUP_TIMEOUT_MS":
+      return sources.hopper;
+    default:
+      return false;
+  }
+};
 
 const environmentSchema = clientConfigurationRecordSchema.transform(
   (values, context) => {
@@ -411,7 +419,7 @@ const registrationTimeoutInputs = (
   );
   const jeb = launchAnalysisSetting("jeb.mcp_timeout_ms", environment);
   return {
-    ...(environment.REA_ANALYSIS_PROVIDER === "binary-ninja-headless"
+    ...(mcpStartupSources(environment.REA_ANALYSIS_PROVIDER).binaryNinja
       ? {
           binaryNinjaStartupTimeoutMs: admittedTimeout(
             "binary-ninja-headless.startup_timeout_ms",

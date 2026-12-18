@@ -24,8 +24,20 @@ export interface McpToolTimeoutInputs {
   readonly providerRequestTimeoutMs?: number;
 }
 
+export const mcpStartupSources = (
+  provider: AnalysisProviderSelector = "auto",
+) => {
+  const binaryNinja = provider === "binary-ninja-headless";
+  return {
+    binaryNinja,
+    ghidra: !binaryNinja && provider !== "hopper",
+    hopper: !binaryNinja && provider !== "ghidra",
+  };
+};
+
 const providerStartup = (inputs: McpToolTimeoutInputs) => {
-  if (inputs.analysisProvider === "binary-ninja-headless")
+  const sources = mcpStartupSources(inputs.analysisProvider);
+  if (sources.binaryNinja)
     return {
       ms:
         inputs.binaryNinjaStartupTimeoutMs ??
@@ -35,9 +47,8 @@ const providerStartup = (inputs: McpToolTimeoutInputs) => {
   const ghidraMs =
     inputs.ghidraStartupTimeoutMs + (inputs.ghidraDecompileTimeoutMs ?? 0);
   if (
-    inputs.analysisProvider === "hopper" ||
-    (inputs.analysisProvider !== "ghidra" &&
-      inputs.hopperStartupTimeoutMs >= ghidraMs)
+    !sources.ghidra ||
+    (sources.hopper && inputs.hopperStartupTimeoutMs >= ghidraMs)
   )
     return {
       ms: inputs.hopperStartupTimeoutMs,
