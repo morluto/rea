@@ -10,11 +10,27 @@ import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fi
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-const truncatedElfHeader: TargetFailureCase = {
+const elfMagicOnly = {
   name: "elf-magic-only",
-  kind: "malformed",
   bytes: () => Buffer.from("\x7fELF"),
   identity: true,
+};
+
+const truncatedElfHeader: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "truncated",
+  facts: {
+    format: "elf",
+    field: "identification",
+    offset: 0,
+    available_bytes: 4,
+    required_bytes: 16,
+  },
+};
+
+const malformedElfMagic: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "malformed",
 };
 
 const truncatedMzHeader: TargetFailureCase = {
@@ -25,7 +41,7 @@ const truncatedMzHeader: TargetFailureCase = {
 };
 
 const foreignElfHeader: TargetFailureCase = {
-  ...truncatedElfHeader,
+  ...elfMagicOnly,
   kind: "unrecognized",
 };
 
@@ -129,7 +145,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_devicetree",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       shortFdtHeader,
       {
         name: "fdt-totalsize-past-eof",
@@ -148,7 +164,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_python_pyc",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       {
         name: "pyc-magic-cut-short",
         kind: "truncated",
@@ -213,9 +229,11 @@ export default targetFailureReaders([
       },
     ],
   },
+  ...["inspect_elf_notes", "inspect_elf_dependencies"].map((operation) => ({
+    operation,
+    cases: [malformedElfMagic, machoObject],
+  })),
   ...[
-    "inspect_elf_notes",
-    "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
     "inspect_kernel_module",
@@ -270,7 +288,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_apple_ips",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       {
         name: "ips-truncated-body",
         kind: "malformed",
@@ -282,7 +300,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_erlang_beam",
     cases: [
-      truncatedElfHeader,
+      malformedElfMagic,
       {
         name: "beam-form-header-only",
         kind: "truncated",
