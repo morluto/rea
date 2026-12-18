@@ -89,6 +89,16 @@ it.each([
   },
 );
 
+it.each(["&#x110000;", "&#1114112;"])(
+  "treats an out-of-range character reference %s as an invalid literal",
+  (raw) => {
+    expect(parseXmlPlistRealLiteral(raw)).toEqual({
+      ok: false,
+      error: "invalid-literal",
+    });
+  },
+);
+
 it("distinguishes finite-spelling overflow from a known infinity", () => {
   expect(parseXmlPlistRealLiteral("1e999")).toEqual({
     ok: false,

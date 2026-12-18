@@ -51,6 +51,9 @@ export const decodeXmlPlistDateLiteral = (
   return Number.isNaN(date.getTime()) ? err("unrepresentable") : ok(date);
 };
 
+const fromXmlCodePoint = (value: number): string =>
+  value <= 0x10ffff ? String.fromCodePoint(value) : "\ufffd";
+
 export const parseXmlPlistRealLiteral = (
   raw: string,
 ): Result<number, "invalid-literal" | "unrepresentable"> => {
@@ -64,10 +67,9 @@ export const parseXmlPlistRealLiteral = (
       name: string | undefined,
     ) => {
       if (cdata !== undefined) return cdata;
-      if (hex !== undefined)
-        return String.fromCodePoint(Number.parseInt(hex, 16));
+      if (hex !== undefined) return fromXmlCodePoint(Number.parseInt(hex, 16));
       if (decimal !== undefined)
-        return String.fromCodePoint(Number.parseInt(decimal, 10));
+        return fromXmlCodePoint(Number.parseInt(decimal, 10));
       return name === "amp"
         ? "&"
         : name === "lt"
