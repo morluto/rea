@@ -116,7 +116,6 @@ export const isStandaloneArtifactFormat = (
 export interface ArtifactRecognitionInput {
   readonly prefix: Buffer;
   readonly fileSize: number;
-  readonly selectedPath?: string | undefined;
   readonly suffix?: Uint8Array | undefined;
   readonly espFlashLayout?: boolean | undefined;
   /**
@@ -367,11 +366,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   whenClaimed("game-boy-rom", gameBoyRomRecognition),
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
-  ({ prefix, fileSize, selectedPath }) =>
-    (hasQualcommMbnHeader(prefix, fileSize) ||
-      (selectedPath !== undefined &&
-        hasQualcommMbnFilename(selectedPath) &&
-        inspectQualcommMbnImage(prefix, fileSize).kind === "truncated")) &&
+  ({ prefix, fileSize }) =>
+    hasQualcommMbnHeader(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,
@@ -380,6 +376,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
 export type RecognizedArtifactFormat = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
 >["format"];
+
+export const isTruncatedQualcommMbnSelection = (
+  selectedPath: string,
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  hasQualcommMbnFilename(selectedPath) &&
+  inspectQualcommMbnImage(prefix, fileSize).kind === "truncated" &&
+  !claimsExecutableHeader(prefix, fileSize);
 
 export const recognizeArtifactFormat = (
   input: ArtifactRecognitionInput,

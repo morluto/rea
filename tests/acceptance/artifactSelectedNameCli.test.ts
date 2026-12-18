@@ -1,7 +1,12 @@
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import {
+  TextReader,
+  Uint8ArrayReader,
+  Uint8ArrayWriter,
+  ZipWriter,
+} from "@zip.js/zip.js";
 import { expect, onTestFinished } from "vitest";
 import {
   artifactExtractionResultSchema,
@@ -151,5 +156,49 @@ cliTest(
     const refused = await call("inspect_artifact", {});
     expect(refused.isError).toBe(true);
     expect(parseMcpToolError(refused).error).toMatchObject(expected);
+  },
+);
+
+cliTest(
+  "keeps content identity and format stable across short MBN archive aliases",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-mbn-archive-aliases-");
+    const bytes = Buffer.alloc(12);
+    bytes.writeUInt32LE(21, 0);
+    bytes.writeUInt32LE(3, 4);
+    for (const names of [
+      ["short.mbn", "opaque.bin"],
+      ["opaque.bin", "short.mbn"],
+    ] as const) {
+      const path = join(root, names[0] + ".zip");
+      const writer = new ZipWriter(new Uint8ArrayWriter());
+      for (const name of names)
+        await writer.add(name, new Uint8ArrayReader(bytes));
+      await writeFile(path, await writer.close());
+
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const inspection = artifactInspectionResultSchema.parse(
+        parseEvidence(result.json).normalized_result,
+      );
+      const inventory = artifactInventoryResultSchema.parse(
+        inspection.substeps.find(
+          ({ operation }) => operation === "inventory_artifact",
+        )?.evidence.normalized_result,
+      );
+      const occurrences = names.map((name) =>
+        inventory.occurrences.find(({ logical_path }) => logical_path === name),
+      );
+      for (const occurrence of occurrences)
+        expect(occurrence).toMatchObject({ artifact_format: "file" });
+      const id = occurrences[0]?.artifact_id;
+      expect(id).toEqual(expect.any(String));
+      expect(occurrences[1]?.artifact_id).toBe(id);
+      expect(
+        inventory.nodes.find(({ artifact_id }) => artifact_id === id),
+      ).toMatchObject({ format: "file" });
+    }
   },
 );
