@@ -20,6 +20,9 @@ from website import authored_markdown
 from website_references import html_references, markdown_references, split_reference
 
 
+URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
+
+
 @lru_cache(maxsize=None)
 def github_api(endpoint):
     """Read GitHub evidence through the caller's gh installation and authentication."""
@@ -215,9 +218,9 @@ def external_links(root):
 
     def add(value, source):
         authored = value
-        trimmed = value.strip()
-        if trimmed.startswith("//") and not trimmed.startswith("///"):
-            value = "https:" + trimmed
+        value = value.strip(URL_EDGE_SPACE)
+        if value.startswith("//") and not value.startswith("///"):
+            value = "https:" + value
         if re.match(r"\s*https?:", value, re.IGNORECASE):
             source_path = source.relative_to(root).as_posix()
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
