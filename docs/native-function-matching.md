@@ -149,9 +149,26 @@ rea match-native-functions request.json \
 ```
 
 Each summary's `normalized_result.parent_evidence_id` names the complete
-inventory in its bundle. Without `--detail summary`, `list-procedures --json`
-prints the complete Evidence, which the request can carry inline as `left` or
-`right`.
+inventory in its bundle. The `list_procedures` inventory is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget):
+with `detail` omitted, `list-procedures --json` prints the complete Evidence
+when it fits the default 32,768-byte agent result budget. A larger inventory
+prints a retained summary with `delivery` metadata instead of the complete
+rows, so the default output is not always a matchable inventory.
+
+Use that summary's `normalized_result.parent_evidence_id` as the
+`retained-evidence` reference, or follow `delivery.next` with
+`rea inspect-analysis-view` to page the complete retained record. When the
+summary also exceeds the budget, the CLI omits the summary and keeps the
+delivery facts. Selecting `--detail complete` prints the complete Evidence
+inline regardless of the budget, which the request can then carry as `left` or
+`right`. The explicit `--detail summary --evidence_output FILE` form saves the
+same complete inventory as a portable bundle for matching. The MCP
+`list_procedures` call uses the same budgeted default when `detail` is omitted.
+Its summary is not itself an inventory for matching: pass the parent ID above as
+a retained reference, or request `detail: "complete"` for the full rows. A
+retaining session keeps the complete inventory for paging when the summary
+exceeds the budget.
 
 `source_bundle` resolves exact references from authenticated local bundles.
 Default summary requires `evidence_output`, retaining full matching Evidence and
