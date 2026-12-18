@@ -1,3 +1,4 @@
+import { buildAndroidSparseImage } from "../../../../src/domain/firmware/androidSparseImage.fixture.js";
 import { zipArchive } from "../../../../src/domain/desktop/zipArchive.fixture.js";
 import { buildIso9660Image } from "../../../../src/domain/iso9660/iso9660.fixture.js";
 import { INTEL_HEX_I32_GAP } from "../../../../src/domain/firmware/hexRecords.fixture.js";
@@ -61,6 +62,19 @@ const iso9660ExtentCutOff = (): Buffer => {
 };
 
 const containerCases: readonly TargetFailureCase[] = [
+  {
+    name: "android-sparse-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildAndroidSparseImage({ blockSize: 4 }).subarray(0, 20),
+    facts: {
+      format: "android-sparse-image",
+      offset: 0,
+      field: "sparse_header",
+      available_bytes: 20,
+      required_bytes: 28,
+    },
+    identity: false,
+  },
   {
     name: "iso9660-directory-cycle",
     kind: "malformed",
