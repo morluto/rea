@@ -102,6 +102,14 @@ cliTest(
         method_count: 0,
         attribute_count: 0,
       });
+      expect(inventory.nodes).toContainEqual(
+        expect.objectContaining({
+          artifact_id: inventory.manifest.root_artifact_id,
+          format: "jvm-class",
+          sha256: inventory.manifest.root_sha256,
+          architecture: null,
+        }),
+      );
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
