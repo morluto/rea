@@ -159,6 +159,8 @@ def external_links(root):
     references = {}
 
     def add(value, source):
+        if value.strip().startswith("//") and not value.strip().startswith("///"):
+            value = "https:" + value.strip()
         if re.match(r"\s*https?:", value, re.IGNORECASE):
             references.setdefault(value, []).append(source.relative_to(root).as_posix())
 

@@ -243,6 +243,18 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 self.assertEqual(reports[url]["sources"], sorted([html, markdown] if index == 0 else [html]))
                 self.assertIn("Invalid URL", reports[url]["reason"])
 
+    def test_network_paths_use_the_published_site_scheme(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "index.html").write_text('<img src="//cdn.example.org/icon.png"><a href="/local">')
+            (root / "website/doc.md").write_text("[icon](https://cdn.example.org/icon.png)")
+            links = AUDIT.external_links(root)
+            self.assertEqual(set(links), {"https://cdn.example.org/icon.png"})
+            self.assertCountEqual(links["https://cdn.example.org/icon.png"],
+                                  ["website/public/index.html", "website/doc.md"])
+
     def test_markdown_destinations_reach_both_link_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
