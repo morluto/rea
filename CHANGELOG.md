@@ -324,6 +324,8 @@
 
 - Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
 
+- Avoid starting CodeQL analyses for ordinary prose in hidden directories. [#20976](https://github.com/morluto/rea/pull/20976). Thanks @XiaoBinGan.
+
 - Start all three CodeQL analyses on main pushes, schedules and manual runs without a separate language selection job.
 
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
