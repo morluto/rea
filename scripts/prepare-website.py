@@ -156,7 +156,7 @@ def prepare_search_images(site):
         end, head = parsed_page_head(source)
         if end is None:
             continue
-        fields = {tag["property"]: tag["content"] for tag in head.select("meta[property][content]")}
+        fields = {tag["property"].lower(): tag["content"] for tag in head.select("meta[property][content]")}
         if "og:image" not in fields:
             continue
         url = fields["og:url"]
@@ -194,7 +194,7 @@ def prepare_redirects(site):
         directory = site / alias
         directory.mkdir()
         _, destination = parsed_page_head((site / target / "index.html").read_text(encoding="utf-8"))
-        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:"], meta[name^="twitter:"]'))
+        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:" i], meta[name^="twitter:" i]'))
         directory.joinpath("index.html").write_text(
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
             f'<title>{title}</title><meta name="robots" content="noindex">\n'

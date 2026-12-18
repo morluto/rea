@@ -395,6 +395,26 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
 
+    def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
+        from bs4 import BeautifulSoup
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route in ("showcase", "guides/rl-environments"):
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text(f'<html lang="en"><head><meta property="OG:Image" content="card.png">'
+                                f'<meta property="og:URL" content="https://rea.tools/{route}/">'
+                                '<meta property="OG:TITLE" content="Guide"><meta property="og:type" content="website">'
+                                '<meta name="Twitter:Card" content="summary"></head></html>')
+            PREPARE.prepare_search_images(site)
+            PREPARE.prepare_redirects(site)
+            data = BeautifulSoup(page.read_text(), "html.parser").find(type="application/ld+json")
+            self.assertEqual(json.loads(data.string)["primaryImageOfPage"], "card.png")
+            alias = BeautifulSoup((site / "environments/index.html").read_text(), "html.parser")
+            self.assertEqual(alias.find(property="OG:TITLE")["content"], "Guide")
+            self.assertEqual(alias.find("meta", attrs={"name": "Twitter:Card"})["content"], "summary")
+
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
             with self.subTest(relations=relations), tempfile.TemporaryDirectory() as directory:
