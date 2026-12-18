@@ -917,6 +917,7 @@
 * **website:** validate hreflang links with mixed-case relation tokens ([#20874](https://github.com/morluto/rea/issues/20874)) ([7cf8703](https://github.com/morluto/rea/commit/7cf8703b2d08997718a43b2e29ca7d50ef570573))
 * **website:** validate redirect inputs before creating alias pages ([#21078](https://github.com/morluto/rea/issues/21078)) ([26b39c9](https://github.com/morluto/rea/commit/26b39c94d019b5b3d25a3e531b00d181bab2e9be))
 * **website:** verify current-branch raw GitHub downloads offline ([#21006](https://github.com/morluto/rea/issues/21006)) ([fd512a4](https://github.com/morluto/rea/commit/fd512a42c9dc1e8d96ccb9538ac2a1517c75f130))
+* **windows-prefetch:** report a magic-only MAM header as truncated ([#21144](https://github.com/morluto/rea/issues/21144)) ([c3fe056](https://github.com/morluto/rea/commit/c3fe056575c5ef732e2e6eb2edb31510984da4d3))
 * **windows-shortcut:** report a short ShellLinkHeader as truncated ([#20957](https://github.com/morluto/rea/issues/20957)) ([e05e3f2](https://github.com/morluto/rea/commit/e05e3f2c5ad314e2200d5759c3a6d9f861b8ce6d))
 * **windows:** forward snapshot cancellation to pending native copies ([#19790](https://github.com/morluto/rea/issues/19790)) ([10f6b08](https://github.com/morluto/rea/commit/10f6b0895f0e84c3fbb49b8fc5f65f639dd011e1))
 * **windows:** keep portable launcher preflight off the PowerShell pipeline ([#19416](https://github.com/morluto/rea/issues/19416)) ([768b87b](https://github.com/morluto/rea/commit/768b87baf7bcae9ac89c8f032af326f0ccd78c8d))
