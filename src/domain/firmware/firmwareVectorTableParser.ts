@@ -32,12 +32,9 @@ import {
   type SharedHandlerGroup,
 } from "./firmwareVectorTable.js";
 
-/** InitialSP and Reset: the two words every ARM M-profile and M68K table begins with. */
 const POINTER_TABLE_REQUIRED_LEADING_SLOTS = 2;
-/** Number of architectural exception slots before external interrupt 0 on ARM M-profile. */
 const ARM_EXTERNAL_IRQ_BASE = 16;
 const WORD_BYTES = 4;
-/** Words left after the 32-bit address space ends. */
 const ADDRESS_SPACE_END = 0x1_0000_0000;
 
 type ArmSlotIdentity = Pick<
@@ -201,7 +198,6 @@ export interface ParseFirmwareVectorTableOptions {
   readonly tableBytes: Buffer;
   readonly svdSupplied: boolean;
   readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
-  /** CMSIS-SVD declarations the profile parser could not bind. */
   readonly svdSkipped: readonly string[];
 }
 
@@ -274,7 +270,6 @@ const decodeArmVectorEntries = (
   return { entries, activeTargets, activeIrqs };
 };
 
-/** Minimum byte length required to decode the leading slots of `architecture`. */
 export const minimumVectorTableBytes = (
   architecture: FirmwareVectorArchitecture,
 ): number => {
@@ -414,7 +409,6 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     trap_entry_address: slots[0]?.target_code_address ?? null,
     riscv_table_shape: shape,
     riscv_slots: slots,
-    // Every slot with a jump target is an active target.
     recognized_riscv_slot_count: recognizedSlots,
     shared_handler_groups: collectSharedHandlers(activeTargets),
     svd_interrupts: summarizeSvdBindings(options, activeIrqs),
@@ -510,16 +504,17 @@ const buildAvrVectorReport = (
     trailingSlotBytes < decoded.slotBytes &&
     decoded.slots.length < options.maxEntries &&
     decoded.slots.length < decoded.addressableEntries;
-  if (truncatedTrailingSlot && decoded.slotBytes !== null) {
+  let partialSlotReason: string | undefined;
+  if (decoded.slotBytes === null) {
+    partialSlotReason =
+      "AVR vector slot width is ambiguous. Set avr_slot_bytes (2 or 4) and max_entries (including RESET) from the device layout.";
+    anomalies.push(partialSlotReason);
+  } else if (truncatedTrailingSlot) {
     anomalies.push(
       `Trailing ${String(trailingSlotBytes)} byte(s) at file offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} form an incomplete ${String(decoded.slotBytes)}-byte AVR vector slot (truncated before full instruction).`,
     );
+    partialSlotReason = `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`;
   }
-  const partialSlotReason = decoded.widthAmbiguous
-    ? "AVR vector slot width (2 vs 4 bytes) is not established by observed bytes past RESET; pass avr_slot_bytes (2 or 4) to decode subsequent interrupt slots."
-    : truncatedTrailingSlot && decoded.slotBytes !== null
-      ? `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`
-      : undefined;
   const header = finalizeTableHeader({
     options,
     baseAddress,
@@ -686,7 +681,6 @@ const buildArmVectorReport = (
   };
 };
 
-/** Decode ARM M-profile, ARM A/R, RISC-V, AVR, or M68K interrupt/trap vector slots from `tableBytes`. */
 export const parseFirmwareVectorTable = (
   options: ParseFirmwareVectorTableOptions,
 ): Result<FirmwareVectorTable, ParseFailureError<"malformed">> => {

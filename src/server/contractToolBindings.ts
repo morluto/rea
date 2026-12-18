@@ -39,6 +39,7 @@ import {
   type AnalysisWorkflow,
   type AnalysisWorkflowOutcome,
   type AnalysisWorkflowOptions,
+  type ApplicationWorkflow,
   type ApplicationWorkflowRequest,
   createAnalysisToolHandler,
   createApplicationToolHandler,
@@ -71,7 +72,6 @@ import {
 
 type CatalogContract = (typeof TOOL_CONTRACTS)[number];
 
-/** A public tool name in the contract registry. */
 export type CatalogToolName = CatalogContract["name"];
 
 type ContractNamed<Name extends CatalogToolName> = Extract<
@@ -83,11 +83,6 @@ type ContractInput<Name extends CatalogToolName> = z.output<
   ContractNamed<Name>["inputSchema"]
 >;
 
-/**
- * Who admits a raw MCP request: the SDK through the contract's request frame,
- * or the application workflow, which validates it and projects its own input
- * errors.
- */
 export type ContractInputAdmission = "sdk" | "application";
 
 type BindingModeKey =
@@ -112,12 +107,6 @@ type EvidenceOperation<Input> = (
   options: ExecutionOptions,
 ) => Promise<Result<Evidence, AnalysisError>>;
 
-/**
- * Run the contract's workflow and deliver its Evidence. After SDK admission
- * the workflow receives the contract's request frame (the parsed input, with
- * declared Evidence inputs still unchecked); an application-admitted workflow
- * receives the raw request and validates it itself.
- */
 type EvidenceBinding<Input = unknown> = (
   | {
       readonly admission: "sdk";
@@ -129,17 +118,8 @@ type EvidenceBinding<Input = unknown> = (
     }
 ) &
   ExclusiveBinding<"run"> & {
-    /**
-     * The source a view's response-overflow recovery may name again, read from
-     * the raw request, when the operation projects a view of other Evidence.
-     */
     readonly viewSource?: (input: unknown) => JsonValue | undefined;
-    /** Whether a completed result should be recorded in the investigation. */
     readonly retainResult?: (input: unknown) => boolean;
-    /**
-     * Why the optional provider behind this operation failed to load. Every
-     * call is then refused as unavailable before admission, naming the tool.
-     */
     readonly unavailable?: OptionalProviderLoadFailure | undefined;
   };
 
@@ -148,19 +128,8 @@ type ValueOperation<Input> = (
   request: ValueToolRequest,
 ) => Promise<ValueOutcome>;
 
-/**
- * Run a workflow that returns a plain JSON value rather than Evidence, and
- * deliver it against the contract's output schema. It records no Evidence.
- * It runs outside analysis admission, so provider-free guidance, discovery
- * and status reads answer without waiting on an analysis; one that declares
- * `admitted: true` runs under analysis admission like an Evidence workflow.
- */
 type ValueBinding<Input = unknown> = {
   readonly admitted?: true;
-  /**
-   * Rewrite every response this tool delivers, its refusals included, such
-   * as replacing secrets the caller typed with their handles.
-   */
   readonly presentResult?: (result: CallToolResult) => CallToolResult;
 } & ExclusiveBinding<"value"> &
   (
@@ -174,56 +143,29 @@ type ValueBinding<Input = unknown> = {
       }
   );
 
-/** A read of the analysis admission grants for the call, returning a value. */
 type AnalysisQuery<Input> = (
   input: Input,
   analysis: AnalysisOperationPort,
   request: ValueToolRequest,
 ) => Promise<ValueOutcome>;
 
-/**
- * Read the analysis that admission grants for the call and deliver the plain
- * JSON value it returns, as a value binding does. A server that admits no
- * analysis refuses the binding at startup.
- */
 type QueryBinding<Input> = {
   readonly admission: "sdk";
   readonly query: AnalysisQuery<Input>;
 } & ExclusiveBinding<"query">;
 
-/**
- * Run the named provider operation on the analysis admission grants and
- * deliver its observation as atomic Evidence (see
- * `createProviderOperationToolHandler`). A server that admits no analysis
- * refuses the binding at startup.
- */
 type ProviderBinding<Operation extends ProviderOperation> = {
   readonly admission: "sdk";
   readonly provider: ProviderOperationOptions & {
-    /** The contract's own name: a binding runs only its named operation. */
     readonly operation: Operation;
   };
 } & ExclusiveBinding<"provider">;
 
-/**
- * Derive Evidence from Evidence the session holds (a comparison or an
- * investigation workflow). The session owner admits the call and resolves
- * each session-held input; the sources read are retained and the derived
- * Evidence is recorded with its unknowns, as for every session workflow.
- * The workflow validates its own request, so it receives the input as the
- * selected admission delivers it.
- *
- * A derivation that also reads caller-named files (artifact inventories,
- * Evidence bundles) declares the artifact resource scope it reads them
- * under and `acquire`s them before deriving: the readers open and release
- * every handle in that scope, which keeps any handle whose release failed
- * for a later cleanup retry. An acquisition failure is delivered as is,
- * before the derivation starts.
- */
 type DerivedBinding = {
   readonly admission: ContractInputAdmission;
   readonly session: BinarySessionPort;
-} & ExclusiveBinding<"derive" | "acquire"> &
+  readonly view?: ApplicationWorkflow["view"];
+} & ExclusiveBinding<"derive" | "acquire" | "view"> &
   (
     | {
         readonly derive: (
@@ -246,21 +188,9 @@ type DerivedBinding = {
       }
   );
 
-/**
- * Admit `detail`/`view` in the adapter, run the workflow on the remaining
- * input, and retain the complete Evidence behind a summary.
- */
 type RetainedSummaryBinding<Input> = RetainedSummaryOperation<Input> &
   ExclusiveBinding<"summary">;
 
-/**
- * Run an application workflow that completes Evidence from session-held
- * Evidence or caller-named files, under analysis admission, and deliver it
- * with the sources it read and its residual unknown. When the request
- * selects a view (or a summary), the view is staged against the completed
- * Evidence before anything is recorded, and the call is refused before the
- * workflow runs if the complete Evidence cannot be retained.
- */
 type ApplicationWorkflowBinding<Input> = {
   readonly workflow: (
     input: Input,
@@ -269,14 +199,12 @@ type ApplicationWorkflowBinding<Input> = {
   readonly view?: (input: Input) => AnalysisViewRequest | undefined;
 } & ExclusiveBinding<"workflow" | "view">;
 
-/** An application-admitted workflow validates the raw request itself. */
 type ApplicationBinding<Input = unknown> =
   | (ApplicationWorkflowBinding<Input> & { readonly admission: "sdk" })
   | (ApplicationWorkflowBinding<unknown> & {
       readonly admission: "application";
     });
 
-/** Whether a contract input declares the delivery `detail` selector. */
 type HasDeliveryDetail<Input> = string extends keyof Input
   ? false
   : "detail" extends keyof Input
@@ -285,11 +213,6 @@ type HasDeliveryDetail<Input> = string extends keyof Input
       : false
     : false;
 
-/**
- * Run a provider-backed workflow on the analysis that admission grants for
- * the call. When `detail` selects delivery (`detail: "delivery"`), it never
- * reaches the workflow and a summary retains the complete Evidence.
- */
 type AnalysisBinding<Input> = {
   readonly admission: "sdk";
   readonly completionProgress?: AnalysisWorkflowOptions["completionProgress"];
@@ -310,20 +233,13 @@ type AnalysisOperation<Input> = (
   request: ApplicationWorkflowRequest,
 ) => Promise<Result<AnalysisWorkflowOutcome, AnalysisError>>;
 
-/**
- * Run a command that may change the bound artifact under the session's
- * external-mutation admission, with owned cleanup (see `ExternalMutation`).
- */
 type ExternalMutationBinding<Input> = {
   readonly admission: "sdk";
   readonly session: ExternalMutationAdmission | undefined;
   readonly mutation: ExternalMutation<Input>;
 } & ExclusiveBinding<"mutation">;
 
-/** How one named contract runs over MCP; only summary-capable contracts take `summary`. */
 export type ContractToolBinding<Name extends CatalogToolName> =
-  // The SDK admits the request frame: declared Evidence inputs stay
-  // unchecked until the workflow resolves them.
   | EvidenceBinding<EvidenceRequestFrameInput<ContractInput<Name>>>
   | ValueBinding<EvidenceRequestFrameInput<ContractInput<Name>>>
   | ApplicationBinding<EvidenceRequestFrameInput<ContractInput<Name>>>
@@ -331,22 +247,18 @@ export type ContractToolBinding<Name extends CatalogToolName> =
   | AnalysisBinding<ContractInput<Name>>
   | ExternalMutationBinding<EvidenceRequestFrameInput<ContractInput<Name>>>
   | QueryBinding<ContractInput<Name>>
-  // Only a provider operation binds a provider, and only to its own name.
   | (Name extends ProviderOperation ? ProviderBinding<Name> : never)
   | (HasDeliveryDetail<ContractInput<Name>> extends true
       ? RetainedSummaryBinding<ContractInput<Name>>
       : never);
 
-/** MCP bindings keyed by their exact contract name. */
 export type ContractToolBindings = {
   readonly [Name in CatalogToolName]?: ContractToolBinding<Name>;
 };
 
-/** Shared logging, recording, retention and admission for bound contracts. */
 export interface ContractToolDependencies {
   readonly logger: Logger;
   readonly recordEvidence?: EvidenceWriter["recordEvidence"] | undefined;
-  /** Records application Evidence together with its residual unknown. */
   readonly recordEvidenceWithUnknown?:
     | EvidenceUnknownWriter["recordEvidenceWithUnknown"]
     | undefined;
@@ -354,7 +266,6 @@ export interface ContractToolDependencies {
   readonly withAdmittedAnalysis?: WithAdmittedAnalysis | undefined;
 }
 
-/** A session-only derivation acquires nothing; it derives from session-held Evidence. */
 const derivedAcquisition = (binding: DerivedBinding): DerivedAcquisition => {
   if (binding.acquire !== undefined) {
     const { acquire, resources } = binding;
@@ -365,7 +276,6 @@ const derivedAcquisition = (binding: DerivedBinding): DerivedAcquisition => {
     ok(() => derive(input, evidenceForAnalysis, signal));
 };
 
-/** Refuse every call of an operation whose optional provider failed to load. */
 const unavailableToolHandler =
   (
     server: EvidenceMcpServer,
@@ -378,7 +288,6 @@ const unavailableToolHandler =
       contract,
     );
 
-/** A provider-backed workflow runs only on the analysis admission grants. */
 const requiredAdmission = (
   admission: WithAdmittedAnalysis | undefined,
   name: string,
@@ -390,7 +299,6 @@ const requiredAdmission = (
   return admission;
 };
 
-/** A query reads the analysis its required admission grants. */
 const analysisQuery =
   (query: AnalysisQuery<unknown>, name: string) =>
   (
@@ -404,7 +312,6 @@ const analysisQuery =
     return query(input, request.analysis, request);
   };
 
-/** Bind every named operation of one contract service with one admission. */
 export const contractServiceBindings = <Name extends CatalogToolName>(
   service: ContractToolService<Name>,
   names: readonly Name[],
@@ -530,6 +437,7 @@ const createContractBindingHandler = (
       binding.session,
       derivedAcquisition(binding),
       logger,
+      binding.view,
     )(contract);
   if (binding.run !== undefined)
     return createEvidenceToolHandler(
@@ -551,11 +459,6 @@ const createContractBindingHandler = (
   );
 };
 
-/**
- * Register each bound contract from the registry through the shared handler
- * its binding selects. A binding that names no registered contract is refused
- * at startup, so a renamed or removed contract cannot leave a dead handler.
- */
 export const registerContractTools = (
   server: EvidenceMcpServer,
   bindings: ContractToolBindings,
@@ -565,7 +468,6 @@ export const registerContractTools = (
     recordEvidence: dependencies.recordEvidence,
     evidenceById: dependencies.evidenceById,
   };
-  // The table's exact per-name types are checked where it is written.
   const table: Readonly<Record<string, ErasedContractBinding | undefined>> =
     bindings as never;
   const matched: {

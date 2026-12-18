@@ -19,9 +19,6 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 
-// Only installation discovery and the Java bridge are simulated. The bridge
-// fails one procedure_pseudo_code request with the production deadline code;
-// requests cross the real client socket, provider projection and adapters.
 const environment = {
   GHIDRA_INSTALL_DIR: "/fixture/ghidra",
   REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: "1",
@@ -64,7 +61,6 @@ const cliFailure = z.object({
   remediation: z.object({ action: z.string() }),
 });
 
-/** Facts about the enforced deadline, independent of the caller's lifetime. */
 const enforcedLimit = {
   setting: "ghidra.decompile_timeout_seconds",
   effective_value: 1,
@@ -75,7 +71,6 @@ const enforcedLimit = {
   update_mode: "runtime",
   pending_restart: false,
 };
-/** A finished invocation can act only through a new invocation's launch value. */
 const invocationLimit = {
   ...enforcedLimit,
   applies_at: "next_invocation",
@@ -109,7 +104,6 @@ it("tells a finished CLI invocation to rerun with the launch setting, not to reu
       ),
     ),
   );
-  // The invocation has already released the Program the guidance describes.
   await expectReleased(launcher);
   expect(projected).toMatchObject({
     error: "Analysis failed",
@@ -175,7 +169,6 @@ it("keeps same-session and runtime-update guidance for a continuing MCP connecti
     expect(timedOut.details?.limit).not.toHaveProperty("environment");
     expect(timedOut.message.startsWith(BRIDGE_MESSAGE)).toBe(true);
     expect(timedOut.message.endsWith(` ${GHIDRA_SESSION_RETAINED}`)).toBe(true);
-    // The claim is true here: the same provider run answers the next call.
     const run = runId.parse((await tool("binary_session")).structuredContent)
       .result.analysis_run.run_id;
     const address = await tool("procedure_address", {

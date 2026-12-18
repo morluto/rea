@@ -1,3 +1,5 @@
+import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactComparisonSummarySchema.js";
+import { bundleComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
@@ -165,7 +167,6 @@ const inventoryOutput = <
     }),
   );
 
-/** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
   search_instructions: evidenceResultOf(instructionSearchResultSchema),
@@ -318,7 +319,6 @@ const callPathTraceOutput = evidenceResultOf(
   }),
 );
 
-/** Exact structured-content schemas for composed analysis workflows. */
 export const enhancedOutputSchemas = {
   inspect_native_dispatch_metadata: evidenceResultOf(
     nativeDispatchMetadataResultSchema,
@@ -425,7 +425,6 @@ export const enhancedOutputSchemas = {
   trace_call_path: callPathTraceOutput,
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schemas for provider-neutral native inspection. */
 export const nativeOutputSchemas = {
   inspect_byte_entropy: byteEntropyOutputSchema,
   inspect_file_strings: fileStringsOutputSchema,
@@ -443,7 +442,6 @@ export const nativeOutputSchemas = {
   demangle_swift: evidenceResultOf(demangleSwiftSchema),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schemas for provider-neutral artifact graph operations. */
 export const artifactOutputSchemas = {
   inspect_artifact: analysisDetailOutputSchemaOf(
     artifactInspectionResultSchema,
@@ -462,7 +460,6 @@ export const artifactOutputSchemas = {
   trace_dylib_resolution: evidenceResultOf(dylibResolutionResultSchema),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schema for execution-free managed static analysis. */
 export const managedOutputSchemas = {
   inspect_managed_artifact: analysisDetailOutputSchemaOf(
     managedArtifactInspectionSchema,
@@ -477,7 +474,6 @@ export const managedOutputSchemas = {
   ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schema for provider-neutral managed workflows. */
 export const managedWorkflowOutputSchemas = {
   compare_managed_members: evidenceResultOf(
     managedMemberComparisonResultSchema,
@@ -493,7 +489,6 @@ export const managedWorkflowOutputSchemas = {
   ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact structured-content schemas for target lifecycle operations. */
 export const sessionOutputSchemas = {
   reset_investigation: lifecycleResultOf(resetInvestigationReceiptSchema),
   open_binary: openBinaryOutputSchema,
@@ -523,8 +518,6 @@ export const sessionOutputSchemas = {
       z.strictObject({ checkpoint: discardedCheckpointEditsSchema }),
     ]),
   ),
-  // Every session kind crossed with every detail level, so `detail` fixes
-  // which candidate, tool-group and omission fields the result carries.
   binary_session: lifecycleResultOf(
     z.union(
       sessionStatusDetailShapes.flatMap((detail) => [
@@ -587,7 +580,10 @@ export const sessionOutputSchemas = {
       ),
   ),
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
-  compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
+  compare_artifacts: analysisDetailOutputSchemaOf(
+    artifactComparisonResultSchema,
+    artifactComparisonSummaryViewResultSchema,
+  ),
   cluster_artifacts: analysisDetailOutputSchemaOf(
     artifactFamilyClusteringResultSchema,
     artifactFamilyClusteringSummaryViewResultSchema,
@@ -597,7 +593,10 @@ export const sessionOutputSchemas = {
     nativeFunctionMatchingSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
   ),
-  compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
+  compare_bundles: analysisDetailOutputSchemaOf(
+    bundleComparisonResultSchema,
+    bundleComparisonSummaryViewResultSchema,
+  ),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),
   build_call_path: evidenceResultOf(callPathResultSchema),
   correlate_static_and_runtime: evidenceResultOf(

@@ -2,6 +2,7 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
+import { EMPTY_RECOVERED_PARAMETERS } from "../../../src/application/native/NativeApiInspection.js";
 import { describe, expect, it } from "vitest";
 import { connectGhidraMcp, sessionEvidence } from "./ghidraMcpHarness.js";
 import {
@@ -384,8 +385,6 @@ describe("Ghidra MCP native API evidence", () => {
         boundary: { available: true },
       });
       expect(recovered.evidence_id).not.toBe(degraded.evidence_id);
-      // A successful observation remains live too. A later refusal must not
-      // be hidden by replaying the recovered dossier or its composed answer.
       failed = true;
       expect(await inspect()).toEqual(degraded);
       expect(harness.session.evidenceById(recovered.evidence_id)).toEqual(
@@ -401,7 +400,7 @@ describe("Ghidra MCP native API evidence", () => {
     }
   });
 
-  it("returns complete native API boundaries without output-cap unknowns", async () => {
+  it("qualifies an empty recovered parameter list without creating a new unknown", async () => {
     const harness = await connectGhidraMcp("ghidra-native-api");
     const { mcp, session } = harness;
     try {
@@ -419,6 +418,8 @@ describe("Ghidra MCP native API evidence", () => {
         boundary: {
           available: true,
           return_type: { data_type: "int", confidence: "medium" },
+          parameters: [],
+          parameter_list: { basis: "recovered", variadic: false },
           jump_tables: [
             {
               dispatch_address: "0x401010",
@@ -430,6 +431,12 @@ describe("Ghidra MCP native API evidence", () => {
             },
           ],
         },
+        substeps: expect.arrayContaining([
+          expect.objectContaining({
+            operation: "project_native_api_boundary",
+            observations: expect.arrayContaining([EMPTY_RECOVERED_PARAMETERS]),
+          }),
+        ]),
         unsupported_branches: [],
         residual_unknowns: [],
       });
@@ -449,7 +456,6 @@ describe("Ghidra MCP native API evidence", () => {
 
 it("retains unavailable Ghidra native API observations across live reobservation and provenance", async () => {
   const residual = "The controlled provider omitted native API boundary facts.";
-  // This wire fixture is controlled and never launches Ghidra.
   const harness = await connectGhidraMcp(
     "ghidra-native-api-unavailable-identity",
     async (operation, input) => {
@@ -593,7 +599,6 @@ describe("Ghidra parameter-list facts", () => {
         parameters: [],
         parameter_list: { basis: "signature", variadic: true },
       });
-      // No storage is claimed for the variable arguments; they stay unknown.
       expect(result.residual_unknowns).toContain(
         "Which arguments do callers pass after the 0 fixed parameter(s), and where are they stored?",
       );

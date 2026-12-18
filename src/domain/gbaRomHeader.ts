@@ -14,21 +14,10 @@ import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { GbaRomMetadata };
 
-/**
- * Game Boy Advance cartridge image. The 192-byte header starts with an ARM
- * `B` to the entry point, then the 156-byte boot logo at 0x04, title at 0xA0,
- * game code at 0xAC, maker code at 0xB0, fixed value 0x96 at 0xB2, unit code
- * at 0xB3, device type at 0xB4, software version at 0xBC and the complement
- * check at 0xBD (GBATEK, "GBA Cartridge Header"). A multiboot image repeats
- * the layout and adds fields at 0xC0..0xE4. Nothing here is executed,
- * decompressed or patched.
- */
 export const GBA_FORMAT = "gba-rom";
 
 export const GBA_HEADER_BYTES = 0xc0;
-/** First byte after the multiboot fields at 0xC0..0xE4. */
 export const GBA_MULTIBOOT_HEADER_END = 0xe4;
-/** Work RAM a multiboot image is transferred into. */
 export const GBA_MULTIBOOT_MAX_BYTES = 0x4_0000;
 
 export const GBA_FIELD = {
@@ -52,21 +41,17 @@ export const GBA_FIELD = {
 
 export const GBA_FIXED_VALUE = 0x96;
 
-/** SHA-256 of the 156-byte boot logo, so the logo stays out of the source. */
 const LOGO_SHA256 =
   "08a0153cfd6b0ea54b938f7d209933fa849da0d56f5a34c481060c9ff2fad818";
 
 export const GBA_HEADER_ENTRY = "header.bin";
 export const GBA_PROGRAM_ENTRY = "program.bin";
 
-/** A little-endian {@link BinaryReader} over caller-validated header bytes. */
 const headerReader = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, GBA_FORMAT);
 
-/** Whether `word` is ARM `B` with condition AL (top byte 0xEA). */
 const isArmBranch = (word: number): boolean => word >>> 24 === 0xea;
 
-/** The file offset an ARM `B` stored at `at` reaches, or null. */
 export const armBranchTarget = (word: number, at: number): number | null => {
   if (!isArmBranch(word)) return null;
   const immediate = word & 0x00ff_ffff;
@@ -80,7 +65,6 @@ const branchAt = (reader: BinaryReader, at: number) => {
   return { instruction, target_offset: armBranchTarget(instruction, at) };
 };
 
-/** Complement check: `-(sum of 0xA0..0xBC) - 0x19`, low eight bits. */
 export const gbaComplementCheck = (header: Uint8Array): number => {
   let sum = 0;
   for (let offset = 0xa0; offset <= 0xbc; offset++) sum += header[offset] ?? 0;
@@ -115,7 +99,6 @@ const hasGbaEntry = (prefix: Uint8Array): boolean =>
   isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry)) &&
   prefix[GBA_FIELD.fixedValue] === GBA_FIXED_VALUE;
 
-/** Check a complete header for the ARM branch, fixed byte, and logo or complement. */
 export const hasGbaRomHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= GBA_HEADER_BYTES &&
   hasGbaEntry(prefix) &&
@@ -126,11 +109,6 @@ export type GbaRomClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
-/**
- * Claim a GBA image once the entry branch and fixed value can be checked.
- * A file that ends before the header does is refused with the offset where
- * it ends, like a Game Boy image; a shorter prefix makes no claim.
- */
 export const gbaRomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
@@ -173,14 +151,8 @@ export const gbaRomRegions = (fileSize: number): readonly GbaRomRegion[] => [
   },
 ];
 
-/** The 32 MiB cartridge window at 0x08000000. */
 const GBA_ROM_WINDOW_BYTES = 0x200_0000;
 
-/**
- * Interpret a cartridge header. `header` holds the first
- * {@link GBA_MULTIBOOT_HEADER_END} bytes, or the whole file when it is
- * shorter. A logo or complement mismatch is reported, not refused.
- */
 export const parseGbaRom = (
   header: Uint8Array,
   fileSize: number,
@@ -203,15 +175,15 @@ export const parseGbaRom = (
       { offset: 0, field: "header" },
     );
   const limitations: string[] = [];
-  // Every read below stays within the supplied bytes: fields past 0xC0 are
-  // read only when the file reaches them.
   const reader = headerReader(header);
   const byte = (offset: number): number => reader.u8(offset);
 
   const entry = branchAt(reader, GBA_FIELD.entry);
   if (entry.target_offset === null)
     limitations.push(
-      `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
+      isArmBranch(entry.instruction)
+        ? `The ARM branch ${hex(entry.instruction, 8)} at 0x00 points before the start of the ROM and has no target file offset.`
+        : `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
     );
   const logo = logoMatches(header) ? "match" : "mismatch";
   if (logo === "mismatch")
@@ -262,7 +234,6 @@ export const parseGbaRom = (
               : null,
         }
       : null;
-  // A missing field stays null instead of reading as zero.
   if (multiboot !== null && fileSize < GBA_MULTIBOOT_HEADER_END)
     limitations.push(
       `The multiboot fields run to ${hex(GBA_MULTIBOOT_HEADER_END, 2)}; the file ends at offset ${hex(fileSize, 2)}, so the fields past it are unknown.`,

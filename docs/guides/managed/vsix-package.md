@@ -48,8 +48,10 @@ resolved under `extension/`, each with `present` true when that ZIP member
 exists.
 
 `activation_events` lists each package.json event with `eager` true for `*`
-and `onStartupFinished`. `contributes` lists contribute key names and counts,
-and a capped command list (`commands_total` and `commands_omitted` keep the
+and `onStartupFinished`. `contributes` lists contribute key names and counts.
+A single `commands`, `configuration` or `keybindings` object counts as one
+entry, as VS Code accepts one entry or a list for these keys. `contributes` also
+has a capped command list (`commands_total` and `commands_omitted` keep the
 remainder). The command row preserves a nonblank title, including its surrounding
 whitespace. For an exact `%key%` title, `default_title` records the matching
 default string from `extension/package.nls.json` when available within the
@@ -58,9 +60,12 @@ manifest budget. A title such as `" %key% "` stays literal.
 `extension_dependencies` and `extension_pack` keep both
 manifests' declared ids and a `disagreement` flag. A side is `null` when its
 manifest was missing or could not be read, and `disagreement` is only true
-when both sides were read. `extension_kind`,
-`capabilities.untrusted_workspaces` / `virtual_workspaces`, and
-`enabled_api_proposals` come from package.json when present.
+when both sides were read. `capabilities.untrusted_workspaces` /
+`virtual_workspaces` and `enabled_api_proposals` come from package.json when
+present. `extension_kind` is the package.json `extensionKind`. When
+package.json declares none, it is the vsixmanifest
+`Microsoft.VisualStudio.Code.ExtensionKind` property, which vsce also writes
+without a declaration by deducing it from fields such as `main` and `browser`.
 `assets` lists vsixmanifest Asset Type/Path pairs and whether each path is
 present in the ZIP.
 

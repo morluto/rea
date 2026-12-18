@@ -1,9 +1,3 @@
-/**
- * Arguments of a directly invoked source function expression. The callee's
- * body is source code whose effects are indexed like any other, so an
- * argument it can reach only through a plain parameter does not escape at
- * the call: effect owners follow the parameter to the argument instead.
- */
 import * as t from "@babel/types";
 
 import {
@@ -20,14 +14,6 @@ import type {
 } from "./javascriptSemanticState.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
-/**
- * A call that directly invokes a source function expression, as in a UMD
- * header `(function (root, factory) { ... })(this, ...)`. `bound[i]` is the
- * parameter that argument `i` binds, `null` when nothing in the body can
- * reach it, and `undefined` when the body may reach it other than through a
- * plain parameter (a spread or rest list, `arguments`, a sloppy function's
- * `arguments` property or direct `eval`).
- */
 interface DirectInvocation {
   readonly call: t.CallExpression;
   readonly bound: readonly (t.Identifier | null | undefined)[];
@@ -37,22 +23,12 @@ const directInvocations =
   semanticConsumerMemo<WeakMap<t.Function, DirectInvocation | null>>();
 
 interface ArgumentsReaders {
-  /** Functions whose subtree names `arguments`. */
   readonly functions: WeakSet<t.Node>;
-  /** Whether any member read names `arguments` or `caller` by a static key. */
   readonly functionProperties: boolean;
 }
 
 const argumentsReaders = semanticConsumerMemo<ArgumentsReaders>();
 
-/**
- * Whether `callee`'s activation arguments may be read other than by its
- * parameters: its subtree names `arguments`, or it is not strict and the
- * program reads a function's `arguments`/`caller` property (`f["arguments"]`,
- * `g.caller.arguments` from a function it calls). One program walk marks
- * every function around each `arguments` identifier (nested arrows
- * included) and notes those property reads.
- */
 const argumentsMayBeRead = (
   callee: t.Function,
   state: JavaScriptSemanticAnalysisState,
@@ -89,13 +65,11 @@ const argumentsMayBeRead = (
   );
 };
 
-/** Sloppy-function properties that expose an active call's arguments. */
 const FUNCTION_ARGUMENT_PROPERTIES: ReadonlySet<string> = new Set([
   "arguments",
   "caller",
 ]);
 
-/** The call that invokes function expression `callee` where it is defined. */
 const directCall = (
   callee: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -118,8 +92,6 @@ const computeDirectInvocation = (
   const call = directCall(callee, state.parentsByNode);
   if (call === undefined) return undefined;
   if (call.arguments.length === 0) return { call, bound: [] };
-  // Only plain parameter lists bind every argument by position alone and
-  // share one scope with the body.
   const parameters = runtimeFunctionParameters(callee);
   const rest = parameters.findIndex((parameter) => t.isRestElement(parameter));
   if (
@@ -133,7 +105,6 @@ const computeDirectInvocation = (
   const spread = call.arguments.findIndex((argument) =>
     t.isSpreadElement(argument),
   );
-  // A later duplicate parameter name shadows earlier ones.
   const lastPosition = new Map<string, number>();
   parameters.forEach((parameter, index) => {
     if (t.isIdentifier(parameter)) lastPosition.set(parameter.name, index);
@@ -166,11 +137,6 @@ const directInvocation = (
   return cached ?? undefined;
 };
 
-/**
- * Whether argument `index` of `call` reaches the callee only through a
- * parameter whose effects are followed to the argument, so passing it is not
- * an escape to code whose effects are not evaluated.
- */
 export const semanticArgumentStaysInSource = (
   call: t.Node,
   index: number,
@@ -189,12 +155,6 @@ const parameterArguments = new WeakMap<
   t.Expression | null
 >();
 
-/**
- * The argument a directly invoked function's parameter `binding` receives;
- * `reference` is any reference to the binding inside that function. A body
- * declaration of the parameter's name shares its binding, so the argument
- * stays among that binding's values.
- */
 export const semanticDirectInvocationArgument = (
   reference: t.Node,
   binding: JavaScriptSemanticBindingState,

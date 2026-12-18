@@ -1,4 +1,4 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import { StateRecordChronology } from "../environment/StateRecordChronology.js";
 import { OmittedFields } from "./environmentStateWriteOmitted.js";
 import { checkedLines, servedLine } from "./environmentStateCheckedLines.js";
 import { describe, expect, it, vi } from "vitest";
@@ -24,6 +24,8 @@ import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
   checkItemRead,
+  collectionTarget,
+  entityTarget,
   itemTarget,
   SimulatedState,
 } from "./environmentStateWriteChecks.js";
@@ -120,16 +122,11 @@ it.each([
   },
 );
 
-/** A book whose constant names organisation 1, created at exchange `seconds`. */
 const tiedToOrgOne = (id: number, name: string, seconds: number): Book => ({
   ...book(id, name, bookClock(seconds)),
   org: "/orgs/1",
 });
 
-/**
- * Two organisations, a create tied to the first by a constant that names it, then the same constant
- * recorded under the second. `confirmOwn` also reads the created book back from the first.
- */
 const tiedCreateRows = (confirmOwn: boolean): TimedCaptureRow[] => {
   const alpha = { ...book(1, "Alpha", "2026-10-01T09:00:00Z"), org: "/orgs/1" };
   const beta = { ...book(10, "Beta", "2026-10-01T10:00:00Z"), org: "/orgs/2" };
@@ -150,13 +147,11 @@ const tiedCreateRows = (confirmOwn: boolean): TimedCaptureRow[] => {
   return rows;
 };
 
-/** A book whose constant names organisation `acme1`, created at exchange `seconds`. */
 const tiedToAcme = (id: number, name: string, seconds: number): Book => ({
   ...book(id, name, bookClock(seconds)),
   team: "/orgs/uid/acme1",
 });
 
-/** The create plan the gate gives a capture of `rows` when the segment after `uid` is a parameter. */
 const acmeCreate = (rows: readonly TimedCaptureRow[]) => {
   const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
     "after-uid-literal",
@@ -167,7 +162,6 @@ const acmeCreate = (rows: readonly TimedCaptureRow[]) => {
 };
 
 describe("reads compared as the served environment answers them", () => {
-  /** Item reads in a `{data, revision}` envelope, a rename, then a read recorded at `revision`. */
   const renamedInEnvelope = (revision: string): TimedCaptureRow[] => [
     ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
     ["GET", "/api/books/1", { data: FIRST_BOOK, revision: "r1" }],
@@ -188,7 +182,6 @@ describe("reads compared as the served environment answers them", () => {
     });
   });
 
-  /** A list in a `{items, revision}` envelope, a create, then the list recorded at `revision`. */
   const createdInEnvelope = (revision: string): TimedCaptureRow[] => [
     ["GET", "/api/books", { items: [FIRST_BOOK, SECOND_BOOK], revision: "r1" }],
     ["GET", "/api/books/1", FIRST_BOOK],
@@ -213,7 +206,6 @@ describe("reads compared as the served environment answers them", () => {
     });
   });
 
-  /** A filtered list of both books, a delete of the second, then the filtered list recorded with `listed`. */
   const deletedFromFiltered = (listed: readonly Book[]): TimedCaptureRow[] => [
     ["GET", "/api/books/1", FIRST_BOOK],
     ["GET", "/api/books/2", SECOND_BOOK],
@@ -238,7 +230,6 @@ describe("reads compared as the served environment answers them", () => {
     ).toMatchObject({ served: true, checked_record_ordinals: [4] });
   });
 
-  /** A delete confirmed by an item read, then the filtered list recorded with its query reordered. */
   const deletedThenReordered = (listed: readonly Book[]): TimedCaptureRow[] => [
     ["GET", "/api/books/1", FIRST_BOOK],
     ["GET", "/api/books/2", SECOND_BOOK],
@@ -249,7 +240,6 @@ describe("reads compared as the served environment answers them", () => {
   ];
 
   it("checks a list read on a checked line however its query is ordered, as serving matches it", () => {
-    // The item read already checked the delete, so a list still showing the book marks it a side effect.
     expect(
       gated(
         deletedThenReordered([FIRST_BOOK, SECOND_BOOK]),
@@ -269,7 +259,6 @@ describe("update constants", () => {
     { ...SECOND_BOOK, updated_at: bookClock(5) },
     "HARDCOVER",
   );
-  /** A rename that keeps the format, then a format change the application stores in capitals. */
   const ROWS: TimedCaptureRow[] = [
     ["GET", "/api/books", [paper(FIRST_BOOK), paper(SECOND_BOOK)]],
     ["GET", "/api/books/1", paper(FIRST_BOOK)],
@@ -288,7 +277,6 @@ describe("update constants", () => {
       body: { fixed: [{ member: "format", sent: "hardcover" }] },
       checked_record_ordinals: [4, 6],
     });
-    // Serving reads the plan's observation, the first update's answer, which still shows PAPER.
     const served = updatedFields(
       plan,
       { before: paper(SECOND_BOOK), observed: RENAMED_PAPER },
@@ -329,7 +317,6 @@ describe("update rules learned from a later call", () => {
     ...entry,
     version,
   });
-  /** Two renames, of the first and the second book, each answered at the version given. */
   const renames = (first: number, second: number): TimedCaptureRow[] => {
     const firstAfter = versioned(
       renamedBook(FIRST_BOOK, "Renamed Book", 3),
@@ -372,7 +359,6 @@ describe("update rules learned from a later call", () => {
 });
 
 describe("slug rules learned from a later call", () => {
-  /** A patch of the first book sending `name`, answered with `answered`, then a rename of the second. */
   const renames = (name: string, answered: Book): TimedCaptureRow[] => {
     const second = renamedBook(SECOND_BOOK, "Second Edition", 5);
     return [
@@ -394,7 +380,6 @@ describe("slug rules learned from a later call", () => {
         { field: "slug", rule: "slug", from: "name" },
       ]),
     });
-    // The application renamed the first book without following its slug.
     expect(
       gated(
         renames("Renamed Book", { ...kept, name: "Renamed Book" }),
@@ -421,7 +406,6 @@ describe("clock rules learned across calls", () => {
       "original",
       bookClock(3),
     );
-    /** The first call stamps `published_at`; `later` is the second call's answer. */
     const rows = (later: Book, sent: Book): TimedCaptureRow[] => [
       ["GET", "/api/books", [first, second]],
       ["GET", "/api/books/1", first],
@@ -431,7 +415,6 @@ describe("clock rules learned across calls", () => {
       ["PATCH", "/api/books/2", later, 200, sent],
       ["GET", "/api/books/2", later],
     ];
-    // The description edit stamps `updated_at` and leaves `published_at` as it was.
     const edited = described(
       { ...SECOND_BOOK, updated_at: bookClock(5) },
       "revised",
@@ -490,7 +473,6 @@ describe("clock rules learned across calls", () => {
 });
 
 describe("checked lines", () => {
-  /** A list page that echoes its own request path, as some APIs do. */
   const page = (path: string, items: JsonValue[]): JsonValue => ({
     path,
     items,
@@ -498,7 +480,6 @@ describe("checked lines", () => {
   const PLAIN = "/api/orgs/acme1/books";
   const ENCODED = "/api/orgs/%61cme1/books";
   const OTHER = "/api/orgs/beta2/books";
-  /** Three organisations' books under one templated tool, two spelling one organisation differently, then deletes each confirmed by its list. */
   const ROWS: TimedCaptureRow[] = [
     ["GET", PLAIN, page(PLAIN, [FIRST_BOOK])],
     ["GET", ENCODED, page(ENCODED, [SECOND_BOOK])],
@@ -526,7 +507,6 @@ describe("checked lines", () => {
       view.writes.find((candidate) => candidate.effect === "delete"),
     ).toMatchObject({ served: true, checked_record_ordinals: [7, 9] });
   });
-  /** Organisations listed only under encoded or other spellings, a delete in each, then a list of the first spelled plainly. */
   const deletedThenPlain = (listed: readonly Book[]): TimedCaptureRow[] => {
     const third = "/api/orgs/gamma3/books";
     const fourth = book(4, "Fourth Book", "2026-10-01T11:00:00Z");
@@ -549,7 +529,6 @@ describe("checked lines", () => {
       environmentStateViewOf(timedCaptureEvidence(deletedThenPlain(listed)), [
         "sibling-variance",
       ]).writes.find((candidate) => candidate.effect === "delete");
-    // Serving lists the encoded collection for the plain argument, which no longer holds the book.
     expect(deleteOf([SECOND_BOOK])).toMatchObject({
       served: false,
       reason: "contradicted",
@@ -578,7 +557,6 @@ describe("checked lines", () => {
     `${ENCODED}?shelf=a`,
     [shelved(FIRST_BOOK, "a")],
   ];
-  /** Lines of one organisation spelled two encoded ways, deletes each whole list confirms, then a plain read of new query values still listing the deleted book. */
   const deletedThenQueried = (
     lines: readonly TimedCaptureRow[],
     read: string,
@@ -607,7 +585,6 @@ describe("checked lines", () => {
       ],
       `${PLAIN}?shelf=b&limit=5`,
     );
-    // Serving lists the twice-encoded collection, whose `shelf=b` line the read shares a value with.
     expect(deleteOf(rows)).toMatchObject({
       served: false,
       contradicted_by: 10,
@@ -619,7 +596,6 @@ describe("checked lines", () => {
       [TWICE_LINE, ENCODED_LINE, SHELF_LINE],
       `${PLAIN}?shelf=b`,
     );
-    // No line shares a value, so serving lists the collection of the line recorded first.
     expect(deleteOf(rows)).toMatchObject({
       served: false,
       contradicted_by: 8,
@@ -642,8 +618,6 @@ describe("insert rules", () => {
         ["GET", "/api/books/2", zulu],
         ["PATCH", "/api/books/2", patched, 200, { note: "updated" }],
         ["POST", "/api/books", alpha, 201, { name: "Alpha", note: "created" }],
-        // The initial page includes Zulu. Retrying the create in name order
-        // replaces it with Alpha, so the passing page proves nothing of Zulu.
         ["GET", "/api/books?limit=2", [alpha, beta]],
       ];
       if (laterRead) rows.push(["GET", "/api/books/2", patched]);
@@ -686,7 +660,6 @@ describe("reads the served answer no longer matches", () => {
       ["GET", "/api/books/1", { data: null }],
       ["GET", "/api/books/1", { data: RENAMED }],
     ];
-    // Serving still answers the renamed book, so the read that shows none is a check it fails, not one it skips.
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
       served: false,
       reason: "contradicted",
@@ -722,11 +695,9 @@ describe("reads the served answer no longer matches", () => {
       ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }],
       ["GET", "/api/books/3", readBack],
     ];
-    // The application omits the field for this book, so serving need not invent it.
     expect(gated(rows(THIRD_BOOK), "post_books")).toMatchObject({
       served: true,
     });
-    // The read shows the field the create's own answer left out: the state cannot render it.
     expect(gated(rows(detailed(THIRD_BOOK)), "post_books")).toMatchObject({
       served: false,
     });
@@ -759,7 +730,6 @@ describe("updates whose effect later writes erase", () => {
       ["PUT", "/api/books/1", again, 200, { name: "Again Book" }],
       ["GET", "/api/books/1", again],
     ];
-    // The PUT keeps the version the PATCH incremented, so the read still shows the PATCH's effect.
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
       served: true,
       checked_record_ordinals: [5],
@@ -788,7 +758,6 @@ describe("updates whose effect later writes erase", () => {
       ["POST", "/api/books/1", final, 200, { version: 9 }],
       ["GET", "/api/books/1", final],
     ];
-    // The PUT overwrote the name, slug and clock, the POST the version: nothing of the PATCH is left to read.
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
       served: false,
       checked_record_ordinals: [],
@@ -834,7 +803,6 @@ describe("updates whose effect later writes erase", () => {
         200,
         { name: "Renamed Book" },
       ],
-      // Without a body the PUT is not modelled: its recorded outcome becomes the book's values.
       ["PUT", "/api/books/1", described(FIRST_BOOK, "Other Book", 5, "d")],
       [
         "PATCH",
@@ -886,7 +854,6 @@ describe("reads as serving answers them", () => {
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
-      // The create runs from second 3 to 4.5; the list at second 4 still shows the books before it.
       ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }, 1500],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
@@ -931,7 +898,6 @@ describe("reads as serving answers them", () => {
       ],
       ["GET", "/api/books/1", formatted(5, "HARDCOVER")],
     ];
-    // One call echoed the format, the other stored another value: no one plan serves both.
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
       served: false,
       reason: "unexplained-change",
@@ -952,7 +918,6 @@ describe("reads as serving answers them", () => {
       ["GET", "/api/books", summary],
       ["GET", "/api/books/1", full("Old desc")],
       ["GET", "/api/books/2", { id: 2, name: "Second", description: "Other" }],
-      // The update runs from second 3 to 4.5; the read at second 4 still shows the old description.
       [
         "PATCH",
         "/api/books/1",
@@ -1009,7 +974,6 @@ describe("what a read shows of a write", () => {
       ["GET", "/api/books/2", SECOND_BOOK],
       ["PATCH", "/api/books/1", RENAMED, 200, { name: "Renamed Book" }],
       ["GET", "/api/books/1", RENAMED],
-      // The create answers with its id alone, so the next list shows its entity; that list shows book 1 unrenamed.
       ["POST", "/api/books", { id: 3 }, 201, { name: "Third Book" }],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
     ];
@@ -1162,7 +1126,6 @@ describe("reads named as serving names them", () => {
         200,
         { name: "Renamed Beta" },
       ],
-      // Serving answers this plain spelling with the renamed book, which the recording shows absent.
       ["GET", "/api/orgs/acme1/books/1", null],
       ["GET", "/api/orgs/%61cme1/books/1", renamed],
       ["GET", "/api/orgs/beta2/books/2", renamedBeta],
@@ -1236,7 +1199,6 @@ describe("reads named as serving names them", () => {
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
       ["PATCH", "/api/books/1", RENAMED, 200, { name: "Renamed Book" }],
-      // The list still shows the old name, though the item read after it shows the rename.
       ["GET", "/api/books?tag=a&tag=a", [FIRST_BOOK]],
       ["GET", "/api/books/1", RENAMED],
     ];
@@ -1246,47 +1208,66 @@ describe("reads named as serving names them", () => {
     });
   });
 
-  it("ties a create named plainly to the encoded collection serving creates it in", () => {
-    const linked = (id: number, org: string, name: string) => ({
-      id,
-      name,
-      href: `/orgs/${org}/books/${String(id)}`,
-    });
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/orgs/%61cme1/books", [linked(1, "acme1", "Alpha")]],
-      ["GET", "/api/orgs/beta2/books", [linked(2, "beta2", "Beta")]],
-      ["GET", "/api/orgs/%61cme1/books/1", linked(1, "acme1", "Alpha")],
-      ["GET", "/api/orgs/beta2/books/2", linked(2, "beta2", "Beta")],
-      [
-        "POST",
-        "/api/orgs/acme1/books",
-        linked(3, "acme1", "Gamma"),
-        201,
-        { name: "Gamma" },
-      ],
-      ["GET", "/api/orgs/acme1/books/3", linked(3, "acme1", "Gamma")],
-      [
-        "POST",
-        "/api/orgs/beta2/books",
-        linked(4, "beta2", "Delta"),
-        201,
-        { name: "Delta" },
-      ],
-    ];
-    const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
-      "sibling-variance",
-    ]);
-    expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
-      served: true,
-      collection: "/api/orgs/%61cme1/books",
-    });
-  });
+  it.each(["populated", "empty"])(
+    "ties a plainly named create to the encoded collection from %s lists",
+    (initial) => {
+      const linked = (id: number, org: string, name: string) => ({
+        id,
+        name,
+        href: `/orgs/${org}/books/${String(id)}`,
+      });
+      const rows: TimedCaptureRow[] = [
+        ...Array.from(
+          { length: initial === "empty" ? 4 : 1 },
+          (): TimedCaptureRow[] => [
+            [
+              "GET",
+              "/api/orgs/%61cme1/books",
+              initial === "empty" ? [] : [linked(1, "acme1", "Alpha")],
+            ],
+            ["GET", "/api/orgs/beta2/books", [linked(2, "beta2", "Beta")]],
+          ],
+        ).flat(),
+        ...(initial === "empty"
+          ? []
+          : [
+              [
+                "GET",
+                "/api/orgs/%61cme1/books/1",
+                linked(1, "acme1", "Alpha"),
+              ] satisfies TimedCaptureRow,
+            ]),
+        ["GET", "/api/orgs/beta2/books/2", linked(2, "beta2", "Beta")],
+        [
+          "POST",
+          "/api/orgs/acme1/books",
+          linked(3, "acme1", "Gamma"),
+          201,
+          { name: "Gamma" },
+        ],
+        ["GET", "/api/orgs/acme1/books/3", linked(3, "acme1", "Gamma")],
+        [
+          "POST",
+          "/api/orgs/beta2/books",
+          linked(4, "beta2", "Delta"),
+          201,
+          { name: "Delta" },
+        ],
+      ];
+      const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
+        "sibling-variance",
+      ]);
+      expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
+        served: true,
+        collection: "/api/orgs/%61cme1/books",
+      });
+    },
+  );
 });
 
 describe("encoded parent spellings", () => {
   const type = "/api/orgs/uid/{uid}/books";
   const collection = "/api/orgs/uid/acme1/books";
-  /** A state holding one book under its parent's plain spelling. */
   const plainlyHeld = () =>
     new SimulatedState(
       [
@@ -1439,7 +1420,6 @@ describe("writes named as serving names them", () => {
       ...INIT_ROWS,
       ["POST", "/api/orgs/acme1/books", gamma, 201, { name: "Gamma" }],
       ["GET", "/api/orgs/acme1/books/3", gamma],
-      // Serving lists the create in the encoded collection, which the recording shows without it.
       ["GET", "/api/orgs/%61cme1/books", [ALPHA]],
       ...CREATE_DELTA,
     ];
@@ -1454,7 +1434,6 @@ describe("writes named as serving names them", () => {
     const rows: TimedCaptureRow[] = [
       ...INIT_ROWS,
       ["POST", "/api/orgs/acme1/books/1/archive", archived, 200],
-      // The rename's answer also shows the archive, which no rule of the rename explains.
       [
         "PATCH",
         "/api/orgs/acme1/books/1",
@@ -1477,7 +1456,6 @@ describe("writes named as serving names them", () => {
       ["DELETE", "/api/orgs/acme1/books", "", 204],
       ["POST", "/api/orgs/acme1/books", gamma, 201, { name: "Gamma" }],
       ["GET", "/api/orgs/acme1/books/3", gamma],
-      // The cleared collection now lists only the create, which the state alone cannot show.
       ["GET", "/api/orgs/%61cme1/books", [gamma]],
       ...CREATE_DELTA,
     ];
@@ -1498,7 +1476,6 @@ describe("writes named as serving names them", () => {
         { name: "Renamed" },
       ],
       ["DELETE", "/api/orgs/acme1", "", 204],
-      // The organisation's books went with it, which the state alone cannot show.
       ["GET", "/api/orgs/%61cme1/books/1", BOOK_NOT_FOUND, 404],
       ...RENAME_BETA,
     ];
@@ -1598,7 +1575,6 @@ describe("what a write's own answer pins down", () => {
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
       ["POST", "/api/books", { id: 3 }, 201, { name: "Third Book" }],
-      // A book the capture never listed is not the one the create made.
       ["GET", "/api/books/4", fourth],
       ["GET", "/api/books/4", fourth],
       ["GET", "/api/books/3", THIRD_BOOK],
@@ -1657,7 +1633,6 @@ describe("what a check leaves pending", () => {
           200,
           { description: "new" },
         ],
-        // The list passes but shows no description; the item read does.
         ["GET", "/api/books", summary([FIRST_BOOK, SECOND_BOOK])],
       ];
       if (laterRead)
@@ -1716,7 +1691,6 @@ describe("what a check leaves pending", () => {
       ],
       ["PUT", "/api/books/1", entry("A3", "new", 2), 200, { name: "A3" }],
       ["POST", "/api/books/1/archive", { archived: true }, 204, {}],
-      // The read still shows the description the patch sent. The version bump is not that patch.
       ["GET", "/api/books/1", entry("A3", "new", 9)],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
@@ -1732,7 +1706,6 @@ describe("what a check leaves pending", () => {
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
-      // The rename runs from second 3 to 5.5, and an unmodelled action leaves book 1 unknown.
       ["PATCH", "/api/books/1", RENAMED, 200, { name: "Renamed Book" }, 2500],
       ["POST", "/api/books/1/archive", null, 204, {}],
       ["GET", "/api/books/1", FIRST_BOOK],
@@ -1752,7 +1725,6 @@ describe("what a check leaves pending", () => {
       ["GET", "/api/books", [named("A"), other]],
       ["GET", "/api/books/1", named("A")],
       ["GET", "/api/books/2", other],
-      // The patch runs from second 3 to 5.5 and returns no entity. A read begun while it still runs shows the old name.
       ["PATCH", "/api/books/1", "", 204, { name: "Z" }, 2500],
       ["GET", "/api/books/1", named("A")],
       ["GET", "/api/books/1", named("A")],
@@ -1775,7 +1747,6 @@ describe("what a check leaves pending", () => {
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
       ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }],
-      // The application still answers the range with two books.
       ["GET", "/api/books?_start=0&_end=2", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books/3", THIRD_BOOK],
     ];
@@ -1828,7 +1799,6 @@ describe("what a later call must follow", () => {
       ["GET", "/api/books/1", ranked(FIRST_BOOK, 1)],
       ["GET", "/api/books/2", ranked(SECOND_BOOK, 2)],
       ["POST", "/api/books", third, 201, { name: "Third Book" }],
-      // Serving ranks the next create 4; the application recorded 3 again.
       ["POST", "/api/books", fourth, 201, { name: "Fourth Book" }],
       [
         "GET",
@@ -1981,7 +1951,6 @@ describe("what an unmodelled write explains", () => {
       ["PATCH", "/api/books/1", tagged(1, "A2", "x"), 200, { name: "A2" }],
       startExport,
       ["PATCH", "/api/books/2", tagged(2, "B2", "x"), 200, { name: "B2" }],
-      // The second export came after book 1's rename, so it may explain the changed tag; the rename itself shows.
       ["GET", "/api/books/1", tagged(1, "A2", "y")],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
@@ -2001,7 +1970,6 @@ describe("what an unmodelled write explains", () => {
       startExport,
       ["POST", "/api/books", fourth, 201, { name: "Fourth Book" }],
       ["GET", "/api/books/4", fourth],
-      // The export came after the third book was made, so it may explain the third book's other name.
       [
         "GET",
         "/api/books",
@@ -2080,7 +2048,6 @@ describe("what an unmodelled write explains", () => {
         { name: "Z", description: "new" },
       ],
       ["GET", "/api/books/1", full("Z", "new")],
-      // The export came before the rename, so it cannot explain the list showing the old name.
       ["GET", "/api/books", summary("A")],
     ];
     expect(gated(rows, "put_books_by_id")).toMatchObject({
@@ -2115,9 +2082,7 @@ it("contradicts by a failed item read the writes no unmodelled write came after,
     ["PATCH", "/api/books/1", full("A", "new"), 200, { description: "new" }],
     ["GET", "/api/books", summary],
     ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
-    // The rename sends the name alone, so the earlier description patch stays pending.
     ["PUT", "/api/books/1", full("Z", "new"), 200, { name: "Z" }],
-    // The rename shows, but the envelope serving would answer with does not.
     ["GET", "/api/books/1", enveloped(full("Z", "new"), "r2")],
   ];
   const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
@@ -2154,7 +2119,6 @@ describe("reads and calls on an entity an unmodelled write left unknown", () => 
         ["GET", "/api/books/1", { id: 1, name: "A" }],
         ["GET", "/api/books/2", { id: 2, name: "B" }],
         ["POST", `/api/books/${target}/archive`, null, 204, {}, duration],
-        // This read may re-establish a baseline only after the related action finished.
         ["GET", "/api/books/1", { id: 1, name: "A" }],
         ["PATCH", "/api/books/1", { id: 1, name: "Z" }, 200, { name: "Z" }],
         ["GET", "/api/books/1", { id: 1, name: "Z" }],
@@ -2214,7 +2178,6 @@ describe("reads and calls on an entity an unmodelled write left unknown", () => 
         ["GET", "/api/books/2", other],
         ["PATCH", "/api/books/1", named("Z"), 200, { name: "Z" }],
         ARCHIVE,
-        // Neither failure nor a successful non-object response shows the book.
         ["GET", "/api/books/1", body, status],
         ["GET", "/api/books/1", named("Z")],
       ];
@@ -2235,7 +2198,6 @@ describe("reads and calls on an entity an unmodelled write left unknown", () => 
     const rows = (archive: boolean): TimedCaptureRow[] => [
       ["GET", "/api/books", [seen(1, 1), seen(2, 1)]],
       ["GET", "/api/books/1", seen(1, 1)],
-      // The same read again shows another count, so the count changes with no write.
       ["GET", "/api/books/1", seen(1, 2)],
       ["GET", "/api/books/2", seen(2, 1)],
       ["PATCH", "/api/books/1", seen(1, 5), 200, { seen: 5 }],
@@ -2258,7 +2220,6 @@ describe("reads and calls on an entity an unmodelled write left unknown", () => 
       ["PATCH", "/api/books/1", named("Z"), 200, { name: "Z" }],
       ["GET", "/api/books/1", named("Z")],
       ARCHIVE,
-      // The application stored this name otherwise than sent; a call on a known book would conflict with the echo.
       ["PATCH", "/api/books/1", named("Y!"), 200, { name: "y" }],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
@@ -2280,12 +2241,10 @@ describe("volatile fields", () => {
     const rows: TimedCaptureRow[] = [
       ["GET", "/api/books", [seen(1, "A", "t1"), seen(2, "B", "t1")]],
       ["GET", "/api/books/1", seen(1, "A", "t1")],
-      // A repeated read with no write between shows `seen` changing on its own, so it is volatile.
       ["GET", "/api/books/1", seen(1, "A", "t2")],
       ["GET", "/api/books/2", seen(2, "B", "t1")],
       ["PATCH", "/api/books/1", seen(1, "A", "t3"), 200, { seen: "t3" }],
       ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
-      // The export may explain the new name, and `seen` renders from the read, so nothing shows the patch.
       ["GET", "/api/books/1", seen(1, "Z", "t9")],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
@@ -2319,7 +2278,6 @@ describe("entities an unmodelled write made", () => {
     "checks the new book's deletion after %s",
     (_, status, confirmed) => {
       const rows: TimedCaptureRow[] = [...BOOK_INIT_ROWS, RENAME];
-      // The rename ends initial collection discovery before the new book appears.
       if (status !== undefined)
         rows.push([
           "POST",
@@ -2369,13 +2327,80 @@ describe("entities an unmodelled write made", () => {
     expect(retained).toBeGreaterThan(20_000);
   });
 
+  it("bounds write history probes after a collection check across unseen item reads", () => {
+    const size = 128;
+    const type = "/api/books";
+    const view = { shape: "item", type, pointer: "" } as StateItemView;
+    const unseen = new UnseenEntities([], {
+      state: new SimulatedState([], []),
+      io: {
+        withBody: () => {
+          throw new Error("a checked write cannot explain a new item");
+        },
+        retain: () => 0,
+      },
+      lastCheck: new Map([[collectionTarget(type, type), size]]),
+      idField: () => "id",
+    });
+    for (let i = 0; i < size; i++) unseen.unplanned(i);
+    let probes = 0;
+    type Predicate = (
+      value: unknown,
+      index: number,
+      list: unknown[],
+    ) => unknown;
+    const count = <T>(
+      method: (this: unknown[], test: Predicate, receiver?: unknown) => T,
+    ) =>
+      function (this: unknown[], test: Predicate, receiver?: unknown) {
+        if (
+          this.length !== size ||
+          this[0] !== 0 ||
+          this[size - 1] !== size - 1
+        )
+          return method.call(this, test, receiver);
+        return method.call(this, (value, index, list) => {
+          probes += 1;
+          return test.call(receiver, value, index, list);
+        });
+      };
+    const some = count(Array.prototype.some);
+    const findLast = count(Array.prototype.findLast);
+    const forward = vi.spyOn(Array.prototype, "some").mockImplementation(some);
+    const backward = vi
+      .spyOn(Array.prototype, "findLast")
+      .mockImplementation(findLast);
+    try {
+      for (let i = 1; i <= size; i++) {
+        const index = size + i;
+        unseen.adopt(view, {
+          index,
+          record: {
+            ordinal: index,
+            method: "GET",
+            path: `/api/books/${String(i)}`,
+            query: undefined,
+            status: 200,
+            timing: { start: undefined, end: undefined, endMs: undefined },
+          },
+        });
+      }
+    } finally {
+      backward.mockRestore();
+      forward.mockRestore();
+    }
+    expect(probes).toBeGreaterThanOrEqual(size);
+    expect(probes).toBeLessThanOrEqual(2 * size);
+  });
+
   it("finds no read's target among the held entities until an unplanned write came before the read", () => {
     const state = new SimulatedState([], []);
     const targets = vi.spyOn(state, "ofType");
+    const lastCheck = new Map<string, number>();
     const unseen = new UnseenEntities([], {
       state,
       io: { withBody: (_ordinal, use) => use(THIRD_BOOK), retain: () => 0 },
-      lastCheck: new Map(),
+      lastCheck,
       idField: () => "id",
     });
     const view = { shape: "item", type: "/api/books", pointer: "" };
@@ -2393,11 +2418,18 @@ describe("entities an unmodelled write made", () => {
     const adopt = (index: number) =>
       unseen.adopt(view as unknown as StateItemView, read(index));
     expect(adopt(1)).toBeUndefined();
-    // A write after the read cannot have made what it shows either.
     unseen.unplanned(2);
     expect(adopt(1)).toBeUndefined();
+    expect(adopt(2)).toBeUndefined();
     expect(targets).not.toHaveBeenCalled();
-    expect(adopt(3)).toMatchObject({ id: "3" });
+    unseen.unplanned(5);
+    unseen.unplanned(9);
+    unseen.unplanned(12);
+    lastCheck.set(collectionTarget(view.type, view.type), 2);
+    expect(adopt(5)).toBeUndefined();
+    lastCheck.set(entityTarget(view.type, view.type, "3"), 6);
+    expect(adopt(8)).toBeUndefined();
+    expect(adopt(10)).toMatchObject({ id: "3" });
   });
 
   it("takes back no book a modelled delete removed, so a list showing it again confirms no delete", () => {
@@ -2407,7 +2439,6 @@ describe("entities an unmodelled write made", () => {
       ["GET", "/api/books/3", THIRD_BOOK],
       ["DELETE", "/api/books/3", "", 204],
       IMPORT,
-      // The import put the deleted book back; the copy must not take it as one the import made.
       ["GET", "/api/books/3", THIRD_BOOK],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
     ];
@@ -2453,9 +2484,7 @@ describe("an unmodelled write under another collection spelling", () => {
       ],
       ["GET", "/api/orgs/%61cme1/books/1", acme("Renamed", "open")],
       ["GET", "/api/orgs/beta2/books/2", beta("Renamed Beta")],
-      // Book 1 is held under the encoded collection. This archive spells it plainly.
       ["POST", "/api/orgs/acme1/books/1/archive", null, 204, {}],
-      // The response shows the status the archive changed. The patch sent only the name.
       [
         "PATCH",
         "/api/orgs/%61cme1/books/1",
@@ -2488,7 +2517,6 @@ describe("timed write observations and generated clocks", () => {
         { name: "Changed" },
         2_000,
       ],
-      // This read starts before the PATCH ends and still shows the old value.
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/1", changed],
       ["GET", "/api/books/1", changed],
@@ -2574,7 +2602,6 @@ describe("timed write observations and generated clocks", () => {
       ["PATCH", "/api/books/1", renamed, 200, { name: "Renamed Book" }],
       ["GET", "/api/books", [renamed, SECOND_BOOK]],
       ["PATCH", "/api/books/1", answer, status, { name: "Retitled Book" }],
-      // The item view shows no clock; the list shows the one the second call stamped.
       ["GET", "/api/books/1", summary(retitled)],
       ["GET", "/api/books", [retitled, SECOND_BOOK]],
     ];
@@ -2586,7 +2613,6 @@ describe("timed write observations and generated clocks", () => {
       checked_record_ordinals: [4],
       contradicted_by: null,
     });
-    // An answer that shows the clock observes the call, so the list checks it.
     expect(gated(rows(retitled, 200), "patch_books_by_id")).toMatchObject({
       served: true,
       checked_record_ordinals: [4, 6, 7],
@@ -2621,7 +2647,6 @@ describe("partial update observations", () => {
         200,
         { description: "Revised description" },
       ],
-      // This item view covers only id/name, not description or the learned clock.
       ["GET", "/api/books/2", itemSummary(second)],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
@@ -2674,7 +2699,6 @@ describe("partial update observations", () => {
         200,
         { description: "Revised description" },
       ],
-      // The item view covers the clock, but not the description returned by PATCH.
       ["GET", "/api/books/2", revisedSummary],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
@@ -2805,7 +2829,6 @@ describe("what later calls must keep consistent", () => {
       ["GET", "/api/orgs/2/books?limit=0", []],
       ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
       ["GET", "/api/orgs/2/books/2", beta],
-      // An empty recording does not show that zero lists every entity.
       ["GET", "/api/orgs/2/books?limit=0", []],
     ];
     const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
@@ -2879,8 +2902,6 @@ describe("creates tied to one collection", () => {
   });
 
   it("does not treat an encoded spelling as the tied collection when that spelling is held itself", () => {
-    // Serving keeps the verbatim encoded collection, outside the plain tie. The plain read of the
-    // entity that create did not add is related to the exemplar, so the plan is a side effect.
     expect(
       acmeCreate(acmeRows("/api/orgs/uid/%61cme1/books", true)),
     ).toMatchObject({
@@ -2904,7 +2925,6 @@ describe("creates tied to one collection", () => {
     };
     const made = tiedToAcme(2, "Made", 4);
     const other = tiedToAcme(3, "Other", 8);
-    // The second spelling empties before the first, but serving still offers the first spelling first.
     const rows: TimedCaptureRow[] = [
       ["GET", first, [alpha]],
       ["GET", second, [beta]],
@@ -2936,7 +2956,6 @@ describe("creates tied to one collection", () => {
     };
     const made = tiedToAcme(2, "Made", 4);
     const other = tiedToAcme(3, "Other", 6);
-    // Serving places the created book beside its collection, so the first spelling still leads after its first book goes.
     const rows: TimedCaptureRow[] = [
       ["GET", first, [alpha]],
       ["GET", second, [beta]],
@@ -2957,7 +2976,6 @@ describe("creates tied to one collection", () => {
 
 describe("path fields of a create", () => {
   const held = "/api/orgs/uid/%2561cme1/books";
-  /** A create held under a doubly encoded parent, then one whose call spells the parent once encoded, read back with `org`. */
   const rowsWith = (org: string): TimedCaptureRow[] => {
     const alpha = {
       ...book(1, "Alpha", "2026-10-01T09:00:00Z"),
@@ -2997,7 +3015,6 @@ describe("path fields of a create", () => {
 describe("path fields of a create tied to its collection", () => {
   const held = "/api/orgs/uid/%61cme1/books";
 
-  /** A tied create in the held encoded collection, then one spelled double-encoded whose parent the application stored as `org`. */
   const parentRows = (org: string): TimedCaptureRow[] => {
     const alpha = {
       ...book(1, "Alpha", "2026-10-01T09:00:00Z"),
@@ -3016,7 +3033,6 @@ describe("path fields of a create tied to its collection", () => {
   };
 
   it("contradicts a later create whose read shows a parent serving would not write", () => {
-    // Serving selects the held collection and decodes the parent from it, not from the call's spelling.
     expect(acmeCreate(parentRows("%61cme1"))).toMatchObject({
       served: false,
       collection: held,
@@ -3207,5 +3223,93 @@ it.each([
       checked_record_ordinals: served ? [4] : [],
       contradicted_by: null,
     });
+  },
+);
+
+it("keeps interleaved evidence order before inserting into a seeded collection", () => {
+  const entity = (id: string, collection: string) => ({
+    id,
+    type: "books",
+    collection,
+    fields: { id },
+    view_fields: [],
+    record_ordinals: [],
+  });
+  const first = entity("1", "a"),
+    second = entity("2", "b"),
+    third = entity("3", "a");
+  const state = new SimulatedState([first, second, third], []);
+  expect(state.ofType("books")).toEqual([first, second, third]);
+  const inserted = entity("4", "a");
+  state.put(inserted, 1);
+  expect(state.members("books", "a")).toEqual([first, inserted, third]);
+  expect(state.ofType("books")).toEqual([first, second, inserted, third]);
+  expect(state.knownCollections("books")).toEqual(["a", "b"]);
+});
+
+it.each([false, true])(
+  "borrows an item read only when it covers all four clocks (complete: %s)",
+  (complete) => {
+    const clocks = (at: JsonValue) => ({
+      updated_at: at,
+      edited_at: at,
+      touched_at: at,
+      revised_at: at,
+    });
+    const first = {
+      ...FIRST_BOOK,
+      ...clocks(FIRST_BOOK.updated_at!),
+      synopsis: "Original synopsis",
+    };
+    const second = {
+      ...SECOND_BOOK,
+      ...clocks(SECOND_BOOK.updated_at!),
+      synopsis: "Second synopsis",
+    };
+    const renamed = { ...first, name: "First update", ...clocks(bookClock(3)) };
+    const latest = {
+      ...renamed,
+      name: "Second update",
+      ...clocks(bookClock(5)),
+      synopsis: "New synopsis",
+    };
+    const item = (book: Book): Book => {
+      if (complete) return book;
+      const { revised_at: _clock, synopsis: _synopsis, ...summary } = book;
+      return summary;
+    };
+    const plan = gated(
+      [
+        ["GET", "/api/books", [first, second]],
+        ["GET", "/api/books/1", item(first)],
+        ["GET", "/api/books/2", item(second)],
+        ["PATCH", "/api/books/1", renamed, 200, { name: renamed.name }],
+        ["GET", "/api/books", [renamed, second]],
+        [
+          "PATCH",
+          "/api/books/1",
+          "",
+          204,
+          { name: latest.name, synopsis: latest.synopsis },
+        ],
+        ["GET", "/api/books/1", item(latest)],
+        ["GET", "/api/books", [latest, second]],
+        ["GET", "/api/books", [latest, second]],
+      ],
+      "patch_books_by_id",
+    );
+    expect(plan).toMatchObject({
+      served: true,
+      contradicted_by: null,
+      checked_record_ordinals: complete ? [4, 7] : [4],
+    });
+    expect(
+      plan.rules
+        .filter(({ rule }) => rule === "clock")
+        .map(({ field }) => field),
+    ).toEqual(["updated_at", "edited_at", "touched_at", "revised_at"]);
+    expect(plan.rules.find(({ field }) => field === "synopsis")?.rule).toBe(
+      complete ? "echo" : undefined,
+    );
   },
 );

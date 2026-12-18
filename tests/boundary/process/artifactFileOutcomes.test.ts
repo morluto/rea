@@ -17,7 +17,6 @@ import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real descriptors/owned Node commands; simulated Linux limits, no native tools.
 const fileOutcomeControls = (["signal", "capture"] as const).flatMap((kind) =>
   [
     {
@@ -64,15 +63,13 @@ const fileOutcomeControls = (["signal", "capture"] as const).flatMap((kind) =>
 
 type FileOutcomeControl = (typeof fileOutcomeControls)[number];
 
-/** The physical read failure a control injects, with the facts production names. */
 const physicalFailure = (failure: FileOutcomeControl["failure"]): Error =>
   failure === "denied"
     ? Object.assign(new Error("controlled read denial"), { code: "EACCES" })
     : failure === "format"
       ? malformedArtifact("fixture", "controlled physical file failure")
       : failure === "limit"
-        ? // The stable reader names the bound it refused, as production does.
-          new ArtifactReaderFailure(
+        ? new ArtifactReaderFailure(
             "limit",
             "controlled physical file failure",
             {
@@ -98,11 +95,22 @@ const createFileOutcomeFixture = async ({
   if (limiter !== command)
     await writeFile(limiter, "resource limiter", { mode: 0o700 });
   await writeFile(inputPath, "authored recording");
+  const version =
+    kind === "signal"
+      ? "sigrok-cli 0.7.2\nlibsigrokdecode 0.5.3"
+      : "TShark (Wireshark) 4.6.9 (fixture)";
+  const output = kind === "signal" ? "annotation" : "[]";
+  const limiterVersion = `${basename(limiter)} from util-linux 2.39.3`;
   await writeFile(
     command,
-    kind === "signal"
-      ? "if(process.argv.includes('--version')) console.log('sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3'); else console.log('annotation');"
-      : "if(process.argv.includes('--version')) console.log('TShark (Wireshark) 4.6.9 (fixture)'); else console.log('[]');",
+    `
+      const args = process.argv.slice(2);
+      if (!args.includes("--")) {
+        console.log(args.includes("--help") ? " --as --fsize --cpu --core" : ${JSON.stringify(limiterVersion)});
+      } else {
+        console.log(args.includes("--version") ? ${JSON.stringify(version)} : ${JSON.stringify(output)});
+      }
+    `,
     { mode: 0o700 },
   );
   const physical = physicalFailure(failure);
@@ -176,7 +184,6 @@ const createFileOutcomeFixture = async ({
           handle = file;
           const close = file.close.bind(file);
           file.close = async () => {
-            // A later abort must not replace the already observed physical failure.
             caller.abort(cancellationReason);
             if (!allowed)
               throw new Error("controlled descriptor close failure");
@@ -284,7 +291,7 @@ it.each(fileOutcomeControls)(
         });
         expect(result.error).toMatchObject({ operation, capturedOutput });
         expect(fixture.caller.signal.reason).toBe(fixture.cancellationReason);
-        expect(fixture.launches).toBe(2);
+        expect(fixture.launches).toBe(4);
         expect(result.error.cleanupResources).toEqual([
           fixture.privateCopyPath,
           fixture.runtimeRoot.path,
@@ -314,7 +321,7 @@ it.each(fileOutcomeControls)(
         });
         expect(result.error).toMatchObject({ operation, capturedOutput });
         expect(fixture.caller.signal.reason).toBe(fixture.cancellationReason);
-        expect(fixture.launches).toBe(1);
+        expect(fixture.launches).toBe(3);
         expect(fixture.commandReads).toBe(2);
         expect(fixture.limiterReads).toBe(2);
         if (fixture.runtimeRoot === undefined)

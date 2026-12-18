@@ -259,13 +259,22 @@ See [Android analysis](guides/android/android-analysis.md) for boundaries and re
 
 The **Real Android metadata bridge** workflow compiles the Java bridge and runs
 its metadata regressions against the same checksum-pinned engine and public APK.
-It runs on branch pushes affecting its bridge, fixture or engine inputs, and can
-also be dispatched manually or called by another workflow. It uses the runner's
-JDK with two active processors and a 512 MiB heap; it needs no npm dependency
-installation. This lane checks exact raw/display class selectors, raw member names and field
-DEX types used by mapping lookups, and the existing cold-metadata regressions. It does not establish CLI/MCP parity or application
-execution behavior. The broader `verify:android` lane checks CLI/MCP parity;
-neither lane runs the APK.
+CI selects it for changes to the bridge, fixtures, engine pin or workflow.
+It can also be dispatched manually. The matrix checks the architecture of Node
+and JDK 21 on Linux x64 and arm64, macOS arm64, Windows Server x64 and
+Windows 11 arm64. Each job uses two active processors and a 512 MiB heap
+without installing npm dependencies. A passing Windows arm64 bridge test
+covers the Java bridge alone. REA's Windows process controls still require x64.
+The tests check raw and displayed class selectors, raw member names, field
+DEX types used by mapping lookups and metadata before code generation.
+Use `verify:android` for CLI/MCP parity. Both lanes read the APK as data.
+
+For a native arm64 check, manually run **Real Android metadata bridge** with
+`verify_arm` selected. On Linux and macOS this builds REA and runs
+`npm run verify:android` with the same JDK and verified fixtures. Windows 11
+arm64 runs the built-in APK signature inspection tests through the CLI and
+MCP. Those tests exercise a portable reader without starting a JADX process.
+The optional checks install locked npm dependencies on the arm64 runners.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
@@ -790,7 +799,11 @@ Shared process/contract/CLI boundaries, dependencies, other packaging inputs,
 unknown paths, and changes to the planner select the fast Linux x64 baseline:
 portable code checks and the installed-package runtime lane, without provider
 lanes or the multi-host package matrix. A shared file with exactly one owner
-still selects that owner. Full qualification still selects every lane.
+still selects that owner. Native process changes also select the hosts they
+affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows launch and authority
+helpers select the package matrix and curated Windows job. Changes to host
+identity, shared command launch or process ownership select both. Full
+qualification still selects every lane.
 CI timing collection, timing history, and test-report helper edits retain static
 checks and the complete portable suite without selecting unrelated host/provider
 lanes. Classification, qualification, gate, release receipt, and unknown CI
@@ -875,6 +888,12 @@ does not start those lanes on a fast PR. Each
 classification job records its selection and broad-fallback reasons in the run
 summary. Representative Git-diff cases live in
 `tests/boundary/filesystem/ciChangeScope.test.ts`.
+
+Fast built tests use Linux ARM64 for portable files and one Linux x64 shard for
+files with x64-only cases. Register these files in
+`LINUX_X64_BUILT_TEST_FILES` in `scripts/lib/test-projects.mjs` when adding or
+moving such cases. A selected plan with any registered file uses x64 for its
+shards. Full qualification uses x64 for the complete suite.
 
 `CI required` checks classification and every selected lane,
 rejecting failed, cancelled, or unexpectedly skipped work. It rejects missing or
@@ -964,8 +983,8 @@ renamed test, is weighted at the median recorded duration until a published
 artifact records it. Each file keeps its full duration on one worker. Extra
 workers overlap other files in the same sequence group, and `process-boundary`
 runs after that group. Every discovered file still belongs to exactly one shard;
-worker limits and project ordering remain unchanged. Fast qualification keeps
-twelve built shards without coverage. The merge job rejects successful reports
+worker limits and project ordering remain unchanged. Fast qualification runs
+the built shards without coverage. The merge job rejects successful reports
 with missing, unexpected, or duplicate portable files. Coverage instrumentation
 and aggregate thresholds remain enforced in full qualification.
 Missing or unusable history falls back to Vitest's default assignment. Only
@@ -998,18 +1017,19 @@ root lockfiles, and `.npmrc`. An exact-key miss restores the newest cache for
 that OS and architecture, so a lockfile change reuses unchanged tarballs while
 `npm ci` still verifies the lockfile. Only push, schedule, and manual events on
 the repository's default branch may save shared npm caches, and only from the
-opted-in writer for that host: Static checks for Linux x64, the package matrix
-for every other included host, and the Windows curated lane. Every other job
-restores without saving, so parallel jobs do not publish duplicate copies.
+opted-in writer for that host. Static checks saves Linux ARM64 downloads,
+Build package saves Linux x64 downloads, the package matrix saves macOS
+downloads, and the curated lane saves Windows downloads. Other jobs restore
+without saving.
 Pull requests restore only. Static snapshots are saved only after the static
 job's validation succeeds. Cache deletion is a
 separate workflow, because reusable qualification calls this workflow and
 cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
-is cancelled, that workflow runs on `ubuntu-latest` and deletes older
-`rea-static-v1`, `rea-static-deep-v1`, and `rea-portable-build-v2` entries for
-that runner's OS and architecture, plus older `knip-meta-v1` entries for that
-OS. It keeps two generations plus the key that run saved. A fast run that did
+is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
+`rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
+two generations plus the key that run saved. A fast run that did
 not publish a deep or Knip snapshot still leaves the two newest entries in
 those families. It
 deletes an npm download record only when another record has the same key, cache

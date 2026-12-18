@@ -6,7 +6,6 @@ import { join } from "node:path";
 const MAX_PORTABLE_MANIFEST_BYTES = 8 * 1024 * 1024;
 const MAX_PORTABLE_MANIFEST_FILES = 50_000;
 
-/** Read and bound an untrusted portable inventory before using its entries. */
 export async function readPortableManifest(path) {
   const file = await open(path, "r");
   let chunks;
@@ -52,7 +51,6 @@ export async function readPortableManifest(path) {
   return manifest;
 }
 
-/** Hash one opened file with bounded buffers; reject size mismatches before reads. */
 export async function hashPortableFile(path, expectedSize) {
   const file = await open(path, "r");
   try {
@@ -67,14 +65,14 @@ export async function hashPortableFile(path, expectedSize) {
       );
     const hash = createHash("sha256");
     let size = 0;
-    for await (const chunk of file.createReadStream({
-      autoClose: false,
-      highWaterMark: 64 * 1024,
-    })) {
-      size += chunk.length;
+    const buffer = Buffer.allocUnsafe(Math.min(metadata.size + 1, 64 * 1024));
+    for (;;) {
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      size += bytesRead;
       if (size > metadata.size)
         throw new Error(`Portable file size changed while hashing: ${path}`);
-      hash.update(chunk);
+      hash.update(buffer.subarray(0, bytesRead));
     }
     if (size !== metadata.size)
       throw new Error(`Portable file size changed while hashing: ${path}`);
@@ -84,7 +82,6 @@ export async function hashPortableFile(path, expectedSize) {
   }
 }
 
-/** Require exact files and their parent directories before running the artifact. */
 export async function verifyPortableInventory(directory, files) {
   const expected = files.map(({ path }) => {
     if (
@@ -142,7 +139,6 @@ export async function verifyPortableInventory(directory, files) {
     for await (const entry of directoryEntries) {
       const path = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) {
-        // Even an empty package directory can shadow a hoisted Node dependency.
         if (!hasExpectedDescendant(`${path}/`))
           throw new Error(
             `Portable inventory contains an unlisted directory: ${path}`,
@@ -165,7 +161,6 @@ export async function verifyPortableInventory(directory, files) {
   );
 }
 
-/** Require the exact file set and every declared size and SHA-256. */
 export async function verifyPortableContents(directory, files) {
   await verifyPortableInventory(directory, files);
   for (const file of files) {

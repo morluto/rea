@@ -192,6 +192,34 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/PositionalArtifactReader.ts": {
+    "allowance.fixedAllowance.name": {
+      "class": "forwarding",
+      "reason": "Forwards each positional format reader's named parser allowance and reported maximum, declared and registered at that reader's allowance table."
+    }
+  },
+  "src/artifacts/RomfsArtifactReader.ts": {
+    "\"The romfs directory depth allowance\"": {
+      "class": "representation",
+      "reason": "Bounds romfs directory nesting (64 levels) so a chain of nested directory headers cannot grow the retained path prefix and the walk without limit."
+    },
+    "\"The romfs entry count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds visited romfs file headers (65,536) so a crafted header chain cannot retain an unbounded entry inventory and visited-offset set."
+    },
+    "\"The romfs filename byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds one NUL-terminated romfs volume or entry name (1,024 bytes) so an unterminated name cannot be scanned and retained as one string spanning the image."
+    },
+    "\"The romfs expanded path allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate UTF-8 bytes of expanded logical and source paths, including each resolved hardlink target (16 MiB), so deep prefixes cannot expand a small image into gigabytes of retained path strings."
+    },
+    "\"The romfs symlink target byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate raw bytes of retained symlink targets (16 MiB) so many targets at the 4,096-byte per-target bound cannot retain an unbounded amount of target bytes."
+    }
+  },
   "src/artifacts/UbiImageArtifactReader.ts": {
     "`The ${parserLimit.name} allowance`": {
       "class": "pending",
@@ -613,6 +641,12 @@
       "reason": "The decoded-JSON work across both tshark passes bounds the in-process parse; raising it needs a streaming decoder or a heap-aware control, so it stays fixed until then."
     }
   },
+  "src/process/LinuxLimiterAdmission.ts": {
+    "\"The Linux resource-limiter probe output allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds only the util-linux prlimit `--version` and `--help` admission probes shared by the prlimit adapters, whose replies are short fixed-format text; each producer pass reports its own output allowance instead."
+    }
+  },
   "src/process/capture/ProcessSensitiveOutput.ts": {
     "\"Sensitive terminal redaction\"": {
       "class": "pending",
@@ -653,6 +687,20 @@
     "\"SQLite's result-column limit for this connection\"": {
       "class": "format",
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
+    }
+  },
+  "src/application/cargoManifest/CargoManifestService.ts": {
+    "\"The Cargo manifest input allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest input allowance bounds bytes read, a resource policy; max_file_bytes below the 32 MiB release maximum is the caller's control."
+    }
+  },
+  "src/domain/cargoManifest/parseCargoManifest.ts": {
+    "\"The Cargo manifest retained-facts allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest retained-facts allowance bounds bytes retained by the offline parser, a resource policy without a per-call control."
     }
   },
   "src/vsix/VsixPackageProvider.ts": {
@@ -705,6 +753,16 @@
     "\"The Amiga Hunk symbol-byte allowance\"": {
       "class": "representation",
       "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    }
+  },
+  "src/artifacts/ApplePefArtifactReader.ts": {
+    "\"The PEF section count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained PEF section headers and positional entries on one container. Real Classic Mac OS PEF binaries carry a handful of sections, well below 256."
+    },
+    "\"The PEF loader section read allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
     }
   }
 }

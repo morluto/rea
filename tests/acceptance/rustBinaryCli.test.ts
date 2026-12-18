@@ -24,6 +24,8 @@ import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
+// distinct-adapter: CLI checks control spelling and output envelopes. MCP checks advertised inspection hints and retained package pages.
+
 const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
   const result = await cli.run({
     arguments: ["inspect-rust-binary", path, "--json"],
@@ -309,9 +311,9 @@ cliTest(
 );
 
 function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
-  bytes.writeUInt32LE(alignment, 152 + 36); // OptionalHeader.FileAlignment
-  bytes.writeUInt32LE(0, 264 + 8); // .dep-v0 VirtualSize
-  bytes.writeUInt32LE(alignment, 264 + 16); // .dep-v0 SizeOfRawData
+  bytes.writeUInt32LE(alignment, 152 + 36);
+  bytes.writeUInt32LE(0, 264 + 8);
+  bytes.writeUInt32LE(alignment, 264 + 16);
 }
 
 cliTest(
@@ -337,8 +339,6 @@ cliTest(
       compressed_bytes: compressedBytes,
       packages: expectedAuditablePackages(),
     });
-    // Padding separates the section size from the consumed stream that the
-    // inflate guidance names.
     expect(evidence.limitations).toEqual(
       expect.arrayContaining([
         expect.stringContaining(
@@ -556,7 +556,7 @@ cliTest(
 );
 
 cliTest(
-  "reports and recovers the recorded compiler-path control without losing dependency facts",
+  "compares compiler-path limits and recovery across Rust CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-rust-cli-controls-");
     const path = join(root, "overflow.elf");
@@ -586,6 +586,25 @@ cliTest(
       };
     };
     const initial = await inspect();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const limited = await call("inspect_rust_binary", { path });
+    expect(limited.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(
+      initial.envelope.data,
+      limited.structuredContent,
+      path,
+    );
+    expect(initial.report.rustc_commit?.coverage).toEqual({
+      status: "partial",
+      reason: "max_rustc_hashes",
+      effective_limit: 64,
+      limit: expect.objectContaining({
+        control_kind: "parameter",
+        parameter: "max_rustc_hashes",
+      }),
+    });
+
     expect(initial.report.rustc_commit?.hashes).toHaveLength(64);
     expect(initial.report.rustc_commit?.coverage?.limit).toMatchObject({
       parameter: "max_rustc_hashes",
@@ -605,6 +624,17 @@ cliTest(
       max_rustc_hashes: 65,
       producer_limits: { input_bytes: 8192, output_bytes: 16384 },
     });
+    const recovered = await call("inspect_rust_binary", {
+      path,
+      max_rustc_hashes: 65,
+      producer_limits: { input_bytes: 8192, output_bytes: 16384 },
+    });
+    expect(recovered.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(
+      selected.envelope.data,
+      recovered.structuredContent,
+      path,
+    );
     expect(selected.report.rustc_commit?.hashes).toHaveLength(65);
     expect(selected.report.rustc_commit?.hashes.slice(0, 64)).toEqual(
       initial.report.rustc_commit?.hashes,

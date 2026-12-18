@@ -8,7 +8,6 @@ import { selectedEvmProducerLimits } from "../../../src/domain/evm/evmInterface.
 import { solidityMetadataSchema } from "../../../src/domain/evm/solidityMetadata.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** Real compiled worker and unchanged WASM engine; no Linux provider-admission claim. */
 it.each([
   ["compiler", "00a164736f6c634300081e000a", "decoded"],
   ["integer", "00a1011bffffffffffffffff000b", "decoded"],

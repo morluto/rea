@@ -14,16 +14,11 @@ import {
 const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_ELF_DEPENDENCY_FILE_BYTES = 536870912;
-/** Hard ceiling on DT_NEEDED entries examined in one image. */
 export const MAX_INSPECT_ELF_DEPENDENCY_NEEDED = 65536;
-/** Hard ceiling on GNU version requirement and definition records. */
 export const MAX_INSPECT_ELF_DEPENDENCY_VERSIONS = 65536;
-/** Hard ceiling on undefined dynamic symbols examined as imports. */
 export const MAX_INSPECT_ELF_DEPENDENCY_IMPORTS = 262144;
 
-/** DT_FLAGS bits decoded by name. Unrecognized bits stay numeric. */
 export const DF_FLAG_BITS = [
   [0x00000001, "ORIGIN"],
   [0x00000002, "SYMBOLIC"],
@@ -32,7 +27,6 @@ export const DF_FLAG_BITS = [
   [0x00000010, "STATIC_TLS"],
 ] as const;
 
-/** DT_FLAGS_1 bits decoded by name. Unrecognized bits stay numeric. */
 export const DF_1_FLAG_BITS = [
   [0x00000001, "NOW"],
   [0x00000002, "GLOBAL"],
@@ -82,12 +76,10 @@ export const ELF_DEPENDENCY_ISSUE_CODES = [
 
 const searchTokenSchema = z.enum(ELF_DEPENDENCY_SEARCH_TOKENS);
 
-/** Named DT_FLAGS / DT_FLAGS_1 bits plus any bits the table did not name. */
 export const decodeElfDynamicFlags = (
   raw: number,
   bits: readonly (readonly [number, string])[],
 ): { raw: number; names: string[]; unrecognized: number } => {
-  // ELF64 flag words outrun the 32-bit bitwise operators.
   const word = BigInt(raw);
   const names: string[] = [];
   let unrecognized = word;
@@ -101,10 +93,8 @@ export const decodeElfDynamicFlags = (
   return { raw, names, unrecognized: Number(unrecognized) };
 };
 
-/** Split a DT_RPATH / DT_RUNPATH value on ':' without dropping empty entries. */
 export const splitElfSearchPath = (raw: string): string[] => raw.split(":");
 
-/** Report $ORIGIN / $LIB / $PLATFORM tokens as written, including ${...} forms. */
 export const elfSearchPathTokens = (
   raw: string,
 ): (typeof ELF_DEPENDENCY_SEARCH_TOKENS)[number][] => {
@@ -124,17 +114,11 @@ export const elfSearchPathTokens = (
 
 const VERSION_NAME = /^(.*)_([0-9]+(?:\.[0-9]+)*)$/u;
 
-/** Compare canonical unsigned decimal components by integer value. */
 const compareDecimal = (a: string, b: string): number => {
   if (a.length !== b.length) return a.length < b.length ? -1 : 1;
   return a === b ? 0 : a < b ? -1 : 1;
 };
 
-/**
- * Canonical form of a dotted version suffix: leading zeros removed from each
- * component and trailing zero components dropped, so `1.02.0.0` reads `1.2`.
- * Built once per name; two equal versions then have equal canonical strings.
- */
 const canonicalVersionSuffix = (suffix: string): string => {
   const components = suffix
     .split(".")
@@ -144,12 +128,6 @@ const canonicalVersionSuffix = (suffix: string): string => {
   return components.slice(0, length).join(".");
 };
 
-/**
- * Integer order on canonical dotted version suffixes, missing components
- * reading as 0. A canonical suffix ends in a nonzero component, so when one
- * runs out first the other is greater: the walk stops at the shorter suffix,
- * and a long saved maximum is never rescanned past it.
- */
 const compareVersionSuffixes = (left: string, right: string): number => {
   if (left === right) return 0;
   const componentEnd = (value: string, start: number): number => {
@@ -171,11 +149,6 @@ const compareVersionSuffixes = (left: string, right: string): number => {
   return 0;
 };
 
-/**
- * Highest GNU-style NAME_x.y string per namespace. Comparison is exact integer
- * order on the dotted suffix; names that do not match, or that have an empty
- * namespace, stay out of the derived set while their requirements remain.
- */
 export const derivedElfVersionMaxima = (
   names: readonly string[],
 ): { namespace: string; maximum: string; evidence_kind: "derived" }[] => {
@@ -201,7 +174,6 @@ export const derivedElfVersionMaxima = (
   }));
 };
 
-/** The per-call budgets of `inspect_elf_dependencies`. */
 export const ELF_DEPENDENCY_BUDGETS = {
   max_file_bytes: {
     minimum: 64,
@@ -230,7 +202,6 @@ export const ELF_DEPENDENCY_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type ElfDependencyBudget = keyof typeof ELF_DEPENDENCY_BUDGETS;
 
-/** The per-call budget that stopped a dependency inspection. */
 export const elfDependencyBudgetLimit = (
   parameter: ElfDependencyBudget,
   effectiveValue: number,
@@ -241,7 +212,6 @@ export const elfDependencyBudgetLimit = (
     effectiveValue,
   );
 
-/** Complete bounded inspection of one loadable ELF dynamic-dependency inventory. */
 export const inspectElfDependenciesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF32/ELF64 ET_EXEC or ET_DYN image",
@@ -267,7 +237,6 @@ export type InspectElfDependenciesInput = z.infer<
   typeof inspectElfDependenciesInputSchema
 >;
 
-/** A whole flag word: ELF64 values may set bits above the low 32. */
 const flagWord = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 const flagsSchema = z.strictObject({
@@ -282,7 +251,6 @@ const searchPathSchema = z.strictObject({
   tokens: z.array(searchTokenSchema),
 });
 
-/** A dynamic string offset: ELF64 values may exceed 32 bits. */
 const stringOffset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 const neededEntrySchema = z.strictObject({
@@ -345,7 +313,6 @@ const coverageSchema = z.strictObject({
   examined_imports: uint,
 });
 
-/** Static load-time dependency inventory of one ELF ET_EXEC/ET_DYN image. */
 export const elfDependenciesReportSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),

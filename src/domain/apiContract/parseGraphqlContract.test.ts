@@ -9,7 +9,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { parseGraphqlContractSteps } from "./parseGraphqlContract.js";
-import { API_CONTRACT_FACT_BYTES } from "./apiContract.js";
+import { AnalysisCancelledError } from "../analysisErrorCore.js";
+import {
+  API_CONTRACT_FACT_BYTES,
+  API_CONTRACT_OPERATION,
+} from "./apiContract.js";
 import { graphqlContractSchema } from "./graphqlContract.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
 import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
@@ -37,6 +41,39 @@ const successful = (schema: string, operations?: string) => {
   if (!result.ok) throw result.error;
   return graphqlContractSchema.parse(result.value);
 };
+
+it.each(["schema", "operations"] as const)(
+  "retains partial diagnostics when cancelling the %s document with misplaced definitions",
+  (role) => {
+    const schema =
+      role === "schema"
+        ? "{ field }\n".repeat(256)
+        : "type Query { field: String }";
+    const steps = parseGraphqlContractSteps(
+      source(schema, "schema"),
+      role === "operations"
+        ? source("scalar Value\n".repeat(256), role)
+        : undefined,
+    );
+    if (role === "operations") steps.next();
+    expect(steps.next().done).toBe(false);
+    const cancellation = new AnalysisCancelledError(API_CONTRACT_OPERATION);
+    const stopped = steps.throw(cancellation);
+    if (!stopped.done || stopped.value.ok)
+      throw new Error("Expected cancellation");
+    expect(stopped.value.error).toBe(cancellation);
+    const partial = graphqlContractSchema.parse(
+      cancellation.partialObservation,
+    );
+    expect(partial.diagnostics.length).toBeGreaterThan(0);
+    expect(partial.diagnostics.length).toBeLessThan(256);
+    expect(
+      partial.source_coverage[
+        role === "schema" ? "schema_declarations" : "operations"
+      ],
+    ).toBe("partial");
+  },
+);
 
 it("binds aliases and extension fields to exact SDL occurrences with list/null wrappers", () => {
   const schema =

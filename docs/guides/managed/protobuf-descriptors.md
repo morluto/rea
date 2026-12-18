@@ -24,8 +24,8 @@ For each recovered file the report lists:
 - `services` with each method's input and output types and streaming flags;
 - its `bytes` and `sha256`.
 
-`descriptor_set` is a `FileDescriptorSet` of every recovered file, base64
-encoded:
+When no descriptors are recovered, `descriptor_set` is `null`. Otherwise,
+`descriptor_set.base64` encodes a `FileDescriptorSet` of all recovered files.
 
 - files come dependencies first;
 - well-known protobuf imports (`google/protobuf/*.proto`) are added from
@@ -33,14 +33,27 @@ encoded:
 - imports that are neither recovered nor bundled are listed in
   `missing_dependencies`, and coverage is then `partial`.
 
-Request complete delivery, since a large result otherwise returns its summary,
-and write the set to a file to decode captured gRPC or protobuf payloads with
-[web network captures](../web/web-network-captures.md)
-`protobuf.schema.descriptor_set_path`:
+Repeated file names keep the first descriptor and its original bytes.
+Identical repeats do not lower coverage. Different decoded bytes make coverage
+`partial` and add a limitation with the number of conflicting copies. Other
+recovered files remain available in the descriptor set.
+
+To decode gRPC or protobuf payloads in
+[web network captures](../web/web-network-captures.md), save the set and use
+its path as `protobuf.schema.descriptor_set_path`. Request complete delivery
+because a summary omits the base64 data. Choose a new output path. This
+example stops before writing if the set is missing or the file already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
-  | jq -er '.normalized_result.descriptor_set.base64' | base64 -d > /absolute/app.pb
+  | node --input-type=module -e '
+    import { json } from "node:stream/consumers"
+    import { writeFile } from "node:fs/promises"
+    const report = await json(process.stdin)
+    const data = report.normalized_result?.descriptor_set?.base64
+    if (!data) throw new Error(report.message ?? "No descriptor set recovered")
+    await writeFile(process.argv[1], data, { encoding: "base64", flag: "wx" })
+  ' /absolute/app.pb
 ```
 
 A `FromBase64String` site whose literals are not base64, or do not decode to a

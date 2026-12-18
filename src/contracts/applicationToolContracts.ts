@@ -1,5 +1,6 @@
 import { PLAYWRIGHT_TRACE_TOOL_CONTRACTS } from "./playwrightTraceToolContracts.js";
 import { API_CONTRACT_TOOL_CONTRACTS } from "./apiContractToolContracts.js";
+import { CARGO_MANIFEST_TOOL_CONTRACTS } from "./cargoManifestToolContracts.js";
 import { EVTX_ARCHIVE_TOOL_CONTRACTS } from "./evtxArchiveToolContracts.js";
 import { NTFS_JOURNAL_TOOL_CONTRACTS } from "./ntfsJournalToolContracts.js";
 import { applicationInventoryProjectionInputSchema } from "../domain/mobileApplicationGraphProjection.js";
@@ -98,7 +99,6 @@ const withRetainedExample = <
     },
   ] as const;
 
-/** Provider-neutral graph workflow contracts shared by MCP and CLI adapters. */
 const emptyEvidenceBundleExample = () =>
   ({
     evidence_format: EVIDENCE_FORMAT_REVISION,
@@ -113,6 +113,7 @@ const emptyEvidenceBundleExample = () =>
 
 export const APPLICATION_TOOL_CONTRACTS = [
   ...API_CONTRACT_TOOL_CONTRACTS,
+  ...CARGO_MANIFEST_TOOL_CONTRACTS,
   ...EVTX_ARCHIVE_TOOL_CONTRACTS,
   ...NTFS_JOURNAL_TOOL_CONTRACTS,
   ...PLAYWRIGHT_TRACE_TOOL_CONTRACTS,
@@ -165,11 +166,21 @@ export const APPLICATION_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("trace_javascript_semantics", evidenceEffects),
     description:
-      "Trace static JavaScript data-flow, direct call/return, and closure relations from inline application Evidence or an exact same-session retained reference. Dynamic or unsupported semantics remain explicit unknowns; static reachability never claims runtime execution.",
+      'Trace static JavaScript data-flow, direct call/return, and closure relations from inline application Evidence or an exact same-session retained reference. Dynamic or unsupported semantics remain explicit unknowns; static reachability never claims runtime execution. query.seed.kind is semantic-node {node_id}, application-node {node_id}, literal {value}, function {fingerprint_sha256}, property {name}, endpoint {value}, event {name} or boundary-field {field}; a numeric literal value matches by number, so 30000 matches 3e4 and "30000" does not. query.direction is backward-provenance, forward-influence, callers or ownership.',
     kind: "application",
     inputSchema: traceJavaScriptSemanticsRequestSchema,
     outputSchema: semanticTraceOutputSchema,
     examples: [
+      {
+        title: "Trace forward influence from one property name",
+        input: {
+          application: JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
+          query: {
+            seed: { kind: "property", name: "lineWidth" },
+            direction: "forward-influence",
+          },
+        },
+      },
       {
         title: "Trace backward provenance from one semantic node",
         input: {

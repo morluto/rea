@@ -4,7 +4,11 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  validateRepository,
+} from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -18,8 +22,8 @@ const WORKFLOWS = [
 const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const MAX_RUNS_PER_WORKFLOW = 100;
 const TIME_BUDGET_MS = 240_000;
+const MAX_CONCURRENT_RUNS = 4;
 
-/** Collect a bounded recent sample of completed CI and Release attempts. */
 export async function collectJobTimingsBatch({
   repository,
   outputDirectory = OUTPUT_DIRECTORY,
@@ -30,7 +34,8 @@ export async function collectJobTimingsBatch({
 } = {}) {
   const identity = validateRepository(repository);
   const started = now();
-  const cutoff = new Date(started - LOOKBACK_MS).toISOString();
+  const cutoffMs = started - LOOKBACK_MS;
+  const cutoff = new Date(cutoffMs).toISOString();
   const manifest = {
     schemaVersion: 1,
     observedAt,
@@ -60,78 +65,120 @@ export async function collectJobTimingsBatch({
   };
   const budgetExpired = () => now() - started >= TIME_BUDGET_MS;
 
+  let rateLimited = false;
   const selected = [];
+  const attempts = new Set();
   for (const workflow of WORKFLOWS) {
     if (budgetExpired()) {
       manifest.truncation.push("Time budget reached while listing workflows.");
       break;
     }
     try {
+      const latest = new Map();
       const response = await apiJson(
         `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
         env,
         started,
         now,
       );
-      if (!Array.isArray(response.workflow_runs))
+      const { workflow_runs: runs, total_count: total } = response;
+      if (!Array.isArray(runs))
         throw new Error("run listing must contain a workflow_runs array");
+      const listed = runs.length;
+      const reachedPageLimit = listed >= MAX_RUNS_PER_WORKFLOW;
       manifest.coverage.workflowsQueried.push(workflow.name);
-      manifest.coverage.runsListed += response.workflow_runs.length;
-      if (response.workflow_runs.length >= MAX_RUNS_PER_WORKFLOW)
+      manifest.coverage.runsListed += listed;
+      if (reachedPageLimit)
         manifest.truncation.push(
           `${workflow.name} run listing reached the 100-run first-page limit.`,
         );
-      for (const run of response.workflow_runs.slice(
-        0,
-        MAX_RUNS_PER_WORKFLOW,
-      )) {
+      if (total !== undefined) {
+        if (!Number.isSafeInteger(total) || total < listed)
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            message: "Inconsistent workflow run total_count.",
+          });
+        else if (!reachedPageLimit && total > listed)
+          manifest.truncation.push(
+            `${workflow.name} run listing returned ${listed} of ${total} reported runs.`,
+          );
+      }
+      for (const run of runs.slice(0, MAX_RUNS_PER_WORKFLOW)) {
         if (
-          run.status !== "completed" ||
+          run?.status !== "completed" ||
           !Number.isSafeInteger(run.id) ||
-          !Number.isSafeInteger(run.run_attempt)
+          run.id <= 0 ||
+          !Number.isSafeInteger(run.run_attempt) ||
+          run.run_attempt <= 0
         ) {
           manifest.errors.push({
             scope: `workflow:${workflow.name}`,
-            runId: run.id ?? null,
+            runId: run?.id ?? null,
             message:
               "Run record missing completed status, numeric id, or numeric latest attempt.",
           });
           continue;
         }
-        if (run.created_at && Date.parse(run.created_at) < Date.parse(cutoff))
+        const createdAtMs = parseGitHubTimestamp(run.created_at);
+        if (!Number.isFinite(createdAtMs)) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Run record has an invalid creation timestamp.",
+          });
           continue;
-        selected.push({
-          id: run.id,
-          runAttempt: run.run_attempt,
-          workflow: workflow.name,
-          event: typeof run.event === "string" ? run.event : null,
-          headBranch:
-            typeof run.head_branch === "string" ? run.head_branch : null,
-          conclusion: run.conclusion ?? null,
-          createdAt: run.created_at ?? null,
+        }
+        if (createdAtMs < cutoffMs) continue;
+        const key = `${run.id}-${run.run_attempt}`;
+        if (attempts.has(key)) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            runAttempt: run.run_attempt,
+            message: "Duplicate workflow attempt in run inventory.",
+          });
+          continue;
+        }
+        attempts.add(key);
+        const previous = latest.get(run.id);
+        if (previous !== undefined) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Multiple attempts for one run in the workflow listing.",
+          });
+          if (previous.run.runAttempt > run.run_attempt) continue;
+        }
+        latest.set(run.id, {
+          createdAtMs,
+          run: {
+            id: run.id,
+            runAttempt: run.run_attempt,
+            workflow: workflow.name,
+            event: typeof run.event === "string" ? run.event : null,
+            headBranch:
+              typeof run.head_branch === "string" ? run.head_branch : null,
+            conclusion: run.conclusion ?? null,
+            createdAt: run.created_at,
+          },
         });
       }
+      for (const entry of latest.values()) selected.push(entry);
     } catch (cause) {
       manifest.errors.push({
         scope: `workflow:${workflow.name}`,
         message: errorMessage(cause),
       });
+      if (isGhRateLimitError(cause)) {
+        rateLimited = true;
+        break;
+      }
     }
   }
 
-  selected.sort(
-    (left, right) =>
-      (Date.parse(right.createdAt ?? "") || 0) -
-      (Date.parse(left.createdAt ?? "") || 0),
-  );
+  selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
   manifest.coverage.selectedRuns = selected.length;
-  for (const run of selected) {
-    if (budgetExpired()) {
-      manifest.truncation.push(
-        "Time budget reached before all selected runs were collected.",
-      );
-      break;
-    }
+  const collectRun = async (run) => {
     const runRecord = {
       ...run,
       status: "pending",
@@ -166,22 +213,39 @@ export async function collectJobTimingsBatch({
     } catch (cause) {
       runRecord.status = "error";
       runRecord.error = errorMessage(cause);
+      if (isGhRateLimitError(cause)) rateLimited = true;
+    }
+  };
+  let nextRun = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(MAX_CONCURRENT_RUNS, selected.length) },
+      async () => {
+        while (!rateLimited && nextRun < selected.length && !budgetExpired())
+          await collectRun(selected[nextRun++].run);
+      },
+    ),
+  );
+  for (const run of manifest.runs) {
+    if (run.status === "error")
       manifest.errors.push({
         scope: "run",
         runId: run.id,
         runAttempt: run.runAttempt,
-        message: runRecord.error,
+        message: run.error,
       });
-    }
   }
-  if (budgetExpired() && manifest.runs.length < manifest.coverage.selectedRuns)
+  if (rateLimited)
+    manifest.truncation.push(
+      "GitHub API rate limit reached while collecting timings.",
+    );
+  else if (nextRun < selected.length)
     manifest.truncation.push(
       "Time budget reached; selected runs remain unattempted.",
     );
   return await writeManifest(outputDirectory, manifest, started, now, env);
 }
 
-// A successful classifier upload identifies an actual cap-only candidate.
 function selectionShadowCost(jobs) {
   const classifier = jobs.find((job) => job.name === "Classify changes");
   if (

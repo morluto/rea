@@ -83,19 +83,10 @@ interface CaptureRead {
 }
 
 interface PreparedCapture {
-  /** The selected file's bytes; undefined for a capture supplied as Evidence. */
   readonly bytes: Buffer | undefined;
   readonly loaded: ReturnType<typeof selectScriptCapture>;
 }
 
-/**
- * Export one capture through the shared CLI/MCP application workflow. A
- * capture supplied as Evidence resolves through the shared Evidence input
- * owner: a retained reference, or a summary that names its retained parent.
- * The session retains that capture before anything is written, so a full
- * retention allowance refuses the export instead of hiding a completed one,
- * and a later failure never leaves the export without its source.
- */
 export const exportWebScripts = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,
@@ -196,7 +187,6 @@ export const exportWebScripts = async (
   }
 };
 
-/** Authenticate a capture record and require one of its producers. */
 const admitCapture = (
   input: unknown,
   path: EvidenceInputPath,
@@ -217,7 +207,6 @@ const admitCapture = (
   );
 };
 
-/** The capture an admitted record retains; it has no file bytes of its own. */
 const evidenceCapture = (
   evidence: Evidence,
 ): Result<PreparedCapture, AnalysisError> => {
@@ -328,10 +317,6 @@ const mapExportFailure = (
   });
 };
 
-/**
- * Read the caller-selected capture. A missing, non-file or unreadable
- * selection is a caller or host-permission failure, not an export failure.
- */
 const readCapture = async (
   path: string,
   resources: ArtifactResourceScope,

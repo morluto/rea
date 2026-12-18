@@ -38,26 +38,20 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 
-/** Generated files such as Linux /proc entries report size 0 but still hold bytes. */
 export const ZERO_SIZE_LIMITATION =
   "The file reports a size of 0, so no bytes were read. Generated files such as Linux /proc entries can report 0 while holding content; this result does not show that the file is empty.";
 
-/** Physical read size; it does not shrink with any report's resolution. */
-const READ_BYTES = 65_536;
+const SELECTED_READ_BYTES = 65_536;
+const OUTSIDE_WINDOW_READ_BYTES = 4 * SELECTED_READ_BYTES;
 
-/** The selected byte window of an admitted regular file. */
 export interface FileWindow {
   readonly offset: number;
   readonly length: number;
-  /** Size of the whole file. */
   readonly size: number;
 }
 
-/** One observation over a file read once from start to end. */
 export interface WindowedFileScan<Report> {
-  /** Observe the next physical read, which never crosses a window boundary. */
   readonly chunk: (bytes: Buffer, position: number, selected: boolean) => void;
-  /** Build the report after the whole file was read and its identity rechecked. */
   readonly finish: (sha256: string) => Report;
 }
 
@@ -72,7 +66,6 @@ interface WindowedReport {
   readonly limitations: readonly string[];
 }
 
-/** What one operation adds to the shared windowed whole-file read. */
 export interface WindowedFileInspectionSpec<
   Input extends WindowedInput,
   Report extends WindowedReport,
@@ -81,30 +74,16 @@ export interface WindowedFileInspectionSpec<
   readonly provider: EvidenceProvider;
   readonly inputSchema: z.ZodType<Input>;
   readonly reportSchema: z.ZodType<Report>;
-  /** Names the work in messages, such as "entropy inspection". */
   readonly activity: string;
-  /** Names a retained descriptor in messages, such as "byte-entropy". */
   readonly descriptorLabel: string;
-  /** Message for a read failure no typed reason explains. */
   readonly unreadableMessage: string;
   readonly parameters: (input: Input) => EvidenceObservationInput["parameters"];
-  /**
-   * Start the scan of an admitted window. Refuse here, before any byte is
-   * read, when the window cannot produce a report.
-   */
   readonly begin: (
     input: Input,
     window: FileWindow,
   ) => WindowedFileScan<Report>;
 }
 
-/**
- * Admit one local regular file, read it once in file order while hashing all
- * of it, and hand each physical read to the operation's scan with whether it
- * lies in the selected window. Identity is checked before and after the read;
- * cancellation, cleanup and retained descriptors are handled here once for
- * every windowed byte observation.
- */
 export class WindowedFileInspection<
   Input extends WindowedInput,
   Report extends WindowedReport,
@@ -118,7 +97,6 @@ export class WindowedFileInspection<
       "open" | "stat"
     > = { open, stat },
     resources: ArtifactResourceScope = new ArtifactResourceScope(),
-    // The selected path is read on this host unless a caller selects one.
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {
     this.#resources = resources;
@@ -178,11 +156,12 @@ export class WindowedFileInspection<
           spec.provider,
           operation,
           spec.parameters(input),
+          [],
+          undefined,
+          { immutable: true },
         ),
         callerInputPath,
       );
-    // Cleanup errors erase the callback's generic type. Validate their completed
-    // value before publishing it as this operation's observation.
     const completedObservation = (value: unknown): Evidence | undefined => {
       const report = spec.reportSchema.safeParse(value);
       return report.success && report.data.artifact.path === input.path
@@ -190,8 +169,6 @@ export class WindowedFileInspection<
         : undefined;
     };
     let admitted = false;
-    // The shared owner classifies the read's typed reasons; once admitted,
-    // losing the selected path is a change to the selected file.
     const readFailure = (cause: unknown) =>
       classifyProviderFailure(cause, {
         providerId: spec.provider.id,
@@ -220,8 +197,6 @@ export class WindowedFileInspection<
       assertArtifactReadActive(options?.signal);
       if (!before.isFile()) throw invalid("path", "Expected a regular file.");
       admitted = true;
-      // Only an admitted selected file may consult filesystem spelling. Do not
-      // replace symlink/junction/8.3 aliases or touch source-derived paths.
       if (this.platform === "win32") {
         const canonical = await realpath(input.path).catch(() => undefined);
         assertArtifactReadActive(options?.signal);
@@ -270,7 +245,13 @@ export class WindowedFileInspection<
             size,
           });
           const end = input.offset + length;
-          const buffer = Buffer.alloc(READ_BYTES);
+          const outsideWindow = Math.max(input.offset, size - end);
+          const buffer = Buffer.alloc(
+            Math.max(
+              SELECTED_READ_BYTES,
+              Math.min(outsideWindow, OUTSIDE_WINDOW_READ_BYTES),
+            ),
+          );
           const hash = createHash("sha256");
           let position = 0;
           while (position < size) {
@@ -278,7 +259,10 @@ export class WindowedFileInspection<
             const selected = position >= input.offset && position < end;
             const boundary =
               position < input.offset ? input.offset : selected ? end : size;
-            const wanted = Math.min(buffer.length, boundary - position);
+            const wanted = Math.min(
+              selected ? SELECTED_READ_BYTES : buffer.length,
+              boundary - position,
+            );
             let filled = 0;
             while (filled < wanted) {
               assertArtifactReadActive(options?.signal);

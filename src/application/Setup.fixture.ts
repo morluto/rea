@@ -32,9 +32,7 @@ export const createSupportedUbuntu = () =>
     hopperSetupSupported: true,
   }) as const;
 
-/** Recording setup host for service-level planning and recovery tests. */
 export class FakeSetupHost implements SetupHost {
-  readonly platform: NodeJS.Platform;
   readonly homeDirectory = "/fixture/home";
   skillDestinations(clientIds: readonly string[]) {
     return skillDestinations(this.homeDirectory, clientIds, {}, this.platform);
@@ -80,8 +78,10 @@ export class FakeSetupHost implements SetupHost {
   unsupportedHopperVersion = false;
   hopperLauncherConfigured = false;
 
-  constructor(platform: NodeJS.Platform = "darwin") {
-    this.platform = platform;
+  constructor(
+    readonly platform: NodeJS.Platform = "darwin",
+    readonly architecture: NodeJS.Architecture = "x64",
+  ) {
     this.registrationCommand = currentClientRegistrationCommand({ platform });
   }
 
@@ -261,7 +261,6 @@ export class FakeSetupHost implements SetupHost {
   };
 }
 
-/** Build setup options for approved or planning-only service tests. */
 export const options = (
   approved: boolean,
   installHopper = false,

@@ -206,6 +206,22 @@ labelled derived. A missing optional section is observed absence of that
 structure. See
 [Windows Shell Link shortcuts](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
 
+## Windows Prefetch files
+
+Use `inspect_artifact` on a local `.pf` file when the question concerns recorded
+program execution. No Windows host, live endpoint, or program execution is
+required; the CLI equivalent is `inspect-artifact PATH`. Recognition is the
+uncompressed version DWORD plus `SCCA` prefix (v17, v23 and v26 share it), or a
+`MAM`-compressed container, so the file name does not matter. For v17 and v23
+the root reports the recorded executable name, its name-hash as lowercase hex,
+the run count, `declared_file_bytes` beside the observed size, and whether a
+last-run FILETIME is present. The timestamp value, volume list and read-ahead
+file list are not decoded and stay in the limitation rather than as empty
+values; a run count records prefetching, not that a user ran the program. One
+occurrence (the root) is reported and there are no openable members. MAM
+containers are typed `unsupported`, and complete MAM headers are not decoded.
+See [Windows Prefetch files](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-prefetch.md).
+
 ## PE TLS callbacks and load configuration
 
 Use `inspect_pe_load_config` for an explicit local PE32/PE32+ image when the
@@ -464,6 +480,27 @@ exports retain every arity and original atom index. CLI summary delivery require
 `--evidence_output`. Null table counts remain distinct from decoded empty tables. See
 [Erlang BEAM files](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md).
 
+## Python wheels
+
+Use `inspect_python_wheel` for an explicit local `.whl` when the question
+concerns what a wheel declares (name, version, requirements, compatibility
+tags, entry points), which modules and native extensions it ships, or whether
+its members match its own `RECORD`. No `open_binary`, installation, import,
+index access, or target execution is required. The CLI equivalent is
+`inspect-python-wheel PATH`. Preserve the artifact SHA-256 and each member's
+`record` state: only `verified` means the bytes were hashed and matched;
+`hash-mismatch`, `size-mismatch` and `not-listed` are findings to report,
+`not-verified` means nothing was compared, and `record-signature` marks a
+`RECORD.jws` or `RECORD.p7s` file, which `RECORD` leaves out by design and REA
+does not verify. Entries in `rows_without_member`
+are files `RECORD` lists that the archive lacks. `verified` shows agreement
+with the wheel's own `RECORD`, not with a publisher or index; compare the
+artifact SHA-256 with the index's digest for that. Raise `max_verified_bytes`
+when coverage is `partial`. Continue into a shipped native extension with
+`extract_artifact` and the native tools, or into bytecode with
+`inspect_python_pyc`. See
+[Python wheel inspection](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/python-wheel.md).
+
 ## NuGet packages
 
 Use `inspect_nuget_nupkg` for an explicit local `.nupkg` when the question
@@ -510,17 +547,19 @@ are not inspected. See
 ## YARA rule matches
 
 Use `inspect_yara_matches` when the caller supplies YARA rule files and asks
-which rules match one explicit local file. It runs the installed `yara` command
-(`REA_YARA_COMMAND` or `yara` on `PATH`) with an argument list, never a shell,
+which rules match one explicit local file. It runs the installed YARA command
+(`REA_YARA_COMMAND`, else `yara`, else YARA-X `yr` on `PATH`; `implementation`
+says which) with an argument list, never a shell,
 and needs no `open_binary`. REA ships no rules and downloads nothing; do not
 write or fetch rules unless asked. The CLI equivalent is
 `inspect-yara-matches PATH --rule-paths RULE`. Cite the file SHA-256 and each
 rule file SHA-256 with the matched rules, tags, meta, and string offsets.
-`data` is yara's display text; read `length` bytes at `file_offset` for exact
+`data` is the implementation's display text; read `length` bytes at `file_offset` for exact
 bytes. `coverage.status: "partial"` means string matches beyond `max_matches`
 are counted but unlisted; raise `max_matches` to list them. A compile error is
 `invalid_request` naming the rule file; fix the rule rather than retrying. A
-missing command is `capability_unavailable`. Absent rules did not match; that
+missing command is `capability_unavailable`; a yr scan error fails the call
+rather than returning partial matches. Absent rules did not match; that
 says nothing about why. See
 [YARA rule matches](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
 
@@ -611,6 +650,10 @@ It never claims authenticity: no signature or lineage is cryptographically
 verified.
 
 ## Native targets
+
+For a static Visual Basic 6 native-code OCX/DLL investigation, see the
+[VB6 workflow](vb6-native-ocx.md). Interface metadata, compiler patterns and
+reconstructed implementation remain separate evidence.
 
 After `open_binary`, use focused search, procedure, or function tools directly.
 Use `binary_overview` when target metadata or inventory context helps answer the
@@ -1303,7 +1346,7 @@ Lua precompiled chunks (`lua-bytecode`, `luac` output for Lua 5.1 to 5.4) are
 detected from the `\x1bLua` signature and use the same inspection and
 extraction workflows. `root_format_metadata` holds the version, byte order,
 declared sizes, conversion checks and prototype count. Each function
-prototype is a member `prototypes/<index>/code.bin` holding its instruction
+prototype is a member `prototypes/NNNN/code.bin` holding its instruction
 array, with its line range, declared counts and nesting in the entry metadata.
 Constant values and debug names are not decoded, and nothing is disassembled
 or run; a Lua-aware disassembler for the reported version reads the extracted
@@ -1347,6 +1390,16 @@ payload is refused on open. Signatures and certificates are sized and not
 checked. LZFSE (`bvx2`, `bvx1`, `bvxn`, `bvx-`) and `complzss` payloads stay compressed. IM4R property names
 such as `BNCN` are listed and their values stay redacted. See
 [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md).
+
+Classic Mac OS PEF (`Joy!peff`) containers use the same inspection and
+extraction workflows. Recognition is the leading 8-byte `Joy!peff` signature,
+not the filename. Root metadata reports the big-endian container header
+(including HFS-epoch timestamp), 28-byte section headers, section names, and
+CFM loader entry points, imported libraries, imported symbols, and exported
+symbols within bounded inline ceilings. `header.bin` and
+`sections/<index>-<kind>*.bin` expose stored byte ranges; pattern-initialized
+data (`pidata`) is not expanded and relocations are not applied. See
+[Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md).
 
 MetaTrader compiled programs (`.ex4` magic `EX-`, `.ex5` magic `EX5`) use
 `inspect_artifact` and `extract_artifact` (`mql-program`). Root metadata
@@ -1405,6 +1458,18 @@ reassembled from its LEBs by highest sqnum. A volume with a missing LEB
 stays inventoried with unavailable content. UBIFS inside a volume is not
 decoded. See
 [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md).
+
+Linux romfs images (`-rom1fs-` at offset 0, any filename) use the same
+inspection and extraction workflows on every host, without mounting. Root
+metadata records the volume name (or raw hex when non-UTF-8), `full_size`,
+`trailing_bytes`, superblock checksum verification over `min(512, full_size)`
+bytes, and entry/checksum counts. Regular files are served as stored byte
+ranges with their executable bit; symlinks retain target bytes in `link_target`
+without following; hardlinks stay listed as metadata without dereferencing;
+block/character devices, sockets and FIFOs are reported as omissions. Checksum
+mismatches, unverified trailing bytes or truncation leave coverage `unknown`.
+Verified zero padding to the 1,024-byte alignment boundary is allowed. See
+[Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md).
 
 Nintendo Switch NSO modules (`NSO0`) and NRO executables (`NRO0` at `0x10`)
 use the same inspection and extraction workflows, without running or

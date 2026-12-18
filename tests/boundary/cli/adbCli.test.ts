@@ -28,6 +28,7 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
+// distinct-adapter: CLI checks the adb exit/stderr/overwrite matrix and a file placed inside a push destination directory with executable staging preserved. MCP boundary checks advertised ADB schemas, inline evidence records and invalid tool input rejection before reaching the provider.
 
 it
   .skipIf(process.platform === "win32")
@@ -299,8 +300,6 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
         filesystem_error: "EACCES",
       });
     }
-    // A parent component that is a file, a symlink loop and a missing path
-    // fail before any process starts, so no exit code is reported.
     const loop = workspace.path("adb-loop");
     await symlink(loop, loop);
     for (const [binary, filesystemError] of [

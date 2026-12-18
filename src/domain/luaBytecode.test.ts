@@ -54,7 +54,6 @@ const chunk = (version: LuaVersion) =>
     },
   });
 
-/** The refusal the parser raised, or a failure when it accepted the bytes. */
 const refusal = (bytes: Uint8Array): ParseFailureError => {
   try {
     parseLuaBytecode(bytes);
@@ -68,7 +67,6 @@ describe("hasLuaBytecodeHeader", () => {
   it("claims the Lua signature and nothing shorter", () => {
     expect(hasLuaBytecodeHeader(chunk("5.4"))).toBe(true);
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75]))).toBe(false);
-    // LuaJIT writes \x1bLJ, which is a different chunk format.
     expect(
       hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x4a, 0x02, 0x0a])),
     ).toBe(false);
@@ -179,7 +177,6 @@ describe("parseLuaBytecode refusals", () => {
 
   it("refuses an unknown constant tag", () => {
     const bytes = chunk("5.4");
-    // The first constant tag follows the main prototype's code array.
     const tagOffset = bytes.indexOf(Buffer.from([0x11]));
     bytes[tagOffset] = 0x33;
     expect(refusal(bytes).failure).toMatchObject({
@@ -222,6 +219,33 @@ describe("parseLuaBytecode refusals", () => {
       field: "LUAC_INT",
     });
   });
+
+  it.each(["5.1", "5.2"] as const)(
+    "refuses a %s chunk truncated before its endianness byte as truncated",
+    (version) => {
+      expect(refusal(chunk(version).subarray(0, 6)).failure).toMatchObject({
+        kind: "truncated",
+        format: "lua-bytecode",
+        field: "endianness",
+        offset: 6,
+        extent: { availableBytes: 6, requiredBytes: 7 },
+      });
+    },
+  );
+
+  it.each(["5.1", "5.2"] as const)(
+    "refuses a %s chunk whose endianness byte is neither 0 nor 1 as malformed",
+    (version) => {
+      const bytes = chunk(version);
+      bytes[6] = 2;
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "malformed",
+        format: "lua-bytecode",
+        field: "endianness",
+        offset: 6,
+      });
+    },
+  );
 
   it("records trailing bytes as a limitation", () => {
     const layout = parseLuaBytecode(

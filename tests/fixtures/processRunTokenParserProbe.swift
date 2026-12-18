@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 func fixture(
@@ -199,6 +200,40 @@ struct ProcessRunTokenParserProbe {
         return ["state": observation.state, "reason": observation.reason ?? ""]
       }
     }
+    let nativeReadFailures = [false, true].map { failAfterSizing in
+      [UInt32(0x0400_0000), UInt32(0x0000_0800), nil].map { flags in
+        let observation = readRunToken(
+          pid: 42, pointerSize: 8,
+          sysctlCall: { _, output, size in
+            if failAfterSizing && output == nil {
+              size = 64
+              return 0
+            }
+            errno = EINVAL
+            return -1
+          },
+          signingFlags: { _ in flags }
+        )
+        return observation.reason ?? ""
+      }
+    }
+    let shortNativeHeader = readRunToken(
+      pid: 42, pointerSize: 8,
+      sysctlCall: { _, _, size in
+        size = 3
+        errno = EINVAL
+        return 0
+      },
+      signingFlags: { _ in nil }
+    )
+    let unexpectedNativeError = readRunToken(
+      pid: 42, pointerSize: 8,
+      sysctlCall: { _, _, _ in
+        errno = EIO
+        return -1
+      },
+      signingFlags: { _ in 0x0400_0000 }
+    )
     let signedReadableTokens = [UInt32(0x0400_0000), UInt32(0x0000_0800)].map { flags in
       let observation = processRunTokenObservation(
         pid: 1,
@@ -317,6 +352,9 @@ struct ProcessRunTokenParserProbe {
       "alternatePaddingRead": alternatePadding.runId == "alternate-padding-token",
       "malformedStages": malformedStages,
       "incompleteRestrictedArguments": incompleteRestrictedArguments,
+      "nativeReadFailures": nativeReadFailures,
+      "shortNativeHeader": shortNativeHeader.reason as Any? ?? NSNull(),
+      "unexpectedNativeError": unexpectedNativeError.reason as Any? ?? NSNull(),
       "signedReadableTokens": signedReadableTokens,
       "invalidTokens": invalidTokens,
       "malformedObservation": [

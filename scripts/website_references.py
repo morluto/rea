@@ -2,7 +2,7 @@
 
 from html.parser import HTMLParser
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 import yaml
@@ -10,7 +10,6 @@ import yaml
 
 class ReferenceMarkdown(MarkdownIt):
     def normalizeLink(self, url):
-        # Keep the destination available for validation, including malformed URLs.
         return url
 
 
@@ -69,8 +68,9 @@ def split_reference(value):
     if url.scheme in ("http", "https"):
         if not url.hostname:
             raise ValueError("missing hostname")
-        # urllib checks port syntax lazily when this attribute is read.
         _ = url.port
+    if "\x00" in unquote(url.path):
+        raise ValueError("embedded null byte in URL path")
     return url
 
 

@@ -31,7 +31,6 @@ export const unsupportedRuntimeMessage = (range, version, bunVersion) => {
   );
 };
 
-/** Human-readable release families for an `engines.node` range. */
 const supportedReleaseProse = (range) =>
   `Node.js ${range
     .split("||")
@@ -47,10 +46,8 @@ const supportedReleaseProse = (range) =>
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 const FLOOR = /^(>=|\^)\s*(\d+)\.(\d+)\.(\d+)$/;
 
-/** Every clause of the published range is `^major.minor.patch` or `>=`. */
 export const satisfiesNodeRange = (range, version) => {
   const found = VERSION.exec(version);
-  // A prerelease or a non-release spelling is never an admitted release.
   if (found === null) return false;
   const [, major, minor, patch] = found;
   return range.split("||").some((clause) => {

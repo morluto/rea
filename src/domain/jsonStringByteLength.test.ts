@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { jsonStringByteLength } from "./jsonStringByteLength.js";
 
@@ -53,5 +53,45 @@ it("preserves exact length and budget overflow for long path-like strings", () =
       expected - 1,
     );
     expect(jsonStringByteLength(value, 128)).toBeGreaterThan(128);
+  }
+});
+
+it("preserves byte counts when a surrogate pair crosses a measurement chunk", () => {
+  const value = '"' + "a".repeat(8190) + "😀" + "\\\u0000é中".repeat(5000);
+  const exact = Buffer.byteLength(JSON.stringify(value), "utf8");
+  for (const budget of [8191, 8192, 8193, 8194, 8195, 8198, exact - 1, exact]) {
+    let expected = 2;
+    for (const character of value) {
+      if (expected > budget) break;
+      expected += Buffer.byteLength(JSON.stringify(character), "utf8") - 2;
+    }
+    expect(jsonStringByteLength(value, budget)).toBe(expected);
+  }
+  expect(jsonStringByteLength(value)).toBe(exact);
+});
+
+it("checks remaining bytes before encoding a suffix of unpaired surrogates", () => {
+  const prefix = "a".repeat(8192);
+  const suffix = "\ud800".repeat(1024);
+  const budget = prefix.length + 2 + 1536;
+  const stringify = vi.spyOn(JSON, "stringify");
+  try {
+    const size = jsonStringByteLength(prefix + suffix, budget);
+    expect(stringify).not.toHaveBeenCalledWith(suffix);
+    expect(size).toBe(budget + 6);
+  } finally {
+    stringify.mockRestore();
+  }
+});
+
+it("counts sparse and dense controls across a chunk and a byte limit", () => {
+  for (const block of ["abc\b\t\n\f\r".repeat(1024), "\t".repeat(8192)]) {
+    const value = block + "\r\n" + block;
+    const bytes = Buffer.byteLength(JSON.stringify(block));
+    expect(jsonStringByteLength(value, bytes + 1)).toBe(bytes + 2);
+    expect(jsonStringByteLength(value, bytes + 3)).toBe(bytes + 4);
+    expect(jsonStringByteLength(value)).toBe(
+      Buffer.byteLength(JSON.stringify(value)),
+    );
   }
 });

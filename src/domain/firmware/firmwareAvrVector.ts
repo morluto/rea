@@ -6,7 +6,6 @@ import {
   type AvrVectorSlot,
 } from "./firmwareVectorTable.js";
 
-/** Maximum byte address of the 22-bit word-addressed AVR program space (8 MiB). */
 export const AVR_PROGRAM_SPACE_END_BYTES = 0x80_0000;
 
 const hex16 = (value: number): string =>
@@ -20,19 +19,6 @@ const isAvrReti = (hw: number): boolean => hw === 0x9518;
 const isErasedHalfword = (hw: number): boolean =>
   hw === 0x0000 || hw === 0xffff;
 
-/**
- * Determine whether an AVR vector table uses 2-byte or 4-byte slots from
- * observed instructions within the bounded window, or return `null` when the
- * bytes are compatible with both layouts:
- * - Any 4-byte `JMP` (`1001 010k kkkk 110k`) at a 4-byte-aligned slot (before
- *   any non-erased odd halfword) establishes 4-byte slots, including after
- *   `RJMP; NOP` at `RESET` and zeroed intermediate IRQs.
- * - Any non-erased odd halfword (`offset = 2, 6, 10, ...` not belonging to a
- *   preceding 4-byte `JMP`) establishes 2-byte slots.
- * - Only 2-byte slice (`< 4` bytes) without a `JMP` prefix decodes the single
- *   2-byte `RESET` slot; larger slices containing only `RJMP`/`RETI`/zero/erased
- *   at even 4-byte offsets and `0x0000`/`0xffff` at odd halfwords return `null`.
- */
 export const detectAvrSlotLayout = (
   tableBytes: Buffer,
   maxEntries = 256,
@@ -51,10 +37,14 @@ export const detectAvrSlotLayout = (
     if (isAvrJmpPrefix(evenHw)) {
       return { slotBytes: 4, inspectedBytes: furthestByte };
     }
+    if (!isAvrRjmp(evenHw) && !isAvrReti(evenHw) && !isErasedHalfword(evenHw)) {
+      break;
+    }
     if (off + 4 <= scanLimit) {
       const oddHw = readUint16At(tableBytes, off + 2, true);
       furthestByte = Math.max(furthestByte, off + 4);
       if (!isErasedHalfword(oddHw)) {
+        if (off !== 0 || !(isAvrRjmp(oddHw) || isAvrReti(oddHw))) break;
         return { slotBytes: 2, inspectedBytes: furthestByte };
       }
     }
@@ -139,7 +129,6 @@ const decodeOneAvrRjmpSlot = (options: {
 export interface DecodedAvrVectorSlots {
   readonly slotBytes: 2 | 4 | null;
   readonly addressableEntries: number;
-  readonly widthAmbiguous: boolean;
   readonly slots: AvrVectorSlot[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
@@ -180,8 +169,6 @@ export const decodeAvrVectorSlots = (options: {
   const activeIrqs: number[] = [];
 
   if (slotBytes === null) {
-    // Width is ambiguous between 2-byte and 4-byte AVR slots: decode RESET (slot 0)
-    // only so subsequent IRQ indices and SVD names are never misassigned.
     if (
       tableBytes.length >= 2 &&
       maxEntries >= 1 &&
@@ -220,14 +207,10 @@ export const decodeAvrVectorSlots = (options: {
         });
       }
     }
-    anomalies.push(
-      "AVR vector slot width (2 vs 4 bytes) is ambiguous because observed bytes contain neither a 32-bit JMP nor a non-erased odd halfword; pass avr_slot_bytes (2 or 4) to decode interrupt vectors past RESET.",
-    );
     const decodedSlotBytes = slots.length * 2;
     return {
       slotBytes: null,
       addressableEntries: slots.length,
-      widthAmbiguous: true,
       slots,
       activeTargets,
       activeIrqs,
@@ -348,7 +331,6 @@ export const decodeAvrVectorSlots = (options: {
   return {
     slotBytes,
     addressableEntries,
-    widthAmbiguous: false,
     slots,
     activeTargets,
     activeIrqs,

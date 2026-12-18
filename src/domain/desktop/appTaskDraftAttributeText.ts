@@ -1,3 +1,5 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
@@ -16,15 +18,12 @@ import {
   xmlParentPointer,
 } from "./viewPointer.js";
 
-/** How far a text check climbs from a run to the element an attribute names. */
 const MAX_CLIMB = 3;
-/** A run's formatting, such as Scribus's `FONT`, not the words it holds. */
 const isFormattingAttribute = (key: string) =>
   /(?:font(?:name|size|family)?|face|features|colou?r|weight|size|family|style)$/iu.test(
     key.split(":").at(-1) ?? key,
   );
 
-/** Whether an element holding an attribute is a record rather than a run of text: it carries an identifier or a name, as Umbrello's `<ownedAttribute xmi:id="…" name="email" visibility="private"/>`, beside it. */
 const isNamedRecord = (node: JsonValue, key: string) =>
   isXmlElement(node) &&
   Object.keys(node.attributes).some(
@@ -32,12 +31,6 @@ const isNamedRecord = (node: JsonValue, key: string) =>
       other !== key && (isIdentifyingAttribute(other) || isNameLikeKey(other)),
   );
 
-/**
- * The elements below a selected element that hold an attribute, as
- * runs do: none holding another, none carrying an identifier or a name
- * (`isNamedRecord`), and the element itself holding none; a Freeplane node
- * and the nodes in it, each holding `TEXT`, are no runs.
- */
 const runsOf = (element: JsonValue, key: string) => {
   let runs = 0;
   const pending: { node: JsonValue; inside: boolean }[] = [
@@ -56,7 +49,6 @@ const runsOf = (element: JsonValue, key: string) => {
   return runs;
 };
 
-/** What an attribute-text check reads: a file's two ends, whether the final view decides a check at a pointer, and the longest text it compares. */
 export interface AttributeTextContext {
   readonly file: string;
   readonly ends: {
@@ -67,18 +59,6 @@ export interface AttributeTextContext {
   readonly chars: number;
 }
 
-/**
- * The check of text an app keeps in an attribute across runs, as Scribus a
- * frame's in `<StoryText><ITEXT CH="Spring "/><ITEXT CH="Fair"/>`, for an
- * element whose attribute `key` holds words that changed, or that was added
- * or removed: a `text_equals` with `text_attribute` on the nearest ancestor
- * an attribute names, within three levels and below the root, that holds no
- * text nodes at either end and whose holders of the attribute are runs
- * (`runsOf`), two or more, or one holding words with a space; with the
- * ancestor, whose runs it covers. A formatting attribute such as `FONT`
- * stays a field check on its own run. Undefined otherwise, as for a
- * Freeplane node's own `TEXT`, which a check reads where it is.
- */
 export const attributeTextCheck = (
   context: AttributeTextContext,
   owner: string,
@@ -135,7 +115,6 @@ export const attributeTextCheck = (
     : undefined;
 };
 
-/** The attributes an attribute-text check may read, by the element holding them: each that changed, and each of an element added or removed; none that is noise. */
 export const textAttributes = (
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
   ends: AttributeTextContext["ends"],
@@ -162,15 +141,28 @@ export const textAttributes = (
   );
 };
 
-/** Whether a change at a pointer, read in a view, is one an attribute-text check reads: its attribute in the checked element, or a run holding it there; another attribute or element is no part of it. */
-export const readsText =
-  (checked: readonly { readonly element: string; readonly key: string }[]) =>
-  (pointer: string, view: JsonValue | null): boolean =>
-    checked.some(({ element, key }) => {
-      const run = resolvePointer(view, pointer, "xml");
-      return (
-        pointer.startsWith(`${element}/`) &&
-        (attributeKeyOf(pointer) === key ||
-          (isXmlElement(run) && typeof run.attributes[key] === "string"))
-      );
-    });
+export const readsText = (
+  checked: readonly { readonly element: string; readonly key: string }[],
+) => {
+  if (checked.length === 0)
+    return (_pointer: string, _view: JsonValue | null) => false;
+  const byElement = groupByNonNullKey(checked, (entry) => entry.element);
+  return (pointer: string, view: JsonValue | null): boolean => {
+    let attribute: string | null | undefined;
+    let runAttributes: Readonly<Record<string, JsonValue>> | null | undefined;
+    for (const prefix of slashPrefixes(pointer)) {
+      const entries = byElement.get(prefix);
+      if (entries === undefined) continue;
+      if (attribute === undefined) attribute = attributeKeyOf(pointer) ?? null;
+      for (const { key } of entries) {
+        if (attribute === key) return true;
+        if (runAttributes === undefined) {
+          const run = resolvePointer(view, pointer, "xml");
+          runAttributes = isXmlElement(run) ? run.attributes : null;
+        }
+        if (typeof runAttributes?.[key] === "string") return true;
+      }
+    }
+    return false;
+  };
+};

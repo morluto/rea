@@ -35,9 +35,6 @@ const graphqlSourceOwnership = (
   | undefined => {
   const bodies: t.StringLiteral[] = [];
   let hasLocationOffset = false;
-  // Own marker presence and body literals through the same inline-spread walk.
-  // Unknown spreads cannot remove a known own marker. Ordinary nested objects
-  // and non-body strings remain independently scannable.
   const visited = new Set<t.ObjectExpression>();
   const pending = [node];
   while (pending.length > 0) {
@@ -67,8 +64,6 @@ const GRAPHQL_OPERATION_TYPES: ReadonlySet<string> = new Set([
   "subscription",
 ]);
 
-// GraphQL October 2021 §2.1.7: ignored BOM, tab/space, line endings, commas;
-// comments are consumed separately below.
 const isGraphqlIgnoredCharacter = (character: string): boolean =>
   character === "," ||
   character === "\uFEFF" ||
@@ -77,7 +72,6 @@ const isGraphqlIgnoredCharacter = (character: string): boolean =>
   character === "\n" ||
   character === "\r";
 
-/** Return the first offset after GraphQL ignored tokens. */
 const skipGraphqlIgnored = (text: string, start: number): number => {
   const limit = text.length;
   let index = start;
@@ -101,7 +95,6 @@ const graphqlNameAt = (
     : { value: name, end: index + name.length };
 };
 
-/** GraphQL selections may start with a field, named spread, or inline fragment. */
 const graphqlSelectionAt = (text: string, start: number): boolean => {
   let index = skipGraphqlIgnored(text, start);
   for (;;) {
@@ -120,12 +113,10 @@ const graphqlSelectionAt = (text: string, start: number): boolean => {
         graphqlNameAt(text, skipGraphqlIgnored(text, index + 1)) !== undefined
       );
     if (text.charAt(index) !== "{") return false;
-    // Untyped inline fragments can nest; scan their prefix without recursion.
     index = skipGraphqlIgnored(text, index + 1);
   }
 };
 
-/** Recover a named operation from GraphQL document text. */
 const graphqlOperationFromText = (
   text: string,
 ): JavaScriptRpcEndpoint | undefined => {
@@ -136,8 +127,6 @@ const graphqlOperationFromText = (
   if (name === undefined) return undefined;
   const index = skipGraphqlIgnored(text, name.end);
   const next = text.charAt(index);
-  // Keep the existing bounded recognition scope: a named operation followed
-  // by variable definitions, a directive, or a recognized selection prefix.
   const hasHeader =
     next === "("
       ? text.charAt(skipGraphqlIgnored(text, index + 1)) === "$"
@@ -149,7 +138,6 @@ const graphqlOperationFromText = (
     : undefined;
 };
 
-/** Recover a named operation from a precompiled GraphQL document object. */
 const graphqlOperationFromDocumentNode = (
   node: t.ObjectExpression,
 ): JavaScriptRpcEndpoint | undefined => {
@@ -183,7 +171,6 @@ interface GraphqlSourceCopy {
   readonly operations: readonly JavaScriptRpcEndpoint[];
 }
 
-/** One private constant owns its initializer; exported or projected values do not. */
 const graphqlPrivateBinding = (
   node: t.Identifier,
   state: JavaScriptSemanticAnalysisState,
@@ -209,7 +196,6 @@ const graphqlPrivateBinding = (
     : undefined;
 };
 
-/** Resolve potential metadata ownership; references must still prove exclusivity. */
 const graphqlSourceObjectValue = (
   node: t.Node | undefined,
   index: JavaScriptBindingIndex,
@@ -262,7 +248,6 @@ const graphqlDocumentSource = (
     : undefined;
 };
 
-/** Follow containment to the binding that can expose or mutate this document. */
 const graphqlContainerOwnership = (
   document: t.ObjectExpression,
   index: JavaScriptBindingIndex,
@@ -314,7 +299,6 @@ const graphqlDocumentOperations = (
 const graphqlOperationKey = (operation: JavaScriptRpcEndpoint): string =>
   `${operation.mechanism}:${operation.value}`;
 
-/** Any non-metadata use makes that connected alias component uncertain. */
 interface GraphqlSourceReferenceIndex {
   readonly allowed: Map<string, Set<string>>;
   readonly neighbors: Map<string, Set<string>>;
@@ -353,8 +337,6 @@ function* uncertainGraphqlSourceBindingsSteps(
   let examined = 0;
   for (const reference of references) {
     if (++examined % 1024 === 0) yield;
-    // Direct eval may reach private lexical objects. Indirect eval cannot;
-    // classic-script globals are already rejected at private-binding admission.
     if (reference.name === "eval") return new Set(allowed.keys());
     if (reference.bindingId !== null) {
       const sites = allowed.get(reference.bindingId);
@@ -405,10 +387,6 @@ function* provenGraphqlSourceCopiesSteps(
 const graphqlOperationFromTemplate = (
   node: t.TemplateLiteral,
 ): JavaScriptRpcEndpoint | undefined => {
-  // Interpolations may contain fragment definitions. Continue only
-  // across quasis that contain ignored tokens; prose or dynamic text
-  // before an operation prevents claiming a later operation belongs to
-  // this document prefix.
   for (const quasi of node.quasis) {
     const cooked = quasi.value.cooked;
     if (cooked === undefined || cooked === null) return undefined;
@@ -461,8 +439,6 @@ export const createJavaScriptGraphqlScan = (
         : graphqlSourceOwnership(node);
       if (owned !== undefined) {
         for (const body of owned.bodies) bodies.add(body);
-        // The outer Source owns its inline spread objects too: they cannot
-        // later emit overwritten or unknown bodies as independent Sources.
         for (const object of owned.objects) ownedSources.add(object);
         const body = semanticFinalObjectProperty(node, "body");
         const recovered = t.isStringLiteral(body)

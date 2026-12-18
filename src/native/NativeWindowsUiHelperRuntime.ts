@@ -1,7 +1,11 @@
+import { addAbortListener } from "node:events";
 import { fileURLToPath } from "node:url";
 
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { Deadline } from "../domain/deadline.js";
 import { DEFAULT_NATIVE_UI_DEADLINE_MS } from "../domain/native/nativeDeadlines.js";
@@ -43,7 +47,6 @@ class WindowsNativeUiWorkerError extends Error {
   }
 }
 
-/** Narrow process-owned worker seam so hung PrintWindow/UIA calls are killable via Job Object. */
 export interface OwnedWindowsUiWorker {
   readonly resourceId: string;
   readonly result: Promise<{
@@ -120,9 +123,6 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
 ) => {
   const workerEnvironment: NodeJS.ProcessEnv = { ...environment };
   delete workerEnvironment.NODE_OPTIONS;
-  // Worker retained state is bounded by caller-controlled max_nodes,
-  // native_ui_deadline_ms, and the documented fixed 64 MiB output budget
-  // (matching macOS NativeUiHelperRuntime) with no hidden unconfigurable heap cap.
   const child = new WindowsOwnedProcess(
     process.execPath,
     [WORKER_SCRIPT],
@@ -218,11 +218,6 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
   };
 };
 
-/**
- * Execute each Windows native UI capture inside a Job-Object-owned worker
- * process so hung PrintWindow or UI Automation calls can be terminated cleanly
- * on cancellation or deadline expiry without abandoning host resources.
- */
 export const createWindowsNativeUiHelperRuntime = (
   operation: NativeUiToolName,
   environment: Readonly<NodeJS.ProcessEnv> = {},
@@ -268,7 +263,8 @@ export const createWindowsNativeUiHelperRuntime = (
         callerSignal === undefined
           ? deadlineSignal
           : AbortSignal.any([callerSignal, deadlineSignal]);
-      if (signal.aborted) throw new ExecFileOutputCancelledError(signal.reason);
+      if (isAborted(signal))
+        throw new ExecFileOutputCancelledError(signal.reason);
       authority ??= resolveAuthority(operation, getAuthority);
       const remainingMs = Math.max(
         1,
@@ -292,7 +288,9 @@ export const createWindowsNativeUiHelperRuntime = (
         abortCleanup ??= cleanupWorker(worker);
         resolveAbort?.();
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = isAborted(signal)
+        ? (onAbort(), undefined)
+        : addAbortListener(signal, onAbort);
       try {
         const raced = await Promise.race([
           worker.result.then((outcome) => ({
@@ -319,7 +317,7 @@ export const createWindowsNativeUiHelperRuntime = (
             `Windows native UI worker cleanup incomplete: ${cleanupReason}`,
           );
         if (outcome.exitCode !== 0) {
-          if (signal.aborted)
+          if (isAborted(signal))
             throw new ExecFileOutputCancelledError(signal.reason);
           throw new WindowsNativeUiWorkerError(
             `Windows native UI worker exited with code ${String(outcome.exitCode)}: ${outcome.stderr.trim() || "no stderr"}`,
@@ -327,7 +325,7 @@ export const createWindowsNativeUiHelperRuntime = (
         }
         const parsed = safeParseJson(outcome.stdout);
         if (!parsed.ok) {
-          if (signal.aborted)
+          if (isAborted(signal))
             throw new ExecFileOutputCancelledError(signal.reason);
           throw malformedInput(
             "native-ui-helper-output",
@@ -335,17 +333,18 @@ export const createWindowsNativeUiHelperRuntime = (
             { cause: parsed.cause },
           );
         }
-        // Return completed JSON even if signal aborted at the completion edge
-        // so finishNativeUiObservation can retain the completed observation.
         return parsed.value;
       } catch (cause: unknown) {
         await (abortCleanup ?? cleanupWorker(worker)).catch(() => undefined);
-        if (signal.aborted && !(cause instanceof ExecFileOutputCancelledError))
+        if (
+          isAborted(signal) &&
+          !(cause instanceof ExecFileOutputCancelledError)
+        )
           throw new ExecFileOutputCancelledError(signal.reason);
         if (cause instanceof Error) throw cause;
         throw new WindowsNativeUiWorkerError(errorMessage(cause), { cause });
       } finally {
-        signal.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
       }
     });
 

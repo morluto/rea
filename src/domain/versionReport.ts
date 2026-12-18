@@ -8,11 +8,6 @@ import {
   supportsJavaScriptRuntime,
 } from "./runtimeVersion.js";
 
-/**
- * Machine-readable `rea --version` report for support requests. Every field
- * comes from package metadata or the runtime's own identity; it never carries
- * a path, an environment value, or a user or host name.
- */
 export const versionReportSchema = z.strictObject({
   name: z.string(),
   version: z.string(),
@@ -34,7 +29,6 @@ export const versionReportSchema = z.strictObject({
 
 export type VersionReport = z.infer<typeof versionReportSchema>;
 
-/** Facts the report is built from, injected so it is independent of globals. */
 export interface VersionReportHost {
   readonly packageName: string;
   readonly packageVersion: string;
@@ -43,7 +37,6 @@ export interface VersionReportHost {
   readonly architecture: string;
 }
 
-/** Build the report; runtime support uses the same rule as `rea doctor`. */
 export const versionReport = (host: VersionReportHost): VersionReport => {
   const runtime = javaScriptRuntime(host.versions);
   return {

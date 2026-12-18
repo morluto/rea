@@ -7,7 +7,6 @@ import {
   selectMftMetadata,
 } from "./ntfsMft.js";
 
-// The fixtures use the documented 1024-byte default, independently of the reader.
 const MFT_DEFAULT_RECORD_BYTES = 1024;
 
 interface RecordOptions {
@@ -16,14 +15,11 @@ interface RecordOptions {
   readonly flags?: number;
   readonly baseRecordReference?: bigint;
   readonly recordBytes?: number;
-  /** Write a wrong trailer value into this sector, leaving the others correct. */
   readonly corruptSector?: number;
-  /** Truncate the update sequence array to this many entries; 0 omits it. */
   readonly usaEntries?: number;
   readonly usaOffset?: number;
 }
 
-/** One FILE record with a zeroed body and fixups applied the way NTFS writes them. */
 const recordOf = (options: RecordOptions = {}): Uint8Array => {
   const recordBytes = options.recordBytes ?? MFT_DEFAULT_RECORD_BYTES;
   const record = new Uint8Array(recordBytes);
@@ -40,7 +36,6 @@ const recordOf = (options: RecordOptions = {}): Uint8Array => {
     view.setUint16(usaOffset, sequenceNumber, true);
     for (let sector = 0; sector < sectors; sector += 1) {
       const trailer = sector * 512 + 510;
-      // A saved trailer is what the sector held before the fixup replaced it.
       view.setUint16(usaOffset + 2 * (sector + 1), 0xa5a5, true);
       view.setUint16(
         trailer,
@@ -405,7 +400,6 @@ describe("MFT fixup failures", () => {
   });
 
   it("reports an array that covers fewer sectors than the record has", () => {
-    // A 4 KiB record holds eight sectors; a three-entry array leaves five unverified.
     const parsed = parseMftIndex(
       streamOf(recordOf({ recordBytes: 4096, usaEntries: 3 })),
     );
@@ -591,7 +585,6 @@ describe("parseMftIndex refusals and limits", () => {
     const decoder = createMftDecoder(stream.length);
     expect(decoder.ok).toBe(true);
     if (!decoder.ok) return;
-    // Feed one byte past a record boundary so a chunk never aligns with a record.
     for (const chunk of [stream.subarray(0, 1025), stream.subarray(1025)])
       expect(decoder.value.write(chunk).ok).toBe(true);
     const image = await decoder.value.finish(async (offset, length) =>

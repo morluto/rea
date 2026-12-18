@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { stat } from "node:fs/promises";
 
 import type { LibraryFileProbe } from "../domain/desktop/libraryPackages.js";
@@ -26,7 +27,6 @@ import {
 
 const DENIED_CODES = new Set(["EACCES", "EPERM"]);
 
-/** A read the inventory reports as unreadable rather than failing on. */
 export const isRefusedRead = (cause: unknown): boolean =>
   cause instanceof RegularFileCapacityError ||
   cause instanceof RegularFileChangedError ||
@@ -34,7 +34,6 @@ export const isRefusedRead = (cause: unknown): boolean =>
   isSelectedRegularFileError(cause) ||
   DENIED_CODES.has((cause as NodeJS.ErrnoException).code ?? "");
 
-/** Preserve physical failures and normalize only cancellation recorded by the file owner. */
 export const hostReadFailure = (
   cause: unknown,
   cancellationFailure?: (reason: unknown) => Error,
@@ -52,7 +51,6 @@ export const hostReadFailure = (
   return artifactOperationCause(cause);
 };
 
-/** A small host file's bytes, following links; `missing` when the path names nothing. */
 export const readHostFile = async (
   path: string,
   maximumBytes: number,
@@ -73,9 +71,7 @@ export const readHostFile = async (
     if (failure !== cause) throw failure;
     if (preserveCapacity && cause instanceof RegularFileCapacityError)
       throw cause;
-    // This caller requires the physical failure rather than an optional omission after abort.
-    if (cancellationFailure !== undefined && signal?.aborted === true)
-      throw cause;
+    if (cancellationFailure !== undefined && isAborted(signal)) throw cause;
     if (!isRefusedRead(cause)) throw cause;
     return (cause as NodeJS.ErrnoException).code === "ENOENT"
       ? "missing"
@@ -83,17 +79,8 @@ export const readHostFile = async (
   }
 };
 
-/**
- * The stat failure that ld.so searches past: a candidate under a directory it
- * cannot search. glibc's open_path continues only after ENOENT and EACCES, and
- * fails the load on any other error (observed with glibc 2.36: a looping
- * symlink candidate ends the search). An EACCES candidate is therefore not the
- * object the linker loads with the same credentials, but REA's credentials may
- * differ, so it stays unknown rather than absent.
- */
 const UNREACHABLE_CODES = new Set(["EACCES"]);
 
-/** The host file at `path`, with why a check could not tell it. */
 export const probeHostFile = async (
   path: string,
 ): Promise<LibraryFileProbe> => {
@@ -101,14 +88,12 @@ export const probeHostFile = async (
     return { kind: "file", isFile: (await stat(path)).isFile() };
   } catch (cause: unknown) {
     const code = (cause as NodeJS.ErrnoException).code ?? "";
-    // Only a missing name establishes that no file is there.
     return code === "ENOENT" || code === "ENOTDIR"
       ? { kind: "file", isFile: false }
       : { kind: "unknown", unreachable: UNREACHABLE_CODES.has(code) };
   }
 };
 
-/** Whether a host path names a regular file, following links; null when the check could not tell, such as a denied parent folder. */
 export const hostFileKind = async (path: string): Promise<boolean | null> => {
   const probe = await probeHostFile(path);
   return probe.kind === "file" ? probe.isFile : null;

@@ -379,8 +379,6 @@ describe("androidDtboFormat", () => {
   });
 
   it("accepts entries that share one payload, as mkdtimg writes a repeated file", () => {
-    // Hand-built in mkdtimg's layout: header (32), two rows (64), one
-    // 16-byte payload at 96 that both rows name.
     const image = Buffer.alloc(112);
     image.writeUInt32BE(0xd7b7ab1e, 0);
     image.writeUInt32BE(112, 4);

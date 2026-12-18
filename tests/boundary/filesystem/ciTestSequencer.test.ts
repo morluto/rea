@@ -10,10 +10,51 @@ import {
   allocateByDuration,
   parseTestDurations,
   readTestDurations,
+  readTestHistory,
   scheduleWall,
 } from "../../ciTestSequencer.js";
 
 describe("CI test history", () => {
+  it("uses median file costs across trusted reports with partial samples", async () => {
+    const root = await createTestTempDirectory("rea-ci-sequencer-");
+    expect(await readTestHistory(root, root)).toBeUndefined();
+    const sample = (name: string, durationMs: number) => ({ name, durationMs });
+    const writeReport = async (
+      slot: string,
+      files: ReturnType<typeof sample>[],
+      success = true,
+    ) => {
+      const directory = join(root, slot);
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, "test-results.json"),
+        JSON.stringify({ version: 1, success, files }),
+      );
+    };
+    const unstable = "tests/unstable.test.ts";
+    const older = "tests/older.test.ts";
+    const newest = "tests/new.test.ts";
+    await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
+    await writeReport("previous-2", [sample(unstable, 30), sample(older, 60)]);
+    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 30],
+        [newest, 24],
+        [older, 50],
+      ]),
+    );
+
+    await writeReport("previous-2", [sample(unstable, 50)], false);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 460],
+        [newest, 24],
+        [older, 40],
+      ]),
+    );
+  });
+
   it("uses only successful in-root file durations", () => {
     const root = resolve("/workspace/rea");
     const durations = parseTestDurations(
@@ -46,7 +87,6 @@ describe("CI test history", () => {
     expect(
       parseTestDurations('{"version": 1, "success": false, "files": []}', root),
     ).toBeUndefined();
-    // Legacy test-body spans must not be mixed with complete module costs.
     expect(
       parseTestDurations(
         JSON.stringify({
@@ -233,4 +273,30 @@ it("uses both shards when equal files fit into spare workers in one shard", () =
     laneWidth: 2,
   }));
   expect(allocateByDuration(items, 2)).toEqual([["a"], ["b"]]);
+});
+
+it("keeps a worker pair available when a serial test would extend the slowest shard", () => {
+  const items = [
+    { item: "a", key: "a", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "b", key: "b", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "c", key: "c", duration: 99, groupOrder: 1, laneWidth: 1 },
+  ];
+  const shards = allocateByDuration(items, 2)!;
+  expect(allocateByDuration(items.toReversed(), 2)).toEqual(shards);
+  expect(shards.flat().sort()).toEqual(["a", "b", "c"]);
+  const walls = shards.map((ids) =>
+    scheduleWall(
+      items.filter(({ item }) => ids.includes(item)),
+      1,
+    ),
+  );
+  expect(walls.sort((a, b) => a - b)).toEqual([99, 100]);
+});
+
+it("retains duration order when packing serial tests first only ties", () => {
+  const items = [
+    { item: "parallel", key: "parallel", duration: 100, laneWidth: 2 },
+    { item: "serial", key: "serial", duration: 99, groupOrder: 1 },
+  ];
+  expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
 });

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type {
   SwfBinaryDataMetadata,
@@ -122,25 +123,31 @@ const decodeBody = (
       { effective: expandedBytes, required: expected },
       "memory",
     );
+  let decoded: { readonly buffer: Buffer; readonly consumedBytes: number };
   try {
-    const { buffer, consumedBytes } = nodeCodecResult(
+    decoded = nodeCodecResult(
       inflateSync(input, { info: true, maxOutputLength: expected }),
     );
-    if (consumedBytes !== input.length)
-      return malformed("CWS has bytes after its zlib stream.");
-    if (buffer.length !== expected)
-      return malformed(
-        "CWS decoded body does not match the declared file length.",
-      );
-    return ok(buffer);
-  } catch {
+  } catch (cause) {
+    if (systemCodeFromError(cause) === "Z_BUF_ERROR")
+      return err({
+        kind: "truncated",
+        message: "CWS zlib stream is truncated.",
+      } as const);
     return malformed(
       "CWS zlib stream is invalid or expands past the declared file length.",
     );
   }
+  const { buffer, consumedBytes } = decoded;
+  if (consumedBytes !== input.length)
+    return malformed("CWS has bytes after its zlib stream.");
+  if (buffer.length !== expected)
+    return malformed(
+      "CWS decoded body does not match the declared file length.",
+    );
+  return ok(buffer);
 };
 
-/** RECT packs four signed, most-significant-bit-first coordinates after its bit width. */
 const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
   let bit = 5;
   const coordinate = (): number => {
