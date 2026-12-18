@@ -10,6 +10,7 @@ import {
   buildLabviewRsrc,
   labviewContainer,
 } from "../../fixtures/labview/rsrc.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -77,14 +78,15 @@ cliTest(
       { ident: "DFDS", sections: [Buffer.from("123456789")] },
     ]);
     const infoOffset = rangeBytes.readUInt32BE(16);
-    const infoBytes = rangeBytes.readUInt32BE(20);
-    rangeBytes.writeUInt32BE(infoBytes + 10, 20);
+    const availableBytes = rangeBytes.length - infoOffset;
+    rangeBytes.writeUInt32BE(infoOffset, 24);
+    rangeBytes.writeUInt32BE(availableBytes + 10, 28);
     await writeFile(rangePath, rangeBytes);
     const range = await cli.run({
       arguments: ["inspect-labview-artifact", rangePath, "--json"],
     });
     expect(range.exitCode, range.stdout + range.stderr).toBe(1);
-    expect(range.json).toMatchObject({
+    const expectedRangeFailure = {
       code: "unsupported_target",
       category: "unsupported_target",
       retry_class: "never",
@@ -94,11 +96,20 @@ cliTest(
         failure_kind: "truncated",
         format: "labview-rsrc",
         offset: infoOffset,
-        field: "info offset",
-        available_bytes: rangeBytes.length - infoOffset,
-        required_bytes: infoBytes + 10,
+        field: "data offset",
+        available_bytes: availableBytes,
+        required_bytes: availableBytes + 10,
       },
+    };
+    expect(range.json).toMatchObject(expectedRangeFailure);
+    const call = await cli.sharedMcpCall!();
+    const rangeMcp = await call("inspect_labview_artifact", {
+      path: rangePath,
     });
+    expect(rangeMcp.isError).toBe(true);
+    expect(parseMcpToolError(rangeMcp).error).toMatchObject(
+      expectedRangeFailure,
+    );
 
     const startsPath = join(root, "starts.vi");
     const startsBytes = buildLabviewRsrc([

@@ -230,17 +230,15 @@ export const parseLabviewRsrc = (
     const infoBytes = reader.u32(20);
     const dataOffset = reader.u32(24);
     const dataBytes = reader.u32(28);
-    if (
-      !inside(dataOffset, dataBytes, bytes.length) ||
-      !inside(infoOffset, infoBytes, bytes.length)
-    ) {
-      const [at, required] = inside(dataOffset, dataBytes, bytes.length)
-        ? [infoOffset, infoBytes]
-        : [dataOffset, dataBytes];
+    const dataFits = inside(dataOffset, dataBytes, bytes.length);
+    if (!dataFits || !inside(infoOffset, infoBytes, bytes.length)) {
+      const [offset, required, field] = dataFits
+        ? [infoOffset, infoBytes, "info offset"]
+        : [dataOffset, dataBytes, "data offset"];
       throw truncatedInput(FORMAT, "RSRC data or info range exceeds the file", {
-        offset: at,
-        field: at === infoOffset ? "info offset" : "data offset",
-        extent: extentOf(at, required, bytes.length),
+        offset,
+        field,
+        extent: extentOf(offset, required, bytes.length),
       });
     }
     if (dataOffset < HEADER_BYTES)
@@ -258,10 +256,13 @@ export const parseLabviewRsrc = (
         offset: 24,
         field: "data offset",
       });
-    if (
-      infoBytes < HEADER_BYTES + LIST_HEADER_BYTES ||
-      infoOffset < HEADER_BYTES
-    )
+    if (infoOffset < HEADER_BYTES)
+      throw malformedInput(
+        FORMAT,
+        "RSRC info section overlaps the fixed header",
+        { offset: 16, field: "info offset" },
+      );
+    if (infoBytes < HEADER_BYTES + LIST_HEADER_BYTES)
       throw truncatedInput(FORMAT, "RSRC info section is too small", {
         offset: infoOffset,
         field: "info offset",
@@ -280,24 +281,14 @@ export const parseLabviewRsrc = (
         { offset: infoOffset + 44 },
       );
     const blockInfo = infoOffset + blockInfoOffset;
-    if (!inside(blockInfo, 4, infoEnd))
-      throw truncatedInput(
-        FORMAT,
-        "RSRC block-info list is outside the info section",
-        {
-          offset: blockInfo,
-          field: "block-info offset",
-          extent: extentOf(blockInfo, 4, infoEnd),
-        },
-      );
     const blockInfoBytes = reader.u32(infoOffset + 48);
-    if (blockInfoBytes < 4)
-      throw truncatedInput(FORMAT, "RSRC block-info list declares no records", {
-        offset: infoOffset + 48,
-        field: "block-info bytes",
-        extent: { availableBytes: blockInfoBytes, requiredBytes: 4 },
-      });
     const listEnd = Math.min(infoOffset + blockInfoBytes, infoEnd);
+    if (!inside(blockInfo, 4, listEnd))
+      throw truncatedInput(FORMAT, "truncated RSRC block count", {
+        offset: blockInfo,
+        field: "block count",
+        extent: extentOf(blockInfo, 4, listEnd),
+      });
     const blockCount = reader.u32(blockInfo) + 1;
     const blockHeadersAt = blockInfo + 4;
     const headersEnd = blockHeadersAt + blockCount * BLOCK_HEADER_BYTES;

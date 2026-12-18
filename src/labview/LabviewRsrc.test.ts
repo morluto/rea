@@ -459,14 +459,13 @@ describe("parseLabviewRsrc", () => {
     });
   });
 
-  it("reports data or info ranges past the file end with the failing range and extent", () => {
+  it("reports an info range that extends past the file", () => {
     const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
     const infoOffset = container.readUInt32BE(16);
     const infoBytes = container.readUInt32BE(20);
     container.writeUInt32BE(infoBytes + 10, 20);
     const parsed = parseLabviewRsrc(container);
-    expect(parsed.ok).toBe(false);
-    if (parsed.ok) return;
+    if (parsed.ok) throw new Error("expected a parse refusal");
     expect(parsed.failure.failure).toMatchObject({
       kind: "truncated",
       format: "labview-rsrc",
@@ -477,6 +476,58 @@ describe("parseLabviewRsrc", () => {
         requiredBytes: infoBytes + 10,
       },
     });
+  });
+
+  it("names the overflowing data range when the data and info offsets are equal", () => {
+    const container = singleBlockRsrc("DFDS", [Buffer.from("x")]);
+    const infoOffset = container.readUInt32BE(16);
+    const availableBytes = container.length - infoOffset;
+    container.writeUInt32BE(infoOffset, 24);
+    container.writeUInt32BE(availableBytes + 1, 28);
+    const parsed = parseLabviewRsrc(container);
+    if (parsed.ok) throw new Error("expected a parse refusal");
+    expect(parsed.failure.failure).toMatchObject({
+      kind: "truncated",
+      offset: infoOffset,
+      field: "data offset",
+      extent: { availableBytes, requiredBytes: availableBytes + 1 },
+    });
+  });
+
+  it.each([
+    [3, 0],
+    [54, 2],
+  ])(
+    "reports the block count's extent for list end %i",
+    (listBytes, availableBytes) => {
+      const container = singleBlockRsrc("DFDS", [Buffer.from("x")]);
+      const infoOffset = container.readUInt32BE(16);
+      const blockInfo = infoOffset + container.readUInt32BE(infoOffset + 44);
+      container.writeUInt32BE(listBytes, infoOffset + 48);
+      const origin = 8192;
+      const parsed = parseLabviewRsrc(container, origin);
+      if (parsed.ok) throw new Error("expected a parse refusal");
+      expect(parsed.failure.failure).toMatchObject({
+        kind: "truncated",
+        offset: origin + blockInfo,
+        field: "block count",
+        extent: { availableBytes, requiredBytes: 4 },
+      });
+    },
+  );
+
+  it("reports a fully contained info range that overlaps the fixed header as malformed", () => {
+    const container = singleBlockRsrc("DFDS", [Buffer.from("x")]);
+    container.writeUInt32BE(0, 16);
+    container.writeUInt32BE(0, 28);
+    const parsed = parseLabviewRsrc(container);
+    if (parsed.ok) throw new Error("expected a parse refusal");
+    expect(parsed.failure.failure).toMatchObject({
+      kind: "malformed",
+      offset: 16,
+      field: "info offset",
+    });
+    expect(parsed.failure.failure).not.toHaveProperty("extent");
   });
 
   it("reports a section-start table cut inside the list with its byte extent", () => {

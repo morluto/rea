@@ -101,9 +101,9 @@ the inventory identifies a block.
   `details.available_bytes` and `details.required_bytes` measured from that
   offset to the enclosing file, info list, or data section. A header cut before
   32 bytes reports `offset: 0`, `field: "header"`; a data or info range past the
-  file reports `data offset` or `info offset`; a section-start table, block
-  header list, section name, or section data extent that does not fit reports
-  its own start offset and the bytes it needs. The reader accepts complete
+  file names the failing range. A short block count, block header list,
+  section-start table, section name, or section data reports its own start
+  offset and the bytes it needs. The reader accepts complete
   artifacts up to 256 MiB. A container
   that exceeds the block, total-section, or directory-walk allowance fails with
   `resource_constraint` rather than returning a partial inventory or a silently
