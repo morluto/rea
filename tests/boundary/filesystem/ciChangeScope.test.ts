@@ -648,16 +648,30 @@ it.for([
   },
 );
 
-it("keeps explicit Apple coverage when a changed test also looks gated", async () => {
+it("uses selected Apple tests only for fast test-only pull requests", async () => {
   const { directory, base } = await fixture();
+  const test = "tests/boundary/filesystem/inesArtifact.test.ts";
+  const source = "src/domain/inesContainer.ts";
   const head = await change(
     directory,
-    ["tests/boundary/filesystem/inesArtifact.test.ts"],
-    'it.skipIf(process.platform === "linux")("runs", () => {});\n',
+    [test],
+    'import "../../../src/domain/inesContainer.js";\nit.skipIf(process.platform === "linux")("runs", () => {});\n',
   );
   expect(await classify(directory, base, head)).toMatchObject({
     apple: true,
     confirmAppleTests: false,
+    appleSuites: ["selected"],
+  });
+  const runtimeHead = await change(directory, [source]);
+  expect(await classify(directory, base, runtimeHead)).toMatchObject({
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected", files: [test] },
+  });
+  expect(
+    await runPlanScript(directory, base, head, { full: true }),
+  ).toMatchObject({
+    appleSuites: ["tests", "formats"],
   });
 });
 
