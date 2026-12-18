@@ -142,7 +142,8 @@ class Node:
         self.attribute_spans = None
         self.children = []
         self.parent = parent
-        self.in_template = (tag == "template" and namespace == "html") or (
+        self.html_template = tag == "template" and namespace == "html"
+        self.in_template = self.html_template or (
             parent is not None and parent.in_template
         )
 
@@ -161,6 +162,7 @@ class Document(HTMLParser):
         self.root.end = self.root.end_start = len(source)
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
+        self.element_nodes, self.dom_stack = [], [self.root]
         self.feed(source)
         self.close()
         if len(self.stack) != 1:
@@ -175,10 +177,18 @@ class Document(HTMLParser):
 
     def _start_tag(self, tag, attrs, *, self_closing):
         namespace = self.elements.start(tag, attrs, self_closing)
+        tracked = (
+            (namespace != "html" and not self_closing)
+            or (namespace == "html" and tag != "template" and tag not in ElementContext.HTML_VOID_ELEMENTS)
+        )
+        remaining = len(self.elements.elements) - int(tracked)
+        while len(self.element_nodes) > remaining:
+            closed = self.element_nodes.pop()
+            del self.dom_stack[self.dom_stack.index(closed):]
         start = self.position()
         raw = self.get_starttag_text()
         node = Node(tag, attrs, start, start + len(raw), self.getpos()[0],
-                    parent=self.stack[-1], namespace=namespace)
+                    parent=self.dom_stack[-1], namespace=namespace)
         if self.track_attribute_spans and attrs:
             node.attribute_spans = {}
             cursor = tagfind_tolerant.match(raw, 1).end()
@@ -201,6 +211,10 @@ class Document(HTMLParser):
         self.nodes.append(node)
         if namespace != "html" or tag not in ElementContext.HTML_VOID_ELEMENTS:
             self.stack.append(node)
+            if namespace == "html" or not self_closing:
+                self.dom_stack.append(node)
+        if tracked:
+            self.element_nodes.append(node)
         return namespace
 
     def handle_startendtag(self, tag, attrs):
@@ -218,6 +232,10 @@ class Document(HTMLParser):
         node = self.stack.pop()
         node.end_start = self.position()
         node.end = self.source.index(">", node.end_start) + 1
+        if self.element_nodes and self.element_nodes[-1] is node:
+            self.element_nodes.pop()
+        if self.dom_stack[-1] is node:
+            self.dom_stack.pop()
 
     def handle_data(self, data):
         self.stack[-1].children.append((self.position(), self.position() + len(data)))

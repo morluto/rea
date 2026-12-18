@@ -653,5 +653,45 @@ class WebsiteValuelessReferenceChecks(unittest.TestCase):
                 self.assertIn('<a href="">Current page</a>', output)
 
 
+class WebsiteTranslationNamespaceChecks(unittest.TestCase):
+    def test_html_breakout_from_foreign_content_keeps_live_text_translatable(self):
+        for namespace, content in (
+            ("svg", '<svg><p>Live text</p><img alt="Live label"></svg>'),
+            ("math", '<math><p>Live text</p><img alt="Live label"></math>'),
+        ):
+            source = f"<main>{content}</main>"
+            messages = {("page:guide", "Live text"): "Texte en direct"}
+            with self.subTest(namespace=namespace):
+                self.assertEqual(
+                    [(context, text) for context, text, *_ in I18N.prose_units(source, "guide")],
+                    [("page:guide", "Live text")],
+                )
+                self.assertEqual(
+                    [text for _, text, *_ in I18N.attribute_units(source, "guide")],
+                    ["Live label"],
+                )
+                self.assertEqual(
+                    I18N.render_prose(source, "guide", messages),
+                    f"<main>{content.replace('Live text', 'Texte en direct')}</main>",
+                )
+                self.assertEqual(
+                    I18N.render_attributes(
+                        source, "guide", {("page:guide", "Live label"): "Étiquette visible"},
+                    ),
+                    f"<main>{content.replace('Live label', 'Étiquette visible')}</main>",
+                )
+
+    def test_protected_foreign_content_stays_excluded_after_html_breakout(self):
+        source = (
+            '<main><svg><p>Live text</p><svg><text>Diagram label</text>'
+            '<title>Icon title</title><foreignObject><p>Foreign HTML</p></foreignObject>'
+            '</svg><p>After nested SVG</p></svg></main>'
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide")],
+            ["Live text", "After nested SVG"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
