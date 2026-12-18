@@ -102,14 +102,15 @@ def localized_figure_path(relative, code):
     return Path("assets/localized") / code / relative.relative_to("assets")
 
 
-def language_markup(root, relative, code="en", available=None, suggestions=None):
+def language_markup(root, relative, code="en", available=None, suggestions=None, *, inventory=None):
     """Render a keyboard-accessible same-page selector and reciprocal hreflang links.
 
     Suggestions map a language code to its own offer and dismiss labels; the
     browser-language offer reads them from the selector's translated choices.
     """
     from website import SITE_ORIGIN, page_route
-    inventory = languages(root)
+    if inventory is None:
+        inventory = languages(root)
     available = set(available) if available is not None else {item["code"] for item in inventory}
     current = next(item for item in inventory if item["code"] == code)
     route = page_route(Path("."), Path(".") / relative)
@@ -600,9 +601,9 @@ class LanguageDocument(Document):
             self.markers.append((marker, start))
 
 
-def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content=""):
+def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
-    selector, alternates = language_markup(root, relative, code, available, suggestions)
+    selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
     picker = next(node for node in document.nodes if node.tag == "details" and node.attrs.get("class") == "language-picker")
     edits = [(picker.start, picker.end, selector)]
@@ -671,7 +672,7 @@ def render_attributes(source, relative, messages):
     return apply_edits(source, replacements)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels):
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
     site = root / "website/public"
@@ -693,7 +694,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
             f'<noscript><link rel="stylesheet" href="{href}" /></noscript>\n  '
         )
     content = f'{font_stylesheet}<script id="website-messages" type="application/json">{payload}</script>\n  '
-    return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content)
+    return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content, inventory=inventory)
 
 
 def required_messages(root, path, template, *, runtime_labels=None):
@@ -728,7 +729,7 @@ def page_requirements(root, path, template, *, runtime_labels=None, units=None):
     return required, runtime_labels
 
 
-def render_fallback(root, path, language, page_languages, messages, suggestions=None):
+def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None):
     """Expose a clear English fallback instead of a stale or partially translated article."""
     relative = path.relative_to(root / "website/public").as_posix()
     code = language["code"]
@@ -736,7 +737,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     source = rewrite_edition_tags(root, path, source, language)
     source = replace_language_markup(
         source, root, relative, code, page_languages, suggestions,
-        head_content='<meta name="robots" content="noindex, follow" />\n  ',
+        inventory=inventory, head_content='<meta name="robots" content="noindex, follow" />\n  ',
     )
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
@@ -781,7 +782,7 @@ def build_translations(root, destination, finalize=None):
         for path in pages:
             relative = path.relative_to(site).as_posix()
             output = staging / relative
-            output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative], suggestions), encoding="utf-8")
+            output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative], suggestions, inventory=inventory), encoding="utf-8")
         figure_sources = {}
         for path in figure_paths:
             source = path.read_text(encoding="utf-8")
@@ -807,9 +808,9 @@ def build_translations(root, destination, finalize=None):
                 output = staging / localized_path(relative, language["code"])
                 output.parent.mkdir(parents=True, exist_ok=True)
                 rendered = (
-                    render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions, runtime_labels=runtime_labels[path])
+                    render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions, runtime_labels=runtime_labels[path], inventory=inventory)
                     if relative in available
-                    else render_fallback(root, path, language, page_languages[relative], messages, suggestions)
+                    else render_fallback(root, path, language, page_languages[relative], messages, suggestions, inventory=inventory)
                 )
                 output.write_text(rendered, encoding="utf-8")
             fallback_count = len(pages) - len(available)

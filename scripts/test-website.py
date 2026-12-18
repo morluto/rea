@@ -1497,6 +1497,30 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
 
+    def test_edition_rendering_reuses_the_build_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<html lang="en"><head></head><body><details class="language-picker"></details>'
+                '<main><p>Guide</p></main></body></html>'
+            )
+            inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "de", "fr")]
+            output = root / "website/_site"
+            with (
+                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "languages", return_value=inventory) as read,
+                patch.object(website_i18n, "checked_catalog", side_effect=[
+                    ({("page:index.html", "Guide"): "Anleitung"}, []), ({}, []),
+                ]),
+            ):
+                build_translations(root, output)
+            self.assertEqual(read.call_count, 1)
+            self.assertIn("Anleitung", (output / "de/index.html").read_text())
+            self.assertIn("translation-notice", (output / "fr/index.html").read_text())
+            self.assertIn('data-language="fr"', (output / "index.html").read_text())
+
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
