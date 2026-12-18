@@ -242,7 +242,11 @@ def link_relations(attributes):
     return (attributes.get("rel") or "").lower().split()
 
 
-class _ElementContext:
+HTML_RAW_TEXT = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "xmp", "iframe", "noembed", "noframes")
+HTML_TEXT_WITH_ENTITIES = ("title", "textarea")
+
+
+class ElementContext:
     FOREIGN_HTML_STARTS = frozenset((
         "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
         "head hr i img li listing menu meta nobr ol p pre ruby s small span strong "
@@ -305,18 +309,15 @@ class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
     HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "script", "style", "template"}
-    TEXT_WITH_ENTITIES = ("title", "textarea")
-    CDATA_CONTENT_ELEMENTS = (
-        *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
-        "xmp", "iframe", "noembed", "noframes",
-    )
+    TEXT_WITH_ENTITIES = HTML_TEXT_WITH_ENTITIES
+    CDATA_CONTENT_ELEMENTS = (*HTML_RAW_TEXT, *TEXT_WITH_ENTITIES)
 
     def __init__(self):
         super().__init__()
         self.in_head = False
         self.body_started = False
         self._templates = []
-        self._elements = _ElementContext()
+        self._elements = ElementContext()
         self.in_title = False
         self.titles = []
         self.head_end_position = None
@@ -330,7 +331,7 @@ class HeadTitleParser(HTMLParser):
     def _start_template_content(self, tag, attrs, self_closing):
         namespace = self._templates[-1].start(tag, attrs, self_closing)
         if namespace == "html" and tag == "template":
-            self._templates.append(_ElementContext())
+            self._templates.append(ElementContext())
         return namespace
 
     def handle_starttag(self, tag, attrs):
@@ -338,13 +339,15 @@ class HeadTitleParser(HTMLParser):
             self._start_template_content(tag, attrs, self_closing=False)
             return
         namespace = self._elements.start(tag, attrs, self_closing=False)
+        if tag == "template" and namespace != "html":
+            return
         if tag == "head" or tag in self.HEAD_CONTENT:
             if not self.body_started and self.head_end_position is None:
                 self.in_head = True
         elif tag != "html" and not self.body_started:
             self._start_body()
-        if namespace == "html" and tag == "template":
-            self._templates.append(_ElementContext())
+        if tag == "template":
+            self._templates.append(ElementContext())
             return
         if self.in_head and tag == "title":
             self.in_title = True
@@ -357,14 +360,13 @@ class HeadTitleParser(HTMLParser):
             namespace = self._start_template_content(tag, attrs, self_closing=True)
             if namespace == "html" and tag in self.CDATA_CONTENT_ELEMENTS:
                 self.set_cdata_mode(tag)
-        elif tag == "template" and self._elements.namespace_for(tag, attrs) == "html":
-            self.handle_starttag(tag, attrs)
         elif (
-            tag in self.CDATA_CONTENT_ELEMENTS
+            (tag == "template" or tag in self.CDATA_CONTENT_ELEMENTS)
             and self._elements.namespace_for(tag, attrs) == "html"
         ):
             self.handle_starttag(tag, attrs)
-            self.set_cdata_mode(tag)
+            if tag != "template":
+                self.set_cdata_mode(tag)
         else:
             super().handle_startendtag(tag, attrs)
 
