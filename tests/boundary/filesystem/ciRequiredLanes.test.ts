@@ -1457,6 +1457,12 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     );
   const broad = { ...ran, "test-source": "success", "test-shard": "skipped" };
   await expect(
+    gate(
+      { ...applePlan, test_mode: "full" },
+      { ...broad, build: portableBuild, "test-shard-broad": "success" },
+    ),
+  ).resolves.toMatchObject({ stderr: "" });
+  await expect(
     gate({ test_mode: "full" }, { ...broad, "test-shard-broad": "success" }),
   ).resolves.toMatchObject({ stderr: "" });
   await expect(

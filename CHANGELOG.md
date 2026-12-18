@@ -106,6 +106,8 @@
 
 ### Changes
 
+- Confirm macOS test gates before starting Apple jobs when a pull request falls back to the full portable suite.
+
 - Reduce work when suggesting corrections for unknown CLI commands and client names.
 
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.

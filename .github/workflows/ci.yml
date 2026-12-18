@@ -97,6 +97,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      apple_test_selection: ${{ steps.plan.outputs.apple_test_selection }}
       apple_suites: ${{ steps.plan.outputs.apple_suites }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -574,7 +575,7 @@ jobs:
         id: apple-tests
         if: needs.changes.outputs.confirm_apple_tests == 'true'
         env:
-          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.apple_test_selection }}
         run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
       - name: Confirm affected Windows x64 tests
         if: needs.changes.outputs.windows_test_candidates != ''

@@ -612,7 +612,7 @@ it.for([
     const head = await change(directory, [test], source);
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      confirmAppleTests: apple,
+      appleTestFiles: apple ? [test] : [],
     });
   },
 );
@@ -642,7 +642,7 @@ it.for([
     const head = await change(directory, [source], "changed\n");
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      confirmAppleTests: apple,
+      appleTestFiles: files.filter((_, index) => tests[index] === macOSTest),
       testSelection: { mode: "selected", files },
     });
   },
@@ -666,10 +666,59 @@ it.for([
     const head = await change(directory, [source], "changed\n");
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      confirmAppleTests: apple,
+      appleTestFiles: apple ? [test] : [],
       runtime: true,
       testSelection: { mode: "selected", files: [test] },
     });
+  },
+);
+
+it.for([
+  [`const example = '${macOSTest}';`, false],
+  [macOSTest, true],
+] as const)(
+  "confirms changed macOS candidates even when the portable plan is full: %j",
+  async ([body, gated]) => {
+    const { directory, base } = await fixture();
+    await change(directory, [".github/workflows/ci.yml"]);
+    const test = "tests/boundary/filesystem/changedGate.test.ts";
+    const head = await change(directory, [test], body);
+    const scopes = await runPlanScript(directory, base, head);
+    expect(scopes).toMatchObject({
+      apple: true,
+      appleTestFiles: [test],
+      testSelection: { mode: "full" },
+    });
+    const outputs = Object.fromEntries(
+      (await readFile(join(directory, "scope-output"), "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => [
+          line.slice(0, line.indexOf("=")),
+          line.slice(line.indexOf("=") + 1),
+        ]),
+    );
+    expect(outputs.confirm_apple_tests).toBe("true");
+    const result = await execFileAsync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL(
+            "../../../scripts/ci/darwin-gated-tests.mjs",
+            import.meta.url,
+          ),
+        ),
+        "--confirm-selected",
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...workflowFixtureEnvironment(),
+          CI_TEST_SELECTION: outputs.apple_test_selection,
+        },
+      },
+    );
+    expect(result.stdout).toBe(`apple=${gated}\n`);
   },
 );
 
@@ -740,7 +789,7 @@ it("uses selected Apple tests only for fast test-only pull requests", async () =
   );
   expect(await classify(directory, base, head)).toMatchObject({
     apple: true,
-    confirmAppleTests: false,
+    appleTestFiles: [],
     appleSuites: ["selected"],
   });
   const runtimeHead = await change(directory, [source]);
