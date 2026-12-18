@@ -275,7 +275,6 @@ class HeadTitleParser(HTMLParser):
             self.handle_head_tag(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
-        # HTML ignores the self-closing flag on a template start tag.
         if tag == "template":
             self.handle_starttag(tag, attrs)
         else:
