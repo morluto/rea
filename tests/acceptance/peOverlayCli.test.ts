@@ -131,6 +131,70 @@ cliTest("reports PE overlay ranges through the CLI", async ({ cli }) => {
   expect(JSON.stringify(past.json)).toContain("section index 1");
 });
 
+cliTest(
+  "reports PE overlay section and SizeOfHeaders truncation extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pe-overlay-truncated-");
+    const sectionPath = join(root, "section.exe");
+    await writeFile(
+      sectionPath,
+      peOverlayImage({
+        fileSize: 0x300,
+        sections: [
+          { name: ".text", rawOffset: 0x200, rawSize: 0x100 },
+          { name: ".data", rawOffset: 0x400, rawSize: 0x100 },
+        ],
+      }),
+    );
+    const section = await cli.run({
+      arguments: ["inspect-pe-overlay", sectionPath, "--json"],
+    });
+    expect(section.exitCode, section.stderr).toBe(1);
+    expect(section.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_pe_overlay",
+        path: sectionPath,
+        failure_kind: "truncated",
+        format: "pe",
+        offset: 0x400,
+        field: "section[1].PointerToRawData",
+        available_bytes: 0,
+        required_bytes: 0x100,
+      },
+    });
+
+    const headersPath = join(root, "headers.exe");
+    const headersBytes = peOverlayImage({
+      sizeOfHeaders: 0x200,
+      sections: [{ name: ".text", rawOffset: 0x200, rawSize: 0x200 }],
+    });
+    headersBytes.writeUInt32LE(0x500, 0x98 + 60);
+    await writeFile(headersPath, headersBytes);
+    const headers = await cli.run({
+      arguments: ["inspect-pe-overlay", headersPath, "--json"],
+    });
+    expect(headers.exitCode, headers.stderr).toBe(1);
+    expect(headers.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_pe_overlay",
+        path: headersPath,
+        failure_kind: "truncated",
+        format: "pe",
+        offset: 0,
+        field: "SizeOfHeaders",
+        available_bytes: 0x400,
+        required_bytes: 0x500,
+      },
+    });
+  },
+);
+
 cliTest.for([1, 9])(
   "keeps the full overlay when the security directory declares %i bytes",
   async (size, { cli }) => {

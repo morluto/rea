@@ -60,9 +60,14 @@ The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB); a larger
 file fails. The entropy window is fixed. Raw ranges are bounds-checked only for
 sections that move the image end. When such a section's
 `PointerToRawData + SizeOfRawData` leaves the file, or `SizeOfHeaders` exceeds
-the file size, the inspection fails without a partial report, and a section
-failure names that section's index. Zero-size and uninitialized-only sections
-are listed as declared without that check, so a successful report does not
-mean every declared raw range lies inside the file.
+the file size, the inspection fails without a partial report. The refusal carries
+`details.failure_kind: "truncated"`, `details.format: "pe"`, and byte extent
+fields: a section failure reports `offset` and `field` as
+`section[<index>].PointerToRawData` with `available_bytes` from that raw offset
+to the file end and `required_bytes` equal to `SizeOfRawData`; a `SizeOfHeaders`
+failure reports `offset: 0`, `field: "SizeOfHeaders"`, `available_bytes` equal
+to the file size and `required_bytes` equal to `SizeOfHeaders`. Zero-size and
+uninitialized-only sections are listed as declared without that check, so a
+successful report does not mean every declared raw range lies inside the file.
 
 Layout reference: [Microsoft PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
