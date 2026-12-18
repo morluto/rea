@@ -106,6 +106,8 @@
 
 - Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
 
+- Speed up tab completion after a command name by loading only its command group. Keep the full command list when completing the name itself.
+
 - Generate shell completion scripts and show `rea completions --help` without loading unrelated CLI commands.
 
 ### Fixes
