@@ -281,6 +281,7 @@
 * **ci:** stop retention on conflicting cache IDs across families ([#20580](https://github.com/morluto/rea/issues/20580)) ([0e5b48b](https://github.com/morluto/rea/commit/0e5b48bceef2180f834d7e04e3face5d02fa10c8))
 * **ci:** stop timing history requests after GitHub rate limits ([#20806](https://github.com/morluto/rea/issues/20806)) ([7567d93](https://github.com/morluto/rea/commit/7567d938be714d42dd1c974d899829f0247b1919))
 * **ci:** switch Ubuntu mirrors after a MinGW download timeout ([#20133](https://github.com/morluto/rea/issues/20133)) ([5e3c3e7](https://github.com/morluto/rea/commit/5e3c3e7d0bb85d2ff8880c62e80f4567beeec1e0))
+* **ci:** verify compact PR base repositories in failure attribution ([#20805](https://github.com/morluto/rea/issues/20805)) ([942203e](https://github.com/morluto/rea/commit/942203e0b53a76bc14f794e93cddf684d37160d0))
 * **ci:** verify live attempt jobs before attributing failures ([#19807](https://github.com/morluto/rea/issues/19807)) ([838d609](https://github.com/morluto/rea/commit/838d6098962e0b54e6e25f93881e18f2c1159cdb))
 * **ci:** verify Windows coverage for all-skipped portable test selections ([#19389](https://github.com/morluto/rea/issues/19389)) ([90bfd69](https://github.com/morluto/rea/commit/90bfd699bf8d99b5a4f610979ec675002e2bef49))
 * **cli:** accept spaces between output selectors ([#20490](https://github.com/morluto/rea/issues/20490)) ([6ebd595](https://github.com/morluto/rea/commit/6ebd595535206a252a99e986cd3cdd4f2365c140))
