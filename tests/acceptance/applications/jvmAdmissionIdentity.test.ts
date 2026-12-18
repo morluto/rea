@@ -8,6 +8,7 @@ import {
 } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { jvmMemberResultSchema } from "../../../src/domain/java/jvmMembers.js";
 
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/java/jvmClassFile.js";
 import {
@@ -144,6 +145,111 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
+    }
+  },
+);
+
+cliTest.skipIf(realFixtureRoot === undefined)(
+  "checks the generic relay body and the lambda reference across javac releases",
+  async ({ cli }) => {
+    const { call } = await connectLocalToolsMcp();
+    const descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;";
+    const expected = Buffer.from([0x2b, 0xb0]);
+    for (const release of await javacReleases(realFixtureRoot!)) {
+      const path = join(
+        realFixtureRoot!,
+        String(release),
+        "fixtures",
+        "Probe.class",
+      );
+      const bytes = await readFile(path);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      await callOk(call, "open_binary", { path });
+      const page = (value: unknown) => {
+        const evidence = parseEvidence(value);
+        expect(evidence.subject).toMatchObject({
+          identity: { format: "jvm-class", sha256 },
+        });
+        return jvmMemberResultSchema.parse(evidence.normalized_result);
+      };
+      const compare = async (
+        table: "methods" | "references",
+        filters: Record<string, string | boolean>,
+        ...flags: string[]
+      ) => {
+        const reply = await callOk(call, "inspect_jvm_members", {
+          table,
+          ...filters,
+        });
+        const listed = await cli.run({
+          arguments: [
+            "inspect-jvm-members",
+            path,
+            "--table",
+            table,
+            ...flags,
+            "--json",
+          ],
+        });
+        expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
+        const result = page(reply.structuredContent);
+        expect(page(listed.json)).toEqual(result);
+        expect(result).toMatchObject({
+          table,
+          internal_name: "fixtures/Probe",
+          limitations: [],
+          coverage: { total: 1, exhausted: true },
+        });
+        return result;
+      };
+      const relay = await compare(
+        "methods",
+        { name: "relay", descriptor, include_bytecode: true },
+        "--name",
+        "relay",
+        "--descriptor",
+        descriptor,
+        "--include-bytecode",
+      );
+      expect(relay).toMatchObject({
+        items: [
+          {
+            name: "relay",
+            descriptor,
+            bytecode: {
+              status: "present",
+              bytes_hex: "2bb0",
+              byte_length: 2,
+              sha256: createHash("sha256").update(expected).digest("hex"),
+            },
+          },
+        ],
+      });
+      if (relay.table !== "methods") throw new Error("Missing method page");
+      const body = relay.items[0]!.bytecode;
+      if (body?.status !== "present") throw new Error("Missing relay bytecode");
+      expect(
+        bytes
+          .subarray(body.byte_offset, body.byte_offset + body.byte_length)
+          .equals(expected),
+      ).toBe(true);
+
+      const owner = "java/io/PrintStream";
+      const calls = await compare("references", { owner }, "--owner", owner);
+      expect(calls).toMatchObject({
+        items: [
+          {
+            kind: "method",
+            owner,
+            name: "println",
+            descriptor: "(Ljava/lang/String;)V",
+          },
+        ],
+        filter_coverage: { unresolved: 0 },
+      });
+      expect(bytes[calls.items[0]!.byte_offset]).toBe(10);
+      await callOk(call, "close_binary", {});
+      expect((await readFile(path)).equals(bytes)).toBe(true);
     }
   },
 );
