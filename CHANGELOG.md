@@ -100,6 +100,8 @@
 
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
+- Speed up MCP prompt completion for long lists of retained Evidence IDs.
+
 ### Fixes
 
 - Avoid allocating escaped JSON text beyond the remaining byte budget when measuring long strings in reports and Evidence.
