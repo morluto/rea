@@ -14,6 +14,7 @@ import {
 import { readCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import type { CallToAction } from "../../../src/cli/outputEnvelope.js";
 import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
+import { serveCli } from "./cliServeHarness.js";
 
 const render = (flags: readonly string[], cta?: CallToAction): string => {
   const cli = createCommandCli();
@@ -42,7 +43,7 @@ const cta: CallToAction = {
 };
 
 it("counts the argument failure exactly as it would be printed", () => {
-  for (const format of ["json", "toon", "md"])
+  for (const format of ["json", "yaml", "toon", "md"])
     for (const extra of [[], ["--full-output"]])
       for (const action of [undefined, cta]) {
         const flags = ["--format", format, ...extra];
@@ -65,6 +66,19 @@ it("counts the full-output envelope rather than the bare failure", () => {
     meta: { command: "doctor", duration: "1ms" },
   });
   expect(Number(full)).toBeGreaterThan(Number(bare));
+});
+
+it("counts the emitted YAML argument validation failure", async () => {
+  const args = ["analyze", "--format", "yaml"];
+  const emitted = await serveCli(args);
+  expect(emitted.exitCode).toBe(1);
+  expect(emitted.stdout).toContain("VALIDATION_ERROR");
+
+  const counted = await serveCli([...args, "--token-count"]);
+  expect(counted).toEqual({
+    exitCode: 1,
+    stdout: `${estimateTokenCount(emitted.stdout)}\n`,
+  });
 });
 
 it("keeps JSON Lines argument failures as error records", () => {
