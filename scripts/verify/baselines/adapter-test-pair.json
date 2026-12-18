@@ -25,7 +25,6 @@
   "tests/boundary/cli/managedMemberSummaryCli.test.ts + tests/boundary/mcp/managedMemberSummaryMcp.test.ts": 1,
   "tests/boundary/cli/peSummaryDeliveryCli.test.ts + tests/boundary/mcp/peSummaryDeliveryMcp.test.ts": 1,
   "tests/boundary/cli/rawBinaryCli.test.ts + tests/boundary/mcp/rawBinaryMcp.test.ts": 1,
-  "tests/boundary/cli/reconstructionCoverageCli.test.ts + tests/boundary/mcp/reconstructionCoverageMcp.test.ts": 1,
   "tests/boundary/cli/reconstructionObligationLedgerCli.test.ts + tests/boundary/mcp/reconstructionObligationLedgerMcp.test.ts": 1,
   "tests/boundary/cli/webScriptSelectionCli.test.ts + tests/boundary/mcp/webScriptSelectionMcp.test.ts": 1,
   "tests/boundary/process/processSnapshotCleanupCli.test.ts + tests/process-global/processSnapshotCleanupMcp.test.ts": 1,
