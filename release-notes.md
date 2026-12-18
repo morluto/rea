@@ -755,6 +755,7 @@
 * **website:** load list thumbnails with the page ([#18848](https://github.com/morluto/rea/issues/18848)) ([3ba4be4](https://github.com/morluto/rea/commit/3ba4be43b0ee6eaed271c9f96aa6d3bf0a10adb4))
 * **website:** match lowercase tool acronyms in Turkish guide search ([#20228](https://github.com/morluto/rea/issues/20228)) ([8686596](https://github.com/morluto/rea/commit/86865960f50ea078b79d024e2654c0c196935c81))
 * **website:** preserve combining marks in Markdown heading anchors ([#19687](https://github.com/morluto/rea/issues/19687)) ([905e7c8](https://github.com/morluto/rea/commit/905e7c894304c079ec4963b093bf86cd27827418))
+* **website:** preserve embedded code fences in full-page Markdown ([#20871](https://github.com/morluto/rea/issues/20871)) ([252d651](https://github.com/morluto/rea/commit/252d651d5b25ba09a063343f0ab7efe7015c5837))
 * **website:** preserve Vary on conditional HTML responses ([#19676](https://github.com/morluto/rea/issues/19676)) ([a3b9e1e](https://github.com/morluto/rea/commit/a3b9e1e6133269ed2196d278bb1fcbff67184626))
 * **website:** redirect the bare local preview prefix ([#19577](https://github.com/morluto/rea/issues/19577)) ([a798d6d](https://github.com/morluto/rea/commit/a798d6d3967ffb89831bc6442006ba19f36233dd))
 * **website:** reject computed runtime labels with literal prefixes ([#20930](https://github.com/morluto/rea/issues/20930)) ([c9c005f](https://github.com/morluto/rea/commit/c9c005faddf458584ed2b75242109f31e6fbae8c))
