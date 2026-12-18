@@ -4,6 +4,8 @@
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
+- Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.
@@ -121,6 +123,8 @@
 ### Fixes
 
 - Identify wxapkg files cut after both header marks and report the available and required header bytes. [#21042](https://github.com/morluto/rea/pull/21042). Thanks @XiaoBinGan.
+
+- Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
 - Report exact changes in one-line pseudocode and assembly comparisons even when a busy system delays processing.
 

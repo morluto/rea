@@ -16,7 +16,7 @@ import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 export const LUA_BYTECODE_FORMAT = "lua-bytecode";
 
 const SIGNATURE = [0x1b, 0x4c, 0x75, 0x61] as const;
-export const LUA_BYTECODE_RECOGNITION_BYTES = 5;
+export const LUA_BYTECODE_RECOGNITION_BYTES = SIGNATURE.length;
 const LUAC_DATA = [0x19, 0x93, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 const LUAC_INT = 0x5678n;
 const LUAC_NUM_BITS = 0x4077_2800_0000_0000n; // 370.5 as an IEEE 754 double
@@ -280,7 +280,21 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
       "the bytes do not start with the Lua signature",
       { offset: 0, field: "signature" },
     );
-  const versionByte = bytes[4]!;
+  const versionOffset = SIGNATURE.length;
+  const versionByte = bytes[versionOffset];
+  if (versionByte === undefined)
+    throw truncatedInput(
+      LUA_BYTECODE_FORMAT,
+      "Lua chunk version byte is missing",
+      {
+        offset: versionOffset,
+        field: "version",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: versionOffset + 1,
+        },
+      },
+    );
   const version = VERSIONS[versionByte as keyof typeof VERSIONS] as
     | LuaVersion
     | undefined;
@@ -288,7 +302,7 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     throw unsupportedInput(
       LUA_BYTECODE_FORMAT,
       `Lua bytecode version byte ${hex(versionByte)} is not 5.1-5.4`,
-      { offset: 4, field: "version" },
+      { offset: versionOffset, field: "version" },
     );
   const formatByte = bytes[5];
   if (formatByte === undefined)
