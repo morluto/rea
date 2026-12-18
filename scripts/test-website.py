@@ -748,6 +748,29 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_sync_reuses_templates_and_reloads_edits_on_the_next_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            templates = root / "website/templates"
+            site.mkdir(parents=True)
+            templates.mkdir()
+            regions = ("sharing", "theme", "header", "footer")
+            for name in regions:
+                (templates / f"{name}.html.tmpl").write_text("$title\n")
+            for name in ("First", "Second"):
+                source = f'<head><title>{name}</title><meta name="description" content="Example"></head>\n'
+                for region in regions:
+                    source += f"    <!-- website:{region}:start -->\n    <!-- website:{region}:end -->\n"
+                (site / f"{name}.html").write_text(source)
+            with patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
+                WEBSITE.sync_pages(root)
+                self.assertEqual(sum(call.args[0].parent == templates for call in read.call_args_list), 4)
+            (templates / "header.html.tmpl").write_text("Updated $title\n")
+            WEBSITE.sync_pages(root)
+            for name in ("First", "Second"):
+                self.assertIn(f"Updated {name}", (site / f"{name}.html").read_text())
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
