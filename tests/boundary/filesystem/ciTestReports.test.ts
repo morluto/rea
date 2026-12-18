@@ -776,12 +776,17 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
   const portable = "tests/portable.test.ts";
   const windows = "tests/windows-suite.test.ts";
   const optional = "tests/optional-suite.test.ts";
+  const conditional = "tests/conditional-registration.test.ts";
+  const disabled = "tests/disabled-by-option.test.ts";
+  const todo = "tests/todo-by-option.test.ts";
   await mkdir(join(root, "tests"));
   await writeFile(
     join(root, windows),
     [
       'describe("Windows host", () => {',
-      '  it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+      '  suite("nested Windows tests", { timeout: 1500, skip: false }, () => {',
+      '    it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+      "  });",
       "});",
       "",
     ].join("\n"),
@@ -795,11 +800,30 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
       "",
     ].join("\n"),
   );
+  await writeFile(
+    join(root, conditional),
+    [
+      'describe("conditional registration", () => {',
+      '  if (process.env.OPTIONAL) it.runIf(process.platform === "win32")("if branch", () => {});',
+      '  process.env.OPTIONAL && it.runIf(process.platform === "win32")("logical branch", () => {});',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  for (const [file, option] of [
+    [disabled, "skip"],
+    [todo, "todo"],
+  ] as const) {
+    await writeFile(
+      join(root, file),
+      `describe("disabled", { ${option}: true }, () => { it.runIf(process.platform === "win32")("disabled", () => {}); });`,
+    );
+  }
   const selection = JSON.stringify({
     version: 3,
     mode: "selected",
     reason: "Affected tests: 1 changed",
-    files: [portable, windows, optional],
+    files: [portable, windows, optional, conditional, disabled, todo],
     shards: 1,
   });
   await writeTimingReport(root, {
@@ -809,6 +833,9 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
       { name: portable, durationMs: 1, state: "passed" },
       { name: windows, durationMs: 1, state: "skipped" },
       { name: optional, durationMs: 1, state: "skipped" },
+      { name: conditional, durationMs: 1, state: "skipped" },
+      { name: disabled, durationMs: 1, state: "skipped" },
+      { name: todo, durationMs: 1, state: "skipped" },
     ],
   });
   const inspect = await inventoryReport(root);

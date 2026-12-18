@@ -228,16 +228,37 @@ const isUnconditionalSuiteCallback = (path) => {
     !unconditionalSuiteCallbacks.has(callee.name)
   )
     return false;
-  return call.get("arguments").at(-1) === path;
+  const [, second, third] = call.get("arguments");
+  if (second === path) return third === undefined || third.isNumericLiteral();
+  if (third !== path || !second.isObjectExpression()) return false;
+  return second.get("properties").every((property) => {
+    if (!property.isObjectProperty() || property.node.computed) return false;
+    const key = property.get("key");
+    const name = key.isIdentifier()
+      ? key.node.name
+      : key.isStringLiteral()
+        ? key.node.value
+        : undefined;
+    return (
+      (name !== "skip" && name !== "todo") ||
+      property.get("value").isBooleanLiteral({ value: false })
+    );
+  });
 };
 
 const isInConditionalSuite = (path) => {
-  for (
-    let fn = path.getFunctionParent();
-    fn !== null;
-    fn = fn.getFunctionParent()
-  )
-    if (!isUnconditionalSuiteCallback(fn)) return true;
+  if (path.getFunctionParent() === null) return false;
+  for (let child = path; child.parentPath !== null; child = child.parentPath) {
+    const parent = child.parentPath;
+    if (parent.isFunction() && !isUnconditionalSuiteCallback(parent))
+      return true;
+    if (
+      ((parent.isIfStatement() || parent.isConditionalExpression()) &&
+        child.key !== "test") ||
+      (parent.isLogicalExpression() && child.key === "right")
+    )
+      return true;
+  }
   return false;
 };
 
