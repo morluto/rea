@@ -129,15 +129,13 @@ class HtmlReferences(HeadTitleParser):
             self.h1_count += 1
         super().handle_starttag(tag, attrs)
         if self.in_head:
-            if tag == "link" and attributes.get("rel") == "alternate" and attributes.get("hreflang"):
+            relations = (attributes.get("rel") or "").lower().split() if tag == "link" else []
+            if "alternate" in relations and attributes.get("hreflang"):
                 language = attributes["hreflang"]
                 if language in self.alternates:
                     self.duplicate_ids.append("hreflang:" + language)
                 self.alternates[language] = attributes.get("href") or ""
-            if (
-                tag == "link"
-                and "canonical" in (attributes.get("rel") or "").lower().split()
-            ):
+            if "canonical" in relations:
                 self.canonicals.append(attributes.get("href") or "")
             if tag == "meta":
                 for attribute, collection in (

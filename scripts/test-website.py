@@ -294,6 +294,16 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 class WebsiteSearchChecks(unittest.TestCase):
     """Use authored pages and temporary fixtures to check the publishing boundary."""
 
+    def test_alternate_relation_tokens_reach_reciprocity_checks(self):
+        for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
+            with self.subTest(relations=relations), tempfile.TemporaryDirectory() as directory:
+                page = VERIFY.HtmlReferences()
+                page.feed(f'<html lang="en"><head><link rel="{relations}" hreflang="fr" '
+                          'href="https://rea.tools/fr/"></head></html>')
+                site = Path(directory).resolve()
+                _, errors = VERIFY.check_search_metadata(site, {site / "index.html": page})
+                self.assertIn("index.html: nonreciprocal or nonindexable hreflang: https://rea.tools/fr/", errors)
+
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
