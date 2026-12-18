@@ -245,6 +245,7 @@ class HeadTitleParser(HTMLParser):
         self.in_title = False
         self.titles = []
         self.head_end_position = None
+        self.body_end_position = None
 
     def handle_starttag(self, tag, attrs):
         if tag == "head":
@@ -254,6 +255,8 @@ class HeadTitleParser(HTMLParser):
             self.titles.append("")
 
     def handle_endtag(self, tag):
+        if tag == "body" and self.body_end_position is None:
+            self.body_end_position = self.getpos()
         if tag == "head":
             if self.in_head and self.head_end_position is None:
                 self.head_end_position = self.getpos()
@@ -267,9 +270,16 @@ class HeadTitleParser(HTMLParser):
 
     def head_end_offset(self, source):
         """Locate the first explicit head end tag in the same source."""
-        if self.head_end_position is None:
+        return self.end_offset(source, self.head_end_position)
+
+    def body_end_offset(self, source):
+        return self.end_offset(source, self.body_end_position)
+
+    @staticmethod
+    def end_offset(source, position):
+        if position is None:
             return None
-        line, column = self.head_end_position
+        line, column = position
         preceding = source.split("\n", line - 1)[:-1]
         return sum(len(part) + 1 for part in preceding) + column
 

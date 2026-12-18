@@ -46,6 +46,22 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_section_payload_ignores_body_examples_in_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            script = '<script>const example = "</body>";</script>'
+            page.write_text('<html><head>' + script + '</head>\n<body><main><h1>Demo</h1>'
+                            '<section class="article-section" id="a"><h2>A</h2><p>Text</p></section>'
+                            '</main></BODY></html>')
+            prepare_markdown(site)
+            output = page.read_text()
+            self.assertIn(script, output)
+            body = BeautifulSoup(output, "html.parser").body
+            payload = body.find(id="section-markdown")
+            self.assertIn("Text", json.loads(payload.string)["a"])
+
     def test_copyable_sections_preserve_code_and_link_to_the_localized_source(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
