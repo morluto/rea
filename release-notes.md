@@ -475,6 +475,7 @@
 * **javascript:** bound source-to-bundle view pages by bytes ([#19046](https://github.com/morluto/rea/issues/19046)) ([0ec93e1](https://github.com/morluto/rea/commit/0ec93e1a65f32e27864e8089698ced2e4bce80bd))
 * **javascript:** close recursive call cycles in member mutation analysis ([af2de07](https://github.com/morluto/rea/commit/af2de073f433c303d09723d376bd3427bb942d15))
 * **javascript:** explain manual recovery on unsupported hosts ([#11750](https://github.com/morluto/rea/issues/11750)) ([0635a23](https://github.com/morluto/rea/commit/0635a2301e865102bf11a9455aa83f5724a3324d))
+* **javascript:** explain semantic trace queries and unmatched seeds ([#20787](https://github.com/morluto/rea/issues/20787)) ([36a853a](https://github.com/morluto/rea/commit/36a853a48c3dd04c4b476b2f79e0108c778a1bc7))
 * **javascript:** invalidate the CommonJS loader after getter exposure ([#15021](https://github.com/morluto/rea/issues/15021)) ([efd329d](https://github.com/morluto/rea/commit/efd329d298272b214785ec25f8ebb300a9c7e6f0))
 * **javascript:** keep bound keyed-collection lookups out of endpoints ([#19543](https://github.com/morluto/rea/issues/19543)) ([d6384d0](https://github.com/morluto/rea/commit/d6384d0cd73913b2ccf42700b68ccf4e2ec48bea))
 * **javascript:** keep keyed-collection lookups after entry calls out of endpoints ([#20198](https://github.com/morluto/rea/issues/20198)) ([3e4b15c](https://github.com/morluto/rea/commit/3e4b15c4dee2bda5ad8407034fdfdc5043b85cd4))
