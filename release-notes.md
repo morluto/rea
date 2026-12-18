@@ -1659,6 +1659,7 @@
 * **getting-started:** describe a temporary MCP session and its cleanup ([#15062](https://github.com/morluto/rea/issues/15062)) ([3ee4fd7](https://github.com/morluto/rea/commit/3ee4fd7e71c122760a9756c97a08d45f1880fe9f))
 * **ghidra-dos:** note overlay and disk-image coverage boundary ([#19332](https://github.com/morluto/rea/issues/19332)) ([8c3ef10](https://github.com/morluto/rea/commit/8c3ef10bfe5e847818ac017f02c45dc3536bf6c2))
 * **ghidra:** correct the decompile-timeout lane's fixture and settings ([#19020](https://github.com/morluto/rea/issues/19020)) ([3b1f049](https://github.com/morluto/rea/commit/3b1f04906a0bdd2373a78663bd7dcefa5acfca96))
+* **ghidra:** distinguish recorded calls from target discovery ([#20705](https://github.com/morluto/rea/issues/20705)) ([95cbb9b](https://github.com/morluto/rea/commit/95cbb9bbcb3ff921ea72938c0cbdd0d1c794f0fd))
 * **ghidra:** explain Mach-O recovery on Windows ([#14097](https://github.com/morluto/rea/issues/14097)) ([9f5c89c](https://github.com/morluto/rea/commit/9f5c89c85d3c8ed9ec0b6c0970117b23b704faed))
 * **ghidra:** explain when switching files discards DOS annotations ([#20527](https://github.com/morluto/rea/issues/20527)) ([fd874ae](https://github.com/morluto/rea/commit/fd874aea83c0021ce4b9424ccdffdb7d4c43f97f))
 * **go:** identify the source Evidence for retained dependency views ([#20673](https://github.com/morluto/rea/issues/20673)) ([746923f](https://github.com/morluto/rea/commit/746923f90724dbf10600be3fb6c00e3d18701807))
