@@ -211,8 +211,7 @@ class Document(HTMLParser):
                 return
             if tag in TEXT_ELEMENTS:
                 self.set_cdata_mode(tag)
-                return
-            self.elements.end(tag)
+            return
         self.stack.pop()
 
     def handle_endtag(self, tag):
