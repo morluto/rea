@@ -1026,6 +1026,7 @@
 * **ci:** reuse immutable blob reads across failure comparisons ([#20618](https://github.com/morluto/rea/issues/20618)) ([6d63005](https://github.com/morluto/rea/commit/6d6300523bacf0a43b214b8181097d9e03aa16b5))
 * **ci:** reuse mergeability from verified PR head queries ([#20726](https://github.com/morluto/rea/issues/20726)) ([d93a9a4](https://github.com/morluto/rea/commit/d93a9a462b0c976f5762bda535d5fb7d2d5462dc))
 * **ci:** reuse the package build for Inspector verification ([#19351](https://github.com/morluto/rea/issues/19351)) ([22f3292](https://github.com/morluto/rea/commit/22f3292724fdc3f0011ceadfdda230f961cbdb59))
+* **ci:** reuse the packaged process helper in Apple tests ([#21164](https://github.com/morluto/rea/issues/21164)) ([74db565](https://github.com/morluto/rea/commit/74db56554562794ed3051e3333a653d249f22989))
 * **ci:** reuse timing history from verified portable jobs ([#20656](https://github.com/morluto/rea/issues/20656)) ([dbe769f](https://github.com/morluto/rea/commit/dbe769f04511248dca3c95008c2d237d1354e0ad))
 * **ci:** run affected Apple tests for test-only pull requests ([#20779](https://github.com/morluto/rea/issues/20779)) ([fe43bca](https://github.com/morluto/rea/commit/fe43bca4f833603dde3ed9f8da2d7f12b7a664fa))
 * **ci:** run agentenv verification on Linux ARM64 ([#20374](https://github.com/morluto/rea/issues/20374)) ([150b492](https://github.com/morluto/rea/commit/150b4921c81f8f2f0068ccd6d382e05e3fc5dafb))
