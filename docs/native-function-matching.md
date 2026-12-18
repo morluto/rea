@@ -156,19 +156,21 @@ when it fits the default 32,768-byte agent result budget. A larger inventory
 prints a retained summary with `delivery` metadata instead of the complete
 rows, so the default output is not always a matchable inventory.
 
-Use that summary's `normalized_result.parent_evidence_id` as the
-`retained-evidence` reference, or follow `delivery.next` with
-`rea inspect-analysis-view` to page the complete retained record. When the
-summary also exceeds the budget, the CLI omits the summary and keeps the
-delivery facts. Selecting `--detail complete` prints the complete Evidence
-inline regardless of the budget, which the request can then carry as `left` or
-`right`. The explicit `--detail summary --evidence_output FILE` form saves the
-same complete inventory as a portable bundle for matching. The MCP
-`list_procedures` call uses the same budgeted default when `detail` is omitted.
-Its summary is not itself an inventory for matching: pass the parent ID above as
-a retained reference, or request `detail: "complete"` for the full rows. A
-retaining session keeps the complete inventory for paging when the summary
-exceeds the budget.
+For a budgeted CLI result with `delivery.next`, use `delivery.evidence_id`
+as the `retained-evidence` reference and pass the bundle at
+`delivery.next.arguments.source.path` with `--source-bundle`. Follow
+`delivery.next` with `rea inspect-analysis-view` to page that record. If the
+summary also exceeds the budget, the CLI keeps the delivery facts and omits the
+summary. If the CLI could not save the bundle, rerun with
+`--detail summary --evidence_output FILE` for a portable bundle or with
+`--detail complete` to supply the complete Evidence inline as `left` or
+`right`.
+
+MCP applies the same budget when `detail` is omitted and the session can retain
+and page the result. Use `delivery.evidence_id` as a retained reference in that
+session, or request `detail: "complete"` for the full rows. When MCP withholds
+an over-budget summary, the complete inventory stays in the session and the
+error includes its paging request.
 
 `source_bundle` resolves exact references from authenticated local bundles.
 Default summary requires `evidence_output`, retaining full matching Evidence and
