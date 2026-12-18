@@ -1957,6 +1957,7 @@
 * **python-pyc:** mark the CLI and MCP boundary suites as distinct adapters ([#20778](https://github.com/morluto/rea/issues/20778)) ([74f3eb2](https://github.com/morluto/rea/commit/74f3eb2fbc3d22905de65d4a50e6bfa58a20b718))
 * **python:** reuse wheel RECORD mismatch parity coverage ([#20614](https://github.com/morluto/rea/issues/20614)) ([effb0e7](https://github.com/morluto/rea/commit/effb0e75e33c70c41228d662bfaefa1062e72a4f))
 * **raw-binary:** mark the CLI and MCP boundary suites as distinct adapters ([#20773](https://github.com/morluto/rea/issues/20773)) ([c658dfa](https://github.com/morluto/rea/commit/c658dfa00c6f1b7d732ff00c3e74e8a5ea8f0b7a))
+* **reconstruction:** compare boundary identifier errors across adapters ([#20734](https://github.com/morluto/rea/issues/20734)) ([367f0e1](https://github.com/morluto/rea/commit/367f0e1bad7a485c496e12e9dc28baf7d733d891))
 * **reconstruction:** reuse the file target fixture helper ([#18801](https://github.com/morluto/rea/issues/18801)) ([6142486](https://github.com/morluto/rea/commit/61424864292d23774110daad78f33c3118dd5de0))
 * **release:** check editorial step ordering rather than its index ([#19467](https://github.com/morluto/rea/issues/19467)) ([951af14](https://github.com/morluto/rea/commit/951af14fc4b4b0762e859fc4692dad51ec39b576))
 * **release:** check publication gates after cancellation or a failed prerequisite ([#19647](https://github.com/morluto/rea/issues/19647)) ([f9b7958](https://github.com/morluto/rea/commit/f9b7958ab125e2fda820e204849ee4ca94c058c2))
