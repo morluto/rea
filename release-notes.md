@@ -1705,6 +1705,7 @@
 * **cli:** include Evidence output in artifact summary examples ([#15697](https://github.com/morluto/rea/issues/15697)) ([f7439f8](https://github.com/morluto/rea/commit/f7439f845579ffccc3c9884bd8d3c3e14e5146e6))
 * **cli:** save complete Evidence for reuse across commands ([#20478](https://github.com/morluto/rea/issues/20478)) ([e7ae45f](https://github.com/morluto/rea/commit/e7ae45f74212e3186d11ac6966d01c52524b6029))
 * **cli:** show supported version formats and how to export a TSV row ([#20623](https://github.com/morluto/rea/issues/20623)) ([76963b0](https://github.com/morluto/rea/commit/76963b073bf87fd5cd6ccd0daec8eefe1a738e11))
+* **cli:** state budgeted delivery for binary layout and endpoint comparison ([#20863](https://github.com/morluto/rea/issues/20863)) ([319d805](https://github.com/morluto/rea/commit/319d8050a6a71c296dba1b130607b7b75a36a1b9))
 * **cli:** state budgeted delivery for desktop, Android and Playwright ([#20670](https://github.com/morluto/rea/issues/20670)) ([533bcd1](https://github.com/morluto/rea/commit/533bcd124134e22c873af902533daaaba87324dc))
 * **cli:** state budgeted delivery for omitted detail in nine guides ([#20683](https://github.com/morluto/rea/issues/20683)) ([cc82530](https://github.com/morluto/rea/commit/cc825308d008f71ea43582912489217d7bd8051a))
 * **cli:** state budgeted delivery for web captures and WASM ([#20675](https://github.com/morluto/rea/issues/20675)) ([61eab3d](https://github.com/morluto/rea/commit/61eab3d0ac106edf94cecd4cc973ffcaaf1f2873))
