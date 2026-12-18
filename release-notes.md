@@ -990,6 +990,7 @@
 * **javascript:** skip primitive leaves in returned array traversal ([#19869](https://github.com/morluto/rea/issues/19869)) ([bd6168f](https://github.com/morluto/rea/commit/bd6168f4f442a1fa64f1719bd903a5107679c776))
 * **javascript:** validate result evidence links in a single envelope pass ([#19891](https://github.com/morluto/rea/issues/19891)) ([7b7e91c](https://github.com/morluto/rea/commit/7b7e91cf5af67ae0bd66a6bec6348c2e7792ef2c))
 * **json-pointer:** skip replacement when no escape appears ([#20593](https://github.com/morluto/rea/issues/20593)) ([1bf6511](https://github.com/morluto/rea/commit/1bf65110118653eccbdb95e07dc73f6e772830e5))
+* **json:** keep multiline text in bounded sizing chunks ([#20709](https://github.com/morluto/rea/issues/20709)) ([90adef6](https://github.com/morluto/rea/commit/90adef6636a590178b4ee04e9afa1af186b6c2c7))
 * **json:** reuse encoded keys across object rows ([#19586](https://github.com/morluto/rea/issues/19586)) ([b081472](https://github.com/morluto/rea/commit/b081472df7de5042edb6292d5efa7367db98e84b))
 * **json:** size escaped strings in bounded chunks ([#20122](https://github.com/morluto/rea/issues/20122)) ([7355501](https://github.com/morluto/rea/commit/73555012ef9f794f2b36ce8e7a335fbb4fd614b0))
 * **json:** skip sorting keys already in canonical order ([#20174](https://github.com/morluto/rea/issues/20174)) ([2c1f16a](https://github.com/morluto/rea/commit/2c1f16afc74fb4e29eb3899ba3127c3409aa0dc6))
