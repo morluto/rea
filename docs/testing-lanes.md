@@ -866,9 +866,12 @@ from the same repository's trusted CI workflow on its default branch (full
 qualification requires `ci-full-qualification-v1`; fast sweeps accept either
 `ci-full-qualification-v1` or `ci-fast-sweep-v1`). Both the
 receipt and original workflow run must be less than 24 hours old, so retrying an
-old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain proof runs full
-validation; API lookup failure also runs full. Lookups examine at most 100 named
-receipts and three candidate runs within a 20-second budget. Reused runs select
+old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain
+proof runs full validation. API lookup failure also runs full validation.
+The lookup reads up to 100 artifacts per page and verifies up to three matching
+candidate runs per receipt name within a shared 20-second deadline. Paging stops
+when a receipt is verified, the candidate limit is reached, or the listing ends
+with a short page or the reported total. Reused runs select
 no validation lanes, identify the original run, and produce no new receipt, so
 reuse cannot indefinitely extend proof freshness. They make no fresh provider
 observation. Manual dispatch, `ci:full`, and exact release qualification always
