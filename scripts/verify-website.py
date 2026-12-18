@@ -10,6 +10,7 @@ import unicodedata
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
+from zlib import error as DeflateError
 
 from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
@@ -449,9 +450,9 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (BadZipFile, RuntimeError) as error:
+                except (BadZipFile, RuntimeError, DeflateError, EOFError) as error:
                     archived = None
-                    errors.append(f"Notes example ZIP cannot be read: {error}")
+                    errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 if not original.is_file():
                     errors.append(f"Notes example ZIP has missing source: {name}")
                 elif archived is not None and archived != original.read_bytes():
