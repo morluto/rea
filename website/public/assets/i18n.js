@@ -94,9 +94,9 @@ function offerLanguage(link, current) {
   dismiss.textContent = "×";
   dismiss.setAttribute("aria-label", link.dataset.dismiss ?? "Dismiss");
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
-  dismiss.addEventListener("click", () => {
+  dismiss.addEventListener("click", (event) => {
     rememberLanguage(current);
-    notice.remove();
+    if (event.detail === 0) picker.querySelector("summary")?.focus();
   });
   notice.append(offer, dismiss);
   document.body.append(notice);
