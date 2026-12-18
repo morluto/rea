@@ -129,24 +129,41 @@ const skipsOn = (gate, platform) => {
   return gate.kind === "skipIf" ? value : !value;
 };
 
-const caseArray = (path, aliases) => {
+const caseArrayPath = (path, aliases) => {
   if (
     path.isTSAsExpression() ||
     path.isTSSatisfiesExpression() ||
     path.isTSNonNullExpression() ||
     path.isParenthesizedExpression()
   )
-    return caseArray(path.get("expression"), aliases);
+    return caseArrayPath(path.get("expression"), aliases);
   if (aliases !== undefined && path.isIdentifier()) {
     const init = constantInitializer(path);
     if (init === undefined || aliases.has(init.node)) return undefined;
     aliases.add(init.node);
-    return caseArray(init, aliases);
+    return caseArrayPath(init, aliases);
   }
-  return path.isArrayExpression() ? path.node.elements : undefined;
+  return path.isArrayExpression() ? path : undefined;
 };
 
-const isEmptyArray = (path, aliases) => caseArray(path, aliases)?.length === 0;
+const caseArray = (path, aliases) =>
+  caseArrayPath(path, aliases)?.node.elements;
+
+const isEmptyArray = (path, aliases) => {
+  const array = caseArrayPath(path, aliases);
+  if (array === undefined) return false;
+  return array
+    .get("elements")
+    .every(
+      (element) =>
+        element.node !== null &&
+        element.isSpreadElement() &&
+        isEmptyArray(
+          element.get("argument"),
+          aliases === undefined ? undefined : new Set(aliases),
+        ),
+    );
+};
 
 const hasExplicitCases = (path) =>
   caseArray(path, new Set())?.some(
