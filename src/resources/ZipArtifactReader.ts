@@ -20,7 +20,7 @@ import {
 } from "./ArtifactReader.js";
 import { Zip64TailReader } from "./Zip64TailReader.js";
 import { zipMemberSize } from "./boundedZipMember.js";
-import type { JarManifestMetadata } from "../domain/artifactFormatMetadata.js";
+import type { JarManifestMetadata } from "../domain/formatMetadata/jarMetadata.js";
 import { isJarManifestName } from "../domain/java/jarManifest.js";
 import { observeZipJarManifest } from "./zipJarManifest.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
+import { jarManifestMetadataSchema } from "./formatMetadata/jarMetadata.js";
 import {
   applePefEntryMetadataSchema,
   applePefMetadataSchema,
@@ -133,26 +134,7 @@ import {
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
-export const jarManifestMetadataSchema = z.strictObject({
-  kind: z.literal("jar-manifest"),
-  status: z.enum([
-    "present",
-    "absent",
-    "ambiguous",
-    "incomplete-directory",
-    "unreadable",
-    "limit",
-    "malformed",
-  ]),
-  multi_release: z.boolean().nullable(),
-  manifest_path: z.string().nullable(),
-  limit_bytes: z.int().positive().nullable(),
-});
-
-export type JarManifestMetadata = z.infer<typeof jarManifestMetadataSchema>;
-
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
-  jarManifestMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -163,6 +145,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  jarManifestMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -288,8 +271,6 @@ const declarationsByKind: {
       }
     | string;
 } = {
-  "jar-manifest":
-    "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
@@ -318,6 +299,8 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "jar-manifest":
+    "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "dotnet-resources":
     "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
   "dotnet-resources-entry": declaredFields(
