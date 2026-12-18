@@ -6,6 +6,7 @@ import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.
 import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
@@ -267,12 +268,56 @@ export default targetFailureReaders([
     "inspect_pe_imports",
     "inspect_pe_load_config",
     "inspect_pe_resources",
-    "inspect_pe_overlay",
     "inspect_pe_unwind_ranges",
   ].map((operation) => ({
     operation,
     cases: [truncatedMzHeader, foreignElfHeader, machoObject],
   })),
+  {
+    operation: "inspect_pe_overlay",
+    cases: [
+      truncatedMzHeader,
+      foreignElfHeader,
+      machoObject,
+      {
+        name: "pe-overlay-section-past-eof",
+        kind: "truncated",
+        bytes: () =>
+          peOverlayImage({
+            fileSize: 0x300,
+            sections: [
+              { name: ".text", rawOffset: 0x200, rawSize: 0x100 },
+              { name: ".data", rawOffset: 0x400, rawSize: 0x100 },
+            ],
+          }),
+        facts: {
+          format: "pe",
+          offset: 0x400,
+          field: "section[1].PointerToRawData",
+          available_bytes: 0,
+          required_bytes: 0x100,
+        },
+        identity: true,
+      },
+      {
+        name: "pe-overlay-headers-past-eof",
+        kind: "truncated",
+        bytes: () => {
+          const bytes = peOverlayImage();
+          bytes.writeUInt32LE(0x500, 0x98 + 60);
+          return bytes;
+        },
+        facts: {
+          format: "pe",
+          offset: 0,
+          field: "SizeOfHeaders",
+          available_bytes: 0x400,
+          required_bytes: 0x500,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
     "inspect_go_binary",
     "inspect_rust_binary",
@@ -305,7 +350,46 @@ export default targetFailureReaders([
         name: "beam-form-header-only",
         kind: "truncated",
         bytes: () => Buffer.from("FOR1"),
-        facts: { format: "beam" },
+        facts: {
+          format: "beam",
+          offset: 0,
+          field: "header",
+          available_bytes: 4,
+          required_bytes: 12,
+        },
+        identity: true,
+      },
+      {
+        name: "beam-form-past-eof",
+        kind: "truncated",
+        bytes: () => Buffer.from("FOR1\0\0\0\x20BEAM", "latin1"),
+        facts: {
+          format: "beam",
+          offset: 8,
+          field: "form",
+          available_bytes: 4,
+          required_bytes: 32,
+        },
+        identity: true,
+      },
+      {
+        name: "beam-chunk-header-cut-by-form",
+        kind: "truncated",
+        bytes: () => {
+          const bytes = Buffer.alloc(24);
+          bytes.write("FOR1");
+          bytes.writeUInt32BE(10, 4);
+          bytes.write("BEAM", 8);
+          bytes.write("AtU8", 12);
+          return bytes;
+        },
+        facts: {
+          format: "beam",
+          offset: 12,
+          field: "chunk_header",
+          available_bytes: 6,
+          required_bytes: 8,
+        },
         identity: true,
       },
     ],

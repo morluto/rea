@@ -88,8 +88,31 @@ const commentEnd = (source, at) => {
   return end === -1 ? source.length : end + 2;
 };
 
-const isMemberAccess = (token) =>
+export const isMemberAccess = (token) =>
   token?.kind === "punct" && (token.text === "." || token.text === "?.");
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} start
+ */
+export const callOpenAfterTypeArguments = (tokens, start) => {
+  let at = start;
+  if (tokens[at]?.kind === "punct" && tokens[at].text === "<") {
+    let depth = 1;
+    at += 1;
+    while (at < tokens.length && depth > 0) {
+      const token = tokens[at];
+      if (token.kind === "punct") {
+        if (token.text === "<") depth += 1;
+        if (token.text === ">") depth -= 1;
+      }
+      at += 1;
+    }
+  }
+  return tokens[at]?.kind === "punct" && tokens[at].text === "("
+    ? at
+    : undefined;
+};
 
 const whitespace = /\s+/uy;
 const isWhitespace = (char) =>
