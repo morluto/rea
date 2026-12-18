@@ -58,7 +58,6 @@ const directMemberName = (node) =>
     ? node.property.name
     : undefined;
 
-// A const binding can still expose a mutable array through any of its aliases.
 const hasReadOnlyArrayReferences = (binding, checked) => {
   if (checked.has(binding)) return true;
   checked.add(binding);
