@@ -36,9 +36,9 @@ def heading_text(tokens):
             yield from heading_text(token.children or ())
 
 
-def markdown_ids(path):
+def markdown_ids(source):
     """Collect GitHub heading anchors and explicit HTML IDs in local Markdown."""
-    tokens = parse_markdown(path.read_text(encoding="utf-8"))
+    tokens = parse_markdown(source)
     parser = HtmlReferences()
     next_suffix = {}
     for index, token in enumerate(tokens):
@@ -88,10 +88,21 @@ def check_repository_links(root):
     """Check local links in website Markdown and current-repository source links."""
     root = root.resolve()
     errors = []
-    ids_for = cache(markdown_ids)
+
+    @cache
+    def markdown_source(path):
+        return read_utf8(path, path.relative_to(root).as_posix(), errors)
+
+    @cache
+    def ids_for(path):
+        source = markdown_source(path)
+        return markdown_ids(source) if source is not None else None
+
     sources = {}
     for path in authored_markdown(root):
-        sources[path] = list(markdown_references(path.read_text(encoding="utf-8")))
+        source = markdown_source(path)
+        if source is not None:
+            sources[path] = list(markdown_references(source))
     for path in sorted((root / "website/public").rglob("*.html")):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
@@ -123,8 +134,10 @@ def check_repository_links(root):
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif target.suffix.lower() == ".md" and url.fragment and target.is_file() and unquote(url.fragment) not in ids_for(target):
-                errors.append(f"{label}: missing Markdown fragment: {reference}")
+            elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
+                ids = ids_for(target)
+                if ids is not None and unquote(url.fragment) not in ids:
+                    errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
 
