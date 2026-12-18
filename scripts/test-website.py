@@ -21,6 +21,7 @@ from urllib.request import build_opener, ProxyHandler, urlopen
 import xml.etree.ElementTree as ET
 
 import polib
+import website_i18n
 from website_i18n import FALLBACK_NOTICE, SUGGESTION_DISMISS, SUGGESTION_OFFER, Document, language_markup, required_messages, build_translations, checked_catalog, extract_catalogs, languages, prose_units, reading_pages, read_runtime
 
 
@@ -1061,7 +1062,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             catalog.find("Pause", msgctxt="runtime").msgstr = ""
             catalog.save(path)
             site = root / "website/_site"
-            build_translations(root, site)
+            with patch.object(website_i18n, "runtime_units", wraps=website_i18n.runtime_units) as scans:
+                build_translations(root, site)
+            self.assertEqual(scans.call_count, 2)
             self.assertIn('data-translation-fallback="true"', (site / "zh-CN/examples/dino-lab/index.html").read_text())
             self.assertNotIn('data-translation-fallback="true"', (site / "zh-CN/faq/index.html").read_text())
 
