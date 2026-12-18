@@ -202,9 +202,68 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     );
   const job = workflow.jobs["apple-artifacts"];
   expect(job["runs-on"]).toMatch(/^macos-/u);
-  expect(job.steps.map((step) => step.run)).toContainEqual(
-    expect.stringMatching(
-      /tests="\$\(node scripts\/ci\/darwin-gated-tests\.mjs\)"[\s\S]*npm run test:focused -- \$tests/u,
+  const steps = job.steps
+    .map((step) => step.run?.trim())
+    .filter(
+      (run) =>
+        run?.includes("apple-native-test-inventory.mjs") ||
+        run?.includes("prepare-apple-test-helper.mjs"),
+    );
+  expect(steps).toEqual([
+    'tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"\nnpm run test:focused -- $tests',
+    "node scripts/ci/prepare-apple-test-helper.mjs",
+    'tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"\nnpm run test:focused -- $tests',
+  ]);
+});
+
+it("runs every Apple test once and keeps compiler-sensitive cases on the fallback path", async () => {
+  const explicit = "tests/boundary/filesystem/installScript.test.ts";
+  const processCase =
+    "tests/boundary/process/darwinProcessRunTokenReader.test.ts";
+  const setupCase =
+    "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts";
+  const availability =
+    "tests/boundary/mcp/hostRestrictedAvailabilityMcp.test.ts";
+  const unavailableCompiler = "tests/acceptance/darwinAvailabilityMcp.test.ts";
+  const artifact = "tests/boundary/cli/rawDiskImageCli.test.ts";
+  const directory = await fixtureRepository(
+    Object.fromEntries(
+      [
+        explicit,
+        processCase,
+        setupCase,
+        availability,
+        unavailableCompiler,
+        artifact,
+      ].map((name) => [name, FIXTURES["darwinSkip.test.ts"]]),
     ),
   );
+  const inventory = fileURLToPath(
+    new URL(
+      "../../../scripts/ci/apple-native-test-inventory.mjs",
+      import.meta.url,
+    ),
+  );
+  const tests = async (phase: "compiler" | "packaged") => {
+    const { stdout } = await executeWorkflowFixture(
+      process.execPath,
+      [inventory, phase],
+      {
+        cwd: directory,
+        env: workflowFixtureEnvironment(),
+      },
+    );
+    return stdout.trim().split(" ");
+  };
+  const compiler = await tests("compiler");
+  expect(compiler).toEqual(
+    expect.arrayContaining([
+      processCase,
+      setupCase,
+      availability,
+      unavailableCompiler,
+    ]),
+  );
+  expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
+  expect(await tests("packaged")).toEqual([artifact]);
 });

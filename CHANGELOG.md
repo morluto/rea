@@ -114,6 +114,8 @@
 
 ### Changes
 
+- Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
+
 - Confirm macOS test gates before starting Apple jobs when a pull request falls back to the full portable suite.
 
 - Reduce work when suggesting corrections for unknown CLI commands and client names.
@@ -136,11 +138,15 @@
 
 - Report short standalone and embedded Godot PCK headers as truncated with the available and required byte counts. [#21133](https://github.com/morluto/rea/pull/21133). Thanks @2SinceJuly.
 
+- Report PE files cut inside the declared optional header as truncated, with the available and required bytes. [#21165](https://github.com/morluto/rea/pull/21165). Thanks @XiaoBinGan.
+
 - Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
 - Report Nintendo DS cartridge headers cut before 512 bytes as truncated once the format is recognized. [#21132](https://github.com/morluto/rea/pull/21132). Thanks @XiaoBinGan.
 
 - Report exact changes in one-line pseudocode and assembly comparisons even when a busy system delays processing.
+
+- Report ELF inputs cut after the magic or identification bytes as truncated, with the exact identification or class-specific header extent. [#21159](https://github.com/morluto/rea/pull/21159). Thanks @XiaoBinGan.
 
 - Recognize DfuSe images cut before the minimum header and suffix, and report the available and required byte counts. [#21121](https://github.com/morluto/rea/pull/21121). Thanks @XiaoBinGan.
 
@@ -188,6 +194,8 @@
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
+- Recognize binary plists cut after the `bplist` magic and report their available and required header bytes during inspection. [#21155](https://github.com/morluto/rea/pull/21155). Thanks @XiaoBinGan.
+
 - Keep published pages in the sitemap when a template contains draft metadata, and share the active head indexing policy with verification. [#21073](https://github.com/morluto/rea/pull/21073). Thanks @ShuaixinHuang.
 
 - Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
@@ -231,6 +239,8 @@
 - Reduce CLI filtering work when multiple fields in `--filter-output` select the same array slice. [#20665](https://github.com/morluto/rea/pull/20665).
 
 - Measure complete Evidence once when deciding whether it fits the agent result budget.
+
+- Preserve omitted options in MCP workflow Evidence and distinguish them from explicitly supplied defaults. [#20904](https://github.com/morluto/rea/pull/20904).
 
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
 
