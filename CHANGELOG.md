@@ -142,6 +142,8 @@
 
 - Report truncated devicetree headers and blobs with their available and required byte counts. [#20929](https://github.com/morluto/rea/pull/20929). Thanks @2SinceJuly.
 
+- Report cut .NET CLI headers as truncated with their available and required bytes during inspection and extraction. [#21101](https://github.com/morluto/rea/pull/21101). Thanks @XiaoBinGan.
+
 - Report incomplete Python bytecode magic and headers as truncated with their available and required byte counts. [#20967](https://github.com/morluto/rea/pull/20967). Thanks @2SinceJuly.
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
