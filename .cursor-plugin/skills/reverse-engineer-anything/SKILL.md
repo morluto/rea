@@ -429,7 +429,7 @@ that it cannot be analyzed. Keep working and keep the facts attributable:
    does not establish plaintext, compression or encryption.
    Run `inspect_file_strings` for printable UTF-8 and UTF-16 strings with
    their file offsets; a string is a byte pattern, not a parsed field.
-   Run `read_file_bytes` for the exact bytes at a file offset, up to 4096 at a
+   Run `read_file_bytes` for the exact bytes at a file offset, up to 1,302,528 at a
    time, such as the header after `details.leading_bytes`.
    Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
    headerless machine code with a known architecture and entry point.

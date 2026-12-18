@@ -1,10 +1,19 @@
 import { z } from "zod";
+import { MINIMUM_RESPONSE_BYTES } from "../analysisResourceLimits.js";
 import {
   fileOffsetSchema,
   inspectFileStringsInputSchema,
 } from "./fileStrings.js";
 
-export const MAX_FILE_BYTES_WINDOW = 4096;
+const FILE_BYTES_ENVELOPE_RESERVE_BYTES = 64 * 1024;
+const FILE_BYTES_RESPONSE_CHARACTERS_PER_BYTE = 8;
+
+export const MAX_FILE_BYTES_WINDOW = Math.floor(
+  (MINIMUM_RESPONSE_BYTES - FILE_BYTES_ENVELOPE_RESERVE_BYTES) /
+    FILE_BYTES_RESPONSE_CHARACTERS_PER_BYTE,
+);
+
+export const FILE_BYTES_CONTINUATION = `length is at most ${String(MAX_FILE_BYTES_WINDOW)} bytes; read a longer range as consecutive calls, each starting at the returned next_offset.`;
 
 export const inspectFileBytesInputSchema = z.strictObject({
   path: inspectFileStringsInputSchema.shape.path,
@@ -13,7 +22,7 @@ export const inspectFileBytesInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(MAX_FILE_BYTES_WINDOW)
+    .max(MAX_FILE_BYTES_WINDOW, { message: FILE_BYTES_CONTINUATION })
     .describe("Bytes to read from offset"),
   expected_sha256: z
     .string()
@@ -39,7 +48,6 @@ export const fileBytesSchema = z.strictObject({
   next_offset: fileOffsetSchema.nullable(),
   limitations: z.array(z.string()),
 });
-export type FileBytes = z.infer<typeof fileBytesSchema>;
 
 export const asciiOfBytes = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) =>

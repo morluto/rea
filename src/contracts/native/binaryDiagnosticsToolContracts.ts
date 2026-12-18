@@ -47,6 +47,7 @@ import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
   fileBytesSchema,
   inspectFileBytesInputSchema,
+  MAX_FILE_BYTES_WINDOW,
 } from "../../domain/native/fileBytes.js";
 import {
   inspectPeOverlayInputSchema,
@@ -524,8 +525,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("read_file_bytes", evidenceEffects),
     kind: "native-provider",
-    description:
-      'Read one window of at most 4096 bytes at a raw file offset of any local file, offline, without a provider session, execution or external tools. Returns the file-wide SHA-256, the window as lowercase hex, a printable-ASCII rendering with "." for other bytes, and next_offset for paging (null at end of file). Optional expected_sha256 rejects a file that changed since an earlier result. A window past the end of the file is refused with the file size and the bytes available from offset. Offsets are file offsets, not load or virtual addresses. The entire file is read to hash it. Use inspect_file_strings for string discovery and read_bytes for analyzed-binary addresses.',
+    description: `Read one window of at most ${String(MAX_FILE_BYTES_WINDOW)} bytes at a raw file offset of any local file, offline, without a provider session, execution or external tools. Returns the file-wide SHA-256, the window as lowercase hex, a printable-ASCII rendering with "." for other bytes, and next_offset for paging (null at end of file). Optional expected_sha256 rejects a file that changed since an earlier result. A window past the end of the file is refused with the file size and the bytes available from offset. Offsets are file offsets, not load or virtual addresses. The entire file is read to hash it. Use inspect_file_strings for string discovery and read_bytes for analyzed-binary addresses.`,
     inputSchema: inspectFileBytesInputSchema,
     outputSchema: evidenceResultOf(fileBytesSchema),
     examples: [

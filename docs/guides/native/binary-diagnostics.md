@@ -582,7 +582,8 @@ rea read-file-bytes ./unknown.dat --offset 0 --length 64 --json
 }
 ```
 
-`length` is required, from 1 through 4096. `offset` is a file byte offset,
+`length` is required, from 1 through 1,302,528 (derived from the minimum MCP
+response size; read longer ranges as consecutive calls). `offset` is a file byte offset,
 default 0. `expected_sha256` is optional: when the file's SHA-256 differs, the
 call fails and names both digests instead of returning bytes.
 

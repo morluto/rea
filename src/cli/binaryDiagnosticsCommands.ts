@@ -10,6 +10,7 @@ import {
   FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
 } from "../domain/investigationProviders.js";
+import { MAX_FILE_BYTES_WINDOW } from "../domain/native/fileBytes.js";
 import { ok } from "../domain/result.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
@@ -382,7 +383,9 @@ export const registerBinaryDiagnosticsCommands = (
       fields: {
         path: { description: "Local file" },
         offset: { description: "Window start as a decimal file byte offset" },
-        length: { description: "Window length in bytes, from 1 to 4096" },
+        length: {
+          description: `Window length in bytes, from 1 to ${String(MAX_FILE_BYTES_WINDOW)}`,
+        },
         expected_sha256: {
           description:
             "SHA-256 of the whole file from an earlier result; fails if the file changed",

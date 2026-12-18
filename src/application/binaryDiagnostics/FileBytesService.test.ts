@@ -8,8 +8,10 @@ import {
 } from "../../../tests/fixtures/temporaryDirectory.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
+  FILE_BYTES_CONTINUATION,
   fileBytesSchema,
   inspectFileBytesInputSchema,
+  MAX_FILE_BYTES_WINDOW,
 } from "../../domain/native/fileBytes.js";
 import { FileBytesService } from "./FileBytesService.js";
 
@@ -105,10 +107,24 @@ it("accepts an uppercase expected_sha256 and rejects a stale one without bytes",
     expect(result.error.message).toContain(sha256);
   }));
 
-it.each([0, 4097])("rejects length %i at the schema", (length) => {
-  expect(
-    inspectFileBytesInputSchema.safeParse({ path: "/x", length }).success,
-  ).toBe(false);
+it.each([0, MAX_FILE_BYTES_WINDOW + 1])(
+  "rejects length %i at the schema",
+  (length) => {
+    expect(
+      inspectFileBytesInputSchema.safeParse({ path: "/x", length }).success,
+    ).toBe(false);
+  },
+);
+
+it("explains the over-limit length as consecutive calls", () => {
+  const parsed = inspectFileBytesInputSchema.safeParse({
+    path: "/x",
+    length: MAX_FILE_BYTES_WINDOW + 1,
+  });
+  if (parsed.success) throw new Error("Expected rejection");
+  expect(parsed.error.issues.map((issue) => issue.message)).toContain(
+    FILE_BYTES_CONTINUATION,
+  );
 });
 
 it("names the file size and remaining bytes for a window past the end", () =>

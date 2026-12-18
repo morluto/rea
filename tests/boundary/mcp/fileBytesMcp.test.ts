@@ -10,7 +10,10 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { fileBytesSchema } from "../../../src/domain/native/fileBytes.js";
+import {
+  fileBytesSchema,
+  MAX_FILE_BYTES_WINDOW,
+} from "../../../src/domain/native/fileBytes.js";
 import { createServer } from "../../../src/server/createServer.js";
 
 const connect = async () => {
@@ -49,7 +52,9 @@ it("reads windows of an unrecognized file, pages to the end and refuses stale or
   );
   expect(ajv.validate(inputSchema, { path, length: 16 })).toBe(true);
   expect(ajv.validate(inputSchema, { path })).toBe(false);
-  expect(ajv.validate(inputSchema, { path, length: 4097 })).toBe(false);
+  expect(
+    ajv.validate(inputSchema, { path, length: MAX_FILE_BYTES_WINDOW + 1 }),
+  ).toBe(false);
   expect(ajv.validate(inputSchema, { path, length: 1, surprise: true })).toBe(
     false,
   );
