@@ -483,6 +483,7 @@
 * **ghidra:** thin the selected universal Mach-O slice into the private import ([#6392](https://github.com/morluto/rea/issues/6392)) ([a257d0e](https://github.com/morluto/rea/commit/a257d0e2ff6a49ca45391929904a1c885025bbfe))
 * **glb:** report a magic-only header as truncated ([#21102](https://github.com/morluto/rea/issues/21102)) ([bb02630](https://github.com/morluto/rea/commit/bb02630a4989cf08c5e903c7090f2b3c6fde8a08))
 * **godot:** report short PCK headers as truncated ([#21133](https://github.com/morluto/rea/issues/21133)) ([010da38](https://github.com/morluto/rea/commit/010da383c9de7479637e6ee7975aeffdafc4b182))
+* **go:** report a short build-info header as truncated ([#21143](https://github.com/morluto/rea/issues/21143)) ([15eb194](https://github.com/morluto/rea/commit/15eb1945fd755bd6ea1e89011139b301550e1fdc))
 * **gpu-asset:** report cut-off DDS, KTX, KTX2 and GLB headers as truncated, not malformed ([#20519](https://github.com/morluto/rea/issues/20519)) ([8f90c6e](https://github.com/morluto/rea/commit/8f90c6ea4a560196393b96bfd98574325a263e3d))
 * **gpu:** keep oversized retained code object rows readable ([c9d70ff](https://github.com/morluto/rea/commit/c9d70ffc5e2675945af546bb1e1e50e2d9c2f983))
 * **gpu:** report short CUDA, Clang and CCOB headers as truncated ([#21084](https://github.com/morluto/rea/issues/21084)) ([5902a99](https://github.com/morluto/rea/commit/5902a9900492a6affeb70b7ee70795607007e29c))
