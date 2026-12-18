@@ -191,17 +191,18 @@ it("describes inspect_macho's omitted detail as budgeted delivery", () => {
 });
 
 it("describes artifact inspection omitted detail as budgeted delivery", () => {
-  for (const name of ["inspect_artifact", "decode_interface_builder"] as const) {
+  for (const name of [
+    "inspect_artifact",
+    "decode_interface_builder",
+  ] as const) {
     const schema = advertisedInputJsonSchema(toolContract(name));
     const properties = schema.properties as
       | Record<string, { description?: string }>
       | undefined;
     const description = properties?.detail?.description ?? "";
+    expect(description, name).toContain("within the agent result budget");
     expect(description, name).toContain(
-      "when it fits the agent result budget",
-    );
-    expect(description, name).toContain(
-      "otherwise the retained inspect_analysis_view summary",
+      "when the session retains Evidence and offers inspect_analysis_view",
     );
     expect(description, name).not.toContain("Omitted or complete returns");
   }
