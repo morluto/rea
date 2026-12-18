@@ -8,6 +8,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  truncatedInput,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -355,7 +356,9 @@ export const parseEspNvsPartition = async (
 ): Promise<
   Result<
     EspNvsReport,
-    ParseFailureError<"malformed"> | ParseFailureError<"limit">
+    | ParseFailureError<"malformed">
+    | ParseFailureError<"truncated">
+    | ParseFailureError<"limit">
   >
 > => {
   const {
@@ -366,14 +369,27 @@ export const parseEspNvsPartition = async (
     maxDecodedBytes = DEFAULT_ESP_NVS_MAX_DECODED_BYTES,
     onCheckpoint,
   } = options;
-  if (
-    partitionOffset >= artifact.bytes ||
-    sliceBytes.length < ESP_NVS_PAGE_BYTES
-  ) {
+  if (partitionOffset >= artifact.bytes) {
     return err(
       malformedInput(
         "esp-nvs",
-        `partition_offset ${String(partitionOffset)} leaves fewer than ${String(ESP_NVS_PAGE_BYTES)} bytes (one NVS page) in the ${String(artifact.bytes)}-byte file.`,
+        `partition_offset ${String(partitionOffset)} starts at or beyond the end of the ${String(artifact.bytes)}-byte file.`,
+      ),
+    );
+  }
+  if (sliceBytes.length < ESP_NVS_PAGE_BYTES) {
+    return err(
+      truncatedInput(
+        "esp-nvs",
+        `NVS partition is truncated: ${String(sliceBytes.length)} byte(s) available; one NVS page requires ${String(ESP_NVS_PAGE_BYTES)} bytes.`,
+        {
+          offset: partitionOffset,
+          field: "header",
+          extent: {
+            availableBytes: sliceBytes.length,
+            requiredBytes: ESP_NVS_PAGE_BYTES,
+          },
+        },
       ),
     );
   }

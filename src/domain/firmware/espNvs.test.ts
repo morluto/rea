@@ -331,6 +331,30 @@ describe("parseEspNvsPartition", () => {
     expect(elapsedMs).toBeLessThan(2000);
   });
 
+  it("reports a partition cut inside its first page header as truncated", async () => {
+    const head = initActivePage(1).subarray(0, 64);
+    expect(hasEspNvsHeader(head, head.length)).toBe(false);
+    const res = await parseEspNvsPartition({
+      artifact: {
+        path: "/tmp/short_nvs_page.bin",
+        sha256: "a".repeat(64),
+        bytes: head.length,
+      },
+      partitionOffset: 0,
+      sliceBytes: head,
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.error.failure).toMatchObject({
+      kind: "truncated",
+      format: "esp-nvs",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 64, requiredBytes: 4096 },
+    });
+    expect(res.error.kind).toBe("truncated");
+  });
+
   it("rejects an explicit partitionBytes selection that extends past the provided slice", async () => {
     const image = Buffer.concat([initActivePage(1), initActivePage(2)]);
     const res = await parseEspNvsPartition({
