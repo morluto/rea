@@ -43,7 +43,6 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep the weekly baseline queued through main pushes.
   group: >-
     ${{ github.event_name == 'schedule' &&
     format('codeql-production-scheduled-{0}', github.ref) ||
@@ -52,8 +51,6 @@ concurrency:
 
 jobs:
   scope:
-    # A repository administrator must disable default setup before enabling
-    # this workflow; default setup rejects advanced CodeQL result uploads.
     if: vars.REA_CODEQL_ADVANCED == 'true' && github.event_name == 'pull_request'
     name: Select production languages
     runs-on: ubuntu-24.04-arm

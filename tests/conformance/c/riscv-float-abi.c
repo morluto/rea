@@ -1,17 +1,3 @@
-/* Source-owned RISC-V calling-convention fixture. Never execute this target.
- * One source for every float ABI the lane verifies: float and double
- * arguments and returns, a double that starts in an odd register, a double
- * split between a7 and the stack, small structures of two floats and of a
- * float and an int, a large structure and a long double passed and returned
- * by reference, a variadic call with aligned double pairs, and an indirect
- * call through a typed pointer. Single-float builds add the shapes only
- * ilp32f separates: an integer-then-float structure, float registers running
- * out, and an indirect call with a float-and-integer structure; with
- * REA_RISCV_ABI_UNMODELLED they add shapes __rea_ilp32f cannot express. It
- * moves floating-point values without arithmetic or
- * comparisons, so a soft-float build links no compiler-rt helpers. The
- * expected storage per ABI is in tests/conformance/ghidra/riscv-checks.mjs.
- */
 #include <stdarg.h>
 
 volatile unsigned int rea_riscv_global = 7;
@@ -96,7 +82,6 @@ __attribute__((noinline)) unsigned int rea_riscv_abi_variadic(int count, ...)
     return folded;
 }
 
-/* Volatile so the indirect call through this typed pointer is not folded. */
 float (*volatile rea_riscv_abi_callback)(float, float, int) = rea_riscv_abi_pick;
 
 __attribute__((noinline)) unsigned int rea_riscv_abi_caller(int sel)
@@ -117,7 +102,6 @@ __attribute__((noinline)) unsigned int rea_riscv_abi_caller(int sel)
 }
 
 #if defined(__riscv_float_abi_single)
-/* A char, then a float: a0 and fa0. */
 struct rea_riscv_abi_flagged {
     char flag;
     float value;
@@ -130,7 +114,6 @@ __attribute__((noinline)) struct rea_riscv_abi_flagged rea_riscv_abi_flagged(str
     return value;
 }
 
-/* a to h fill fa0-fa7, so value and z use the integer convention. */
 __attribute__((noinline)) float rea_riscv_abi_fill(float a, float b, float c, float d, float e, float f, float g, float h,
                                                     struct rea_riscv_abi_tagged value, float z)
 {
@@ -138,7 +121,6 @@ __attribute__((noinline)) float rea_riscv_abi_fill(float a, float b, float c, fl
     return h;
 }
 
-/* Volatile so the indirect call through this typed pointer is not folded. */
 struct rea_riscv_abi_tagged (*volatile rea_riscv_abi_tagged_callback)(struct rea_riscv_abi_tagged, int) = rea_riscv_abi_tagged;
 
 __attribute__((noinline)) unsigned int rea_riscv_abi_single_caller(int sel)
@@ -151,8 +133,6 @@ __attribute__((noinline)) unsigned int rea_riscv_abi_single_caller(int sel)
 }
 
 #if defined(REA_RISCV_ABI_UNMODELLED)
-/* Shapes __rea_ilp32f would misplace: the lane must refuse this build. Three
- * fields use the integer convention, although one 4-byte part is a float. */
 struct rea_riscv_abi_spread {
     float value;
     short low;
@@ -172,18 +152,11 @@ __attribute__((noinline)) _Float16 rea_riscv_abi_half(_Float16 value)
 
 void (*volatile rea_riscv_abi_spread_callback)(struct rea_riscv_abi_spread, int);
 
-/* A flexible array member puts this float in a0, not fa0. */
 struct rea_riscv_abi_flexible {
     float value;
     int tail[];
 };
 
-/* DWARF does not record transparent_union, which passes a union as its first
- * member: Clang puts rea_riscv_abi_erased's float in fa0, while Ghidra sees an
- * ordinary union in a0. Clang ignores the attribute for a floating-point first
- * member and for members of another size, and an integer first member keeps
- * a0, so the other three pass in a0 as ordinary unions do. They share this
- * function, so the refusal names only the transparent one. */
 struct rea_riscv_abi_single {
     float value;
 };
@@ -214,37 +187,23 @@ __attribute__((noinline)) float rea_riscv_abi_flexible(struct rea_riscv_abi_flex
     return value.value + erased.single.value + ordinary.value + wider.single.value + integer.single.value;
 }
 
-/* The same, for a flexible array that starts inside the structure's padding:
- * value and tag stay in a0, and the offset of tail is below the size. */
 struct rea_riscv_abi_padded {
     float value;
     char tag;
     char tail[];
 };
 
-/* DWARF omits the unnamed bit-field, but compilers count it: alone, the float
- * would take fa0, the bit-field's word a0 and a following int a1. Ghidra sees
- * one float in 8 bytes. It shares this function, so the refusal still names
- * every misplaced signature. */
 struct rea_riscv_abi_unnamed {
     float value;
     unsigned : 1;
 };
 
-/* The unmodelled build is analysed, never run, and links without a runtime
- * library: this stands in for compiler-rt's double-to-float conversion, which
- * the old-style definition below calls. A double passes in a0 and a1 under
- * the prototype and the psABI alike. */
 float __truncdfsf2(double value)
 {
     (void)value;
     return 0.0f;
 }
 
-/* An old-style (K&R) definition: callers promote scale to double, which
- * Clang 19 passes in integer registers (a3 and a4 here) and narrows with
- * __truncdfsf2, while DWARF declares a float and omits DW_AT_prototyped. Its
- * structure parameters pass as a prototype would pass them. */
 __attribute__((noinline)) float rea_riscv_abi_padded(value, unnamed, scale)
     struct rea_riscv_abi_padded value;
     struct rea_riscv_abi_unnamed unnamed;
@@ -254,8 +213,6 @@ __attribute__((noinline)) float rea_riscv_abi_padded(value, unnamed, scale)
     return value.value * scale;
 }
 
-/* A GNU vector uses the integer convention, a0 and a1, but Ghidra imports it
- * as an array of two floats. */
 typedef float rea_riscv_abi_lanes __attribute__((vector_size(8)));
 
 __attribute__((noinline)) float rea_riscv_abi_vector(rea_riscv_abi_lanes value)
@@ -263,9 +220,6 @@ __attribute__((noinline)) float rea_riscv_abi_vector(rea_riscv_abi_lanes value)
     return value[1];
 }
 
-/* Ghidra imports float _Complex as an untyped qword, but compilers use fa0 and
- * fa1, alone and as the only member of a structure, even one that alignment
- * pads past 8 bytes. */
 struct rea_riscv_abi_wrapped {
     float _Complex value;
 };
@@ -281,8 +235,6 @@ __attribute__((noinline)) float rea_riscv_abi_complex(float _Complex value, stru
     return __imag__ value;
 }
 
-/* Shapes __rea_ilp32f does express, which the refusal must not name. An array
- * in a structure flattens, so these floats take fa0 and fa1. */
 struct rea_riscv_abi_elements {
     float values[2];
 };
@@ -292,8 +244,6 @@ __attribute__((noinline)) float rea_riscv_abi_elements(struct rea_riscv_abi_elem
     return value.values[1];
 }
 
-/* A bit-field counts by its width, so a float and a one-bit field of a 64-bit
- * type take fa0 and a0. */
 struct rea_riscv_abi_bits {
     float value;
     unsigned long long bit : 1;
@@ -305,7 +255,6 @@ __attribute__((noinline)) struct rea_riscv_abi_bits rea_riscv_abi_bits(struct re
     return value;
 }
 
-/* Two float _Complex fields hold 16 bytes, so they pass by reference. */
 struct rea_riscv_abi_complexes {
     float _Complex first;
     float _Complex second;

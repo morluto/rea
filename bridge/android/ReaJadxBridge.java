@@ -44,8 +44,6 @@ import org.w3c.dom.Node;
 import org.xml.sax.InputSource;
 
 class ReaJadxBridge {
-  // REA reads this identity from this source (JadxRelease.ts), so it is typed
-  // once. Change BRIDGE_VERSION with any protocol change REA must not mix.
   static final String BRIDGE_NAME = "rea-jadx-bridge";
   static final String BRIDGE_VERSION = "12";
   private static final int DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES = 4096;

@@ -86,7 +86,6 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), {"title": "Release \u2603"})
 
     def test_raw_and_browser_links_resolve_the_same_ref_and_encoded_path(self):
-        # Prefix lookalikes must not win, and tags use the same ref/path split.
         references = {
             "repos/example/project/git/matching-refs/heads/topic": [
                 {"ref": "refs/heads/topic"},
@@ -835,6 +834,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
 
+    def test_span_edits_keep_original_offsets_and_reject_invalid_ranges(self):
+        from website_i18n import apply_edits
+
+        self.assertEqual(apply_edits("α beta γ", [(7, 8, "end"), (2, 6, "B")]), "α B end")
+        for edits in ([(-1, 1, "")], [(2, 1, "")], [(0, 2, ""), (1, 3, "")]):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                apply_edits("abc", edits)
+
     def test_language_switcher_preserves_encoded_paths_under_both_site_prefixes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -862,8 +869,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     base = "https://example.com" + prefix
                     self.assertEqual(urljoin(base + encoded, picker.attrs["href"]), base + "zh-CN/" + encoded)
 
+    def test_translated_attributes_share_one_parse_and_preserve_neighboring_markup(self):
+        from website_i18n import render_attributes
+
+        source = '<img alt="Open chart" src="a.svg" title="More details"><input placeholder="Search">'
+        messages = {
+            ("page:guide.html", "Open chart"): "Ouvrir",
+            ("page:guide.html", "More details"): "A & B",
+            ("page:guide.html", "Search"): "Rechercher",
+        }
+        with patch("website_i18n.Document", wraps=Document) as parse:
+            translated = render_attributes(source, "guide.html", messages)
+            parse.assert_called_once_with(source)
+        self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
+
     def test_language_offer_labels_decorate_only_complete_editions(self):
-        # A missing offer label must never turn a translated page into a fallback.
         site = ROOT / "website/public"
         template = extract_catalogs(ROOT, check=True)
         offer_keys = {("runtime", SUGGESTION_OFFER), ("runtime", SUGGESTION_DISMISS)}
@@ -1001,6 +1021,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('hreflang="zh-CN"', (site / "faq/index.html").read_text())
             self.assertIn("https://rea.tools/zh-CN/faq/", (site / "sitemap.xml").read_text())
 
+    def test_linked_figures_require_translations_even_without_an_image_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<a href="assets/figures/flow%20chart.svg?view=1#start">Open chart</a>'
+                            '<a href="https://example.org/assets/figures/other.svg">External</a>')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("flow chart.svg", "other.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:flow chart.svg", "Start"), keys)
+            self.assertNotIn(("figure:other.svg", "Start"), keys)
+
     def test_fallback_notice_direction_follows_its_own_language(self):
         with self.translated_project() as root:
             page = root / "website/public/faq/index.html"
@@ -1021,6 +1054,50 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
                 result = (site / "ar/faq/index.html").read_text()
                 self.assertIn(f'<aside class="container translation-notice" {attributes}>', result)
+
+    def test_failed_publish_rename_restores_previous_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text("previous")
+            (root / "website/public").mkdir()
+            rename = Path.rename
+
+            def fail_publish(path, target):
+                if path.name == "site" and target == site:
+                    raise PermissionError("publish denied")
+                return rename(path, target)
+
+            with patch("website_i18n.extract_catalogs", return_value=[]), \
+                    patch("website_i18n.languages", return_value=[{"code": "en"}]), \
+                    patch.object(Path, "rename", fail_publish):
+                with self.assertRaisesRegex(PermissionError, "publish denied"):
+                    build_translations(root, site)
+            self.assertEqual((site / "index.html").read_text(), "previous")
+
+    def test_invalid_preview_destination_is_preserved(self):
+        for use_symlink in (False, True):
+            with self.subTest(use_symlink=use_symlink), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/_site"
+                (root / "website/public").mkdir(parents=True)
+                if use_symlink:
+                    previous = root / "previous"
+                    previous.mkdir()
+                    (previous / "index.html").write_text("previous")
+                    site.symlink_to(previous, target_is_directory=True)
+                else:
+                    site.write_text("previous")
+                with (
+                    patch("website_i18n.extract_catalogs", return_value=[]),
+                    patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                    self.assertRaises(OSError),
+                ):
+                    build_translations(root, site)
+                content = site / "index.html" if use_symlink else site
+                self.assertEqual(site.is_symlink(), use_symlink)
+                self.assertEqual(content.read_text(), "previous")
 
     def test_broken_placeholders_and_inline_markup_fail_before_replacing_preview(self):
         with self.translated_project() as root:
@@ -1054,19 +1131,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
-    def test_translated_attributes_share_one_parse_and_preserve_neighboring_markup(self):
-        from website_i18n import render_attributes
-
-        source = '<img alt="Open chart" src="a.svg" title="More details"><input placeholder="Search">'
-        messages = {
-            ("page:guide.html", "Open chart"): "Ouvrir",
-            ("page:guide.html", "More details"): "A & B",
-            ("page:guide.html", "Search"): "Rechercher",
-        }
-        with patch("website_i18n.Document", wraps=Document) as parse:
-            translated = render_attributes(source, "guide.html", messages)
-            parse.assert_called_once_with(source)
-        self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
+    def test_runtime_labels_require_a_complete_literal_argument(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/controls.js"
+            script.parent.mkdir(parents=True)
+            for expression in ('"Pause " + action', '"Play".toUpperCase()', '"Wait" || fallback'):
+                with self.subTest(expression=expression):
+                    script.write_text(f"t({expression})")
+                    with self.assertRaisesRegex(ValueError, "one literal message"):
+                        read_runtime(root)
+            script.write_text('t("Show \\"details\\"" )\nt("Page {number}"\n, { number })')
+            labels = read_runtime(root)
+            self.assertIn('Show "details"', labels)
+            self.assertIn("Page {number}", labels)
 
     def test_runtime_message_drift_and_page_specific_completeness(self):
         with self.translated_project() as root:
