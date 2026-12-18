@@ -1106,6 +1106,77 @@ test("scopes local provider readiness independently of manual registration statu
   );
 });
 
+test.each([
+  {
+    literal: "BINARY_NINJA_INSTALL_DIR",
+    expression: "REA_BINARY_NINJA_PYTHON",
+    configured: true,
+  },
+  {
+    literal: "REA_BINARY_NINJA_PYTHON",
+    expression: "BINARY_NINJA_INSTALL_DIR",
+    configured: true,
+  },
+  {
+    literal: undefined,
+    expression: "BINARY_NINJA_INSTALL_DIR",
+    configured: null,
+  },
+] as const)(
+  "keeps headless configuration from $literal when $expression is unresolved",
+  async ({ literal, expression, configured }) => {
+    const home = await createTestTempDirectory("rea-dsh-bn-partial-");
+    await mkdir(join(home, ".dsh"));
+    await writeFile(
+      join(home, ".dsh/cordis.patch.yml"),
+      [
+        ...dshRegistrationHeader,
+        ...(literal === undefined
+          ? []
+          : [`          ${literal}: ${JSON.stringify(home)}`]),
+        `          ${expression}: !!js caller.path`,
+        "",
+      ].join("\n"),
+    );
+    const host = createSystemDoctorHost({
+      HOME: home,
+      USERPROFILE: home,
+      [expression]: home,
+    });
+    try {
+      const inspections = await host.providerInspections?.(["dsh"]);
+      expect(
+        inspections?.find(({ id }) => id === "binary-ninja-headless"),
+      ).toMatchObject({
+        configured,
+        available: null,
+        checks: [
+          {
+            classification: "unknown",
+            code: "registration_environment_unknown",
+          },
+        ],
+      });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+test("requires the selected client's Program Files only for Windows default discovery", () => {
+  const needsProgramFiles = (platform: NodeJS.Platform, installDir?: string) =>
+    settingAffectsProbe(
+      "binary-ninja-headless",
+      "PROGRAMFILES",
+      { BINARY_NINJA_INSTALL_DIR: installDir },
+      platform,
+    );
+  expect(needsProgramFiles("win32")).toBe(true);
+  expect(needsProgramFiles("win32", "D:\\BinaryNinja")).toBe(false);
+  expect(needsProgramFiles("darwin")).toBe(false);
+  expect(needsProgramFiles("linux")).toBe(false);
+});
+
 test("keeps a known provider configuration when only its Java setting is unresolved", async () => {
   const home = await createTestTempDirectory("rea-dsh-doctor-partial-");
   await mkdir(join(home, ".dsh"), { recursive: true });

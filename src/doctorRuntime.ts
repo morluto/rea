@@ -263,6 +263,11 @@ export const settingAffectsProbe = (
         read("GHIDRA_INSTALL_DIR") === undefined ||
         read("JAVA_HOME") === undefined
       );
+    case "binary-ninja-headless":
+      return (
+        name !== "PROGRAMFILES" ||
+        (platform === "win32" && read("BINARY_NINJA_INSTALL_DIR") === undefined)
+      );
     case "kuna":
       return kunaSettingAffectsProbe(name, environment, platform);
     default:
@@ -306,11 +311,13 @@ const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
 const providerConfigurationPresent = (
   id: string,
   environment: Readonly<NodeJS.ProcessEnv>,
-): boolean => {
+  unresolved: readonly string[] = [],
+): boolean | null => {
   if (id === "binary-ninja-headless")
-    return binaryNinjaHeadlessConfigured(environment);
+    return binaryNinjaHeadlessConfigured(environment, unresolved);
   const key = PROVIDER_CONFIGURATION_KEYS[id];
-  const value = key === undefined ? undefined : environment[key];
+  if (key === undefined || unresolved.includes(key)) return null;
+  const value = environment[key];
   return value !== undefined && (id !== "kuna" || value.length > 0);
 };
 
@@ -327,12 +334,9 @@ const unresolvedProvider = (
       read.has(name) && settingAffectsProbe(id, name, environment, platform),
   );
   if (unresolved.length === 0) return undefined;
-  const key = PROVIDER_CONFIGURATION_KEYS[id];
   return unresolvedProviderInspection(
     id,
-    key === undefined || unresolved.includes(key)
-      ? null
-      : providerConfigurationPresent(id, environment),
+    providerConfigurationPresent(id, environment, unresolved),
     {
       code: "registration_environment_unknown",
       classification: "unknown",

@@ -6,17 +6,30 @@ import {
 } from "./BinaryNinjaHeadlessInstallation.js";
 import { BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY } from "./BinaryNinjaHeadlessProviderCapabilities.js";
 
-export const BINARY_NINJA_DOCTOR_SETTINGS = [
+const CONFIGURATION_SETTINGS = [
   "BINARY_NINJA_INSTALL_DIR",
   "REA_BINARY_NINJA_PYTHON",
 ] as const;
 
+export const BINARY_NINJA_DOCTOR_SETTINGS = [
+  ...CONFIGURATION_SETTINGS,
+  "PROGRAMFILES",
+] as const;
+
 export const binaryNinjaHeadlessConfigured = (
   environment: Readonly<NodeJS.ProcessEnv>,
-): boolean =>
-  environment.REA_ANALYSIS_PROVIDER ===
-    BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY.id ||
-  BINARY_NINJA_DOCTOR_SETTINGS.some((name) => environment[name] !== undefined);
+  unresolved: readonly string[] = [],
+): boolean | null => {
+  if (
+    environment.REA_ANALYSIS_PROVIDER ===
+      BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY.id ||
+    CONFIGURATION_SETTINGS.some((name) => environment[name] !== undefined)
+  )
+    return true;
+  return CONFIGURATION_SETTINGS.some((name) => unresolved.includes(name))
+    ? null
+    : false;
+};
 
 export const inspectBinaryNinjaHeadlessProvider = (
   environment: Readonly<NodeJS.ProcessEnv>,
