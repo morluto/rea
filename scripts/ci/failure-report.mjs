@@ -71,11 +71,14 @@ export async function reportCiFailures({
   );
   const prRuns = failedRuns.filter((entry) => entry.event === "pull_request");
   const candidates = prRuns.slice(0, MAX_FAILED_RUNS);
-  const mainEntries = failedRuns.filter(
-    (entry) =>
-      entry.headBranch === defaultBranch &&
-      ["push", "schedule", "workflow_dispatch"].includes(entry.event),
-  );
+  const mainEntries =
+    candidates.length === 0
+      ? []
+      : failedRuns.filter(
+          (entry) =>
+            entry.headBranch === defaultBranch &&
+            ["push", "schedule", "workflow_dispatch"].includes(entry.event),
+        );
   const lookupRun = verifiedRunLookup(repository, api);
   const mainCandidates = [];
   for (const entry of mainEntries.slice(0, MAX_MAIN_RUN_LOOKUPS)) {
@@ -217,6 +220,9 @@ async function attributeToMain({
   if (baseSha === null || mainCandidates.length === 0) return result;
   const evidence = await api.getStaticEvidence(repository, run, job);
   if (evidence === null) return result;
+  const paths = [...new Set(evidence.diagnostics.flatMap(diagnosticPaths))];
+  if (paths.length > MAX_PATHS_PER_COMPARISON)
+    return outcome("unknown", "diagnostic_path_limit_exceeded");
   const candidateFailures = [];
   for (const candidate of mainCandidates) {
     try {
@@ -226,6 +232,7 @@ async function attributeToMain({
         run,
         job,
         evidence,
+        paths,
         baseSha,
         candidate,
         api,
@@ -252,6 +259,7 @@ async function compareCandidate({
   run,
   job,
   evidence,
+  paths,
   baseSha,
   candidate,
   api,
@@ -283,12 +291,7 @@ async function compareCandidate({
       executionSourcesVerified,
       ancestry,
     },
-    () => {
-      const paths = [
-        ...new Set(evidence.diagnostics.flatMap(diagnosticPaths)),
-      ].slice(0, MAX_PATHS_PER_COMPARISON);
-      return api.getBlobIdentity(repository, mainRun.head_sha, baseSha, paths);
-    },
+    () => api.getBlobIdentity(repository, mainRun.head_sha, baseSha, paths),
   );
 }
 
@@ -480,6 +483,7 @@ export function createGitHubApi({
       const runId = positiveId(id);
       const runAttempt = positiveId(attempt);
       const identity = { runId: Number(runId), runAttempt: Number(runAttempt) };
+      const validation = { requireTotalCount: true, requireJobIds: true };
       if (collectedJobsDirectory) {
         const path = join(
           collectedJobsDirectory,
@@ -487,26 +491,40 @@ export function createGitHubApi({
           "jobs.json",
         );
         try {
-          const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
-            requireTotalCount: true,
-          });
-          if (
-            jobs.length < JOB_PAGE_SIZE &&
-            jobs.every((job) => job.status === "completed")
-          )
-            return jobs;
+          const jobs = parseAttemptJobs(
+            await readBoundedFile(path),
+            identity,
+            validation,
+          );
+          if (jobs.every((job) => job.status === "completed")) return jobs;
         } catch {
           // Missing or invalid collector output falls back to the live attempt.
         }
       }
-      const page = await request(
-        `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=1`,
-      );
-      if (!Array.isArray(page?.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
-        throw new Error("job_list_incomplete_or_malformed");
-      return validateAttemptJobPages([page], identity, {
-        requireTotalCount: true,
-      });
+      const pages = [];
+      let bytes = 0;
+      let count = 0;
+      let total;
+      for (;;) {
+        const page = await request(
+          `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=${pages.length + 1}`,
+        );
+        if (!Array.isArray(page?.jobs) || page.jobs.length > JOB_PAGE_SIZE)
+          throw new Error("job_list_incomplete_or_malformed");
+        bytes += Buffer.byteLength(JSON.stringify(page));
+        if (bytes > MAX_JSON_BYTES) throw new Error("job_list_too_large");
+        pages.push(page);
+        count += page.jobs.length;
+        total ??= page.total_count;
+        if (
+          page.jobs.length < JOB_PAGE_SIZE ||
+          !Number.isSafeInteger(total) ||
+          page.total_count !== total ||
+          count >= total
+        )
+          break;
+      }
+      return validateAttemptJobPages(pages, identity, validation);
     },
     async getStaticEvidence(repository, run, job) {
       const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];

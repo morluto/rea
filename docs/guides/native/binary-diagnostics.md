@@ -578,8 +578,11 @@ rea inspect-native-exports ./runtimes/linux-x64/native/libexample.so --json
 ```
 
 The complete Evidence identifies the stable artifact snapshot by path, byte
-count and SHA-256. Complete delivery remains the default. For a small initial
-MCP reply, select `detail: "summary"`; this retains the complete Evidence and
+count and SHA-256. With `detail` omitted, `inspect_native_exports` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. For a small initial MCP reply, select
+`detail: "summary"`; this retains the complete Evidence and
 returns artifact identity, table coverage and row counts. Use its
 `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
 

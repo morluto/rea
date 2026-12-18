@@ -289,14 +289,6 @@ function familiesFromEnv(env) {
   return families;
 }
 
-function failureText(error) {
-  if (typeof error !== "object" || error === null) return String(error);
-  const stderr =
-    "stderr" in error && error.stderr !== undefined ? String(error.stderr) : "";
-  const message = error instanceof Error ? error.message : "";
-  return `${message}\n${stderr}`;
-}
-
 async function githubRequest(method, endpoint, env) {
   const { stdout } = await execFileAsync(
     "gh",
@@ -330,7 +322,11 @@ async function main() {
           env,
         );
       } catch (error) {
-        if (/404|not found/iu.test(failureText(error))) return;
+        if (
+          typeof error?.stderr === "string" &&
+          /^gh: [^\r\n]*\(HTTP 404\)\r?$/mu.test(error.stderr)
+        )
+          return;
         throw error;
       }
     },

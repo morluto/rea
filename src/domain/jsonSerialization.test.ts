@@ -62,6 +62,17 @@ describe("streamed JSON representation", () => {
     expect(bounded).toBeLessThan(exact);
   });
 
+  it("keeps bounded scalar sizes aligned with the first JSON part", () => {
+    for (const value of [null, true, -0, 1e21, "é😀\n", "\0".repeat(8192)]) {
+      expect(jsonByteLength(value, 0)).toBe(
+        Buffer.byteLength(JSON.stringify(value)),
+      );
+    }
+    const long = "x".repeat(8191) + "😀";
+    expect(jsonByteLength(long, 0)).toBe(1);
+    expect(jsonByteLength(long)).toBe(Buffer.byteLength(JSON.stringify(long)));
+  });
+
   it("preserves surrogate pairs across string and buffer boundaries", () => {
     const value = { text: `${"x".repeat(8190)}😀${'中文\n"'.repeat(20000)}` };
     expectNativeJson(value);
@@ -90,6 +101,18 @@ describe("streamed JSON representation", () => {
     ];
     expectNativeJson(rows);
     expect([...canonicalJsonParts(rows)].join("")).toBe(JSON.stringify(rows));
+  });
+
+  it("keeps canonical order when rows of equal width change keys", () => {
+    const rows = [
+      { z: 1, a: 2, "😀": 3 },
+      { z: 4, a: 5, "😀": 6 },
+      { z: 7, a: 8, "😀": 9 },
+      { z: 10, b: 11, "\ue000": 12 },
+      { a: 13, "😀": 14, z: 15 },
+    ];
+    expect([...canonicalJsonParts(rows)].join("")).toBe(canonicalize(rows));
+    expectNativeJson(rows);
   });
 
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {

@@ -16,6 +16,7 @@ import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
 } from "../../src/domain/artifactGraph.js";
+// distinct-adapter: CLI checks real Node-produced SEA blobs, empty-body asset-table refusal and outer ELF fallback limitations. MCP checks PE parser budget reporting when Node SEA inventory exhausts.
 
 cliTest.for(["elf", "mach-o", "pe"] as const)(
   "inventories and extracts %s SEA through the compiled CLI",
