@@ -501,6 +501,8 @@
 
 - Run installed-package and portable Windows CI checks in parallel.
 
+- Use the Actions runner’s temporary directory for Windows package installs and updates.
+
 - Run the Windows compiler and the native capability checks on separate CI runners.
 
 - Overlap independent PowerShell launcher probes during portable Windows verification.

@@ -1304,6 +1304,9 @@ jobs:
         run: node scripts/verify/inspector/runtime-observation.mjs
       - name: Verify installed Windows package
         if: matrix.suite == 'package'
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: node scripts/verify-windows-package.mjs
       - name: Prepare portable runtime
         if: matrix.suite == 'portable'
