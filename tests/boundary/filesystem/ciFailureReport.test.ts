@@ -570,6 +570,96 @@ it("writes informational JSON and Markdown from the supplied manifest using only
   expect(markdown).toContain("Unknown means evidence was incomplete");
 });
 
+it.each(["failure", "timed_out"])(
+  "recovers displaced default-branch evidence from a full %s page",
+  async (conclusion) => {
+    const createdAt = "2026-12-16T11:00:00.000Z";
+    const branch = "release/current";
+    const calls: URLSearchParams[] = [];
+    const main = {
+      ...run({ id: 900, event: "push", head_branch: branch, conclusion }),
+      created_at: createdAt,
+    };
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+        calls.push(query);
+        if (query.get("status") !== conclusion)
+          return { total_count: 0, workflow_runs: [] };
+        if (query.has("branch"))
+          return {
+            total_count: 4,
+            workflow_runs: [
+              main,
+              { ...main, id: 901, head_branch: "other" },
+              { ...main, id: 902, event: "pull_request" },
+              main,
+            ],
+          };
+        return {
+          total_count: 105,
+          workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+            ...run({ id: i + 1, conclusion }),
+            created_at: createdAt,
+          })),
+        };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", createdAt, branch);
+    expect(index.truncated).toBe(true);
+    expect(
+      index.runs.filter((item) => item.event === "push").map((item) => item.id),
+    ).toEqual([900]);
+    expect(index.runs).toHaveLength(101);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.get("branch")).toBe(branch);
+    expect(calls[2]?.get("created")).toBe(`>=${createdAt}`);
+    expect(calls[2]?.get("status")).toBe(conclusion);
+  },
+);
+
+it.each(["already covered", "no PRs", "lookup failed"])(
+  "bounds supplementary failure reads when %s",
+  async (scenario) => {
+    const created = "2026-12-16T11:00:00.000Z";
+    let requests = 0;
+    const api = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        requests++;
+        if (endpoint.includes("branch=")) throw new Error("branch unavailable");
+        if (endpoint.includes("status=timed_out"))
+          return { total_count: 0, workflow_runs: [] };
+        return {
+          total_count: 101,
+          workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+            ...run({
+              id: i + 1,
+              event:
+                scenario === "no PRs" ||
+                (scenario === "already covered" && i === 0)
+                  ? "push"
+                  : "pull_request",
+              head_branch:
+                scenario === "already covered" && i === 0 ? "main" : "feature",
+            }),
+            created_at: created,
+          })),
+        };
+      },
+    });
+    const index = await api.listRecentFailures("owner/rea", created, "main");
+    expect(index.runs).toHaveLength(100);
+    expect(requests).toBe(scenario === "lookup failed" ? 3 : 2);
+    expect(index.errors).toEqual(
+      scenario === "lookup failed"
+        ? [{ conclusion: "failure", reason: "branch unavailable" }]
+        : [],
+    );
+  },
+);
+
 it("reports live CI failures that fall outside the timing sample once per attempt", async () => {
   const directory = await createTestTempDirectory("rea-ci-failure-index-");
   const createdAfter = "2026-12-15T12:00:00.000Z";
