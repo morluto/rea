@@ -14,6 +14,7 @@ import {
 } from "../fixtures/androidSuperImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks compiled-CLI raw super image inventory, record-limit retention, corrupted-table refusals and payload extent. MCP checks inline record-limit errors under a default MCP frame, backup geometry/provenance retention and typed slot copy failures.
 
 cliTest(
   "inventories a raw Android super image through the compiled CLI",
