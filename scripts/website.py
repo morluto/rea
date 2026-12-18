@@ -338,7 +338,9 @@ class HeadTitleParser(HTMLParser):
         if self._templates:
             self._start_template_content(tag, attrs, self_closing=False)
             return
-        self._elements.start(tag, attrs, self_closing=False)
+        namespace = self._elements.start(tag, attrs, self_closing=False)
+        if tag == "template" and namespace != "html":
+            return
         if tag == "head" or tag in self.HEAD_CONTENT:
             if not self.body_started and self.head_end_position is None:
                 self.in_head = True
@@ -358,14 +360,13 @@ class HeadTitleParser(HTMLParser):
             namespace = self._start_template_content(tag, attrs, self_closing=True)
             if namespace == "html" and tag in self.CDATA_CONTENT_ELEMENTS:
                 self.set_cdata_mode(tag)
-        elif tag == "template":
-            self.handle_starttag(tag, attrs)
         elif (
-            tag in self.CDATA_CONTENT_ELEMENTS
+            (tag == "template" or tag in self.CDATA_CONTENT_ELEMENTS)
             and self._elements.namespace_for(tag, attrs) == "html"
         ):
             self.handle_starttag(tag, attrs)
-            self.set_cdata_mode(tag)
+            if tag != "template":
+                self.set_cdata_mode(tag)
         else:
             super().handle_startendtag(tag, attrs)
 

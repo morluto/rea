@@ -42,6 +42,30 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing local target: https://rea.tools/live-text.html",
         ])
 
+    def test_foreign_content_templates_do_not_hide_live_references(self):
+        live_link = '<a href="missing.html">Missing</a>'
+        for content in (
+            '<svg><template>' + live_link + '</template></svg>',
+            '<svg><template/>' + live_link + '</svg>',
+            '<math><template>' + live_link + '</template></math>',
+        ):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                (site / "index.html").write_text(
+                    '<html lang="en"><head><title>Guide</title>'
+                    '<meta name="robots" content="noindex"></head>'
+                    '<body><h1>Guide</h1>' + content +
+                    '<template><a href="inert.html">Inert</a></template>'
+                    '<svg><foreignObject><template><a href="also-inert.html">Inert</a>'
+                    '</template></foreignObject></svg></body></html>',
+                    encoding="utf-8",
+                )
+                errors = [
+                    error for error in VERIFY.check_site(site)[3]
+                    if error.startswith("index.html:")
+                ]
+                self.assertEqual(errors, ["index.html: missing local target: missing.html"])
+
 
 class WebsitePageTextChecks(unittest.TestCase):
     def test_self_closing_script_and_style_in_body_keep_source_out_of_page_text(self):
