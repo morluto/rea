@@ -1000,6 +1000,7 @@
 * **json:** skip sorting keys already in canonical order ([#20174](https://github.com/morluto/rea/issues/20174)) ([2c1f16a](https://github.com/morluto/rea/commit/2c1f16afc74fb4e29eb3899ba3127c3409aa0dc6))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
+* **mcp:** count dense reply escapes in a single scan ([#20753](https://github.com/morluto/rea/issues/20753)) ([8e9173d](https://github.com/morluto/rea/commit/8e9173d9a1c4fcb88d8d20654c504bdd4fbe6949))
 * **mcp:** defer retained analysis views during discovery ([#20437](https://github.com/morluto/rea/issues/20437)) ([7ce68c6](https://github.com/morluto/rea/commit/7ce68c638b08a4bcc73675c30f8b00317e267020))
 * **mcp:** filter canonical inventory IDs before collecting suggestions ([#20566](https://github.com/morluto/rea/issues/20566)) ([0879f75](https://github.com/morluto/rea/commit/0879f75663533f72b67085d5cb231afff06437d4))
 * **mcp:** narrow Evidence ID suggestions before capture validation ([#20420](https://github.com/morluto/rea/issues/20420)) ([b93eb0c](https://github.com/morluto/rea/commit/b93eb0c2db7af6552ef7563685f1f0193162f63b))
