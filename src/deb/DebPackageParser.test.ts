@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { crc32, gzipSync } from "node:zlib";
+import { crc32, gzipSync, zstdCompressSync } from "node:zlib";
 
 import { arArchive, arMemberHeader } from "../domain/arFormat.fixture.js";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
@@ -298,6 +298,60 @@ it("refuses a truncated xz control member", async () => {
     "data.tar.gz",
   ]);
   expect(error.partial?.control).toBeNull();
+});
+
+it.each(["gzip", "zstd"] as const)(
+  "refuses a truncated %s control member",
+  async (compression) => {
+    const tar = tarArchive([
+      { name: "./control", content: DEFAULT_CONTROL_TEXT },
+    ]);
+    const packed =
+      compression === "gzip" ? gzipSync(tar) : zstdCompressSync(tar);
+    const error = await expectFailure(
+      () =>
+        parse(
+          debPackageFixture({
+            controlCompression: compression,
+            controlMemberBytes: packed.subarray(0, packed.length - 4),
+          }),
+        ),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("truncated");
+    expect(error.message).toMatch(
+      new RegExp(
+        `truncated ${compression === "zstd" ? "Zstandard" : "gzip"}`,
+        "u",
+      ),
+    );
+    expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
+      "debian-binary",
+      `control.tar.${compression === "zstd" ? "zst" : "gz"}`,
+      "data.tar.gz",
+    ]);
+    expect(error.partial?.control).toBeNull();
+  },
+);
+
+it("reports a corrupt gzip control member as malformed", async () => {
+  const tar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
+  const corrupt = Buffer.from(gzipSync(tar));
+  corrupt[0] = 0x00;
+  const error = await expectFailure(
+    () =>
+      parse(
+        debPackageFixture({
+          controlCompression: "gzip",
+          controlMemberBytes: corrupt,
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toMatch(/not a readable gzip stream/u);
 });
 
 it("refuses an xz control member that expands past max_control_bytes", async () => {
