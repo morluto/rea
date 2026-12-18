@@ -91,10 +91,7 @@ export const isPlacedItem = (
     owner === undefined
       ? undefined
       : resolvePointer(view, `${owner}/children`, "xml");
-  if (!Array.isArray(list)) return false;
-  const index = list.indexOf(element);
-  const siblings = placedSiblingsOf(list, element.name);
-  return siblings.placed - (index >= 0 ? 1 : 0) > 0;
+  return Array.isArray(list) && placedSiblingsOf(list, element.name).placed > 1;
 };
 
 export interface ItemContext {

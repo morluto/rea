@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import { isPlacedItem } from "./appTaskDraftItems.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 
 const FILE = "Documents/doc.xml";
@@ -20,6 +21,27 @@ const NOTES = [
 const PNG = (tail: string) =>
   `iVBORw0KGgoAAAANSUhEUgAAAFsAAACACAIAAADrrYIi${tail}`;
 const LAYER = "/root/children/[name=page]/children/[name=layer]";
+
+it("classifies a layer of notes without searching the list for each one", () => {
+  const notes = Array.from({ length: 128 }, (_, index) => ({
+    name: index === 0 ? "title" : "text",
+    attributes: { x: "10", y: String(index) },
+    children: [`Note ${String(index)}`],
+  }));
+  let reads = 0;
+  const children = new Proxy(notes, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  const view = { root: { name: "layer", attributes: {}, children } };
+  for (const [index, note] of notes.entries())
+    expect(isPlacedItem(view, `/root/children/${String(index)}`)).toBe(
+      note.name === "text",
+    );
+  expect(reads).toBeLessThanOrEqual(3 * notes.length);
+});
 
 describe("draftTaskFiles for items placed by their own position", () => {
   it("checks a moved note and the count, keeping stable sibling text within the draft limit", () => {
