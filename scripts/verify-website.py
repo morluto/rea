@@ -176,6 +176,7 @@ class HtmlReferences(HeadTitleParser):
 def check_search_metadata(site, pages):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
+    resolve_target = cache(Path.resolve)
     indexable = set()
     titles = set()
     previews = {"assets/rea-social-card.png"}
@@ -264,7 +265,7 @@ def check_search_metadata(site, pages):
                 if parsed.scheme != "https" or parsed.netloc != "rea.tools":
                     errors.append(f"{label}: hreflang needs absolute rea.tools URLs")
                     continue
-                target_path = (site / unquote(parsed.path).lstrip("/")).resolve()
+                target_path = resolve_target(site / unquote(parsed.path).lstrip("/"))
                 if target_path.is_dir():
                     target_path /= "index.html"
                 other = pages.get(target_path)
@@ -332,6 +333,7 @@ def check_search_metadata(site, pages):
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
+    resolve_target = cache(Path.resolve)
     pages = {}
     errors = []
     references = 0
@@ -355,14 +357,14 @@ def check_site(site):
                 if url.scheme != "https" or url.netloc != "rea.tools":
                     errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
                     continue
-                target = (site / unquote(url.path).lstrip("/")).resolve()
+                target = resolve_target(site / unquote(url.path).lstrip("/"))
             elif url.scheme or url.netloc:
                 continue
             elif url.path.startswith("/"):
                 errors.append(f"{label}: use a relative site reference: {reference}")
                 continue
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                target = resolve_target(path.parent / unquote(url.path)) if url.path else path
             references += 1
             if not target.is_relative_to(site):
                 errors.append(f"{label}: reference leaves the website: {reference}")
