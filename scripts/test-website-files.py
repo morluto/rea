@@ -165,19 +165,22 @@ class WebsiteInertMarkdownReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(list(VERIFY.markdown_references(source)), ["missing-real.md"])
 
-    def test_missing_links_inside_markdown_templates_are_not_reported(self):
+    def test_missing_inline_markdown_links_inside_templates_are_not_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "website/public").mkdir(parents=True)
             (root / "website/guide.md").write_text(
-                '# Guide\n\n<template><a href="missing.md">Inert</a></template>\n\n'
-                "[Real](missing-real.md)\n",
+                '# Guide\n\nBefore <template><template>'
+                '[Inert](missing-inline.md) ![Image](missing-image.png) '
+                '<a href="missing-raw.md">Raw</a></template>'
+                '<textarea></template></textarea> [Still inert](missing-textarea.md)'
+                '</template> [Real](missing-real.md) <a href="missing-raw-live.md">Live</a>\n',
                 encoding="utf-8",
             )
-            self.assertEqual(
-                VERIFY.check_repository_links(root),
-                ["website/guide.md: missing repository target: missing-real.md"],
-            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/guide.md: missing repository target: missing-real.md",
+                "website/guide.md: missing repository target: missing-raw-live.md",
+            ])
 
 
 class WebsiteEditionAttributeChecks(unittest.TestCase):

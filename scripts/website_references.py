@@ -1,12 +1,13 @@
 """Read references from authored website formats before resolving their targets."""
 
-from html.parser import HTMLParser
 import re
 from urllib.parse import unquote, urlsplit
 
 import html5lib
 from markdown_it import MarkdownIt
 import yaml
+
+from website import HeadTitleParser
 
 
 class ReferenceMarkdown(MarkdownIt):
@@ -39,24 +40,17 @@ def reference_attributes(tag):
     return ("href", "src", "poster") if tag == "video" else ("href", "src")
 
 
-class _ReferenceParser(HTMLParser):
+class _ReferenceParser(HeadTitleParser):
     def __init__(self):
         super().__init__()
-        self.template_depth = 0
         self.references = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == "template":
-            self.template_depth += 1
-        if self.template_depth:
-            return
-        self.references.extend(
-            value for key, value in attrs if key in reference_attributes(tag) and value
-        )
-
-    def handle_endtag(self, tag):
-        if tag == "template" and self.template_depth:
-            self.template_depth -= 1
+        super().handle_starttag(tag, attrs)
+        if not self.template_depth:
+            self.references.extend(
+                value for key, value in attrs if key in reference_attributes(tag) and value
+            )
 
 
 def html_references(source):
@@ -67,23 +61,26 @@ def html_references(source):
 
 
 def markdown_references(source):
-    """Yield link and image destinations as Markdown would interpret them."""
+    """Yield active link and image destinations in authored order."""
     html = _ReferenceParser()
 
     def destinations(tokens):
         for token in tokens:
-            if token.type == "link_open":
-                yield token.attrGet("href")
-            elif token.type == "image":
-                yield token.attrGet("src")
-            elif token.type in ("html_block", "html_inline"):
-                start = len(html.references)
+            if token.type in ("html_block", "html_inline"):
                 html.feed(token.content)
-                yield from html.references[start:]
+                yield from html.references
+                html.references.clear()
+            elif not html.template_depth:
+                if token.type == "link_open":
+                    yield token.attrGet("href")
+                elif token.type == "image":
+                    yield token.attrGet("src")
             if token.children:
                 yield from destinations(token.children)
 
-    return destinations(parse_markdown(source))
+    yield from destinations(parse_markdown(source))
+    html.close()
+    yield from html.references
 
 
 def render_markdown(tokens):
