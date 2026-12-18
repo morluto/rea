@@ -153,10 +153,23 @@ chunk can contain many bad records.
 
 ## Retain the complete inventory with a summary
 
-Use `--detail summary --evidence_output /absolute/new-evidence.bundle.json`
-for counts, the record `page`, artifact identity and source coverage in the
-reply. The bundle
-retains the complete parent Evidence, including the inventoried records and
-diagnostics. The summary names that parent and its digest. Complete summary
-projection does not imply complete source coverage; format limits, omissions
-and unsupported content remain explicit in `source_coverage`.
+Keep the same log available until you have saved every page. Start at
+offset 0 and write a **new bundle for each page**. For the 33,227-record
+log above, run this command to save the first page.
+
+```sh
+rea inspect-evtx-archive ./Application.evtx --offset 0 --max-records 20000 \
+  --detail summary --evidence_output "$PWD/page-0.json" --json
+```
+
+Read `summary.normalized_result.summary.page.next_offset` from the CLI reply.
+Here it is `20000`. Repeat with `--offset 20000` and
+`--evidence_output "$PWD/page-20000.json"`. Continue until `next_offset` is
+`null`. Reusing an existing output path is refused.
+
+The reply includes counts, artifact identity, source coverage and the ID and
+digest of the complete parent Evidence for that call. The bundle retains the
+parent with its diagnostics. Both parents report a `page.total` of 33,227.
+Their `events` arrays contain 20,000 and 13,227 records respectively.
+Check `source_coverage` separately for parse gaps. Even
+`complete-within-scope` does not mean a single bundle holds every record.
