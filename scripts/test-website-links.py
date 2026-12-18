@@ -18,6 +18,7 @@ def load_script(name):
 
 
 AUDIT = load_script("audit-website-links")
+VERIFY = load_script("verify-website")
 
 
 class WebsiteLinkTransportChecks(unittest.TestCase):
@@ -122,6 +123,45 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         lookup.assert_called_once_with(f"repos/morluto/rea/contents/README.md?ref={sha}")
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
+
+
+class WebsiteXlinkReferenceChecks(unittest.TestCase):
+    def test_svg_xlink_href_targets_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "icon.svg").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><svg>'
+                '<use xlink:href="icon.svg#icon"></use>'
+                '<use xlink:href="missing.svg#icon"></use></svg>'
+                '<template><svg><use xlink:href="inert.svg#icon"></use></svg></template>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing.svg#icon",
+        ])
+
+    def test_markdown_svg_xlink_href_targets_are_repository_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/icon.svg").touch()
+            (root / "website/guide.md").write_text(
+                '<svg><use xlink:href="icon.svg#icon"></use>'
+                '<use xlink:href="missing.svg#icon"></use></svg>\n',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/guide.md: missing repository target: missing.svg#icon",
+        ])
 
 
 if __name__ == "__main__":
