@@ -1,3 +1,4 @@
+import { stripTypeScriptTypes } from "node:module";
 import { callOpenAfterTypeArguments, tokenize } from "./source-tokens.mjs";
 import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
 
@@ -27,6 +28,31 @@ const keyName = (source, token) =>
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
+const endsArgument = (token) => isPunct(token, ",") || isPunct(token, ")");
+
+const assertedOptionsEnd = (source, tokens, objectClose) => {
+  let parens = 0;
+  for (let index = objectClose + 1; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (isPunct(token, "(")) parens += 1;
+    if (!isPunct(token, ")")) continue;
+    if (parens > 0) {
+      parens -= 1;
+      continue;
+    }
+    const suffix = source.slice(tokens[objectClose].start + 1, token.start + 1);
+    const prefix = "checkOptions({}";
+    try {
+      const stripped = stripTypeScriptTypes(prefix + suffix);
+      const { tokens: remainder } = tokenize(stripped.slice(prefix.length));
+      return endsArgument(remainder[0]);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
+
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
@@ -55,10 +81,16 @@ const callNamesValidator = (source, tokens, open) => {
         closers.length === 1 &&
         token.text === "}" &&
         argumentObject &&
-        named &&
-        (isPunct(tokens[index + 1], ",") || isPunct(tokens[index + 1], ")"))
-      )
-        return true;
+        named
+      ) {
+        const next = tokens[index + 1];
+        if (endsArgument(next)) return true;
+        if (
+          next?.kind === "id" &&
+          (next.text === "as" || next.text === "satisfies")
+        )
+          return assertedOptionsEnd(source, tokens, index);
+      }
       continue;
     }
     if (closers.length !== 2 || closers[1] !== "}" || !argumentObject) continue;
