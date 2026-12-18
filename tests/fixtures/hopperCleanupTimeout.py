@@ -50,7 +50,6 @@ try:
     if not 1800 <= elapsed * 1000 < 4000:
         raise SystemExit(f"unexpected cleanup duration: {elapsed}")
 finally:
-    # This exact Popen is fixture-owned even when stop_process under test fails.
     try:
         if child.poll() is None:
             child.kill()
