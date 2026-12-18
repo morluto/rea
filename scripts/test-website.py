@@ -1331,6 +1331,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             extract_catalogs(root)
             yield root
 
+    def test_source_catalog_extracts_text_and_attributes_from_one_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<p>Read this</p>\n<img alt="Overview">')
+            with patch.object(website_i18n, "Document", wraps=Document) as parse:
+                catalog = website_i18n.source_catalog(root)
+            self.assertEqual(parse.call_count, 1)
+            for label, line in (("Read this", "1"), ("Overview", "2")):
+                entry = catalog.find(label, msgctxt="page:index.html")
+                self.assertEqual(entry.occurrences, [("website/public/index.html", line)])
+
     def test_catalog_missing_order_and_duplicate_message_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

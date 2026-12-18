@@ -405,10 +405,10 @@ def source_catalog(root):
 
     for path in reading_pages(site):
         relative = path.relative_to(site).as_posix()
-        source = path.read_text(encoding="utf-8")
-        for context, text, slots, _, _, line in prose_units(source, relative):
+        document = Document(path.read_text(encoding="utf-8"))
+        for context, text, slots, _, _, line in document_prose_units(document, relative):
             add(context, text, slots, "website/public/" + relative, line)
-        for context, text, slots, node, _ in attribute_units(source, relative):
+        for context, text, slots, node, _ in document_attribute_units(document, relative):
             add(context, text, slots, "website/public/" + relative, node.line)
     for _, text, reference, line in runtime_units(root):
         add("runtime", text, {}, reference, line)
