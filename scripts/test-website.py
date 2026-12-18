@@ -683,13 +683,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text('<a href="missing.png">Missing</a>')
-            declaration = '<?xml version="1.0" encoding="unknown-rea-encoding"?>'
-            (site / "figure.svg").write_text(declaration + "<svg/>")
-            (site / "sitemap.xml").write_text(declaration + "<urlset/>")
-            errors = VERIFY.check_site(site)[3]
-            for expected in ("figure.svg: invalid SVG XML", "sitemap.xml: cannot read sitemap",
-                             "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
-                self.assertTrue(any(expected in error for error in errors), errors)
+            for encoding in ("unknown-rea-encoding", "shift_jis"):
+                with self.subTest(encoding=encoding):
+                    declaration = f'<?xml version="1.0" encoding="{encoding}"?>'
+                    (site / "figure.svg").write_text(declaration + "<svg/>", encoding="ascii")
+                    (site / "sitemap.xml").write_text(declaration + "<urlset/>", encoding="ascii")
+                    errors = VERIFY.check_site(site)[3]
+                    for expected in ("figure.svg: invalid SVG XML", "sitemap.xml: cannot read sitemap",
+                                     "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
+                        self.assertTrue(any(expected in error for error in errors), errors)
 
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:

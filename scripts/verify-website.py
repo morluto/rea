@@ -277,6 +277,11 @@ def check_search_metadata(site, pages):
     sitemap_path = site / "sitemap.xml"
     try:
         sitemap = ET.parse(sitemap_path).getroot()
+    except (OSError, ET.ParseError, LookupError, ValueError) as error:
+        errors.append(
+            f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
+        )
+    else:
         namespace = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
         urls = [entry.findtext(f"{namespace}loc") for entry in sitemap]
         if sitemap.tag != f"{namespace}urlset" or any(
@@ -293,10 +298,6 @@ def check_search_metadata(site, pages):
             errors.append(
                 "sitemap.xml: keep entries to loc; do not invent lastmod or add priority/changefreq"
             )
-    except (OSError, ET.ParseError, LookupError, ValueError) as error:
-        errors.append(
-            f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
-        )
 
     robots_path = site / "robots.txt"
     if not robots_path.is_file():
