@@ -19,7 +19,6 @@ from website import ElementContext, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
 from website_references import local_reference, reference_attributes
 
 
-VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
 PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
@@ -200,19 +199,16 @@ class Document(HTMLParser):
                     )
         node.parent.children.append(node)
         self.nodes.append(node)
-        if namespace != "html" or tag not in VOID:
+        if namespace != "html" or tag not in ElementContext.HTML_VOID_ELEMENTS:
             self.stack.append(node)
         return namespace
 
     def handle_startendtag(self, tag, attrs):
         namespace = self._start_tag(tag, attrs, self_closing=True)
         if namespace == "html":
-            if tag in VOID or tag == "template":
-                return
             if tag in TEXT_ELEMENTS:
                 self.set_cdata_mode(tag)
-                return
-            self.elements.end(tag)
+            return
         self.stack.pop()
 
     def handle_endtag(self, tag):

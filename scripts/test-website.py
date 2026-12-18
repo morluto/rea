@@ -2742,6 +2742,43 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn("Draft template", entries)
             self.assertNotIn("Template label", entries)
 
+    def test_html_self_closing_start_tags_keep_their_following_content(self):
+        for tag, text in (("p", "Hello"), ("section", "Guide")):
+            source = f"<main><{tag}/>{text}</{tag}></main>"
+            messages = {("page:guide", text): "Bonjour"}
+            with self.subTest(tag=tag):
+                Document(source)
+                self.assertEqual(
+                    [(context, value) for context, value, *_ in prose_units(source, "guide")],
+                    [("page:guide", text)],
+                )
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f"<main><{tag}/>Bonjour</{tag}></main>",
+                )
+
+    def test_foreign_self_closing_tags_keep_their_own_scope(self):
+        source = "<main><p>Hello</p><svg><path/><title/></svg></main>"
+        self.assertEqual(
+            [value for _, value, *_ in prose_units(source, "guide")],
+            ["Hello"],
+        )
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide", {("page:guide", "Hello"): "Bonjour"}),
+            "<main><p>Bonjour</p><svg><path/><title/></svg></main>",
+        )
+
+    def test_legacy_html_void_elements_keep_following_prose_outside(self):
+        messages = {("page:guide", "Hello"): "Bonjour"}
+        for tag in ("br", "basefont", "bgsound", "frame", "keygen"):
+            with self.subTest(tag=tag):
+                source = f"<main><{tag}/><p>Hello</p></main>"
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f"<main><{tag}/><p>Bonjour</p></main>",
+                )
+
+
     def test_self_closing_template_keeps_following_content_inert_for_translation(self):
         source = ('<p>Live text</p><template/><p>Draft template</p>'
                   '<img alt="Template label" title="Template title"></template>')
