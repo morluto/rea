@@ -128,6 +128,8 @@
 
 - Report truncated devicetree headers and blobs with their available and required byte counts. [#20929](https://github.com/morluto/rea/pull/20929). Thanks @2SinceJuly.
 
+- Report incomplete Python bytecode magic and headers as truncated with their available and required byte counts. [#20967](https://github.com/morluto/rea/pull/20967). Thanks @2SinceJuly.
+
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
 - Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
@@ -371,6 +373,8 @@
 - Reuse a single parse when restoring streamed analysis snapshots with sufficient heap headroom, and verify the file bytes on reread.
 
 - Report unknown coverage for UBI images containing corrupt physical eraseblocks, preserving complete volumes and existing diagnostics. [#20060](https://github.com/morluto/rea/pull/20060) Thanks @Plastic-time.
+
+- Report a UBI erase-counter header cut off after its magic as truncated and include the available and required bytes. [#20964](https://github.com/morluto/rea/pull/20964). Thanks @XiaoBinGan.
 
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
 

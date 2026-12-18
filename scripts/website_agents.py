@@ -159,9 +159,6 @@ def prepare_markdown(site):
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]
-        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
-            payload = section_payload(main, canonical)
-            source = source.replace("</body>", payload + "</body>", 1)
         alternate = page_url(site, path.with_suffix(".md"))
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
@@ -171,7 +168,13 @@ def prepare_markdown(site):
         )
         if index:
             links += f'<meta name="guide-search" content="{index}" />\n'
-        path.write_text(source.replace("</head>", links + "</head>", 1), encoding="utf-8")
+        head_end = metadata.head_end_offset(source)
+        if head_end is not None:
+            source = source[:head_end] + links + source[head_end:]
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            payload = section_payload(main, canonical)
+            source = source.replace("</body>", payload + "</body>", 1)
+        path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():
         write_json(edition / "guide-search.json", guides)
