@@ -792,6 +792,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
 
+    def test_partial_graphql_errors_cannot_silently_drop_coauthors(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        authors = {"totalCount": 2, "nodes": [{"user": author}, {"user": None}]}
+        history = {"nodes": [{"oid": sha, "authors": authors}]}
+        page = {"data": {"repository": {"object": {"history": history}}}}
+        commit = json.dumps({"sha": sha, "author": author})
+        with (
+            patch.object(WEBSITE, "github_json", side_effect=[
+                {"object": {"sha": sha}}, [page],
+                {"object": {"sha": sha}}, [{**page, "errors": [{"message": "Field unavailable"}]}],
+            ]),
+            patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+        ):
+            self.assertEqual(WEBSITE.collect_contributors()["contributors"], [{**author, "commits": 1}])
+            with self.assertRaisesRegex(ValueError, "GraphQL"):
+                WEBSITE.collect_contributors()
+
     def test_contributor_collection_decodes_both_gh_feeds_as_utf8(self):
         if sys.flags.utf8_mode:
             result = subprocess.run(
