@@ -50,6 +50,42 @@ The bridge then:
 
 A cancelled request, an elapsed startup deadline or a protocol fault stops the interpreter; the next request starts a fresh load and analysis. A failed startup can be retried without reusing a failed interpreter.
 
+## Reading one search match through MCP
+
+Keep the binary open in one REA MCP session. For a large inventory, request
+a summary and then read the matching rows from the retained Evidence.
+This keeps the raw inventory available without sending it to the agent on
+every call. The CLI command `rea search app main --kind procedures --provider binary-ninja-headless --json` returns complete search Evidence.
+
+If the client refreshes its tool list, the optional
+[hot/cold catalog](../getting-started/client-configuration.md#hotcold-catalogs)
+can load just these two tools. Call `discover_tools` with
+`{"names":["search_procedures","inspect_analysis_view"]}` and refresh the list.
+With the default catalog, both tools are already available.
+
+1. Call `open_binary` with the local path and `"provider_id":"binary-ninja-headless"`.
+2. Call `search_procedures` with `{"pattern":"main","detail":"summary"}`.
+   Read `normalized_result.summary.row_count`. Counts describe the observed
+   matches. A zero count cannot establish that a function is absent.
+3. For a nonempty result, pass `normalized_result.parent_evidence_id` from
+   the summary to `inspect_analysis_view` in the same session.
+
+```json
+{
+  "source": {
+    "kind": "retained-evidence",
+    "evidence_id": "<parent_evidence_id>"
+  },
+  "view": { "kind": "native-inventory", "offset": 0, "limit": 1 }
+}
+```
+
+The first match is in `normalized_result.rows[0].record`. Follow
+`normalized_result.coverage.next_offset` until it is null if you need more
+rows. For the complete observation, request `get_evidence_bundle` with
+`{"detail":"complete"}` before `close_binary`. Reading a retained result
+does not refresh the underlying analysis.
+
 ## Target admission
 
 REA admits PE, ELF and thin Mach-O executables whose detected architecture is x86, x86_64, arm, arm64, mips, powerpc or riscv. Universal Mach-O containers are refused because the whole-file digest cannot bind a slice; extract the slice with `lipo -thin`. Managed .NET PE images belong to REA's managed-code tools. Raw binaries, DOS images and GameCube DOL files need a provider with an explicit load profile such as Ghidra. Archives and analysis databases are not loaded.
