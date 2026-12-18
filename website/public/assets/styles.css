@@ -2786,7 +2786,7 @@ html[dir="rtl"] .showcase-progress {
   }
   .expert-caption {
     grid-column: 1 / -1;
-    text-align: left;
+    text-align: start;
   }
   .expert-step-selector button {
     font-size: 0.75rem;
