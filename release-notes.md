@@ -1878,6 +1878,7 @@
 * **javascript:** align package import rejection evidence ([#18575](https://github.com/morluto/rea/issues/18575)) ([c41fdd5](https://github.com/morluto/rea/commit/c41fdd54e397f2efa2261baddf34389990f9ce11))
 * **javascript:** align pattern alias ownership expectations ([#18578](https://github.com/morluto/rea/issues/18578)) ([25a35da](https://github.com/morluto/rea/commit/25a35dafe9bb072935da39bf387733b40dbd24ee))
 * **javascript:** cover getter expansion and reference budgets ([#3848](https://github.com/morluto/rea/issues/3848)) ([b32be92](https://github.com/morluto/rea/commit/b32be92b79d8a34ddfa935d2dba9998c34f1378a))
+* **javascript:** mark the runtime observation CLI and MCP boundary suites as distinct adapters ([#20780](https://github.com/morluto/rea/issues/20780)) ([635b171](https://github.com/morluto/rea/commit/635b1713635234cdc26205b2707bd6e6cf623043))
 * **javascript:** match Node trailing-slash exports ([#18580](https://github.com/morluto/rea/issues/18580)) ([e13547d](https://github.com/morluto/rea/commit/e13547de9144ac8ca28ed183e914334ad0069bb3))
 * **javascript:** move the last two socket-acquisition cases onto the shared fixture ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
 * **javascript:** reuse fingerprint order fixture ([#18851](https://github.com/morluto/rea/issues/18851)) ([b9596f9](https://github.com/morluto/rea/commit/b9596f9bebf20ae76e453c46aacea695f19ff952))
