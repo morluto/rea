@@ -74,6 +74,12 @@ export const investigationValueBytes = (
     includeSerialized: false,
   }).valueBytes;
 
+const INVESTIGATION_RETENTION_RECOVERY =
+  "Export the retained Evidence with export_evidence_bundle, then call reset_investigation, which discards every retained record of this investigation. The allowance (maximum_representation_bytes) is one quarter of the V8 heap that the REA process had available when its session started; reset_investigation keeps it. Only a larger process heap at the next REA start raises it, for example NODE_OPTIONS=--max-old-space-size=8192. Analysis settings, including delivery.cli_retained_evidence_bytes, do not change it. binary_session reports retained_representation_bytes and maximum_representation_bytes. Retention never evicts existing Evidence or Unknown history.";
+
+const INVESTIGATION_RETENTION_INVOCATION_RECOVERY =
+  "This REA invocation retains the records it produces in memory up to an allowance (maximum_representation_bytes) of one quarter of the V8 heap that the process had available when it started. Analysis settings, including delivery.cli_retained_evidence_bytes, do not change it. Request a smaller result, or start the next REA invocation with a larger process heap, for example NODE_OPTIONS=--max-old-space-size=8192. Retention never evicts existing Evidence or Unknown history.";
+
 export const admitInvestigationRetention = (
   operation: string,
   retainedBytes: number,
@@ -94,8 +100,10 @@ export const admitInvestigationRetention = (
           },
           {
             measuredExhaustion: true,
-            remediationAction:
-              "Export the retained investigation and start a new investigation, or increase the parent Node process heap before starting it. Retention never evicts existing Evidence or Unknown history.",
+            remediationAction: INVESTIGATION_RETENTION_INVOCATION_RECOVERY,
+            continuingCallerGuidance: {
+              remediationAction: INVESTIGATION_RETENTION_RECOVERY,
+            },
           },
         ),
       );

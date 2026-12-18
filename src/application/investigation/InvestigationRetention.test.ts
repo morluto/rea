@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -504,4 +505,39 @@ it("accounts for the generated subject limitation before admitting a subjectless
   expect(admitted?.serializedUtf16Bytes).toBeGreaterThanOrEqual(
     actual.serializedUtf16Bytes,
   );
+});
+
+it("names how the retention allowance is set, reported and released when it is exhausted", () => {
+  const records = new InvestigationRecords({ maximumRepresentationBytes: 0 });
+  const refused = records.recordEvidence(observe(8));
+  if (refused.ok) throw new Error("Expected retention refusal");
+  const projected = projectAnalysisError(refused.error);
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details).toMatchObject({
+    reason:
+      "The investigation's retained representation allowance is exhausted.",
+    reported_limits: { maximum_representation_bytes: 0 },
+  });
+  for (const fact of [
+    "export_evidence_bundle",
+    "reset_investigation",
+    "NODE_OPTIONS=--max-old-space-size",
+    "delivery.cli_retained_evidence_bytes",
+    "binary_session",
+  ])
+    expect(projected.remediation.action).toContain(fact);
+
+  const invocation = projectAnalysisError(refused.error, "invocation");
+  for (const fact of [
+    "maximum_representation_bytes",
+    "NODE_OPTIONS=--max-old-space-size",
+    "delivery.cli_retained_evidence_bytes",
+  ])
+    expect(invocation.remediation.action).toContain(fact);
+  for (const tool of [
+    "export_evidence_bundle",
+    "reset_investigation",
+    "binary_session",
+  ])
+    expect(invocation.remediation.action).not.toContain(tool);
 });
