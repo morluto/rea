@@ -205,18 +205,20 @@ omitted, complete Evidence is returned inline only when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
 and a larger graph returns a retained summary. Request `detail: "complete"`
 when the graph must travel inline, or reference the complete parent named by
-the summary's `normalized_result.parent_evidence_id`. For example, a retained
-static and runtime pair can be sent as:
+the summary's `normalized_result.parent_evidence_id`. To send a retained static
+and runtime pair, replace both example IDs below with the IDs from your session.
 
 ```json
 {
   "static_layers": [
     {
       "role": "application",
-      "analysis": { "kind": "retained-evidence", "evidence_id": "ev_..." }
+      "analysis": { "kind": "retained-evidence", "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000001" }
     }
   ],
-  "runtime_observations": ["OBSERVATION_EVIDENCE"]
+  "runtime_observations": [
+    { "kind": "retained-evidence", "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002" }
+  ]
 }
 ```
 
