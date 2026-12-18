@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { expect } from "vitest";
 
-import { evidenceSchema } from "../../../src/domain/evidence.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
 import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHeadless.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
@@ -28,7 +28,7 @@ workspaceCliTest(
       environment: fixture.environment,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = evidenceSchema.parse(result.json);
+    const evidence = parseEvidence(result.json);
     expect(evidence).toMatchObject({
       subject: { identity: { format: "elf", sha256: fixture.sha256 } },
       provider: { id: "binary-ninja-headless" },
