@@ -15,6 +15,7 @@ import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
+  AnalysisOutputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
   AnalysisTargetFailureError,
@@ -270,6 +271,46 @@ describe("Binary Ninja headless inventories", () => {
       expect(literal.result).toEqual([
         expect.objectContaining({ value: "main" }),
       ]);
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  });
+});
+
+describe("Binary Ninja headless malformed function replies", () => {
+  it.each([
+    ["procedure_pseudo_code", "omit-pseudocode"],
+    ["procedure_assembly", "omit-assembly"],
+    ["read_function_instructions", "omit-assembly"],
+    ["procedure_callees", "omit-callees"],
+    ["procedure_callers", "omit-callers"],
+    ["procedure_callees", "bad-function"],
+    ["procedure_callees", "bad-symbol"],
+    ["analyze_function", "bad-function"],
+    ["analyze_function", "omit-outgoing_references"],
+    ["analyze_function", "omit-comments"],
+    ["analyze_function", "no-string-source"],
+  ] as const)(
+    "rejects %s with %s instead of inventing Evidence",
+    async (operation, mode) => {
+      const client = createClient(await createTarget(), mode);
+      try {
+        expectFailure(
+          await client.execute(operation, { procedure: "main" }),
+          AnalysisOutputError,
+        );
+      } finally {
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+    },
+  );
+  it("accepts an observed empty caller inventory", async () => {
+    const client = createClient(await createTarget());
+    try {
+      expect(
+        unwrap(await client.execute("procedure_callers", { procedure: "main" }))
+          .result,
+      ).toEqual([]);
     } finally {
       expect(await client.close()).toMatchObject({ ok: true });
     }

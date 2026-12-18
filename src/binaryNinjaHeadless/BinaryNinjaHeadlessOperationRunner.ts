@@ -68,29 +68,35 @@ type FunctionOperation =
   | "read_function_instructions"
   | "analyze_function";
 
-const FUNCTION_FACETS: Record<FunctionOperation, readonly string[]> = {
-  procedure_address: [],
-  procedure_pseudo_code: ["pseudocode"],
-  procedure_assembly: ["assembly"],
-  procedure_callers: ["callers"],
-  procedure_callees: ["callees"],
-  read_function_instructions: ["assembly"],
-  analyze_function: [
-    "pseudocode",
-    "assembly",
-    "callers",
-    "callees",
-    "references",
-    "blocks",
-    "locals",
-    "comments",
-    "strings_names",
-  ],
-};
-
-const isFunctionOperation = (
-  operation: BinaryNinjaHeadlessOperation,
-): operation is FunctionOperation => operation in FUNCTION_FACETS;
+const functionDossierFacets = [
+  "pseudocode",
+  "assembly",
+  "callers",
+  "callees",
+  "references",
+  "blocks",
+  "locals",
+  "comments",
+  "strings_names",
+];
+const identityReply = bridgeFunctionResultSchema.pick({ procedure: true });
+const pseudocodeReply = bridgeFunctionResultSchema.pick({
+  procedure: true,
+  signature: true,
+  pseudocode: true,
+});
+const assemblyReply = bridgeFunctionResultSchema.pick({
+  procedure: true,
+  assembly: true,
+});
+const callersReply = bridgeFunctionResultSchema.pick({
+  procedure: true,
+  callers: true,
+});
+const calleesReply = bridgeFunctionResultSchema.pick({
+  procedure: true,
+  callees: true,
+});
 
 const isHexAddress = (value: unknown): value is string =>
   typeof value === "string" && /^0x[0-9a-fA-F]+$/u.test(value);
@@ -111,9 +117,9 @@ const callerCoverage = (): RelationshipCoverage => ({
 });
 
 const calleeCoverage = (
-  result: BinaryNinjaBridgeFunctionResult,
+  result: Pick<BinaryNinjaBridgeFunctionResult, "callees">,
 ): RelationshipCoverage => {
-  const unresolved = result.callees?.unresolved_sites.length ?? 0;
+  const unresolved = result.callees.unresolved_sites.length;
   return unresolved === 0
     ? { status: "complete" }
     : {
@@ -264,10 +270,6 @@ export class BinaryNinjaHeadlessOperationRunner {
       case "resolve_containing_procedure":
         return this.#containing(parameters, signal);
       default:
-        if (!isFunctionOperation(operation))
-          throw new AnalysisProtocolError(
-            `Binary Ninja operation ${operation} has no bridge mapping.`,
-          );
         return this.#function(operation, parameters, options);
     }
   }
@@ -369,60 +371,67 @@ export class BinaryNinjaHeadlessOperationRunner {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ): Promise<BinaryNinjaOperationOutcome> {
-    const raw = await this.bridge.request(
-      "function",
-      {
-        procedure: String(parameters.procedure),
-        facets: [...FUNCTION_FACETS[operation]],
-      },
-      options?.signal,
-    );
-    const result = bridgeFunctionResultSchema.parse(raw);
-    const locations: EvidenceLocation[] = [
-      { kind: "address", address: result.procedure.address },
-    ];
-    const limitations = binaryNinjaHeadlessLimitationsFor(operation);
+    const request = async <
+      T extends Pick<BinaryNinjaBridgeFunctionResult, "procedure">,
+    >(
+      facets: string[],
+      schema: z.ZodType<T>,
+    ) => {
+      const rawResult = await this.bridge.request(
+        "function",
+        { procedure: String(parameters.procedure), facets },
+        options?.signal,
+      );
+      const result = schema.parse(rawResult);
+      const locations: EvidenceLocation[] = [
+        { kind: "address", address: result.procedure.address },
+      ];
+      return { result, rawResult, locations };
+    };
     switch (operation) {
-      case "procedure_address":
-        return { result: result.procedure.address, rawResult: raw, locations };
-      case "procedure_pseudo_code":
-        return {
-          result: (result.pseudocode ?? []).join("\n"),
-          rawResult: raw,
-          locations,
-        };
+      case "procedure_address": {
+        const { result, ...facts } = await request([], identityReply);
+        return { ...facts, result: result.procedure.address };
+      }
+      case "procedure_pseudo_code": {
+        const { result, ...facts } = await request(
+          ["pseudocode"],
+          pseudocodeReply,
+        );
+        return { ...facts, result: result.pseudocode.join("\n") };
+      }
       case "procedure_assembly":
+      case "read_function_instructions": {
+        const { result, ...facts } = await request(["assembly"], assemblyReply);
         return {
-          result: (result.assembly ?? []).map(formatInstruction).join("\n"),
-          rawResult: raw,
-          locations,
+          ...facts,
+          result:
+            operation === "procedure_assembly"
+              ? result.assembly.map(formatInstruction).join("\n")
+              : projectInstructionWindow(
+                  result,
+                  binaryNinjaHeadlessLimitationsFor(operation),
+                ),
         };
-      case "read_function_instructions":
+      }
+      case "procedure_callers": {
+        const { result, ...facts } = await request(["callers"], callersReply);
         return {
-          result: projectInstructionWindow(result, limitations),
-          rawResult: raw,
-          locations,
-        };
-      case "procedure_callers":
-        return {
-          result: (result.callers ?? []).map(
-            (caller) => caller.procedure.address,
-          ),
-          rawResult: raw,
-          locations,
+          ...facts,
+          result: result.callers.map((caller) => caller.procedure.address),
           relationshipCoverage: callerCoverage(),
         };
+      }
       case "procedure_callees": {
+        const { result, ...facts } = await request(["callees"], calleesReply);
         const coverage = calleeCoverage(result);
         return {
-          result: (result.callees?.resolved ?? []).map(
-            (callee) =>
-              callee.target.procedure?.address ??
-              callee.target.address ??
-              "0x0",
+          ...facts,
+          result: result.callees.resolved.map(({ target }) =>
+            target.kind === "function"
+              ? target.procedure.address
+              : target.address,
           ),
-          rawResult: raw,
-          locations,
           relationshipCoverage: coverage,
           ...(coverage.status === "partial"
             ? { limitations: coverage.limitations }
@@ -430,6 +439,11 @@ export class BinaryNinjaHeadlessOperationRunner {
         };
       }
       case "analyze_function": {
+        const { result, ...facts } = await request(
+          functionDossierFacets,
+          bridgeFunctionResultSchema,
+        );
+        const limitations = binaryNinjaHeadlessLimitationsFor(operation);
         const coverage = combineFunctionRelationshipCoverage(
           callerCoverage(),
           calleeCoverage(result),
@@ -443,8 +457,7 @@ export class BinaryNinjaHeadlessOperationRunner {
                 ? [coverage.reason]
                 : []),
           ]),
-          rawResult: raw,
-          locations,
+          ...facts,
           relationshipCoverage: coverage,
         };
       }

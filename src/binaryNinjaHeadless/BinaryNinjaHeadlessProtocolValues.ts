@@ -146,13 +146,24 @@ export const bridgeContainingSchema = z.object({
   functions: z.array(bridgeFunctionIdentitySchema),
 });
 
-const bridgeCalleeTargetSchema = z.object({
-  kind: z.enum(["function", "symbol", "address"]),
-  procedure: bridgeFunctionIdentitySchema.optional(),
-  address: bridgeAddressSchema.optional(),
-  name: z.string().nullable().optional(),
-  symbol: bridgeSymbolSchema.nullable().optional(),
-});
+const bridgeCalleeTargetSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("function"),
+    procedure: bridgeFunctionIdentitySchema,
+  }),
+  z.object({
+    kind: z.literal("symbol"),
+    address: bridgeAddressSchema,
+    name: z.string(),
+    symbol: bridgeSymbolSchema,
+  }),
+  z.object({
+    kind: z.literal("address"),
+    address: bridgeAddressSchema,
+    name: z.null(),
+    symbol: z.null(),
+  }),
+]);
 
 const bridgeReferenceEdgeSchema = z.object({
   source: bridgeAddressSchema,
@@ -164,64 +175,56 @@ const bridgeReferenceEdgeSchema = z.object({
 
 export const bridgeFunctionResultSchema = z.object({
   procedure: bridgeFunctionIdentitySchema,
-  signature: z.string().nullable().optional(),
-  pseudocode: z.array(z.string()).optional(),
-  assembly: z
-    .array(z.object({ address: bridgeAddressSchema, text: z.string() }))
-    .optional(),
-  callers: z
-    .array(
+  signature: z.string().nullable(),
+  pseudocode: z.array(z.string()),
+  assembly: z.array(
+    z.object({ address: bridgeAddressSchema, text: z.string() }),
+  ),
+  callers: z.array(
+    z.object({
+      procedure: bridgeFunctionIdentitySchema,
+      sites: z.array(bridgeAddressSchema),
+    }),
+  ),
+  callees: z.object({
+    resolved: z.array(
       z.object({
-        procedure: bridgeFunctionIdentitySchema,
+        target: bridgeCalleeTargetSchema,
         sites: z.array(bridgeAddressSchema),
       }),
-    )
-    .optional(),
-  callees: z
-    .object({
-      resolved: z.array(
-        z.object({
-          target: bridgeCalleeTargetSchema,
-          sites: z.array(bridgeAddressSchema),
-        }),
-      ),
-      unresolved_sites: z.array(bridgeAddressSchema),
-    })
-    .optional(),
-  basic_blocks: z
-    .array(
-      z.object({
-        start: bridgeAddressSchema,
-        end: bridgeAddressSchema,
-        successors: z.array(bridgeAddressSchema),
-      }),
-    )
-    .optional(),
-  locals: z
-    .array(
-      z.object({
-        name: z.string(),
-        type: z.string(),
-        source_type: z.string(),
-        storage: z.int(),
-      }),
-    )
-    .optional(),
-  comments: z
-    .array(z.object({ address: bridgeAddressSchema, text: z.string() }))
-    .optional(),
-  incoming_references: z.array(bridgeReferenceEdgeSchema).optional(),
-  outgoing_references: z.array(bridgeReferenceEdgeSchema).optional(),
-  referenced_strings: z.array(bridgeStringSchema).optional(),
-  referenced_names: z
-    .array(
-      z.object({
-        address: bridgeAddressSchema,
-        value: z.string(),
-        source_address: bridgeAddressSchema,
-      }),
-    )
-    .optional(),
+    ),
+    unresolved_sites: z.array(bridgeAddressSchema),
+  }),
+  basic_blocks: z.array(
+    z.object({
+      start: bridgeAddressSchema,
+      end: bridgeAddressSchema,
+      successors: z.array(bridgeAddressSchema),
+    }),
+  ),
+  locals: z.array(
+    z.object({
+      name: z.string(),
+      type: z.string(),
+      source_type: z.string(),
+      storage: z.int(),
+    }),
+  ),
+  comments: z.array(
+    z.object({ address: bridgeAddressSchema, text: z.string() }),
+  ),
+  incoming_references: z.array(bridgeReferenceEdgeSchema),
+  outgoing_references: z.array(bridgeReferenceEdgeSchema),
+  referenced_strings: z.array(
+    bridgeStringSchema.extend({ source_address: bridgeAddressSchema }),
+  ),
+  referenced_names: z.array(
+    z.object({
+      address: bridgeAddressSchema,
+      value: z.string(),
+      source_address: bridgeAddressSchema,
+    }),
+  ),
 });
 export type BinaryNinjaBridgeFunctionResult = z.infer<
   typeof bridgeFunctionResultSchema
@@ -269,13 +272,13 @@ export const projectProcedureIdentity = (
 const projectCalleeTarget = (
   target: z.infer<typeof bridgeCalleeTargetSchema>,
 ) => {
-  if (target.kind === "function" && target.procedure !== undefined)
+  if (target.kind === "function")
     return projectProcedureIdentity(target.procedure);
-  const address = target.address ?? "0x0";
+  const { address } = target;
   return {
     address,
     name: target.name ?? address,
-    symbol: projectSymbol(target.symbol ?? null),
+    symbol: projectSymbol(target.symbol),
     classification: {
       external: target.symbol?.external ?? false,
       thunk: false,
@@ -369,12 +372,12 @@ const projectEdge = (edge: z.infer<typeof bridgeReferenceEdgeSchema>) => ({
 });
 
 export const projectInstructionWindow = (
-  result: BinaryNinjaBridgeFunctionResult,
+  result: Pick<BinaryNinjaBridgeFunctionResult, "procedure" | "assembly">,
   limitations: readonly string[],
 ) =>
   functionInstructionWindowSchema.parse({
     procedure: projectProcedureIdentity(result.procedure),
-    instructions: (result.assembly ?? []).map(formatInstruction),
+    instructions: result.assembly.map(formatInstruction),
     limitations: [...limitations],
   });
 
@@ -382,12 +385,12 @@ export const projectFunctionDossier = (
   result: BinaryNinjaBridgeFunctionResult,
   limitations: readonly string[],
 ) => {
-  const callees = result.callees ?? { resolved: [], unresolved_sites: [] };
+  const { callees } = result;
   return functionDossierSchema.parse({
     procedure: {
       ...projectProcedureIdentity(result.procedure),
-      signature: result.signature ?? null,
-      locals: (result.locals ?? []).map((variable) => ({
+      signature: result.signature,
+      locals: result.locals.map((variable) => ({
         description: `${variable.type} ${variable.name}`,
         provenance: "binaryninja-function-variables",
         name: variable.name,
@@ -396,31 +399,31 @@ export const projectFunctionDossier = (
           : {}),
       })),
     },
-    pseudocode: (result.pseudocode ?? []).join("\n"),
-    assembly: (result.assembly ?? []).map(formatInstruction),
-    comments: (result.comments ?? []).map((comment) => ({
+    pseudocode: result.pseudocode.join("\n"),
+    assembly: result.assembly.map(formatInstruction),
+    comments: result.comments.map((comment) => ({
       address: comment.address,
       kind: "comment",
       text: comment.text,
     })),
-    callers: (result.callers ?? []).map((caller) =>
+    callers: result.callers.map((caller) =>
       projectProcedureIdentity(caller.procedure),
     ),
     callees: callees.resolved.map((callee) =>
       projectCalleeTarget(callee.target),
     ),
-    incoming_references: (result.incoming_references ?? []).map(projectEdge),
-    outgoing_references: (result.outgoing_references ?? []).map(projectEdge),
+    incoming_references: result.incoming_references.map(projectEdge),
+    outgoing_references: result.outgoing_references.map(projectEdge),
     unresolved_calls: callees.unresolved_sites.map((address) => ({
       address,
       reason: "Binary Ninja resolved no target for this call site.",
     })),
-    referenced_strings: (result.referenced_strings ?? []).map((item) => ({
+    referenced_strings: result.referenced_strings.map((item) => ({
       ...projectAnalysisString(item),
-      source_address: item.source_address ?? result.procedure.address,
+      source_address: item.source_address,
     })),
-    referenced_names: result.referenced_names ?? [],
-    basic_blocks: (result.basic_blocks ?? []).map((block) => ({
+    referenced_names: result.referenced_names,
+    basic_blocks: result.basic_blocks.map((block) => ({
       start: block.start,
       end: block.end,
       successors: [...block.successors],

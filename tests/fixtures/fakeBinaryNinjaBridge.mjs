@@ -297,7 +297,15 @@ const handle = (request) => {
       if (mode === "oversized")
         return reply({ procedure: main, pseudocode: ["x".repeat(2048)] });
       const outcome = functionResult(params.procedure, params.facets ?? []);
-      return outcome.ok ? reply(outcome.result) : send({ id, ...outcome });
+      if (!outcome.ok) return send({ id, ...outcome });
+      if (mode.startsWith("omit-")) delete outcome.result[mode.slice(5)];
+      if (mode === "bad-function")
+        outcome.result.callees.resolved[0].target = { kind: "function" };
+      if (mode === "bad-symbol")
+        delete outcome.result.callees.resolved[1].target.address;
+      if (mode === "no-string-source")
+        delete outcome.result.referenced_strings[0].source_address;
+      return reply(outcome.result);
     }
     case "strings":
       if (!open)
