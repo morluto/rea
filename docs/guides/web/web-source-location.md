@@ -122,8 +122,11 @@ are made.
 Summary delivery is useful for large point answers. Complete output can answer
 a small-map task with fewer calls.
 
-Complete delivery remains the default and includes raw map text and embedded source
-content. Select `detail: "summary"` in MCP, or `--detail summary` with
+With `detail` omitted, `trace_web_source_location` returns complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Complete delivery includes raw map text and embedded source content. Select
+`detail: "summary"` in MCP, or `--detail summary` with
 `--evidence_output /analysis/source-point.json` in CLI, to retain the same complete
 Evidence and return body-free point metadata. Summary includes source/map/manifest
 identity, requested and matched generated positions, original source positions,
