@@ -110,13 +110,17 @@ def index_guide(site, path, soup, main, indexes):
     title = main.find("h1")
     if not title:
         return ""
+
+    def heading_text(node):
+        return " ".join(node.get_text().split())
+
     route = "/".join(quote(part, safe="") for part in parts) + "/"
     sections = [
-        [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
+        [heading_text(heading), quote(heading.parent["id"], safe="")]
         for heading in main.select("section[id] > h2") if heading.parent["id"]
     ]
     indexes.setdefault(edition, []).append({
-        "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
+        "title": heading_text(title), "path": route, "sections": sections,
     })
     return "../" * len(parts) + "guide-search.json"
 
