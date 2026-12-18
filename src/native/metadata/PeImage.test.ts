@@ -336,6 +336,43 @@ it("reads only the 16 directories the loader reads when NumberOfRvaAndSizes is l
 });
 
 it.each([
+  ["a one-byte optional header", 64 + 24 + 1],
+  ["fixed optional-header fields", 64 + 24 + 64],
+  ["a partial data-directory table", 64 + 24 + 200],
+  ["one byte before the declared optional header ends", 64 + 24 + 239],
+] as const)(
+  "reports %s as a truncated PE optional header",
+  async (_label, end) => {
+    const bytes = pe(0x8664).subarray(0, end);
+    const offset = 64 + 24;
+    const failure = {
+      kind: "truncated",
+      format: "pe",
+      offset,
+      field: "pe.optional-header",
+      extent: { availableBytes: end - offset, requiredBytes: 240 },
+    };
+    expect(() => readPeImage(bytes)).toThrow(
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
+    );
+    await expect(
+      readPeImageFromReader({
+        size: bytes.length,
+        prefix: bytes.subarray(0, 64),
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      }),
+    ).rejects.toMatchObject({ failure });
+  },
+);
+
+it("admits the optional header when its declared extent ends at the file end", () => {
+  expect(readPeImage(pe(0x8664).subarray(0, 64 + 24 + 240))).toMatchObject({
+    format: "pe",
+  });
+});
+
+it.each([
   ["before the section table end", 44],
   ["past the file end", 0x10000],
 ])("records SizeOfHeaders %s instead of refusing", (_, sizeOfHeaders) => {

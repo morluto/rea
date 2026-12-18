@@ -1083,24 +1083,16 @@ jobs:
           node scripts/verify/apple/interface-builder.mjs
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
-        run: >-
-          npm run test:focused --
-          tests/acceptance/inesContainer.test.ts
-          tests/boundary/filesystem/inesArtifact.test.ts
-          tests/boundary/filesystem/inesCancellation.test.ts
-          tests/boundary/providers/hopper/bridgeBootstrapCleanup.test.ts
-          tests/boundary/providers/hopper/bridgeTargetLease.integration.test.ts
-          tests/boundary/filesystem/installScript.test.ts
-          tests/boundary/mcp/nativeSignatureTargetBindingMcp.test.ts
-          src/process/capture/FilesystemSnapshot.test.ts
-          tests/process-global/filesystemSnapshotFallbackCancellation.test.ts
-          tests/boundary/process/directAnalysisSignals.test.ts
-          tests/boundary/process/processCaptureLifecycle.test.ts
-          tests/boundary/mcp/sessionMcp.test.ts
-      - name: Run every macOS-gated test
+        run: |
+          tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"
+          npm run test:focused -- $tests
+      - name: Build the packaged process ownership helper for the artifact tests
+        if: matrix.suite == 'tests'
+        run: node scripts/ci/prepare-apple-test-helper.mjs
+      - name: Run macOS artifact tests with the packaged helper
         if: matrix.suite == 'tests'
         run: |
-          tests="$(node scripts/ci/darwin-gated-tests.mjs)"
+          tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"
           npm run test:focused -- $tests
 
   reconstruction-readiness:

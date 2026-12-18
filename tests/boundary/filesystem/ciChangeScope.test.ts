@@ -1832,6 +1832,11 @@ it.each([
   ),
   appleVerificationCase("scripts/verify/apple/example.mjs"),
   ...scopeCases(
+    { code: true, apple: true, package: false, runtime: true },
+    "scripts/ci/apple-native-test-inventory.mjs",
+    "scripts/ci/prepare-apple-test-helper.mjs",
+  ),
+  ...scopeCases(
     { code: true, runtime: true, package: true },
     "src/process/WindowsExecutable.ts",
     "src/process/WindowsExecutable.test.ts",
@@ -2832,24 +2837,36 @@ it("owns every explicit native-host test path with the lane that runs it", async
     (ci.jobs[job]?.steps ?? [])
       .flatMap((step) => step.run?.split(/\s+/) ?? [])
       .filter((token) => token.endsWith(".test.ts"));
-  const unowned = (job: string, scope: string) =>
-    listed(job).filter(
+  const { requiredAppleTests } = z
+    .object({ requiredAppleTests: z.array(z.string()) })
+    .parse(
+      await import(
+        new URL(
+          "../../../scripts/ci/apple-native-test-inventory.mjs",
+          import.meta.url,
+        ).href
+      ),
+    );
+  const appleTests = [...requiredAppleTests, ...listed("apple-artifacts")];
+  const windowsTests = listed("windows-curated");
+  const unowned = (tests: readonly string[], scope: string) =>
+    tests.filter(
       (path) =>
         ![
           ...(CI_LANES[scope]?.paths ?? []),
           ...(CI_LANES[scope]?.earlyInputs ?? []),
         ].some((pattern) => matchesGlob(path, pattern)),
     );
-  expect(listed("apple-artifacts").length).toBeGreaterThan(0);
-  expect(listed("windows-curated").length).toBeGreaterThan(0);
-  expect(listed("windows-curated")).toContain(
+  expect(appleTests.length).toBeGreaterThan(0);
+  expect(windowsTests.length).toBeGreaterThan(0);
+  expect(windowsTests).toContain(
     "tests/process-global/portableCommand.test.ts",
   );
-  expect(listed("windows-curated")).toContain(
+  expect(windowsTests).toContain(
     "tests/process-global/portableInventory.test.ts",
   );
-  expect(unowned("apple-artifacts", "apple")).toEqual([]);
-  expect(unowned("windows-curated", "package")).toEqual([]);
+  expect(unowned(appleTests, "apple")).toEqual([]);
+  expect(unowned(windowsTests, "package")).toEqual([]);
 });
 
 it("never runs a manual-only verifier from an automatic workflow", async () => {

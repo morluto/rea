@@ -13,6 +13,9 @@ it.each([
   "directory.sections\n  .filter(\n    (section) =>\n      section.type === SHT_DYNAMIC && section.file_backed,\n  )\n  .map((section) => section.offset)[0]",
   "rows.filter(({ type }) => type === wanted).map(convert)[0]",
   "rows.filter((row) => row.name === wanted)[0]",
+  "rows.filter((row) => row.name === wanted && /[)]/u.test(row.name))[0]",
+  "rows.filter((row) => row.name === wanted && /\\(/u.test(row.name))[0]",
+  'rows.filter((row) => row.name === wanted).map((row) => row.name.replace(/\\)/u, ""))[0]',
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });

@@ -49,6 +49,23 @@ it.each([0x014c, 0x8664])(
   },
 );
 
+it("reports the declared optional-header extent when the PE directory ends early", () => {
+  const offset = 64 + 24;
+  const availableBytes = 200;
+  const bytes = pe(0x8664).subarray(0, offset + availableBytes);
+  expect(() => readDirectory(bytes)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        format: "pe",
+        kind: "truncated",
+        field: "pe.optional-header",
+        offset,
+        extent: { availableBytes, requiredBytes: 240 },
+      }),
+    }),
+  );
+});
+
 it("does not classify an unconfirmed pointer overlapping DOS data as a PE layout", () => {
   const bytes = pe(0x014c);
   bytes.writeUInt32LE(4, 60);

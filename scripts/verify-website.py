@@ -222,7 +222,8 @@ class HtmlReferences(PageMetadata):
             self.canonicals.append(attributes.get("href") or "")
 
     def handle_page_text(self, data):
-        self.text.append(data)
+        if self.cdata_elem not in ("script", "style"):
+            self.text.append(data)
 
 
 def check_search_metadata(site, pages, unreadable=()):
