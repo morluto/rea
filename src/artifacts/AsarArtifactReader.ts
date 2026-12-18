@@ -818,7 +818,8 @@ export class AsarArtifactReader implements ArtifactReader {
       this.options.headerAdmission ?? DEFAULT_ASAR_HEADER_ADMISSION;
     if (
       admitted.headerAdmission.maximumBytes !== effective.maximumBytes ||
-      this.#snapshot?.bytes !== admitted.extents.archiveBytes
+      this.#snapshot?.bytes !== admitted.extents.archiveBytes ||
+      admitted.extents.headerBytes > admitted.extents.archiveBytes - 8
     )
       return undefined;
     return admitted.extents;

@@ -52,10 +52,20 @@ it("recognizes JSON whitespace before the object token and finalizes file extent
   });
 });
 
-it("rejects a signature whose declared header exceeds the observed archive", () => {
+it("keeps a matched signature when its declared header exceeds the observed archive", () => {
   const archive = makeArchive();
   const probe = createAsarHeaderSignatureProbe();
   probe.write(archive);
+  expect(probe.finish(archive.length - 1)).toMatchObject({
+    state: "matched",
+    extents: { archiveBytes: archive.length - 1 },
+  });
+});
+
+it("rejects a declared header that exceeds an archive before the object token is seen", () => {
+  const archive = makeArchive();
+  const probe = createAsarHeaderSignatureProbe();
+  probe.write(archive.subarray(0, 16));
   expect(probe.finish(archive.length - 1)).toMatchObject({
     state: "rejected",
     reason: "archive-too-short",

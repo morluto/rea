@@ -262,7 +262,8 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
       if (
         !Number.isSafeInteger(archiveBytes) ||
         archiveBytes < 8 ||
-        this.#extents.headerBytes > archiveBytes - 8
+        (this.#extents.headerBytes > archiveBytes - 8 &&
+          this.#stop.state !== "matched")
       ) {
         this.#stop = { state: "rejected", reason: "archive-too-short" };
       } else if (
