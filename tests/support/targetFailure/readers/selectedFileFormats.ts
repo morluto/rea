@@ -281,6 +281,23 @@ export default targetFailureReaders([
         },
         identity: true,
       },
+      {
+        name: "pe-overlay-headers-past-eof",
+        kind: "truncated",
+        bytes: () => {
+          const bytes = peOverlayImage();
+          bytes.writeUInt32LE(0x500, 0x98 + 60);
+          return bytes;
+        },
+        facts: {
+          format: "pe",
+          offset: 0,
+          field: "SizeOfHeaders",
+          available_bytes: 0x400,
+          required_bytes: 0x500,
+        },
+        identity: true,
+      },
     ],
   },
   ...[

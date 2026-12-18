@@ -319,6 +319,21 @@ describe("parsePeOverlay layout", () => {
     });
   });
 
+  it("rejects a non-dword SizeOfHeaders before reporting byte extents", () => {
+    expect(() =>
+      computePeOverlay(
+        {
+          sizeOfHeaders: -1,
+          sectionAlignment: 0x1000,
+          fileAlignment: 0x200,
+          sections: [],
+        },
+        0x400,
+        undefined,
+      ),
+    ).toThrow("PE SizeOfHeaders is not a file dword.");
+  });
+
   it("reports SizeOfHeaders past the file with its byte extent", () => {
     const bytes = peOverlayImage({
       sizeOfHeaders: 0x200,

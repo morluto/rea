@@ -383,7 +383,11 @@ export const computePeOverlay = (
 ): PeOverlayLayout => {
   if (!uint32(fileSize))
     throw malformedInput("pe", "PE file size is not a byte count.");
-  if (!uint32(headers.sizeOfHeaders) || headers.sizeOfHeaders > fileSize)
+  if (!uint32(headers.sizeOfHeaders))
+    throw malformedInput("pe", "PE SizeOfHeaders is not a file dword.", {
+      field: "SizeOfHeaders",
+    });
+  if (headers.sizeOfHeaders > fileSize)
     throw truncatedInput("pe", "PE SizeOfHeaders leaves the artifact.", {
       offset: 0,
       field: "SizeOfHeaders",
