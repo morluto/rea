@@ -54,6 +54,7 @@ await test("guide search retries, reuses its index and opens the matching headin
     selectionEnd: 0,
   });
   assert.equal(await input.inputValue(), "AGENT  ");
+  await session.detach();
   await input.fill("AGENT  choose");
   await links.filter({ hasText: "Choose a coding agent" }).waitFor();
   assert.equal(await status.textContent(), "Results (1)");
