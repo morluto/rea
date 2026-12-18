@@ -1,5 +1,6 @@
 export type CliCompletionInput =
-  | { readonly kind: "script" | "silent" }
+  | { readonly kind: "script" }
+  | { readonly kind: "silent" }
   | {
       readonly kind: "words";
       readonly before: readonly string[];
