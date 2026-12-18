@@ -2003,6 +2003,12 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(polib.pofile(first).find("Read").msgstr, "Lire")
             self.assertEqual(polib.pofile(last).metadata["Language"], "de")
 
+    def test_figure_labels_respect_inherited_translation_exclusions(self):
+        source = ('<svg><title>Diagram</title><g translate="NO"><g><text>Protocol</text></g></g>'
+                  '<desc data-i18n-skip="">Evidence</desc><text>Results</text></svg>')
+        keys = [key for key, _ in website_i18n.figure_units(source, "demo.svg")]
+        self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
+
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
