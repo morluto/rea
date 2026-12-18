@@ -1,3 +1,4 @@
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { readFile, truncate, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -14,6 +15,8 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { aps2InitializerImage } from "../fixtures/nativeAps2Initializers.js";
+
+// distinct-adapter: CLI checks object-file options and packed relocations. MCP checks discovery, universal slice selection and initializer pages.
 
 const contract = toolContract("inspect_native_initializers");
 
@@ -268,7 +271,7 @@ cliTest(
 );
 
 cliTest(
-  "keeps unmapped ELF target locations null in public CLI Evidence",
+  "keeps unmapped ELF target locations null across CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-native-init-unmapped-cli-");
     const path = join(root, "program");
@@ -278,6 +281,12 @@ cliTest(
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = contract.outputSchema.parse(result.json);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_native_initializers", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    contract.outputSchema.parse(response.structuredContent);
+    expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
     expect(
       evidence.normalized_result.entries.map((entry) => [
         entry.value_va,

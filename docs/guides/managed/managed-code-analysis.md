@@ -78,8 +78,11 @@ The encoding follows [ECMA-335, Partition II, sections 22.9 and 23.1.16](https:/
 
 ### Metadata overview and retained rows
 
-The existing CLI and omitted/complete MCP detail return complete metadata
-inventories. For identity and classification questions, select
+The CLI and MCP return complete metadata inventories when `detail` is omitted
+and the result fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise; `detail: "complete"` always returns the
+complete inventory. For identity and classification questions, select
 `inspect_managed_artifact` with
 `{"path":"/absolute/path/Assembly.dll","detail":"summary"}` on the first call.
 This keeps the complete source in the session and returns a distinct linked

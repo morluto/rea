@@ -775,3 +775,45 @@ it.each([
     expect(deleted).toEqual([]);
   },
 );
+
+it("distinguishes a cache ID containing 404 from an HTTP 404 on deletion", async () => {
+  const root = await createTestTempDirectory("rea-cache-delete-");
+  const gh = join(root, "gh");
+  const prefix = "rea-static-v1-Linux-X64-";
+  const entries = [14041, 2, 3].map((id, index) =>
+    cache(
+      id,
+      prefix + String(id),
+      new Date(Date.UTC(2026, 9, 20, index)).toISOString(),
+    ),
+  );
+  await writeFile(
+    gh,
+    `#!/bin/sh
+if [ "$3" = "GET" ]; then
+  echo '${JSON.stringify({ total_count: entries.length, actions_caches: entries })}'
+  exit 0
+fi
+echo "$GH_FAILURE" >&2
+exit 1
+`,
+  );
+  await chmod(gh, 0o755);
+  const invoke = (failure: string) =>
+    execFileSync("node", ["scripts/ci/cache-retention.mjs"], {
+      env: {
+        PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
+        CI_REPOSITORY: "owner/rea",
+        CACHE_PREFIX: prefix,
+        CACHE_KEEP_KEY: prefix + "3",
+        GH_FAILURE: failure,
+      },
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  expect(() => invoke("gh: Forbidden (HTTP 403)")).toThrow(/Forbidden/u);
+  expect(() => invoke("gh: Host not found")).toThrow(/Host not found/u);
+  expect(JSON.parse(invoke("gh: Not Found (HTTP 404)"))).toMatchObject({
+    families: [{ deleteCount: 1 }],
+  });
+});

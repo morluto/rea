@@ -15,6 +15,9 @@ import {
 } from "../domain/evidenceRecordSummary.js";
 import { residualUnknownSchema } from "../domain/residualUnknown.js";
 
+export const evidenceProcedureFilterGuidance =
+  "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly. For other records, omit procedure_address and filter by operation or evidence_id.";
+
 export const getEvidenceBundleInputSchema = z.strictObject({
   detail: z
     .enum(["complete", "summary", "records", "links"])
