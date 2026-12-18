@@ -154,11 +154,11 @@ async function initializeWebsite() {
     window.addEventListener("hashchange", () =>
       revealTarget(window.location.hash),
     );
-    document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", () =>
-        revealTarget(link.getAttribute("href")),
-      );
+    document.addEventListener("click", (event) => {
+      const fragment = samePageFragment(event);
+      if (fragment) revealTarget(fragment);
     });
+
     revealTarget(window.location.hash);
   }
 
@@ -233,6 +233,30 @@ function initializeSectionCopy(t) {
       }
     });
   }
+}
+
+function samePageFragment(event) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !(event.target instanceof Element)
+  )
+    return "";
+  const link = event.target.closest("a[href]");
+  if (
+    !(link instanceof HTMLAnchorElement) ||
+    (link.target && link.target !== "_self") ||
+    link.hasAttribute("download") ||
+    link.origin !== window.location.origin ||
+    link.pathname !== window.location.pathname ||
+    link.search !== window.location.search
+  )
+    return "";
+  return link.hash;
 }
 
 initializeWebsite().catch((cause) => {

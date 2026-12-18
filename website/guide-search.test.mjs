@@ -150,6 +150,15 @@ await test("guide search opens matching setup and FAQ disclosures", async (t) =>
           await page.keyboard.press("Enter");
           await page.waitForURL(targetUrl);
           await page.locator(`details#${fragment}[open]`).waitFor();
+          if (target === "get-started") {
+            await page.locator(`details#${fragment} > summary`).click();
+            assert.equal(
+              await page.locator(`details#${fragment}[open]`).count(),
+              0,
+            );
+            await result.press("Enter");
+            await page.locator(`details#${fragment}[open]`).waitFor();
+          }
         }
       } finally {
         await page.close();
