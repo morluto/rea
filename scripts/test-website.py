@@ -695,7 +695,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
     def test_unreadable_svg_does_not_hide_other_artifact_errors(self):
         with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
+            site = Path(directory).resolve()
             (site / "index.html").write_text('<a href="missing.png">Missing</a>', encoding="ascii")
             figure = site / "figure.svg"
             figure.write_text("<svg/>", encoding="ascii")
