@@ -3,6 +3,7 @@
 from io import BytesIO
 from pathlib import Path
 import json
+import re
 import sys
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
@@ -109,9 +110,21 @@ def site_identity(description):
     ]
 
 
+SELF_CLOSING_TEMPLATE = re.compile(
+    r"<template(?=[\s/>])((?:[^>\"']|\"[^\"]*\"|'[^']*')*?)/\s*>",
+    re.IGNORECASE,
+)
+
+
+def expand_self_closing_templates(source):
+    """Keep following markup inside a template, as HTML ignores the self-closing flag."""
+    return SELF_CLOSING_TEMPLATE.sub(lambda match: f"<template{match[1]}>", source)
+
+
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
     from bs4 import BeautifulSoup, Comment, SoupStrainer
+    source = expand_self_closing_templates(source)
     def inactive(name, attrs):
         return name in ("template", "script", "style") or (
             attrs is not None and (

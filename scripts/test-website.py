@@ -423,12 +423,25 @@ class WebsiteSearchChecks(unittest.TestCase):
             '<nav hidden><div><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></div></nav>',
             '<div aria-hidden="TRUE"><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></div>',
             '<template><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template>',
+            '<template/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template>',
         )
         for hidden in variants:
             with self.subTest(hidden=hidden):
                 self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
                 data = PREPARE.breadcrumb_list(hidden + visible, url)
                 self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
+
+    def test_self_closing_template_does_not_expose_hidden_breadcrumb(self):
+        url = "https://rea.tools/guide/"
+        draft = '<template class="draft"/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template>'
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
+        for source, names in ((draft, None), (draft + visible, ["Home", "Guide"])):
+            with self.subTest(source=source):
+                data = PREPARE.breadcrumb_list(source, url)
+                got = None if data is None else [item["name"] for item in data["itemListElement"]]
+                self.assertEqual(got, names)
+        upper = '<TEMPLATE class="draft"/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></TEMPLATE>'
+        self.assertIsNone(PREPARE.breadcrumb_list(upper, url))
 
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
