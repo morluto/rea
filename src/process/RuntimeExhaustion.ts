@@ -29,6 +29,7 @@ export const JVM_EXHAUSTION_DETAILS: readonly (readonly [
   ["Metaspace", "metaspace"],
   ["Requested array size exceeds VM limit", "array-size"],
   ["unable to create native thread", "native-thread"],
+  ["unable to create new native thread", "native-thread"],
 ];
 
 export interface ExternalJvm {

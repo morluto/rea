@@ -29,10 +29,6 @@ permissions:
 
 env:
   HUSKY: "0"
-  # A called workflow sees the caller event, so workflow_call is not an event
-  # name here. Writes when remote_cache_write is set, or on the default branch
-  # for push, schedule, and manual dispatch. Open pull requests stay empty-token
-  # and use the local cache only.
   TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
@@ -56,8 +52,6 @@ jobs:
         uses: ./.github/actions/npm-cache
       - name: Validate the SDK pin against the provider's verified release
         run: node scripts/verify-ghidra-bridge-sources.mjs --check-sdk-pin >> "$GITHUB_ENV"
-      # The bridge probe imports only source-owned ARM, Thumb and MIPS bytes and never
-      # executes target code. All SDK/project state stays in runner storage.
       - name: Acquire checksum-verified Ghidra SDK in isolated runner storage
         shell: bash
         run: |
@@ -70,8 +64,6 @@ jobs:
           properties="$(find "${ghidra_root}" -path '*/Ghidra/application.properties' -print -quit)"
           test -n "${properties}"
           echo "GHIDRA_INSTALL_DIR=$(dirname "$(dirname "${properties}")")" >> "${GITHUB_ENV}"
-      # Both Ubuntu images expose the JDK as JAVA_HOME_<major>_X64.
-      # Check the binaries themselves before counting an arm64 host run.
       - name: Select the verified runner JDK and check host architecture
         shell: bash
         env:
@@ -113,7 +105,6 @@ jobs:
           install -D -m 755 ghidra_opt "${decompiler}/os/linux_arm_64/decompile"
       - name: Verify ARM ELF admission, Thumb decoding and CLI/MCP parity
         run: npm run verify:ghidra:arm
-      # The loader regression requires the x86-64 copy relocation.
       - name: Verify loader relocation handling with the native decompiler
         if: runner.arch == 'X64'
         run: npm run verify:ghidra:loader-relocation
@@ -150,10 +141,6 @@ jobs:
             > "${probe_root}/mips-output.log" 2>&1 || { cat "${probe_root}/mips-output.log"; exit 1; }
           cat "${probe_root}/mips-output.log"
           grep -F 'REA_MIPS_CONTEXT_OK standard=0 mips16=1' "${probe_root}/mips-output.log"
-      # Each probe imports source-owned bytes at 0x1000, away from the Cortex-M
-      # vector symbols that ARMCortex.pspec defines at 0, and decodes them from
-      # the language's default context, so M-profile Thumb state must hold at
-      # the first byte. The bytes are never executed.
       - name: Decode M-profile ARM and Xtensa bytes in their default context
         shell: bash
         run: |
@@ -181,9 +168,6 @@ jobs:
           decode cortex ARM:LE:32:Cortex mrs/4/msp bx/2/lr
           decode v8m ARM:LE:32:v8-m mrs/4/msplim bx/2/lr
           decode xtensa Xtensa:LE:32:default entry/3/a1 retw.n/2
-      # A call through a writable slot keeps Ghidra's recorded target as an
-      # observed callee while callee coverage stays partial; a direct call is
-      # the complete control. The source-owned x86-64 bytes are never executed.
       - name: Keep computed-call targets non-exhaustive in callee coverage
         shell: bash
         run: |
@@ -207,10 +191,6 @@ jobs:
             > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
           cat "${probe_root}/output.log"
           grep -F 'REA_COMPUTED_CALL_COVERAGE_OK slot=observed-complete-discovery-unknown register=partial direct=complete callers=discovery-unknown' "${probe_root}/output.log"
-      # Authored void, variadic and one-parameter signatures fix Ghidra's
-      # HighFunction inputs; default signatures are recovered from uses. Only
-      # the signatures are authored. The source-owned x86-64 bytes are never
-      # executed.
       - name: Distinguish fixed from recovered HighFunction parameter lists
         shell: bash
         run: |

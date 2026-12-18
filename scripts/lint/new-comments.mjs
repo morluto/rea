@@ -104,6 +104,15 @@ const required = (path, language, text, before, line) => {
         text,
       )
     );
+  if (
+    line === 1 &&
+    !before &&
+    ((path === "bridge/ghidra/ReaGhidraBridge.java" &&
+      text === "// @category REA") ||
+      (/^tests\/conformance\/ghidra\/Rea\w+Probe\.java$/u.test(path) &&
+        text === "//@category REA Verification"))
+  )
+    return true;
   if (language !== "javascript")
     return /^(?:\/\/|\/\*)\s*(?:NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:on|off)\b|swiftlint:|swift-tools-version:)/u.test(
       text,
@@ -141,6 +150,7 @@ function* grammarComments(grammar, source) {
     state = ruleStack;
     for (const { startIndex, endIndex, scopes } of tokens) {
       if (
+        scopes.some((scope) => scope.startsWith("string.regexp.")) ||
         !scopes.some((scope) =>
           scope.startsWith("punctuation.definition.comment."),
         )
