@@ -487,17 +487,24 @@ def main():
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
                 parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
-            from website_i18n import checked_catalog, extract_catalogs, languages
-            template = extract_catalogs(root, check=args.action != "extract")
-            if args.action != "extract":
-                inventory = languages(root)[1:]
-                if args.language:
-                    inventory = [item for item in inventory if item["code"] == args.language]
-                    if not inventory:
-                        raise ValueError(f"Unknown translation language: {args.language}")
-                for language in inventory:
-                    messages, missing = checked_catalog(root, language, template, strict=args.strict)
-                    print(f"{language['code']}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
+            from website_i18n import checked_catalog, extract_catalogs
+            if args.action == "extract":
+                extract_catalogs(root)
+                return 0
+            reports = []
+
+            def inspect_catalog(language, template, catalog):
+                code = language["code"]
+                if args.language and code != args.language:
+                    return
+                messages, missing = checked_catalog(root, language, template, strict=args.strict, catalog=catalog)
+                reports.append(f"{code}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
+
+            extract_catalogs(root, check=True, inspect_catalog=inspect_catalog)
+            if args.language and not reports:
+                raise ValueError(f"Unknown translation language: {args.language}")
+            for report in reports:
+                print(report)
         elif args.command == "new-page":
             new_page(root, args.route, args.title, args.description)
         elif args.command == "sync":
