@@ -268,6 +268,7 @@
 * **ci:** run fixture and readiness checks when their npm scripts change ([#19801](https://github.com/morluto/rea/issues/19801)) ([60f645d](https://github.com/morluto/rea/commit/60f645d2c7de1ec7a0d4552253cd7b2c7b2eca83))
 * **ci:** run target-failure conformance when reader dependencies change ([#19794](https://github.com/morluto/rea/issues/19794)) ([5039365](https://github.com/morluto/rea/commit/50393658378cce7a7c59cc02ba54ea739298f4a8))
 * **ci:** run target-failure conformance when reader fixtures change ([#19765](https://github.com/morluto/rea/issues/19765)) ([b9cdcd2](https://github.com/morluto/rea/commit/b9cdcd26edaa2a96d61d3e40685ddd3d6c6e366f))
+* **ci:** run the portable suite for shared JSON sizing changes ([#20772](https://github.com/morluto/rea/issues/20772)) ([e86df8a](https://github.com/morluto/rea/commit/e86df8aad2d3717860f1594b69e649caf5d0c134))
 * **ci:** select built CLI tests that join the launcher path ([#19362](https://github.com/morluto/rea/issues/19362)) ([1c3aa24](https://github.com/morluto/rea/commit/1c3aa245da7e59c9c9087484c0f8b0437c845bee))
 * **ci:** stabilize PR health run pagination ([#20152](https://github.com/morluto/rea/issues/20152)) ([a94f05f](https://github.com/morluto/rea/commit/a94f05f8c1669a87d6ab4e2815be537565e2a57c))
 * **ci:** stop cache deletion when the listing contradicts its total ([#19799](https://github.com/morluto/rea/issues/19799)) ([ee81b20](https://github.com/morluto/rea/commit/ee81b206e165dd9ecb8c3c19b44ca7d7390072bd))
