@@ -46,6 +46,19 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_guide_search_collision_preserves_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text("<html><head></head><body><main><h1>Guide</h1></main></body></html>")
+            index = site / "guide-search.json"
+            index.write_text("handwritten")
+            with self.assertRaisesRegex(ValueError, "guide-search.json"):
+                prepare_markdown(site)
+            self.assertEqual(index.read_text(), "handwritten")
+            self.assertFalse(page.with_suffix(".md").exists())
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

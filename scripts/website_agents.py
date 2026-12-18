@@ -134,6 +134,9 @@ def index_guide(site, path, soup, main, indexes):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
+    target = edition / "guide-search.json"
+    if edition not in indexes and target.exists():
+        raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = [
         [heading_text(heading), quote(heading.parent["id"], safe="")]
