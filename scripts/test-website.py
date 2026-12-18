@@ -1317,6 +1317,49 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn(("figure:flow chart.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
 
+    def test_publishing_uses_the_real_head_after_inline_script_text(self):
+        from website_agents import prepare_markdown
+
+        script = '<script>const sample = "</head>";</script>'
+        for ending in ("</head>", "</HEAD>"):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                path = site / "guides/demo/index.html"
+                path.parent.mkdir(parents=True)
+                path.write_text(
+                    '<html lang="en"><head>\n<title>Guide</title>' + script +
+                    '<meta property="og:image" content="https://rea.tools/preview.png">'
+                    '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+                    '<meta property="og:title" content="Guide"><meta property="og:type" content="website">' +
+                    ending + '<body><main><h1>Guide</h1></main></body></html>',
+                    encoding="utf-8",
+                )
+                PREPARE.prepare_search_images(site)
+                prepare_markdown(site)
+                published = path.read_text(encoding="utf-8")
+                self.assertIn(script, published)
+                close = published.rindex(ending)
+                self.assertLess(published.index('type="application/ld+json"'), close)
+                self.assertLess(published.index('type="text/markdown"'), close)
+                self.assertTrue(path.with_suffix(".md").is_file())
+
+    def test_edition_head_insertions_leave_script_text_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            literal = '<script>const example = "</head>";</script>'
+            page.write_text('<html lang="en"><HEAD>' + literal + '</HEAD><body><main></main>'
+                            '<details class="language-picker"></details></body></html>')
+            language = {"code": "de", "dir": "ltr"}
+            with patch.object(website_i18n, "language_markup", return_value=("", "")):
+                complete = website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                fallback = website_i18n.render_fallback(root, page, language, {"en"}, {})
+            for output, marker in ((complete, 'id="website-messages"'), (fallback, 'name="robots"')):
+                self.assertIn(literal, output)
+                self.assertEqual(output.count(marker), 1)
+                self.assertLess(output.index(marker), output.index("</HEAD>"))
+
     def test_fallback_notice_direction_follows_its_own_language(self):
         with self.translated_project() as root:
             page = root / "website/public/faq/index.html"
