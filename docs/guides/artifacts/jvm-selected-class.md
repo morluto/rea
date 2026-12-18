@@ -2,7 +2,7 @@
 
 Start with the exact `.class` file you want to understand. REA can show
 what the compiler stored, including a method's original bytes. A separate
-decompiler can suggest Java source. Keep both results so you can check
+decompiler can suggest source code. Keep both results so you can check
 a missing or surprising method against the class.
 
 ## Identify the input
@@ -94,10 +94,17 @@ attempt in a separate directory.
 
 ## Check what was recovered
 
-Treat the generated Java as an inference. Check each requested overload for
-a body and for diagnostic comments, even when the command succeeds. A class
-compiled from Kotlin or Scala can look very different in Java. A source line
-or a reconstructed local name alone cannot establish a bytecode location.
+Treat generated source as an inference. Check the files the tool actually
+wrote, including their extensions. Read diagnostics and comments even when
+the command succeeds. Match each requested overload to the original class
+and descriptor. A source line or reconstructed name alone cannot establish
+a bytecode location.
+
+For example, `kotlin/Pair` declares `getFirst()Ljava/lang/Object;`.
+Vineflower 1.12.0 can represent that getter as a `first` property in
+`Pair.kt`. To compare a Java view, add `--kt-enable=0` before the
+input path and choose another empty output directory. Keep both views
+and check the getter's original bytes before reporting a missing method.
 
 | What REA reports               | What to keep                                                                                                                                 |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
