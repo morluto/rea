@@ -43,7 +43,8 @@ async function setMotion(page, reducedMotion) {
   });
   await page.emulateMedia({ reducedMotion });
   await page.waitForFunction(
-    (expected) => document.documentElement.dataset.testReducedMotion === expected,
+    (expected) =>
+      document.documentElement.dataset.testReducedMotion === expected,
     String(reducedMotion === "reduce"),
   );
 }
