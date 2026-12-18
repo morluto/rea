@@ -797,8 +797,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 class WebsiteTranslationChecks(unittest.TestCase):
     """Exercise source edits, translated evidence and language editions at their consumers."""
 
+    def test_adjacent_attributes_preserve_quoted_examples_during_localization(self):
+        from website_i18n import rewrite_edition_tags
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            for separator in ("", " "):
+                prefix = f"""<a id="x"{separator}data-note='Example class="old' """
+                source = prefix + 'href="path/?a=1&amp;b=2">Go</a>'
+                with self.subTest(separator=separator):
+                    result = rewrite_edition_tags(root, page, source, {"code": "fr"})
+                    self.assertEqual(result, prefix + 'href="../path/?a=1&amp;b=2">Go</a>')
+
     def test_localized_link_skips_attribute_examples_in_quoted_text(self):
-        from website_i18n import replace_attribute
+        from website_i18n import apply_edits, attribute_edit
+
+        def replace_attribute(raw, name, value):
+            node = Document(raw + "</a>").nodes[0]
+            return apply_edits(raw, [attribute_edit(node, name, value)])
 
         raw = """<a title='Example href="old"' href="path/" data-href="other">"""
         self.assertEqual(replace_attribute(raw, "href", "fr/?x=1&y=2"),
@@ -807,6 +825,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             replace_attribute("""<a title='Example href="old"'>""", "href", "new")
         with self.assertRaises(ValueError):
             replace_attribute('<a href="first" HREF="second">', "href", "new")
+
+        with self.assertRaises(ValueError):
+            replace_attribute('<a href=first HREF="second">', "href", "new")
 
     def test_translation_keeps_malformed_references_for_the_verifier(self):
         with tempfile.TemporaryDirectory() as directory:
