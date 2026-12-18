@@ -1,0 +1,312 @@
+name: Intel macOS package install profile
+
+on:
+  push:
+    branches: [test/ci-intel-package-install-profile]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  HUSKY: "0"
+  NODE_OPTIONS: "--max-old-space-size=1024"
+  UV_THREADPOOL_SIZE: "2"
+
+jobs:
+  profile:
+    runs-on: macos-15-intel
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - id: npm-cache
+        uses: ./.github/actions/npm-cache
+        with:
+          save: false
+      - run: node -e 'require("node:assert/strict").deepEqual([process.platform, process.arch], ["darwin", "x64"])'
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rea-build-cache
+          path: .turbo/cache/
+          run-id: 50266322425
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-native-controls
+          path: native/windows/build/
+          run-id: 50266322425
+          github-token: ${{ github.token }}
+      - run: npm run verify:windows-native:artifact
+      - run: npm run build:cached
+      - name: Compare install verification on one runner
+        shell: bash
+        env:
+          npm_config_cache: ${{ steps.npm-cache.outputs.path }}
+        run: |
+          cat > "$RUNNER_TEMP/install-profile.mjs" <<'JS'
+          import assert from "node:assert/strict";
+          import { constants } from "node:fs";
+          import { copyFile, cp, lstat, mkdir, readFile } from "node:fs/promises";
+          import { basename, join, resolve } from "node:path";
+          import { pathToFileURL } from "node:url";
+          
+          const mode = process.argv[2];
+          const root = process.cwd();
+          const experiment = join(process.env.RUNNER_TEMP, "rea-intel-install-profile");
+          const tarball = join(experiment, "package.tgz");
+          const local = (path) => pathToFileURL(resolve(root, "scripts", path)).href;
+          const [owner, cleanup, fixtures] = await Promise.all([
+            import(local("lib/verify-package-commands.mjs")),
+            import(local("lib/verifier-cleanup.mjs")),
+            import(local("lib/verifier-fixture.mjs")),
+          ]);
+          const fixture = await fixtures.VerifierFixture.open({ prefix: "rea-install-profile-", private: false });
+          const workspace = fixture.path;
+          let commands;
+          
+          await cleanup.withVerifierCleanup(async () => {
+            commands = await owner.createPackageVerifierCommands({
+              workspace: { path: workspace, close: () => fixture.release() },
+            });
+            if (mode === "prepare") {
+              await mkdir(experiment);
+              const { verifyPackagePack } = await import(local("verify-package-pack.mjs"));
+              const packed = await verifyPackagePack({ root, workspace, commands });
+              await copyFile(packed.tarball, tarball, constants.COPYFILE_FICLONE);
+              const npmCache = process.env.npm_config_cache;
+              assert.ok(npmCache);
+              await cp(npmCache, join(experiment, "baseline-cache"), { recursive: true, mode: constants.COPYFILE_FICLONE });
+              await cp(npmCache, join(experiment, "candidate-cache"), { recursive: true, mode: constants.COPYFILE_FICLONE });
+              assert.ok((await lstat(tarball)).size > 0);
+              console.log("Prepared the exact packaged archive and matching npm cache snapshots");
+              return;
+            }
+            assert.ok(mode === "baseline" || mode === "candidate");
+            process.env.npm_config_cache = join(experiment, mode + "-cache");
+            const { verifyPackageEnvironment } = await import(local("verify-package-environment.mjs"));
+            const initialized = await verifyPackageEnvironment({
+              root,
+              workspace,
+              evidenceRoot: join(workspace, "evidence"),
+              referenceRoot: join(workspace, "reference-source"),
+            });
+            const chosen = mode === "candidate"
+              ? await import("data:text/javascript;base64," + Buffer.from(
+                  (await readFile(join(process.env.RUNNER_TEMP, "candidate.mjs"), "utf8"))
+                    .replace("./lib/verify-package-core.mjs", local("lib/verify-package-core.mjs")),
+                ).toString("base64"))
+              : await import(local("verify-package-install.mjs"));
+            const measured = async (command, run) => {
+              const start = performance.now();
+              try {
+                return await run();
+              } finally {
+                console.error("MEASURE " + JSON.stringify({ command, seconds: (performance.now() - start) / 1000 }));
+              }
+            };
+            const instrumented = {
+              execNpm: (args, options) => measured(args[0] === "pack" ? "installed npm pack" :
+                  args.includes("--omit=optional") ? "npm install without optional deps" : "npm install default",
+                () => commands.execNpm(args, options)),
+              exec: (command, args, options) => measured("installed PTY capability", () => commands.exec(command, args, options)),
+              run: (command, args, env) => measured(basename(command) + " CLI help", () => commands.run(command, args, env)),
+            };
+            const start = performance.now();
+            const installed = await chosen.verifyPackageInstall({
+              commands: instrumented,
+              workspace,
+              tarball,
+              prefix: initialized.prefix,
+              environment: initialized.environment,
+            });
+            assert.deepEqual(installed, { cli: join(initialized.prefix, "bin", "rea"), packageRunnerCli: join(initialized.prefix, "bin", "rea-agents") });
+            assert.ok((await lstat(installed.cli)).isSymbolicLink());
+            assert.ok((await lstat(installed.packageRunnerCli)).isSymbolicLink());
+            console.log(JSON.stringify({ mode, verifierSeconds: (performance.now() - start) / 1000, installAssertionsPassed: true }));
+          }, [() => commands?.close() ?? fixture.release()]);
+          JS
+          cat > "$RUNNER_TEMP/candidate.mjs" <<'JS'
+          import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
+          import { rm } from "node:fs/promises";
+          import { join } from "node:path";
+          import { pathToFileURL } from "node:url";
+          
+          export async function verifyPackageInstall({
+            tarball,
+            prefix,
+            workspace,
+            environment,
+            commands,
+          }) {
+            const readInstalledCapability = async (installedPrefix) => {
+              const capabilityUrl = pathToFileURL(
+                join(
+                  installedPrefix,
+                  "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
+                ),
+              ).href;
+              const { stdout } = await commands.exec(
+                process.execPath,
+                [
+                  "--input-type=module",
+                  "--eval",
+                  `const { probeProcessCaptureCapability } = await import(${JSON.stringify(capabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
+                ],
+                { env: environment },
+              );
+              return JSON.parse(stdout);
+            };
+          
+            const cli = join(prefix, "bin", "rea");
+            const packageRunnerCli = join(prefix, "bin", "rea-agents");
+          
+            const verifyDefaultInstall = async () => {
+              await commands.execNpm(
+                [
+                  "install",
+                  "--global",
+                  "--ignore-scripts",
+                  "--omit=dev",
+                  "--no-audit",
+                  "--no-fund",
+                  "--install-strategy=nested",
+                  "--prefix",
+                  prefix,
+                  tarball,
+                ],
+                { env: environment },
+              );
+              if (
+                !(await commands.run(packageRunnerCli, ["--help"], environment)).includes(
+                  "setup",
+                )
+              )
+                throw new Error("packaged rea-agents alias did not expose setup");
+              const processCaptureCapability = await readInstalledCapability(prefix);
+              if (processCaptureCapability.available !== true)
+                throw new Error(
+                  `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
+                );
+              await verifyInstalledPackageCanRepack(commands, prefix, environment);
+            };
+            const verifyNoOptionalInstall = async () => {
+              const noOptionalPrefix = join(workspace, "prefix-no-optional");
+              await commands.execNpm(
+                [
+                  "install",
+                  "--global",
+                  "--ignore-scripts",
+                  "--prefer-offline",
+                  "--omit=optional",
+                  "--no-audit",
+                  "--no-fund",
+                  "--prefix",
+                  noOptionalPrefix,
+                  tarball,
+                ],
+                { env: environment },
+              );
+              const noOptionalCli = join(noOptionalPrefix, "bin", "rea");
+              await rm(
+                join(
+                  noOptionalPrefix,
+                  "lib/node_modules/rea-agents/node_modules/@lydell",
+                  `node-pty-${process.platform}-${process.arch}`,
+                ),
+                { recursive: true, force: true },
+              );
+              const noOptionalCapability = await readInstalledCapability(noOptionalPrefix);
+              if (
+                !(await commands.run(noOptionalCli, ["--help"], environment)).includes(
+                  "setup",
+                ) ||
+                noOptionalCapability.available !== false
+              )
+                throw new Error(
+                  `packaged CLI did not degrade without the optional PTY binary: ${JSON.stringify(noOptionalCapability)}`,
+                );
+            };
+            await runSettledConcurrent(
+              [verifyDefaultInstall, verifyNoOptionalInstall],
+              2,
+              (verify) => verify(),
+            );
+            return { cli, packageRunnerCli };
+          }
+          
+          const verifyInstalledPackageCanRepack = async (
+            commands,
+            prefix,
+            environment,
+          ) => {
+            const installedPackageRoot = join(prefix, "lib/node_modules/rea-agents");
+            const repackedTarball = (
+              await commands.execNpm(["pack", "--silent"], {
+                cwd: installedPackageRoot,
+                env: environment,
+              })
+            ).stdout.trim();
+            await rm(join(installedPackageRoot, repackedTarball), { force: true });
+          };
+          JS
+          node "$RUNNER_TEMP/install-profile.mjs" prepare
+          python3 - <<'PY'
+          import json
+          import os
+          import resource
+          import signal
+          import subprocess
+          import time
+          from pathlib import Path
+          
+          def family_rss(pid):
+              rows = [tuple(map(int, line.split())) for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="], text=True).splitlines()]
+              family = {pid}
+              while True:
+                  expanded = family | {child for child, parent, _ in rows if parent in family}
+                  if expanded == family:
+                      return sum(rss * 1024 for child, _, rss in rows if child in family)
+                  family = expanded
+          root = Path(os.environ["RUNNER_TEMP"])
+          for mode in ("baseline", "candidate"):
+              stdout = root / (mode + ".json")
+              stderr = root / (mode + ".log")
+              start = time.monotonic()
+              before = resource.getrusage(resource.RUSAGE_CHILDREN)
+              samples = peak = 0
+              with stdout.open("wb") as out, stderr.open("wb") as err:
+                  child = subprocess.Popen(["node", str(root / "install-profile.mjs"), mode], stdout=out, stderr=err, start_new_session=True)
+                  try:
+                      while child.poll() is None:
+                          if time.monotonic() - start > 600:
+                              raise TimeoutError("Package install verifier exceeded its profile budget")
+                          peak = max(peak, family_rss(child.pid))
+                          samples += 1
+                          time.sleep(1)
+                      if child.returncode != 0:
+                          raise RuntimeError(stderr.read_text(errors="replace")[-4000:])
+                  finally:
+                      if child.poll() is None:
+                          os.killpg(child.pid, signal.SIGTERM)
+                          try:
+                              child.wait(timeout=10)
+                          except subprocess.TimeoutExpired:
+                              os.killpg(child.pid, signal.SIGKILL)
+                              child.wait()
+              elapsed = time.monotonic() - start
+              after = resource.getrusage(resource.RUSAGE_CHILDREN)
+              stage = [json.loads(line.removeprefix("MEASURE ")) for line in stderr.read_text().splitlines() if line.startswith("MEASURE ")]
+              assert len(stage) == 7, stage
+              result = json.loads(stdout.read_text().splitlines()[-1])
+              assert result["installAssertionsPassed"]
+              result.update(wallSeconds=elapsed,cpuSecondsWithSampling=after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,sampledPeakFamilyRSS=peak,samples=samples,commands=stage)
+              print(json.dumps(result), flush=True)
+          PY
