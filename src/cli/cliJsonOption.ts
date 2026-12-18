@@ -9,27 +9,27 @@ import { hasOptionPath } from "./optionFields.js";
 export const cliJsonText = <Output>(
   invalidMessage: string,
   schema: z.ZodType<Output>,
-) =>
-  z
-    .string()
-    .transform((text, context) => {
-      const parsed = safeParseJson(text);
-      if (!parsed.ok) {
-        context.addIssue({ code: "custom", message: invalidMessage });
-        return z.NEVER;
-      }
-      const result = schema.safeParse(parsed.value);
-      if (result.success) return result.data;
-      for (const issue of result.error.issues) {
-        const field = {
-          ...issue,
-          cliOptionPresent: hasOptionPath(parsed.value, issue.path),
-        };
-        context.addIssue(field);
-      }
+) => {
+  const decoded = z.string().transform((text, context) => {
+    const parsed = safeParseJson(text);
+    if (!parsed.ok) {
+      context.addIssue({ code: "custom", message: invalidMessage });
       return z.NEVER;
-    })
-    .meta(commandInputJsonSchema(schema));
+    }
+    const result = schema.safeParse(parsed.value);
+    if (result.success) return result.data;
+    for (const issue of result.error.issues) {
+      const field = {
+        ...issue,
+        cliOptionPresent: hasOptionPath(parsed.value, issue.path),
+      };
+      context.addIssue(field);
+    }
+    return z.NEVER;
+  });
+  decoded.out._zod.toJSONSchema = () => commandInputJsonSchema(schema);
+  return decoded;
+};
 
 export const parseCliJsonOption = (
   operation: string,

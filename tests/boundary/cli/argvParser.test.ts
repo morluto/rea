@@ -308,14 +308,15 @@ describe("parseCliArgv", () => {
   });
 
   it("distinguishes supplied and omitted fields inside decoded JSON options", () => {
+    const rows = z.array(z.object({ count: z.int().positive() }));
     const selected = {
       options: z.object({
-        rows: cliJsonText(
-          "Supply JSON",
-          z.array(z.object({ count: z.int().positive() })),
-        ),
+        rows: cliJsonText("Supply JSON", rows).describe("Selected rows"),
       }),
     };
+    expect(z.toJSONSchema(selected.options)).toEqual(
+      z.toJSONSchema(z.object({ rows: rows.describe("Selected rows") })),
+    );
     const invalid = failure(
       ["--rows", '[{"count":0},{},{"count":null}]'],
       selected,

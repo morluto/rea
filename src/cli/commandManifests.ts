@@ -33,7 +33,7 @@ type JsonSchema = Record<string, unknown> & {
   readonly properties?: Readonly<Record<string, JsonSchema>>;
   readonly required?: readonly string[];
   readonly default?: unknown;
-  readonly deprecated?: boolean;
+  readonly deprecated?: unknown;
 };
 
 export const commandInputJsonSchema = (schema: z.ZodType): JsonSchema => {
