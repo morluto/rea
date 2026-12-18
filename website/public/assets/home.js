@@ -238,6 +238,10 @@ function initializeHeroArt() {
     video.play().catch(() => {});
   };
   play();
+  reduced.addEventListener("change", () => {
+    if (reduced.matches) video.pause();
+    else play();
+  });
   window.addEventListener("website-theme-change", play);
 }
 

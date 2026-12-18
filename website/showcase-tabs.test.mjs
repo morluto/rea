@@ -144,3 +144,36 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
     assert.deepEqual(await progressAnimations(hovered), ["running"]);
   });
 });
+
+await test("hero video follows reduced motion changes after loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  const video = page.locator(".home-art video");
+  assert.equal(
+    await video.evaluate((el) => getComputedStyle(el).display),
+    "none",
+  );
+  await page.evaluate(() => {
+    window.heroCalls = [];
+    const video = document.querySelector(".home-art video");
+    video.play = () => {
+      window.heroCalls.push("play");
+      return Promise.resolve();
+    };
+    video.pause = () => {
+      window.heroCalls.push("pause");
+    };
+  });
+  await setMotion(page, "no-preference");
+  assert.equal(
+    await video.evaluate((el) => getComputedStyle(el).display),
+    "block",
+  );
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), ["play"]);
+  await setMotion(page, "reduce");
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), ["play", "pause"]);
+});
