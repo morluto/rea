@@ -70,6 +70,7 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn("- One\n", first)
             self.assertIn("- Two", first)
             self.assertIn("````\n  example\n```\n</script>\n````", first)
+            self.assertIn("````\n  example\n```\n</script>\n````", page.with_suffix(".md").read_text())
             self.assertTrue(first.endswith("https://rea.tools/fr/guides/example/#a%2Fb"))
             for excluded in ("Copy", "Variant", "Menu", "Fin"):
                 self.assertNotIn(excluded, first)

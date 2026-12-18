@@ -20,7 +20,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-class SectionMarkdown(MarkdownConverter):
+class ReadingMarkdown(MarkdownConverter):
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
@@ -30,7 +30,7 @@ class SectionMarkdown(MarkdownConverter):
 
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
-    converter = SectionMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
@@ -123,7 +123,7 @@ def index_guide(site, path, soup, main, indexes):
 
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
-    converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     indexes = {}
     count = 0
     for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
