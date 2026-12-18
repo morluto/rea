@@ -425,6 +425,34 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
 
+    def test_late_redirect_failure_leaves_no_partial_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for alias, (target, _) in PREPARE.REDIRECT_ROUTES.items():
+                page = site / target / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text("<html><head></head></html>")
+            page.unlink()
+            with self.assertRaises(FileNotFoundError):
+                PREPARE.prepare_redirects(site)
+            for name in PREPARE.REDIRECT_ROUTES:
+                self.assertFalse((site / name).exists())
+            page.write_text("<html><head></head></html>")
+            occupied = site / alias
+            occupied.write_text("authored")
+            with self.assertRaises(FileExistsError):
+                PREPARE.prepare_redirects(site)
+            self.assertEqual(occupied.read_text(), "authored")
+            self.assertFalse((site / "_redirects").exists())
+            for name in PREPARE.REDIRECT_ROUTES:
+                if name != alias:
+                    self.assertFalse((site / name).exists())
+            occupied.unlink()
+            PREPARE.prepare_redirects(site)
+            for name in PREPARE.REDIRECT_ROUTES:
+                self.assertTrue((site / name / "index.html").is_file())
+            self.assertTrue((site / "_redirects").is_file())
+
     def test_redirect_collision_preserves_authored_rules_and_skips_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
