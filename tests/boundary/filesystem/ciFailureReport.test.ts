@@ -60,6 +60,25 @@ const run = (overrides: Partial<CiRun> = {}) =>
     ],
     ...overrides,
   });
+it("does not cache content returned for another diagnostic path", async () => {
+  let wrong = true;
+  const api = createGitHubApi({
+    token: "fixture",
+    apiRequest: async () => ({
+      type: "file",
+      sha: sha("a"),
+      path: wrong ? "src/other.ts" : "src/example.ts",
+    }),
+  });
+  const compare = () =>
+    api.getBlobIdentity("owner/rea", sha("a"), sha("b"), ["src/example.ts"]);
+  await expect(compare()).rejects.toThrow(
+    /github_content_blob_identity_unavailable/u,
+  );
+  wrong = false;
+  await expect(compare()).resolves.toEqual({ "src/example.ts": true });
+});
+
 it("requires string commit identities for main and pull request attribution", () => {
   const main = { ...run({ event: "push", head_branch: "main" }) };
   expect(isEligibleMainRun(main, "main", "owner/rea")).toBe(true);

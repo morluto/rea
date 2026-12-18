@@ -590,7 +590,11 @@ async function getContentBlobSha(repository, ref, path, request) {
     `repos/${repository}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
   );
   const sha = safeSha(value?.sha);
-  if (value?.type !== "file" || sha === null)
+  if (
+    value?.type !== "file" ||
+    sha === null ||
+    (value.path !== undefined && value.path !== path)
+  )
     throw new Error("github_content_blob_identity_unavailable");
   return sha;
 }
