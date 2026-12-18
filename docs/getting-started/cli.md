@@ -51,6 +51,13 @@ jq -nc '{source: {kind: "evidence-file", path: "app-evidence.json"}, view: {kind
 Standard input is read once as a single UTF-8 JSON document without a
 byte-order mark, and it is limited to 8 MiB. Put a larger request in a file.
 
+If a request contains invalid JSON, check the first reported line and column
+and the text just before it. For example, a missing comma can be detected at
+the start of the next field. With `--json`, scripts can read the location from
+`details.issues[0].observed` when available. Lines and columns start at 1.
+Columns count UTF-16 code units. Files read in streaming mode may omit the
+location.
+
 Local file inspection commands reject empty paths and NUL bytes before resolving
 relative inputs, auxiliary files or output destinations. An empty string never
 selects the working directory; use an explicit `.` when selecting that directory

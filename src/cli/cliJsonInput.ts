@@ -40,6 +40,8 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
+  jsonInputError,
+  jsonSyntaxFailure,
   parseUtf8Json,
 } from "../application/Utf8JsonInput.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
@@ -61,13 +63,15 @@ export const parseCliJsonInput = async (
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly error: JsonValue }
 > => {
-  const cancelled = (cause: unknown) => ({
+  const failed = (error: AnalysisError) => ({
     ok: false as const,
     error: {
       error: "Application workflow failed",
-      ...projectAnalysisError(cancelledBy(operation, carriedReason(cause))),
+      ...projectAnalysisError(error),
     },
   });
+  const cancelled = (cause: unknown) =>
+    failed(cancelledBy(operation, carriedReason(cause)));
   if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
   try {
@@ -75,15 +79,7 @@ export const parseCliJsonInput = async (
     if (inline.ok) {
       if (!options?.snapshot) return { ok: true, value: inline.value };
       const sealed = await sealOwnedJsonInput(inline.value, operation, signal);
-      return sealed.ok
-        ? { ok: true, value: sealed.value }
-        : {
-            ok: false,
-            error: {
-              error: "Application workflow failed",
-              ...projectAnalysisError(sealed.error),
-            },
-          };
+      return sealed.ok ? sealed : failed(sealed.error);
     }
     const parsed =
       value === "-"
@@ -138,7 +134,7 @@ export const parseCliJsonInput = async (
       cannotBeAnExistingFile(cause) &&
       !hasExplicitJsonFileExtension(value)
     )
-      return { ok: false, error: inputError(operation) };
+      return failed(jsonInputError(operation, jsonSyntaxFailure(value)));
     if (
       !(cause instanceof Error) ||
       !("code" in cause) ||
@@ -253,28 +249,7 @@ const readCliJsonStdin = async (
       operation,
       "-",
     );
-    if (!parsed.ok)
-      return err(
-        new AnalysisInputError(
-          operation,
-          {
-            cause: parsed.cause,
-            ...(parsed.userMessage === undefined
-              ? {}
-              : { userMessage: parsed.userMessage }),
-          },
-          [
-            {
-              path: [],
-              reason: "invalid_format",
-              expected: "JSON",
-              ...(parsed.userMessage === undefined
-                ? {}
-                : { message: parsed.userMessage }),
-            },
-          ],
-        ),
-      );
+    if (!parsed.ok) return err(jsonInputError(operation, parsed));
     return options?.snapshot
       ? await sealOwnedJsonInput(parsed.value, operation, signal)
       : ok(parsed.value);
@@ -347,15 +322,6 @@ const cannotBeAnExistingFile = (cause: unknown): boolean =>
 
 const hasExplicitJsonFileExtension = (value: string): boolean =>
   value.toLowerCase().endsWith(".json");
-
-const inputError = (operation: string): JsonValue => ({
-  error: "Application workflow failed",
-  ...projectAnalysisError(
-    new AnalysisInputError(operation, undefined, [
-      { path: [], reason: "invalid_format", expected: "JSON" },
-    ]),
-  ),
-});
 
 const jsonFileCleanupError = (
   path: string,
