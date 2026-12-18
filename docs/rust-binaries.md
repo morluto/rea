@@ -22,19 +22,24 @@ requires an absolute filesystem path and preserves that exact selection:
 
 ## Observations
 
-`inspect_rust_binary` is an agent-budget operation. With `detail` omitted, the
-CLI and an MCP session that retains Evidence and offers `inspect_analysis_view`
-return complete Evidence inline when it fits the
+With `detail` omitted, the CLI and MCP sessions that retain Evidence and offer
+`inspect_analysis_view` return complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-which defaults to 32,768 compact JSON bytes. Larger results return a summary
-with `delivery` facts; when `delivery.next` is present, use it to page the
-retained Evidence with `inspect_analysis_view`. When the summary also exceeds
-the budget, it is withheld: the CLI prints only `delivery` with its
-`rerun.complete` (`--detail complete`) or `rerun.retained` (`--evidence_output
-PATH`) recovery, and MCP returns `resource_constraint` with the paging call at
-`details.reported_limits.agent_budget.next`. `detail: "complete"` returns all
-Evidence inline even above the agent result budget; the MCP transport limit
-still applies. `detail: "summary"` needs `--evidence_output` on the CLI.
+which defaults to 32,768 compact JSON bytes.
+
+For larger CLI results, the reply includes delivery facts and a summary when
+the summary fits. Use `delivery.next` to page retained Evidence with
+`rea inspect-analysis-view`. If the CLI cannot retain the result, use
+`delivery.rerun.retained` to save it or `delivery.rerun.complete` to print it
+inline on a new run.
+
+MCP retains larger results and returns a summary when it fits and can be
+retained. When the summary is withheld, MCP returns `resource_constraint`.
+Follow `details.reported_limits.agent_budget.next` to page the retained result.
+
+Use `--detail complete` on the CLI or `detail: "complete"` in MCP for full
+inline Evidence above the agent result budget. The MCP transport limit still
+applies. CLI `--detail summary` requires `--evidence_output`.
 
 For a dependency question, select the needed records on the first call instead
 of returning the complete graph:

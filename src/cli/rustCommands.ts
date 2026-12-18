@@ -38,7 +38,7 @@ export const registerRustCommands = (
         architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
         detail: {
           description:
-            "Omit for complete Evidence when it fits the agent result budget (32768 compact JSON bytes by default) and its summary otherwise; complete requests full inline delivery; summary needs --evidence_output; a view selects compact delivery with --evidence_output",
+            "Omit for automatic delivery within the agent result budget. Use complete for full inline Evidence. Summary and views require --evidence_output.",
         },
         view: {
           description:
