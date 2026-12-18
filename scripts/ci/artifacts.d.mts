@@ -10,11 +10,11 @@ export interface CiRun {
   readonly path?: string;
   readonly head_sha?: string;
   readonly head_branch?: string;
-  readonly repository?: { readonly full_name?: string };
+  readonly repository?: { readonly id?: number; readonly full_name?: string };
   readonly pull_requests?: readonly {
     readonly base?: {
       readonly sha?: string;
-      readonly repo?: { readonly full_name?: string };
+      readonly repo?: { readonly id?: number; readonly full_name?: string };
     };
   }[];
 }

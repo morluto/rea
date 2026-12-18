@@ -77,6 +77,22 @@ it("requires string commit identities for main and pull request attribution", ()
   ).toBeNull();
 });
 
+it("requires consistent identity for a workflow run's compact base repository", () => {
+  const base = (repo: { id?: number; full_name?: string }) =>
+    pullRequestBaseSha(
+      run({
+        repository: { id: 42, full_name: "owner/rea" },
+        pull_requests: [{ base: { sha: sha("b"), repo } }],
+      }),
+      "owner/rea",
+    );
+  expect(base({ id: 42 })).toBe(sha("b"));
+  expect(base({ id: 41 })).toBeNull();
+  expect(base({})).toBeNull();
+  expect(base({ id: 42, full_name: "other/rea" })).toBeNull();
+  expect(base({ id: 41, full_name: "owner/rea" })).toBeNull();
+});
+
 const job = (overrides: Partial<CiJob> = {}) => ({
   name: "Static checks",
   status: "completed",
@@ -667,9 +683,8 @@ it("proves checkout merge parents in base-then-PR-head order and rejects false i
   const mergeSha = sha("c");
   const prRun = run({
     head_sha: headSha,
-    pull_requests: [
-      { base: { sha: baseSha, repo: { full_name: "owner/rea" } } },
-    ],
+    repository: { id: 42, full_name: "owner/rea" },
+    pull_requests: [{ base: { sha: baseSha, repo: { id: 42 } } }],
   });
   let parents = [baseSha, headSha];
   const calls: string[] = [];
