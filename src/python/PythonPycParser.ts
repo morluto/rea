@@ -30,6 +30,7 @@ import {
   parseMarshalFloat,
   sha256,
   summarizeConst,
+  truncated,
   unsupported,
   type CodeNode,
   type MarshalValue,
@@ -136,7 +137,11 @@ export const parsePythonPyc = (
     malformed("Selected artifact length disagrees with the retained bytes.");
   const prefix = observePythonBytecodePrefix(bytes);
   if (prefix.state === "incomplete")
-    return malformed("Selected file is shorter than a pyc magic.");
+    return truncated("Selected file is shorter than a pyc magic.", {
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: bytes.length, requiredBytes: 4 },
+    });
   if (prefix.state === "invalid-crlf")
     return malformed(
       "Pyc magic is not a little-endian integer followed by CR LF.",
@@ -148,8 +153,16 @@ export const parsePythonPyc = (
       `Pyc magic ${magic} uses an unsupported ${identity.headerBytes}-byte CPython header.`,
     );
   if (bytes.length < PYTHON_PYC_HEADER_BYTES)
-    malformed(
+    truncated(
       "Selected file is shorter than a 16-byte CPython 3.7+ pyc header.",
+      {
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: PYTHON_PYC_HEADER_BYTES,
+        },
+      },
     );
   const header = new BinaryReader(bytes, true, PYTHON_PYC_FORMAT);
   const flags = header.u32(4);
