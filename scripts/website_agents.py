@@ -161,6 +161,9 @@ def prepare_markdown(site):
     count = 0
     for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
         soup = BeautifulSoup(source, "html.parser")
+        for template in soup.find_all("template"):
+            if template.parent is not None:
+                template.decompose()
         main = soup.find("main")
         if main is None:
             continue
