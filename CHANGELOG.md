@@ -102,6 +102,8 @@
 
 ### Fixes
 
+- Avoid allocating escaped JSON text beyond the remaining byte budget when measuring long strings in reports and Evidence.
+
 - Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
