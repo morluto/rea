@@ -15,6 +15,11 @@ export async function prepareNpmPublication(request = fetch) {
     directory: ".cache/verified-package",
     ...(await workflowPackageIdentity()),
   });
+  const expectedTag = manifest.packageVersion.split("+")[0].includes("-")
+    ? "next"
+    : "latest";
+  if (manifest.releaseTag !== expectedTag)
+    throw new Error("Verified package release tag mismatch");
   const published = await readQualifiedNpmRelease(
     manifest.packageVersion,
     manifest.releaseTag,

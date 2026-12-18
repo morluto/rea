@@ -307,6 +307,11 @@ it.each([
   ["wrong version", { packageVersion: "1.2.4" }, "package version mismatch"],
   ["wrong archive", { sha256: "c".repeat(64) }, "tarball SHA-256 mismatch"],
   [
+    "wrong release channel",
+    { releaseTag: "next" },
+    "Verified package release tag mismatch",
+  ],
+  [
     "unknown channel",
     { releaseTag: "beta\noutput=injection" },
     "manifest has an invalid release tag",
