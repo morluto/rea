@@ -264,7 +264,12 @@ function selectionShadowCost(jobs) {
       !/^Test shard \(\d+\/\d+\)$/u.test(job.name)
     )
       continue;
-    if (job.conclusion === "skipped" || job.runnerId === 0) continue;
+    if (
+      job.conclusion === "skipped" ||
+      job.runnerId === 0 ||
+      job.runnerStartUnobserved
+    )
+      continue;
     if (job.runnerId === null || job.execution.seconds === null) unknownJobs++;
     else measuredSeconds += job.execution.seconds;
   }
