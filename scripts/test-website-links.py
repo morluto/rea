@@ -36,6 +36,36 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 self.assertEqual(reports[0]["status"], "ok")
 
 
+    def test_github_app_pages_are_ui_routes_not_repositories(self):
+        for value in (
+            "https://github.com/apps/github-actions",
+            "https://github.com/apps/dependabot?tab=installations",
+        ):
+            with self.subTest(value=value), patch.object(
+                AUDIT, "github_api", side_effect=AssertionError("Unexpected repository lookup")
+            ) as lookup:
+                report = AUDIT.probe_url(value)
+            lookup.assert_not_called()
+            self.assertEqual(report, {
+                "status": "unknown",
+                "reason": "GitHub UI route; check in a browser",
+            })
+
+    def test_repository_urls_keep_the_repository_lookup(self):
+        sha = "a" * 40
+        for value, endpoint in (
+            ("https://github.com/morluto/rea", "repos/morluto/rea"),
+            (
+                f"https://raw.githubusercontent.com/example/project/{sha}/README.md",
+                f"repos/example/project/contents/README.md?ref={sha}",
+            ),
+        ):
+            with self.subTest(value=value), patch.object(
+                AUDIT, "github_api", return_value={}
+            ) as lookup:
+                self.assertEqual(AUDIT.probe_url(value)["status"], "ok")
+            lookup.assert_called_once_with(endpoint)
+
     def test_normalized_raw_github_host_keeps_the_file_check(self):
         sha = "a" * 40
         value = f"https://ｒａｗ.githubusercontent.com/morluto/rea/{sha}/README.md"
