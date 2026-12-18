@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { AGENT_BUDGET_OPERATIONS } from "../domain/analysisView/retainedViewOperations.js";
-import { toolContract } from "./toolContracts.js";
+import { BROWSER_SCENARIO_TOOL_CONTRACTS } from "./browserScenarioToolContracts.js";
 
 describe("capture_browser_scenario delivery contract", () => {
-  const description = toolContract("capture_browser_scenario").description;
+  const description = BROWSER_SCENARIO_TOOL_CONTRACTS.find(
+    ({ name }) => name === "capture_browser_scenario",
+  )?.description;
 
   it("describes the operation as budgeted", () => {
     expect(AGENT_BUDGET_OPERATIONS).toContain("capture_browser_scenario");
