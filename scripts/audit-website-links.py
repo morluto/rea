@@ -33,15 +33,6 @@ class InvalidLink(ValueError):
     """The authored URL cannot identify a target."""
 
 
-GITHUB_UI_NAMESPACES = frozenset({
-    "about", "admin", "apps", "collections", "contact", "customer-stories",
-    "dashboard", "enterprise", "events", "explore", "features", "issues",
-    "join", "login", "marketplace", "new", "notifications", "orgs", "pricing",
-    "pulls", "search", "security", "settings", "signup", "solutions",
-    "sponsors", "stars", "topics", "trending", "users", "watching",
-})
-
-
 class GitHubTarget(NamedTuple):
     endpoint: str
     raw_file: bool = False
@@ -94,7 +85,7 @@ def github_target(url):
         raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
     if len(parts) < 2:
         return None
-    if not raw_file and len(parts) == 2 and parts[0] in GITHUB_UI_NAMESPACES:
+    if not raw_file and len(parts) == 2 and parts[0] == "apps":
         return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_file:

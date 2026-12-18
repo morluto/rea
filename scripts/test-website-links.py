@@ -55,6 +55,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         sha = "a" * 40
         for value, endpoint in (
             ("https://github.com/morluto/rea", "repos/morluto/rea"),
+            ("https://github.com/admin/example", "repos/admin/example"),
             (
                 f"https://raw.githubusercontent.com/example/project/{sha}/README.md",
                 f"repos/example/project/contents/README.md?ref={sha}",
