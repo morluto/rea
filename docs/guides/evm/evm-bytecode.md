@@ -79,11 +79,13 @@ util-linux compatibility, and REA does not substitute another command.
 With `detail` omitted, `inspect_evm_interface` returns the complete result
 inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-On MCP, an over-budget result becomes a summary when the session retains
-Evidence and offers `inspect_analysis_view`; other sessions receive the
-complete result within the transport limit. The CLI can summarize larger
-results and normally keeps complete Evidence in its cache. `detail: "complete"`
-requests the complete result inline. On a retaining MCP server, select
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+can return a summary above the budget. Other sessions receive the complete
+result within the transport limit. The CLI can summarize larger results and
+normally keeps complete Evidence in its cache. The linked budget reference
+explains paging and rerun options when the summary is withheld or the CLI
+saves no copy. `detail: "complete"` requests the complete result inline.
+On a retaining MCP server, select
 `detail: "summary"` when the question needs every inferred function and its
 identity/uncertainty without bytecode text or duplicated raw stdout:
 

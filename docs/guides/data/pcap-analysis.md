@@ -49,7 +49,9 @@ call `inspect_pcap_capture` with `path`. With `detail` omitted, the server
 returns complete Evidence inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 For larger results, follow `delivery.next` in the automatic summary to page
-the retained Evidence.
+the retained Evidence. If the summary is withheld, use
+`details.reported_limits.agent_budget.next` from the `resource_constraint`
+error.
 
 Explicit `detail: "summary"` retains the same complete Evidence and returns
 identity, capture metadata, observed counts, retained counts, source coverage
