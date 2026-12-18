@@ -233,6 +233,7 @@
 * **ci:** let npm retry packaged update registry timeouts ([#20123](https://github.com/morluto/rea/issues/20123)) ([6329c39](https://github.com/morluto/rea/commit/6329c396820ca09fa3f1e9b89c7548ecedd262cf))
 * **ci:** mark PR inventories incomplete for invalid creation dates ([#19816](https://github.com/morluto/rea/issues/19816)) ([c050ec4](https://github.com/morluto/rea/commit/c050ec42a89a1e767d429cdd71c412b19dae9a03))
 * **ci:** match explicit PR head SHAs regardless of hexadecimal case ([#19427](https://github.com/morluto/rea/issues/19427)) ([4008ac1](https://github.com/morluto/rea/commit/4008ac1aeedaa11820f5d1784bb304beaa5e3e39))
+* **ci:** preserve failure report budget when diagnostics exceed the path limit ([#20808](https://github.com/morluto/rea/issues/20808)) ([0ccdc98](https://github.com/morluto/rea/commit/0ccdc98cd8a23950acc342701eec308c049261e5))
 * **ci:** preserve later failed runs after malformed creation dates ([#20579](https://github.com/morluto/rea/issues/20579)) ([8664a76](https://github.com/morluto/rea/commit/8664a768ab21c402236350ce522ed97904dd4bfc))
 * **ci:** preserve qualification and failure evidence across repository casing ([#19090](https://github.com/morluto/rea/issues/19090)) ([2620326](https://github.com/morluto/rea/commit/2620326dc6142268334f1b9d2d99d4b30cc35a26))
 * **ci:** preserve queued daily full qualification ([#20674](https://github.com/morluto/rea/issues/20674)) ([c3d699e](https://github.com/morluto/rea/commit/c3d699e8f65028c3aca7927b8ce044ead97762aa))
