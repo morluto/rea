@@ -528,6 +528,16 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual(payload["name"], "Guide")
             self.assertEqual(payload["inLanguage"], "en")
 
+    def test_a_self_closing_svg_title_in_a_template_keeps_head_metadata(self):
+        source = ('<head><template><svg><title/></svg></template>'
+                  '<title>Guide</title><meta name="description" content="Demo">'
+                  '</head><body>Page text</body>')
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.titles, ["Guide"])
+        self.assertEqual(metadata.descriptions, ["Demo"])
+        self.assertEqual(metadata.head_end_offset(source), source.index("</head>"))
+
     def test_an_svg_followed_by_html_keeps_the_body_end_offset(self):
         source = ('<html><head><title>Guide</title></head><body>'
                   '<svg><p>Visible body</p></body></html>')

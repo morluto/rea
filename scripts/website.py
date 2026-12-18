@@ -284,7 +284,8 @@ class HeadTitleParser(HTMLParser):
         if tag == "template":
             self.handle_starttag(tag, attrs)
         elif (
-            not self.body_started
+            not self.template_depth
+            and not self.body_started
             and self.head_end_position is None
             and tag in self.HEAD_CONTENT
             and tag in self.CDATA_CONTENT_ELEMENTS
