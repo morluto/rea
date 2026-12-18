@@ -127,7 +127,7 @@ it("inventories a Lua chunk and extracts each prototype's code", async () => {
 
 it("auto-detects a magic-only Lua chunk and reports its short header as truncated", async () => {
   const bytes = Buffer.from([0x1b, 0x4c, 0x75, 0x61]);
-  const path = await createTestTempFile("rea-lua-short-", "game.luac", bytes);
+  const path = await createTestTempFile("rea-lua-short-", "chunk", bytes);
   expect(await parseBinaryTarget(path)).toMatchObject({
     ok: true,
     value: { kind: "archive", format: "lua-bytecode" },

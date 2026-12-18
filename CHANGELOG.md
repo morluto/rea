@@ -118,6 +118,8 @@
 
 - Identify wxapkg files cut after both header marks and report the available and required header bytes. [#21042](https://github.com/morluto/rea/pull/21042). Thanks @XiaoBinGan.
 
+- Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
+
 - Report exact changes in one-line pseudocode and assembly comparisons even when a busy system delays processing.
 
 - Name the containing directory and `source_paths` selection when `analyze_javascript_application` receives a single JavaScript or TypeScript source file, in the refusal text, `details.diagnostics.suggested_arguments` and the CLI and MCP remediation. The selection names the resolved file as directory inventory spells it. The error code stays `unsupported_target`.
