@@ -179,11 +179,14 @@ class Document(HTMLParser):
                     raise ValueError(f"Cannot locate {name} on line {node.line}")
                 cursor = match.end()
                 value = match[3]
-                if name in node.attribute_spans or not value:
+                if name in node.attribute_spans:
                     node.attribute_spans[name] = None
+                elif value is None:
+                    offset = start + match.end(1)
+                    node.attribute_spans[name] = (offset, offset, "=")
                 else:
                     node.attribute_spans[name] = (
-                        start + match.start(3), start + match.end(3)
+                        start + match.start(3), start + match.end(3), ""
                     )
         node.parent.children.append(node)
         self.nodes.append(node)
@@ -543,8 +546,8 @@ def attribute_edit(node, name, value):
     span = node.attribute_spans.get(name) if node.attribute_spans is not None else None
     if span is None:
         raise ValueError(f"Expected one explicit {name} attribute on line {node.line}")
-    start, end = span
-    return (start, end, '"' + escape(value, quote=True) + '"')
+    start, end, prefix = span
+    return (start, end, prefix + '"' + escape(value, quote=True) + '"')
 
 
 def apply_edits(source, edits):
@@ -681,12 +684,12 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
         for attribute in reference_attributes(node.tag):
             if attribute not in node.attrs:
                 continue
-            reference = node.attrs[attribute]
-            if reference is None:
-                continue
             if attribute == "href" and node.tag == "link" and "canonical" in link_relations(node.attrs):
                 value = canonical
             else:
+                reference = node.attrs[attribute]
+                if reference is None:
+                    continue
                 value = relative_reference(
                     reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
                 )

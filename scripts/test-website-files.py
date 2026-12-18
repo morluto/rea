@@ -428,5 +428,24 @@ class WebsiteValuelessReferenceChecks(unittest.TestCase):
         self.assertIn('<img src="../chart.png" alt="Chart">', output)
 
 
+    def test_localized_editions_fill_valueless_url_metadata(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        for suffix in ("", '=""'):
+            with self.subTest(suffix=suffix):
+                source = (
+                    '<html lang="en"><head>'
+                    f'<link rel="canonical" href{suffix}>'
+                    f'<meta property="og:url" content{suffix}>'
+                    '</head><body><a href="">Current page</a></body></html>'
+                )
+                output = I18N.rewrite_edition_tags(
+                    root, page, source, {"code": "fr", "dir": "ltr"},
+                )
+                self.assertIn('<link rel="canonical" href="https://rea.tools/fr/">', output)
+                self.assertIn('<meta property="og:url" content="https://rea.tools/fr/">', output)
+                self.assertIn('<a href="">Current page</a>', output)
+
+
 if __name__ == "__main__":
     unittest.main()
