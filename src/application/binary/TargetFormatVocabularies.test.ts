@@ -18,11 +18,6 @@ import type {
 } from "../../domain/targetFormats.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 
-/**
- * One admitted target per format. A format added to `BinaryTarget` fails
- * compilation here until it has a fixture, and the cases below then require
- * every vocabulary that persists or projects targets to accept it.
- */
 type TargetFixtures = {
   readonly [Format in TargetFormat]: BinaryTarget & {
     readonly format: Format;
@@ -70,7 +65,6 @@ const TARGETS: TargetFixtures = {
   },
   "dos-mz": singleArchitectureTarget("dos-mz", "x86"),
   "dos-com": singleArchitectureTarget("dos-com", "x86"),
-  // A raw-only family: detected formats must not admit it.
   "raw-binary": {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
@@ -134,6 +128,7 @@ const TARGETS: TargetFixtures = {
   iso9660: { ...archive, format: "iso9660" },
   "qualcomm-mbn": { ...archive, format: "qualcomm-mbn" },
   "apple-img4": { ...archive, format: "apple-img4" },
+  "apple-pef": { ...archive, format: "apple-pef" },
   "mql-program": { ...archive, format: "mql-program" },
   "android-ota-payload": { ...archive, format: "android-ota-payload" },
   "android-vbmeta": { ...archive, format: "android-vbmeta" },
@@ -157,6 +152,7 @@ const TARGETS: TargetFixtures = {
     espFlash: { selected: true, flashOffset: null, partitionTableOffset: null },
   },
   fit: { ...archive, format: "fit" },
+  "windows-prefetch": { ...archive, format: "windows-prefetch" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
@@ -228,8 +224,6 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // ESP flash dumps and ESP8266 images are the caller-selected formats
-      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
         kind:

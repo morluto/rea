@@ -64,7 +64,7 @@ For a JavaScript tree or ASAR, save the complete result in the authorized worksp
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@7.0.0 analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+npx -y rea-agents@7.1.0 analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
 ```
 
 <!-- x-release-please-end -->
@@ -77,7 +77,7 @@ agent result budget (32 KiB by default) and can return a summary that points to
 the complete Evidence. This JavaScript workflow runs without MCP registration
 or a native engine. Native CLI tasks still require their selected engine.
 Prefer an existing `rea` CLI. When none is installed and REA package acquisition
-is within the authorized scope, use `npx -y rea-agents@7.0.0` in its place from a
+is within the authorized scope, use `npx -y rea-agents@7.1.0` in its place from a
 trusted directory outside the target project, with absolute target paths. Managed
 setup binds the current installation directly; retain its runtime and package
 cache entry, or restore that installation before repairing its registration.
@@ -311,6 +311,9 @@ explicit path or endpoint and do not need it.
     [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md)).
   - Debian `.deb`: `inspect_deb_package` for control metadata and archive
     inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
+  - Python wheel `.whl`: `inspect_python_wheel` for metadata, tags, entry
+    points and per-member `RECORD` digest checks, without installing or
+    importing. See [Python wheels](references/native-and-artifacts.md#python-wheels).
   - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
     `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
     `.vsix`: `inspect_vsix_package`
@@ -320,7 +323,7 @@ explicit path or endpoint and do not need it.
     [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md)).
   - YARA rules the caller supplies against one local file:
     `inspect_yara_matches` with the file and `rule_paths`, run by the installed
-    `yara` command ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
+    `yara` command or YARA-X's `yr` ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
   - SQLite snapshot: `inspect_sqlite_database`; read the schema first and
     supply a quiescent snapshot rather than a live database/WAL pair
     ([SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md)).
@@ -475,12 +478,24 @@ repeating it merely to request the same oversized response. Complete CLI JSON
 output also streams without a single MCP frame.
 
 When the retained parent ID is unknown, use `get_evidence_bundle` with
-`detail: "summary"` and exact filters for operation, target SHA-256,
-analysis-profile digest or canonical procedure address. Select its returned
-Evidence ID for the next view instead of requesting the complete bundle. When
-that record has no supported view (for example an annotation), read it with
-`detail: "records"` and an `evidence_id` filter; `missing_evidence_links`
-names linked sources this session does not retain.
+`detail: "summary"`. Filter by operation, target SHA-256 or analysis-profile
+digest. Only `analyze_function` and `annotate_native_function` match
+`procedure_address`. Copy `native_dossier.procedure_address` exactly.
+If a record is missing, drop the address filter and search by operation.
+
+Use `detail: "records"` with the selected `evidence_id` for one full record.
+`missing_evidence_links` lists direct links missing from this session or bundle.
+For `operation: "set_addresses_names"`, compare the requests in
+`parameters.names` with each address's success flag in `normalized_result`.
+Ghidra gives reasons in `raw_result.failures`. Check current names separately.
+
+To read a large record, including an annotation, use `inspect_analysis_view`
+with the ID in a `retained-evidence` source and
+`view: {"kind": "evidence-json", "offset": 0}`. Set `retain_page: false`
+at the top level on every call to avoid saving each page as new Evidence.
+Use `coverage.next_offset` as the next `view.offset` until it is null.
+Join the pages' `text` in order before parsing the JSON.
+
 `retention: "complete-record"` means the whole record is stored; native
 value-flow truncation and unknown metadata remain separate. For an exported
 portable bundle, use `rea inspect-evidence-bundle` with JSON containing `path`,

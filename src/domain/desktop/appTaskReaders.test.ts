@@ -34,7 +34,6 @@ const parse = (change: Record<string, unknown>) =>
     ...change,
   });
 
-/** Task changes the parser refuses for its readers, each with part of its message. */
 const REFUSALS: readonly (readonly [Record<string, unknown>, string])[] = [
   [
     { checks: [{ ...LAYER_CHECK, reader: "objects" }] },
@@ -173,7 +172,6 @@ describe("task readers", () => {
       ["moved", true],
       ["count", true],
     ]);
-    // The file's own view is binary, which the same check without its reader cannot read.
     expect(
       evaluateTaskChecks(
         [{ ...LAYER_CHECK, reader: undefined }] as never,
@@ -279,4 +277,12 @@ describe("the reader runner's command and answer", () => {
       "REA's reader runner",
     );
   });
+});
+
+it("reads a final answer after a large diagnostic stream", () => {
+  const log = "diagnostic\r\n".repeat(120000);
+  expect(readerAnswerView(log + '{"absent":true}\r\n \n')).toBeUndefined();
+  expect(() => readerAnswerView(log + '{"absent":true}\ninvalid')).toThrow(
+    "invalid",
+  );
 });

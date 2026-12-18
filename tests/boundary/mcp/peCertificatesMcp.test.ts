@@ -1,4 +1,3 @@
-import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -7,7 +6,6 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, onTestFinished } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -19,6 +17,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { repeatedCertificateSignedData } from "../../fixtures/peCertificateAllowance.js";
 
+// distinct-adapter: Acceptance checks packaged signer evidence and PE variants. This suite checks advertised hints, output schemas, and decoder ceilings.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
@@ -47,6 +46,10 @@ mcpTest(
     );
     if (advertised === undefined)
       throw new Error("PE certificates output schema is missing");
+    expect(advertised.annotations).toMatchObject({
+      readOnlyHint: false,
+      idempotentHint: true,
+    });
     const schema: Record<string, unknown> = canonicalOutputSchema(
       advertised.name,
     );
@@ -68,29 +71,6 @@ mcpTest(
       { toolDefinition: withCanonicalOutputSchema(advertised) },
     );
     expect(result.isError).not.toBe(true);
-  },
-);
-
-mcpTest(
-  "advertises inspect_pe_certificates and reads PKCS#7 signer identity",
-  async ({ mcp }) => {
-    const client = await connect(mcp);
-    await expectInspectionHints(client, "inspect_pe_certificates");
-    const root = await createTestTempDirectory("rea-pe-cert-mcp-");
-    const path = join(root, "signed.exe");
-    await writeFile(path, peCertificateFixture(true));
-    const response = await client.callTool({
-      name: "inspect_pe_certificates",
-      arguments: { path },
-    });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const evidence = toolContract("inspect_pe_certificates").outputSchema.parse(
-      response.structuredContent,
-    );
-    expect(evidence.normalized_result.format).toBe("pe32-plus");
-    expect(
-      evidence.normalized_result.entries[0]?.pkcs7?.certificates[0]?.serial_hex,
-    ).toBe("11223344");
   },
 );
 

@@ -11,10 +11,35 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-With `--detail summary --evidence_output /absolute/path/layout.json`, the CLI
-saves the complete Evidence as a new bundle and prints a summary view with
-layout identity, coverage, and counts of indexes, images, blobs, findings and
-limitations.
+With `detail` omitted, the CLI returns the complete report inline when it
+fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete
+Evidence subject to the transport limit.
+
+If the complete report exceeds the budget, a summary can be returned when it
+fits and can be retained. It includes layout identity, coverage, and counts
+of indexes, images, blobs, findings and limitations. If the summary is withheld,
+the CLI prints the delivery facts and MCP returns `resource_constraint` with
+the paging call at `details.reported_limits.agent_budget.next`.
+
+Follow `delivery.next` when present to page the retained report. If the CLI
+returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
+rerun and save the report, or `delivery.rerun.complete` to rerun and print it
+inline.
+
+For explicit CLI summary delivery, combine `--detail summary` with
+`--evidence_output` to save the complete report as a bundle. Read it later
+through an `evidence-file` source. In an MCP session with retention,
+`detail: "summary"` requests the summary directly.
+
+Use `--detail complete` on CLI or
+`detail: "complete"` on MCP to request the full report inline even when it
+exceeds the agent result budget. The MCP transport limit still applies.
+
+```sh
+rea inspect-oci-image-layout /absolute/path/to/busybox.oci --detail complete --json
+```
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -26,9 +51,24 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-Directory form only. Tar carriers produced by `docker save` or
-`skopeo copy ... oci-archive:` are out of scope; unpack them first and inspect
-the resulting directory.
+## Select the layout inside a tar archive
+
+For a [tar archive](../../tar-archives.md), select the extracted directory
+that directly contains both `oci-layout` and `index.json`. The inspector does
+not search subdirectories. For example, if the archive contains
+`image/oci-layout` and `image/index.json`, extract into a new directory under
+an existing parent and inspect its `image` subdirectory.
+
+```sh
+rea extract-artifact ./image.tar --output-root /absolute/unpacked --json &&
+  rea inspect-oci-image-layout /absolute/unpacked/image --json
+```
+
+If both files are at the archive root, inspect `/absolute/unpacked` directly.
+For a `docker save` archive, check the files before choosing this workflow.
+If the archive has `manifest.json` but lacks the OCI layout files, extracting
+it will still leave the inspector without a layout. Request an OCI image-layout
+export instead.
 
 ## Observations
 

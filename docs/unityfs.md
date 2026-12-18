@@ -48,12 +48,14 @@ encryption/padding flag is interpreted by producer revision, and ambiguous
 revisions retain unknown layout coverage. Unread block counts and data offsets
 are null, never invented zeroes.
 
-These are malformed-input errors: a declared size that exceeds the input file
-or excludes its header, directory or data blocks; node paths outside the block
-stream; and counts that cannot fit their table. Directory and data ranges use
-the declared bundle extent, so appended carrier bytes neither replace an
-end-positioned directory nor become members. Coverage is then unknown, and a
-limitation gives their length and starting offset.
+These are malformed-input errors: a declared size that excludes the bundle's
+header, directory or data blocks; node paths outside the block stream; and
+counts that cannot fit their table. A header cut off by the end of the file,
+or a declared size that exceeds the file, is reported as `truncated`; a short
+header also reports `details.available_bytes` and `details.required_bytes`.
+Directory and data ranges use the declared bundle extent, so appended carrier
+bytes neither replace an end-positioned directory nor become members. Coverage
+is then unknown, and a limitation gives their length and starting offset.
 
 ## Resource bounds
 

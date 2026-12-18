@@ -6,9 +6,10 @@ import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.
 import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
+import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** An ELF magic with nothing after it: every ELF-reading owner refuses it. */
 const truncatedElfHeader: TargetFailureCase = {
   name: "elf-magic-only",
   kind: "malformed",
@@ -28,8 +29,6 @@ const foreignElfHeader: TargetFailureCase = {
   kind: "unrecognized",
 };
 
-// Reproduce with Clang 19:
-// printf '.text\n.globl _answer\n_answer:\n  mov w0, #42\n  ret\n' | clang -target arm64-apple-macos11 -c -x assembler - -o answer.o
 const machoObject: TargetFailureCase = {
   name: "arm64-macho-object",
   kind: "unrecognized",
@@ -47,7 +46,6 @@ const machoObject: TargetFailureCase = {
   identity: true,
 };
 
-/** A managed PE whose first section's raw data starts past the end of the file. */
 const managedSectionPastEof = (): Buffer => {
   const bytes = buildManagedPeFixture();
   const pe = bytes.readUInt32LE(0x3c);
@@ -64,7 +62,6 @@ const universalMachoBytes = (): Buffer => {
   return Buffer.from(fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]));
 };
 
-/** A universal Mach-O whose first declared slice runs into the second. */
 const overlappingUniversalMacho = (): Buffer => {
   const bytes = universalMachoBytes();
   const first = bytes.readUInt32BE(8 + 8);
@@ -73,11 +70,9 @@ const overlappingUniversalMacho = (): Buffer => {
   return bytes;
 };
 
-/** A universal Mach-O cut off inside its FAT table: 20 of its 48 table bytes. */
 const truncatedUniversalMacho = (): Buffer =>
   universalMachoBytes().subarray(0, 20);
 
-/** A PE image whose first WIN_CERTIFICATE declares less than its own header. */
 const shortCertificateHeader = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
@@ -112,17 +107,112 @@ const overlappingSlices: TargetFailureCase = {
   identity: true,
 };
 
-/**
- * Selected-file readers whose format owner raises its parse failure once.
- * The selected file's bytes are at fault, not the request.
- */
+const shortFdtHeader: TargetFailureCase = {
+  name: "fdt-header-cut-short",
+  kind: "truncated",
+  bytes: () => devicetreeFixture().subarray(0, 32),
+  facts: {
+    format: "devicetree",
+    field: "header",
+    available_bytes: 32,
+    required_bytes: 40,
+  },
+  identity: true,
+};
+
+const fdtTotalsizePastEof = (): Buffer => {
+  const bytes = devicetreeFixture();
+  return bytes.subarray(0, bytes.length - 16);
+};
+
 export default targetFailureReaders([
-  ...[
-    "inspect_python_pyc",
-    "inspect_devicetree",
-    "inspect_native_exports",
-    "inspect_binary_hardening",
-  ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
+  {
+    operation: "inspect_devicetree",
+    cases: [
+      truncatedElfHeader,
+      shortFdtHeader,
+      {
+        name: "fdt-totalsize-past-eof",
+        kind: "truncated",
+        bytes: fdtTotalsizePastEof,
+        facts: {
+          format: "devicetree",
+          field: "totalsize",
+          available_bytes: devicetreeFixture().length - 16,
+          required_bytes: devicetreeFixture().length,
+        },
+        identity: true,
+      },
+    ],
+  },
+  {
+    operation: "inspect_python_pyc",
+    cases: [
+      truncatedElfHeader,
+      {
+        name: "pyc-magic-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from([0xcb, 0x0d]),
+        facts: {
+          format: "python-pyc",
+          offset: 0,
+          field: "magic",
+          available_bytes: 2,
+          required_bytes: 4,
+        },
+        identity: true,
+      },
+      {
+        name: "pyc-invalid-carriage-return",
+        kind: "malformed",
+        bytes: () => Buffer.from([0xcb, 0x0d, 0x00]),
+        facts: { format: "python-pyc" },
+        identity: true,
+      },
+      {
+        name: "pyc-header-cut-short",
+        kind: "truncated",
+        bytes: () => pythonPycFixture("py311").subarray(0, 8),
+        facts: {
+          format: "python-pyc",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: true,
+      },
+    ],
+  },
+  ...["inspect_native_exports", "inspect_binary_hardening"].map(
+    (operation) => ({ operation, cases: [truncatedElfHeader] }),
+  ),
+  {
+    operation: "inspect_v8_code_cache",
+    cases: [
+      {
+        name: "v8-code-cache-short-foreign-magic",
+        kind: "unsupported",
+        bytes: () => Buffer.from([0xef, 0xbe, 0xad, 0xde, 0, 0, 0, 0]),
+        facts: { format: "v8-code-cache" },
+        identity: true,
+      },
+      {
+        name: "v8-code-cache-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from([0x06, 0x89, 0xde, 0xc0, 0x00, 0x00, 0x00, 0x00]),
+        facts: {
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 24,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
     "inspect_elf_notes",
     "inspect_elf_dependencies",
@@ -182,7 +272,6 @@ export default targetFailureReaders([
     cases: [
       truncatedElfHeader,
       {
-        // The JSON body ends inside its declared report object.
         name: "ips-truncated-body",
         kind: "malformed",
         bytes: () => appleIpsBytes({ truncateBody: true }),
@@ -223,4 +312,176 @@ export default targetFailureReaders([
     "inspect_managed_members",
     "inspect_managed_native_boundaries",
   ].map((operation) => ({ operation, cases: [managedCase] })),
+  {
+    operation: "inspect_model_artifact",
+    cases: [
+      {
+        name: "gguf-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([
+            Buffer.from("GGUF"),
+            Buffer.from([3, 0, 0, 0]),
+            Buffer.alloc(8),
+          ]),
+        facts: {
+          format: "model",
+          offset: 0,
+          field: "header",
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+        identity: false,
+      },
+      {
+        name: "gguf-directory-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([
+            Buffer.from("GGUF"),
+            Buffer.from([3, 0, 0, 0]),
+            Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]),
+            Buffer.alloc(8),
+          ]),
+        facts: {
+          format: "model",
+          offset: 24,
+          field: "directory",
+          available_bytes: 0,
+          required_bytes: 24,
+        },
+        identity: false,
+      },
+      {
+        name: "gguf-tensor-data-cut-short",
+        kind: "truncated",
+        bytes: () => {
+          const u32 = (value: number): Buffer => {
+            const bytes = Buffer.alloc(4);
+            bytes.writeUInt32LE(value);
+            return bytes;
+          };
+          const u64 = (value: bigint): Buffer => {
+            const bytes = Buffer.alloc(8);
+            bytes.writeBigUInt64LE(value);
+            return bytes;
+          };
+          const name = Buffer.from("w");
+          const header = Buffer.concat([
+            Buffer.from("GGUF"),
+            u32(3),
+            u64(1n),
+            u64(0n),
+            u64(BigInt(name.length)),
+            name,
+            u32(1),
+            u64(4n),
+            u32(0),
+            u64(0n),
+          ]);
+          const dataOffset = Math.ceil(header.length / 32) * 32;
+          return Buffer.concat([
+            header,
+            Buffer.alloc(dataOffset - header.length + 8),
+          ]);
+        },
+        facts: {
+          format: "model",
+          offset: 64,
+          field: "tensors.w.data_offset",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: false,
+      },
+      {
+        name: "safetensors-header-cut-short",
+        kind: "truncated",
+        bytes: () => {
+          const header = Buffer.from(
+            JSON.stringify({
+              weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+            }).padEnd(64, " "),
+          );
+          const length = Buffer.alloc(8);
+          length.writeBigUInt64LE(BigInt(header.length));
+          return Buffer.concat([length, header]).subarray(0, 20);
+        },
+        facts: {
+          format: "model",
+          offset: 0,
+          field: "header",
+          available_bytes: 20,
+          required_bytes: 72,
+        },
+        identity: false,
+      },
+    ],
+  },
+  {
+    operation: "inspect_windows_shortcut",
+    cases: [
+      {
+        name: "shell-link-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from(
+            "4c0000000114020000000000c0000000000000460000000000000000",
+            "hex",
+          ),
+        facts: {
+          format: "windows-shortcut",
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 76,
+        },
+        identity: true,
+      },
+    ],
+  },
+  {
+    operation: "inspect_gpu_code_objects",
+    cases: [
+      {
+        name: "ccob-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([Buffer.from("CCOB"), Buffer.from([3, 0, 1, 0])]),
+        facts: {
+          format: "hip-bundle",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 32,
+        },
+        identity: false,
+      },
+      {
+        name: "clang-bundle-header-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from("__CLANG_OFFLOAD_BUNDLE__\0\0\0\0"),
+        facts: {
+          format: "hip-bundle",
+          offset: 0,
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 32,
+        },
+        identity: false,
+      },
+      {
+        name: "cuda-fatbin-header-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from([0x50, 0xed, 0x55, 0xba, 1, 0, 16, 0]),
+        facts: {
+          format: "cuda-fatbin",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: false,
+      },
+    ],
+  },
 ]);

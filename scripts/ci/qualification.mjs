@@ -3,7 +3,11 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { sameGitHubRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  sameGitHubRepository,
+} from "./github-api.mjs";
 
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
@@ -11,7 +15,6 @@ const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const commitSha = (value) =>
   typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 
-/** Record only after the required gate has verified every tier obligation. */
 export function recordQualification(directory, tier = "full") {
   if (tier !== "full" && tier !== "fast")
     throw new Error(`Unsupported qualification receipt tier: ${tier}`);
@@ -122,18 +125,26 @@ function admit() {
           lineage?.head_sha === head
         );
       });
-      // Artifact metadata narrows the search before run lookups. Never scan an
-      // unbounded history or treat a missing receipt as a successful qualification.
       for (const artifact of candidates.slice(0, 3)) {
         let run;
         try {
           run = normalizeWorkflowRun(
             api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
           );
-        } catch {
-          // A listed artifact is not proof that its run can still be verified.
+        } catch (cause) {
+          if (isGhRateLimitError(cause)) throw cause;
           continue;
         }
+        // A rerun keeps the run ID, so an older attempt may have left a receipt.
+        const uploaded = parseGitHubTimestamp(artifact.created_at);
+        const attempt = run.run_attempt;
+        if (
+          !isGitHubId(attempt) ||
+          !(uploaded >= parseGitHubTimestamp(run.created_at)) ||
+          ((Number(attempt) > 1 || run.run_started_at !== undefined) &&
+            !(uploaded >= parseGitHubTimestamp(run.run_started_at)))
+        )
+          continue;
         // An old run can upload a new artifact when only its gate is rerun.
         // Bound the original run age as well so retries cannot renew stale proof.
         if (
@@ -145,6 +156,11 @@ function admit() {
           ["schedule", "workflow_dispatch"].includes(run.event) &&
           run.head_sha === head &&
           run.head_branch === branch &&
+          (run.repository === undefined ||
+            (run.repository?.id === repositoryId &&
+              sameGitHubRepository(run.repository?.full_name, repository))) &&
+          (run.head_repository?.id === undefined ||
+            run.head_repository.id === repositoryId) &&
           sameGitHubRepository(run.head_repository?.full_name, repository)
         ) {
           return {

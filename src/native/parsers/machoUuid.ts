@@ -12,7 +12,6 @@ interface UuidArchitectureSelection {
   readonly dwarfdumpName: string;
 }
 
-/** Reconcile the selected slice's UUID observations from binary load commands and dwarfdump. */
 export const reconcileMachoUuid = (
   commands: BinaryMachoProjection["commands"],
   dwarfdumpOutput: string,
@@ -53,8 +52,6 @@ const parseDwarfdumpRows = (
 ): DwarfdumpRows => {
   if (output.trim().length === 0) return { kind: "rows", rows: [] };
 
-  // Frame the documented row header, then consume the exact operand path.
-  // Paths may contain newlines and text that resembles another UUID row.
   const header = /UUID:[ \t]*([^\s]+)[ \t]+\(([^)\r\n]+)\) /uy;
   const rows: DwarfdumpUuidRow[] = [];
   let offset = 0;

@@ -50,7 +50,6 @@ const root = (report: PythonPyc) => {
 const parse = (bytes: Buffer, work?: PythonPycWork) =>
   parsePythonPyc(bytes, pycArtifact(bytes), defaults, work);
 
-/** The report and the work the parser counted while building it. */
 const measure = (bytes: Buffer) => {
   const work = emptyPythonPycWork();
   return { report: parse(bytes, work), work };
@@ -346,14 +345,11 @@ it("decodes CPython 3.14 slice constants with Python slice equality", () => {
   const report = parse(
     withSliceConsts(3627, [
       marshalSlice(marshalInt(1), marshalInt(10), marshalInt(2)),
-      // 1 == True, so the first two slices are one member; the third differs
-      // in its step.
       marshalFrozenset(
         marshalSlice(marshalInt(1), marshalInt(2), MARSHAL_NONE),
         marshalSlice(Buffer.from([0x54]), marshalInt(2), MARSHAL_NONE),
         marshalSlice(marshalInt(1), marshalInt(2), marshalInt(1)),
       ),
-      // A slice never equals the tuple of its fields.
       marshalFrozenset(
         marshalSlice(marshalInt(1), marshalInt(2), MARSHAL_NONE),
         Buffer.concat([
@@ -411,7 +407,6 @@ it("rejects slice tags before magic 3608 and follows CPython on null members", (
   expect(root(parse(withSliceConsts(3627, [sliced]))).consts).toEqual([
     { kind: "slice" },
   ]);
-  // A TYPE_NULL member leaves no slice object; the enclosing tuple reports it.
   expect(() =>
     parse(
       withSliceConsts(3627, [
@@ -419,14 +414,11 @@ it("rejects slice tags before magic 3608 and follows CPython on null members", (
       ]),
     ),
   ).toThrow(/NULL object in marshal data for sequence/);
-  // A dictionary ends at that null key, and the slice's reserved slot stays
-  // invalid for a later reference, as in CPython.
   expect(() =>
     parse(
       withSliceConsts(3627, [Buffer.from([0x7b, 0xba, 0x30]), marshalRef(0)]),
     ),
   ).toThrow(/TYPE_REF index 0 is missing/);
-  // A reference back into a slice still being read is invalid too.
   expect(() =>
     parse(
       withSliceConsts(3627, [
@@ -440,19 +432,57 @@ it("reports a short unknown header before unsupported magic, and bad CR LF befor
   const unknown = pythonPycHeader(1).subarray(0, 4);
   expect(() => parse(unknown)).toThrow(
     expect.objectContaining({
-      kind: "malformed",
+      kind: "truncated",
       message: expect.stringMatching(/shorter than.*16.byte.*header/iu),
+      failure: expect.objectContaining({
+        format: "python-pyc",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 4, requiredBytes: 16 },
+      }),
     }),
   );
-  const badTrailer = Buffer.from(unknown);
-  badTrailer[3] = 0;
-  expect(() => parse(badTrailer)).toThrow(
-    expect.objectContaining({
-      kind: "malformed",
-      message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
-    }),
-  );
+  const badCarriageReturn = Buffer.from(unknown.subarray(0, 3));
+  badCarriageReturn[2] = 0;
+  const badLineFeed = Buffer.from(unknown);
+  badLineFeed[3] = 0;
+  for (const badTrailer of [badCarriageReturn, badLineFeed]) {
+    expect(() => parse(badTrailer)).toThrow(
+      expect.objectContaining({
+        kind: "malformed",
+        message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
+      }),
+    );
+  }
 });
+
+it.each([
+  { available: 0, field: "magic", required: 4 },
+  { available: 1, field: "magic", required: 4 },
+  { available: 2, field: "magic", required: 4 },
+  { available: 3, field: "magic", required: 4 },
+  { available: 4, field: "header", required: 16 },
+  { available: 8, field: "header", required: 16 },
+  { available: 12, field: "header", required: 16 },
+  { available: 15, field: "header", required: 16 },
+])(
+  "reports a pyc cut to $available bytes as a truncated $field",
+  ({ available, field, required }) => {
+    const bytes = pythonPycHeader(3531).subarray(0, available);
+    expect(() => parse(bytes)).toThrow(
+      expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "python-pyc",
+          offset: 0,
+          field,
+          extent: { availableBytes: available, requiredBytes: required },
+        }),
+      }),
+    );
+  },
+);
 
 it("classifies the 12-byte 3.7 alpha header as unsupported", () => {
   for (const magic of [3390, 3391]) {
@@ -496,7 +526,6 @@ const withConsts = (consts: Buffer[]): Buffer =>
   pythonPycWithCode(3531, "py311", { consts });
 const CO_VARARGS = 0x04;
 
-/** Each level keeps one flagged child and two TYPE_REF copies of it. */
 const sharedChain = (levels: number): Buffer => {
   const level = (index: number): Buffer =>
     index === levels
@@ -526,7 +555,6 @@ it("lists a code object shared through TYPE_REF once and refers to it by index",
   expect(small.coverage.code_objects).toBe(4);
   expect(pythonPycSchema.safeParse(small).success).toBe(true);
   const { report: deep, work } = measure(sharedChain(25));
-  // Each level references its child three times; every step stays one per level.
   expect(work.codeVisits).toBe(26);
   expect(work.constSummaries).toBe(26);
   expect(deep.coverage.code_objects).toBe(26);
@@ -868,7 +896,6 @@ it("reuses a shared integer's bit length instead of converting every reference",
     ]),
   });
   const { report, work } = measure(bytes);
-  // One summary carries the bit length for the integer and all its references.
   expect(work.constSummaries).toBe(1);
   expect(root(report).consts[0]).toEqual({
     kind: "int",
@@ -1093,7 +1120,6 @@ it("rejects a shared tuple key before its expansion doubles without bound", () =
   ]);
   const work = emptyPythonPycWork();
   expect(() => parse(bytes, work)).toThrow(parserLimit("max_string_bytes"));
-  // Refused while the walk and its keys are still linear in the depth.
   expect(work.keySteps).toBeLessThanOrEqual(depth * 4);
   expect(work.keyBytes).toBeLessThanOrEqual(depth * 8);
   let shallow = Buffer.concat([Buffer.from([0xe9]), i32(1)]);
@@ -1125,7 +1151,6 @@ it("lists a shared container's code objects once per owner and charges each copy
     consts: [container, ...Array.from({ length: 7 }, () => marshalRef(0))],
   });
   const { report: shared, work } = measure(repeated);
-  // Eight owners share one walk of the container and its children.
   expect(work.listedChildren).toBe(copies);
   expect(work.nestedSteps).toBe(copies + 1);
   expect(shared.code_objects.map((code) => code.name)).toEqual([
@@ -1253,8 +1278,6 @@ it("rejects code keys and members whose consts are unhashable", () => {
     ParseFailureError,
   );
 
-  // A set inside a tuple that reaches the unfinished tuple, directly, inside
-  // a code object's consts, or as those consts, before the list is read.
   for (const member of [
     marshalRef(0),
     marshalCode("py311", {
@@ -1344,7 +1367,6 @@ it("walks a wide dictionary once per child instead of copying it each step", () 
   pieces.push(Buffer.from([0x30]));
   const bytes = withConsts([Buffer.concat(pieces)]);
   const { report, work } = measure(bytes);
-  // The dictionary's key and value slots are listed once, not once per step.
   expect(work.listedChildren).toBe(2 * keys);
   expect(work.nestedSteps).toBe(2 * keys + 1);
   expect(root(report).consts[0]).toEqual({ kind: "dict", length: keys });
@@ -1412,8 +1434,6 @@ it("keeps one descendant list when many wrappers share a container", () => {
   const before = process.memoryUsage().heapUsed;
   const report = parseWith(bytes, { max_objects: 65_536 });
   const retained = process.memoryUsage().heapUsed - before;
-  // 1,800 children and 14,000 wrappers: 49,612 reads. A copied list per wrapper
-  // previously retained ~181 MiB; retention, not host speed, shows the sharing.
   expect(retained).toBeLessThan(64 * 1024 * 1024);
   expect(report.coverage.objects).toBe(49_612);
   expect(report.code_objects).toHaveLength(children + 1);
@@ -1654,8 +1674,6 @@ it("keeps code objects whose name tables differ only by boundaries", () => {
 
 it("hashes a long TYPE_REF tuple chain without recursing", () => {
   const links = 6000;
-  // Outer pair is (tuple chain, ref to the set) so the set length is visible.
-  // Small tuples are flagged in order; each one references the previous slot.
   const pieces: Buffer[] = [
     Buffer.from([0x29, 2, 0x28 | 0x80]),
     u32(links + 1),
@@ -1675,7 +1693,6 @@ it("hashes a long TYPE_REF tuple chain without recursing", () => {
   });
   expect(bytes.length).toBeLessThan(64_000);
   const { report, work } = measure(bytes);
-  // Two key steps per link: each tuple and its reference to the previous one.
   expect(work.keySteps).toBe(2 * links + 1);
   expect(root(report).consts[0]).toEqual({ kind: "tuple", length: links + 1 });
   expect(root(report).consts[1]).toEqual({ kind: "set", length: 1 });

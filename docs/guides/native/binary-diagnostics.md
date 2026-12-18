@@ -126,8 +126,11 @@ remain separate boundaries.
 Over MCP, `inspect_binary_layout` with `"detail": "summary"` retains the
 complete layout Evidence in the session and returns only its summary view.
 Its `normalized_result.parent_evidence_id` names the retained layout for later
-section, symbol, mitigation or linkage views. The default `complete` detail and
-CLI output are unchanged.
+section, symbol, mitigation or linkage views. With `detail` omitted,
+`inspect_binary_layout` returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. The one-shot CLI command returns complete
+Evidence inline.
 
 Complete results have a 32 MiB input, 64 MiB reply, 1 MiB combined diagnostics
 and 30-second owned command deadline. `REA_PWNTOOLS_MAX_INPUT_BYTES` is the
@@ -578,8 +581,11 @@ rea inspect-native-exports ./runtimes/linux-x64/native/libexample.so --json
 ```
 
 The complete Evidence identifies the stable artifact snapshot by path, byte
-count and SHA-256. Complete delivery remains the default. For a small initial
-MCP reply, select `detail: "summary"`; this retains the complete Evidence and
+count and SHA-256. With `detail` omitted, `inspect_native_exports` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. For a small initial MCP reply, select
+`detail: "summary"`; this retains the complete Evidence and
 returns artifact identity, table coverage and row counts. Use its
 `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
 

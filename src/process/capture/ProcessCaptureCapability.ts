@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
+import { err, ok } from "../../domain/result.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { prepareProcessOwnershipInspection } from "../ProcessOwnershipObservation.js";
@@ -39,12 +40,12 @@ const processCaptureHostUnavailableReason = (
 ): string | undefined => {
   if (platform === "win32")
     return "Windows PTY process capture is unavailable because this adapter does not yet verify descendant cleanup. Use Linux (including WSL for Linux commands) or macOS. Reinstalling the PTY backend does not enable native Windows capture.";
+  if (platform !== "linux" && platform !== "darwin")
+    return `Process capture does not support ${platform}. Use Linux or macOS to capture a new scenario. You can still compare saved captures here.`;
   if (
     platform === "linux" &&
     (HOST_PLATFORM.platform === "linux" || readRuntimeReport !== undefined)
   ) {
-    // The bundled PTY requires glibc. Loading a compatibility shim does not
-    // establish that the native fork is safe on a non-glibc runtime.
     const usesGlibc =
       readRuntimeReport === undefined
         ? (linuxRuntimeUsesGlibc ??= reportsGlibcRuntime(() =>
@@ -57,7 +58,6 @@ const processCaptureHostUnavailableReason = (
   return undefined;
 };
 
-/** Use the same host admission for probing, dry runs and capture. */
 export const processCaptureHostRefusal = (
   platform: NodeJS.Platform,
   readRuntimeReport?: () => object,
@@ -78,15 +78,15 @@ export const processCaptureHostRefusal = (
   );
 };
 
-/** Dependencies that make the native PTY probe's host boundary testable. */
 export interface ProcessCaptureProbeOptions {
   readonly platform?: NodeJS.Platform;
   readonly readRuntimeReport?: () => object;
-  readonly loadPty?: () => Promise<typeof import("@lydell/node-pty")>;
+  readonly loadPty?: () => Promise<
+    Pick<typeof import("@lydell/node-pty"), "spawn">
+  >;
   readonly prepareOwnershipInspector?: () => Promise<void>;
 }
 
-/** Probe the native PTY seam and explain loader failures at their source. */
 const processCaptureProbeFailureReason = (cause: unknown): string => {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   const code = "code" in error ? String(error.code) : "";
@@ -94,6 +94,9 @@ const processCaptureProbeFailureReason = (cause: unknown): string => {
   if (
     code === "ERR_MODULE_NOT_FOUND" ||
     code === "MODULE_NOT_FOUND" ||
+    (error.cause instanceof Error &&
+      "code" in error.cause &&
+      error.cause.code === "MODULE_NOT_FOUND") ||
     /cannot find module|cannot find package/iu.test(diagnostic)
   )
     return `the native PTY module is missing (${diagnostic}); reinstall REA for this host with optional dependencies enabled (for a source checkout, run npm ci)`;
@@ -108,7 +111,31 @@ const processCaptureProbeFailureReason = (cause: unknown): string => {
   return `the native PTY probe failed (${diagnostic}); check the reported operating-system or process-startup error and reinstall REA for this host with optional dependencies enabled if the native binary is missing`;
 };
 
-/** Probe the actual native PTY seam instead of inferring support from the OS name. */
+export const loadProcessCapturePty = async (
+  load: NonNullable<ProcessCaptureProbeOptions["loadPty"]> = () =>
+    import("@lydell/node-pty"),
+) => {
+  try {
+    return ok(await load());
+  } catch (cause: unknown) {
+    const reason = processCaptureProbeFailureReason(cause);
+    return err(
+      new AnalysisCapabilityUnavailableError(
+        "rea-process",
+        "capture_process_scenario",
+        reason,
+        {
+          cause,
+          userMessage: reason,
+          remediationAction:
+            "Reinstall REA for this platform, architecture and Node.js version with optional dependencies enabled, then restart REA.",
+          retry: "change_first",
+        },
+      ),
+    );
+  }
+};
+
 export const probeProcessCaptureCapability = async (
   options: ProcessCaptureProbeOptions = {},
 ): Promise<ProcessCaptureCapability> => {
@@ -139,11 +166,11 @@ export const probeProcessCaptureCapability = async (
       };
     }
   }
+  const pty = await loadProcessCapturePty(options.loadPty);
+  if (!pty.ok)
+    return { available: false, backend: "node-pty", reason: pty.error.reason };
   try {
-    const { spawn } = await (
-      options.loadPty ?? (() => import("@lydell/node-pty"))
-    )();
-    const terminal = spawn("/bin/sh", ["-c", "exit 0"], {
+    const terminal = pty.value.spawn("/bin/sh", ["-c", "exit 0"], {
       cwd: tmpdir(),
       env: { HOME: tmpdir(), TERM: "xterm-256color" },
       cols: 80,

@@ -56,7 +56,6 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { presentRootDiscriminator } from "../domain/schemaAnnotations.js";
 
 const listOutputSchema = evidenceResultOf(browserTargetListSchema);
-/** Page inspection with agent-budgeted delivery; detail never reaches the capture. */
 const inspectWebPageRequestSchema = inspectWebPageShapeSchema
   .extend({ detail: analysisDetailSchema })
   .superRefine(refineInspectWebPageInput);
@@ -188,7 +187,6 @@ const exampleScenarioCapture = () => ({
   ],
 });
 
-/** Passive browser reverse-engineering contracts. */
 export const BROWSER_TOOL_CONTRACTS = [
   {
     name: "list_browser_targets",
@@ -239,7 +237,7 @@ export const BROWSER_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      'Recover a static chunk graph, route/endpoint candidates, vendor fingerprints and page-declared WebMCP metadata from JavaScript on one selected CDP page. May fetch source maps only from the target origin or explicitly selected origins; application JavaScript is not executed. detail summary retains complete Evidence; view {kind: "web-bundle", collection: "endpoints"} selects endpoint rows, and javascript-routes views select route patterns/occurrences/sources/unknowns. Read later pages with inspect_analysis_view. Static candidates do not establish runtime reachability or a complete route set.',
+      'Recover a static chunk graph, route/endpoint candidates, vendor fingerprints and page-declared WebMCP metadata from JavaScript on one selected CDP page. May fetch source maps only from the target origin or explicitly selected origins; application JavaScript is not executed. Omitted detail returns complete Evidence inline when it fits the agent result budget and can return its retained summary above the budget. detail complete requests full inline delivery. detail summary retains complete Evidence; view {kind: "web-bundle", collection: "endpoints"} selects endpoint rows, and javascript-routes views select route patterns/occurrences/sources/unknowns. Read later pages with inspect_analysis_view. Static candidates do not establish runtime reachability or a complete route set.',
     kind: "browser-provider",
     inputSchema: analyzeWebBundleRequestSchema,
     outputSchema: bundleOutputSchema,

@@ -14,7 +14,9 @@ and its original receipt JSON remain documentation, checked by the report produc
 ## Developer commands
 
 Use source feedback while editing, explicit boundary checks for the changed
-behavior, and complete CI evidence before merging.
+behavior, and complete CI evidence before merging. To diagnose a stalled run,
+check [worker and subprocess limits](#worker-and-subprocess-limits) and
+[test deadlines and waits](#test-deadlines-and-waits).
 
 On Windows, PowerShell may resolve `npm` to `npm.ps1` and refuse to load it
 when script execution is restricted. If the error names `npm.ps1`, use the
@@ -39,7 +41,7 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 | `npm run test:boundary`           | Boundary, CLI boundary, MCP boundary, process boundary, and process-global projects                                     |
 | `npm run test:mcp`                | MCP boundary project                                                                                                    |
 | `npm run test:acceptance`         | Complete compiled CLI and MCP acceptance workflows                                                                      |
-| `npm run test:python`             | LLDB and mitmproxy producer contracts plus analysis-efficiency checks; no real debugger or proxy required               |
+| `npm run test:python`             | Python bridge and analysis-efficiency tests. Run `npm run build:cached` first to prepare the runtime.                   |
 | `npm run test:watch`              | Dirty source tests in watch mode, without build                                                                         |
 | `npm run test:watch:all`          | Changed tests from every project; builds at startup, so rebuild after production edits before relying on compiled tests |
 | `npm run check:fast`              | Cached typecheck and lint, then the architecture guards and their counted baselines                                     |
@@ -54,14 +56,23 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 scripts import built modules through the package-private `#dist/*` alias, which
 Node resolves to `./dist/*` at run time and the check resolves to `./src/*`, so a
 domain signature change that breaks a listed script fails `check:fast` without a
-build. To add a script, switch its `../dist/` imports and those of the local
-modules it loads to `#dist/`, add it to the list, and fix what the check
-reports with JSDoc types. Name tool results with the
+build. The check uses a curated `files` list rather than an `include` glob.
+To add a script, migrate literal built-module imports in it and its local
+dependencies to `#dist/*`, move any sibling declaration types into the source
+as JSDoc, and remove the redundant declaration file. Add the script to the
+list, then run both typechecks and the typed-script declaration guard. Keep a
+script excluded until its required types and transitive imports pass these
+checks. Name tool results with the
 `scripts/lib/mcp-verifier-results.mjs` typedefs (`ToolName`,
 `VerifierOperationResult<N>`) so a result reads with its named contract's
 type. `tests/support/analysis-efficiency/android-mapping-retention.mjs` stays
 outside the check: it imports `dist` modules by path from a caller-selected
 checkout at run time, so no import in this tree names their types.
+
+The analysis-efficiency tests load compiled modules from `dist/process/`.
+Rebuild after changing those modules. To run only the Python bridge tests
+without a build, use `npm run test:python -- --bridge`. Neither phase needs
+a real debugger or proxy.
 
 The general source suite above runs on Linux in CI, and Windows CI runs a
 curated lane ([Native platform baseline in CI](#native-platform-baseline-in-ci)).
@@ -81,20 +92,29 @@ For example:
 
 ```bash
 npm run test:local -- src/config.test.ts
+npm run test:focused -- tests/acceptance/applications/runtime.test.ts --dry-run
 npm run test:focused -- tests/acceptance/applications/runtime.test.ts
 npm run test:changed -- --base origin/main
 npm run test:changed -- --dry-run
 ```
 
-`test:focused` accepts exact repository-relative test file paths. Source-only
-paths do not build; boundary, acceptance, process-global, or unfamiliar `tests/`
-paths build conservatively. Tests use Vitest concurrency and isolated
-workspaces; commands do not hold a broad test lock. Build and documentation
-writers retain checkout-local locks for their shared output files. Explicit
-selections do not use `--changed` or permit zero-test success.
-The dry-run option reports the chosen merge base, scope and build prerequisite
-without executing tests or building. A missing Git base reports how to fetch
+Pass exact repository-relative test file paths to `test:focused`. Each file
+must belong to exactly one project in
+[`scripts/lib/test-projects.mjs`](https://github.com/morluto/rea/blob/main/scripts/lib/test-projects.mjs).
+If `test:focused` reports `No test project owns`, it stopped before building
+or running tests. Check the include and exclude patterns for the intended
+project and move the new file to a matching directory.
+
+Use `--dry-run` to check the selection and `needsBuild` without building or
+running tests. Source-only selections skip the build. Selecting any boundary,
+acceptance or process-global test requires a build. For `test:changed`,
+the plan also reports the merge base. A missing Git base reports how to fetch
 it or select another revision.
+
+Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
+broad test lock. Build and documentation writers retain checkout-local locks
+for their shared output files. Explicit selections do not use `--changed` or
+permit zero-test success.
 
 Source typechecking needs no compiled runtime or generated test metadata.
 The `compile` task emits JavaScript with the pinned TypeScript 7 compiler,
@@ -287,7 +307,7 @@ The standalone test-discovery check runs in `check:ci:deep`.
 
 Vitest projects use up to two workers, bounded by host parallelism. GitHub
 Actions jobs own their runner and use up to four; see
-[test deadlines](#developer-commands) for how deadlines scale there.
+[test deadlines](#test-deadlines-and-waits) for how deadlines scale there.
 `process-boundary` runs later with serial files because process-tree sampling
 shares host resources. Acceptance and process-global cases use isolated forks
 without serial scheduling. Pure domain/service, composition, conformance,
@@ -405,6 +425,8 @@ Anthropic and OpenAI function-calling root. OpenAI strict mode (`strict: true`)
 is not covered: it requires every property to be required, which REA's
 optional inputs do not meet, and REA does not claim strict-mode support.
 
+### Worker and subprocess limits
+
 The reused CLI boundary workers cap V8 old space at 512 MiB, with or without
 coverage. Ordinary CI also exhausted the former 384 MiB budget after earlier
 files loaded the shared source/contract graph, while later command registration
@@ -434,33 +456,6 @@ work from fixture generation, schema compilation, subprocess startup and cleanup
 Choose elapsed, CPU and process-family memory limits before the run; a worker
 count or test timeout alone does not enforce those limits.
 
-A test deadline turns a hang into a named failure; it is not a performance
-assertion. `vitest.config.ts` applies the deadlines in
-`tests/support/testDeadlines.ts` per project: 30 seconds for source projects
-and 120 seconds for built projects, with hooks sharing their project's
-deadline. Coverage doubles every deadline, and so does hosted CI, where
-CPU-bound cases share every core with other workers and their subprocesses.
-Do not pass a per-test timeout to fit a slow host. A child run through a
-test process registry (`processTest`, `cli.run`, or `createTestProcessRegistry`)
-gets the running test's remaining deadline less a reporting reserve, so a hung
-child fails with its captured output. Pass `timeoutMs` only when the child's deadline is itself under test. Tag a bounded workload that needs longer with
-`{ tags: ["long-running"] }`, or a whole file with
-`// @module-tag long-running`. Assert elapsed time explicitly when speed is the
-behavior under test. Derive an explicit deadline only when a test must outlive
-an operation deadline whose diagnostics it checks.
-
-Waits follow the same policy; Vitest's one-second `expect.poll` and
-`vi.waitFor` defaults assume a host's speed. A wait may take as long as its
-test may run, less the reporting reserve: projects configure `expect.poll`
-that way, and `waitFor` from `tests/support/testWait.ts` replaces `vi.waitFor`.
-Fixture waits such as `awaitAcknowledgement` default to the same deadline.
-`expect.poll` keeps its project's budget in a `long-running` test, while
-`waitFor` follows the deadline the tag applies.
-`rea/project-wait-deadline` rejects `vi.waitFor` and explicit poll timeouts. When promptness is the behavior under test, such as
-cancellation that must preempt a slower production deadline, a wait timeout is
-not its oracle: order the condition before releasing the gate that would
-otherwise satisfy it, or compare elapsed time with the deadline it must beat.
-
 Keep capacity fixtures intact when diagnosing a test failure. For byte equality
 of large buffers, use `Buffer.equals` or `Buffer.compare`; a generic structural
 diff can allocate far more than the production operation.
@@ -471,6 +466,45 @@ sessions when lifecycle or concurrency is the behavior under test. Compare the
 same completed workload before and after, report cache state and measurement
 limits, and record interrupted runs separately from passes. Increasing a timeout
 does not explain a CPU regression.
+
+### Test deadlines and waits
+
+First identify what timed out. `vitest.config.ts` uses the base deadlines in
+`tests/support/testDeadlines.ts`. Tests and hooks get 30 seconds in source
+projects and 120 seconds in built projects. Coverage and GitHub Actions
+(`GITHUB_ACTIONS=true`) each double the deadlines. Both together multiply
+them by four.
+
+For a bounded workload that needs longer, use `{ tags: ["long-running"] }`
+on a test or suite, or `// @module-tag long-running` for a file. Tagged tests
+get 300 seconds before scaling. Do not add per-test timeouts to fit a slow
+host. Derive an explicit deadline only when a test must outlive an operation
+whose timeout diagnostics it checks.
+
+Waits and child processes reserve 10% of the deadline or 5 seconds, whichever
+is greater, to report a failure. Consider a local source test tagged
+`long-running` with coverage off.
+
+- `expect.poll` uses the project deadline, giving it 25 seconds.
+- `waitFor` from `tests/support/testWait.ts` uses the tagged test's deadline,
+  giving it 270 seconds. Fixture waits such as `awaitAcknowledgement` use the
+  same default. Outside a running test, the helper uses the unscaled source
+  deadline, giving it 25 seconds after the reserve.
+- `processes.run` in `processTest` gives a child 270 seconds minus time
+  already spent in the test, with a minimum of 1 second. The registry
+  reports a timeout with the child's captured output. This also applies
+  when `cli.run` starts a fresh child. Pass `timeoutMs` only when testing
+  the child's own deadline.
+
+A wait started late can outlast the test. Use the project's `waitFor` helper
+instead of `vi.waitFor`. The `rea/project-wait-deadline` rule rejects
+`vi.waitFor` and explicit poll timeouts.
+
+Deadlines detect hangs. To test prompt cancellation, require it to finish
+before releasing the gate that would otherwise let the operation complete.
+When speed itself matters, assert elapsed time against the required limit.
+
+### Build locks, compile caches and shared processes
 
 Build/documentation writers hold checkout-local output locks. Tests do not
 hold a broad command lock; `check:pr` finishes tests before document validation.
@@ -790,6 +824,13 @@ capacity, target identity, and combinations with distinct interactions.
 Trivial helper assertions need no replacement. Remove abandoned production
 scaffolding only after checking runtime and verifier consumers, including
 compiled imports.
+
+For workflow tests, assert behavior across jobs, workflows, or scripts. For
+example, check that every declared CI lane contributes to the required result.
+Do not pin runner labels, timeouts, package order, or literal commands unless
+the value is itself part of the contract. When a script consumes a workflow
+input, test which inputs the script accepts or rejects rather than copying the
+workflow text. Use the workflow validation lane for YAML syntax.
 
 Assert error codes, structured limit facts, source provenance, and observed
 recovery behavior instead of freezing explanatory sentences or banning obsolete
@@ -1330,9 +1371,9 @@ partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
 Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs twelve built-dependent shards after the build.
-Those thirteen test jobs still select every portable test. Full qualification keeps twelve
-complete Vitest shards with coverage. Neither tier retries tests. Canonical
+build and static checks, and runs ten built-dependent shards after the build.
+These jobs select every portable test. Full qualification keeps twelve complete
+Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
@@ -1340,6 +1381,15 @@ Source and built blobs have separate labels to prevent merge collisions.
 Fast built-dependent shards log completed module counts and up to five of the
 oldest active files every 30 seconds. Look for `[test-shard]` in an interrupted
 job's log. This progress is available before Vitest writes its blob report.
+Fast built shards ask the test runner to stop 28 minutes after the first
+step starts, leaving about two minutes for cleanup and upload. On failure,
+look for `shard-progress-<job index>/shard.jsonl` in the run artifacts.
+Each line records a file, a `queued` or `ended` event and milliseconds since
+the reporter process started. Match events by file. An unmatched queue
+entry means no end was recorded, and does not establish why the run stopped.
+This diagnostic never feeds timing history. Hard cancellation can prevent
+upload, so use the live log if the artifact is missing.
+
 Each test job emits a blob report; the merge job produces JUnit and JSON diagnostics, a module timing
 report, plus aggregate coverage during full qualification. It retains available
 reports even when a shard fails, uploads available diagnostics, and writes the
@@ -1394,7 +1444,9 @@ not bound runner queue waiting. Timeouts still fail the required gate.
 
 The separate `CI timings` workflow also diagnoses missing, startup-failed,
 queued/running, approval-required, canceled, and failed PR CI through bounded,
-read-only API scans. Incomplete pagination or changing identity stays unknown.
+read-only API scans. When the open-PR scan reaches its page budget, the workflow
+can match an observed run through a complete lookup for that exact head ref.
+Unverified or changing identities stay unknown.
 It never closes/reopens PRs, reruns workflows, posts comments, or changes gates.
 The timing manifest retains each run's event and head branch, including explicit
 unknowns, so PR runs cannot consume the eligible-main comparison budget.
@@ -1427,9 +1479,11 @@ the preceding twelve hours using full ISO 8601 timestamps within a ten-page
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
-attempt. Each batch examines at most 100 completed runs per workflow created in
-the preceding 24 hours, with a four-minute API collection budget. It collects the
-latest attempt of each selected run and does not claim an exhaustive archive.
+attempt. Each batch examines at most 100 recent completed mixed-event runs per
+workflow plus up to 24 completed scheduled CI runs from the same 24-hour
+window. Scheduled runs have a separate listing so recent pull request and push
+activity cannot fill their page. The collector selects the latest observed
+attempt for each run and applies a shared four-minute API collection budget.
 It runs the reporter from the trusted default branch with read-only permissions,
 treating workflow runs as API data. It does not allocate a new reporter job for
 every completed, cancelled, or skipped workflow. Reports separate queue

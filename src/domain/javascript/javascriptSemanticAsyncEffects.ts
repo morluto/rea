@@ -9,7 +9,6 @@ import type {
 } from "./javascriptSemanticIr.js";
 import { createSemanticThisReceiverKey } from "./javascriptSemanticThisReceivers.js";
 import {
-  readExactJavaScriptLiteral,
   semanticStaticPropertyName,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -59,11 +58,6 @@ const EVENT_REMOVE_METHODS = [
   "removeListener",
   "removeAllListeners",
 ] as const;
-/**
- * Methods whose argument position 1 names a listener. `removeAllListeners`
- * takes only an optional event name, and `emit` passes its remaining
- * arguments as data to listeners that already exist.
- */
 const EVENT_LISTENER_METHODS: readonly JavaScriptSemanticEventOperation["method"][] =
   [...EVENT_REGISTER_METHODS, "off", "removeListener"];
 const EVENT_METHODS = [
@@ -82,17 +76,6 @@ const TIMER_CANCEL_METHODS = [
   "clearImmediate",
 ] as const;
 
-/**
- * Node keeps two timer handle families. `clearTimeout` and `clearInterval` are
- * aliases that act only on a `Timeout` from `setTimeout` or `setInterval`, and
- * `clearImmediate` acts only on an `Immediate` from `setImmediate`. Clearing
- * within a family always cancels. Clearing across the families is
- * runtime-dependent: `setImmediate` then `clearTimeout`/`clearInterval` never
- * cancels, but `setTimeout` then `clearImmediate` reports as cancelled on some
- * supported Node versions and fires on others. The analysis therefore treats a
- * cross-family clear as unresolved rather than as proof that the timer kept
- * running.
- */
 const timerHandleFamily = (
   method: JavaScriptSemanticTimerOperation["method"],
 ): "timeout" | "immediate" =>
@@ -131,7 +114,6 @@ interface TimerCollectionInput {
   readonly ancestors: readonly t.Node[];
 }
 
-/** Recover explicit EventEmitter and Node timer candidates from inert syntax. */
 export const collectJavaScriptSemanticAsyncEffects = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -165,57 +147,32 @@ export const collectJavaScriptSemanticAsyncEffects = (
   };
 };
 
-/**
- * A listener must be a function, and Node throws `ERR_INVALID_ARG_TYPE` before
- * anything is registered or removed when it is not. An exactly readable literal
- * that cannot be a function is therefore not an event operation, while an
- * identifier, a call result or a spread may still supply one and keeps its
- * operation.
- *
- * A class expression passes Node's own `typeof` check, so it is kept.
- */
+const isNonCallableExpression = (value: t.Node): boolean =>
+  t.isUnaryExpression(value) ||
+  t.isStringLiteral(value) ||
+  t.isNumericLiteral(value) ||
+  t.isBigIntLiteral(value) ||
+  t.isBooleanLiteral(value) ||
+  t.isNullLiteral(value) ||
+  t.isTemplateLiteral(value) ||
+  t.isRegExpLiteral(value) ||
+  t.isArrayExpression(value) ||
+  t.isObjectExpression(value);
+
 export const rejectsSemanticEventListener = (
   listener: t.Node | undefined,
-): boolean => {
-  if (listener === undefined) return true;
-  if (t.isSpreadElement(listener)) return false;
-  const value = unwrapJavaScriptExpression(listener).node;
-  if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
-    return false;
-  if (t.isClassExpression(value)) return false;
-  // A numeric literal is always a number, including the non-finite value Babel
-  // stores for `1e999`, which the exact-value reader refuses to price.
-  if (t.isNumericLiteral(value)) return true;
-  // Every unary operator yields a primitive, and a primitive is never callable.
-  return (
-    t.isUnaryExpression(value) ||
-    readExactJavaScriptLiteral(value).found ||
-    t.isTemplateLiteral(value) ||
-    t.isBigIntLiteral(value) ||
-    t.isRegExpLiteral(value) ||
-    t.isArrayExpression(value) ||
-    t.isObjectExpression(value)
-  );
-};
+): boolean =>
+  listener === undefined ||
+  (!t.isSpreadElement(listener) &&
+    isNonCallableExpression(unwrapJavaScriptExpression(listener).node));
 
-/** Node builtin calls whose result is an `EventEmitter`. */
 const NODE_EMITTER_FACTORIES = ["spawn", "exec", "execFile", "fork"] as const;
 
-/**
- * The construction whose class resolves to Node's `EventEmitter`, or `null`
- * when the initializer is something else. A default import and the
- * `EventEmitter` member both name that class; only a proven host loader
- * establishes the builtin identity, because a bundled or shimmed `events`
- * module is not bound by Node's `checkListener`.
- */
 const nodeEventEmitterConstruction = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): t.Node | null => {
   const value = unwrapJavaScriptExpression(node).node;
-  // Node's own factories return a `ChildProcess`, which inherits the listener
-  // methods and their `checkListener` contract. The analyzer already proves
-  // these calls, so the receiver does not have to be a constructor call.
   if (t.isCallExpression(value)) {
     const factory = builtinDataEffectCallablePath(value.callee, state, [
       "child_process",
@@ -239,11 +196,6 @@ const nodeEventEmitterConstruction = (
   return selected === "EventEmitter" || selected === "default" ? value : null;
 };
 
-/**
- * Whether the class reference a construction uses was handed to another call,
- * which may replace a member of it before this receiver exists. Building the
- * receiver is not such an escape.
- */
 const nodeEventEmitterClassEscaped = (
   construction: t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -256,14 +208,6 @@ const nodeEventEmitterClassEscaped = (
   );
 };
 
-/**
- * Whether the receiver is a value this module constructs from Node's
- * `EventEmitter` and still calls the native listener method. Only that class
- * validates the listener argument with `checkListener`; other EventEmitter-style
- * APIs define one-argument forms, such as Socket.IO's `socket.off("x")`, which
- * removes every listener for the event. Any receiver whose selected method may
- * have been replaced keeps its operation as an unresolved candidate.
- */
 const provenNativeEventEmitterReceiver = (
   receiver: t.Expression | t.Super,
   method: string,
@@ -279,9 +223,6 @@ const provenNativeEventEmitterReceiver = (
     return false;
   const construction = nodeEventEmitterConstruction(initializer.node, state);
   if (construction === null) return false;
-  // Node allocates through `EventEmitter.init.call(this, opts)`. The inherited
-  // call slot is shared by every function, so replacing it changes the
-  // allocation even when no `events` binding was written or exposed.
   if (
     ambientPathMayHaveChanged(
       state,
@@ -295,9 +236,6 @@ const provenNativeEventEmitterReceiver = (
     nodeEventEmitterClassEscaped(construction, state)
   )
     return false;
-  // The events module is shared by every receiver built from it, so a write to
-  // any of its members, or an escape of its prototype object, replaces what the
-  // method call selects.
   if (
     requiredModuleSurfaceTouched(state, "events", [
       "EventEmitter",
@@ -311,10 +249,6 @@ const provenNativeEventEmitterReceiver = (
     requiredModuleSurfaceTouched(state, "child_process", ["ChildProcess"])
   )
     return false;
-  // Passing the instance to another call lets that call replace the method
-  // first. Writing the selected method or replacing the receiver's own prototype
-  // selects a different contract the same way. A call that runs after this one
-  // cannot change whether it threw.
   return !bindingMethodMayHaveChanged(binding, method, call, state, {
     fresh: true,
     inherited: true,
@@ -343,10 +277,6 @@ const collectEvent = (
   const eventArgument = node.arguments[0];
   const listenerMethod = EVENT_LISTENER_METHODS.includes(method);
   const listenerArgument = listenerMethod ? node.arguments[1] : undefined;
-  // A listener method called without a listener argument passes `undefined` to
-  // Node's `checkListener`, which throws before it registers or removes
-  // anything. Only a spread argument can still reach that position, and only a
-  // receiver proven to be Node's `EventEmitter` is held to that contract.
   if (
     listenerMethod &&
     listenerArgument === undefined &&
@@ -354,9 +284,6 @@ const collectEvent = (
     provenNativeEventEmitterReceiver(member.object, method, node, state)
   )
     return;
-  // A leading spread shifts the runtime argument positions, so argument 1 is not
-  // provably the listener: `e.on(...["x", fn], 1)` registers `fn` and ignores the
-  // trailing `1`.
   if (
     EVENT_LISTENER_METHODS.includes(method) &&
     !t.isSpreadElement(eventArgument) &&
@@ -439,7 +366,6 @@ const emitterIdentity = (
     };
   }
   if (t.isThisExpression(node)) {
-    // Lexical receiver ownership does not establish one runtime instance.
     return {
       key: thisReceiverKey(node),
       bindingId: null,
@@ -453,14 +379,6 @@ const emitterIdentity = (
   };
 };
 
-/**
- * A timer associated with the Node `timers` module, either proven or
- * conditional, rather than a bare global. Browser and Electron renderer sources
- * reach this analysis without a Node/browser distinction, and there `setTimeout("refresh()", 0)` is a real
- * timer: the string is evaluated by the host. Node's callback rule therefore
- * applies when interpreting the call as `node:timers`, where that form
- * cannot create a Node timer even if the module identity is conditional.
- */
 const nodeBuiltinTimerMethod = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -474,13 +392,6 @@ const nodeBuiltinTimerMethod = (
   );
 };
 
-/**
- * A schedule imported from Node's `timers` module requires a function in
- * argument 0. Node validates it before creating a handle, so a provable literal
- * that is not a function throws ERR_INVALID_ARG_TYPE synchronously and no timer
- * exists. Only literals the analyzer can read exactly are decided; an identifier
- * or call may still be a function at runtime.
- */
 const schedulesWithNonFunctionCallback = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -488,41 +399,17 @@ const schedulesWithNonFunctionCallback = (
   if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
     return false;
   const argument = node.arguments[0];
-  // No argument at all cannot be a function. A spread may still expand to one.
   if (argument === undefined) return true;
   if (t.isSpreadElement(argument)) return false;
   const value = unwrapJavaScriptExpression(argument).node;
-  if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
-    return false;
-  if (
-    t.isStringLiteral(value) ||
-    t.isNumericLiteral(value) ||
-    t.isBigIntLiteral(value) ||
-    t.isBooleanLiteral(value) ||
-    t.isNullLiteral(value) ||
-    t.isTemplateLiteral(value) ||
-    t.isArrayExpression(value) ||
-    t.isObjectExpression(value)
-  )
-    return true;
-  // `undefined`, `NaN` and `Infinity` are unmodified globals, and none is a
-  // function. A shadowed binding may still hold one, so only the global counts.
-  if (
+  if (isNonCallableExpression(value)) return true;
+  return (
     t.isIdentifier(value) &&
     ["undefined", "NaN", "Infinity"].includes(value.name) &&
     isIntrinsicGlobalReference(value, state, value.name)
-  )
-    return true;
-  // A class passes Node's own typeof check; invoking it is a separate failure,
-  // so the schedule itself still happens. Every other unary operator (including
-  // `void`, `!`, `~`, `typeof` and `delete`) yields a primitive, never a
-  // function.
-  return t.isUnaryExpression(value);
+  );
 };
 
-// Node converts timeout and interval delays to numbers before creating a handle.
-// BigInt and Symbol values throw there. A spread can shift the delay slot, and
-// shadowed or replaced constructors cannot establish the argument's type.
 const schedulesWithInvalidDelay = (
   node: t.CallExpression | t.OptionalCallExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -589,8 +476,6 @@ const collectTimer = (input: TimerCollectionInput): void => {
             node.arguments[0],
             state,
           );
-          // A const handle has the same value inside a later closure even
-          // when the source positions belong to different function bodies.
           const stableClosureCapture =
             !handle.mutable &&
             handle.initializers.length === 1 &&
@@ -635,13 +520,9 @@ const resolveTimers = (
       .map((candidate) => [candidate.node, candidate] as const),
   );
   return candidates.map((candidate) => {
-    // Unordered reads retain possible initializers as candidate edges. Only an
-    // ordered or immutable read can establish one complete cancellation link.
     const linked =
       candidate.handleRead?.origins.flatMap((origin) => {
         const schedule = schedules.get(origin);
-        // A handle always clears its own family. Clearing across families is
-        // runtime-dependent, so it establishes no link in either direction.
         if (
           schedule === undefined ||
           timerHandleFamily(schedule.method) !==
@@ -733,8 +614,6 @@ const timerDelay = (candidate: TimerCandidate): number | null => {
   if (candidate.kind !== "schedule" || candidate.method === "setImmediate")
     return null;
   const delay = candidate.node.arguments[1];
-  // An overflowing literal such as 1e999 parses to Infinity, which JSON
-  // Evidence cannot carry; keep that delay unknown like any other.
   return t.isNumericLiteral(delay) && Number.isFinite(delay.value)
     ? delay.value
     : null;

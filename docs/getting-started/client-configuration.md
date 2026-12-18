@@ -22,14 +22,8 @@ directories or `XDG_RUNTIME_DIR`, including through another symlink.
 This preserves durable manager aliases across
 version updates. When no eligible alias exists, setup uses the selected
 installation paths. This also applies when setup
-runs through a package runner: the registration uses the selected cache entry
-and runtime, and clearing either makes startup fail without resolving another
-package from the client's project. Setup refreshes a registration of another
-installed `rea-agents` package. If npm removes the `_npx` cache entry setup
-saved, doctor reports that launcher as owned but stale and
-`npx rea-agents@latest setup` repairs it; other missing or unidentified
-launchers remain untouched. See
-[installation and recovery](installation.md#package-runners-and-global-installation).
+runs through a package runner. If the registered copy stops working, follow the
+[steps to repair a stale registration](installation.md#repair-a-stale-package-runner-registration).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
 the registration can follow the manager's REA installation across upgrades.
@@ -51,20 +45,24 @@ unchanged. Restart the client after applying the update.
 If doctor reports a saved session path that still resolves, run setup to
 refresh that registration before the session directory is removed.
 
-If a runtime manager removes the registered executable and no surviving alias
-was available, doctor reports its identity as unknown and setup retains the
-registration. REA does not infer that an arbitrary missing executable was Node
-from its script argument. Back up the client's configuration, verify the absolute
-path and supported version of the runtime you intend to use, then update only
-the runtime command, preserving the REA script arguments and other settings.
-Rerun setup to review the registration and restart the client.
+If a runtime manager removes the registered executable, run
+`rea doctor --client <client-id> --json` before editing the configuration.
+Check `command_identity` separately from the registration's readiness `state`:
 
-Doctor JSON records each registration's `command_identity` as `owned`, `foreign`,
-or `unknown`, separately from its readiness `state`. A launcher of another
-installed `rea-agents` package or runtime is `owned` with a `stale` state. An
-invalid timeout or client policy can leave ownership established. Setup uses that recorded observation for
-its default client selection, then inspects selected configuration again before
-planning writes; a missing or unreadable launcher remains unknown.
+- **`owned` and `stale`:** the launcher may point to another REA installation
+  or runtime. Even if Node or Bun is gone, REA can recognize the saved script
+  as the declared CLI of an installed `rea-agents` package. Preview the scoped
+  setup plan above, approve the new launcher and restart the client. For a
+  removed npm cache entry, see
+  [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
+- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+  the configuration and verify the launcher before following doctor's recovery
+  instructions. A script argument alone does not identify an arbitrary missing
+  executable as Node.
+
+An invalid timeout or client policy can leave ownership established. Setup
+uses the recorded observation for its default client selection, then inspects
+the selected configuration again before planning writes.
 
 A retained command does not prove the client selects it. Doctor also checks
 that client's native transport selectors; a higher-priority remote selector can
@@ -370,8 +368,10 @@ in the file the installed app reads:
   private copy when it exists. Before the package has saved one, they use the
   `%APPDATA%` file it still reads; with neither file, setup creates the
   private copy.
-- Current builds of that package move its data to
-  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` and read
+- Current builds of that package and of the Microsoft Store package
+  (package family `AnthropicPBC.Claude_fnn82j28hfe8t`) move their data to
+  `%LOCALAPPDATA%\Claude-Data\<package family in lowercase>`, such as
+  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc`, and read
   `claude_desktop_config.json` there
   ([#8968](https://github.com/morluto/rea/issues/8968)). Once that folder
   exists, setup and doctor use that file and no longer create or read the
@@ -379,19 +379,30 @@ in the file the installed app reads:
   package-private and `%APPDATA%` files that older setups wrote. Setup, doctor
   and uninstall report an unresolved location instead when
   `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json` also exists (a
-  third-party deployment), or when the `Claude-Data` folder remains but the
-  package is not installed for your Windows account.
-- If `%LOCALAPPDATA%\Packages` holds a `Claude_<publisher ID>` package from
-  another publisher, an `AnthropicPBC.Claude_<publisher ID>` package, or cannot
-  be read, REA cannot establish which file Claude
-  Desktop reads. Setup, doctor and uninstall report that instead of falling
-  back to `%APPDATA%`. Doctor then reports `claude_desktop` as invalid, and
-  uninstall stops before removing anything for any client.
-  The reported `AnthropicPBC.Claude_fnn82j28hfe8t` build can use the `Claude-3p`
-  deployment directory. REA recognizes that package as an unresolved location;
-  it does not assume that it reads the legacy AppData file or automatically
-  register in `Claude-3p`. See [#4432](https://github.com/morluto/rea/issues/4432)
-  for the reported build and manual registration evidence.
+  third-party deployment; an empty `Claude-3p` folder, which the Store package
+  creates either way, does not count), or when neither package is installed
+  for your Windows account but a known `Claude-Data` folder remains.
+- Which file the Store package reads before it moves its data has not been
+  observed; it has been reported using the `Claude-3p` deployment directory
+  ([#4432](https://github.com/morluto/rea/issues/4432)). REA reports an
+  unresolved location until
+  `%LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_fnn82j28hfe8t` exists. If
+  Claude Desktop has never been started, start it once, quit it fully, then
+  rerun setup.
+- If both packages are installed, or `%LOCALAPPDATA%\Packages` holds another
+  `Claude_<publisher ID>` or `AnthropicPBC.Claude_<publisher ID>` package, or
+  cannot be read, REA cannot establish which file Claude Desktop reads. Setup,
+  doctor and uninstall report that instead of falling back to `%APPDATA%`.
+  Doctor then reports `claude_desktop` as invalid, and uninstall stops before
+  removing anything for any client.
+
+The Store package's identity, its `Claude-Data` folder and that folder's
+exclusion from write virtualization were observed on Windows 11 with Store
+build 18.19841.1.0. Claude Desktop's MCP log showed REA starting from the
+`mcpServers.rea` entry in that folder's `claude_desktop_config.json`, the only
+Claude Desktop configuration holding one. REA resolved that file both inside
+the app, where it reported the redirected view, and with read-only `doctor`.
+Setup and uninstall against the real Store app are unverified.
 
 Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
@@ -428,8 +439,8 @@ ordinary terminal and retry the registration there.
 Uninstall removes REA's entry from both the private copy and the `%APPDATA%`
 file, including registrations that earlier releases wrote to `%APPDATA%`.
 
-REA recognizes only the MSIX package. A non-MSIX Claude Desktop installed
-beside it, which would read the `%APPDATA%` file, is not detected.
+REA recognizes only the MSIX packages. A non-MSIX Claude Desktop installed
+beside them, which would read the `%APPDATA%` file, is not detected.
 
 The package identity, both file locations, the redirected view, and these
 setup and doctor results were observed on Windows 11 with the MSIX build
@@ -574,6 +585,32 @@ every other server. Local models often have small context windows; the default
 compact input schemas keep each advertised tool within a bounded size. LM Studio 0.4.26 on macOS loaded
 this registration, and a local model called an REA tool through it. Linux and
 Windows remain unverified.
+
+## Muse Code
+
+For Muse Code, setup writes `mcpServers.rea` into
+`$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
+`~/.config/muse/settings.json`. Muse Code documents only that location, so setup
+does not look for a second one. The entry setup writes is
+`{"type":"stdio","command":"rea","args":["mcp"]}`. Existing rows can also
+select stdio through `command` alone or the legacy `transport:"stdio"`
+selector. A row with both selectors, or with both `command` and `url`, is
+ambiguous and is not reported as aligned. Rewriting a legacy stdio row uses
+the canonical `type` selector while preserving its environment and policy.
+
+Muse Code requires `schema_version: 1` in `settings.json`. Setup supplies it
+when absent and refuses an unsupported existing version before writing.
+The reader requires strict JSON: comments, trailing commas, and a byte
+order mark are reported instead of rewritten.
+
+A document already using the legacy `mcp_servers` table keeps that table.
+Setup refuses documents containing both tables because Muse disables MCP
+for that configuration. `rea uninstall` can still remove an owned REA row
+from either table while preserving unrelated rows and settings, including
+an unsupported version.
+
+These rules follow the [upstream MCP configuration guide](https://meta-models.github.io/muse-code-sdk/1.4/guides/extend/mcp-servers/).
+A native Muse Code session and trusted project overlay behavior remain unverified.
 
 ## Pi
 
@@ -1633,8 +1670,9 @@ policy.
 
 Use `rea config --set NAME=VALUE` to save a provider path in
 `${XDG_CONFIG_HOME:-~/.config}/rea/rea.json`. `rea config --get NAME --json`
-shows the value and its source. For Hopper on macOS and Linux, it reports
-the launcher path the provider would try when no value is set.
+shows the value and its source. A missing value has source `none`. For Hopper
+on macOS and Linux, it reports the launcher path the provider would try when
+no value is set.
 `rea config --unset NAME` removes the saved value. Environment variables override the file, and absent settings
 use provider discovery. When setup relies on saved defaults from a non-default
 `XDG_CONFIG_HOME`, it records that directory only if the client registration

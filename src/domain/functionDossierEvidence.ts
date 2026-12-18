@@ -24,10 +24,8 @@ import {
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import { functionCoordinateContextsEqual } from "./native/functionCoordinateContext.js";
 
-/** Complete function observation parsed from one analyze_function Evidence record. */
 export interface FunctionSnapshot {
   readonly evidence: Evidence;
-  /** The file the function was analysed in, selection included. */
   readonly target: FileTargetIdentity;
   readonly dossier: FunctionDossier;
   readonly limitations: readonly string[];
@@ -38,7 +36,6 @@ export interface FunctionSnapshot {
   readonly callDiscoveryStatus: "complete" | "partial" | "unknown";
 }
 
-/** Artifact identity and provider-owned mapping jointly establish coordinate applicability. */
 export type FunctionSnapshotCoordinateContext =
   | "common"
   | "cross-artifact"
@@ -49,9 +46,6 @@ export const functionSnapshotCoordinateContext = (
   right: FunctionSnapshot,
 ): FunctionSnapshotCoordinateContext => {
   if (left.target.sha256 !== right.target.sha256) return "cross-artifact";
-  // The same bytes share coordinates only when opened at the same addresses:
-  // format, architecture and the selection that places them (a raw entry
-  // point or base, or a flash offset), however a raw load chose its entry.
   return left.target.architecture !== null &&
     sameTargetCoordinates(left.target, right.target) &&
     functionCoordinateContextsEqual(
@@ -62,7 +56,6 @@ export const functionSnapshotCoordinateContext = (
     : "unknown";
 };
 
-/** Parse one complete analyze_function Evidence record for comparison workflows. */
 export const parseFunctionEvidence = (
   input: unknown,
   selection: {

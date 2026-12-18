@@ -37,7 +37,6 @@ const noWindows = {
   sample: async () => ({ state: "listed", windows: [] }),
 } as unknown as X11WindowObserver;
 
-/** A plan that launches `script` with sh and never sends a request. */
 const shellPlan = (
   root: string,
   script: string,
@@ -57,7 +56,6 @@ const shellPlan = (
   signal: undefined,
 });
 
-/** Real inert child lifetime; native inspection facts are deliberately not claimed. */
 const inertSessionPorts = () => {
   let child: providerProcess.ProviderProcessHandle | undefined;
   let lifetime: Promise<void> | undefined;
@@ -254,7 +252,6 @@ describe.skipIf(process.platform !== "linux")(
   () => {
     it("keeps watching a worker whose launcher exited before it was sampled", async () => {
       const root = await createTestTempDirectory("desktop-session-worker-");
-      // The middle shell exits at once, so no parent link reaches the worker.
       const outcome = await runDesktopSession(
         shellPlan(
           root,
@@ -434,7 +431,6 @@ describe.skipIf(process.platform === "win32")(
       const root = await createTestTempDirectory("desktop-session-stderr-");
       const cause =
         "[error] notes: Unable to find an appropriate java runtime.";
-      // About 16 KiB of warnings, then the cause, as an app that fails at launch writes.
       const outcome = await runDesktopSession(
         shellPlan(
           root,
@@ -460,7 +456,6 @@ describe.skipIf(process.platform === "win32")(
         window_type: null,
       });
       let samples = 0;
-      // The app's window closes after a few samples, so the session ends with it.
       const windows = {
         sample: async () => ({
           state: "listed",

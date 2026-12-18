@@ -24,7 +24,6 @@ import {
   ArtifactReaderFailure,
   artifactFormatFailure,
   artifactReaderLimitFailure,
-  malformedArtifact,
   unsupportedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -45,19 +44,15 @@ import {
 } from "./dotnet/ManagedImageLocation.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
-/** ManifestResource is metadata table 0x28. */
 const MANIFEST_RESOURCE_TABLE = 40;
-/** Length prefixes are read through windows of the Resources directory this large. */
 const LENGTH_WINDOW_BYTES = 64 * 1024;
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
 
-/** The managed reader's refusal as this format's failure. */
 const managedFailure = (
   cause: ManagedReaderFailure,
   representationBytes: number,
 ): ArtifactReaderFailure => {
-  // The decode budget is this group's control, so a retry can raise it.
   if (cause instanceof ManagedRepresentationFailure)
     return artifactReaderLimitFailure(
       "artifact_limits.dotnet_assembly.representation_bytes",
@@ -73,7 +68,6 @@ const managedFailure = (
     : artifactFormatFailure(failure, { cause });
 };
 
-/** Read each embedded resource's 4-byte length prefix, in directory order. */
 const readLengthPrefixes = async (
   read: Read,
   directory: FileRange,
@@ -107,17 +101,11 @@ const readLengthPrefixes = async (
   return lengths;
 };
 
-/**
- * Lists the resources a managed assembly embeds in its CLI Resources
- * directory, such as a WPF assembly's `<Assembly>.g.resources`. Each member is
- * the stored resource bytes after their length prefix; nothing is decoded.
- */
 export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
   DotnetAssemblyMetadata,
   ArtifactEntry
 > {
   override readonly format = "dotnet-assembly" as const;
-  /** Classification's location for the same descriptor, used once. */
   #admitted: ManagedImageLocationResult | undefined;
 
   constructor(
@@ -156,10 +144,8 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
         this.format,
         "The file is not a managed PE image with a CLI header",
       );
-    if (located.state === "malformed")
-      throw malformedArtifact(this.format, located.reason, {
-        field: "cli-header",
-      });
+    if (located.state === "invalid")
+      throw artifactFormatFailure(located.failure);
     const { metadata, resources } = located.location;
     if (metadata.size > this.limits.metadata_bytes)
       throw artifactReaderLimitFailure(
@@ -172,7 +158,6 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     const bytes = await read(metadata.offset, metadata.size);
     this.assertOpen(signal);
 
-    // Row issues are counted below, not listed one by one.
     const issues: ManagedParseIssue[] = [];
     const rows: ManifestResourceRow[] = [];
     let rowCount: number;
@@ -192,7 +177,6 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
           "count",
           rowCount,
         );
-      // A row whose name cannot be read is skipped; budgets still stop.
       for (let row = 1; row <= rowCount; row += 1) {
         const value = readManagedValue(
           () => readManifestResourceRow(bytes, layout, row, issues),
@@ -213,8 +197,6 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     const linked = rows.filter(
       ({ implementation }) => implementation.kind === "valid",
     );
-    // Every row may repeat one cached name; each listed copy is output, so
-    // all of them count before anything is built.
     const requiredNameBytes = [...embedded, ...linked].reduce(
       (total, { name }) => total + Buffer.byteLength(name, "utf8"),
       0,
@@ -271,7 +253,6 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
         kind: "file",
         declaredSize: length,
         compressedSize: null,
-        // A manifest resource records no permission bits.
         executable: null,
         encrypted: false,
         byteOffset: resources.offset + payload,

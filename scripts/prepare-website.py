@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from website import SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
 from website_agents import prepare_discovery, prepare_markdown
 
 
@@ -111,18 +111,43 @@ def site_identity(description):
 
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
-    from bs4 import BeautifulSoup, SoupStrainer
-    trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
-    links = trail.find_all("a", href=True) if trail else []
+    from bs4 import BeautifulSoup, Comment, SoupStrainer
+    def inactive(name, attrs):
+        return name in ("template", "script", "style") or (
+            attrs is not None and (
+                "hidden" in attrs or (attrs.get("aria-hidden") or "").lower() == "true"
+            )
+        )
+
+    class BreadcrumbRoots(SoupStrainer):
+        def allow_tag_creation(self, nsprefix, name, attrs):
+            return inactive(name, attrs) or super().allow_tag_creation(nsprefix, name, attrs)
+
+    candidates = BreadcrumbRoots("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())
+    trails = BeautifulSoup(source, "html.parser", parse_only=candidates)
+    trail = next((node for node in trails.find_all("p", class_="breadcrumb", recursive=False)
+                  if not inactive(node.name, node.attrs)), None)
+    if trail is None:
+        return None
+    for hidden in trail.find_all(lambda node: inactive(node.name, node.attrs)):
+        if hidden.parent is not None:
+            hidden.decompose()
+    for line_break in trail.find_all("br"):
+        line_break.replace_with(" ")
+    links = [
+        (link, name) for link in trail.find_all("a", href=True)
+        if (name := " ".join(link.get_text().split()))
+    ]
     if not links:
         return None
     following = "".join(
-        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1].next_siblings
+        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1][0].next_siblings
+        if not isinstance(node, Comment)
     )
     current = " ".join(following.split()).lstrip("/ ").strip()
     if not current:
         return None
-    items = [{"name": " ".join(link.get_text().split()), "item": urljoin(url, link["href"])} for link in links]
+    items = [{"name": name, "item": urljoin(url, link["href"])} for link, name in links]
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",
@@ -130,18 +155,42 @@ def breadcrumb_list(source, url):
     }
 
 
-def prepare_search_images(site):
+def parsed_page_head(source):
     from bs4 import BeautifulSoup
+
+    parser = HeadTitleParser()
+    parser.feed(source)
+    end = parser.head_end_offset(source)
+    return end, BeautifulSoup(source[:end], "html.parser")
+
+
+def prepare_search_images(site):
     for path in site.rglob("*.html"):
         source = path.read_text(encoding="utf-8")
-        head = BeautifulSoup(source.partition("</head>")[0], "html.parser")
-        fields = {tag["property"]: tag["content"] for tag in head.select("meta[property][content]")}
+        end, head = parsed_page_head(source)
+        if end is None:
+            continue
+        fields = {tag["property"].lower(): tag["content"] for tag in head.select("meta[property][content]")}
         if "og:image" not in fields:
             continue
+        missing = [
+            key for key in ("og:image", "og:url", "og:title", "og:type")
+            if not fields.get(key, "").strip()
+        ]
+        html = head.html
+        lang = html.get("lang") if html is not None else None
+        if not lang or not lang.strip():
+            missing.append("<html lang>")
+        needs_description = fields.get("og:type") == "article" or fields.get("og:url") == f"{SITE_ORIGIN}/"
+        if needs_description and not fields.get("og:description", "").strip():
+            missing.append("og:description")
+        if missing:
+            label = path.relative_to(site).as_posix()
+            raise ValueError(f"{label}: incomplete sharing metadata: {', '.join(missing)}")
         url = fields["og:url"]
         data = {
             "@type": "WebPage", "url": url,
-            "name": fields["og:title"], "inLanguage": head.html["lang"],
+            "name": fields["og:title"], "inLanguage": lang,
             "primaryImageOfPage": fields["og:image"],
         }
         breadcrumb = breadcrumb_list(source, url)
@@ -157,32 +206,35 @@ def prepare_search_images(site):
             data = {"@graph": [data, *site_identity(fields["og:description"])]}
         data = {"@context": "https://schema.org", **data}
         payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-        path.write_text(source.replace("</head>", f'<script type="application/ld+json">{payload}</script>\n  </head>', 1), encoding="utf-8")
+        markup = f'<script type="application/ld+json">{payload}</script>\n  '
+        path.write_text(source[:end] + markup + source[end:], encoding="utf-8")
 
 
 def prepare_redirects(site):
     """Publish permanent Cloudflare redirects and equivalent static Pages links."""
-    routes = {
-        "showcases": ("showcase", "REA showcases"),
-        "environments": ("guides/rl-environments", "Build RL environments"),
-    }
-    from bs4 import BeautifulSoup
+    redirects = site / "_redirects"
+    if redirects.exists() or redirects.is_symlink():
+        raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
     rules = []
-    for alias, (target, title) in routes.items():
+    pages = {}
+    for alias, (target, title) in REDIRECT_ROUTES.items():
         rules.extend(f"/{alias}{suffix} /{target}/ 301" for suffix in ("", "/"))
         directory = site / alias
-        directory.mkdir()
-        destination = BeautifulSoup((site / target / "index.html").read_text(encoding="utf-8").partition("</head>")[0], "html.parser")
-        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:"], meta[name^="twitter:"]'))
-        directory.joinpath("index.html").write_text(
+        if directory.exists() or directory.is_symlink():
+            raise FileExistsError(f"Cannot replace existing redirect directory: {directory}")
+        _, destination = parsed_page_head((site / target / "index.html").read_text(encoding="utf-8"))
+        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:" i], meta[name^="twitter:" i]'))
+        pages[directory] = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
             f'<title>{title}</title><meta name="robots" content="noindex">\n'
             f'<link rel="canonical" href="{SITE_ORIGIN}/{target}/">\n'
             f'{sharing}\n<meta http-equiv="refresh" content="0; url=../{target}/"></head>\n'
-            f'<body><h1><a href="../{target}/">{title}</a></h1></body></html>\n',
-            encoding="utf-8",
+            f'<body><h1><a href="../{target}/">{title}</a></h1></body></html>\n'
         )
-    (site / "_redirects").write_text("\n".join(rules) + "\n", encoding="utf-8")
+    for directory, markup in pages.items():
+        directory.mkdir()
+        (directory / "index.html").write_text(markup, encoding="utf-8")
+    redirects.write_text("\n".join(rules) + "\n", encoding="utf-8")
 
 
 def prepare_assets(site):

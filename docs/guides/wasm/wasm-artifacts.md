@@ -211,6 +211,30 @@ SDK-compatible schemas and records Evidence for `get_evidence_bundle` readback.
 See [WABT provenance](https://github.com/morluto/rea/blob/main/third_party/wabt/README.md) and
 [testing lanes](../../testing-lanes.md#offline-wasm-artifacts) for real-tool verification.
 
+## Delivery budget
+
+The one-shot CLI command `rea inspect-wasm-artifact` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`, call
+`inspect_wasm_artifact` with `detail` omitted. Complete Evidence is returned
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Above the budget, the server can return a retained summary. It keeps the
+artifact identity and byte count, validation, debug-name metadata, custom-section
+warnings, section/import/export/candidate/glue counts, WAT metadata, tool
+profile, runtime and network facts, and limitation count. Follow `delivery.next`
+in the automatic summary to page the complete retained record. If the summary
+is withheld, MCP returns `resource_constraint` with the paging call at
+`details.reported_limits.agent_budget.next`. Other MCP sessions return complete
+Evidence subject to the transport limit.
+
+Explicit `detail: "summary"` requests the summary directly and retains
+the complete Evidence in the session. Pass its
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` kind `wasm`
+for import/export rows or UTF-16 WAT pages. `detail: "complete"` requests
+complete Evidence inline even above the budget, subject to the transport limit.
+
 ## Compare core-module interfaces
 
 Inspection adds producer-owned typed `interface` facts while keeping exact WAT

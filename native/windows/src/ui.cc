@@ -20,7 +20,6 @@ namespace {
 using namespace process_identity;
 
 constexpr size_t MAX_TREE_DEPTH = 32;
-// Half of the documented fixed 64 MiB scenario output budget (NATIVE_UI_OUTPUT_WEIGHT = 2).
 constexpr size_t MAX_SNAPSHOT_BYTES = 32ULL * 1024 * 1024;
 constexpr size_t MAX_SCREENSHOT_PNG_BYTES = 24ULL * 1024 * 1024;
 constexpr uint32_t MAX_SCREENSHOT_DIMENSION = 2048;
@@ -382,9 +381,6 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
     snapshot.truncated = true;
     return UiOutcome{true, std::nullopt, std::nullopt};
   }
-  // Pre-flight responsiveness check: avoid blocking in PrintWindow on a hung UI thread.
-  // The runtime executes this addon inside a Job-Object-owned worker process whose
-  // TerminateJobObject cleanup is the hard deadline and cancellation boundary.
   const DWORD probeTimeout = remainingTimeoutMs(deadline, 1000);
   if (probeTimeout == 0) {
     return boundaryError("timeout",
@@ -473,7 +469,6 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
                          "Native UI observation reached native_ui_deadline_ms after PrintWindow");
   }
 
-  // Off-screen windows often do not paint; report a gap rather than a blank black PNG.
   const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
   const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
   const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -1120,9 +1115,6 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
     readElementValueAndActions(element, node.path, node, snapshot.gaps,
                                snapshot.truncated);
 
-    // Walk direct children incrementally with ControlViewWalker (identical to
-    // performAction), retaining only up to remainingCapacity COM references and
-    // bounding sibling counting to the caller-controlled max_nodes allowance.
     std::vector<ComPtr<IUIAutomationElement>> collected;
     const size_t remainingCapacity =
         (snapshot.nodes.size() + 1 + stack.size() < maxNodes)
@@ -1220,8 +1212,6 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
   const TimePoint deadline =
       SteadyClock::now() + std::chrono::milliseconds(req.timeoutMs);
 
-  // 1-2. Verify target process identity (PID, liveness, launch time, and live
-  // MEM_IMAGE backing file matching pinned active target + SHA-256).
   Handle process(
       OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, req.pid));
   if (!process.valid()) {
@@ -1242,14 +1232,12 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
   }
   const double launchTime = verified.launchTime;
 
-  // 3. Verify window handle belongs to this exact PID as a top-level window.
   HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(req.windowId));
   if (!verifyWindowOwner(hwnd, req.pid)) {
     return boundaryError("window-mismatch",
                          "Selected window is absent or belongs to another process");
   }
 
-  // 4. Initialize MTA COM for UI Automation and WIC.
   ComScope com(COINIT_MULTITHREADED);
   if (!com.active) {
     return boundaryError("accessibility-unavailable",
@@ -1259,8 +1247,6 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
   ComPtr<IUIAutomation> automation;
   ComPtr<IUIAutomationElement> root;
   if (req.accessibility || req.action.has_value()) {
-    // Individual UI Automation COM calls stay capped at 5 s while the overall
-    // capture budget honors the full caller-selected native_ui_deadline_ms.
     const DWORD uiaTimeout = remainingTimeoutMs(deadline, 5000);
     if (uiaTimeout == 0) {
       return boundaryError(
@@ -1292,7 +1278,6 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
     }
   }
 
-  // 5. Perform optional scenario action (UIA patterns only, no global injection).
   if (req.action.has_value()) {
     UiOutcome actionOutcome =
         performAction(automation.get(), root.get(), *req.action, req.pid, deadline);
@@ -1331,7 +1316,6 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
     return failure;
   };
 
-  // 6. Capture accessibility tree if requested.
   if (req.accessibility) {
     UiOutcome treeOutcome = captureAccessibilityTree(
         automation.get(), root.get(), req.maxNodes, snapshot, deadline);
@@ -1340,7 +1324,6 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
     snapshot.gaps.push_back("Accessibility capture was disabled");
   }
 
-  // 7. Capture selected-window screenshot if requested.
   if (req.screenshot) {
     if (!verifyWindowOwner(hwnd, req.pid)) {
       return failWithPartial(boundaryError(
@@ -1592,9 +1575,6 @@ void executeUiObserve(napi_env, void* pointer) noexcept {
   try {
     UiOutcome result;
     std::optional<Failure> threadFailure;
-    // Run inside a fresh MTA thread so COM apartment state is independent of
-    // the Node.js event loop and libuv worker pool. Hard cancellation/deadline
-    // enforcement is owned by the Job-Object worker process boundary.
     std::thread worker([&]() noexcept {
       try {
         result = executeObserveOnMta(work.request);
@@ -1626,8 +1606,6 @@ void completeUiObserve(napi_env env, napi_status status, void* pointer) noexcept
   if (work->work != nullptr) napi_delete_async_work(env, work->work);
   try {
     if (work->failure.has_value()) throw *work->failure;
-    // Preserve any completed outcome or partial snapshot rather than discarding
-    // it if libuv reports cancellation at the completion boundary.
     if (work->outcome.ok || work->outcome.snapshot.has_value() ||
         work->outcome.boundary.has_value()) {
       napi_value payload = serializeOutcome(env, work->outcome);
@@ -1648,7 +1626,7 @@ void completeUiObserve(napi_env env, napi_status status, void* pointer) noexcept
   }
 }
 
-}  // namespace
+}
 
 bool probeNativeUi() noexcept {
   try {
@@ -1669,9 +1647,6 @@ bool probeNativeUi() noexcept {
 
 napi_value uiCall(napi_env env, const std::wstring& operation,
                   const std::vector<napi_value>& args) {
-  // ui_observe is executed strictly inside a Job-Object-owned worker process
-  // (scripts/windows-native-ui-worker.mjs) so hung target windows can be
-  // stopped by TerminateJobObject without blocking or abandoning host resources.
   if (operation == L"ui_observe") {
     require(args.size() == 1, "ui_observe requires one request object", L"",
             ERROR_INVALID_PARAMETER);
@@ -1694,4 +1669,4 @@ napi_value uiCall(napi_env env, const std::wstring& operation,
   throw Failure("Unknown native UI operation", L"", ERROR_INVALID_PARAMETER);
 }
 
-}  // namespace rea
+}

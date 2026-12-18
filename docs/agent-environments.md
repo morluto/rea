@@ -21,7 +21,7 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --format json > capture.json
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -41,9 +41,10 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 ```
 
 The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both served files
-are complete REA Evidence JSON as the commands write it with `--format json`;
-the `evidence` member of `view.json` is the whole of `capture.json`.
+capture; see [Serve from the state](#serve-from-the-state). Both files must
+contain complete Evidence. Use `--detail complete` to save the full capture
+even when it exceeds the output budget. Set `source.evidence` in `view.json`
+to the entire contents of `capture.json`.
 A `view.json` can also name the capture file as
 `{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
 retained Evidence instead of charging the whole capture as inline input.
@@ -230,7 +231,7 @@ same report. Its `source` is capture Evidence the session retained
 `capture_browser_scenario` or `inspect_web_network_capture` result, or a
 capture Evidence file (`{"kind": "evidence-file", "path"}`); inspect a HAR with
 `inspect_web_network_capture` first. Retained Evidence is written into the
-bundle as `--format json` writes it, so the bundle is the one
+bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
@@ -310,7 +311,7 @@ kept when the declared secret has at least 12 characters:
 ```
 
 ```sh
-APP_PASSWORD=… rea capture-browser-scenario scenario.json --format json > capture.json
+APP_PASSWORD=… rea capture-browser-scenario scenario.json --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json   # view.json wraps capture.json as before
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -992,7 +993,7 @@ agent-env run ./grafana-example
 ```text
 grafana-example/
   README.md                                 provenance, what it serves, run command, rights note
-  envs/grafana-example/Dockerfile           pinned image: node:24.22.1-bookworm-slim + rea-agents@<this version>
+  envs/grafana-example/Dockerfile           pinned image: node:24.24.0-bookworm-slim + rea-agents@<this version>
   envs/grafana-example/env.toml             environment_name = "grafana-example"
   envs/grafana-example/manifest.json        byte-exact copy of manifest.json
   envs/grafana-example/evidence.json        byte-exact copy of capture.json

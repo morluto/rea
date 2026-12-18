@@ -1,0 +1,270 @@
+"""Exercise website verification and publication with incomplete authored inputs."""
+
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+VERIFY = load_script("verify-website")
+I18N = load_script("website_i18n")
+
+
+class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_template_descendants_do_not_supply_live_structure_or_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title><meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><div id="example"></div>'
+                '<template id="template"><h1>Example</h1><div id="example" data-copy="ghost"></div>'
+                '<template><span id="inert"></span><img src=""></template>'
+                '<a href="missing.html">https://rea.tools/inert-text.html</a></template>'
+                '<a href="#example" data-copy="example">Example</a><a href="#template">Template</a>'
+                '<a href="#inert">Inert</a><p>https://rea.tools/live-text.html</p></body></html>',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
+        self.assertEqual(errors, [
+            "index.html: missing HTML fragment: #inert",
+            "index.html: missing local target: https://rea.tools/live-text.html",
+        ])
+
+
+class WebsiteUnreadableFileChecks(unittest.TestCase):
+    def test_unreadable_html_and_robots_keep_other_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_bytes(b"<html><body>\xff</body></html>")
+            (site / "guide.html").write_text('<a href="missing.png">Missing</a>', encoding="utf-8")
+            (site / "sitemap.xml").write_text(
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>',
+                encoding="utf-8",
+            )
+            (site / "robots.txt").write_bytes(b"User-agent: *\n\xff\n")
+            errors = VERIFY.check_site(site)[3]
+        for expected in (
+            "index.html: cannot read file",
+            "robots.txt: cannot read file",
+            "missing local target: missing.png",
+        ):
+            with self.subTest(expected=expected):
+                self.assertTrue(any(expected in error for error in errors), errors)
+        self.assertFalse(any("/index.html is missing" in error for error in errors), errors)
+
+    def test_unreadable_authored_html_keeps_other_repository_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "broken.html").write_bytes(b"<p>\xff</p>")
+            (site / "guide.html").write_text(
+                '<a href="https://github.com/morluto/rea/blob/main/missing.md">Missing</a>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("website/public/broken.html: cannot read file", errors[0])
+        self.assertIn("website/public/guide.html: missing repository target", errors[1])
+
+
+    def test_unreadable_pages_leave_indexing_and_reciprocity_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "fr").mkdir()
+            (site / "fr/index.html").write_bytes(b"<p>\xff</p>")
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<link rel="alternate" hreflang="en" href="https://rea.tools/">'
+                '<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/">'
+                '<link rel="alternate" hreflang="de" href="https://rea.tools/de/">'
+                '</head><body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            sitemap = site / "sitemap.xml"
+
+            def check(routes):
+                sitemap.write_text(
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                    + "".join(f"<url><loc>https://rea.tools/{route}</loc></url>" for route in routes)
+                    + "</urlset>",
+                    encoding="utf-8",
+                )
+                errors = VERIFY.check_site(site)[3]
+                self.assertTrue(any("fr/index.html: cannot read file" in error for error in errors), errors)
+                self.assertFalse(any("nonreciprocal" in error and "/fr/" in error for error in errors), errors)
+                self.assertTrue(any("nonreciprocal" in error and "/de/" in error for error in errors), errors)
+                return any("sitemap.xml: must contain each indexable page" in error for error in errors)
+
+            for routes, invalid in ((["", "fr/"], False), ([""], False),
+                                    (["fr/"], True), (["", "fr/", "fr/"], True), (["", "de/"], True)):
+                with self.subTest(routes=routes):
+                    self.assertEqual(check(routes), invalid)
+
+
+    def test_incomplete_sharing_metadata_names_the_page_and_fields(self):
+        prepare = load_script("prepare-website")
+        fields = {
+            "og:image": "preview.png",
+            "og:url": "https://rea.tools/guides/demo/",
+            "og:title": "Guide",
+            "og:type": "website",
+        }
+        cases = (
+            ({"og:type": None}, ' lang="en"', "og:type"),
+            ({}, "", "<html lang>"),
+            ({"og:type": "article"}, ' lang="en"', "og:description"),
+            ({"og:url": "https://rea.tools/"}, ' lang="en"', "og:description"),
+            (
+                {"og:image": " ", "og:url": None, "og:title": "", "og:type": "article"},
+                ' lang=" "',
+                "og:image, og:url, og:title, <html lang>, og:description",
+            ),
+            ({"og:image": None, "og:type": None}, "", None),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            for overrides, language, missing in cases:
+                with self.subTest(overrides=overrides, language=language):
+                    metadata = "".join(
+                        f'<meta property="{key}" content="{value}">'
+                        for key, value in (fields | overrides).items()
+                        if value is not None
+                    )
+                    source = f"<html{language}><head>{metadata}</head></html>"
+                    page.write_text(source, encoding="utf-8")
+                    if missing is None:
+                        prepare.prepare_search_images(site)
+                        self.assertEqual(page.read_text(encoding="utf-8"), source)
+                    else:
+                        with self.assertRaises(ValueError) as failure:
+                            prepare.prepare_search_images(site)
+                        self.assertEqual(
+                            str(failure.exception),
+                            f"guides/demo/index.html: incomplete sharing metadata: {missing}",
+                        )
+
+
+class WebsiteRepositoryFragmentChecks(unittest.TestCase):
+    def test_repository_links_accept_browser_top_and_text_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide\n", encoding="utf-8")
+            (root / "docs/no-anchor-index.md").write_bytes(b"\xff")
+            (root / "website/index.md").write_text(
+                "[Top](../docs/guide.md#top) [Encoded](../docs/guide.md#%74op) "
+                "[Selected](../docs/guide.md#:~:text=Guide) [Heading](../docs/guide.md#guide) "
+                "[Mixed](../docs/guide.md#guide:~:text=Guide) "
+                "[Top without an anchor index](../docs/no-anchor-index.md#top) "
+                "[Text without an anchor index](../docs/no-anchor-index.md#:~:text=Example) "
+                "[Missing](../docs/guide.md#gone) "
+                "[Missing document](../docs/missing.md#top) "
+                "[GitHub top](https://github.com/morluto/rea/blob/main/docs/guide.md#top) "
+                "[GitHub text](https://github.com/morluto/rea/blob/main/docs/guide.md#:~:text=Guide)\n"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
+                "website/index.md: missing repository target: ../docs/missing.md#top",
+            ])
+
+
+class WebsiteNamedAnchorChecks(unittest.TestCase):
+    def test_named_anchors_inside_templates_are_inert(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            deep_anchor = "<div>" * 1200 + '<a name="live"></a>' + "</div>" * 1200
+            (site / "index.html").write_text(
+                '<template><a name="inert"></a><template><a name="nested"></a></template></template>'
+                + deep_anchor
+                + '<a href="#inert">Bad</a><a href="#nested">Bad</a><a href="#live">OK</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "missing HTML fragment" in error],
+            ["index.html: missing HTML fragment: #inert", "index.html: missing HTML fragment: #nested"],
+        )
+
+
+class WebsiteInertMarkdownReferenceChecks(unittest.TestCase):
+    def test_markdown_template_references_are_inert(self):
+        source = (
+            "# Guide\n\n"
+            '<template><a href="missing.md">Inert</a>'
+            '<template><a href="nested.md">Nested</a></template>'
+            '<img src="missing.png"></template>\n\n'
+            "[Real](missing-real.md)\n"
+        )
+        self.assertEqual(list(VERIFY.markdown_references(source)), ["missing-real.md"])
+
+    def test_missing_inline_markdown_links_inside_templates_are_not_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "website/guide.md").write_text(
+                '# Guide\n\nBefore <template><template>'
+                '[Inert](missing-inline.md) ![Image](missing-image.png) '
+                '<a href="missing-raw.md">Raw</a></template>'
+                '<textarea></template></textarea> [Still inert](missing-textarea.md)'
+                '</template> [Real](missing-real.md) <a href="missing-raw-live.md">Live</a>\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/guide.md: missing repository target: missing-real.md",
+                "website/guide.md: missing repository target: missing-raw-live.md",
+            ])
+
+
+    def test_image_alt_markup_does_not_change_template_scope(self):
+        for source, expected in (
+            ("![<template>](image.png) [Live](live.md)", ["image.png", "live.md"]),
+            ("Before <template>![</template>](inert.png) [Inert](inert.md)"
+             "</template> [Live](live.md)", ["live.md"]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(list(VERIFY.markdown_references(source)), expected)
+
+
+class WebsiteEditionAttributeChecks(unittest.TestCase):
+    def test_localized_editions_rewrite_valid_unquoted_attributes(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        language = {"code": "fr", "dir": "ltr"}
+        metadata = SimpleNamespace(titles=["Guide"], descriptions=["Description"])
+        head = '<head><meta property="og:title" content="Guide"><meta property="og:url" content="https://rea.tools/"></head>'
+
+        def render(source):
+            return I18N.rewrite_edition_tags(root, page, source, language, metadata=metadata)
+
+        cases = [
+            ('<html lang=en>' + head + '<body></body></html>', '<html lang="fr" dir="ltr">'),
+            ('<html lang="en"><head><meta property="og:title" content=Guide></head><body></body></html>',
+             '<meta property="og:title" content="Guide">'),
+            ('<html lang="en">' + head + '<body><a href=guide.html>Guide</a></body></html>',
+             '<a href="../guide.html">Guide</a>'),
+            ('<html lang="en">' + head + '<body><img src=chart.png alt="Chart"></body></html>',
+             '<img src="../chart.png" alt="Chart">'),
+            ('<html lang="en">' + head + '<body><video poster=preview.png></video></body></html>',
+             '<video poster="../preview.png"></video>'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertIn(expected, render(source))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,7 +5,6 @@ import type {
   ProcessTableEntry,
 } from "./ProcessOwnership.js";
 
-/** Compare a live launcher against the identity committed at process launch. */
 export const launcherIdentityFailure = (
   launcher: Pick<ProcessTableEntry, "parentPid" | "processGroupId"> & {
     readonly command?: string;

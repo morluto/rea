@@ -12,6 +12,8 @@ on:
       - "scripts/verify-*-client.mjs"
       - "scripts/verify/clients/**"
       - "scripts/lib/**"
+      - "!scripts/lib/test-projects.mjs"
+      - "!scripts/lib/test-projects.d.mts"
       - "src/application/*Client*.ts"
       - "src/application/Setup*.ts"
       - "src/cli/**"
@@ -20,6 +22,11 @@ on:
       - "src/contracts/**"
       - "src/server/**"
       - "!src/**/*.test.ts"
+
+concurrency:
+  group: native-mcp-registration-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 env:
@@ -28,7 +35,7 @@ env:
   TURBO_CACHE: "${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')) && 'local:rw,remote:rw' || 'local:rw,remote:r' }}"
 jobs:
   scoped-catalog:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
@@ -56,11 +63,24 @@ jobs:
           CLIENT_PACKAGE: ${{ matrix.package }}
           CLIENT_VERSION: ${{ github.event_name == 'schedule' && 'latest' || matrix.version }}
         run: |
+          image_tag="node:$(cat .nvmrc)-bookworm"
+          image="mirror.gcr.io/library/$image_tag"
+          if ! docker image inspect "$image" >/dev/null 2>&1 && ! docker pull "$image"; then
+            image="public.ecr.aws/docker/library/$image_tag"
+            if ! docker image inspect "$image" >/dev/null 2>&1; then
+              for attempt in 1 2 3; do
+                if docker pull "$image"; then break; fi
+                if [ "$attempt" = 3 ]; then exit 1; fi
+                sleep "$((attempt * 5))"
+              done
+            fi
+          fi
+
           # Only tracked source and these three inputs enter the container.
-          git archive HEAD | docker run -i --name native-client --user node \
+          git archive HEAD | docker run --pull=never -i --name native-client --user node \
             -e CLIENT -e CLIENT_PACKAGE -e CLIENT_VERSION \
             -e REA_VERIFY_CODEX_FAILURE_PATH=/tmp/codex-registration-failure.json \
-            "node:$(cat .nvmrc)-bookworm" bash -eu -o pipefail -c '
+            "$image" bash -eu -o pipefail -c '
               cd "$(mktemp -d)"
               tar -xf -
               npm ci
@@ -82,7 +102,7 @@ jobs:
           path: ${{ runner.temp }}/codex-registration-failure.json
   opencode-windows-native:
     name: Build OpenCode Windows runtime controls
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,6 +110,12 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            native/windows
+            scripts/lib
+            src/domain
+            src/kernel
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -124,7 +150,6 @@ jobs:
           name: opencode-windows-native-controls
           path: native/windows/build/
       - run: corepack npm run verify:windows-native:artifact
-      - run: corepack npm run build:cached
       - name: Install and exercise the exact-head package
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

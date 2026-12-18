@@ -60,7 +60,6 @@ export const createReverseEngineeringCommandPort = (
     ),
 });
 
-/** Bind the configured executable, resolving Windows bare names on PATH. */
 const selectCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -81,7 +80,6 @@ const selectCommand = (
   });
 };
 
-/** Compose BYO reverse-engineering commands without acquiring tools at import time. */
 export const createReverseEngineeringService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   options: ReverseEngineeringServiceRuntimeOptions = {},

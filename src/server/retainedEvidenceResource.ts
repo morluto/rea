@@ -11,30 +11,25 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
-import { jsonParts, jsonStringCodeUnits } from "../domain/jsonSerialization.js";
-import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
-import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
+import { jsonParts } from "../domain/jsonSerialization.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
 } from "./toolResultEncoding.js";
 
-/** Resource template name, as `resources/templates/list` reports it. */
 export const RETAINED_EVIDENCE_RESOURCE = "retained-evidence";
 
 const URI_PREFIX = "rea://evidence/";
 const MIME_TYPE = "application/json";
 
-/** The resource URI of one retained Evidence record. */
 export const retainedEvidenceUri = (evidenceId: string): string =>
   `${URI_PREFIX}${encodeURIComponent(evidenceId)}`;
 
-/** Wire bytes of the read result around the record's escaped JSON text. */
 const READ_ENVELOPE_BYTES = 1_024;
 
-/** The exact-JSON cursor that pages the same record within any budget. */
-const pagingCall = (evidenceId: string) => ({
-  operation: RETAINED_SUMMARY_VIEW_TOOL,
+export const retainedEvidencePagingCall = (evidenceId: string) => ({
+  operation: INSPECT_ANALYSIS_VIEW_OPERATION,
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
     view: { kind: "evidence-json", offset: 0 },
@@ -42,16 +37,6 @@ const pagingCall = (evidenceId: string) => ({
   },
 });
 
-/**
- * Whether one read of the record fits this connection: its JSON text,
- * escaped inside the read result with the result's envelope, within
- * `budgetBytes` of UTF-8 and within REA's single-string limit. The read and
- * the link offer share this check, so a linked record never refuses its
- * read. Measures part by part and stops at the first bound it crosses,
- * optionally collecting admitted chunks for delivery. Returns undefined when
- * the read fits, else the bound it crossed; a part that crosses both names
- * the string limit, which no response budget raises.
- */
 const measureRetainedEvidenceRead = (
   evidence: Evidence,
   budgetBytes: number,
@@ -61,10 +46,14 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    // Each part escaped on its own, less its quotes; a surrogate pair split
-    // across two parts is overcounted, never undercounted.
-    bytes += jsonStringByteLength(part, budgetBytes - bytes + 2) - 2;
-    codeUnits += jsonStringCodeUnits(part) - 2;
+    if (part.includes('"') || part.includes("\\")) {
+      const escaped = JSON.stringify(part);
+      bytes += Buffer.byteLength(escaped, "utf8") - 2;
+      codeUnits += escaped.length - 2;
+    } else {
+      bytes += Buffer.byteLength(part, "utf8");
+      codeUnits += part.length;
+    }
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
@@ -72,7 +61,6 @@ const measureRetainedEvidenceRead = (
   return undefined;
 };
 
-/** Test whether a resource link can promise a complete read. */
 export const retainedEvidenceReadFits = (
   evidence: Evidence,
   budgetBytes: number,
@@ -80,14 +68,6 @@ export const retainedEvidenceReadFits = (
 ): boolean =>
   measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit) === undefined;
 
-/**
- * Read one retained record as its exact JSON text: byte-identical to the
- * record that `evidence-json` pages, in one read. A record whose read would
- * exceed this connection's response budget or REA's single-string limit is
- * refused with the cursor that pages it, naming the bound it crossed. An ID
- * this session does not retain (never retained, from another session, or
- * cleared by a reset) is not found.
- */
 export const readRetainedEvidenceResource = (
   uri: URL,
   evidenceId: string,
@@ -121,18 +101,26 @@ export const readRetainedEvidenceResource = (
         reason: "response-budget",
         constraint,
         result_budget_bytes: budgetBytes,
-        next: pagingCall(evidenceId),
+        next: retainedEvidencePagingCall(evidenceId),
       },
     );
   const text = parts.join("");
   return { contents: [{ uri: uri.href, mimeType: MIME_TYPE, text }] };
 };
 
-/**
- * Serve `rea://evidence/{evidence_id}`. The template is advertised by
- * `resources/templates/list`; retained records are not enumerated by
- * `resources/list`, since tool results link the ones they replace.
- */
+const decodeEvidenceId = (uri: URL, raw: string): string => {
+  try {
+    return decodeURIComponent(raw);
+  } catch (cause: unknown) {
+    if (!(cause instanceof URIError)) throw cause;
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      `Resource URI ${uri.href} is not valid percent-encoding.`,
+      { uri: uri.href, reason: "invalid_uri" },
+    );
+  }
+};
+
 export const registerRetainedEvidenceResource = (
   server: McpServer,
   read: () => {
@@ -154,7 +142,7 @@ export const registerRetainedEvidenceResource = (
       const id = variables.evidence_id;
       return readRetainedEvidenceResource(
         uri,
-        typeof id === "string" ? decodeURIComponent(id) : "",
+        typeof id === "string" ? decodeEvidenceId(uri, id) : "",
         lookup,
         budgetBytes,
       );
@@ -162,20 +150,16 @@ export const registerRetainedEvidenceResource = (
   );
 };
 
-/**
- * The link to a retained complete record a summary replaced. `size` is the
- * record's exact UTF-8 JSON bytes. Offer the link only when one read fits.
- * The name is a fixed label: Claude Code renders a link to the model as
- * `[Resource link: <name>] <uri>`, and the URI already carries the ID, whose
- * digest would cost about 40 more tokens per result.
- */
 export const retainedEvidenceLink = (
   evidence: Evidence,
   completeBytes: number,
   budgetBytes: number,
 ): ResourceLink | undefined =>
   completeBytes <= budgetBytes &&
-  retainedEvidenceReadFits(evidence, budgetBytes)
+  (completeBytes <=
+    (Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT) - READ_ENVELOPE_BYTES) /
+      2 ||
+    retainedEvidenceReadFits(evidence, budgetBytes))
     ? {
         type: "resource_link",
         uri: retainedEvidenceUri(evidence.evidence_id),

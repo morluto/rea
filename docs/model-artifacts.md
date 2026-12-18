@@ -12,20 +12,75 @@ Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
 refused as "Big-endian GGUF requires version 3". Other versions are refused
 with the four version bytes and both UINT32 interpretations, byte order
 unknown, rather than inferring big-endian from an unrecognized little-endian
-value.
+value. A file that begins with the `GGUF` magic but ends before the fixed
+24-byte header (magic, version, tensor count and metadata count) fails with
+`failure_kind: "truncated"`, `details.format: "model"`, `details.offset: 0`,
+`details.field: "header"`, `details.available_bytes`, and
+`details.required_bytes: 24`. An unsupported version in a file of at least 8
+bytes is still reported as `unsupported`. Once the fixed header is read, a
+declared metadata and tensor directory whose minimum extent extends past the
+end of the file fails with `failure_kind: "truncated"`, `details.format:
+"model"`, `details.offset` at the start of the directory, `details.field:
+"directory"`, `details.available_bytes` from that start to the file end and
+`details.required_bytes` as the minimum directory extent (13 bytes per metadata
+row and 24 bytes per tensor descriptor). A file cut inside a metadata row,
+tensor descriptor or metadata array row fails the same way with
+`details.field: "directory"` and `details.offset` at the start of the
+checked range. A file that ends inside the alignment padding before the tensor data
+section reports `details.offset` at the directory end, `details.field:
+"tensor_data_offset"`, `details.available_bytes` from that offset to the file
+end and `details.required_bytes` as the padding needed to reach the aligned
+offset. A tensor whose declared `data_offset` plus derived byte length ends
+past the file fails with `details.offset` at the start of the tensor data
+section, `details.field` as `tensors.<name>.data_offset`, `details.available_bytes`
+from that section start to the file end and `details.required_bytes` as its
+declared end relative to that section. Extents that exceed exact host offset
+precision remain `malformed`.
+
+Once the opening JSON brace identifies a safetensors header, a declared header
+extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
+`details.offset: 0`, `details.field: "header"`, `details.available_bytes`
+(the file size) and `details.required_bytes` (the eight-byte length prefix plus
+the declared header length). A declared JSON header that fits the file while a
+tensor's declared `data_offsets` end extends past it fails the same way with
+`details.offset` at the start of the tensor data section, `details.field` as
+`tensors.<name>.data_offsets`, `details.available_bytes` from that section start
+to the file end and `details.required_bytes` as the declared end offset. A
+declared length or offset that exceeds exact host offset precision, or bytes
+without the opening brace after the length prefix, remain `malformed` or
+`unrecognized` as appropriate.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
 rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
-The CLI defaults to complete Evidence. For compact delivery with portable access
-to every retained observation:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+A large tensor directory can produce a summary with `delivery` metadata even
+with `--hash full`. Use `--detail complete` to read `normalized_result.tensors`
+inline. To print a summary and save the complete Evidence separately:
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf \
   --detail summary --evidence_output /absolute/path/model-evidence.json --json
 ```
+
+## Choosing a safetensors shard
+
+If the model directory contains `model.safetensors.index.json`, passing that
+JSON file to `inspect-model-artifact` returns `unsupported_target`. Look up
+the tensor name in the index's `weight_map`. For example, if it maps
+`output.weight` to `model-00002-of-00002.safetensors`, run this command
+from the model directory.
+
+```bash
+rea inspect-model-artifact model-00002-of-00002.safetensors --detail complete --hash full --json
+```
+
+Check `normalized_result.tensors` for `output.weight`. The tensor list and
+full-file SHA-256 cover only the selected shard. REA does not follow the
+index or check whether the other shards are present.
 
 ## Identity and reads
 
@@ -37,8 +92,8 @@ commitment to the weights. Different files can have identical headers and sizes.
 The reported GGUF tensor-data offset follows the aligned tensor directory when
 padding is present. For zero-tensor metadata-only files that end at the
 directory, it is the directory end; no tensor payload is implied. A partial
-alignment gap is rejected. `header_length` still ends at the directory, before
-any padding.
+alignment gap is rejected as `truncated`. `header_length` still ends at the
+directory, before any padding.
 
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
@@ -268,7 +323,9 @@ the fixed eight-byte length prefix; GGUF counts the complete header) and a separ
 retained representation budget before retaining rows or expanding strings.
 GGUF checks that a declared string leaves room for the minimum framing of
 later metadata rows, tensor descriptors and array elements before charging
-its representation budget.
+its representation budget. A short checked header range reports `truncated`
+before that range is charged. A header that exhausts its representation budget
+can stop inspection before later tensor data extents are checked.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals
 are typed, rather than returned as complete empty inventories. Cancellation
@@ -310,8 +367,13 @@ PyTorch ZIP but is not detected as a standalone file.
   ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
   `tensor_data_offset` are `null`, `data_offset` is relative to the storage
   record and `source_offset` is relative to `data.pkl`. A storage that the
-  pickle references but the archive lacks is malformed. A ZIP without a
-  `<name>/data.pkl` record stays `unsupported_target`.
+  pickle references but the archive lacks is malformed. A TorchScript archive
+  can also contain a `constants.pkl` stream and related `constants/<key>`
+  storage records. REA skips that stream and its storage records. When the
+  stream is present, `coverage.storage_sizes` and `coverage.tensor_ranges`
+  are `partial` and a limitation names the stream. Tensor rows from
+  `data.pkl` are still reported.
+  A ZIP without a `<name>/data.pkl` record stays `unsupported_target`.
 - `pytorch-legacy`: the non-ZIP `torch.save` layout of five pickles (magic
   number, protocol version 1001, `sys_info`, data, storage keys), then an
   8-byte element count and the bytes of each storage in key order.
@@ -377,7 +439,9 @@ named by its key path from the pickled root, joined with `.`, when every step
 is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
-collides with another row is treated the same way. A rebuild call whose
+collides with another row is treated the same way. A tensor found only in a
+mapping key also has a `null` pointer. A unique value path stays usable when its
+tensor also appears in a key. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
 `coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
 functions above, for quantized, sparse, nested, meta, subclass and device

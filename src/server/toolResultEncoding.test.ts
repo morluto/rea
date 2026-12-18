@@ -21,11 +21,13 @@ const projectedResult = (candidate: JsonValue) => ({
 describe("MCP result encoding budget", () => {
   it.each([
     { result: ["中文", "😀", "\ud800", '"\\\n'] },
+    { result: ['"'.repeat(64), "x".repeat(70_000), "\\😀".repeat(8192)] },
+    { result: "\\".repeat(64) + "é".repeat(70_000) + '"\n\ud800' },
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
+    { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
   ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {
-    const expected = Buffer.byteLength(
-      JSON.stringify(projectedResult(candidate)),
-    );
+    const wire = JSON.stringify(projectedResult(candidate));
+    const expected = Buffer.byteLength(wire);
     const encoded = encodeToolResult(candidate, expected);
     if (!encoded.ok) throw new Error("Expected complete encoding");
     expect(encoded.text).toBe(JSON.stringify(candidate));
@@ -33,6 +35,7 @@ describe("MCP result encoding budget", () => {
     expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
       ok: false,
       bytesAtLeast: expected,
+      codeUnitsAtLeast: wire.length,
     });
   });
 
@@ -106,8 +109,6 @@ describe("MCP result encoding budget", () => {
         throw new Error("The remainder must not be read");
       },
     });
-    // Only an already-known first property is visited before exhausting the
-    // budget. The serializer's property discovery must not eagerly read values.
     expect(encodeToolResult(candidate, 1000)).toMatchObject({
       ok: false,
       constraint: "receive-buffer",
@@ -163,7 +164,7 @@ describe("reserved single-string reply allowance", () => {
   });
 });
 
-describe("zero-allocation escaped JSON measurement parity", () => {
+describe("serialized fragment measurement parity", () => {
   fcIt.prop([fc.string({ unit: "binary-ascii" })])(
     "matches JSON.stringify and Buffer.byteLength across ASCII control and punctuation ranges",
     (sample) => {

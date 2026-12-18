@@ -100,6 +100,19 @@ it("rejects a bad magic and a bad header CRC", () => {
     expect(parsed.error.message).toContain("header CRC32 mismatch");
 });
 
+it("reports a short uImage header as truncated with its extent", () => {
+  const parsed = parseUImageHeaderFields(buildUImage().subarray(0, 12));
+  expect(parsed).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "UImageTruncatedFailure",
+      availableBytes: 12,
+      requiredBytes: UIMAGE_HEADER_SIZE,
+      message: "uImage header is truncated: 12 bytes, expected 64",
+    },
+  });
+});
+
 it("splits a multi-image size table and rejects malformed tables", () => {
   const parts = [Buffer.from("aaa"), Buffer.from("bbbbb")];
   const payload = buildMultiPayload(parts);
@@ -288,8 +301,6 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
 });
 
 it("splits a script image's size table like a multi image", async () => {
-  // mkimage writes the multi-file size table for scripts too, and U-Boot's
-  // `source` skips it: "scripts are just multi-image files with one component".
   const script = Buffer.from("setenv bootargs console=ttyS0\nbootz\n");
   const payload = buildMultiPayload([script]);
   const path = await writeCarrier(
@@ -333,8 +344,6 @@ it("fails closed on corrupt header CRC, truncation, and default-policy data CRC 
     [
       "truncated payload",
       buildUImage({ payload: Buffer.from("twelve-bytes") }).subarray(0, 70),
-      // The sentence names the reason the reader established: a payload that runs
-      // past the file is short, not structurally wrong.
       /^uImage is truncated:/u,
     ],
   ];

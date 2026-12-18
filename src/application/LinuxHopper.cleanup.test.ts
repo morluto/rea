@@ -53,7 +53,6 @@ for (const boundary of ["inspection", "installation-host"] as const)
       expect(attempts.get(earlierOwner)).toBe(3);
       if (boundary === "inspection") {
         const result = await inspectLinuxHopperLauncher(currentPath, {});
-        // Preserve the original inspection failure even after physical release.
         expect(result).toMatchObject({
           ok: false,
           error: { reason: "cleanup_failed" },

@@ -7,9 +7,9 @@ import {
   uf2File,
   uf2Image,
 } from "../../../../src/domain/firmware/uf2.fixture.js";
+import { buildUnityFs } from "../../../fixtures/unityfs.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** A ZIP whose central directory places its only member past the end of the file. */
 const zipMemberPastEof = (): Buffer => {
   const bytes = zipArchive([
     { name: "member.bin", data: "valid member bytes" },
@@ -20,7 +20,6 @@ const zipMemberPastEof = (): Buffer => {
   return bytes;
 };
 
-/** Two UF2 blocks that write different bytes to the same RP2040 address. */
 const conflictingUf2 = (): Buffer =>
   Buffer.from(
     uf2File([
@@ -98,6 +97,19 @@ const containerCases: readonly TargetFailureCase[] = [
     identity: false,
   },
   {
+    name: "unityfs-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildUnityFs([{ path: "data", data: "x" }]).subarray(0, 20),
+    facts: {
+      format: "unityfs",
+      offset: 0,
+      field: "header",
+      available_bytes: 20,
+      required_bytes: 41,
+    },
+    identity: false,
+  },
+  {
     name: "uf2-conflicting-rewrite",
     kind: "malformed",
     bytes: conflictingUf2,
@@ -110,11 +122,6 @@ const containerCases: readonly TargetFailureCase[] = [
   },
 ];
 
-/**
- * Container readers that inventory the selected file. Each refusal is the
- * selected target's failure, whichever member the reader was reading.
- * `inspect_artifact` reads the session's open target through MCP.
- */
 export default targetFailureReaders([
   { operation: "inspect_artifact", session: true, cases: containerCases },
 ]);

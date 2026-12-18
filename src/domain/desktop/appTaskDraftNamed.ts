@@ -41,7 +41,11 @@ import {
   diffNamedMembers,
   type DesktopStateDifference,
 } from "./stateChanges.js";
-import { pairMembers, pairedAtSeed } from "./memberPairing.js";
+import {
+  pairMembers,
+  pairedAtSeed,
+  withSeedPairingCache,
+} from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import {
   ARCHIVE,
@@ -50,16 +54,22 @@ import {
   type CheckTree,
 } from "./appTaskDraftTree.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
-/** Pointers without a listed descendant: a container listed with its members is suggested through them. */
-export const innermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => other.startsWith(`${pointer}/`)),
-  );
+export const innermost = (pointers: readonly string[]): readonly string[] => {
+  if (pointers.length < 2) return pointers.slice();
+  const parents = new Set<string>();
+  const listed = new Set(pointers);
+  for (const pointer of listed) {
+    for (const prefix of slashPrefixes(pointer)) {
+      if (listed.has(prefix)) parents.add(prefix);
+    }
+  }
+  return pointers.filter((pointer) => !parents.has(pointer));
+};
 
-/** Whether a check at a pointer is decided by name: no object or array reached by position, no array searched that the view may cut. */
 const byName = (view: JsonValue | null, pointer: string, tree: CheckTree) => {
   const located = locatePointer(
     view,
@@ -73,15 +83,9 @@ const byName = (view: JsonValue | null, pointer: string, tree: CheckTree) => {
   );
 };
 
-/** An element of REA's XML view, by its tag name, or undefined for any other value. */
 const elementName = (value: JsonValue | undefined): string | undefined =>
   isXmlElement(value) ? value.name : undefined;
 
-/**
- * A text node of an XML view holding only whitespace: what the XML reader
- * keeps of it is text, such as the space between two runs, but a check of it
- * alone would tie the edit to where the runs fall, so it gets none.
- */
 const isLayoutText = (
   tree: CheckTree,
   view: JsonValue | null,
@@ -93,7 +97,6 @@ const isLayoutText = (
   /\/children\/[^/]+$/u.test(pointer) &&
   tree.xml(view, pointer);
 
-/** The tags of elements a pointer reaches by position, which no attribute names alone among their siblings. */
 const positionalTags = (
   view: JsonValue | null,
   pointer: string,
@@ -113,22 +116,15 @@ const positionalTags = (
   });
 };
 
-/** Facts a file's notes rest on, gathered as the suggestions are filtered. */
 export interface NamedFacts {
-  /** Changes no check took because only position reaches them. */
   readonly positional: number;
-  /** The tags of the elements position alone reaches on their way. */
   readonly positionalTags: readonly string[];
-  /** Elements whose changed text no check took, because it was past the limit. */
   readonly long: readonly string[];
-  /** The changes the diff lists, and how many of them are noise. */
   readonly changes: number;
   readonly noise: number;
-  /** Suggested checks that are noise, kept because nothing else was. */
   readonly flagged: readonly string[];
 }
 
-/** A file's draft by named pointers: its suggested checks, values, guards and the facts its notes rest on. */
 export interface NamedDraft {
   readonly suggested: Suggestion[];
   readonly values: DraftValue[];
@@ -138,18 +134,14 @@ export interface NamedDraft {
   readonly notes?: readonly FileNote[];
 }
 
-/** Noise checks a document keeps when its change is nothing else, so an author still sees one. */
 const MAX_FLAGGED = 3;
-/** Guards a file's draft offers besides its count guard. */
 const MAX_GUARDS = 4;
 
-/** The draft's options: its limits, and whether the file is a document, which keeps fewer noise checks than the app's own state. */
 export interface NamedOptions {
   readonly limit: { readonly suggestions: number; readonly chars: number };
   readonly document: boolean;
 }
 
-/** What one pass over the named diff reads: the file, its ends, where checks go, the limits, the text checks already placed and noise. */
 interface CollectContext {
   readonly file: string;
   readonly ends: AddedContext["ends"];
@@ -162,15 +154,9 @@ interface CollectContext {
   readonly generatedReferences: string[];
 }
 
-/** Whether a check reads a pointer that is noise. */
 const isNoisy = (noise: CollectContext["noise"], check: Suggestion): boolean =>
   "pointer" in check && noise(check.pointer) !== undefined;
 
-/**
- * The checks a pass gathers, elements' apart from values', those that are
- * noise apart from the rest, each list at most the limit; and the changes it
- * left to position, `real` those that are no noise.
- */
 interface Collected {
   readonly context: CollectContext;
   readonly elements: Suggestion[];
@@ -184,7 +170,6 @@ interface Collected {
     real: number;
     readonly tags: Set<string>;
   };
-  /** Fields of an added record left unchecked because their text is past the limit. */
   readonly fieldLong: string[];
 }
 
@@ -194,7 +179,6 @@ const named = (
   pointer: string,
 ) => byName(view, pointer, context.tree);
 
-/** Count a change no check names because position alone reaches it; one a cut view rejects is the view's to explain. */
 const unnamed = (
   collected: Collected,
   view: JsonValue | null,
@@ -219,7 +203,6 @@ const unnamed = (
 const room = ({ context }: Collected, list: readonly Suggestion[]) =>
   list.length < context.limit.suggestions;
 
-/** Add checks to the elements' or values' list while it has room, those that are noise to their own list, so noise never takes the place of a check that is not. */
 const take = (
   collected: Collected,
   kind: "elements" | "values",
@@ -233,7 +216,6 @@ const take = (
   }
 };
 
-/** A check that a scalar, or an empty container, holds its final value. */
 const resolveEndValue = (
   tree: CheckTree,
   ends: AddedContext["ends"],
@@ -251,7 +233,6 @@ const equals = (
   const list =
     noise(pointer) === undefined ? collected.values : collected.noise.values;
   const before = resolveEndValue(tree, ends, "baseline", pointer);
-  // Text whose whitespace alone changed, as a formula moved to a line of its own, holds what the seed did.
   const relaid =
     typeof value === "string" &&
     typeof before === "string" &&
@@ -280,30 +261,21 @@ const equals = (
   )
     return;
   const check = valueEqualsCheck(file, pointer, value, before);
-  // A check that already passes at the seed tells nothing.
   if (!named(collected, ends.final, pointer))
     unnamed(collected, ends.final, pointer);
   else if (!passesOn(check, before)) take(collected, "values", [check]);
 };
 
-/**
- * Checks of an element added whole: a record only position names by its new
- * fields, beside any whole text; a list member by its own attributes and
- * those of the records of attributes it nests (`nestedRecordChecks`); any
- * other by its presence.
- */
 const elementChecks = (
   collected: Collected,
   pointer: string,
   value: JsonValue,
 ): void => {
   const { file, ends, texts, tree } = collected.context;
-  // A date the app stamps in parts is never a check.
   if (!isXmlElement(value) || inSplitDate(ends.final, pointer)) return;
   const added = {
     file,
     ends,
-    // Its checks read an element's text, which a cut view may lack.
     named: (view: JsonValue | null, at: string) =>
       named(collected, view, at) && !tree.leavesOut(view, at),
     chars: collected.context.limit.chars,
@@ -314,14 +286,12 @@ const elementChecks = (
   if (!named(collected, ends.final, `${pointer}/name`)) {
     const fields = fieldChecks(added, pointer, value);
     take(collected, "values", fields);
-    // Its new fields, checked at an ancestor, name it as well as text does.
     if (fields.length === 0 && !texts.covers(pointer))
       unnamed(collected, ends.final, pointer);
     return;
   }
   if (texts.covers(pointer) || !room(collected, collected.elements)) return;
   const records = recordChecks(added, pointer, value);
-  // Repeated unnamed fields, such as two `<field>` children, have no selector. Their text is the content check; the tag name is not.
   const own = [
     ...attributeChecks(added, pointer, value),
     ...(records.length > 0 ? records : fieldChecks(added, pointer, value)),
@@ -353,7 +323,6 @@ const elementChecks = (
   );
 };
 
-/** Checks of a value added whole: an element as `elementChecks` says, a container through its members, a scalar as it is. */
 const addedChecks = (
   collected: Collected,
   pointer: string,
@@ -391,11 +360,9 @@ const addedChecks = (
   } else if (isRecord(value) && Object.keys(value).length > 0)
     for (const [key, item] of Object.entries(value))
       addedChecks(collected, `${pointer}/${escapeJsonPointerToken(key)}`, item);
-  // A scalar, or an empty array or object, is checked as it is.
   else equals(collected, pointer, value);
 };
 
-/** A check that a value is gone, only where the entry still has a view to lack it in. */
 const removedCheck = (collected: Collected, pointer: string) => {
   const { file, ends, tree, texts } = collected.context;
   const before = resolveEndValue(tree, ends, "baseline", pointer);
@@ -416,16 +383,9 @@ const removedCheck = (collected: Collected, pointer: string) => {
   else unnamed(collected, ends.baseline, pointer);
 };
 
-/** The element a member pointer names at the seed: there, or, for one keyed by its new name as `renameKeys` keys it, the member it pairs with. */
 const atSeed = (ends: AddedContext["ends"], owner: string) =>
   resolvePointer(ends.baseline, owner, "xml") ?? pairedAtSeed(ends, owner);
 
-/**
- * A check that the identifier an element was renamed from names nothing at
- * the end, as a layer renamed from `Layer` that its `src` names: its tag
- * and old value, where that named the element alone at the seed. An element
- * its tag alone names gets none; the check of its identifier says as much.
- */
 const renamedFrom = (collected: Collected, pointer: string) => {
   const { file, ends, tree } = collected.context;
   const key = attributeKeyOf(pointer) ?? "";
@@ -457,7 +417,6 @@ const renamedFrom = (collected: Collected, pointer: string) => {
     take(collected, "values", [{ kind: "value_absent", file, pointer: at }]);
 };
 
-/** The checks one pass over the named diff suggests, with what it left out by position. */
 const collectChecks = (
   context: CollectContext,
   change: DesktopStateDifference,
@@ -483,7 +442,6 @@ const collectChecks = (
       !runs(pointer, ends.final)
     ) {
       equals(collected, pointer, resolveEndValue(tree, ends, "final", pointer));
-      // An id the app renumbered, or other noise, renamed nothing.
       if (context.noise(pointer) === undefined) renamedFrom(collected, pointer);
     }
   for (const pointer of change.removed.filter((at) => !runs(at, ends.baseline)))
@@ -491,7 +449,6 @@ const collectChecks = (
   return { ...collected, runs };
 };
 
-/** Only XML entries can contain elements and formatting runs. */
 const xmlChange = (
   change: DesktopStateDifference,
   ends: AddedContext["ends"],
@@ -503,18 +460,12 @@ const xmlChange = (
   removed: change.removed.filter((pointer) => tree.xml(ends.baseline, pointer)),
 });
 
-/**
- * Take the `attributeTextCheck` of each attribute that may hold runs of
- * text; whether a change at a pointer is one a check took reads: the text
- * attribute of an element in it, or a run holding that attribute added or
- * removed in it, not another of its attributes or elements.
- */
 const attributeTexts = (
   collected: Collected,
   change: DesktopStateDifference,
 ) => {
   const { file, ends, tree, limit } = collected.context;
-  const covered: { element: string; key: string }[] = [];
+  const covered = new Map<string, readonly string[]>();
   for (const { owner, key } of textAttributes(
     change,
     ends,
@@ -534,35 +485,15 @@ const attributeTexts = (
             key,
           )
         : undefined;
-    if (
-      found !== undefined &&
-      !covered.some(({ element }) => element === found.element)
-    ) {
-      covered.push({ element: found.element, key });
+    if (found !== undefined && !covered.has(found.element)) {
+      covered.set(found.element, [key]);
       take(collected, "elements", [found.check]);
     }
   }
   return readsText(covered);
 };
 
-/**
- * Checks by the selectors a keyed diff names members with, in an archive's
- * entries or an XML file: the whole text of each element whose text changed
- * first, then text kept in an attribute's runs (`attributeTextCheck`), then
- * elements added or removed whole, then values changed, added and removed,
- * then counts of lists whose members were added or removed (`draftCounts`).
- * An element added to a list is checked by its own attributes, a record only
- * position names by its new fields, a decimal by its number. A JSON value or
- * an entry added whole is checked through its members. Nothing goes through
- * an object or array by position. Noise (view state, renumbered ids,
- * volatile values, times, upkeep, layout) leaves the suggestions when anything
- * else changed, a change only position reaches included; when noise is all
- * there is, it stays, flagged: up to three in a document, as many as fit in
- * the app's own state, where a view setting may be the task. Beside them: the
- * values the change added, changed and removed, and guards that the rest
- * stays as it was, a count of the list an edit went through among them.
- */
-export const namedDraft = (
+const namedDraftWithin = (
   file: string,
   ends: AddedContext["ends"],
   tree: CheckTree,
@@ -653,7 +584,6 @@ export const namedDraft = (
     format: (view, pointer) => valueFormat(tree, view, pointer),
     referenceRoots: (view) => referenceRoots(tree, view),
   });
-  // The count guard sits outside the cap, so line and sibling guards never squeeze it out.
   const guards = edited
     ? [
         ...texts.guards,
@@ -689,7 +619,14 @@ export const namedDraft = (
   };
 };
 
-/** The facts a file's notes rest on: what position alone reached, text past the limit, how many changes are noise, and the noise checks kept. */
+export const namedDraft = (
+  file: string,
+  ends: AddedContext["ends"],
+  tree: CheckTree,
+  options: NamedOptions,
+): NamedDraft =>
+  withSeedPairingCache(() => namedDraftWithin(file, ends, tree, options));
+
 const factsOf = (
   checks: Collected,
   texts: WholeTextSuggestions,

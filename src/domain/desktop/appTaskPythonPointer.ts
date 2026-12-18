@@ -1,6 +1,5 @@
 import { MAX_INSIDE_STEPS } from "./viewSelector.js";
 
-/** The verifier's XML elements, pointers and selectors, kept equal to `viewPointer`'s; it relies on `INDEX`, `_trim` and `_collapse_whitespace`. */
 export const PYTHON_POINTER = String.raw`def _is_element(value) -> bool:
     return (isinstance(value, dict) and isinstance(value.get("name"), str) and isinstance(value.get("attributes"), dict)
             and isinstance(value.get("children"), list))

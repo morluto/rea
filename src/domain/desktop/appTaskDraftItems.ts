@@ -8,11 +8,9 @@ import {
   xmlParentPointer,
 } from "./viewPointer.js";
 
-/** The fewest characters of an item's text a check looks for, and the kept items a draft guards. */
 const MIN_TEXT = 3;
 const MAX_KEPT = 4;
 
-/** Whether a whole-text selector is stable and fits the draft's text limit. */
 const checkable = (text: string, chars: number): boolean =>
   text.length >= MIN_TEXT &&
   text.length <= chars &&
@@ -21,20 +19,74 @@ const checkable = (text: string, chars: number): boolean =>
 
 const NUMBER = /^-?\d+(?:\.\d+)?$/u;
 
-/** Whether an element holds a position of its own, numeric `x` and `y`. */
 const placed = (element: JsonValue | undefined) =>
   isXmlElement(element) &&
   ["x", "y"].every((key) => NUMBER.test(String(element.attributes[key] ?? "")));
 
-/** A run of a text element. Its `x` and `y` place that run; they do not make it a note of its own. */
 const TEXT_RUN = /^(?:tspan|span)$/iu;
 
-/**
- * Whether the element at a pointer is an item placed by its own position, as
- * Xournal++ places each `<text x="88.3" y="156.5">` note on a layer: it and a
- * like sibling hold numeric `x` and `y`. Each is then an item of its own,
- * however its tag names text, and never a run of the others' text.
- */
+interface SiblingTexts {
+  readonly text: string;
+  readonly index: number;
+  readonly element: JsonValue;
+}
+
+interface PlacedSiblings {
+  readonly placed: number;
+  readonly indexed: readonly (readonly [JsonValue, number])[];
+  readonly indices: Map<JsonValue, number>;
+  texts: readonly SiblingTexts[] | undefined;
+  textSet: ReadonlySet<string> | undefined;
+}
+
+const siblingCache = new WeakMap<
+  readonly JsonValue[],
+  Map<string, PlacedSiblings>
+>();
+
+const placedSiblingsOf = (
+  list: readonly JsonValue[],
+  name: string,
+): PlacedSiblings => {
+  let byName = siblingCache.get(list);
+  if (byName === undefined) {
+    byName = new Map();
+    siblingCache.set(list, byName);
+  }
+  const known = byName.get(name);
+  if (known !== undefined) return known;
+  const indexed: (readonly [JsonValue, number])[] = [];
+  const indices = new Map<JsonValue, number>();
+  let placedCount = 0;
+  for (const [index, sibling] of list.entries())
+    if (isXmlElement(sibling) && sibling.name === name) {
+      if (placed(sibling)) placedCount += 1;
+      indexed.push([sibling, index]);
+      if (!indices.has(sibling)) indices.set(sibling, index);
+    }
+  const result: PlacedSiblings = {
+    placed: placedCount,
+    indexed,
+    indices,
+    texts: undefined,
+    textSet: undefined,
+  };
+  byName.set(name, result);
+  return result;
+};
+
+const placedTexts = (siblings: PlacedSiblings): readonly SiblingTexts[] =>
+  (siblings.texts ??= siblings.indexed.map(([element, index]) => ({
+    text: collapseWhitespace(elementText(element)),
+    index,
+    element,
+  })));
+
+const EMPTY_TEXTS: ReadonlySet<string> = new Set();
+
+const siblingTextSet = (siblings: PlacedSiblings): ReadonlySet<string> =>
+  (siblings.textSet ??= new Set(placedTexts(siblings).map(({ text }) => text)));
+
 export const isPlacedItem = (
   view: JsonValue | null,
   pointer: string,
@@ -43,27 +95,16 @@ export const isPlacedItem = (
   const local = isXmlElement(element)
     ? (element.name.split(":").at(-1) ?? element.name)
     : "";
-  if (TEXT_RUN.test(local)) return false;
+  if (TEXT_RUN.test(local) || !isXmlElement(element) || !placed(element))
+    return false;
   const owner = xmlParentPointer(pointer);
   const list =
     owner === undefined
       ? undefined
       : resolvePointer(view, `${owner}/children`, "xml");
-  return (
-    isXmlElement(element) &&
-    placed(element) &&
-    Array.isArray(list) &&
-    list.some(
-      (item) =>
-        item !== element &&
-        isXmlElement(item) &&
-        item.name === element.name &&
-        placed(item),
-    )
-  );
+  return Array.isArray(list) && placedSiblingsOf(list, element.name).placed > 1;
 };
 
-/** What an item's check reads: a file's two ends, the pointer a check names an element by, and the longest text it compares. */
 export interface ItemContext {
   readonly file: string;
   readonly ends: {
@@ -74,24 +115,16 @@ export interface ItemContext {
   readonly chars: number;
 }
 
-/** The texts of the other members of a tag in a list, in a view, with their places. */
 const siblingTexts = (
   list: JsonValue | undefined,
   item: JsonValue & { readonly name: string },
 ) =>
-  (Array.isArray(list) ? list : []).flatMap((sibling, index) =>
-    sibling !== item && isXmlElement(sibling) && sibling.name === item.name
-      ? [{ text: collapseWhitespace(elementText(sibling)), index }]
-      : [],
-  );
+  !Array.isArray(list)
+    ? []
+    : placedTexts(placedSiblingsOf(list, item.name)).filter(
+        ({ element }) => element !== item,
+      );
 
-/**
- * The check of an item placed by its own position and added whole: a
- * count of items with its whole text on the element holding them, which holds
- * wherever the user places it, and guards of the text of up to four items
- * both ends hold, nearest first; undefined when that element is no check's,
- * or the text is short, a time, past the limit, or there at the seed.
- */
 export const placedItemCheck = (
   context: ItemContext,
   pointer: string,
@@ -119,10 +152,24 @@ export const placedItemCheck = (
     return undefined;
   const children = `${owner}/children`;
   const baseline = resolvePointer(ends.baseline, children, "xml");
-  const kept = new Set(siblingTexts(baseline, item).map(({ text }) => text));
+  const prior = Array.isArray(baseline)
+    ? placedSiblingsOf(baseline, item.name)
+    : undefined;
+  const kept =
+    prior === undefined
+      ? EMPTY_TEXTS
+      : prior.indices.has(item)
+        ? new Set(
+            placedTexts(prior)
+              .filter(({ element }) => element !== item)
+              .map(({ text }) => text),
+          )
+        : siblingTextSet(prior);
   if (kept.has(value)) return undefined;
   const list = resolvePointer(ends.final, children, "xml");
-  const here = Array.isArray(list) ? list.indexOf(item) : 0;
+  const here = Array.isArray(list)
+    ? (placedSiblingsOf(list, item.name).indices.get(item) ?? -1)
+    : 0;
   const textCheck = (text: string): DesktopTaskCheckInput => ({
     kind: "member_count",
     file,

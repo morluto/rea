@@ -196,7 +196,6 @@ const createComparison = (
   });
 };
 
-/** Authenticate sources once, group cooperatively, then publish the completed comparison. */
 export const compareStaticAndObservedEndpointsEvidence = async (
   rawInput: unknown,
   lookup?: EvidenceLookup,

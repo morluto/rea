@@ -33,6 +33,7 @@
       "outputs": ["dist/**"]
     },
     "typecheck": {
+      "passThroughEnv": ["REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS"],
       "inputs": [
         "package.json",
         "package-lock.json",
@@ -66,6 +67,7 @@
         "scripts/lib/generated-file.mjs",
         "scripts/lib/verifier-source-loader.mjs",
         "src/domain/skillManifest.ts",
+        "src/domain/safeNonNegativeInteger.ts",
         "src/domain/result.ts",
         ".agents/skills/reverse-engineer-anything/SKILL.md",
         "src/generatedPackageMetadata.ts"
