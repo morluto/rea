@@ -697,6 +697,17 @@ def build_translations(root, destination, finalize=None):
         print(f"Prepared {len(pages) * len(inventory)} reading pages in {len(inventory)} languages.")
         if finalize is not None:
             finalize(staging)
-        if destination.exists():
-            shutil.rmtree(destination)
-        staging.rename(destination)
+        has_previous = destination.exists()
+        if destination.is_symlink() or (has_previous and not destination.is_dir()):
+            raise NotADirectoryError(f"Website preview path {destination} must be a real directory")
+        if not has_previous:
+            staging.rename(destination)
+            return
+        previous = destination.with_name(Path(directory).name + "-previous")
+        destination.rename(previous)
+        try:
+            staging.rename(destination)
+        except OSError:
+            previous.rename(destination)
+            raise
+        shutil.rmtree(previous)
