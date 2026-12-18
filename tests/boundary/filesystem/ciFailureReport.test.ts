@@ -921,13 +921,19 @@ it("reads a full attempt through its final failed job and rejects inconsistent p
       jobs: [{ ...failed, name: "x".repeat(8 * 1024 * 1024 - 1024) }],
     }),
   ).rejects.toThrow(/job_list_too_large/u);
-  for (const last of [
-    { total_count: 101, jobs: [first[0]] },
-    { total_count: 101, jobs: [{ ...failed, run_attempt: 3 }] },
-    { total_count: 102, jobs: [failed] },
-    { total_count: 101, jobs: [] },
+  for (const { last, problem } of [
+    {
+      last: { total_count: 101, jobs: [first[0]] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      last: { total_count: 101, jobs: [{ ...failed, run_attempt: 3 }] },
+      problem: /different workflow run or attempt/u,
+    },
+    { last: { total_count: 102, jobs: [failed] }, problem: /total_count/u },
+    { last: { total_count: 101, jobs: [] }, problem: /total_count/u },
   ])
-    await expect(read(101, last)).rejects.toThrow();
+    await expect(read(101, last)).rejects.toThrow(problem);
 });
 
 it("rejects incomplete live job evidence after a collector miss", async () => {
