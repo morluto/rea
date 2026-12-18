@@ -6,6 +6,10 @@ on:
       - .github/workflows/real-jvm-class-identity.yml
       - tests/fixtures/jvm/Probe.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - src/artifacts/JvmMemberReader.ts
+      - src/domain/formatMetadata/jvmClassMetadata.ts
+      - src/domain/java/jvm*.ts
+      - tests/acceptance/applications/jvmMemberInspection.test.ts
   workflow_dispatch:
 
 permissions:
