@@ -48,6 +48,27 @@ Keep the declaration index and descriptor with the result. Follow
 is nonzero, inspect the unfiltered rows before concluding that a method is
 missing.
 
+## Keep MCP discovery small
+
+If your client uses [hot/cold discovery](../../reference/mcp-contracts.md#hotcold-catalog-discovery)
+and refreshes its tool list, load the tools for the next step together.
+When you already know the archive entry's occurrence ID, send this request
+to `discover_tools`.
+
+```json
+{ "names": ["extract_artifact", "inspect_jvm_members"] }
+```
+
+Refresh the list. Open the archive with `open_binary`, pass just that ID in
+`occurrence_ids` to `extract_artifact`, then open the returned class file.
+For a standalone class, load only `inspect_jvm_members`. If you need to find
+the entry first, add `inspect_artifact` and, for a retained inventory,
+`inspect_analysis_view` to the same request.
+
+Clients with a fixed tool list can use the [`session,artifact` families](../../reference/mcp-contracts.md#tool-family-advertising-scope)
+for extraction and method inspection. Include `application` for
+`inspect_analysis_view`. A narrower scope hides other tools on that connection.
+
 ## Generate a separate source view
 
 This optional example uses a local JDK 21 and
