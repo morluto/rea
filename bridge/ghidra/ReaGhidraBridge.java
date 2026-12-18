@@ -700,6 +700,22 @@ public final class ReaGhidraBridge extends HeadlessScript {
             method.equals("set_address_name") || method.equals("set_addresses_names");
     }
 
+    private record ProgramEdit(int transaction, boolean cleanAtStart) {}
+
+    private ProgramEdit beginProgramEdit(String description) {
+        boolean clean = currentProgram.getCurrentTransactionInfo() == null &&
+            currentProgram.getModificationNumber() == checkpointModification;
+        return new ProgramEdit(currentProgram.startTransaction(description), clean);
+    }
+
+    private void finishProgramEdit(ProgramEdit edit, boolean commit) {
+        currentProgram.endTransaction(edit.transaction(), commit);
+        // A rollback can advance Ghidra's modification number without changing the saved Program.
+        // Never absorb an earlier unsaved edit or a transaction that is still open.
+        if (!commit && edit.cleanAtStart() && currentProgram.getCurrentTransactionInfo() == null)
+            checkpointModification = currentProgram.getModificationNumber();
+    }
+
     private JsonObject checkpointProgram(JsonObject params, SessionDescriptor descriptor) throws Exception {
         requireKeys(params, Set.of("path", "force"));
         if (descriptor.readOnly())
@@ -2319,7 +2335,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         int signatureBound = callerCTextBound(
             params, "signature_max_utf16", DEFAULT_FUNCTION_SIGNATURE_UTF16, MAX_FUNCTION_SIGNATURE_UTF16);
         int parenthesisBound = callerParenthesisBound(params);
-        int transaction = currentProgram.startTransaction("REA function annotations");
+        ProgramEdit transaction = beginProgramEdit("REA function annotations");
         boolean commit = false;
         try {
             SignatureEdit signature = params.has("signature")
@@ -2371,7 +2387,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure("invalid_function_name", "Invalid function name at " + canonicalAddress(entry) + ": " + safeMessage(exception));
         }
         finally {
-            currentProgram.endTransaction(transaction, commit);
+            finishProgramEdit(transaction, commit);
             invalidateSymbolAndDecompilerCaches();
         }
     }
@@ -3224,7 +3240,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String declarations = requireText(params, "declarations");
         int lengthBound = callerCTextBound(
             params, "declarations_max_utf16", DEFAULT_TYPE_DECLARATIONS_UTF16, MAX_TYPE_DECLARATIONS_UTF16);
-        int transaction = currentProgram.startTransaction("REA data type definitions");
+        ProgramEdit transaction = beginProgramEdit("REA data type definitions");
         boolean commit = false;
         try {
             Map<DataType, Integer> emptyComposites = emptyCompositeLengths();
@@ -3323,7 +3339,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure(code, "Ghidra refused the declarations: " + safeMessage(exception));
         }
         finally {
-            currentProgram.endTransaction(transaction, commit);
+            finishProgramEdit(transaction, commit);
         }
     }
 
@@ -3909,7 +3925,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private String applyAddressName(AddressNameTarget target) {
         Address address = target.address();
-        int transaction = currentProgram.startTransaction("REA address name");
+        ProgramEdit transaction = beginProgramEdit("REA address name");
         boolean commit = false;
         try {
             Function function = currentProgram.getFunctionManager().getFunctionAt(address);
@@ -3933,7 +3949,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return "duplicate_name";
         }
         finally {
-            currentProgram.endTransaction(transaction, commit);
+            finishProgramEdit(transaction, commit);
         }
     }
 

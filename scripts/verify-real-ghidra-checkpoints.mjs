@@ -86,6 +86,20 @@ const connect = (environment = {}) =>
     name: "rea-ghidra-checkpoint-verifier",
     label: "checkpoint MCP connection",
   });
+
+async function rejectBrokenType(session) {
+  const error = requireMcpToolError(
+    await session.raw("define_native_data_types", {
+      declarations: "struct BrokenSurvey { ;",
+    }),
+  );
+  assert.equal(error.code, "invalid_request");
+  assert.equal(
+    error.details?.diagnostics?.remote_code,
+    "invalid_type_declarations",
+  );
+}
+
 let manifestPath;
 const manifest = async () => JSON.parse(await readFile(manifestPath, "utf8"));
 try {
@@ -241,10 +255,6 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
             procedure: "rea_checkpoint_leaf",
           });
           assert.match(JSON.stringify(shared), /value/);
-          await other.call("annotate_native_function", {
-            procedure: "rea_checkpoint_leaf",
-            comment: "REA checkpoint comment from the later session",
-          });
           await active.call("open_binary", {
             path: target,
             provider_id: "ghidra",
@@ -257,6 +267,18 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
             procedure: "rea_checkpoint_leaf",
             name: "rea_checkpoint_retained",
             comment: "REA checkpoint first comment",
+          });
+          await rejectBrokenType(active);
+          await rejectBrokenType(other);
+          await other.call("close_binary");
+          assert.deepEqual(await manifest(), initialManifest);
+          await other.call("open_binary", {
+            path: target,
+            provider_id: "ghidra",
+          });
+          await other.call("annotate_native_function", {
+            procedure: "rea_checkpoint_leaf",
+            comment: "REA checkpoint comment from the later session",
           });
           await active.call("close_binary");
           const published = await manifest();
