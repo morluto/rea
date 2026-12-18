@@ -1,7 +1,17 @@
-import { parse } from "@babel/parser";
-import { readFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+const runtimeEntries = {
+  mcp: { main: "main.js" },
+  "cli-runtime": {
+    cli: "cli.js",
+    cliOneShot: "cliOneShot.js",
+    cliBuiltinArguments: "cliBuiltinArguments.js",
+    cliResultOutput: "cli/cliResultOutput.js",
+    mcpDoctor: "mcpDoctor.js",
+  },
+};
 
 export const bundleRuntime = async (root) => {
   const compiledRoot = resolve(root, "dist");
@@ -13,22 +23,11 @@ export const bundleRuntime = async (root) => {
   const isMetadataModule = (id) =>
     isAbsolute(id) && recordedModules.has(resolve(id));
   const { rolldown, RUNTIME_MODULE_ID } = await import("rolldown");
+  const { parse } = await import("@babel/parser");
   const { imports = {} } = JSON.parse(
     await readFile(join(root, "package.json"), "utf8"),
   );
-  for (const [directory, entries] of [
-    ["mcp", { main: "main.js" }],
-    [
-      "cli-runtime",
-      {
-        cli: "cli.js",
-        cliOneShot: "cliOneShot.js",
-        cliBuiltinArguments: "cliBuiltinArguments.js",
-        cliResultOutput: "cli/cliResultOutput.js",
-        mcpDoctor: "mcpDoctor.js",
-      },
-    ],
-  ]) {
+  for (const [directory, entries] of Object.entries(runtimeEntries)) {
     const bundle = await rolldown({
       input: Object.fromEntries(
         Object.entries(entries).map(([name, path]) => [
@@ -129,8 +128,30 @@ export const bundleRuntime = async (root) => {
   }
 };
 
+const writeUnbundledRuntime = async (root) => {
+  const compiledRoot = resolve(root, "dist");
+  await Promise.all(
+    Object.values(runtimeEntries)
+      .flatMap((entries) => Object.values(entries))
+      .map((path) => access(join(compiledRoot, path))),
+  );
+  for (const [directory, entries] of Object.entries(runtimeEntries)) {
+    const output = join(compiledRoot, directory);
+    await mkdir(output, { recursive: true });
+    for (const [name, path] of Object.entries(entries)) {
+      await writeFile(
+        join(output, `${name}.js`),
+        `export * from ${JSON.stringify(`../${path}`)};\n`,
+      );
+    }
+  }
+};
+
 if (
   process.argv[1] !== undefined &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
-)
-  await bundleRuntime(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
+) {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  if (process.argv[2] === "--unbundled") await writeUnbundledRuntime(root);
+  else await bundleRuntime(root);
+}

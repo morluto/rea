@@ -1072,14 +1072,18 @@ build outputs or dependencies are copied into Android.
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading
 diagnostics; installation, compilation, Node, and Chromium run as Termux's app
-UID. The in-app script installs Termux's Android-linked Node distribution,
-checks its version against `.nvmrc`, pins npm from `packageManager`, runs
-`npm ci`, and builds with `build:termux`. Termux repository packages, including
-Chromium, are resolved at run time; their installed versions are logged.
+UID. The disposable emulator accepts the package maintainer's configuration
+files during the upgrade. The in-app script checks Termux's Android-linked
+Node.js against REA's supported versions and pins npm from
+`packageManager`. It runs `npm ci` and builds with `build:termux`. Termux
+supplies its own Node.js and Chromium packages. The job records the installed
+versions. Desktop development continues to use `.nvmrc`.
 
-The verifier leaves Playwright's cache environment overrides unset, requires
-a healthy public MCP doctor result, and captures URL plus DOM from a loopback
-HTTP fixture through `capture-browser-scenario`. It checks completed steps,
+The verifier leaves Playwright's cache environment overrides unset and runs
+MCP doctor and the Chromium capture independently. It uses Termux's
+`chromium-browser` launcher to capture URL plus DOM from a loopback HTTP
+fixture through `capture-browser-scenario`. It requires a healthy doctor
+result and checks completed browser steps,
 the exact URL, a DOM marker, and reported browser cleanup. This lane covers one
 Android emulator and Termux combination, not physical ARM devices, Electron,
 or the complete desktop browser suite. A workflow definition alone does not
