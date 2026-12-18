@@ -47,6 +47,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [UniFFI libraries](guides/native/uniffi-libraries.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
 - [Windows Prefetch files](guides/native/windows-prefetch.md)
+- [FlatBuffer containers](guides/native/flatbuffer.md)
 - [Binary hardening](binary-hardening.md)
 - [ELF note tables](elf-notes.md)
 - [ELF dependency tables](elf-dependencies.md)

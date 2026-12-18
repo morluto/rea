@@ -146,6 +146,7 @@ export const documentationSections = [
         "/windows-prefetch",
         "guides/native/",
       ),
+      guideAtRoute("FlatBuffer containers", "/flatbuffer", "guides/native/"),
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
