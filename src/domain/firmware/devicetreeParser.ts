@@ -6,6 +6,7 @@ import {
 } from "./devicetree.js";
 import {
   rejectMalformedBinary as malformed,
+  BinaryFormatFailure,
   BinaryReader,
 } from "../binaryContainer.js";
 import { knownCoverage } from "../coverageAccumulator.js";
@@ -79,7 +80,16 @@ export const parseDevicetree = (
   } = readDevicetreeHeader(bytes);
   const end = header.totalsize;
   if (end > bytes.length)
-    malformed("Invalid FDT header size or compatibility version");
+    throw new BinaryFormatFailure(
+      "truncated",
+      `FDT totalsize ${String(end)} exceeds the ${String(bytes.length)}-byte file`,
+      {
+        format: DEVICETREE_FORMAT,
+        offset: 0,
+        field: "totalsize",
+        extent: { availableBytes: bytes.length, requiredBytes: end },
+      },
+    );
   const reader = new BinaryReader(bytes, false, DEVICETREE_FORMAT);
   const u32 = (offset: number) => reader.u32(offset);
   let decodedBytes = 0;
