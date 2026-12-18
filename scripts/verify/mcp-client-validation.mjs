@@ -1,5 +1,9 @@
 import { stripTypeScriptTypes } from "node:module";
-import { callOpenAfterTypeArguments, tokenize } from "./source-tokens.mjs";
+import {
+  afterTypeArguments,
+  callOpenAfterTypeArguments,
+  tokenize,
+} from "./source-tokens.mjs";
 import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
 
 // Skips files that never name Client. Comments between `new`, `Client` and
@@ -106,19 +110,27 @@ const callNamesValidator = (source, tokens, open) => {
   return false;
 };
 
+const clientCallOpen = (tokens, start) => {
+  let identifier = start;
+  while (isPunct(tokens[identifier], "(")) identifier += 1;
+  if (tokens[identifier]?.kind !== "id" || tokens[identifier].text !== "Client")
+    return undefined;
+  let at = identifier + 1;
+  for (let opening = start; opening < identifier; opening += 1) {
+    at = afterTypeArguments(tokens, at);
+    if (!isPunct(tokens[at], ")")) return undefined;
+    at += 1;
+  }
+  return callOpenAfterTypeArguments(tokens, at);
+};
+
 export const countDefaultValidationClients = (content) => {
   if (!MENTIONS_CLIENT.test(content)) return 0;
   const { tokens } = tokenize(content);
   let count = 0;
   for (let index = 0; index + 2 < tokens.length; index += 1) {
-    if (
-      tokens[index].kind !== "id" ||
-      tokens[index].text !== "new" ||
-      tokens[index + 1].kind !== "id" ||
-      tokens[index + 1].text !== "Client"
-    )
-      continue;
-    const open = callOpenAfterTypeArguments(tokens, index + 2);
+    if (tokens[index].kind !== "id" || tokens[index].text !== "new") continue;
+    const open = clientCallOpen(tokens, index + 1);
     if (open !== undefined && !callNamesValidator(content, tokens, open))
       count += 1;
   }

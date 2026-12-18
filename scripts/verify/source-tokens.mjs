@@ -144,7 +144,7 @@ export const isMemberAccess = (token) =>
  * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
  * @param {number} start
  */
-export const callOpenAfterTypeArguments = (tokens, start) => {
+export const afterTypeArguments = (tokens, start) => {
   let at = start;
   if (tokens[at]?.kind === "punct" && tokens[at].text === "<") {
     let depth = 1;
@@ -158,6 +158,15 @@ export const callOpenAfterTypeArguments = (tokens, start) => {
       at += 1;
     }
   }
+  return at;
+};
+
+/**
+ * @param {readonly import("./source-tokens.d.mts").SourceToken[]} tokens
+ * @param {number} start
+ */
+export const callOpenAfterTypeArguments = (tokens, start) => {
+  const at = afterTypeArguments(tokens, start);
   return tokens[at]?.kind === "punct" && tokens[at].text === "("
     ? at
     : undefined;
