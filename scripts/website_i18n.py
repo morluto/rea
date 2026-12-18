@@ -599,7 +599,13 @@ def replace_language_markup(source, root, relative, code, available, suggestions
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions)
     document = LanguageDocument(source)
-    picker = next(node for node in document.nodes if node.tag == "details" and node.attrs.get("class") == "language-picker")
+    pickers = [
+        node for node in document.nodes
+        if node.tag == "details" and "language-picker" in (node.attrs.get("class") or "").split()
+    ]
+    if len(pickers) != 1:
+        raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
+    picker = pickers[0]
     edits = [(picker.start, picker.end, selector)]
     if head_content:
         head = next(node for node in document.nodes if node.tag == "head")
