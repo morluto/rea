@@ -5,6 +5,7 @@ import {
   type ArtifactFormatId,
 } from "../domain/artifactGraph.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
 import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPayload.js";
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
@@ -41,6 +42,11 @@ import {
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
+import {
+  isNuitkaAdmission,
+  type NuitkaAdmission,
+} from "./nuitka/NuitkaAdmission.js";
+import { NuitkaArtifactReader } from "./nuitka/NuitkaArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
@@ -131,7 +137,10 @@ export interface FormatDescriptor {
   readonly absentInventory: AbsentInventory;
   readonly readerLimitation?: string;
   readonly createReader?:
-    | ((path: string, options: ArtifactReaderConstruction) => ArtifactReader)
+    | ((
+        path: string,
+        options: ArtifactReaderConstruction,
+      ) => ArtifactReader | undefined)
     | undefined;
 }
 
@@ -179,6 +188,10 @@ function admittedAs(
   options: ArtifactReaderConstruction,
 ): EspFlashAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
+  kind: "nuitka",
+  options: ArtifactReaderConstruction,
+): NuitkaAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
   kind: string,
   options: ArtifactReaderConstruction,
 ): ArtifactReaderAdmission | ReturnType<typeof sourceOf> {
@@ -203,7 +216,7 @@ type FormatCapabilities = Omit<FormatDescriptor, "id" | "createReader">;
 type ReaderFn = (
   path: string,
   options: ArtifactReaderConstruction,
-) => ArtifactReader;
+) => ArtifactReader | undefined;
 
 const withReader = <Id extends ArtifactFormatId>(
   id: Id,
@@ -748,6 +761,25 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.node_sea,
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  nuitka: container("nuitka", {
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Nuitka inventory requires a classifier admission carrying validated structure facts. The admitted reader lists only the members declared by the confirmed KAX/KAY payload; traversal coverage stays unknown beyond those declarations, and nothing is executed.",
+    createReader: (path, options) => {
+      const admission = options.admission;
+      return isNuitkaAdmission(admission)
+        ? new NuitkaArtifactReader(
+            path,
+            admission,
+            options.readerLimits?.nuitka ??
+              resolveArtifactReaderLimits().nuitka,
+            options.integrity,
+          )
+        : undefined;
+    },
   }),
   "intel-hex": container("intel-hex", {
     ...EXTRACTABLE_ROLE_CONTAINER,
