@@ -778,7 +778,14 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
   const consequent = "tests/windows-consequent.test.ts";
   const alternate = "tests/windows-alternate.test.ts";
   const shortCircuit = "tests/windows-short-circuit.test.ts";
-  const windowsFiles = [windows, consequent, alternate, shortCircuit];
+  const windowsEach = "tests/windows-each.test.ts";
+  const windowsFiles = [
+    windows,
+    consequent,
+    alternate,
+    shortCircuit,
+    windowsEach,
+  ];
   const optional = "tests/optional-suite.test.ts";
   const conditional = "tests/conditional-registration.test.ts";
   const disabled = "tests/disabled-by-option.test.ts";
@@ -809,6 +816,15 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
       join(root, file),
       'describe("Windows", () => { ' + registration + " });",
     );
+  await writeFile(
+    join(root, windowsEach),
+    [
+      'describe.each(["attached", "headless"] as const)("Windows %s", () => {',
+      '  it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+      "});",
+      "",
+    ].join("\n"),
+  );
   await writeFile(
     join(root, optional),
     [

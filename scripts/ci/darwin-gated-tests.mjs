@@ -217,17 +217,28 @@ const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
 const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
+const unconditionalSuiteModifiers = new Set(["each", "for"]);
+
+const isUnconditionalSuiteCallee = (callee) => {
+  if (callee.type === "Identifier")
+    return unconditionalSuiteCallbacks.has(callee.name);
+  if (callee.type !== "CallExpression") return false;
+  const modifier = callee.callee;
+  return (
+    modifier.type === "MemberExpression" &&
+    !modifier.computed &&
+    modifier.object.type === "Identifier" &&
+    unconditionalSuiteCallbacks.has(modifier.object.name) &&
+    modifier.property.type === "Identifier" &&
+    unconditionalSuiteModifiers.has(modifier.property.name)
+  );
+};
 
 const isUnconditionalSuiteCallback = (path) => {
   if (!path.isFunction()) return false;
   const call = path.parentPath;
   if (!call.isCallExpression()) return false;
-  const { callee } = call.node;
-  if (
-    callee.type !== "Identifier" ||
-    !unconditionalSuiteCallbacks.has(callee.name)
-  )
-    return false;
+  if (!isUnconditionalSuiteCallee(call.node.callee)) return false;
   const [, second, third] = call.get("arguments");
   if (second === path) return third === undefined || third.isNumericLiteral();
   if (third !== path || !second.isObjectExpression()) return false;
