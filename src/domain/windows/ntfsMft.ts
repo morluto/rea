@@ -185,30 +185,35 @@ type UpdateSequenceDeclaration = {
 const mftReader = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, "ntfs-mft");
 
+const readUpdateSequenceDeclaration = (
+  reader: BinaryReader,
+): UpdateSequenceDeclaration => ({
+  offset: reader.u16(RECORD_HEADER.updateSequenceOffset),
+  entries: reader.u16(RECORD_HEADER.updateSequenceCount),
+});
+
 const readRecordDeclarations = (reader: BinaryReader) => ({
   totalBytes: reader.u32(RECORD_HEADER.totalBytes),
-  updateSequence: {
-    offset: reader.u16(RECORD_HEADER.updateSequenceOffset),
-    entries: reader.u16(RECORD_HEADER.updateSequenceCount),
-  } satisfies UpdateSequenceDeclaration,
+  updateSequence: readUpdateSequenceDeclaration(reader),
 });
 
 export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
   if (
-    prefix.length < RECORD_HEADER.totalBytes + 4 ||
+    prefix.length < RECORD_HEADER.updateSequenceCount + 2 ||
     !hasMftFileRecordSignature(prefix)
   )
     return false;
-  const { totalBytes, updateSequence } = readRecordDeclarations(
-    mftReader(prefix),
-  );
-  return (
-    isRecordSize(totalBytes) ||
-    updateSequenceArrayFits(
-      updateSequence.offset,
-      updateSequence.entries,
-      MFT_DEFAULT_RECORD_BYTES / FIXUP_SECTOR_BYTES,
-    )
+  const reader = mftReader(prefix);
+  if (
+    prefix.length >= RECORD_HEADER.totalBytes + 4 &&
+    isRecordSize(reader.u32(RECORD_HEADER.totalBytes))
+  )
+    return true;
+  const { offset, entries } = readUpdateSequenceDeclaration(reader);
+  return updateSequenceArrayFits(
+    offset,
+    entries,
+    MFT_DEFAULT_RECORD_BYTES / FIXUP_SECTOR_BYTES,
   );
 };
 

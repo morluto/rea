@@ -520,17 +520,23 @@ describe("parseMftIndex refusals and limits", () => {
     });
   });
 
-  it("recognizes a truncated FILE-signed stream as ntfs-mft", () => {
-    const bytes = Buffer.from(recordOf().subarray(0, 32));
-    expect(hasMftFileRecordHeader(bytes)).toBe(true);
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes,
-        fileSize: bytes.length,
-        espFlashLayout: false,
-      }),
-    ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
-  });
+  it.each([
+    { length: 8, usaEntries: 3 },
+    { length: 31, usaEntries: 3 },
+    { length: 32, usaEntries: 0 },
+  ])(
+    "recognizes a $length-byte record prefix from an available declaration",
+    ({ length, usaEntries }) => {
+      const bytes = Buffer.from(recordOf({ usaEntries }).subarray(0, length));
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    },
+  );
 
   it.each(["FILE", "FILE NOT FOUND", "FILE NOT FOUND: no matching file"])(
     "does not recognize plain text starting with FILE as ntfs-mft (%s)",
