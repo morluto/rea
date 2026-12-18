@@ -864,6 +864,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs one header region"):
                 WEBSITE.sync_pages(root)
 
+    def test_template_metadata_cannot_hide_a_published_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guide.html"
+            page.write_text('<html><head><template><template><title>Sample</title></template>'
+                            '<meta name="robots" content="noindex"></template><title>Guide</title>'
+                            '</head><body>Guide</body></html>')
+            (_, _, metadata), = WEBSITE.indexable_pages(site)
+            self.assertEqual(metadata.titles, ["Guide"])
+            page.write_text('<html><head><template></template><meta name="robots" content="noindex">'
+                            '</head><body>Draft</body></html>')
+            self.assertEqual(list(WEBSITE.indexable_pages(site)), [])
+
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
             with (

@@ -248,12 +248,17 @@ class HeadTitleParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.in_head = False
+        self.template_depth = 0
         self.in_title = False
         self.titles = []
         self.head_end_position = None
         self.body_end_position = None
 
     def handle_starttag(self, tag, attrs):
+        if tag == "template":
+            self.template_depth += 1
+        if self.template_depth:
+            return
         if tag == "head":
             self.in_head = True
         if self.in_head and tag == "title":
@@ -261,6 +266,10 @@ class HeadTitleParser(HTMLParser):
             self.titles.append("")
 
     def handle_endtag(self, tag):
+        if self.template_depth:
+            if tag == "template":
+                self.template_depth -= 1
+            return
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
         if tag == "head":
@@ -312,7 +321,7 @@ class PageMetadata(HeadTitleParser):
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
-        if not self.in_head:
+        if self.template_depth or not self.in_head:
             return
         if tag == "meta":
             attributes = dict(attrs)
