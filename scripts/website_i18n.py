@@ -714,6 +714,11 @@ def build_translations(root, destination, finalize=None):
     template = extract_catalogs(root, check=True)
     inventory = languages(root)
     pages = reading_pages(site)
+    for language in inventory[1:]:
+        for path in pages:
+            route = localized_path(path.relative_to(site), language["code"])
+            if (site / route).exists():
+                raise ValueError(f"Translated page would overwrite website/public/{route.as_posix()}")
     catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in inventory[1:]}
     units = list(runtime_units(root))
     runtime_labels = {path: read_runtime(root, path, units=units) for path in pages}

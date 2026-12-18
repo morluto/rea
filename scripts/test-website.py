@@ -1506,6 +1506,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 result = (site / "ar/faq/index.html").read_text()
                 self.assertIn(f'<aside class="container translation-notice" {attributes}>', result)
 
+    def test_localized_route_collision_preserves_previous_site(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            (public / "fr").mkdir(parents=True)
+            (public / "index.html").write_text("<main>Home</main>")
+            (public / "fr/index.html").write_text('<meta name="robots" content="noindex">Reserved')
+            destination = root / "website/_site"
+            destination.mkdir()
+            (destination / "index.html").write_text("Previous")
+            with (
+                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
+                patch.object(website_i18n, "replace_language_markup", return_value="Home"),
+                patch.object(website_i18n, "render_fallback", return_value="Fallback"),
+                self.assertRaisesRegex(ValueError, "fr/index.html"),
+            ):
+                build_translations(root, destination)
+            self.assertEqual((destination / "index.html").read_text(), "Previous")
+
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
