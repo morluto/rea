@@ -509,7 +509,15 @@ function matchExplicitPullAssociation(run, pull) {
   const associations = Array.isArray(run.pull_requests)
     ? run.pull_requests
     : [];
-  if (associations.length === 0) return "absent";
+  if (associations.length === 0) {
+    if (!sameHeadRepositoryAndRef(run, pull)) return "other";
+    if (
+      parseGitHubTimestamp(run.created_at) <
+      parseGitHubTimestamp(pull.createdAt)
+    )
+      return "other";
+    return "absent";
+  }
   const matchingNumber = associations.filter(
     (item) => item?.number === pull.number,
   );

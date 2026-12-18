@@ -323,6 +323,31 @@ it("scans target-branch PRs through public gh GET requests and writes JSON and M
   expect(markdown).toContain("completed_failure");
 });
 
+it.each([
+  ["2026-10-13T17:59:59Z", "missing"],
+  ["2026-10-13T18:00:00Z", "completed_success"],
+  ["2026-10-13T18:00:01Z", "completed_success"],
+])(
+  "checks original run creation at %s before reusing a branch and commit",
+  async (created, expected) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        workflow_runs: [
+          run({
+            head_branch: "feature-62",
+            created_at: created,
+            run_attempt: 2,
+            run_started_at: "2026-10-13T19:00:00Z",
+          }),
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci.category).toBe(expected);
+  },
+);
+
 it("counts older open PRs when deciding whether a branch/ref fallback is unique", async () => {
   const olderPull = rawPull(63, {
     created_at: "2026-09-01T00:00:00Z",
@@ -341,6 +366,7 @@ it("counts older open PRs when deciding whether a branch/ref fallback is unique"
         workflow_runs: [
           run({
             head_branch: "shared-feature",
+            created_at: currentPull.created_at,
             pull_requests: [],
           }),
         ],
@@ -487,7 +513,14 @@ it.each([
       if (endpoint.includes("/pulls?")) return [rawPull(63)];
       if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
         return {
-          workflow_runs: hasRun ? [run({ head_branch: "feature-63" })] : [],
+          workflow_runs: hasRun
+            ? [
+                run({
+                  head_branch: "feature-63",
+                  created_at: rawPull(63).created_at,
+                }),
+              ]
+            : [],
         };
       return rawPull(63, { mergeable: true, ...change });
     });
@@ -1213,6 +1246,7 @@ it.each([
         workflow_runs: Array.from({ length: 100 }, (_, index) =>
           run({
             id: duplicate && index === 99 ? 2 : offset + index + 1,
+            created_at: "2026-10-13T19:00:00Z",
             head_branch: offset + index === 0 ? "feature-62" : "other",
           }),
         ),
