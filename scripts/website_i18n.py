@@ -469,12 +469,16 @@ def replace_attribute(raw, name, value):
 def apply_edits(source, edits):
     """Apply non-overlapping spans from the end, preserving untouched evidence byte-for-byte."""
     end = len(source)
+    parts = []
     for start, stop, replacement in sorted(edits, reverse=True):
+        if not 0 <= start <= stop <= len(source):
+            raise ValueError("Invalid translation span")
         if stop > end:
             raise ValueError("Overlapping translation spans")
-        source = source[:start] + replacement + source[stop:]
+        parts.extend((source[stop:end], replacement))
         end = start
-    return source
+    parts.append(source[:end])
+    return "".join(reversed(parts))
 
 
 def render_prose(source, relative, messages):

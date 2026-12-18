@@ -826,6 +826,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
 
+    def test_span_edits_keep_original_offsets_and_reject_invalid_ranges(self):
+        from website_i18n import apply_edits
+
+        self.assertEqual(apply_edits("α beta γ", [(7, 8, "end"), (2, 6, "B")]), "α B end")
+        for edits in ([(-1, 1, "")], [(2, 1, "")], [(0, 2, ""), (1, 3, "")]):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                apply_edits("abc", edits)
+
     def test_language_switcher_preserves_encoded_paths_under_both_site_prefixes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
