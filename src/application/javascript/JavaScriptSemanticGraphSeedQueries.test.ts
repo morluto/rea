@@ -64,3 +64,59 @@ it("keeps resolved property seeds on their slot without duplicating access occur
     graph.nodes.find(({ node_id }) => node_id === trace.seed_node_ids[0])?.kind,
   ).toBe("property-slot");
 });
+
+it("matches a numeric literal seed by value whatever the source spelling", () => {
+  const graph = graphForJavaScript(
+    "function tick() {} setInterval(tick, 3e4);",
+  );
+  const trace = (value: number | string) =>
+    queryJavaScriptSemanticGraph(
+      graph,
+      javaScriptSemanticQueryInputSchema.parse({
+        seed: { kind: "literal", value },
+        direction: "forward-influence",
+      }),
+    );
+  expect(trace(30000).seed_node_ids.length).toBeGreaterThan(0);
+  const text = trace("30000");
+  expect(text.seed_node_ids).toEqual([]);
+  expect(text.limitations).toContainEqual(
+    expect.stringContaining("pass value 30000"),
+  );
+  expect(
+    trace("lineWidth").limitations.some((line) =>
+      line.includes("String seeds match string literals only"),
+    ),
+  ).toBe(false);
+});
+
+it("says that an unmatched seed can lie past a node retention ceiling", () => {
+  const source = Array.from(
+    { length: 40 },
+    (_, index) =>
+      `const value${String(index)} = { width: ${String(index)} }.width;`,
+  ).join("\n");
+  const query = javaScriptSemanticQueryInputSchema.parse({
+    seed: { kind: "property", name: "absent" },
+    direction: "forward-influence",
+  });
+  const truncated = queryJavaScriptSemanticGraph(
+    graphForJavaScript(source, undefined, { fileNodes: 8 }),
+    query,
+  );
+  expect(truncated.seed_node_ids).toEqual([]);
+  expect(truncated.status).toBe("partial");
+  expect(truncated.limitations).toContainEqual(
+    expect.stringContaining(
+      "No seed matched, and semantic node retention stopped at max_semantic_nodes_per_file 8",
+    ),
+  );
+
+  const complete = queryJavaScriptSemanticGraph(
+    graphForJavaScript(source),
+    query,
+  );
+  expect(
+    complete.limitations.some((line) => line.startsWith("No seed matched")),
+  ).toBe(false);
+});

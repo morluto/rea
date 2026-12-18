@@ -1,10 +1,14 @@
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import type { JavaScriptSemanticGraphUnknown } from "./javascriptSemanticGraphSchemas.js";
-import type { JavaScriptSemanticQueryResult } from "./javascriptSemanticQuerySchemas.js";
+import type {
+  JavaScriptSemanticQueryInput,
+  JavaScriptSemanticQueryResult,
+} from "./javascriptSemanticQuerySchemas.js";
 
 export interface JavaScriptSemanticQueryAssessmentInput {
   readonly graph: JavaScriptSemanticGraph;
+  readonly seed: JavaScriptSemanticQueryInput["seed"];
   readonly totalSeeds: number;
   readonly expectedMatches: number;
   readonly hasExpectation: boolean;
@@ -71,4 +75,43 @@ const queryLimitations = (
       : [
           "Candidate relations remain ambiguous and do not establish a resolved semantic path.",
         ]),
+    ...(input.totalSeeds === 0 ? unmatchedSeedLimitations(input) : []),
   ]);
+
+const SEMANTIC_NODE_RETENTION_PARAMETERS = new Set([
+  "max_semantic_nodes",
+  "max_semantic_nodes_per_file",
+]);
+
+const NUMERIC_LITERAL_TEXT =
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$|^0[xX][\da-fA-F]+$|^0[oO][0-7]+$|^0[bB][01]+$/u;
+
+const unmatchedSeedLimitations = (
+  input: JavaScriptSemanticQueryAssessmentInput,
+): string[] => {
+  const reached = (input.graph.coverage.controls ?? []).filter(
+    ({ parameter }) => SEMANTIC_NODE_RETENTION_PARAMETERS.has(parameter),
+  );
+  const settings = reached
+    .map(
+      ({ parameter, effective_value }) =>
+        `${parameter} ${String(effective_value)}`,
+    )
+    .join(" and ");
+  const parameters = reached.map(({ parameter }) => parameter).join(" and ");
+  const seed = input.seed;
+  return [
+    ...(reached.length === 0
+      ? []
+      : [
+          `No seed matched, and semantic node retention stopped at ${settings}, so a matching node can be in the omitted part of the analyzed sources; this result does not show absence. Raise ${parameters} on the next analyze_javascript_application call (coverage.controls of the application Evidence lists the bounds), then trace the new Evidence.`,
+        ]),
+    ...(seed.kind === "literal" &&
+    typeof seed.value === "string" &&
+    NUMERIC_LITERAL_TEXT.test(seed.value.trim())
+      ? [
+          `The literal seed is the string ${JSON.stringify(seed.value)}. String seeds match string literals only; numeric literals match a JSON number by value, so pass value ${String(Number(seed.value))}, which matches that number in any source spelling such as an exponent or hexadecimal form.`,
+        ]
+      : []),
+  ];
+};
