@@ -222,6 +222,16 @@ it("describes inspect_devicetree's omitted detail as budgeted delivery", () => {
   );
 });
 
+it("describes inspect_labview_artifact's retained summary and withheld-summary recovery", () => {
+  const description = toolContract("inspect_labview_artifact").description;
+  expect(description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
+  );
+  expect(description).toContain(
+    "return a retained summary when it fits and can be retained, or paging instructions",
+  );
+});
+
 it("describes inspect_dart_aot's retained summary and withheld-summary recovery", () => {
   const description = toolContract("inspect_dart_aot").description;
   expect(description).toContain(

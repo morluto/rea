@@ -55,11 +55,21 @@ blocks a source `.vi` carries.
 
 ## Delivery
 
-`detail: "complete"` returns the whole block inventory inline. With
-`detail: "summary"`, or with `detail` omitted when the complete result would
-exceed the agent result budget, the reply carries the container, version and
-heap facts with block and section counts. The complete inventory stays in
-retained Evidence. Page it with `inspect_analysis_view` kind
+`inspect_labview_artifact` is an agent-budget operation. On an MCP server that
+retains Evidence and offers `inspect_analysis_view`, with `detail` omitted,
+complete Evidence is returned inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger results, the server returns a retained summary when it fits and can
+be retained; follow `delivery.next` to page the retained Evidence. When the
+summary is withheld, MCP returns `resource_constraint` with the paging call
+under `details.reported_limits.agent_budget.next`; the complete Evidence stays
+retained, so page it instead of rerunning the inspection. Other MCP sessions
+return complete Evidence within the transport limit.
+
+`detail: "complete"` returns the whole block inventory inline, subject to the
+MCP transport limit. With `detail: "summary"`, the reply carries the container,
+version and heap facts with block and section counts. The complete inventory
+stays in retained Evidence. Page it with `inspect_analysis_view` kind
 `labview-artifact`, collection `blocks` or `sections` (optionally filtered to one
 four-character `block`), or read it whole with kind `evidence-json`. The CLI
 takes `--detail` and `--evidence_output` the same way.
