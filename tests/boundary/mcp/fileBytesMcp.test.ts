@@ -107,3 +107,25 @@ it("reads windows of an unrecognized file, pages to the end and refuses stale or
     details: { issues: [{ path: ["length"] }] },
   });
 });
+
+it.each([0x22, 0x5c])(
+  "returns a maximum window of escaped byte %i within the response budget",
+  async (fill) => {
+    const root = await createTestTempDirectory("rea-file-bytes-mcp-");
+    const path = join(root, "escaped.dat");
+    await writeFile(path, Buffer.alloc(MAX_FILE_BYTES_WINDOW, fill));
+    const { client } = await connect();
+    const response = await client.callTool({
+      name: "read_file_bytes",
+      arguments: { path, length: MAX_FILE_BYTES_WINDOW },
+    });
+    expect(response.isError).not.toBe(true);
+    const bytes = fileBytesSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(bytes.window.length).toBe(MAX_FILE_BYTES_WINDOW);
+    expect(bytes.ascii).toBe(
+      String.fromCharCode(fill).repeat(MAX_FILE_BYTES_WINDOW),
+    );
+  },
+);
