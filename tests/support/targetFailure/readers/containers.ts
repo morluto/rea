@@ -62,6 +62,19 @@ const iso9660ExtentCutOff = (): Buffer => {
 
 const containerCases: readonly TargetFailureCase[] = [
   {
+    name: "android-sparse-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildAndroidSparseImage({ blockSize: 4 }).subarray(0, 20),
+    facts: {
+      format: "android-sparse-image",
+      offset: 0,
+      field: "sparse_header",
+      available_bytes: 20,
+      required_bytes: 28,
+    },
+    identity: false,
+  },
+  {
     name: "iso9660-directory-cycle",
     kind: "malformed",
     bytes: iso9660DirectoryCycle,
@@ -107,19 +120,6 @@ const containerCases: readonly TargetFailureCase[] = [
       field: "header",
       available_bytes: 20,
       required_bytes: 41,
-    },
-    identity: false,
-  },
-  {
-    name: "android-sparse-header-cut-short",
-    kind: "truncated",
-    bytes: () => buildAndroidSparseImage({ blockSize: 4 }).subarray(0, 20),
-    facts: {
-      format: "android-sparse-image",
-      offset: 0,
-      field: "sparse_header",
-      available_bytes: 20,
-      required_bytes: 28,
     },
     identity: false,
   },
