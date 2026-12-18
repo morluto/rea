@@ -219,8 +219,8 @@ def authored_markdown(root):
     """Discover website documentation while excluding local environments and vendors."""
     site = root / "website"
     return [
-        path for path in sorted(site.rglob("*.md"))
-        if not any(part.startswith(".") or part in ("node_modules", "__pycache__")
+        path for path in sorted(site.rglob("*.[mM][dD]"))
+        if path.is_file() and not any(part.startswith(".") or part in ("node_modules", "__pycache__")
                    for part in path.relative_to(site).parts)
         and "_site" not in path.relative_to(site).parts
     ]
