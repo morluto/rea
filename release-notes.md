@@ -718,6 +718,7 @@
 * **website:** redirect the bare local preview prefix ([#19577](https://github.com/morluto/rea/issues/19577)) ([a798d6d](https://github.com/morluto/rea/commit/a798d6d3967ffb89831bc6442006ba19f36233dd))
 * **website:** reserve generated Markdown heading anchors ([#15805](https://github.com/morluto/rea/issues/15805)) ([4a5d451](https://github.com/morluto/rea/commit/4a5d4514694bc8ce94233355277b1f636a96ad71))
 * **website:** respect explicit browser script preferences ([#19645](https://github.com/morluto/rea/issues/19645)) ([6e0c5ef](https://github.com/morluto/rea/commit/6e0c5ef5a63d80c035fe2b4c30a40e774fb63dc2))
+* **website:** restore focus after dismissing the language suggestion ([#20697](https://github.com/morluto/rea/issues/20697)) ([0bde1bf](https://github.com/morluto/rea/commit/0bde1bf87b2c8a88b85ac6ce9b55296a2dda9ce1))
 * **website:** translate the Roman Urdu Contributors label ([#18520](https://github.com/morluto/rea/issues/18520)) ([fea7429](https://github.com/morluto/rea/commit/fea74290c9d19bccdea4dce8f017e4de95155aa6))
 * **website:** use portable source paths in link reports ([#15804](https://github.com/morluto/rea/issues/15804)) ([80695c2](https://github.com/morluto/rea/commit/80695c2913edb54f58de76211f0c0ae55149587e))
 * **windows:** forward snapshot cancellation to pending native copies ([#19790](https://github.com/morluto/rea/issues/19790)) ([10f6b08](https://github.com/morluto/rea/commit/10f6b0895f0e84c3fbb49b8fc5f65f639dd011e1))
