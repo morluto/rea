@@ -648,6 +648,31 @@ it.for([
   },
 );
 
+it.for([
+  [portableTest, false],
+  [macOSTest, true],
+] as const)(
+  "uses test gates to select macOS for a Lua parser change: %j",
+  async ([body, apple]) => {
+    const { directory } = await fixture();
+    const source = "src/domain/luaBytecode.ts";
+    const test = "src/artifacts/LuaBytecodeArtifactReader.test.ts";
+    await change(
+      directory,
+      [test],
+      'import "../domain/luaBytecode.js";\n' + body,
+    );
+    const base = await change(directory, [source]);
+    const head = await change(directory, [source], "changed\n");
+    expect(await classify(directory, base, head)).toMatchObject({
+      apple,
+      confirmAppleTests: apple,
+      runtime: true,
+      testSelection: { mode: "selected", files: [test] },
+    });
+  },
+);
+
 it("selects only affected Windows candidates from a mixed test plan", async () => {
   const { directory } = await fixture();
   const source = "src/example/WindowsProbe.ts";
