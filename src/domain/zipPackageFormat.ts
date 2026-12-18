@@ -215,13 +215,13 @@ export const hasTrailingZipArchive = async (
   return false;
 };
 
-export const zipPackageFormatForPath = (
-  path: string,
-): ZipPackageFormat | undefined => {
+type ZipPackageName = ZipPackageFormat | "aar" | "aab";
+const zipPackageName = (path: string): ZipPackageName | undefined => {
   const lower = path.toLowerCase();
   if (lower.endsWith(".zip")) return "zip";
   if (lower.endsWith(".ipa")) return "ipa";
-  if (lower.endsWith(".aab")) return "zip";
+  if (lower.endsWith(".aab")) return "aab";
+  if (lower.endsWith(".aar")) return "aar";
   if (lower.endsWith(".apk")) return "apk";
   if (lower.endsWith(".msix") || lower.endsWith(".msixbundle")) return "msix";
   if (lower.endsWith(".appx") || lower.endsWith(".appxbundle")) return "appx";
@@ -230,10 +230,39 @@ export const zipPackageFormatForPath = (
   return ZIP_JVM_ARCHIVE_FORMATS.find((format) => lower.endsWith(`.${format}`));
 };
 
+const inventoryFormat = (name: ZipPackageName): ZipPackageFormat =>
+  name === "aab" || name === "aar" ? "zip" : name;
+
+export const zipPackageFormatForPath = (
+  path: string,
+): ZipPackageFormat | undefined => {
+  const name = zipPackageName(path);
+  return name === undefined ? undefined : inventoryFormat(name);
+};
+
+export type AndroidZipProbe = "manifest-or-dex" | "dex-only";
+
+export const zipRootPackageSelection = (
+  path: string,
+): {
+  readonly format: ZipPackageFormat;
+  readonly androidProbe: AndroidZipProbe | null;
+} => {
+  const name =
+    path.slice(-4).toLowerCase() === ".app"
+      ? "app-pack"
+      : (zipPackageName(path) ?? "zip");
+  const androidProbe =
+    name === "aar"
+      ? "dex-only"
+      : name === "zip" || isZipJvmArchiveFormat(name)
+        ? "manifest-or-dex"
+        : null;
+  return { format: inventoryFormat(name), androidProbe };
+};
+
 export const zipRootPackageFormat = (path: string): ZipPackageFormat =>
-  path.slice(-4).toLowerCase() === ".app"
-    ? "app-pack"
-    : (zipPackageFormatForPath(path) ?? "zip");
+  zipRootPackageSelection(path).format;
 
 export const ZIP_NON_ENTRY_LIMITATION =
   "ZIP inventory lists central-directory entries only. Non-entry bytes, including leading bytes before the first entry such as a self-extractor stub, an APK Signing Block before the central directory or a ZIP comment after it, are not occurrences.";

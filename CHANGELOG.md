@@ -1091,6 +1091,8 @@
 
 - Direct Windows Ghidra users who select an ELF executable or shared library to the WSL2 and Linux recovery instructions. Thanks @Tapraj-Pathak.
 
+- Keep Android library archives (`.aar`) with a manifest and no root DEX entry in ZIP inventory. A root DEX entry still selects the Android tools.
+
 - Use the sorted class index for small exact top-class filters in Android reference views.
 
 - Keep the default Android class-search page size out of MCP Evidence unless the caller sets it. An explicit limit of 256 stays visible, matching the CLI.

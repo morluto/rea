@@ -59,6 +59,15 @@ cliTest(
         member: "app/Version.class",
       },
       {
+        name: "library.aar",
+        format: "zip",
+        bytes: zipArchive([
+          { name: "AndroidManifest.xml", data: "<manifest/>" },
+          { name: "classes.jar", data: jar },
+        ]),
+        member: "classes.jar",
+      },
+      {
         name: "archive.apk",
         format: "apk",
         bytes: zipArchive([
@@ -85,6 +94,9 @@ cliTest(
         expect.objectContaining({ logical_path: member }),
       );
 
+      const opened = await call("open_binary", { path });
+      expect(opened.structuredContent).toMatchObject({ result: { format } });
+      expect((await call("close_binary", {})).isError).not.toBe(true);
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
