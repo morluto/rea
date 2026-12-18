@@ -30,16 +30,26 @@ const skipSpace = (content, index) => {
   return index;
 };
 
+const skipNonNull = (content, index) =>
+  content[index] === "!" && content[index + 1] !== "=" ? index + 1 : index;
+
 const indexesFirstResult = (content, open, pairs) => {
   let end = pairs.get(open);
   if (end === undefined) return false;
-  end = skipSpace(content, end);
-  if (content.startsWith(".map(", end)) {
-    end = pairs.get(end + ".map".length);
+  end = skipSpace(content, skipNonNull(content, skipSpace(content, end)));
+  const mapCall = content.startsWith("?.map(", end)
+    ? "?.map("
+    : content.startsWith(".map(", end)
+      ? ".map("
+      : undefined;
+  if (mapCall !== undefined) {
+    end = pairs.get(end + mapCall.length - 1);
     if (end === undefined) return false;
-    end = skipSpace(content, end);
+    end = skipSpace(content, skipNonNull(content, skipSpace(content, end)));
   }
-  return /^(?:\[0\]|\.at\(\s*0\s*\))/u.test(content.slice(end));
+  return /^(?:(?:\?\.)?\[0\]|(?:\?\.|\.)at\(\s*0\s*\))/u.test(
+    content.slice(end),
+  );
 };
 
 export const countKeyedFirstMatches = (content) => {

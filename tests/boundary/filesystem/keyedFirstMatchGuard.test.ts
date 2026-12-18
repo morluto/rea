@@ -19,6 +19,12 @@ it.each([
   "rows.filter((row) => row.name === wanted).at(0)",
   "rows.filter(({ type }) => type === wanted).map(convert).at(0)",
   "rows.filter((row) => row.name === wanted).at( 0 )",
+  "rows.filter((row) => row.name === wanted)?.[0]",
+  "rows.filter((row) => row.name === wanted)?.at(0)",
+  "rows.filter((row) => row.name === wanted)![0]",
+  "rows.filter((row) => row.name === wanted)?.map((row) => row.value)[0]",
+  "rows.filter((row) => row.name === wanted).map(convert)![0]",
+  "rows.filter(({ type }) => type === wanted)?.map(convert)?.[0]",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -33,6 +39,9 @@ it.each([
   "rows.some((row) => row.name === wanted)",
   "rows.filter((row) => row.name === wanted).at(-1)",
   "rows.filter((row) => row.name === wanted).at(1)",
+  "rows.filter((row) => row.name === wanted)?.[1]",
+  "rows.filter((row) => row.name === wanted)!.at(-1)",
+  "rows.filter((row) => row.name === wanted) != null",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
 });
