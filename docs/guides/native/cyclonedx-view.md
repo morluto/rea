@@ -80,12 +80,17 @@ and the recovery names `export_evidence_bundle`.
 One parent produces one document. Several parents are not merged, and SPDX is
 not produced.
 
+Use a fresh directory for each export. A failed command can still emit a JSON
+error. Check each exit status with `&&` and publish `sbom.cdx.json` only
+after `jq` finds a CycloneDX document.
+
 ```bash
-rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json
-cat > cyclonedx-view.json <<'JSON'
-{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
-JSON
-rea inspect-analysis-view cyclonedx-view.json --json | jq '.normalized_result.document' > sbom.cdx.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json &&
+  jq -e '.normalized_result.document | select(.bomFormat == "CycloneDX")' projection.json > sbom.tmp &&
+  mv sbom.tmp sbom.cdx.json
 ```
 
 The same request works for Rust Evidence from `inspect-rust-binary`. MCP uses

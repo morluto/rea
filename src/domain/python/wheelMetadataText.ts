@@ -182,16 +182,21 @@ export function* pythonWheelRecordRows(
       path === "" ||
       hash === undefined ||
       size === undefined ||
-      (hash !== "" && (equals <= 0 || equals === hash.length - 1))
+      (hash !== "" && equals <= 0)
     ) {
+      yield undefined;
+      continue;
+    }
+    const digest =
+      hash === "" ? null : hash.slice(equals + 1).replace(/=+$/u, "");
+    if (digest === "") {
       yield undefined;
       continue;
     }
     yield {
       path,
       algorithm: hash === "" ? null : hash.slice(0, equals).toLowerCase(),
-      // Some writers keep base64 padding; the digest text itself is unpadded.
-      digest: hash === "" ? null : hash.slice(equals + 1).replace(/=+$/u, ""),
+      digest,
       size: recordSize(size),
     };
   }

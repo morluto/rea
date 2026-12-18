@@ -163,7 +163,7 @@ const readCliJsonStdin = async (
 > => {
   const stream = options?.stdin ?? process.stdin;
   const maxBytes = DEFAULT_MAX_STDIN_BYTES;
-  const chunks: Buffer[] = [];
+  let buffer = Buffer.alloc(0);
   let totalBytes = 0;
   const requireHeadroom = (): void => {
     const heap = getHeapStatistics();
@@ -195,6 +195,7 @@ const readCliJsonStdin = async (
     try {
       for await (const chunk of stream) {
         signal?.throwIfAborted();
+        const offset = totalBytes;
         totalBytes +=
           typeof chunk === "string"
             ? Buffer.byteLength(chunk)
@@ -218,7 +219,21 @@ const readCliJsonStdin = async (
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.from(chunk));
+        if (totalBytes > buffer.length) {
+          const capacity = Math.min(
+            maxBytes,
+            Math.max(totalBytes, buffer.length * 2),
+          );
+          const grown = Buffer.alloc(capacity);
+          buffer.copy(grown, 0, 0, offset);
+          buffer = grown;
+        }
+        if (typeof chunk === "string") buffer.write(chunk, offset);
+        else
+          buffer.set(
+            chunk instanceof Uint8Array ? chunk : Buffer.from(chunk),
+            offset,
+          );
       }
     } catch (cause: unknown) {
       if (
@@ -234,7 +249,7 @@ const readCliJsonStdin = async (
     signal?.throwIfAborted();
     requireHeadroom();
     const parsed = parseUtf8Json(
-      Buffer.concat(chunks, totalBytes),
+      buffer.subarray(0, totalBytes),
       operation,
       "-",
     );

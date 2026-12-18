@@ -48,8 +48,10 @@ resolved under `extension/`, each with `present` true when that ZIP member
 exists.
 
 `activation_events` lists each package.json event with `eager` true for `*`
-and `onStartupFinished`. `contributes` lists contribute key names and counts,
-and a capped command list (`commands_total` and `commands_omitted` keep the
+and `onStartupFinished`. `contributes` lists contribute key names and counts.
+A single `commands`, `configuration` or `keybindings` object counts as one
+entry, as VS Code accepts one entry or a list for these keys. `contributes` also
+has a capped command list (`commands_total` and `commands_omitted` keep the
 remainder). The command row preserves a nonblank title, including its surrounding
 whitespace. For an exact `%key%` title, `default_title` records the matching
 default string from `extension/package.nls.json` when available within the

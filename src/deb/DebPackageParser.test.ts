@@ -525,6 +525,49 @@ it("reports partial coverage when control.tar holds no control file", async () =
   expect(report.limitations).toContain("control.tar held no control file.");
 });
 
+it("distinguishes an unreadable control file from a missing one", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        { name: "./control", content: Buffer.from([0xff]) },
+        { name: "./conffiles", content: "/etc/hello.conf\n" },
+      ],
+    }),
+  );
+  expect(report.control).toMatchObject({
+    package: null,
+    conffiles: { present: true, count: 1 },
+  });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({ kind: "malformed", field: "control" }),
+  );
+  expect(report.limitations).not.toContain("control.tar held no control file.");
+});
+
+it("flags an unreadable conffiles file instead of reporting complete coverage", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        {
+          name: "./control",
+          content: "Package: hello\nVersion: 1.0\nArchitecture: all\n",
+        },
+        { name: "./conffiles", content: Buffer.from([0xff, 0xfe, 0x0a]) },
+      ],
+    }),
+  );
+  expect(report.control?.conffiles).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "conffiles",
+      detail: "conffiles is not valid UTF-8.",
+    }),
+  );
+});
+
 it("reports partial coverage when debian-binary is empty", async () => {
   const report = await parse(debPackageFixture({ debianBinary: "" }));
   expect(report.ar.format_version).toBeNull();

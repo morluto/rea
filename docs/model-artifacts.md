@@ -19,13 +19,32 @@ rea inspect-model-artifact /absolute/path/model.gguf --json
 rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
-The CLI defaults to complete Evidence. For compact delivery with portable access
-to every retained observation:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+A large tensor directory can produce a summary with `delivery` metadata even
+with `--hash full`. Use `--detail complete` to read `normalized_result.tensors`
+inline. To print a summary and save the complete Evidence separately:
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf \
   --detail summary --evidence_output /absolute/path/model-evidence.json --json
 ```
+
+## Choosing a safetensors shard
+
+If the model directory contains `model.safetensors.index.json`, passing that
+JSON file to `inspect-model-artifact` returns `unsupported_target`. Look up
+the tensor name in the index's `weight_map`. For example, if it maps
+`output.weight` to `model-00002-of-00002.safetensors`, run this command
+from the model directory.
+
+```bash
+rea inspect-model-artifact model-00002-of-00002.safetensors --detail complete --hash full --json
+```
+
+Check `normalized_result.tensors` for `output.weight`. The tensor list and
+full-file SHA-256 cover only the selected shard. REA does not follow the
+index or check whether the other shards are present.
 
 ## Identity and reads
 

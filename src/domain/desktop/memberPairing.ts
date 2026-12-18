@@ -430,14 +430,56 @@ const pairElements = (
   };
 };
 
+type PairedPair = { readonly newer: PairedSide; readonly older: PairedSide };
+type PairingMemo = WeakMap<object, WeakMap<object, Map<string, PairedPair>>>;
+
+let activePairings: PairingMemo | undefined;
+
+export const withPairingCache = <T>(callback: () => T): T => {
+  const previous = activePairings;
+  activePairings = new WeakMap();
+  try {
+    return callback();
+  } finally {
+    activePairings = previous;
+  }
+};
+
+const placeKey = (place: ListPlace | undefined): string =>
+  place === undefined ? "" : JSON.stringify([place.root, place.owner ?? null]);
+
 export const pairMembers = (
   newer: readonly JsonValue[],
   older: readonly JsonValue[],
   place: ListPlace | undefined,
   format: string | null | undefined,
-): { readonly newer: PairedSide; readonly older: PairedSide } =>
-  (format === "xml" ? undefined : pairRecordsById(newer, older)) ??
-  pairElements(newer, older, place, format !== "xml");
+): PairedPair => {
+  const cache = activePairings;
+  if (cache === undefined)
+    return (
+      (format === "xml" ? undefined : pairRecordsById(newer, older)) ??
+      pairElements(newer, older, place, format !== "xml")
+    );
+  let byOlder = cache.get(newer);
+  if (byOlder === undefined) {
+    byOlder = new WeakMap();
+    cache.set(newer, byOlder);
+  }
+  let byKey = byOlder.get(older);
+  if (byKey === undefined) {
+    byKey = new Map();
+    byOlder.set(older, byKey);
+  }
+  const key = `${String(format)}\u0000${placeKey(place)}`;
+  let paired = byKey.get(key);
+  if (paired === undefined) {
+    paired =
+      (format === "xml" ? undefined : pairRecordsById(newer, older)) ??
+      pairElements(newer, older, place, format !== "xml");
+    byKey.set(key, paired);
+  }
+  return paired;
+};
 
 type SeedPartners = readonly (number | undefined)[];
 type SeedPairings = WeakMap<object, WeakMap<object, Map<string, SeedPartners>>>;

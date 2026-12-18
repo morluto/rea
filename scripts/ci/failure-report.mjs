@@ -394,6 +394,22 @@ export function createGitHubApi({
     budget.requests += 1;
     return await apiRequest("GET", endpoint, budget);
   };
+  const blobs = new Map();
+  const blobAt = (repository, ref, path) => {
+    if (safeSha(ref) === null)
+      return getContentBlobSha(repository, ref, path, request);
+    const key = JSON.stringify([repository, ref, path]);
+    const existing = blobs.get(key);
+    if (existing) return existing;
+    const pending = getContentBlobSha(repository, ref, path, request).catch(
+      (error) => {
+        blobs.delete(key);
+        throw error;
+      },
+    );
+    blobs.set(key, pending);
+    return pending;
+  };
   return {
     async listRecentFailures(repository, createdAfter) {
       validateRepository(repository);
@@ -469,6 +485,7 @@ export function createGitHubApi({
       const runId = positiveId(id);
       const runAttempt = positiveId(attempt);
       const identity = { runId: Number(runId), runAttempt: Number(runAttempt) };
+      const validation = { requireTotalCount: true, requireJobIds: true };
       if (collectedJobsDirectory) {
         const path = join(
           collectedJobsDirectory,
@@ -476,26 +493,40 @@ export function createGitHubApi({
           "jobs.json",
         );
         try {
-          const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
-            requireTotalCount: true,
-          });
-          if (
-            jobs.length < JOB_PAGE_SIZE &&
-            jobs.every((job) => job.status === "completed")
-          )
-            return jobs;
+          const jobs = parseAttemptJobs(
+            await readBoundedFile(path),
+            identity,
+            validation,
+          );
+          if (jobs.every((job) => job.status === "completed")) return jobs;
         } catch {
           // Missing or invalid collector output falls back to the live attempt.
         }
       }
-      const page = await request(
-        `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=1`,
-      );
-      if (!Array.isArray(page?.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
-        throw new Error("job_list_incomplete_or_malformed");
-      return validateAttemptJobPages([page], identity, {
-        requireTotalCount: true,
-      });
+      const pages = [];
+      let bytes = 0;
+      let count = 0;
+      let total;
+      for (;;) {
+        const page = await request(
+          `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=${pages.length + 1}`,
+        );
+        if (!Array.isArray(page?.jobs) || page.jobs.length > JOB_PAGE_SIZE)
+          throw new Error("job_list_incomplete_or_malformed");
+        bytes += Buffer.byteLength(JSON.stringify(page));
+        if (bytes > MAX_JSON_BYTES) throw new Error("job_list_too_large");
+        pages.push(page);
+        count += page.jobs.length;
+        total ??= page.total_count;
+        if (
+          page.jobs.length < JOB_PAGE_SIZE ||
+          !Number.isSafeInteger(total) ||
+          page.total_count !== total ||
+          count >= total
+        )
+          break;
+      }
+      return validateAttemptJobPages(pages, identity, validation);
     },
     async getStaticEvidence(repository, run, job) {
       const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];
@@ -561,8 +592,8 @@ export function createGitHubApi({
       for (const path of paths) {
         if (!validRepoPath(path)) continue;
         const [left, right] = await Promise.all([
-          getContentBlobSha(repository, ancestor, path, request),
-          getContentBlobSha(repository, descendant, path, request),
+          blobAt(repository, ancestor, path),
+          blobAt(repository, descendant, path),
         ]);
         result[path] = left === right;
       }

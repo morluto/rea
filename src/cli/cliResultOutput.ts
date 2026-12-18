@@ -1024,6 +1024,23 @@ const projectArraySlices = (
       slice = { start, end, siblings: [tail] };
       break;
     }
+    if (
+      path === paths[0] &&
+      paths.every(
+        ([head]) =>
+          head !== undefined &&
+          "start" in head &&
+          head.start === segment.start &&
+          head.end === segment.end,
+      )
+    ) {
+      slice = {
+        start,
+        end,
+        siblings: paths.map((sibling) => sibling.slice(1)),
+      };
+      break;
+    }
     for (let index = start; index < end; index += 1)
       appendToMapList(selected, index, tail);
   }

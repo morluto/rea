@@ -345,7 +345,7 @@ const escapeMarkdownText = (value: string): string =>
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t \p{Z}\ufeff]/u;
+const markdownEdgeWhitespace = /[\t\f \p{Z}\ufeff]/u;
 
 const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
