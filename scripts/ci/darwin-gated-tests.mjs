@@ -271,10 +271,24 @@ export const darwinGatedTests = (root) => {
 };
 
 const main = () => {
-  if (process.argv[2] === "--confirm-selected") {
+  const command = process.argv[2];
+  if (
+    command === "--confirm-selected" ||
+    command === "--confirm-selected-windows"
+  ) {
     const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
     if (selection.mode !== "selected")
       throw new Error("Expected a selected test inventory");
+    if (command === "--confirm-selected-windows") {
+      const files = selection.files.filter((path) =>
+        isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
+      );
+      const inventory = files.length
+        ? JSON.stringify({ ...selection, files })
+        : "";
+      console.log(`selection=${inventory}`);
+      return;
+    }
     const gated = selection.files.find((path) =>
       isDarwinGatedTestSource(readFileSync(path, "utf8")),
     );

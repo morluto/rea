@@ -120,6 +120,7 @@ jobs:
       website: ${{ steps.plan.outputs.website }}
       matrix: ${{ steps.plan.outputs.matrix }}
       test_selection: ${{ steps.plan.outputs.test_selection }}
+      windows_test_candidates: ${{ steps.plan.outputs.windows_test_candidates }}
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
@@ -546,6 +547,9 @@ jobs:
       npm_os: ${{ runner.os }}
       npm_arch: ${{ runner.arch }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
+      windows_test_selection: ${{ steps.windows-tests.outputs.selection }}
+      windows_curated: >-
+        ${{ needs.changes.outputs.package == 'true' || steps.windows-tests.outputs.selection != '' }}
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'
     runs-on: >-
       ${{ (needs.changes.outputs.tier == 'fast' || needs.changes.outputs.tier == 'warm') &&
@@ -572,6 +576,12 @@ jobs:
         env:
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
         run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
+      - name: Confirm affected Windows x64 tests
+        if: needs.changes.outputs.windows_test_candidates != ''
+        id: windows-tests
+        env:
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.windows_test_candidates }}
+        run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected-windows >> "$GITHUB_OUTPUT"
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
         with:
@@ -808,7 +818,7 @@ jobs:
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
-          CI_WINDOWS_SELECTED: ${{ needs.changes.outputs.package == 'true' }}
+          CI_WINDOWS_SELECTED: ${{ needs.build.outputs.windows_curated == 'true' }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node scripts/ci/test-report.mjs
@@ -872,7 +882,7 @@ jobs:
   windows-native-build:
     name: Build bundled Windows x64 native controls
     needs: [changes, static]
-    if: needs.changes.outputs.runtime == 'true'
+    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.windows_test_candidates != ''
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
@@ -941,14 +951,14 @@ jobs:
             .cache/windows-process-boundary/
           key: ${{ steps.windows-native-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: &windows-curated-selected needs.changes.outputs.package == 'true'
+        if: &windows-curated-artifacts needs.changes.outputs.package == 'true' || needs.changes.outputs.windows_test_candidates != ''
         with:
           name: windows-native-inspection-fixture
           path: .cache/windows-native-inspection-fixture/
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: *windows-curated-selected
+        if: *windows-curated-artifacts
         with:
           name: windows-process-boundary-fixture
           path: .cache/windows-process-boundary/
@@ -1124,11 +1134,11 @@ jobs:
   windows-curated:
     name: Windows capability and package lane (${{ matrix.suite }})
     needs: [changes, static, build, windows-native-build]
-    if: *windows-curated-selected
+    if: needs.build.outputs.windows_curated == 'true'
     strategy:
       fail-fast: false
       matrix:
-        suite: [capabilities, package, portable, typecheck]
+        suite: ${{ fromJSON(needs.changes.outputs.package == 'true' && '["capabilities","package","portable","typecheck"]' || '["capabilities"]') }}
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -1207,7 +1217,7 @@ jobs:
         if: matrix.suite == 'capabilities'
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
-        if: matrix.suite == 'capabilities'
+        if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
@@ -1282,6 +1292,13 @@ jobs:
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+      - name: Run affected tests on Windows x64
+        if: matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''
+        env:
+          CI_TEST_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
+        run: >-
+          node scripts/ci/test-group.mjs selected 1/1
+          --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.suite == 'capabilities' && needs.changes.outputs.test_mode == 'selected'
         with:
@@ -1296,7 +1313,7 @@ jobs:
           node scripts/run-exact-tests.mjs run --project process-global
           tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
       - name: Verify real Node Inspector discovery and observation
-        if: matrix.suite == 'capabilities'
+        if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
         timeout-minutes: 10
         env:
           NODE_OPTIONS: "--max-old-space-size=1024"

@@ -101,7 +101,7 @@ const pendingWindowsTests = jobs.test?.outputs?.windows_test_files;
 if (pendingWindowsTests) {
   if (
     testMode !== "selected" ||
-    outputs.package !== "true" ||
+    jobs.build?.outputs?.windows_curated !== "true" ||
     jobs["windows-curated"]?.result !== "success"
   )
     throw new Error(
