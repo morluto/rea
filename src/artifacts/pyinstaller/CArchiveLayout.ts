@@ -95,7 +95,7 @@ export const observePyInstallerCookie = async (
 ): Promise<Result<PyInstallerCookieObservation, PyInstallerFailure>> => {
   if (
     !Number.isSafeInteger(fileSize) ||
-    fileSize < PYINSTALLER_COOKIE_V20_BYTES
+    fileSize < PYINSTALLER_COOKIE_MAGIC.length
   )
     return ok({ state: "absent" });
   const tailSize = Math.min(fileSize, PYINSTALLER_COOKIE_SEARCH_BYTES);
@@ -242,7 +242,7 @@ const parseCookie = (
   if (relative + cookieBytes > tail.length)
     return err(
       pyInstallerFailure(
-        "malformed",
+        "truncated",
         "CArchive cookie extends past the end of the file",
       ),
     );
