@@ -453,6 +453,8 @@
 - Run the affected tests on macOS for test-only pull requests, keeping both full Apple verification jobs for broader changes.
 
 - Run native provenance and dyld environment verification concurrently in the macOS bundle check.
+
+- Verify both packaged Python bridges in one archive pass.
 - Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
