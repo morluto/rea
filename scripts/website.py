@@ -242,7 +242,7 @@ def link_relations(attributes):
     return (attributes.get("rel") or "").lower().split()
 
 
-class _TemplateContent:
+class _ElementContext:
     FOREIGN_HTML_STARTS = frozenset((
         "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 "
         "head hr i img li listing menu meta nobr ol p pre ruby s small span strong "
@@ -267,19 +267,20 @@ class _TemplateContent:
             return tag == "svg"
         return name in ("mi", "mo", "mn", "ms", "mtext") and tag not in ("mglyph", "malignmark")
 
-    def start(self, tag, attrs, self_closing):
-        namespace = "html"
+    def namespace_for(self, tag, attrs):
         if self.elements and not self._accepts_html(self.elements[-1], tag):
-            namespace = self.elements[-1][1]
             if tag in self.FOREIGN_HTML_STARTS or (
                 tag == "font" and any(name in ("color", "face", "size") for name, _ in attrs)
             ):
-                while self.elements and not self._accepts_html(self.elements[-1], tag):
-                    self.elements.pop()
-                namespace = "html"
-        if namespace == "html" and tag in ("svg", "math"):
-            namespace = tag
+                return "html"
+            return self.elements[-1][1]
+        return tag if tag in ("svg", "math") else "html"
+
+    def start(self, tag, attrs, self_closing):
+        namespace = self.namespace_for(tag, attrs)
         if namespace == "html":
+            while self.elements and not self._accepts_html(self.elements[-1], tag):
+                self.elements.pop()
             if tag != "template" and tag not in self.HTML_VOID_ELEMENTS:
                 self.elements.append((tag, namespace, False))
         elif not self_closing:
@@ -315,6 +316,7 @@ class HeadTitleParser(HTMLParser):
         self.in_head = False
         self.body_started = False
         self._templates = []
+        self._elements = _ElementContext()
         self.in_title = False
         self.titles = []
         self.head_end_position = None
@@ -328,20 +330,21 @@ class HeadTitleParser(HTMLParser):
     def _start_template_content(self, tag, attrs, self_closing):
         namespace = self._templates[-1].start(tag, attrs, self_closing)
         if namespace == "html" and tag == "template":
-            self._templates.append(_TemplateContent())
+            self._templates.append(_ElementContext())
         return namespace
 
     def handle_starttag(self, tag, attrs):
         if self._templates:
             self._start_template_content(tag, attrs, self_closing=False)
             return
+        self._elements.start(tag, attrs, self_closing=False)
         if tag == "head" or tag in self.HEAD_CONTENT:
             if not self.body_started and self.head_end_position is None:
                 self.in_head = True
         elif tag != "html" and not self.body_started:
             self._start_body()
         if tag == "template":
-            self._templates.append(_TemplateContent())
+            self._templates.append(_ElementContext())
             return
         if self.in_head and tag == "title":
             self.in_title = True
@@ -357,10 +360,8 @@ class HeadTitleParser(HTMLParser):
         elif tag == "template":
             self.handle_starttag(tag, attrs)
         elif (
-            not self.body_started
-            and self.head_end_position is None
-            and tag in self.HEAD_CONTENT
-            and tag in self.CDATA_CONTENT_ELEMENTS
+            tag in self.CDATA_CONTENT_ELEMENTS
+            and self._elements.namespace_for(tag, attrs) == "html"
         ):
             self.handle_starttag(tag, attrs)
             self.set_cdata_mode(tag)
@@ -384,6 +385,7 @@ class HeadTitleParser(HTMLParser):
             if self._templates[-1].end(tag):
                 self._templates.pop()
             return
+        self._elements.end(tag)
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
         if tag == "html" and self.html_end_position is None:
