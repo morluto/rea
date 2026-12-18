@@ -109,6 +109,19 @@ class AgentPublishingChecks(unittest.TestCase):
                 prepare_discovery(root, site)
             self.assertFalse((site / ".well-known").exists())
 
+    def test_guide_index_terms_survive_inline_markup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "guides/example/index.html"
+            path.parent.mkdir(parents=True)
+            path.write_text('<html><head></head><body><main><h1>Web<em>Assembly</em><br />guide</h1>'
+                            '<section id="file"><h2>Read  <code>foo</code>.js<br />before editing</h2></section>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "WebAssembly guide")
+            self.assertEqual(guide["sections"], [["Read foo.js before editing", "file"]])
+
     def test_guide_index_uses_only_published_headings_in_each_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
