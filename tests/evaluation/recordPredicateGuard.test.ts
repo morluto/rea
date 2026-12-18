@@ -17,3 +17,22 @@ it("counts both function forms and does not depend on the parameter name", () =>
     ).bodies,
   ).toBe(2);
 });
+
+it.each([
+  [
+    "with a type predicate",
+    'const isObject = (input: unknown): input is Record<string, unknown> => {\n  return typeof input === "object" && input !== null && !Array.isArray(input);\n};',
+  ],
+  [
+    "without a return annotation",
+    'const isObject = (input) => { return typeof input === "object" && input !== null && !Array.isArray(input); };',
+  ],
+])(
+  "counts a block-bodied arrow predicate %s and does not depend on the parameter name",
+  (_, source) => {
+    expect(recordPredicateCounts(source)).toMatchObject({
+      named: 0,
+      bodies: 1,
+    });
+  },
+);
