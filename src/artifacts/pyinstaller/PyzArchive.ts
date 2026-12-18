@@ -51,9 +51,6 @@ const MAX_PYZ_TABLE_BYTES = 16 * 1024 * 1024;
 const malformedPyz = (message: string) =>
   err(pyInstallerFailure("malformed", message));
 
-const truncatedPyz = (message: string) =>
-  err(pyInstallerFailure("truncated", message));
-
 interface PyzHeaderFacts {
   readonly pythonMagic: Buffer;
   readonly pythonVersion: string | undefined;
@@ -65,8 +62,15 @@ const readPyzHeaderFacts = (
   header: Buffer,
   size: number,
 ): Result<PyzHeaderFacts, PyInstallerFailure> => {
-  if (!header.subarray(0, 4).equals(PYZ_MAGIC))
+  if (!header.subarray(0, PYZ_MAGIC.length).equals(PYZ_MAGIC))
     return malformedPyz("PYZ archive magic does not match");
+  if (header.length < PYZ_HEADER_BYTES)
+    return err(
+      pyInstallerFailure(
+        "truncated",
+        `PYZ header needs ${String(PYZ_HEADER_BYTES)} bytes; the archive has ${String(size)} bytes`,
+      ),
+    );
   const pythonMagic = Buffer.from(header.subarray(4, 8));
   const tocOffset = new BinaryReader(header, false, "pyz").u32(8);
   return ok({
@@ -87,28 +91,12 @@ export const readPyzArchive = async (
   signal?: AbortSignal,
   measuredEnd?: number,
 ): Promise<Result<PyzArchive, PyInstallerFailure>> => {
-  if (size < PYZ_HEADER_BYTES) {
-    const available = Math.min(Math.max(size, 0), PYZ_MAGIC.length);
-    if (available > 0) {
-      const signature = await readPyInstallerBytes(handle, {
-        ...(measuredEnd === undefined ? {} : { measuredEnd }),
-        position: start,
-        length: available,
-        label: "PYZ header",
-        signal,
-      });
-      if (!signature.ok) return signature;
-      if (available === PYZ_MAGIC.length && signature.value.equals(PYZ_MAGIC))
-        return truncatedPyz(
-          `PYZ header needs ${String(PYZ_HEADER_BYTES)} bytes; the archive has ${String(size)} bytes`,
-        );
-    }
+  if (size < PYZ_MAGIC.length)
     return malformedPyz("PYZ archive magic does not match");
-  }
   const headerRead = await readPyInstallerBytes(handle, {
     ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position: start,
-    length: PYZ_HEADER_BYTES,
+    length: size < PYZ_HEADER_BYTES ? PYZ_MAGIC.length : PYZ_HEADER_BYTES,
     label: "PYZ header",
     signal,
   });
