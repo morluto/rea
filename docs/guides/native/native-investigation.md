@@ -158,7 +158,10 @@ execution. A 1 MiB projection allowance, also used by other bounded analysis vie
 shorten a requested page; `byte_limited: true` and `coverage.next_offset` identify the
 continuation. A single row or summary that cannot fit returns a resource error;
 retrieve or export the complete parent Evidence. This allowance has no runtime
-override. Omit detail to receive the complete observation inline.
+override. With `detail` omitted, `procedure_references` returns complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise.
 
 For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 

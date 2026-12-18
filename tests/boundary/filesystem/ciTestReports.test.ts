@@ -495,7 +495,7 @@ it("rejects successful shard reports with missing or duplicate portable files", 
     await writeTimingReport(root, {
       version: 1,
       success: true,
-      files: names.map((name) => ({ name, durationMs: 1 })),
+      files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
     });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
@@ -540,7 +540,7 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   for (const name of ["required", "platform"])
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
-  const run = async (requiredState: string) => {
+  const run = async (requiredState: string | undefined) => {
     await writeTimingReport(root, {
       version: 1,
       success: true,
@@ -559,6 +559,12 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   const mixed = await run("passed");
   expect(mixed.summary).toContain("Skipped test modules: 1");
   expect(mixed.summary).toContain("- tests/platform.test.ts");
+  await expect(run(undefined)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Merged test report does not confirm successful tests",
+    ),
+  });
+  await expectNoTimingHistory(root);
   await expect(run("skipped")).rejects.toMatchObject({
     stderr: expect.stringContaining("Every portable test module was skipped"),
   });

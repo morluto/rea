@@ -1,5 +1,6 @@
 """Build public agent discovery and Markdown from their maintained sources."""
 
+from copy import copy
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-class SectionMarkdown(MarkdownConverter):
+class ReadingMarkdown(MarkdownConverter):
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
@@ -30,7 +31,7 @@ class SectionMarkdown(MarkdownConverter):
 
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
-    converter = SectionMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
@@ -110,20 +111,28 @@ def index_guide(site, path, soup, main, indexes):
     title = main.find("h1")
     if not title:
         return ""
+
+    def heading_text(node):
+        if node.find("br"):
+            node = copy(node)
+            for line_break in node.find_all("br"):
+                line_break.replace_with(" ")
+        return " ".join(node.get_text().split())
+
     route = "/".join(quote(part, safe="") for part in parts) + "/"
     sections = [
-        [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
+        [heading_text(heading), quote(heading.parent["id"], safe="")]
         for heading in main.select("section[id] > h2") if heading.parent["id"]
     ]
     indexes.setdefault(edition, []).append({
-        "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
+        "title": heading_text(title), "path": route, "sections": sections,
     })
     return "../" * len(parts) + "guide-search.json"
 
 
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
-    converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     indexes = {}
     count = 0
     for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):

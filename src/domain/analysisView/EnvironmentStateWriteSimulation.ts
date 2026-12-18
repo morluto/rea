@@ -1,5 +1,5 @@
 import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
-import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
+import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { CapturedWriteCompletion } from "./environmentStateWriteCompletion.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -75,7 +75,10 @@ import {
   writtenFieldChecks,
 } from "./environmentStateWriteAttribution.js";
 import { applyBulk } from "./environmentStateWriteBulk.js";
-import { applyCreate } from "./environmentStateWriteCreate.js";
+import {
+  applyCreate,
+  visitCheckedCollections,
+} from "./environmentStateWriteCreate.js";
 import { applyDocument } from "./environmentStateWriteDocument.js";
 import { applyDelete } from "./environmentStateWriteDelete.js";
 import {
@@ -183,6 +186,10 @@ export class EnvironmentStateWriteSimulation {
   >();
   readonly #entitiesByType = new Map<string, StateEntity[]>();
   readonly #laterFieldsByType = new Map<string, ReadonlySet<string>>();
+  readonly #checkedCollectionsCache = new Map<
+    string,
+    readonly { readonly tool: string; readonly collection: string }[]
+  >();
 
   constructor(input: WriteSimulationInput) {
     this.#input = input;
@@ -394,6 +401,7 @@ export class EnvironmentStateWriteSimulation {
         );
         return view === undefined ? undefined : this.#viewOf(view);
       },
+      checkedCollections: (type) => this.#checkedCollections(type),
       idField: (type) => this.#types.get(type)!.id_field,
       volatileOf: this.#input.volatileOf,
       observed: (ordinal) =>
@@ -650,6 +658,37 @@ export class EnvironmentStateWriteSimulation {
 
   #viewOf(view: StateView): StateView {
     return this.#sorted.view(this.omitted.view(view));
+  }
+
+  *#checkedCollections(type: string): Iterable<string> {
+    let sources = this.#checkedCollectionsCache.get(type);
+    if (sources === undefined) {
+      this.#input.io.retain(ENTRY_BYTES * 2);
+      const pairs: { tool: string; collection: string }[] = [];
+      const seen = new Map<string, Set<string>>();
+      visitCheckedCollections(
+        this.#input.records,
+        (ordinal) =>
+          this.#input.views.get(this.#toolOf.get(ordinal)?.name ?? ""),
+        type,
+        (collection, tool) => {
+          if (this.#sorted.isRetired(tool)) return;
+          let paths = seen.get(tool);
+          if (paths === undefined) {
+            paths = new Set();
+            seen.set(tool, paths);
+          }
+          if (paths.has(collection)) return;
+          this.#input.io.retain(ENTRY_BYTES * 2 + textBytes(collection.length));
+          paths.add(collection);
+          pairs.push({ tool, collection });
+        },
+      );
+      sources = pairs;
+      this.#checkedCollectionsCache.set(type, sources);
+    }
+    for (const { tool, collection } of sources)
+      if (!this.#sorted.isRetired(tool)) yield collection;
   }
 
   views(views: readonly StateView[]): StateView[] {

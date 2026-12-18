@@ -33,8 +33,6 @@ for is_client in (True, False):
         send_probe=lambda: None,
         quic_logger=trace,
     )
-    # Initial, Handshake and Application are separate number spaces. 0-RTT
-    # and 1-RTT share Application; servers never send 0-RTT packets.
     spaces = {
         name: QuicPacketSpace()
         for name in ("initial", "handshake", "application")

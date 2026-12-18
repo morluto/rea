@@ -99,7 +99,7 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
   ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
   ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
-  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115], 1, 1, 2),
+  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
   ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
