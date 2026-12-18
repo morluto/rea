@@ -143,6 +143,9 @@ def prepare_markdown(site):
         for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
+        sidecar = path.with_suffix(".md")
+        if sidecar.exists():
+            raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site)}")
         index = index_guide(site, path, soup, main, indexes)
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
@@ -155,11 +158,11 @@ def prepare_markdown(site):
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
-        path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]
-        alternate = page_url(site, path.with_suffix(".md"))
+        alternate = page_url(site, sidecar)
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
             f'<link rel="ard" type="application/json" href="{SITE_ORIGIN}/.well-known/ard.json" />\n'
