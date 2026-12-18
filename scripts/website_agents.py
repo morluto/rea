@@ -33,11 +33,12 @@ def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
     converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
+    for hidden in main.select("[hidden]"):
+        if hidden.parent is not None:
+            hidden.decompose()
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
-        for hidden in section.select("[hidden]"):
-            hidden.decompose()
         source = canonical + "#" + quote(section["id"], safe="")
         sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
     if not sections:
