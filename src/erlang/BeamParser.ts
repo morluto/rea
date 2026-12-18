@@ -21,8 +21,18 @@ const fail = (message: string): never => {
   throw malformedInput("beam", message);
 };
 
-const failTruncated = (message: string): never => {
-  throw truncatedInput("beam", message);
+const failTruncated = (
+  message: string,
+  site?: {
+    readonly offset?: number;
+    readonly field?: string;
+    readonly extent?: {
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    };
+  },
+): never => {
+  throw truncatedInput("beam", message, site);
 };
 
 const LIMITATIONS = [
@@ -39,10 +49,19 @@ const requireRange = (
   fileSize: number,
   offset: number,
   length: number,
+  field: string,
 ): void => {
   if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     failTruncated(
       `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
+      {
+        offset,
+        field,
+        extent: {
+          availableBytes: Math.max(0, fileSize - offset),
+          requiredBytes: length,
+        },
+      },
     );
 };
 
@@ -346,7 +365,7 @@ export const parseErlangBeamFromHandle = async (
   const magic = handle.prefix.subarray(0, Math.min(4, handle.size));
   if (!magic.equals(FOR1_MAGIC.subarray(0, magic.length)))
     fail("Expected a FOR1 IFF container.");
-  requireRange(handle.size, 0, 12);
+  requireRange(handle.size, 0, 12, "header");
   const header =
     handle.prefix.length >= 12
       ? handle.prefix.subarray(0, 12)
@@ -355,7 +374,7 @@ export const parseErlangBeamFromHandle = async (
     fail("Expected a FOR1 IFF container.");
   const formSize = new BinaryReader(header, false, "beam").u32(4);
   if (formSize < 4) fail("BEAM form size is shorter than the BEAM tag.");
-  requireRange(handle.size, 8, formSize);
+  requireRange(handle.size, 8, formSize, "form");
   if (header.subarray(8, 12).toString("latin1") !== "BEAM")
     fail("Expected a BEAM form type.");
   const formEnd = 8 + formSize;
@@ -363,7 +382,15 @@ export const parseErlangBeamFromHandle = async (
   const payloads = new Map<string, RetainedBeamChunk>();
   let at = 12;
   while (at < formEnd) {
-    if (formEnd - at < 8) failTruncated("BEAM chunk header is truncated.");
+    if (formEnd - at < 8)
+      failTruncated("BEAM chunk header is truncated.", {
+        offset: at,
+        field: "chunk_header",
+        extent: {
+          availableBytes: formEnd - at,
+          requiredBytes: 8,
+        },
+      });
     const chunkHeader = await readAdmittedRange("BEAM", handle, at, 8);
     const size = new BinaryReader(chunkHeader, false, "beam").u32(4);
     const payloadOffset = at + 8;
