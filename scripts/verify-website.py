@@ -11,6 +11,8 @@ from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
+import yaml
+
 from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
@@ -407,15 +409,23 @@ def check_publisher(root):
     """Detect a second Pages action that could replace the website."""
     expected = root / ".github/workflows/website-pages.yml"
     workflows = root / ".github/workflows"
-    deploy_action = re.compile(
-        r"^\s*-?\s*uses:\s*['\"]?actions/deploy-pages@", re.MULTILINE
-    )
-    publishers = [
-        path
-        for path in sorted(workflows.iterdir())
-        if path.suffix in (".yml", ".yaml")
-        and deploy_action.search(path.read_text(encoding="utf-8"))
-    ]
+    publishers = []
+    for path in sorted(workflows.iterdir()):
+        if path.suffix not in (".yml", ".yaml"):
+            continue
+        try:
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as error:
+            return [f"Cannot check publisher in {path.relative_to(root)}: {error}"]
+        jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+        if not isinstance(jobs, dict):
+            continue
+        if any(
+            isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/deploy-pages@")
+            for job in jobs.values() if isinstance(job, dict) and isinstance(job.get("steps"), list)
+            for step in job["steps"]
+        ):
+            publishers.append(path)
     if publishers != [expected]:
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
         return [f"Pages must have one publisher, website-pages.yml; found: {actual}"]
