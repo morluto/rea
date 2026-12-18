@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -1539,6 +1542,44 @@ it.each([true, false])(
     ).toBe(true);
   },
 );
+
+it("skips the failure index when the manifest cutoff is not a GitHub timestamp", async () => {
+  const root = await createTestTempDirectory("rea-ci-cutoff-");
+  const manifest = join(root, "batch-manifest.json");
+  const output = join(root, "out");
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      repository: "owner/rea",
+      selection: { createdAfter: "2026-12-16" },
+      runs: [],
+    }),
+  );
+  await promisify(execFile)(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/failure-report.mjs", import.meta.url),
+      ),
+    ],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GH_TOKEN: "fixture",
+        CI_REPOSITORY: "owner/rea",
+        CI_DEFAULT_BRANCH: "main",
+        CI_TIMING_MANIFEST: manifest,
+        CI_FAILURES_DIRECTORY: output,
+      },
+    },
+  );
+  const report = JSON.parse(
+    await readFile(join(output, "report.json"), "utf8"),
+  );
+  expect(report.boundedInput.failureIndex).toBeNull();
+  expect(report.failures).toEqual([]);
+});
 
 it("skips main verification when there are no PR failures to compare", async () => {
   const directory = await createTestTempDirectory("rea-ci-main-only-");
