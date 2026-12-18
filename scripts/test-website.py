@@ -501,14 +501,21 @@ class WebsiteSearchChecks(unittest.TestCase):
                 self.assertEqual(metadata.head_end_offset(source), source.index(boundary))
 
     def test_template_can_imply_head_while_its_metadata_stays_inert(self):
-        source = (
-            '<html lang="en"><template><meta property="og:title" content="Draft">'
-            '</template><body><main><h1>Guide</h1></main></body></html>'
-        )
-        metadata = WEBSITE.PageMetadata()
-        metadata.feed(source)
-        self.assertEqual(metadata.head_end_offset(source), source.index('<body>'))
-        self.assertNotIn('og:title', metadata.properties)
+        for opening in ("<template>", "<template/>"):
+            with self.subTest(opening=opening), tempfile.TemporaryDirectory() as directory:
+                source = (
+                    '<html lang="en">' + opening + '<meta property="og:image" content="draft.png">'
+                    '</template><body><main><h1>Guide</h1></main></body></html>'
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(source)
+                self.assertEqual(metadata.head_end_offset(source), source.index('<body>'))
+                self.assertNotIn('og:image', metadata.properties)
+                site = Path(directory)
+                page = site / "index.html"
+                page.write_text(source, encoding="utf-8")
+                PREPARE.prepare_search_images(site)
+                self.assertEqual(page.read_text(encoding="utf-8"), source)
 
     def test_breadcrumb_uses_visible_trail_instead_of_hidden_variant(self):
         url = "https://rea.tools/guide/"
@@ -591,15 +598,20 @@ class WebsiteSearchChecks(unittest.TestCase):
                 page.parent.mkdir(parents=True)
                 page.write_text(f'<html lang="en"><head><meta property="OG:Image" content="card.png">'
                                 f'<meta property="og:URL" content="https://rea.tools/{route}/">'
-                                '<meta property="OG:TITLE" content="Guide"><meta property="og:type" content="website">'
-                                '<meta name="Twitter:Card" content="summary"></head></html>')
+                                '<meta property="OG:TITLE" content="Guide &amp; reference">'
+                                '<meta property="og:type" content="website">'
+                                '<meta name="Twitter:Card" content="summary">'
+                                '<template/><meta property="og:image" content="draft.png">'
+                                '<meta name="twitter:card" content="draft"></template></head></html>')
             PREPARE.prepare_search_images(site)
             PREPARE.prepare_redirects(site)
             data = BeautifulSoup(page.read_text(), "html.parser").find(type="application/ld+json")
             self.assertEqual(json.loads(data.string)["primaryImageOfPage"], "card.png")
             alias = BeautifulSoup((site / "environments/index.html").read_text(), "html.parser")
-            self.assertEqual(alias.find(property="OG:TITLE")["content"], "Guide")
+            self.assertEqual(alias.find(property="OG:TITLE")["content"], "Guide & reference")
             self.assertEqual(alias.find("meta", attrs={"name": "Twitter:Card"})["content"], "summary")
+            self.assertEqual([tag["content"] for tag in alias.select('meta[property="og:image" i]')], ["card.png"])
+            self.assertEqual([tag["content"] for tag in alias.select('meta[name="twitter:card" i]')], ["summary"])
 
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
