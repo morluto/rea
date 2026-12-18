@@ -579,7 +579,7 @@ const zipPackageProbes = (
     probes.push(
       extractionProbe(
         format === "jar"
-          ? 'Use jar_class with a JVM internal name and Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+          ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
           : "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.",
       ),
     );

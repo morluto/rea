@@ -66,7 +66,7 @@ export const artifactExtractionInputSchema = z.strictObject({
   jar_class: jarClassSelectionSchema
     .exactOptional()
     .describe(
-      "Select one effective class in a JAR by its internal_name and java_release. Provide jar_class or occurrence_ids.",
+      "Select effective JAR classes by internal_name and java_release. Use one name or an array of distinct names. Provide jar_class or occurrence_ids.",
     ),
   detail: analysisDetailSchema,
 });
@@ -140,7 +140,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
       launchesProcess: true,
       idempotent: false,
     }),
-    "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files, or jar_class to select one effective class for an explicit Java release from a complete JAR inventory. Supply one selector. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
+    "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files, or jar_class to select one or more classes for an explicit Java release from a complete JAR inventory. Supply one selector. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
     artifactExtractionInputSchema,
     { evidenceParameters: "omit-detail" },
   ),

@@ -2341,6 +2341,10 @@ An output root inside the source directory, including a symlink alias, is refuse
 For one class in a complete JAR inventory, use
 `{"jar_class":{"internal_name":"app/Main","java_release":17}}`.
 Supply the case-sensitive slash-separated name without a `.class` suffix.
+For a set of classes at the same release, `internal_name` can be a nonempty
+array of distinct names such as `["app/Main","app/Main$Options"]`. Each name
+must resolve to a distinct regular file. REA resolves the entire selection
+before creating output and lists the files by relative path.
 Java 8 selects the base entry. With a multi-release manifest, later releases
 select the highest eligible stored version, falling back to the base entry
 when no version applies. An unresolved manifest decision, an ambiguous

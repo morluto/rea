@@ -226,6 +226,19 @@ it("publishes the decoded JAR selector and its required fields in --schema", asy
     selector as AnySchema,
   );
   expect(validate({ internal_name: "app/Main", java_release: 8 })).toBe(true);
+  expect(
+    validate({
+      internal_name: ["app/Main", "app/Main$Options"],
+      java_release: 17,
+    }),
+  ).toBe(true);
+  for (const internal_name of [
+    [],
+    ["app/Main", "app/Main"],
+    ["app/Main", ""],
+    [null],
+  ])
+    expect(validate({ internal_name, java_release: 17 })).toBe(false);
   expect(validate({ internal_name: "app/Main" })).toBe(false);
   expect(validate({ java_release: 21 })).toBe(false);
   expect(validate({ internal_name: "", java_release: 21 })).toBe(false);

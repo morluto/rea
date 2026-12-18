@@ -529,7 +529,14 @@ such as `app/Main`, and the Java release:
 rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
 ```
 
-Use the returned file path with `inspect-artifact`. The selector checks the
+To get several classes for the same release in one pass, supply their exact
+names together. If any name cannot be resolved, no files are written.
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
+```
+
+Use each returned file path with `inspect-artifact`. The selector checks the
 manifest before choosing a versioned entry and refuses ambiguous results.
 Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
 encoding changes the displayed path, JAR inventory preserves the lookup name in
