@@ -48,7 +48,11 @@ The bridge then:
 4. answers one request at a time over newline-delimited JSON on stdin/stdout, with Binary Ninja's own log redirected to stderr;
 5. closes the view on REA's close request and exits.
 
-A cancelled request, an elapsed startup deadline or a protocol fault stops the interpreter; the next request starts a fresh load and analysis. A failed startup can be retried without reusing a failed interpreter.
+Cancelling a queued request leaves the active request and its interpreter
+alone. Cancelling a load or an in-flight bridge request stops the owned
+interpreter. A startup timeout or protocol fault also retires it. REA
+retains ownership if cleanup fails and retries cleanup before starting a
+replacement. The next request then loads the file and runs analysis again.
 
 ## Target admission
 
