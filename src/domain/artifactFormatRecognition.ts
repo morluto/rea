@@ -55,7 +55,7 @@ import {
   kubernetesAuditNeedsMore,
 } from "./linux/kubernetesAuditEventProbe.js";
 import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
-import { BinaryFormatFailure } from "./binaryContainer.js";
+import { BinaryFormatFailure, matchesMagic } from "./binaryContainer.js";
 import {
   hasDevicetreeMagic,
   readDevicetreeHeader,
@@ -70,6 +70,7 @@ import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
+  DDS_MAGIC,
   hasDdsHeader,
   hasGlbHeader,
   hasKtx1Identifier,
@@ -175,6 +176,10 @@ const megaDriveLayout = (
     ? layout
     : undefined;
 };
+const claimsDds = (prefix: Uint8Array): boolean =>
+  hasDdsHeader(prefix) ||
+  (prefix.length < 8 && matchesMagic(prefix, DDS_MAGIC));
+
 const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
   prefix.length >= LABVIEW_RSRC_MAGIC.length &&
   prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
@@ -211,7 +216,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? undefined
       : { state: "refused", format: "tar", reason };
   },
-  when("dds", hasDdsHeader),
+  when("dds", claimsDds),
   when("glb", hasGlbHeader),
   when("ktx", hasKtx1Identifier),
   when("ktx2", hasKtx2Identifier),
