@@ -1,4 +1,4 @@
-const BINARY_PLIST_MAGIC = [0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30];
+const BINARY_PLIST_MAGIC = [0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30];
 const NIB_ARCHIVE_MAGIC = [
   0x4e, 0x49, 0x42, 0x41, 0x72, 0x63, 0x68, 0x69, 0x76, 0x65,
 ];
@@ -6,7 +6,8 @@ const NIB_ARCHIVE_MAGIC = [
 export const MAX_XML_PLIST_PROBE_BYTES = 1024 * 1024;
 
 export const hasBinaryPlistSignature = (bytes: Uint8Array): boolean =>
-  BINARY_PLIST_MAGIC.every((byte, index) => bytes[index] === byte);
+  BINARY_PLIST_MAGIC.every((byte, index) => bytes[index] === byte) &&
+  (bytes[7] === 0x30 || bytes[7] === 0x31);
 
 export type XmlPlistProbeState = "pending" | "matched" | "rejected";
 
