@@ -18,14 +18,12 @@ const checksFor = (
     attributes: {},
     children: [...local],
   };
-  const view: JsonValue = {
-    root: {
-      name: "root",
-      attributes: {},
-      children: [table, { name: "table", attributes: {}, children: other }],
-    },
-    truncated: false,
+  const root: JsonValue = {
+    name: "root",
+    attributes: {},
+    children: [table, { name: "table", attributes: {}, children: [...other] }],
   };
+  const view: JsonValue = { root, truncated: false };
   return nestedRecordChecks(
     {
       file: "doc.xml",
