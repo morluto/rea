@@ -8,6 +8,7 @@ import {
   uf2Image,
 } from "../../../../src/domain/firmware/uf2.fixture.js";
 import { buildUnityFs } from "../../../fixtures/unityfs.js";
+import { buildGodotPck } from "../../../fixtures/godotPck.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
 const zipMemberPastEof = (): Buffer => {
@@ -106,6 +107,20 @@ const containerCases: readonly TargetFailureCase[] = [
       field: "header",
       available_bytes: 20,
       required_bytes: 41,
+    },
+    identity: false,
+  },
+  {
+    name: "godot-pck-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      buildGodotPck(4, [{ path: "res://data.txt", data: "x" }]).subarray(0, 88),
+    facts: {
+      format: "godot-pck",
+      offset: 0,
+      field: "header",
+      available_bytes: 88,
+      required_bytes: 104,
     },
     identity: false,
   },

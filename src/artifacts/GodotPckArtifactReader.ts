@@ -8,9 +8,11 @@ import {
   type GodotReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import {
+  GODOT_PCK_FIXED_HEADER_BYTES,
+  GODOT_PCK_HEADER_PREFIX_BYTES,
   godotPckDataStartsAfterHeader,
   godotPckHeaderEnd,
-  readGodotPckHeaderFacts,
+  observeGodotPckHeader,
 } from "../domain/godotPckFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
@@ -268,22 +270,41 @@ const readGodotPckHeader = async (
   if (location === undefined)
     throw formatFailure("no standalone header or executable trailer");
   const { start, end, embedded } = location;
-  const fixed = await readArtifactFileBytes(
+  const prefixBytes = Math.min(end - start, GODOT_PCK_HEADER_PREFIX_BYTES);
+  const prefix = await readArtifactFileBytes(
     "godot-pck",
     handle,
     start,
-    40,
+    prefixBytes,
     end,
     signal,
   );
-  const fixedReader = new BinaryReader(fixed, true, "godot-pck");
-  const header = readGodotPckHeaderFacts(fixed);
-  const version = header.formatVersion;
-  if (![1, 2, 3, 4].includes(version))
+  const observed = observeGodotPckHeader(prefix);
+  if (observed === undefined)
+    throw formatFailure("no standalone header or executable trailer");
+  if (observed.state === "truncated")
+    throw truncatedArtifact(
+      "godot-pck",
+      `Godot PCK header needs ${String(observed.requiredBytes)} bytes; the file holds ${String(observed.availableBytes)}`,
+      {
+        offset: start,
+        field: "header",
+        availableBytes: observed.availableBytes,
+        requiredBytes: observed.requiredBytes,
+      },
+    );
+  if (observed.state === "unsupported-version")
     throw new ArtifactReaderFailure(
       "unavailable",
-      `Godot PCK format ${String(version)} is unsupported; plain formats 1, 2, 3 and 4 are supported`,
+      `Godot PCK format ${String(observed.formatVersion)} is unsupported; plain formats 1, 2, 3 and 4 are supported`,
     );
+  const fixedReader = new BinaryReader(
+    prefix.subarray(0, GODOT_PCK_FIXED_HEADER_BYTES),
+    true,
+    "godot-pck",
+  );
+  const header = observed.facts;
+  const version = header.formatVersion;
   const flags = version === 1 ? 0 : fixedReader.u32(20);
   if (
     (flags & ~(PACK_DIR_ENCRYPTED | PACK_REL_FILEBASE | PACK_SPARSE_BUNDLE)) !==
