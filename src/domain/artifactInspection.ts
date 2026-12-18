@@ -435,12 +435,11 @@ const formatProbes = (
         row.format_metadata?.kind === "dfuse-element",
     )
       ? [
-          {
-            operation: "open_binary",
-            rationale:
-              "Extract regions with extract_artifact, then open one with format raw-binary, a caller-chosen architecture, and entry_point set to the region start address (raw-binary maps file offset 0 at entry_point).",
-            authority: "native-analysis-provider",
-          },
+          extractionProbe(
+            "Select the region with occurrence_ids. It may contain only data. " +
+              "For suspected code, try inspect_firmware_architecture_candidates on the extracted file. Confirm the CPU and addresses from device or build information. " +
+              "Use the default raw-binary mapping only for a confirmed code entry at offset zero. For Cortex-M, set architecture_variant and base_address. Omit entry_point to derive Reset from a known vector table.",
+          ),
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);

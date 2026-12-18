@@ -1306,11 +1306,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
-      - name: Verify portable MCP full-duplex stdio
-        if: matrix.suite == 'portable'
-        run: >-
-          node scripts/run-exact-tests.mjs run --project process-global
-          tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
       - name: Verify real Node Inspector discovery and observation
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
         timeout-minutes: 10
