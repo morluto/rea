@@ -228,6 +228,8 @@
 
 - Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
 
+- Preserve committed guide search text when Escape cancels input-method composition. [#21201](https://github.com/morluto/rea/pull/21201). Thanks @2SinceJuly.
+
 - Keep hidden and template-contained breadcrumb trails out of published search metadata. [#21079](https://github.com/morluto/rea/pull/21079). Thanks @ShuaixinHuang.
 
 - Preserve literal placeholder text inside code examples in website translations. [#20917](https://github.com/morluto/rea/pull/20917). Thanks @ShuaixinHuang.
