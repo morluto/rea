@@ -134,12 +134,23 @@ With `detail: "summary"`, `view` returns one page instead of the summary, and
 - `{"kind":"android-resources","facet":"strings"}` lists `{locale, name, value}`
   rows across the decoded tables. `locales` selects tables (`null` is the
   default table), and `names` and `name_prefixes` match exactly.
-  `coverage.total` counts every match, so a prefix count needs one page.
+  `coverage.total` counts matches in the retained rows only. For example, a
+  prefix count over the first 2,000 decoded entries excludes matches later
+  in the source table.
 - `{"kind":"android-resources","facet":"manifest"}` pages the manifest text by
   `offset` and `limit` in UTF-16 code units.
 
-A view reads only the tables this decode returned; decode the locales first. On
-the CLI, `--detail summary` and `--view` require `--evidence_output`.
+To continue a strings view, keep the filters and set `view.offset` to
+`coverage.next_offset`. It counts matching rows across the selected tables.
+A page can hit its byte budget before reaching `view.limit`. A null continuation
+ends the retained matches even if a source table still has more entries.
+
+To read those entries, pass that table's `page.next_offset` as `string_offset`
+on a new decode and check the APK digest. Start the new view at offset 0.
+If the original decode omitted a locale or disabled strings, decode again
+with that locale and `include_strings: true`.
+
+On the CLI, `--detail summary` and `--view` require `--evidence_output`.
 
 ## Interpret the result
 
