@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { AGENTENV_BRIDGE_SOURCES } from "../src/desktop/AgentEnvBridgeSources.ts";
 import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
 
-const packedHopperBridge = "package/bridge/hopper_bridge.py";
-const packedCutterBridge = "package/bridge/cutter/rea_bridge.py";
-const packedHexRaysBridge = "package/bridge/ida/hexrays_queries.py";
+const packedPythonSources = [
+  "package/bridge/hopper_bridge.py",
+  "package/bridge/ida/hexrays_queries.py",
+  "package/bridge/binaryninja/rea_binaryninja_bridge.py",
+];
 const root = fileURLToPath(new URL("../", import.meta.url));
 const packedAgentEnvSources = Object.values(AGENTENV_BRIDGE_SOURCES).map(
   (url) => `package/${relative(root, fileURLToPath(url)).split(sep).join("/")}`,
@@ -21,9 +23,8 @@ export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
     throw new Error("package contained generated Python bytecode");
   }
   for (const path of [
-    packedHopperBridge,
-    packedCutterBridge,
-    packedHexRaysBridge,
+    ...packedPythonSources,
+    "package/bridge/cutter/rea_bridge.py",
     ...packedAgentEnvSources,
     ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
       (name) => `package/bridge/ghidra/${name}`,
@@ -49,7 +50,6 @@ export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
       "            ast.parse(source.read().decode('utf-8'), filename=path)",
     ].join("\n"),
     tarball,
-    packedHopperBridge,
-    packedHexRaysBridge,
+    ...packedPythonSources,
   ]);
 }

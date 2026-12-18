@@ -31,10 +31,11 @@ import {
 const exec = promisify(execFile);
 const hopper = "package/bridge/hopper_bridge.py";
 const hexRays = "package/bridge/ida/hexrays_queries.py";
+const binaryNinja = "package/bridge/binaryninja/rea_binaryninja_bridge.py";
+const pythonSources = [hopper, hexRays, binaryNinja];
 const packedFiles = [
-  hopper,
+  ...pythonSources,
   "package/bridge/cutter/rea_bridge.py",
-  hexRays,
   "package/bridge/agentenv/capture.py",
   "package/bridge/agentenv/computer.py",
   "package/bridge/agentenv/solve.py",
@@ -96,8 +97,7 @@ it("parses packed Python without executing it or extracting archive members", as
   expect(command).toHaveBeenCalledTimes(1);
   expect(command.mock.calls[0]?.[1].slice(4)).toEqual([
     input.tarball,
-    hopper,
-    hexRays,
+    ...pythonSources,
   ]);
   expect(await readdir(input.workspace)).toEqual(["caller-owned.txt"]);
   expect(await readFile(sentinel, "utf8")).toBe("preserved\n");
@@ -203,7 +203,7 @@ it("rejects a missing actual Python member even when the listing advertises it",
   expect(await readdir(input.workspace)).toEqual([]);
 });
 
-it.each([hopper, hexRays])(
+it.each(pythonSources)(
   "reports invalid packed Python syntax in %s",
   async (member) => {
     const input = await fixture("def broken(:\n", false, member);
