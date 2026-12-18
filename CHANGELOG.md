@@ -10,6 +10,8 @@
 
 ### Features
 
+- Read a small byte window of any local file at an exact offset with `read_file_bytes`, as hex and ASCII, bound to the whole-file SHA-256; a window past the end of the file reports the file size and the bytes remaining.
+
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
 
 - Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102. Retry cache storage creation after a temporary failure. [#19822](https://github.com/morluto/rea/pull/19822). Thanks @ShuaixinHuang.

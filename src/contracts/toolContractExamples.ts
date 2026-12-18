@@ -15,6 +15,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   ...INVESTIGATION_EXAMPLES,
   inspect_byte_entropy: { path: "/artifacts/firmware.bin" },
   inspect_file_strings: { path: "/artifacts/unknown.dat" },
+  read_file_bytes: { path: "/artifacts/unknown.dat", length: 256 },
   goto_address: { address: "0x1000" },
   procedure_address: { procedure: "main" },
   procedure_assembly: { procedure: "main" },

@@ -121,7 +121,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
 const UNRECOGNIZED_LEADING_BYTES = 16;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, read_file_bytes reads a small byte window at a file offset, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;

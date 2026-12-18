@@ -23,7 +23,7 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
       },
       remediation: {
         action:
-          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
+          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, read_file_bytes reads a small byte window at a file offset, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
       },
     });
   }
@@ -32,6 +32,8 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
   expect(entropy.isError, JSON.stringify(entropy.content)).not.toBe(true);
   const strings = await call("inspect_file_strings", { path });
   expect(strings.isError, JSON.stringify(strings.content)).not.toBe(true);
+  const bytes = await call("read_file_bytes", { path, offset: 0, length: 16 });
+  expect(bytes.isError, JSON.stringify(bytes.content)).not.toBe(true);
 
   const raw = await call("open_binary", {
     path,

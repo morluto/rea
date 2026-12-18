@@ -123,6 +123,12 @@ export const FILE_STRINGS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const FILE_BYTES_PROVIDER = Object.freeze({
+  id: "file-bytes",
+  name: "REA file bytes",
+  version: "1",
+} as const);
+
 export const NATIVE_EXPORTS_PROVIDER = Object.freeze({
   id: "rea-native-exports",
   name: "REA PE/ELF export table reader",
