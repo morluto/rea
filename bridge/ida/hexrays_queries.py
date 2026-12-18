@@ -73,7 +73,6 @@ def _cursor(end, total):
 def health():
     ready = bool(ida_auto.auto_is_ok())
     if not ready:
-        # A read such as decompilation can queue more work after the initial wait.
         ready = bool(ida_auto.auto_wait() and ida_auto.auto_is_ok())
     return {
         "status": "ok",

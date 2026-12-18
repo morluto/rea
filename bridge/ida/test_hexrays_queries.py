@@ -337,6 +337,47 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
         auto.auto_wait.assert_called_once_with()
 
+    def test_health_drains_each_queue_left_by_repeated_decompilation(self):
+        auto = sys.modules["ida_auto"]
+        hexrays = sys.modules["ida_hexrays"]
+        decompile = hexrays.decompile
+        pending = 0
+
+        def decompile_and_enqueue(ea):
+            nonlocal pending
+            pending += 1
+            return decompile(ea)
+
+        def wait():
+            nonlocal pending
+            pending = 0
+            return True
+
+        hexrays.decompile = decompile_and_enqueue
+        auto.auto_is_ok = lambda: pending == 0
+        auto.auto_wait = mock.Mock(side_effect=wait)
+
+        for rounds in range(1, 4):
+            with self.subTest(rounds=rounds):
+                for _ in range(rounds):
+                    result = self.query("decompile", {"addr": "0x1000", "offset": 0, "max_lines": 10})
+                    self.assertNotIn("error", result)
+                self.assertEqual(pending, rounds)
+                health = self.query("server_health", {})
+                self.assertTrue(health["auto_analysis_ready"])
+                self.assertEqual(pending, 0)
+                self.assertEqual(auto.auto_wait.call_count, rounds)
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        self.assertEqual(auto.auto_wait.call_count, 3)
+
+    def test_health_propagates_an_interrupted_wait(self):
+        auto = sys.modules["ida_auto"]
+        auto.auto_is_ok = mock.Mock(return_value=False)
+        auto.auto_wait = mock.Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.query("server_health", {})
+        auto.auto_wait.assert_called_once_with()
+
     def test_health_reports_cancelled_or_incomplete_autoanalysis(self):
         auto = sys.modules["ida_auto"]
         for completed, queue_empty in ((False, True), (True, False)):
