@@ -2215,7 +2215,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             (assets / "used.js").write_text('t("Next"); t("Previous");')
             (assets / "other.js").write_text('t("Other");')
             page = assets.parent / "index.html"
-            page.write_text('<p>Guide</p><script src="assets/used.js?v=2"></script>')
+            page.write_text('<p>Guide</p><script src="assets/used.js?v=2"></script>'
+                            '<template><template><script src="assets/other.js"></script>'
+                            '</template></template>')
             with patch.object(website_i18n, "Document", wraps=Document) as parse:
                 keys = required_messages(root, page, [])
             self.assertEqual(keys, {("page:index.html", "Guide"), ("runtime", "Next"), ("runtime", "Previous")})
@@ -2405,6 +2407,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
         output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
         self.assertEqual(output, source.replace("Read ", "Lire "))
+
+    def test_inert_template_content_stays_out_of_translation_units(self):
+        source = ('<p>Live text</p><template><p>Draft template</p>'
+                  '<img alt="Template label" title="Template title">'
+                  '<template><p>Nested draft</p></template></template>')
+        self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], ["Live text"])
+        self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
+        messages = {("page:guide", "Live text"): "Texte visible"}
+        self.assertEqual(website_i18n.render_prose(source, "guide", messages),
+                         source.replace("Live text", "Texte visible"))
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory) / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<html><head><title>Guide</title></head><body>' + source + '</body></html>')
+            entries = {entry.msgid for entry in website_i18n.source_catalog(Path(directory))}
+            self.assertIn("Live text", entries)
+            self.assertNotIn("Draft template", entries)
+            self.assertNotIn("Template label", entries)
 
     def test_plain_translations_avoid_fragment_parses_but_inline_slots_are_checked(self):
         source = "<p>Hello</p><p>Read <em>this</em></p>"

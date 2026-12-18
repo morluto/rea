@@ -164,6 +164,8 @@
 
 - Publish translated website pages when authored HTML uses valid unquoted attributes. [#21061](https://github.com/morluto/rea/pull/21061). Thanks @XiaoBinGan.
 
+- Keep authored HTML templates out of website translation requirements, including messages from scripts inside templates. [#21109](https://github.com/morluto/rea/pull/21109). Thanks @XiaoBinGan.
+
 - Report incomplete zlib streams in compressed Flash SWF files as truncated. [#20870](https://github.com/morluto/rea/pull/20870). Thanks @2SinceJuly.
 
 - Report truncated bFLT headers with their available and required byte counts once the format is recognized. [#20926](https://github.com/morluto/rea/pull/20926). Thanks @2SinceJuly.

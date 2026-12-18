@@ -135,12 +135,13 @@ def language_markup(root, relative, code="en", available=None, suggestions=None,
 class Node:
     """Keep exact source spans so translating prose cannot reserialize code blocks."""
 
-    def __init__(self, tag, attrs, start, open_end, line):
+    def __init__(self, tag, attrs, start, open_end, line, *, parent=None):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
         self.attribute_spans = None
         self.children = []
-        self.parent = None
+        self.parent = parent
+        self.in_template = tag == "template" or (parent is not None and parent.in_template)
 
 
 class Document(HTMLParser):
@@ -168,7 +169,7 @@ class Document(HTMLParser):
     def handle_starttag(self, tag, attrs):
         start = self.position()
         raw = self.get_starttag_text()
-        node = Node(tag, attrs, start, start + len(raw), self.getpos()[0])
+        node = Node(tag, attrs, start, start + len(raw), self.getpos()[0], parent=self.stack[-1])
         if self.track_attribute_spans and attrs:
             node.attribute_spans = {}
             cursor = tagfind_tolerant.match(raw, 1).end()
@@ -184,7 +185,6 @@ class Document(HTMLParser):
                     node.attribute_spans[name] = (
                         start + match.start(3), start + match.end(3)
                     )
-        node.parent = self.stack[-1]
         node.parent.children.append(node)
         self.nodes.append(node)
         if tag not in VOID:
@@ -224,7 +224,9 @@ def translation_disabled(node):
 
 
 def skipped(node, *, protected=PROTECTED):
-    """Respect protected evidence and explicit exclusions throughout a subtree."""
+    """Respect inert templates, protected evidence and explicit exclusions."""
+    if node.in_template:
+        return True
     while node:
         if node.tag in protected or translation_disabled(node):
             return True
@@ -381,7 +383,7 @@ def document_runtime(root, page, document, units):
     site = root / "website/public"
     scripts = set()
     for node in document.nodes:
-        if node.tag == "script" and node.attrs.get("src"):
+        if node.tag == "script" and not node.in_template and node.attrs.get("src"):
             reference = local_reference(node.attrs["src"])
             if reference is not None:
                 scripts.add((page.parent / unquote(reference.path)).resolve().relative_to(site.resolve()).as_posix())
