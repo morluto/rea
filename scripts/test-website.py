@@ -948,7 +948,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             extract_catalogs(root)
             yield root
 
-    def test_catalog_missing_order_and_duplicate_context_keys(self):
+    def test_catalog_missing_order_and_duplicate_message_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "website/locales/fr/messages.po"
@@ -956,14 +956,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
             catalog = polib.POFile()
             catalog.metadata = {"Language": "fr"}
             template = [polib.POEntry(msgctxt=context, msgid="Read") for context in ("a", "b", "c")]
-            catalog.extend([template[1], template[0]])
+            catalog.extend([template[1], template[0], polib.POEntry(msgctxt="c", msgid="Read", obsolete=True)])
             catalog.save(path)
             _, missing = checked_catalog(root, {"code": "fr"}, template)
             self.assertEqual(missing, [("b", "Read"), ("a", "Read"), ("c", "Read")])
-            catalog.append(template[0])
-            catalog.save(path)
-            with self.assertRaises(ValueError):
-                checked_catalog(root, {"code": "fr"}, template)
+            for obsolete in (False, True):
+                with self.subTest(obsolete=obsolete):
+                    catalog.append(polib.POEntry(msgctxt="a", msgid="Read", obsolete=obsolete))
+                    catalog.save(path)
+                    with self.assertRaises(ValueError):
+                        checked_catalog(root, {"code": "fr"}, template)
+                    catalog.pop()
 
     def test_source_change_preserves_review_and_excludes_stale_translation_from_search(self):
         with self.translated_project() as root:
