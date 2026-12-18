@@ -124,6 +124,8 @@
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
+- Preserve links when a website label contains an HTML attribute example. [#20919](https://github.com/morluto/rea/pull/20919). Thanks @ShuaixinHuang.
+
 - Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
 
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.

@@ -815,7 +815,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
         from website_i18n import apply_edits, attribute_edit
 
         def replace_attribute(raw, name, value):
-            node = Document(raw + "</a>").nodes[0]
+            node = Document(raw + "</a>", track_attribute_spans=True).nodes[0]
             return apply_edits(raw, [attribute_edit(node, name, value)])
 
         raw = """<a title='Example href="old"' href="path/" data-href="other">"""
@@ -828,6 +828,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             replace_attribute('<a href=first HREF="second">', "href", "new")
+
+    def test_translated_attributes_share_the_parsed_start_tag(self):
+        source = '<img alt="Open chart" src="a.svg" title="More details"><input placeholder="Search">'
+        messages = {
+            ("page:guide.html", "Open chart"): "Ouvrir",
+            ("page:guide.html", "More details"): "A & B",
+            ("page:guide.html", "Search"): "Rechercher",
+        }
+        with patch("website_i18n.Document", wraps=Document) as parse:
+            translated = website_i18n.render_attributes(source, "guide.html", messages)
+            parse.assert_called_once_with(source, track_attribute_spans=True)
+        self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
 
     def test_translation_keeps_malformed_references_for_the_verifier(self):
         with tempfile.TemporaryDirectory() as directory:

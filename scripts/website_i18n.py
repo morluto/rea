@@ -132,7 +132,7 @@ class Node:
     def __init__(self, tag, attrs, start, open_end, line):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
-        self.quoted_spans = {}
+        self.quoted_spans = None
         self.children = []
         self.parent = None
 
@@ -140,9 +140,10 @@ class Node:
 class Document(HTMLParser):
     """Parse structure while retaining original start tags, text and source positions."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, track_attribute_spans=False):
         super().__init__(convert_charrefs=False)
         self.source = source
+        self.track_attribute_spans = track_attribute_spans
         self.offsets = [0]
         for match in re.finditer("\n", source):
             self.offsets.append(match.end())
@@ -162,7 +163,8 @@ class Document(HTMLParser):
         start = self.position()
         raw = self.get_starttag_text()
         node = Node(tag, attrs, start, start + len(raw), self.getpos()[0])
-        if attrs:
+        if self.track_attribute_spans and attrs:
+            node.quoted_spans = {}
             cursor = tagfind_tolerant.match(raw, 1).end()
             for name, _ in attrs:
                 match = attrfind_tolerant.match(raw, cursor)
@@ -292,11 +294,11 @@ def prose_units(source, path):
     return units
 
 
-def attribute_units(source, path):
+def attribute_units(source, path, *, track_attribute_spans=False):
     """Extract accessibility labels and authored metadata without translating URLs."""
     from website import DEFAULT_IMAGE_ALT
     units = []
-    document = Document(source)
+    document = Document(source, track_attribute_spans=track_attribute_spans)
     for node in document.nodes:
         if skipped(node):
             continue
@@ -472,7 +474,7 @@ def checked_catalog(root, language, template, strict=False):
 
 
 def attribute_edit(node, name, value):
-    span = node.quoted_spans.get(name)
+    span = node.quoted_spans.get(name) if node.quoted_spans is not None else None
     if span is None:
         raise ValueError(f"Expected one quoted {name} attribute on line {node.line}")
     return (*span, '"' + escape(value, quote=True) + '"')
@@ -549,7 +551,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
     replacements = []
-    for node in Document(source).nodes:
+    for node in Document(source, track_attribute_spans=True).nodes:
         if "data-language" in node.attrs:
             continue
         if metadata is not None:
@@ -581,6 +583,15 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     return apply_edits(source, replacements)
 
 
+def render_attributes(source, relative, messages):
+    units = attribute_units(source, relative, track_attribute_spans=True)
+    replacements = [
+        attribute_edit(node, attribute, messages[(context, text)])
+        for context, text, _, node, attribute in units
+    ]
+    return apply_edits(source, replacements)
+
+
 def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
@@ -590,11 +601,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
-    replacements = [
-        attribute_edit(node, attribute, messages[(context, text)])
-        for context, text, _, node, attribute in attribute_units(source, relative)
-    ]
-    source = apply_edits(source, replacements)
+    source = render_attributes(source, relative, messages)
     metadata.feed(source)
     source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
