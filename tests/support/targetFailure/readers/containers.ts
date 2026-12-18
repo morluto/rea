@@ -1,6 +1,7 @@
 import { zipArchive } from "../../../../src/domain/desktop/zipArchive.fixture.js";
 import { buildIso9660Image } from "../../../../src/domain/iso9660/iso9660.fixture.js";
 import { INTEL_HEX_I32_GAP } from "../../../../src/domain/firmware/hexRecords.fixture.js";
+import { androidVbmetaHeader } from "../../../../src/domain/firmware/androidVbmeta.fixture.js";
 import {
   RP2040_FAMILY,
   uf2Block,
@@ -121,6 +122,19 @@ const containerCases: readonly TargetFailureCase[] = [
       field: "header",
       available_bytes: 88,
       required_bytes: 104,
+    },
+    identity: false,
+  },
+  {
+    name: "android-vbmeta-header-cut-short",
+    kind: "truncated",
+    bytes: () => androidVbmetaHeader().subarray(0, 4),
+    facts: {
+      format: "android-vbmeta",
+      offset: 0,
+      field: "header",
+      available_bytes: 4,
+      required_bytes: 256,
     },
     identity: false,
   },
