@@ -95,7 +95,14 @@ header revisions, truncated declared structures and malformed layouts all
 return `unsupported_target`. Truncated and malformed refusals carry
 `details.failure_kind` (`truncated` or `malformed`), `details.format`
 (`android-boot-image`) and, when the parser names them, `details.offset` and
-`details.field`. The page
+`details.field`. Truncated refusals also report `details.available_bytes` and
+`details.required_bytes`: a short header is reported at offset 0 with
+`field: "header"` against the header structure size (1632, 1648 or 1660 bytes
+for boot versions 0 through 2, 1580 or 1584 for versions 3 and 4, and 2112 or
+2128 for vendor_boot versions 3 and 4), while components ending past the file
+are reported at the first byte after the header page with
+`field: "components"` and the bytes from there to the file end and to the last
+declared component. The page
 padding after the last component carries no data and may be absent. These refusals
 do not produce an empty successful inventory. Gaps inside a vendor ramdisk
 section, or bytes between the sequential layout and a recovery DTBO, are named
