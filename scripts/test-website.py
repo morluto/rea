@@ -133,6 +133,14 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                     self.assertEqual(report["status"], "ok")
                     self.assertEqual(report["endpoint"], endpoint)
 
+    def test_incomplete_ref_inventory_does_not_guess_a_shorter_branch(self):
+        url = "https://github.com/example/project/blob/topic/next/file.md"
+        for inventory in (None, {}, [{"ref": "refs/heads/topic"}, {}], [{"ref": None}], [None]):
+            with self.subTest(inventory=inventory), patch.object(AUDIT, "github_api", return_value=inventory) as api:
+                report = audit_fixture_url(url)
+                self.assertEqual(report["status"], "unknown")
+                self.assertEqual(api.call_count, 1)
+
     def test_repeated_link_checks_do_not_mutate_cached_github_refs(self):
         heads = [{"ref": "refs/heads/topic"}]
         tags = [{"ref": "refs/tags/topic/nested"}]

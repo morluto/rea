@@ -53,8 +53,15 @@ def github_contents(repo, parts, raw_file=False):
         scopes = (namespace,) if namespace else ("heads", "tags")
         matches = []
         for scope in scopes:
-            for item in github_api(f"{repo}/git/matching-refs/{scope}/{quote(ref, safe='')}"):
-                name = item["ref"].removeprefix(f"refs/{scope}/")
+            inventory = github_api(f"{repo}/git/matching-refs/{scope}/{quote(ref, safe='')}")
+            if not isinstance(inventory, list):
+                raise ValueError("Unexpected GitHub matching refs response")
+            prefix = f"refs/{scope}/"
+            for item in inventory:
+                full_name = item.get("ref") if isinstance(item, dict) else None
+                if not isinstance(full_name, str) or not full_name.startswith(prefix) or full_name == prefix:
+                    raise ValueError("Incomplete GitHub matching refs response")
+                name = full_name.removeprefix(prefix)
                 if suffix == name or suffix.startswith(name + "/"):
                     matches.append(name)
         if matches:
