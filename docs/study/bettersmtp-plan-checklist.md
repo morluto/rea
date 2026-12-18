@@ -377,8 +377,8 @@ How to read:
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| A6.1 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs list the full subscribable event-type set verbatim (incl. clicked/delayed/failed if present) | NOW | PARTIAL (p0d-webhooks-run1/webhooks-settle): rendered intro prose names delivery, open, bounce, and click events and links the Event types page (uncaptured); no verbatim `email.*` list on the page and sent/complained are not named as events in prose; DOM nav titles enumerate email.sent/delivered/bounced/complained/opened/clicked plus delivery_delayed/failed/received/scheduled/suppressed, but that is nav metadata, not a page list |
-| A6.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Sample webhook payload captured with every field name verbatim | NOW | |
+| A6.1 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs list the full subscribable event-type set verbatim (incl. clicked/delayed/failed if present) | NOW | CONFIRMED (p0d-webhookpages-run1/event-types-settle): H1 `Event Types`, "List of supported event types and their payload."; Email Events list contains all five prototype types `email.sent`, `email.delivered`, `email.bounced`, `email.complained`, `email.opened`, plus extras `email.clicked`, `email.delivery_delayed`, `email.failed`, `email.received`, `email.scheduled`, `email.suppressed` (37 codes total across Email, Domain, Contact, Suppression, Topic and Inbox Events; extras recorded per K3) |
+| A6.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Sample webhook payload captured with every field name verbatim | NOW | CONFIRMED (p0d-webhookpages-run1/create-webhook-settle): "The webhook will send a JSON payload to your endpoint with the event details. For example:"; sample top-level `type` ("email.bounced"), `created_at`, `data`; equivalents verbatim: type=`type`, timestamp=`created_at`, emailId/id=`data.email_id` (also `data.broadcast_id`, `data.message_id`, `data.template_id`), to=`data.to`; other `data` fields `from`, `subject`, `bounce{message, subType, type}`, `tags{category}`; no top-level `id`, `emailId` or `timestamp` name in the sample |
 | A6.3 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs timing/delivery-guarantee and retry-policy language for events | NOW | PARTIAL (p0a-run3/home-ready webhooks section): real-time notifications for delivered/opened/bounces/clicks; retry and timing policy uncaptured |
 | A6.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS, NET | Webhooks page surface: endpoint list, event subscription UI, delivery log (any docs list endpoint is a secondary sub-check) | P1 | |
 | A6.5 | P1 usage* | p1-usage-ready | A+D+SS | Metrics/analytics page: metric names, definitions, and date ranges presented | P1 | |
@@ -432,7 +432,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Schedule Email guide; p0a-run3/pricing-ready row Schedule emails): P2 snippet extension (JS-INVENTORY-B1 chunk `01eyavqqa98g-.js`, p0a+p0c send snippet) supplies field names `scheduledAt` (TS x2) / `scheduled_at` (Python x5); schema verdict still needs the docs-send page |
 | A10.5 | batch sending | P0-B docs/send, docs index* | docs-send-ready*, docs-home-ready* | A+D, NET | Docs/API reference shows a batch endpoint or product surface, or records its absence | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Batch Sending guide; p0a-run3/pricing-ready row Batch sending): endpoint uncaptured |
 | A10.6 | receiving / inbound | P0-B docs index* | docs-home-ready* | A+D | Docs nav/index shows a receiving/inbound product or records its absence | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav Receiving section and Inboxes; p0a-run3/pricing-ready row Inbound emails) |
-| A10.7 | webhook signing verification | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs describe payload signing and how receivers verify it, or omit it | NOW | PRESENT-NOT-CLAIMED (p0a-run3/pricing-ready row Signed webhook endpoints): verification method uncaptured |
+| A10.7 | webhook signing verification | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs describe payload signing and how receivers verify it, or omit it | NOW | PRESENT-NOT-CLAIMED (p0d-webhookpages-run1/verify-webhooks-settle, formerly p0a-run3/pricing-ready row Signed webhook endpoints): "Learn how to use the signing secret to verify your webhooks."; "Webhook signing secrets are used to validate the payload data sent to your application from Resend."; SDK `resend.webhooks.verify` with headers `id`/`svix-id`, `timestamp`/`svix-timestamp`, `signature`/`svix-signature` and `webhookSecret: process.env.RESEND_WEBHOOK_SECRET`; manual Svix `new Webhook(secret)` and `wh.verify(payload, headers)`; category stays PRESENT-NOT-CLAIMED (probe, not a prototype claim, per section E-A10) |
 | A10.8 | API-key scopes / key UI | P1 api-keys, docs/auth* | p1-api-keys-ready, docs-auth-ready* | A+D+SS | Scopes/key UI visible in dashboard (P1); any scopes stated in docs are a NOW sub-check | P1 | |
 | A10.9 | domain deletion | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Delete/remove control visible on domain detail if present (not exercised under read-only P1) | P1 | |
 | A10.10 | webhook endpoint CRUD | P1 webhooks* | p1-webhooks-ready, p1-webhook-create-ready | A+D+SS | Create/edit/delete controls visible on webhooks pages (not exercised under read-only P1) | P1 | |
@@ -453,7 +453,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | B1.7 | P1 api-keys | p1-api-keys-ready | A+D+SS | Scope names and default, prefix display, last-used column, revoked-state behaviour | P1 | |
 | B1.8 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential summary field set as presented to customers | P1 | |
 | B1.9 | P1 webhooks* | p1-webhooks-ready, p1-webhook-deliveries-ready* | A+D+SS | Signing-secret handling/prefix, enable-disable control, delivery log fields (status/attempt/replayed), replay control visibility | P1 | |
-| B1.10 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Authoritative subscribable event list from docs, resolving the A6.1/B1.3/B1.10 three-way prototype conflict; dashboard subscription UI is the P1 residual | NOW | PARTIAL (p0d-webhooks-run1/webhooks-settle): same intro surface as A6.1; prose confirms delivered/bounce/open/click concepts, complained is not named, no authoritative subscribable list is stated on the rendered page and no default-subscription statement appears (delivered-only unstated); DOM nav titles list extras beyond the prototype five |
+| B1.10 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Authoritative subscribable event list from docs, resolving the A6.1/B1.3/B1.10 three-way prototype conflict; dashboard subscription UI is the P1 residual | NOW | REFUTED (p0d-webhookpages-run1/event-types-settle + create-webhook-settle): create step 2 "Select all events you want to observe" and "View all possible event types and their webhook payload responses" link to the 37-code event-types list; that list contains `email.delivered`, `email.bounced`, `email.complained`, `email.opened`, `email.clicked` but also 32 further codes, so it does not equal the prototype five; no delivered-only default is stated on the event-types, create or verify mains (create `default` hits are `export default` code); per K3 the list contradicting equality triggers REFUTED |
 | B1.11 | P1 suppressions* | p1-suppressions-ready | A+D+SS | Suppression reasons presented and whether any policy-version concept is customer-visible | P1 | |
 | B1.12 | P1 usage* | p1-usage-ready | A+D+SS | Usage page: period label, quota display, billable-recipient definition (per recipient vs per email) | P1 | |
 | B1.13 | P1 settings*; P0-B docs/auth* | p1-settings-ready, docs-auth-ready* | A+D+SS | Org/project/role names and switcher presence in dashboard; docs sub-check: no tenant headers in API auth docs (Bearer key carries tenancy) | P1 | |
@@ -497,7 +497,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
 | B5.1 | P1 webhook create* | p1-webhook-create-ready | A+D+SS | Create form: URL and events fields, signing-secret presentation copy; signing scheme name is a docs sub-check (A10.7) | P1 | |
-| B5.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs state any webhook URL restrictions/validation copy; form-level validation is a P1 residual on the create form | NOW | PARTIAL (p0d-webhooks-run1/webhooks-ready): introduction page is silent on webhook URL restrictions/validation (accessibility 0 hits for localhost/loopback/private/SSRF/169.254/.local/validation; the DOM hit is only a revalidation-jwt flag name); per K3 this is the PARTIAL ceiling (silence is never REFUTED); form-level validation is a P1 residual on the create form |
+| B5.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs state any webhook URL restrictions/validation copy; form-level validation is a P1 residual on the create form | NOW | PARTIAL (p0d-webhooks-run1/webhooks-ready + p0d-webhookpages-run1/create-webhook-settle): introduction page silent (see L2); create page states only "Add your publicly accessible HTTPS URL" plus a dev-tunnel tip ("create a tunnel to your localhost server using a tool like ngrok", example `https://example123.ngrok.io/api/webhook`); SSRF, loopback, private-IP, RFC1918, 169.254, .local and non-http rejection copy absent from the event-types, create and verify mains (0 hits; `localhost` x1 is the tunnel tip only); per K3 silence is never REFUTED and caps at PARTIAL; form-level validation is a P1 residual on the create form |
 | B5.3 | P1 webhooks* | p1-webhooks-ready, p1-webhook-deliveries-ready* | A+D+SS, NET | Endpoint list plus delivery-history surface (how many deliveries, which fields) | P1 | |
 | B5.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS | Send-test-event control existence and exact label; exercising it is a write action excluded by read-only P1 (F) | P1 | |
 | B5.5 | P1 webhook deliveries* | p1-webhook-deliveries-ready* | A+D+SS | Replay/resend control existence and copy on delivery detail; exercising it is excluded by read-only P1 (F) | P1 | |
@@ -1476,3 +1476,122 @@ Milestone 3 statement: for NOW scope, 34/35 claims and 10/10 probes
 now carry verdicts, with A6.2 the sole blank claim plus the named
 caps above. No milestone was ticked by this slice (Organizer ticks
 after verifying the head).
+
+## L3. Final NOW grading addendum (B2, 2026-12-18, claim #1773; doc-only)
+
+Graded strictly under section K against B3's webhookpages capture,
+hashes recomputed before grading and matching the dispatch:
+evidence 21,708,855 B `33fc63cc...344b49`
+(`/tmp/rea-evidence/p0d-webhookpages-run1-evidence.json`) and notes
+12,435 B `1f37a961...3976545`
+(`/tmp/rea-evidence/WEBHOOKPAGES-NOTES-B3.md`). G8: steps 0-10 are
+all `completed` with per-step `completeness=complete`, dropped=0,
+retained=888; scenario-level events incompleteness
+(`missing=[events]`) blocks network equality only, per section K.
+Full accessibility `main` text was paged for
+`event-types-settle`, `create-webhook-settle` and
+`verify-webhooks-settle` (quotes below verified in the evidence,
+with B3's note used only as an observation index); DOM was searched
+for the B5.2 absence terms (0 hits each for SSRF, loopback and
+169.254 on all three settle steps).
+
+Counts by parsing section E (category-delimiter parse, so the pipe
+inside A10.1's verdict cell cannot shift columns). Before: NOW
+claims (35) CONFIRMED 8 / REFUTED 4 / PARTIAL 22 / blank 1 (A6.2
+only); NOW probes (10) PRESENT-NOT-CLAIMED 10 / blank 0. After: NOW
+claims CONFIRMED 10 / REFUTED 5 / PARTIAL 20 / blank 0; probes
+unchanged at PRESENT-NOT-CLAIMED 10 / blank 0. P1 (49 claims + 3
+probes) and N/A (18) untouched and blank.
+
+- **A6.2 CONFIRMED** (was blank): `create-webhook-settle` lead-in
+  "The webhook will send a JSON payload to your endpoint with the
+  event details. For example:" precedes one sample body whose
+  top-level fields are `type`, `created_at` and `data`. Verbatim
+  equivalents recorded: prototype `type` = `type` ("email.bounced"),
+  `timestamp` = `created_at`, `emailId` = `data.email_id`, `to` =
+  `data.to` (array `["delivered@resend.dev"]`), with `data` also
+  carrying `broadcast_id`, `created_at`, `message_id`, `from`,
+  `subject`, `template_id`, `bounce` (`message`, `subType`, `type`)
+  and `tags` (`category`). No top-level `id`, `emailId` or
+  `timestamp` name appears in the sample body; the verdict rests on
+  K3's equivalents wording with Resend's names recorded in the E
+  cell. The verify page's SDK header mapping (`id` from `svix-id`,
+  `timestamp` from `svix-timestamp`) was not counted as sample
+  payload fields. The event-types page itself carries no sample
+  JSON (only the Inbox Events note that every inbox event's `data`
+  has `source` and `inbox_id`).
+- **A6.1 CONFIRMED** (was PARTIAL): `event-types-settle` states
+  "List of supported event types and their payload." and lists
+  under Email Events `email.bounced`, `email.clicked`,
+  `email.complained`, `email.delivered`, `email.delivery_delayed`,
+  `email.failed`, `email.opened`, `email.received`,
+  `email.scheduled`, `email.sent` and `email.suppressed`, which
+  contains all five prototype types (`email.sent`,
+  `email.delivered`, `email.bounced`, `email.complained`,
+  `email.opened`) with the six further email codes (and the
+  Domain, Contact, Suppression, Topic and Inbox codes, 37 total)
+  recorded as extras per K3. This replaces the L/L2 intro-page cap:
+  the verbatim page list the intro only linked to is now captured.
+- **B1.10 REFUTED** (was PARTIAL): graded independently of A6.1
+  against the same list, per K3. The create page's step 2 ("Select
+  all events you want to observe") and its note "View all possible
+  event types and their webhook payload responses" tie the
+  37-code list to what can be subscribed to. That list contains
+  the five prototype codes (`email.delivered`, `email.bounced`,
+  `email.complained`, `email.opened`, `email.clicked`) but also 32
+  further codes, so it does not equal the prototype five, and no
+  delivered-only default is stated on the event-types, create or
+  verify mains (the create page's two `default` hits are
+  `export default` in code; `delivered only` has 0 hits). K3
+  reserves CONFIRMED for equality plus a stated delivered-only
+  default, and REFUTED for a list that contradicts; the
+  PARTIAL-if-default-unstated clause would apply to an equal list
+  with a silent default, which this is not. Dashboard subscription
+  UI remains the P1 residual named in section E.
+- **B5.2 PARTIAL, basis extended** (verdict unchanged from L2):
+  the introduction page silence stands, and the deeper pages add
+  only form-direction copy, not SSRF restrictions. Create step 2
+  says "Add your publicly accessible HTTPS URL"; the only
+  `localhost` hit in any of the three mains is the dev-tunnel tip
+  ("you can create a tunnel to your localhost server using a tool
+  like ngrok", example `https://example123.ngrok.io/api/webhook`).
+  `SSRF`, `loopback`, `private IP`, `RFC1918`, `169.254`, `.local`,
+  `non-http` and `validation` all have 0 hits in the
+  event-types, create and verify mains. "Publicly accessible
+  HTTPS" is not an equivalent SSRF statement (no private,
+  loopback or link-local range, and no rejection, is stated), so
+  K3's PARTIAL ceiling still applies and silence is never
+  REFUTED; form-level validation on the actual create form
+  remains a P1 residual (no form was opened in this docs capture).
+- **A10.7 PRESENT-NOT-CLAIMED, basis strengthened** (category
+  unchanged): `verify-webhooks-settle` states "Learn how to use
+  the signing secret to verify your webhooks." and "Webhook
+  signing secrets are used to validate the payload data sent to
+  your application from Resend.", gives the raw-body tip ("Make
+  sure that you’re using the raw request body when verifying
+  webhooks. The cryptographic signature is sensitive to even the
+  slightest change."), the SDK call `resend.webhooks.verify`
+  mapping `id`/`timestamp`/`signature` from the `svix-id`,
+  `svix-timestamp` and `svix-signature` headers with
+  `webhookSecret: process.env.RESEND_WEBHOOK_SECRET`, and the
+  manual route ("Alternatively, you can manually use the Svix
+  libraries and manually pass it the headers, body, and webhook
+  secret."; `new Webhook(secret)`; `wh.verify(payload, headers)`).
+  The probe category stays PRESENT-NOT-CLAIMED because section
+  E-A10 probes are counted separately from claims and record
+  Resend presence, not prototype agreement; capturing the method
+  strengthens the basis without changing the category.
+
+Residual gaps carried forward: no NOW claim or probe is blank
+after this slice. Named caps remain as recorded in L/L2 (B5.2
+form-level validation and B1.10 default/dashboard subscription
+UI are P1 residuals; B2.9 unknown-email-id 404 shape unstated;
+A4.5 per-surface signing unstated; behavioural halves G4-gated;
+per-event payload pages linked from event-types were not captured
+beyond the create page's single `email.bounced` sample); P1 rows
+await Pete's route decision.
+
+Milestone 3 statement: for NOW scope, 35/35 claims and 10/10
+probes now carry verdicts, with no blank NOW rows. No milestone
+was ticked by this slice (Organizer ticks after verifying the
+head).
