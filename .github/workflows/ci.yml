@@ -29,11 +29,6 @@ permissions:
   contents: read
 
 concurrency:
-  # Complete qualification finishes even while main receives more pushes.
-  # Main feedback also finishes, coalescing newer pushes to one pending run.
-  # Scheduled/manual main runs coalesce to one active and the latest pending.
-  # The forced daily schedule has its own slot so a routine sweep cannot replace it.
-  # Release and label-triggered qualification use exact-revision groups.
   group: >-
     ci-${{
       github.event_name == 'schedule' && github.event.schedule == '23 3 * * *' && 'qualification-daily' ||
@@ -812,7 +807,6 @@ jobs:
           !cancelled() && steps.inputs.outcome == 'success' &&
           needs.changes.outputs.tier == 'full'
         env:
-          # Parsing all shard coverage reports in one process benefits from a larger heap.
           NODE_OPTIONS: "--max-old-space-size=6144"
         run: >-
           npm run test:ci:merge --
@@ -1192,7 +1186,6 @@ jobs:
       matrix:
         suite: [capabilities, package, portable]
     runs-on: windows-latest
-    # The portable shell checks allow up to 35 minutes, plus preparation and setup.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
