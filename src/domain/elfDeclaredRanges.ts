@@ -298,7 +298,6 @@ export function* elfHeaderTableBatches(
 ): Generator<
   ElfDeclarationRead & { readonly index: number; readonly count: number }
 > {
-  // A reader may need only the header bytes of the last padded entry.
   const perRead = Math.max(
     1,
     Math.floor((64 * 1024 - headerBytes) / table.width) + 1,

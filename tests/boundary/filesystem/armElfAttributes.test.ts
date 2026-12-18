@@ -582,8 +582,6 @@ it.each([
   },
 );
 
-// File-scope CPU_arch=v7 and CPU_arch_profile=M. A local use tag cannot
-// complete an otherwise incomplete file declaration.
 const microcontroller = (file: number[], local: number[] = []) => {
   const declaration = [6, 10, 7, 77, ...file];
   const attributes = Buffer.from([

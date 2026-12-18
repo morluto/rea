@@ -100,8 +100,6 @@ const selectMicrocontrollerLane = (
     return err(
       "ARMv7-M ELF analysis requires Thumb-2 without ARM, floating-point or SIMD instructions or VFP argument passing.",
     );
-  // GNU can omit a default zero Tag_ARM_ISA_use. A local tag cannot
-  // supply a missing file-wide declaration.
   if (facts.some(({ tag }) => tag === tagId.noDefaults))
     return err("ARMv7-M ELF analysis requires AEABI defaults to be available.");
   const armUse = facts.filter(({ tag }) => tag === tagId.armIsaUse);
