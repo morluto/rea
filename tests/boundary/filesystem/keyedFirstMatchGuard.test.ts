@@ -20,6 +20,7 @@ it.each([
   "rows.filter(({ type }) => type === wanted).map(convert).at(0)",
   "rows.filter((row) => row.name === wanted).at( 0 )",
   "rows.filter((row) => row.name === wanted)?.[0]",
+  "rows.filter((row) => row.name === wanted)?.[ 0 ]",
   "rows.filter((row) => row.name === wanted)?.at(0)",
   "rows.filter((row) => row.name === wanted)![0]",
   "rows.filter((row) => row.name === wanted)?.map((row) => row.value)[0]",
@@ -42,6 +43,8 @@ it.each([
   "rows.filter((row) => row.name === wanted)?.[1]",
   "rows.filter((row) => row.name === wanted)!.at(-1)",
   "rows.filter((row) => row.name === wanted) != null",
+  "rows.filter((row) => row.name === wanted)\n![0]",
+  "rows.filter((row) => row.name === wanted).map(convert)\n![0]",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
 });
