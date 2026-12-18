@@ -1029,10 +1029,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             target.write_text("# A\n# B\n")
             with patch.object(VERIFY, "markdown_ids", wraps=VERIFY.markdown_ids) as parse:
                 self.assertEqual(VERIFY.check_repository_links(root), [])
-                parse.assert_called_once_with(target.resolve())
+                parse.assert_called_once_with(target.read_text())
             target.write_text("# A\n")
             error, = VERIFY.check_repository_links(root)
             self.assertIn("missing Markdown fragment: ../doc.md#b", error)
+
+    def test_unreadable_markdown_keeps_independent_link_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            (site / "broken.md").write_bytes(b"\xff")
+            (root / "manual.md").write_bytes(b"\xff")
+            (site / "index.md").write_text("[A](broken.md#a) [B](/manual.md#b) [C](/manual.md#c) [D](gone)")
+            errors = VERIFY.check_repository_links(root)
+            self.assertCountEqual([error.split(":")[0] for error in errors if "cannot read file" in error],
+                                  ["website/broken.md", "manual.md"])
+            self.assertIn("website/index.md: missing repository target: gone", errors)
+            self.assertEqual(len(errors), 3)
 
     def test_markdown_discovery_and_fragments_accept_mixed_case_file_extensions(self):
         with tempfile.TemporaryDirectory() as directory:
