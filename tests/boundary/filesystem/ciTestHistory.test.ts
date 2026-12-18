@@ -125,7 +125,7 @@ async function invoke(
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
       'elif [ "${4##*/}" = "jobs" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const p=process.argv[1].split("/"); const pages=[x.attemptJobs[p.at(-4)+"/"+p.at(-2)] ?? {}].flat(); process.stdout.write(JSON.stringify(process.argv.includes("--slurp") ? pages : pages[0]));\' "$4" "$@"',
+      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const p=process.argv[1].split("/"); const pages=[x.attemptJobs[p.at(-4)+"/"+p.at(-2)] ?? {}].flat(); const listed=process.argv.includes("--paginate") ? pages : pages.slice(0,1); process.stdout.write(JSON.stringify(process.argv.includes("--slurp") ? listed : listed[0]));\' "$4" "$@"',
       "else",
       '  run_id="${4##*/}"',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const run=x.runs[Number(process.argv[1])]; if(run===null){console.error("gh: Not Found (HTTP 404)"); process.exit(1);} process.stdout.write(JSON.stringify(run ?? {}));\' "$run_id"',
