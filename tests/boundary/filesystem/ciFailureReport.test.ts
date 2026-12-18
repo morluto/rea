@@ -366,6 +366,76 @@ it("retries failed blob reads and never caches mutable refs", async () => {
   expect(calls).toBe(6);
 });
 
+it("reserves blob requests for failures that fit the comparison path limit", async () => {
+  const directory = await createTestTempDirectory("rea-ci-path-budget-");
+  const { run: pr, mainRun } = comparison();
+  const groups = [51, 51, 51, 50].map((count, index) =>
+    Array.from({ length: count }, (_, file) => ({
+      ...diagnostic,
+      path: `src/group-${index}/file-${file}.ts`,
+    })),
+  );
+  const last = groups[3]!;
+  last.push(last[0]!);
+  let requests = 0;
+  const { getBlobIdentity } = createGitHubApi({
+    token: "fixture",
+    async apiRequest() {
+      requests++;
+      return { type: "file", sha: sha("f") };
+    },
+  });
+  const api: FailureReportApi = {
+    async getRun(_repo, id) {
+      return id === 20 ? mainRun : { ...pr, id };
+    },
+    async getJobs(_repo, id) {
+      return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+    },
+    async getStaticEvidence(_repo, selected) {
+      return {
+        context: context(selected.head_sha!),
+        diagnostics:
+          selected.id === 20
+            ? groups.flat()
+            : groups[Number(selected.id) - 10]!,
+      };
+    },
+    async getAncestry() {
+      return { status: "ahead", mergeBaseSha: sha("c") };
+    },
+    async verifyExecutionSource() {
+      return true;
+    },
+    getBlobIdentity,
+  };
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    api,
+    outputDirectory: directory,
+    batchManifest: {
+      repository: "owner/rea",
+      runs: [10, 11, 12, 13, 20].map((id) => ({
+        id,
+        runAttempt: 1,
+        workflow: "CI",
+        event: id === 20 ? "push" : "pull_request",
+        headBranch: id === 20 ? "main" : "feature",
+        conclusion: "failure",
+        status: "collected",
+      })),
+    },
+  });
+  expect(report.failures[3]?.classification).toBe("matching-main-diagnostics");
+  expect(requests).toBe(100);
+  for (const failure of report.failures.slice(0, 3))
+    expect(failure).toMatchObject({
+      classification: "unknown",
+      reason: "diagnostic_path_limit_exceeded",
+    });
+});
+
 it("writes informational JSON and Markdown from the supplied manifest using only read API calls", async () => {
   const directory = await createTestTempDirectory("rea-ci-failure-test-");
   const calls: string[] = [];

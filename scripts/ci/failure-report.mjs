@@ -217,6 +217,9 @@ async function attributeToMain({
   if (baseSha === null || mainCandidates.length === 0) return result;
   const evidence = await api.getStaticEvidence(repository, run, job);
   if (evidence === null) return result;
+  const paths = [...new Set(evidence.diagnostics.flatMap(diagnosticPaths))];
+  if (paths.length > MAX_PATHS_PER_COMPARISON)
+    return outcome("unknown", "diagnostic_path_limit_exceeded");
   const candidateFailures = [];
   for (const candidate of mainCandidates) {
     try {
@@ -226,6 +229,7 @@ async function attributeToMain({
         run,
         job,
         evidence,
+        paths,
         baseSha,
         candidate,
         api,
@@ -252,6 +256,7 @@ async function compareCandidate({
   run,
   job,
   evidence,
+  paths,
   baseSha,
   candidate,
   api,
@@ -261,9 +266,6 @@ async function compareCandidate({
   if (!main?.evidence) return null;
   const { job: mainJob, evidence: mainEvidence } = main;
   const ancestry = await api.getAncestry(repository, mainRun.head_sha, baseSha);
-  const paths = [
-    ...new Set(evidence.diagnostics.flatMap(diagnosticPaths)),
-  ].slice(0, MAX_PATHS_PER_COMPARISON);
   const blobs = await api.getBlobIdentity(
     repository,
     mainRun.head_sha,
