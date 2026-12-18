@@ -745,6 +745,8 @@ def page_requirements(root, path, template, *, runtime_labels=None, units=None):
     figures = set()
     figure_root = (site / "assets/figures").resolve()
     for node in document.nodes:
+        if node.in_template:
+            continue
         for attribute in reference_attributes(node.tag):
             reference = local_reference(node.attrs.get(attribute) or "")
             if reference is not None:

@@ -2255,6 +2255,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn(("figure:flow chart.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
 
+    def test_inert_template_figure_references_do_not_require_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<template><template><img src="assets/figures/draft.svg"></template>'
+                            '<a href="assets/figures/flow.svg">Open chart</a></template>'
+                            '<img alt="Diagram" src="assets/figures/live.svg">')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("flow.svg", "draft.svg", "live.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:live.svg", "Start"), keys)
+            self.assertNotIn(("figure:draft.svg", "Start"), keys)
+            self.assertNotIn(("figure:flow.svg", "Start"), keys)
+
     def test_publishing_uses_the_real_head_after_inline_script_text(self):
         from website_agents import prepare_markdown
 
