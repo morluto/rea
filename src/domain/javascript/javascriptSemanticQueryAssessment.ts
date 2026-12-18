@@ -98,7 +98,13 @@ const unmatchedSeedLimitations = (
         `${parameter} ${String(effective_value)}`,
     )
     .join(" and ");
-  const parameters = reached.map(({ parameter }) => parameter).join(" and ");
+  const adjustableParameters = reached
+    .filter(({ effective_value, maximum }) => effective_value < maximum)
+    .map(({ parameter }) => parameter)
+    .join(" and ");
+  const retry = adjustableParameters
+    ? ` Raise ${adjustableParameters} within the bounds recorded in coverage.controls on the next analyze_javascript_application call, then trace the new Evidence.`
+    : "";
   const seed = input.seed;
   const numericSeed =
     seed.kind === "literal" &&
@@ -110,7 +116,7 @@ const unmatchedSeedLimitations = (
     ...(reached.length === 0
       ? []
       : [
-          `No seed matched, and semantic node retention stopped at ${settings}, so a matching node can be in the omitted part of the analyzed sources; this result does not show absence. Raise ${parameters} on the next analyze_javascript_application call (coverage.controls of the application Evidence lists the bounds), then trace the new Evidence.`,
+          `No seed matched, and semantic node retention stopped at ${settings}. A matching node may be in the omitted part of the analyzed sources.${retry}`,
         ]),
     ...(Number.isFinite(numericSeed)
       ? [

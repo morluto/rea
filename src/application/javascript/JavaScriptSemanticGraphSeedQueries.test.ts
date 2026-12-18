@@ -2,6 +2,10 @@ import { javaScriptSemanticQueryInputSchema } from "../../domain/javascript/java
 import { expect, it } from "vitest";
 
 import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
+import {
+  JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM,
+  javaScriptSemanticCeilingCoverage,
+} from "../../domain/javascript/javascriptAnalysisResourceControls.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 
 it.each([
@@ -105,10 +109,8 @@ it("says that an unmatched seed can lie past a node retention ceiling", () => {
     seed: { kind: "property", name: "absent" },
     direction: "forward-influence",
   });
-  const truncated = queryJavaScriptSemanticGraph(
-    graphForJavaScript(source, undefined, { fileNodes: 8 }),
-    query,
-  );
+  const graph = graphForJavaScript(source, undefined, { fileNodes: 8 });
+  const truncated = queryJavaScriptSemanticGraph(graph, query);
   expect(truncated.seed_node_ids).toEqual([]);
   expect(truncated.status).toBe("partial");
   expect(truncated.limitations).toContainEqual(
@@ -116,6 +118,37 @@ it("says that an unmatched seed can lie past a node retention ceiling", () => {
       "No seed matched, and semantic node retention stopped at max_semantic_nodes_per_file 8",
     ),
   );
+
+  expect(truncated.limitations).toContainEqual(
+    expect.stringContaining(
+      "Raise max_semantic_nodes_per_file within the bounds",
+    ),
+  );
+
+  for (const perFile of [false, true]) {
+    const { controls } = javaScriptSemanticCeilingCoverage(
+      "nodes",
+      JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM,
+      8,
+      { total: true, perFile },
+    );
+    const capped = queryJavaScriptSemanticGraph(
+      { ...graph, coverage: { ...graph.coverage, controls: [...controls] } },
+      query,
+    );
+    const hint = capped.limitations.find((line) =>
+      line.startsWith("No seed matched"),
+    );
+    expect(hint).toContain(
+      `retention stopped at max_semantic_nodes ${String(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM)}`,
+    );
+    expect(hint).not.toContain("Raise max_semantic_nodes ");
+    if (perFile)
+      expect(hint).toContain(
+        "Raise max_semantic_nodes_per_file within the bounds",
+      );
+    else expect(hint).not.toContain("Raise");
+  }
 
   const complete = queryJavaScriptSemanticGraph(
     graphForJavaScript(source),
