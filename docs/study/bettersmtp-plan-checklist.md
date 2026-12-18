@@ -357,7 +357,7 @@ How to read:
 | A4.2 | P1 domains | p1-domains-ready | A+D, SS | Full domain status vocabulary and badge labels (pending/verified/failed or other set) | P1 | |
 | A4.3 | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Domain detail presents per-check DNS states with exact record types, hosts, and values for SPF/DKIM/DMARC | P1 | |
 | A4.4 | P1 domain add/detail* | p1-domain-add-ready, p1-domain-detail-ready | A+D+SS | Guided verification steps with records issued and a verify action; suppression sub-check sits on P1 suppressions (A5.3) | P1 | |
-| A4.5 | P0-B docs/domains* | docs-domains-ready* | A+D | Docs state DKIM signing behaviour per surface (API vs SMTP vs broadcasts); per-domain detail is a P1 residual | NOW | PARTIAL (p0d-domains-run1/add-domain-guide-ready + domains-ref-ready; p0d-sending-run1/sending-ref-ready): DKIM and SPF configurations (TXT and MX or CNAME records) must match Resend-generated records exactly; no per-surface DKIM-signing statement for API vs SMTP vs broadcasts on captured pages, and list-domains carries no DKIM/records fields (create/get-domain not captured) |
+| A4.5 | P0-B docs/domains* | docs-domains-ready* | A+D | Docs state DKIM signing behaviour per surface (API vs SMTP vs broadcasts); per-domain detail is a P1 residual | NOW | PARTIAL (p0d-createdomain-run1/create-domain-ref-ready + p0d-domains-run1/add-domain-guide-ready + domains-ref-ready; p0d-sending-run1/sending-ref-ready): create-domain Response records include {record:"DKIM", name:"resend._domainkey", type:"TXT", value:"p=MIGf...", status:"not_started", ttl:"Auto"} plus SPF MX/TXT records, and DKIM/SPF configurations must match Resend-generated records exactly; no per-surface DKIM-signing statement for API vs SMTP vs broadcasts on any captured page (record text alone caps PARTIAL per K4) |
 | A4.6 | P1 domain detail* | p1-domain-detail-ready | A+D | Domain DNS instructions give the exact SPF include value issued for a test domain | P1 | |
 | A4.7 | P1 domain detail* | p1-domain-detail-ready | A+D | Instructions either issue a DMARC record to add or only recommend one; capture the verbatim guidance | P1 | |
 | A4.8 | P1 domain add* | p1-domain-add-ready | A+D+SS | Add-domain flow step labels/counts and any time-to-verify claim copy (form opened only, no submit under read-only P1) | P1 | |
@@ -470,7 +470,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | B2.6 | P0-B docs/send* | docs-send-ready* | A+D | Test-mode local-part names verbatim, including whether a deferred simulation exists (cf. A5.2) | NOW | PARTIAL (p0b-run2/send-ready): same test-address evidence as A5.2; no deferred simulation on captured page |
 | B2.7 | P1 email detail* | p1-email-detail-ready | A+D+SS | Timeline label sequence on a sent message (queued, accepted, terminal outcome or actual labels/order) | P1 | |
 | B2.8 | P1 emails*; P0-B docs/send | p1-emails-ready, docs-send-ready* | A+D+SS, NET | Filter/search behaviour in dashboard emails (status filter, id/subject/recipient search); docs list-endpoint params are a NOW sub-check | P1 | |
-| B2.9 | P0-B docs/send | docs-send-ready* | A+D, NET | Retrieve-single-email endpoint existence and response shape in docs | NOW | |
+| B2.9 | P0-B docs/send | docs-send-ready* | A+D, NET | Retrieve-single-email endpoint existence and response shape in docs | NOW | PARTIAL (p0d-retrieve-run1/retrieve-email-ready): "Retrieve a single sent email.", `GET /emails/:email_id` (path param `id` string required, "The Email ID."), Node `resend.emails.get(...)`; Response example `{object:"email", id, message_id, to, from, created_at, subject, html, text, bcc, cc, reply_to, last_event, scheduled_at, tags[{name, value}]}`; no 404/error response is stated on the page (accessibility+DOM: 404/not_found 0 hits, G8-complete), and the errors-page `not_found` 404 ("The requested endpoint does not exist.") is endpoint-level, not an unknown-email-id shape, so the 404 half is unstated |
 | B2.10 | P0-B docs/errors* | docs-errors-ready* | A+D | Error envelope format verbatim (error/details fields or actual shape) | NOW | PARTIAL (p0d-errors-run1/errors-ready): "Error schema" is classification-by-type only (type name, Status, Message, Suggested action per entry; `validation_error` 400, `missing_required_field` 422); no JSON envelope example and no `{error, details}`-equivalent fields are shown, so the prototype envelope is unverified rather than contradicted on wire shape |
 
 ### E-B3. Domains API
@@ -497,7 +497,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
 | B5.1 | P1 webhook create* | p1-webhook-create-ready | A+D+SS | Create form: URL and events fields, signing-secret presentation copy; signing scheme name is a docs sub-check (A10.7) | P1 | |
-| B5.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs state any webhook URL restrictions/validation copy; form-level validation is a P1 residual on the create form | NOW | |
+| B5.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs state any webhook URL restrictions/validation copy; form-level validation is a P1 residual on the create form | NOW | PARTIAL (p0d-webhooks-run1/webhooks-ready): introduction page is silent on webhook URL restrictions/validation (accessibility 0 hits for localhost/loopback/private/SSRF/169.254/.local/validation; the DOM hit is only a revalidation-jwt flag name); per K3 this is the PARTIAL ceiling (silence is never REFUTED); form-level validation is a P1 residual on the create form |
 | B5.3 | P1 webhooks* | p1-webhooks-ready, p1-webhook-deliveries-ready* | A+D+SS, NET | Endpoint list plus delivery-history surface (how many deliveries, which fields) | P1 | |
 | B5.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS | Send-test-event control existence and exact label; exercising it is a write action excluded by read-only P1 (F) | P1 | |
 | B5.5 | P1 webhook deliveries* | p1-webhook-deliveries-ready* | A+D+SS | Replay/resend control existence and copy on delivery detail; exercising it is excluded by read-only P1 (F) | P1 | |
@@ -1397,3 +1397,82 @@ except the three named blank claims above (B2.9, A6.2, B5.2) and the
 residual caps listed here; P1 scope is excluded by design pending
 Pete's route decision. No milestone was ticked by this slice
 (Organizer ticks after verifying the head).
+
+## L2. Follow-on grading addendum (B2, 2026-12-18, claim #1763; doc-only)
+
+Graded strictly under section K against B1's retrieve capture and B3's
+create-domain capture, hashes recomputed before grading and matching
+the dispatch: retrieve 10,718,440 B `54fe38be...3008f`
+(`p0d-retrieve-run1-evidence.json`), create-domain 11,174,121 B
+`f9f58314...2163` (`p0d-createdomain-run1-evidence.json`); the four
+P0-D run1 hashes were also re-verified unchanged. G8: in both new
+runs every step is `completed` with per-step
+`completeness=complete`, dropped=0; scenario-level events
+incompleteness (`missing=[events]`) blocks network equality only,
+per section K. Full accessibility text was paged for
+`retrieve-email-ready` and `create-domain-ref-ready`; DOM was
+searched for hidden error/signing text (hits noted below).
+
+Counts by parsing section E (pipe-aware). Before: NOW claims (35)
+CONFIRMED 8 / REFUTED 4 / PARTIAL 20 / blank 3 (A6.2, B2.9, B5.2);
+NOW probes (10) PRESENT-NOT-CLAIMED 10 / blank 0. After: NOW claims
+CONFIRMED 8 / REFUTED 4 / PARTIAL 22 / blank 1 (A6.2 only); probes
+unchanged. P1 (49 claims + 3 probes) and N/A (18) untouched and blank.
+
+- **B2.9 PARTIAL** (was blank): `retrieve-email-ready` states
+  "Retrieve a single sent email.", `GET /emails/:email_id` (path
+  param `id` string required, "The Email ID."), Node
+  `resend.emails.get(...)`, and a Response example with fields
+  `object:"email"`, `id`, `message_id`, `to`, `from`, `created_at`,
+  `subject`, `html`, `text`, `bcc`, `cc`, `reply_to`, `last_event`,
+  `scheduled_at`, `tags[{name, value}]`. The 404 half is unstated:
+  accessibility+DOM contain 0 hits for `404`/`not_found` on that
+  page, and the errors-page `not_found` entry (Status 404, "The
+  requested endpoint does not exist.", "Change your request URL to
+  match a valid API endpoint.") is endpoint-level, not an
+  unknown-email-id shape. Under the shared section K rule
+  (CONFIRMED needs every element) that is PARTIAL, naming the
+  unstated half in the E cell.
+- **A4.5 stays PARTIAL** (E-cell note refreshed, verdict unchanged):
+  the create-domain page answers the response object plus DKIM/SPF
+  record text (`{record:"DKIM", name:"resend._domainkey", type:"TXT",
+  value:"p=MIGf...", status:"not_started", ttl:"Auto"}`; SPF MX
+  `feedback-smtp.us-east-1.amazonses.com` and TXT
+  `v=spf1 include:amazonses.com ~all`), confirming B3's finding
+  plainly: record text, not signing-per-surface. Per K4, record text
+  alone caps PARTIAL, so no upgrade. Accessibility has 0 hits for
+  signing/signs/signed/transactional/campaign; DOM signing hits are
+  only webhook "Rotate Signing Secret" nav metadata.
+- **A4.9 CONFIRMED and A4.10 CONFIRMED stand** (cells unchanged):
+  re-checked against `create-domain-ref-ready` text, which contains
+  no quoted contradiction. The create Response (`POST /domains`;
+  `id`, `name`, `created_at`, `status`, `open_tracking`,
+  `click_tracking`, `tracking_subdomain`, `capabilities`,
+  `records[]`, `region`) is consistent with the list-domains fields
+  already cited for A4.9, and the create page nowhere permits
+  unverified sending, so A4.10's verified-before-send basis
+  (add-domain guide plus errors-page 403) is undisturbed.
+- **B5.2 PARTIAL** (was blank): graded per K3 as written ("PARTIAL
+  ceiling if the introduction page is silent (silence is never
+  REFUTED)"). Section L left the cell blank on "silence supports no
+  grade" wording, which is inconsistent with K3's ceiling; this
+  addendum resolves it by grading PARTIAL (silent intro, form-level
+  P1 residual). Silence re-verified on `webhooks-ready`:
+  accessibility 0 hits for
+  localhost/loopback/private/SSRF/169.254/.local/validation; the
+  sole DOM hit is a `revalidation-jwt` flag name.
+- **A6.2 stays blank** this slice: the webhooks introduction page
+  carries no sample payload; deeper pages (event-types / specific
+  event pages) are a separate capture slice, per dispatch.
+
+Residual gaps carried forward: A6.2 (sole blank NOW claim; needs a
+deeper-payload capture); B2.9 unknown-email-id 404 shape unstated on
+captured pages (a live probe needs credentials under the P1 route);
+A4.5 per-surface DKIM signing for API/SMTP/broadcasts unstated (the
+SMTP half still has no captured page); behavioural halves remain
+G4-gated; P1 rows await Pete's route decision.
+
+Milestone 3 statement: for NOW scope, 34/35 claims and 10/10 probes
+now carry verdicts, with A6.2 the sole blank claim plus the named
+caps above. No milestone was ticked by this slice (Organizer ticks
+after verifying the head).
