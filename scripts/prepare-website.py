@@ -120,17 +120,20 @@ def breadcrumb_list(source, url):
             hidden.decompose()
     for line_break in trail.find_all("br"):
         line_break.replace_with(" ")
-    links = trail.find_all("a", href=True)
+    links = [
+        (link, name) for link in trail.find_all("a", href=True)
+        if (name := " ".join(link.get_text().split()))
+    ]
     if not links:
         return None
     following = "".join(
-        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1].next_siblings
+        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1][0].next_siblings
         if not isinstance(node, Comment)
     )
     current = " ".join(following.split()).lstrip("/ ").strip()
     if not current:
         return None
-    items = [{"name": " ".join(link.get_text().split()), "item": urljoin(url, link["href"])} for link in links]
+    items = [{"name": name, "item": urljoin(url, link["href"])} for link, name in links]
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",
