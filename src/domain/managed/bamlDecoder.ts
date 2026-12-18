@@ -238,12 +238,18 @@ export const decodeBaml = (
       "The file does not start with an MSBAML header",
       { offset: 0, field: "header" },
     );
-  if (reader.range(4, 12, "header").toString("utf16le") !== "MSBAML")
+  const featureEnd = 4 + featureBytes;
+  if (bytes.length < featureEnd)
+    throw truncatedInput(BAML_FORMAT, "The BAML header feature is truncated", {
+      offset: 4,
+      field: "header",
+      extent: { availableBytes: bytes.length, requiredBytes: featureEnd },
+    });
+  if (reader.range(4, featureBytes, "header").toString("utf16le") !== "MSBAML")
     throw malformedInput(BAML_FORMAT, "The header feature is not MSBAML", {
       offset: 4,
       field: "header",
     });
-  const featureEnd = 4 + featureBytes + ((4 - (featureBytes % 4)) % 4);
   const headerBytes = featureEnd + 12;
   if (bytes.length < headerBytes)
     throw truncatedInput(

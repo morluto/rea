@@ -444,6 +444,8 @@ it("reports a short MSBAML header as truncated", () => {
   expect(failure(bamlHeader().subarray(0, 12))).toMatchObject({
     kind: "truncated",
     format: "baml",
+    field: "header",
+    extent: { availableBytes: 12, requiredBytes: 16 },
   });
 });
 
