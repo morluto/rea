@@ -568,6 +568,29 @@ it("flags an unreadable conffiles file instead of reporting complete coverage", 
   );
 });
 
+it("flags an unreadable md5sums file instead of reporting complete coverage", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        {
+          name: "./control",
+          content: "Package: hello\nVersion: 1.0\nArchitecture: all\n",
+        },
+        { name: "./md5sums", content: Buffer.from([0xff, 0xfe, 0x0a]) },
+      ],
+    }),
+  );
+  expect(report.control?.md5sums).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "md5sums",
+      detail: "md5sums is not valid UTF-8.",
+    }),
+  );
+});
+
 it("reports partial coverage when debian-binary is empty", async () => {
   const report = await parse(debPackageFixture({ debianBinary: "" }));
   expect(report.ar.format_version).toBeNull();

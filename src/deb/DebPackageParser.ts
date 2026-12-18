@@ -917,6 +917,8 @@ const parseControl = (
     addControlIssue("control", "control is not valid UTF-8.");
   if (conffiles.present && conffiles.text === null)
     addControlIssue("conffiles", "conffiles is not valid UTF-8.");
+  if (md5sums.present && md5sums.text === null)
+    addControlIssue("md5sums", "md5sums is not valid UTF-8.");
   const redactedHomepage = redactRecordedTransportUrl(textField("homepage"));
   if (redactedHomepage.url_credentials_redacted)
     limitations.push(
