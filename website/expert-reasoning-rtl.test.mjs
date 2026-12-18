@@ -28,13 +28,10 @@ const thoughtTail = (page, pseudo) =>
   page
     .locator(".expert-thought")
     .first()
-    .evaluate(
-      (element, pseudo) => {
-        const style = getComputedStyle(element, pseudo);
-        return { left: style.left, right: style.right };
-      },
-      pseudo,
-    );
+    .evaluate((element, pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      return { left: style.left, right: style.right };
+    }, pseudo);
 
 await test("narrow RTL pages point the reasoning tails at the illustration", async (t) => {
   const browser = await chromium.launch({
