@@ -3,6 +3,7 @@ import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
   artifactIntegrityClaimSchema,
+  artifactNuitkaCrc32PairSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
   artifactSha1PairSchema,
@@ -17,6 +18,10 @@ import {
   ZIP_APPLICATION_PACKAGE_FORMATS,
   ZIP_JVM_ARCHIVE_FORMATS,
 } from "./zipPackageFormat.js";
+import {
+  nuitkaExtractionFactsSchema,
+  nuitkaInventorySchema,
+} from "./nuitka/nuitkaFacts.js";
 import { directoryRootDigestSchema } from "./directoryTreeDigest.js";
 
 export const artifactTraversalOmissionKindSchema = z.enum([
@@ -132,6 +137,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "file",
   "pyinstaller",
   "node-sea",
+  "nuitka",
   "intel-hex",
   "srec",
   "esp-image",
@@ -342,6 +348,7 @@ export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactNuitkaCrc32PairSchema.shape),
 ]);
 
 export const artifactEdgeSchema = z.object({
@@ -397,6 +404,7 @@ export const artifactInventoryResultSchema = z.strictObject({
   edges: z.array(artifactEdgeSchema),
   provenance: z.array(artifactCommandSchema),
   ines: inesInventorySchema.exactOptional(),
+  nuitka: nuitkaInventorySchema.exactOptional(),
   integrity_contradictions: z.array(integrityContradictionSchema),
   coverage: artifactInventoryCoverageSchema,
   limitations: z.array(z.string()),
@@ -441,6 +449,7 @@ export const artifactExtractionResultSchema = z.object({
   provenance: z.array(artifactCommandSchema),
   integrity_contradictions: z.array(integrityContradictionSchema),
   limitations: z.array(z.string()),
+  nuitka: nuitkaExtractionFactsSchema.exactOptional(),
 });
 
 export type ArtifactNode = z.infer<typeof artifactNodeSchema>;

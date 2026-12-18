@@ -115,6 +115,10 @@ import {
   systemdJournalMetadataSchema,
 } from "./formatMetadata/androidAndSystemMetadata.js";
 import {
+  nuitkaEntryMetadataSchema,
+  nuitkaMetadataSchema,
+} from "./nuitka/nuitkaFacts.js";
+import {
   ddsMetadataSchema,
   glbMetadataSchema,
   gpuAssetRegionMetadataSchema,
@@ -282,6 +286,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   n64RomEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
+  nuitkaMetadataSchema,
+  nuitkaEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -724,6 +730,19 @@ const declarationsByKind: {
     "Its header, section table and loader table facts come from the container's own bytes, which content comparison covers.",
   "apple-pef-entry":
     "Role, section index and section kind restate the entry path and root section table; stored bytes are compared by content.",
+  nuitka:
+    "Its fields come from the carrier's own bytes, which content comparison covers.",
+  "nuitka-entry": {
+    declaration: (metadata) => ({
+      source_name: metadata.source_name,
+      source_name_hex: metadata.source_name_hex,
+      flags: metadata.flags,
+      symlink: metadata.symlink,
+      link_target: metadata.link_target,
+      checksum_declared: metadata.checksum_declared,
+      crc32: metadata.crc32,
+    }),
+  },
 };
 
 export const COMPARED_FORMAT_METADATA_KINDS = Object.entries(

@@ -110,6 +110,7 @@ export type PeImage = BinaryContainer & {
     BinaryContainer["pe_data_directories"]
   >;
   readonly pe_optional_header_file_offset: number;
+  readonly pe_data_directory_table_offset: number;
   readonly pe_size_of_headers: number;
   readonly pe_header_anomalies: readonly PeHeaderAnomaly[];
   readonly dll_characteristics: number;
@@ -278,6 +279,7 @@ const buildPeImage = (
     pe_file_alignment: fileAlignment,
     pe_data_directories: dataDirectories,
     pe_optional_header_file_offset: optional,
+    pe_data_directory_table_offset: optional + factsValue.directoryOffset,
     pe_size_of_headers: sizeOfHeaders,
     pe_header_anomalies: anomalies,
     dll_characteristics: dllCharacteristics,

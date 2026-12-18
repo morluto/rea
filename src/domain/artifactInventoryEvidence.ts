@@ -53,6 +53,7 @@ export interface InventorySet {
   readonly occurrences: readonly ArtifactOccurrence[];
   readonly edges: readonly ArtifactInventoryResult["edges"][number][];
   readonly integrityContradictions: readonly IntegrityContradiction[];
+  readonly nuitka?: ArtifactInventoryResult["nuitka"];
   readonly limitations: readonly string[];
   readonly complete: boolean;
   readonly coverage: ArtifactInventoryCoverage;
@@ -588,6 +589,7 @@ const inventoryHeaderCheck = (first: ArtifactInventoryResult) => {
     first.coverage,
     "Artifact inventory coverage",
   );
+  const nuitkaJson = canonicalJson(first.nuitka ?? null, "Artifact inventory");
   return (page: ArtifactInventoryResult): void => {
     if (
       canonicalJson(page.effective_limits ?? null, "Artifact reader policy") !==
@@ -617,6 +619,10 @@ const inventoryHeaderCheck = (first: ArtifactInventoryResult) => {
     )
       throw new ArtifactInventoryCompositionError(
         "Artifact inventory pages do not share integrity contradictions",
+      );
+    if (canonicalJson(page.nuitka ?? null, "Artifact inventory") !== nuitkaJson)
+      throw new ArtifactInventoryCompositionError(
+        "Artifact inventory pages do not share one nuitka container fact",
       );
   };
 };
@@ -752,6 +758,7 @@ function* orderedInventory(
     occurrences,
     edges,
     integrityContradictions: first.integrity_contradictions,
+    ...(first.nuitka === undefined ? {} : { nuitka: first.nuitka }),
     limitations,
     coverage: first.coverage,
     complete:
@@ -870,6 +877,7 @@ function* validateCompleteInventory(
     INVENTORY_CHECKPOINT_ROWS
   )
     yield;
+  validateNuitkaReferences(inventory);
   const graphSha256 = artifactGraphDigest({
     nodes: inventory.nodes,
     occurrences: inventory.occurrences,
@@ -881,6 +889,53 @@ function* validateCompleteInventory(
       "Artifact graph commitment does not match its members",
     );
 }
+
+const validateNuitkaReferences = (inventory: InventorySet): void => {
+  const occurrenceIds = new Set(
+    inventory.occurrences.map(({ occurrence_id: id }) => id),
+  );
+  const nuitka = inventory.nuitka;
+  if (nuitka === undefined) return;
+  for (const id of nuitka.subject_occurrence_ids)
+    if (!occurrenceIds.has(id))
+      throw new ArtifactInventoryValidationError(
+        "Nuitka inventory subject references a missing graph member",
+      );
+  nuitka.modules.forEach((module, expected_ref) => {
+    if (!occurrenceIds.has(module.owner_occurrence_id))
+      throw new ArtifactInventoryValidationError(
+        "Nuitka module owner references a missing graph member",
+      );
+    if (module.module_ref !== expected_ref)
+      throw new ArtifactInventoryValidationError(
+        "Nuitka module_ref values are not dense zero-based rows",
+      );
+  });
+  for (const constant of nuitka.constants)
+    if (constant.module_ref >= nuitka.modules.length)
+      throw new ArtifactInventoryValidationError(
+        "Nuitka constant references an unknown module_ref",
+      );
+  const standalone = nuitka.standalone;
+  if (standalone === null) return;
+  const standaloneReferences = [
+    ...standalone.module_occurrence_ids,
+    ...standalone.runtime_occurrence_ids,
+    ...standalone.data_occurrence_ids,
+  ];
+  if (
+    standalone.entry_occurrence_id !== null &&
+    !occurrenceIds.has(standalone.entry_occurrence_id)
+  )
+    throw new ArtifactInventoryValidationError(
+      "Nuitka standalone fact references a missing graph member",
+    );
+  for (const id of standaloneReferences)
+    if (!occurrenceIds.has(id))
+      throw new ArtifactInventoryValidationError(
+        "Nuitka standalone fact references a missing graph member",
+      );
+};
 
 const validateOccurrence = (
   occurrence: ArtifactOccurrence,

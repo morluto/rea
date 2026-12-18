@@ -68,6 +68,13 @@ import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
 import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
+  NUITKA_CONSTANT_VALUE_KINDS,
+  nuitkaInventorySummarySchema,
+  nuitkaConstantFactsSchema,
+  nuitkaInventoryModuleSchema,
+  type NuitkaInventory,
+} from "../nuitka/nuitkaFacts.js";
+import {
   espFlashImageSummaryMetadataSchema,
   summaryRootMetadata,
 } from "./espFlashImageSummary.js";
@@ -135,6 +142,26 @@ export const artifactInventoryViewRequestSchema = z.discriminatedUnion(
         "Absolute local path of the inventoried root file to re-read for this page; it must still match the inventory's root digest. Evidence never selects the file.",
       ),
     }),
+    z.strictObject({
+      ...page,
+      collection: z.literal("nuitka_modules"),
+      module_names: z.array(z.string()).optional(),
+      module_refs: z.array(z.number().int().nonnegative()).optional(),
+      module_kinds: z
+        .array(nuitkaInventoryModuleSchema.shape.module_kind)
+        .optional(),
+      fields: z.array(nuitkaInventoryModuleSchema.keyof()).optional(),
+    }),
+    z.strictObject({
+      ...page,
+      collection: z.literal("nuitka_constants"),
+      module_refs: z.array(z.number().int().nonnegative()).optional(),
+      value_kinds: z.array(z.enum(NUITKA_CONSTANT_VALUE_KINDS)).optional(),
+      decoded_statuses: z
+        .array(nuitkaConstantFactsSchema.shape.decoded)
+        .optional(),
+      fields: z.array(nuitkaConstantFactsSchema.keyof()).optional(),
+    }),
   ],
 );
 export const artifactInventoryItemsSchema = z.array(
@@ -151,6 +178,14 @@ export const artifactInventoryItemsSchema = z.array(
     artifactEdgeSchema,
     integrityContradictionSchema,
     systemdJournalObjectHeaderSchema,
+    nuitkaInventoryModuleSchema
+      .partial()
+      .required({ module_ref: true })
+      .strict(),
+    nuitkaConstantFactsSchema
+      .partial()
+      .required({ module_ref: true, index: true })
+      .strict(),
   ]),
 );
 
@@ -219,6 +254,7 @@ export const artifactInventorySummarySchema = z.strictObject({
       ubiImageSummaryMetadataSchema,
     ])
     .exactOptional(),
+  nuitka: nuitkaInventorySummarySchema.exactOptional(),
   available_counts: z.strictObject({
     nodes: z.number().int().nonnegative(),
     occurrences: z.number().int().nonnegative(),
@@ -250,6 +286,47 @@ const invalidInventorySource = (message: string) =>
       { path: ["source"], reason: "invalid_value", message },
     ]),
   );
+
+const nuitkaSummaryCounts = (
+  inventory: InventorySet,
+  rootMetadata: ArtifactFormatMetadata | null,
+): z.output<typeof nuitkaInventorySummarySchema> | undefined => {
+  const nuitka = inventory.nuitka;
+  if (nuitka !== undefined)
+    return {
+      layout_family: nuitka.layout_family,
+      carrier: nuitka.carrier,
+      compile_mode: nuitka.compile_mode,
+      member_count: inventory.occurrences.filter(
+        (occurrence) => occurrence.format_metadata?.kind === "nuitka-entry",
+      ).length,
+      limitation_count: nuitka.limitations.length,
+      scope: nuitka.scope,
+      subject_count: nuitka.subject_occurrence_ids.length,
+      nuitka_version: nuitka.nuitka_version,
+      python_version: nuitka.python_version,
+      entry_module: nuitka.entry_module,
+      payload_size: nuitka.payload?.size ?? null,
+      archive_mode: nuitka.payload?.archive_mode ?? "unknown",
+      checksum_layout: nuitka.payload?.checksum_layout ?? "unknown",
+      module_count: nuitka.modules.length,
+      constant_count: nuitka.constants.length,
+      unattributed_blob_count: nuitka.unattributed_constant_blobs.length,
+      module_listing_status: nuitka.module_listing.status,
+      constant_decoding_status: nuitka.constant_decoding.status,
+      protection: nuitka.constants_blob?.protection ?? null,
+    };
+  if (rootMetadata?.kind !== "nuitka") return undefined;
+  return {
+    layout_family: rootMetadata.layout_family,
+    carrier: rootMetadata.carrier,
+    compile_mode: rootMetadata.compile_mode,
+    member_count: inventory.occurrences.filter(
+      (occurrence) => occurrence.format_metadata?.kind === "nuitka-entry",
+    ).length,
+    limitation_count: inventory.limitations.length,
+  };
+};
 
 interface InventoryCounts {
   readonly kinds: Readonly<Record<ArtifactOccurrence["entry_kind"], number>>;
@@ -437,7 +514,27 @@ function* projectArtifactInventoryViewSteps(
     ...parent.limitations,
     ...inventory.limitations,
     ...(inspection?.limitations ?? []),
+    ...(inventory.nuitka?.limitations ?? []),
   ]);
+  const nuitkaCaveats = (() => {
+    const nuitka = inventory.nuitka;
+    if (nuitka === undefined) return [];
+    const protections = [
+      nuitka.constants_blob?.protection,
+      ...nuitka.modules.map((module) => module.protection),
+    ];
+    return [
+      ...(nuitka.module_listing.status === "unknown"
+        ? [ARTIFACT_INVENTORY_VIEW_CAVEATS.nuitkaModuleListingUnknown]
+        : []),
+      ...(protections.some((protection) => protection !== "open-source")
+        ? [ARTIFACT_INVENTORY_VIEW_CAVEATS.nuitkaProtectionRestrictsContent]
+        : []),
+      ...(nuitka.constant_decoding.status !== "complete"
+        ? [ARTIFACT_INVENTORY_VIEW_CAVEATS.nuitkaPartialDecode]
+        : []),
+    ];
+  })();
   const shared = {
     ...viewParentIdentity(parent, operation),
     artifact: {
@@ -447,6 +544,7 @@ function* projectArtifactInventoryViewSteps(
     limitations,
     unknowns: [
       "Inventory does not establish application runtime behavior or complete format-specific analysis.",
+      ...nuitkaCaveats,
       ...(inventory.coverage.status === "unknown"
         ? [ARTIFACT_INVENTORY_VIEW_CAVEATS.unknownTraversal]
         : []),
@@ -472,6 +570,7 @@ function* projectArtifactInventoryViewSteps(
       inventory.nodes.length +
       inventory.occurrences.length +
       inventory.edges.length;
+    const nuitka = nuitkaSummaryCounts(inventory, rootMetadata);
     return completeSummaryView(
       shared,
       view,
@@ -504,6 +603,7 @@ function* projectArtifactInventoryViewSteps(
         ...(rootMetadata === null
           ? {}
           : { root_format_metadata: summaryRootMetadata(rootMetadata) }),
+        ...(nuitka === undefined ? {} : { nuitka }),
         inspection:
           inspection === null
             ? null
@@ -614,6 +714,46 @@ function* projectArtifactInventoryViewSteps(
       nodeIndices(source, view.artifact_ids),
     );
   }
+  if (
+    view.collection === "nuitka_modules" ||
+    view.collection === "nuitka_constants"
+  ) {
+    const nuitka = inventory.nuitka;
+    if (nuitka === undefined)
+      return invalidAnalysisView(
+        `${view.collection} requires Evidence with retained Nuitka inventory facts.`,
+      );
+    if (view.collection === "nuitka_modules") {
+      const rows = nuitka.modules;
+      const { fields } = view;
+      return yield* deliverRows(
+        rows,
+        (row) =>
+          fields === undefined
+            ? row
+            : {
+                ...selectFields(row, fields),
+                module_ref: row.module_ref,
+                owner_occurrence_id: row.owner_occurrence_id,
+              },
+        nuitkaModuleIndices(rows, view),
+      );
+    }
+    const rows = nuitka.constants;
+    const { fields } = view;
+    return yield* deliverRows(
+      rows,
+      (row) =>
+        fields === undefined
+          ? row
+          : {
+              ...selectFields(row, fields),
+              module_ref: row.module_ref,
+              index: row.index,
+            },
+      nuitkaConstantIndices(rows, view),
+    );
+  }
   return yield* view.collection === "edges"
     ? deliverRows(inventory.edges, (row) => row)
     : deliverRows(inventory.integrityContradictions, (row) => row);
@@ -640,6 +780,86 @@ const sizeOrder = (
   return end === 1 || end <= total / 4
     ? sortedPrefix(selected ?? rows.keys(), end, compare)
     : (selected ?? rows.map((_, index) => index)).sort(compare);
+};
+
+type NuitkaModulesView = Extract<
+  z.output<typeof artifactInventoryViewRequestSchema>,
+  { kind: "inventory"; collection: "nuitka_modules" }
+>;
+type NuitkaConstantsView = Extract<
+  z.output<typeof artifactInventoryViewRequestSchema>,
+  { kind: "inventory"; collection: "nuitka_constants" }
+>;
+
+const nuitkaModuleIndices = (
+  rows: NuitkaInventory["modules"],
+  view: NuitkaModulesView,
+): number[] | undefined => {
+  if (
+    view.module_names === undefined &&
+    view.module_refs === undefined &&
+    view.module_kinds === undefined
+  )
+    return undefined;
+  if (
+    view.module_names?.length === 0 ||
+    view.module_refs?.length === 0 ||
+    view.module_kinds?.length === 0
+  )
+    return [];
+  const names =
+    view.module_names === undefined ? undefined : new Set(view.module_names);
+  const refs =
+    view.module_refs === undefined ? undefined : new Set(view.module_refs);
+  const kinds =
+    view.module_kinds === undefined ? undefined : new Set(view.module_kinds);
+  const selected = [];
+  for (const [index, row] of rows.entries()) {
+    if (refs !== undefined && !refs.has(row.module_ref)) continue;
+    if (
+      names !== undefined &&
+      (row.module_name === null || !names.has(row.module_name))
+    )
+      continue;
+    if (kinds !== undefined && !kinds.has(row.module_kind)) continue;
+    selected.push(index);
+  }
+  return selected;
+};
+
+const nuitkaConstantIndices = (
+  rows: NuitkaInventory["constants"],
+  view: NuitkaConstantsView,
+): number[] | undefined => {
+  if (
+    view.module_refs === undefined &&
+    view.value_kinds === undefined &&
+    view.decoded_statuses === undefined
+  )
+    return undefined;
+  if (
+    view.module_refs?.length === 0 ||
+    view.value_kinds?.length === 0 ||
+    view.decoded_statuses?.length === 0
+  )
+    return [];
+  const refs =
+    view.module_refs === undefined ? undefined : new Set(view.module_refs);
+  const valueKinds =
+    view.value_kinds === undefined ? undefined : new Set(view.value_kinds);
+  const decoded =
+    view.decoded_statuses === undefined
+      ? undefined
+      : new Set(view.decoded_statuses);
+  const selected = [];
+  for (const [index, row] of rows.entries()) {
+    if (refs !== undefined && !refs.has(row.module_ref)) continue;
+    if (valueKinds !== undefined && !valueKinds.has(row.value.value_kind))
+      continue;
+    if (decoded !== undefined && !decoded.has(row.decoded)) continue;
+    selected.push(index);
+  }
+  return selected;
 };
 
 const inventoryCounts = (source: InventorySource): InventoryCounts => {

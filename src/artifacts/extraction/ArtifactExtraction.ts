@@ -41,6 +41,7 @@ import { callerSelectedRootFormat } from "../../domain/targetFormats.js";
 import { createArtifactReader } from "../createArtifactReader.js";
 import {
   ArtifactEmbeddedFormatProbes,
+  gatedBySize,
   type ArtifactEmbeddedFormatProbeFacts,
 } from "../ArtifactEmbeddedFormatProbes.js";
 import { lstat, realpath } from "node:fs/promises";
@@ -71,6 +72,13 @@ import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySn
 import { scanArtifactInventoryForExtractionInScope } from "../inventory/ArtifactInventory.js";
 import type { TransferredArtifactInventorySource } from "../inventory/scanCanonical.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
+import { artifactContradictionId } from "../../domain/artifactIdentity.js";
+import type { ArtifactContainerIntegrityPair } from "../../domain/artifactIntegrity.js";
+import type { NuitkaExtractionFacts } from "../../domain/nuitka/nuitkaFacts.js";
+import {
+  NuitkaArtifactReader,
+  type NuitkaMemberCheck,
+} from "../nuitka/NuitkaArtifactReader.js";
 
 export interface ArtifactExtractionInput {
   readonly readerLimits?: ArtifactReaderLimits;
@@ -272,6 +280,20 @@ export const materializeArtifactInventoryInScope = async (
   }
   const { available, selected: activeOccurrences } =
     selectArtifactExtractionOccurrences(snapshot.occurrences, selectedIds);
+  const rootOccurrence = snapshot.occurrences.find(
+    (occurrence) => occurrence.logical_path === ".",
+  );
+  if (
+    activeOccurrences.length === 0 &&
+    snapshot.manifest.root_format === "mach-o-universal" &&
+    rootOccurrence?.artifact_format === "nuitka"
+  )
+    throw unsupportedTarget(
+      "extract_artifact",
+      input.selectedPath ?? input.inputPath,
+      snapshot.manifest.root_format,
+      "No extractable Nuitka payload members: the verified universal target is metadata-only.",
+    );
   const neededNodes = new Set(
     activeOccurrences.map(({ artifact_id: id }) => id),
   );
@@ -347,6 +369,17 @@ interface ExtractedOccurrence {
   readonly limitations: readonly string[];
 }
 
+interface SelectedNuitkaCheck {
+  readonly occurrenceId: string;
+  readonly check: NuitkaMemberCheck;
+}
+
+const nuitkaCheckOf = (
+  reader: ArtifactReader,
+  path: string,
+): NuitkaMemberCheck | undefined =>
+  reader instanceof NuitkaArtifactReader ? reader.nuitkaCheck(path) : undefined;
+
 const materializeSelection = async ({
   input,
   sourcePath,
@@ -396,6 +429,7 @@ const materializeSelection = async ({
   let output: SafeOutputTree | undefined;
   let completed: ArtifactExtractionResult | undefined;
   const extracted: ExtractedOccurrence[] = [];
+  const nuitkaChecks: SelectedNuitkaCheck[] = [];
   try {
     await reader.prepareContainer?.(inventory.manifest.root_sha256, signal);
     try {
@@ -417,6 +451,7 @@ const materializeSelection = async ({
       ),
       available,
       extracted,
+      nuitkaChecks,
       traversal,
       signal,
     });
@@ -447,6 +482,7 @@ const materializeSelection = async ({
       inventory,
       selected,
       extracted,
+      nuitkaChecks,
       traversal.snapshot(),
       reader.provenance(),
       output.outputRoot,
@@ -486,6 +522,7 @@ const writeSelectedEntries = async ({
   selected,
   available,
   extracted,
+  nuitkaChecks,
   traversal,
   signal,
 }: {
@@ -494,6 +531,7 @@ const writeSelectedEntries = async ({
   readonly selected: Map<string, SelectedOccurrence>;
   readonly available: readonly ArtifactOccurrence[];
   readonly extracted: ExtractedOccurrence[];
+  readonly nuitkaChecks: SelectedNuitkaCheck[];
   readonly traversal: ArtifactTraversalObservation;
   readonly signal: AbortSignal | undefined;
 }): Promise<void> => {
@@ -551,6 +589,12 @@ const writeSelectedEntries = async ({
       created: true,
       limitations: selectedItem.occurrence.limitations,
     });
+    const check = nuitkaCheckOf(reader, occurrence.logical_path);
+    if (check !== undefined)
+      nuitkaChecks.push({
+        occurrenceId: occurrence.occurrence_id,
+        check,
+      });
     selected.delete(occurrence.occurrence_id);
   }
   if (expected.size > 0)
@@ -592,6 +636,7 @@ const createExtractionResult = (
   inventory: ArtifactInventorySnapshot,
   selected: readonly SelectedOccurrence[],
   extracted: readonly ExtractedOccurrence[],
+  nuitkaChecks: readonly SelectedNuitkaCheck[],
   traversal: ArtifactReaderTraversal,
   materializationProvenance: readonly ArtifactCommand[],
   outputRoot: string,
@@ -602,18 +647,101 @@ const createExtractionResult = (
   const rootId = inventory.occurrences.find(
     (row) => row.logical_path === ".",
   )?.occurrence_id;
+  const rootArtifactId = inventory.occurrences.find(
+    (row) => row.logical_path === ".",
+  )?.artifact_id;
   const rootContradicted = inventory.integrity_contradictions.some(
     ({ occurrence_id: id }) => id === rootId,
   );
   const integrityContradictions = inventory.integrity_contradictions.filter(
     ({ occurrence_id: id }) => selectedIds.has(id) || id === rootId,
   );
+  const occurrencesById = new Map(
+    selected.map(({ occurrence }) => [occurrence.occurrence_id, occurrence]),
+  );
+  const nuitkaContradictions = nuitkaChecks.flatMap(
+    ({ occurrenceId, check }) => {
+      if (check.status !== "mismatched") return [];
+      const occurrence = occurrencesById.get(occurrenceId);
+      const integrity: Extract<
+        ArtifactContainerIntegrityPair,
+        { algorithm: "nuitka-crc32" }
+      > = {
+        algorithm: "nuitka-crc32",
+        declared_crc32: (check.declaredCrc32 ?? 0)
+          .toString(16)
+          .padStart(8, "0"),
+        observed_crc32: (check.actualCrc32 ?? 0).toString(16).padStart(8, "0"),
+      };
+      return [
+        {
+          ...integrity,
+          contradiction_id: artifactContradictionId({
+            rootArtifactId: inventory.manifest.root_artifact_id,
+            logicalPath: occurrence?.logical_path ?? check.path,
+            integrity,
+          }),
+          occurrence_id: occurrenceId,
+          parent_artifact_id:
+            rootArtifactId ?? inventory.manifest.root_artifact_id,
+          logical_path: occurrence?.logical_path ?? check.path,
+          entry_kind: occurrence?.entry_kind === "slice" ? "slice" : "file",
+          unpacked: occurrence?.unpacked ?? false,
+          trust: "observed-untrusted" as const,
+          provenance:
+            "container-integrity-metadata-versus-observed-bytes" as const,
+          limitations: [
+            `The Nuitka member declares CRC32 ${integrity.declared_crc32} but its extracted bytes compute ${integrity.observed_crc32}; the bytes are observed-untrusted.`,
+          ],
+        },
+      ];
+    },
+  );
+  const contradictionsById = new Map<
+    string,
+    | (typeof integrityContradictions)[number]
+    | (typeof nuitkaContradictions)[number]
+  >();
+  for (const contradiction of [
+    ...integrityContradictions,
+    ...nuitkaContradictions,
+  ]) {
+    const id = contradiction.contradiction_id;
+    const existing = contradictionsById.get(id);
+    contradictionsById.set(
+      id,
+      existing === undefined
+        ? contradiction
+        : {
+            ...existing,
+            ...contradiction,
+            limitations: [
+              ...new Set([
+                ...existing.limitations,
+                ...contradiction.limitations,
+              ]),
+            ],
+          },
+    );
+  }
+  const allContradictions = [...contradictionsById.values()];
   const extractedContradictions =
-    integrityContradictions.length - (rootContradicted ? 1 : 0);
+    allContradictions.length - (rootContradicted ? 1 : 0);
   const files = extracted.map(({ limitations: _limitations, ...file }) => file);
   const limitedFiles = extracted.filter(
     ({ limitations }) => limitations.length > 0,
   ).length;
+  const nuitkaFacts: NuitkaExtractionFacts | undefined =
+    nuitkaChecks.length === 0
+      ? undefined
+      : {
+          member_checks: nuitkaChecks.map(({ occurrenceId, check }) => ({
+            occurrence_id: occurrenceId,
+            status: check.status,
+            algorithm: check.status === "not-declared" ? null : "crc32",
+          })),
+          limitations: [],
+        };
   const extractionSemantic = {
     source_manifest_id: inventory.manifest.manifest_id,
     selected_occurrence_ids: selected
@@ -641,7 +769,8 @@ const createExtractionResult = (
       ...inventory.coverage,
       status: traversal.status,
     },
-    integrity_contradictions: integrityContradictions,
+    integrity_contradictions: allContradictions,
+    ...(nuitkaFacts === undefined ? {} : { nuitka: nuitkaFacts }),
     limitations: [
       ...traversal.limitations,
       ...(limitedFiles === 0
@@ -671,7 +800,25 @@ const createExtractionResult = (
 
 const hasExecutablePack = async (
   probes: ArtifactEmbeddedFormatProbes,
+  target: string,
 ): Promise<boolean> => {
+  const nuitka = await probes.nuitka();
+  const metadataOnly =
+    nuitka.status === "located" && nuitka.structure.layout === "metadata-only"
+      ? nuitka.structure
+      : undefined;
+  if (nuitka.status === "located" && metadataOnly === undefined) return true;
+  const nuitkaStopped =
+    nuitka.status === "limited" && !gatedBySize(nuitka)
+      ? probes.nuitkaLimitFailure(nuitka)
+      : nuitka.status === "unsupported"
+        ? unsupportedTarget(
+            "extract_artifact",
+            target,
+            "nuitka",
+            `No extractable Nuitka payload members: ${nuitka.message}`,
+          )
+        : undefined;
   if (
     (await probes.nodeSea()) !== undefined ||
     (await probes.pyInstaller()) !== undefined
@@ -684,6 +831,20 @@ const hasExecutablePack = async (
     (await probes.dotnetBundle()) !== undefined
   )
     return true;
+  if (metadataOnly !== undefined)
+    throw unsupportedTarget(
+      "extract_artifact",
+      target,
+      "nuitka",
+      `No extractable Nuitka payload members: the confirmed structure is a metadata-only ${
+        metadataOnly.compileMode === "module"
+          ? "module (shared library)"
+          : metadataOnly.compileMode === "accelerated"
+            ? "accelerated (executable without a payload archive)"
+            : "target of unknown compile mode"
+      } with a constants blob and no payload archive.`,
+    );
+  if (nuitkaStopped !== undefined) throw nuitkaStopped;
   if (bun.status === "limited") throw bun.failure;
   const seaFailure = probes.completedFacts().nodeSeaRecognitionFailure;
   if (seaFailure !== undefined) throw seaFailure;
@@ -721,7 +882,10 @@ const requireExtractableFormat = async (
         const pack =
           (await probes.godotPck()) !== undefined ||
           ((format === "elf" || format === "pe" || format === "mach-o") &&
-            (await hasExecutablePack(probes))) ||
+            (await hasExecutablePack(
+              probes,
+              input.selectedPath ?? input.inputPath,
+            ))) ||
           (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(

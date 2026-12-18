@@ -10,6 +10,7 @@ import {
 } from "../../domain/artifactIntegrity.js";
 import { isAbsolute } from "node:path";
 import { createHash, type Hash } from "node:crypto";
+import { crc32 } from "node:zlib";
 
 import {
   annotateEnglishUnicodeCaseCollisions,
@@ -25,6 +26,7 @@ import {
   DirectoryArtifactReader,
   streamChunkToBuffer,
 } from "../../resources/index.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 import {
   ArtifactTraversalTerminalFailure,
   ArtifactTraversalObservation,
@@ -64,6 +66,19 @@ import {
   MAX_SIGNED_AFTER_PACKING_PE_BYTES,
   signedAfterPackingBudgetLimitation,
 } from "../../native/pe/PeUnsignedDigest.js";
+import {
+  STANDALONE_MEMBER_CONTENT_FORMATS,
+  annotateStandaloneDirectoryMember,
+  nuitkaAnnotationBudgets,
+  type StandaloneAnnotationBudgets,
+} from "../nuitka/NuitkaStandaloneAnnotation.js";
+import { DEFAULT_NUITKA_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
+import { nuitkaStoredCrc32 } from "../../domain/nuitka/NuitkaWireFormat.js";
+import {
+  openMemberStreamRangeReader,
+  type ArtifactMemberRangeReader,
+} from "../ArtifactMemberRangeReader.js";
+import { ArtifactMemberEmbeddedFormatAnnotator } from "../ArtifactMemberEmbeddedFormatAnnotator.js";
 
 export interface PendingIntegrityContradiction {
   readonly occurrence: ArtifactOccurrence;
@@ -111,6 +126,13 @@ interface ScanContext extends ScanEntries {
     | undefined;
   readonly traversal: ArtifactTraversalObservation;
   readonly tree: DirectoryTreeDigestBuilder | undefined;
+  readonly standaloneBudgets: StandaloneAnnotationBudgets;
+  standaloneTruncated: boolean;
+  readonly standaloneLimitations: string[];
+  readonly standaloneAnnotated: ArtifactOccurrence[];
+  embeddedTruncated: boolean;
+  readonly embeddedLimitations: string[];
+  readonly embeddedAnnotated: ArtifactOccurrence[];
 }
 
 const RECORDED_SPECIAL_KINDS: ReadonlySet<string> = new Set([
@@ -128,6 +150,9 @@ export const scanReader = async (
   asarHeaderAdmission?: AsarHeaderAdmission,
   acquisitionLimits?: ArtifactInventoryOptions["acquisitionLimits"],
   boundEntries?: Map<ArtifactOccurrence, ArtifactInventoryBoundEntry>,
+  standaloneBudgets: StandaloneAnnotationBudgets = nuitkaAnnotationBudgets(
+    DEFAULT_NUITKA_READER_LIMITS,
+  ),
 ): Promise<
   ScanEntries & {
     readonly caseCollisionLimitation: string | undefined;
@@ -137,6 +162,16 @@ export const scanReader = async (
     readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
     readonly rootDigest: DirectoryRootDigest | undefined;
     readonly terminalFailure: ArtifactTraversalTerminalFailure | undefined;
+    readonly nuitkaStandalone: {
+      readonly truncated: boolean;
+      readonly limitations: readonly string[];
+      readonly annotated: readonly ArtifactOccurrence[];
+    };
+    readonly nuitkaEmbedded: {
+      readonly truncated: boolean;
+      readonly limitations: readonly string[];
+      readonly annotated: readonly ArtifactOccurrence[];
+    };
   }
 > => {
   const entries = emptyScan();
@@ -153,6 +188,8 @@ export const scanReader = async (
       rootContradiction: undefined,
       rootDigest: undefined,
       terminalFailure: undefined,
+      nuitkaStandalone: { truncated: false, limitations: [], annotated: [] },
+      nuitkaEmbedded: { truncated: false, limitations: [], annotated: [] },
     };
   const maximumEntries = acquisitionLimits?.maximumEntries;
   if (
@@ -185,6 +222,13 @@ export const scanReader = async (
       reader instanceof DirectoryArtifactReader
         ? new DirectoryTreeDigestBuilder()
         : undefined,
+    standaloneBudgets,
+    standaloneTruncated: false,
+    standaloneLimitations: [],
+    standaloneAnnotated: [],
+    embeddedTruncated: false,
+    embeddedLimitations: [],
+    embeddedAnnotated: [],
   };
   const terminalFailure = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
@@ -209,6 +253,16 @@ export const scanReader = async (
     rootContradiction,
     rootDigest: context.tree?.finish(),
     terminalFailure,
+    nuitkaStandalone: {
+      truncated: context.standaloneTruncated,
+      limitations: context.standaloneLimitations,
+      annotated: context.standaloneAnnotated,
+    },
+    nuitkaEmbedded: {
+      truncated: context.embeddedTruncated,
+      limitations: context.embeddedLimitations,
+      annotated: context.embeddedAnnotated,
+    },
   };
 };
 
@@ -362,6 +416,15 @@ const visitArtifactEntries = async (
           pathBeforeNormalization,
         },
       );
+      const embedded =
+        entry.kind !== "file" && entry.kind !== "slice"
+          ? undefined
+          : createEmbeddedMemberAnnotator(
+              context,
+              frame.reader,
+              entry,
+              occurrence,
+            );
       let digested:
         | {
             readonly node: ArtifactNode;
@@ -373,59 +436,130 @@ const visitArtifactEntries = async (
           }
         | undefined;
       try {
-        digested = await digestArtifactEntry(
-          context,
-          frame.reader,
-          entry,
-          logicalPath,
-          occurrence,
-        );
-      } catch (cause: unknown) {
+        try {
+          digested = await digestArtifactEntry(
+            context,
+            frame.reader,
+            entry,
+            logicalPath,
+            occurrence,
+            embedded?.annotator,
+          );
+        } catch (cause: unknown) {
+          if (
+            !(cause instanceof DirectoryArtifactEntryAccessDenied) &&
+            !(cause instanceof ArtifactEntryContentUnavailable)
+          )
+            throw cause;
+          abortIfNeeded(context.signal);
+          const limitation =
+            cause instanceof ArtifactEntryContentUnavailable
+              ? cause.limitation
+              : cause.message;
+          const traversal =
+            cause instanceof ArtifactEntryContentUnavailable
+              ? cause.traversal
+              : { status: "unknown" as const, limitations: [limitation] };
+          if (traversal !== undefined) context.traversal.record(traversal);
+          occurrence.hash_status = "unavailable";
+          if (!occurrence.limitations.includes(limitation))
+            occurrence.limitations.push(limitation);
+        }
+        if (digested === undefined) noteUnreadContainerSuffix(occurrence);
+        else {
+          context.nodes.set(digested.node.artifact_id, digested.node);
+          occurrence.artifact_id = digested.node.artifact_id;
+          const seaMainScript =
+            entry.formatMetadata?.kind === "node-sea-entry" &&
+            entry.formatMetadata.role === "main-script";
+          occurrence.artifact_kind = seaMainScript
+            ? "javascript"
+            : digested.classification.kind;
+          occurrence.artifact_format = seaMainScript
+            ? "javascript-bundle"
+            : digested.classification.format;
+          occurrence.hash_status = digested.mismatched
+            ? "mismatched"
+            : "verified";
+          if (digested.classification.identityLimitation !== undefined)
+            occurrence.limitations.push(
+              digested.classification.identityLimitation,
+            );
+          if (digested.mismatched)
+            occurrence.limitations.push(
+              digested.signingExplanation === undefined
+                ? "Declared integrity metadata contradicts observed bytes."
+                : "Declared integrity metadata contradicts observed bytes; Authenticode signing after packing restores the declared SHA-256 when IMAGE_DIRECTORY_ENTRY_SECURITY is stripped. Bytes remain observed-untrusted.",
+            );
+        }
         if (
-          !(cause instanceof DirectoryArtifactEntryAccessDenied) &&
-          !(cause instanceof ArtifactEntryContentUnavailable)
-        )
-          throw cause;
-        abortIfNeeded(context.signal);
-        const limitation =
-          cause instanceof ArtifactEntryContentUnavailable
-            ? cause.limitation
-            : cause.message;
-        const traversal =
-          cause instanceof ArtifactEntryContentUnavailable
-            ? cause.traversal
-            : { status: "unknown" as const, limitations: [limitation] };
-        if (traversal !== undefined) context.traversal.record(traversal);
-        occurrence.hash_status = "unavailable";
-        if (!occurrence.limitations.includes(limitation))
-          occurrence.limitations.push(limitation);
+          embedded !== undefined &&
+          digested !== undefined &&
+          !digested.mismatched &&
+          !context.embeddedTruncated &&
+          (STANDALONE_MEMBER_CONTENT_FORMATS as readonly string[]).includes(
+            digested.classification.contentFormat,
+          )
+        ) {
+          const outcome = await embedded.annotator
+            .finish()
+            .catch((cause: unknown) => {
+              if (
+                cause instanceof ArtifactReaderFailure &&
+                cause.reason === "cancelled"
+              )
+                throw cause;
+              abortIfNeeded(context.signal);
+              const limitation = `Nested member annotation failed unexpectedly: ${errorMessage(cause)}; the member stays unannotated.`;
+              occurrence.limitations.push(limitation);
+              return {
+                status: "absent" as const,
+              };
+            });
+          if (outcome.status === "limited") context.embeddedTruncated = true;
+          if ("limitation" in outcome)
+            context.embeddedLimitations.push(outcome.limitation);
+          if (outcome.status === "annotated")
+            context.embeddedAnnotated.push(occurrence);
+        }
+      } finally {
+        await embedded?.annotator.dispose();
       }
-      if (digested === undefined) noteUnreadContainerSuffix(occurrence);
-      else {
-        context.nodes.set(digested.node.artifact_id, digested.node);
-        occurrence.artifact_id = digested.node.artifact_id;
-        const seaMainScript =
-          entry.formatMetadata?.kind === "node-sea-entry" &&
-          entry.formatMetadata.role === "main-script";
-        occurrence.artifact_kind = seaMainScript
-          ? "javascript"
-          : digested.classification.kind;
-        occurrence.artifact_format = seaMainScript
-          ? "javascript-bundle"
-          : digested.classification.format;
-        occurrence.hash_status = digested.mismatched
-          ? "mismatched"
-          : "verified";
-        if (digested.classification.identityLimitation !== undefined)
-          occurrence.limitations.push(
-            digested.classification.identityLimitation,
-          );
-        if (digested.mismatched)
-          occurrence.limitations.push(
-            digested.signingExplanation === undefined
-              ? "Declared integrity metadata contradicts observed bytes."
-              : "Declared integrity metadata contradicts observed bytes; Authenticode signing after packing restores the declared SHA-256 when IMAGE_DIRECTORY_ENTRY_SECURITY is stripped. Bytes remain observed-untrusted.",
-          );
+      if (
+        frame.reader instanceof DirectoryArtifactReader &&
+        digested !== undefined &&
+        !digested.mismatched &&
+        !context.standaloneTruncated &&
+        (STANDALONE_MEMBER_CONTENT_FORMATS as readonly string[]).includes(
+          digested.classification.contentFormat,
+        )
+      ) {
+        const outcome = await annotateStandaloneDirectoryMember({
+          reader: frame.reader,
+          entry,
+          occurrence,
+          budgets: context.standaloneBudgets,
+          ...(context.signal === undefined ? {} : { signal: context.signal }),
+        }).catch((cause: unknown) => {
+          if (
+            cause instanceof ArtifactReaderFailure &&
+            cause.reason === "cancelled"
+          )
+            throw cause;
+          abortIfNeeded(context.signal);
+          const limitation = `Standalone member annotation failed unexpectedly: ${errorMessage(cause)}; the member stays unannotated.`;
+          occurrence.limitations.push(limitation);
+          return { status: "absent" as const };
+        });
+        if (outcome.status === "truncated") {
+          context.standaloneTruncated = true;
+          if (context.standaloneAnnotated.length > 0)
+            context.standaloneLimitations.push(outcome.limitation);
+        } else if ("limitation" in outcome) {
+          context.standaloneLimitations.push(outcome.limitation);
+        }
+        if (outcome.status === "annotated")
+          context.standaloneAnnotated.push(occurrence);
       }
       context.occurrences.push(occurrence);
       if (entry.kind === "file" || entry.kind === "slice")
@@ -507,12 +641,38 @@ const recordTreeMember = (
     );
 };
 
+const createEmbeddedMemberAnnotator = (
+  context: ScanContext,
+  currentReader: ArtifactReader,
+  entry: ArtifactEntry,
+  occurrence: ArtifactOccurrence,
+):
+  | { readonly annotator: ArtifactMemberEmbeddedFormatAnnotator }
+  | undefined => {
+  if (currentReader instanceof DirectoryArtifactReader) return undefined;
+  if (context.embeddedTruncated) return undefined;
+  if (entry.encrypted || entry.declaredSize === null) return undefined;
+  const budgets = context.standaloneBudgets;
+  const rangeReader: ArtifactMemberRangeReader | undefined =
+    openMemberStreamRangeReader(entry, currentReader, budgets);
+  return {
+    annotator: new ArtifactMemberEmbeddedFormatAnnotator({
+      entry,
+      occurrence,
+      budgets,
+      rangeReader,
+      ...(context.signal === undefined ? {} : { signal: context.signal }),
+    }),
+  };
+};
+
 const digestArtifactEntry = async (
   context: ScanContext,
   currentReader: ArtifactReader,
   entry: ArtifactEntry,
   logicalPath: string,
   occurrence: ArtifactOccurrence,
+  embeddedSink?: ArtifactMemberEmbeddedFormatAnnotator,
 ): Promise<
   | {
       readonly node: ArtifactNode;
@@ -540,10 +700,12 @@ const digestArtifactEntry = async (
     throw new ArtifactReaderFailure("integrity", "Noncontiguous iNES regions", {
       integrityCheck: "reconstruction",
     });
+  const claim = entry.declaredIntegrity;
+  let observedCrc32 = 0;
   const digest = await hashReadable(
     await currentReader.open(entry, context.signal),
     context.signal,
-    entry.declaredIntegrity?.algorithm,
+    claim?.algorithm,
     context.asarHeaderAdmission,
     (chunk) => {
       if (
@@ -556,6 +718,9 @@ const digestArtifactEntry = async (
           context.acquisitionLimits,
         );
       context.bytesRead += chunk.length;
+      embeddedSink?.observe(chunk);
+      if (claim?.algorithm === "nuitka-crc32")
+        observedCrc32 = crc32(chunk, observedCrc32);
       if (reconstruction !== undefined) {
         reconstruction.hash.update(chunk);
         reconstruction.bytes += chunk.length;
@@ -563,15 +728,22 @@ const digestArtifactEntry = async (
     },
   );
   reconstruction?.regionOrder.push(entry.path);
-  const claim = entry.declaredIntegrity;
-  const observed = digest[claim?.algorithm ?? "sha256"];
+  const observedCrc32Value = observedCrc32 >>> 0;
+  const observed =
+    claim?.algorithm === "nuitka-crc32"
+      ? observedCrc32Value.toString(16).padStart(8, "0")
+      : digest[claim?.algorithm ?? "sha256"];
   if (claim !== null && observed === undefined)
     throw new ArtifactReaderFailure(
       "integrity",
       "The selected integrity digest was not computed",
       { integrityCheck: "declared-digest" },
     );
-  const mismatched = claim !== null && claim.digest !== observed;
+  const comparable =
+    claim?.algorithm === "nuitka-crc32"
+      ? nuitkaStoredCrc32(observedCrc32Value).toString(16).padStart(8, "0")
+      : observed;
+  const mismatched = claim !== null && claim.digest !== comparable;
   const sliceHeader =
     entry.kind === "slice"
       ? classifyArtifactHeader(digest, digest.bytes)
