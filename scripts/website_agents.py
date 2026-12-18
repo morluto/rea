@@ -195,8 +195,7 @@ def prepare_markdown(site):
         head_end = metadata.head_end_offset(source)
         if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
             body_end = metadata.body_end_offset(source)
-            if body_end is not None:
-                source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
+            source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
         path.write_text(source, encoding="utf-8")

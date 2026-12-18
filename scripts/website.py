@@ -252,6 +252,7 @@ class HeadTitleParser(HTMLParser):
         self.titles = []
         self.head_end_position = None
         self.body_end_position = None
+        self.html_end_position = None
 
     def handle_starttag(self, tag, attrs):
         if tag == "head":
@@ -263,6 +264,8 @@ class HeadTitleParser(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
+        if tag == "html" and self.html_end_position is None:
+            self.html_end_position = self.getpos()
         if tag == "head":
             if self.in_head and self.head_end_position is None:
                 self.head_end_position = self.getpos()
@@ -279,7 +282,9 @@ class HeadTitleParser(HTMLParser):
         return self.end_offset(source, self.head_end_position)
 
     def body_end_offset(self, source):
-        return self.end_offset(source, self.body_end_position)
+        """HTML permits omitting both the body and document end tags."""
+        position = self.body_end_position or self.html_end_position
+        return self.end_offset(source, position) if position else len(source)
 
     @staticmethod
     def end_offset(source, position):
