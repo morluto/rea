@@ -228,6 +228,7 @@
 * **ci:** exclude unfinished step timestamps from measured costs ([#19809](https://github.com/morluto/rea/issues/19809)) ([0a7fa91](https://github.com/morluto/rea/commit/0a7fa91ca3fb44a70d20ed4419be12bf00c2748a))
 * **ci:** find failed attempts outside the timing sample ([#20240](https://github.com/morluto/rea/issues/20240)) ([e342065](https://github.com/morluto/rea/commit/e342065b7ccfff90e9f46118dc1689d6cbe5a928))
 * **ci:** find macOS test cases behind empty-array aliases ([#20952](https://github.com/morluto/rea/issues/20952)) ([0725e54](https://github.com/morluto/rea/commit/0725e54de58097d22130b283e8c96c1e192e1017))
+* **ci:** find timing history beyond the first artifact page ([#21118](https://github.com/morluto/rea/issues/21118)) ([0fb4c0a](https://github.com/morluto/rea/commit/0fb4c0ad000283c667cfa4fc200a15a9cce9d849))
 * **ci:** flag incomplete live failure indexes and deduplicate attempts ([#20599](https://github.com/morluto/rea/issues/20599)) ([f7234d3](https://github.com/morluto/rea/commit/f7234d31b233dda412dc0b8168422c33a5c9607a))
 * **ci:** flag short workflow inventories in timing batches ([#20574](https://github.com/morluto/rea/issues/20574)) ([7dfeb13](https://github.com/morluto/rea/commit/7dfeb1395826681ed94d1d5cb7045adb3f1030ca))
 * **ci:** give mutation TypeScript checkers more heap ([#20113](https://github.com/morluto/rea/issues/20113)) ([ab5043c](https://github.com/morluto/rea/commit/ab5043c888e6eb55c123617094e64bc3e60fd50f))
