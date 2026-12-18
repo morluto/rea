@@ -297,18 +297,23 @@ export const createArtifactClassificationProbe = (
     return prefix;
   };
   let signatureLimit: number | undefined;
+  let flatBufferFinished = false;
   let flatBufferPrefixLimit = 0;
   const flatBufferLimit = (): number => {
-    if (retainedBytes < 4) return 0;
+    if (flatBufferFinished || retainedBytes < 4) return 0;
     if (flatBufferPrefixLimit !== 0 && retainedBytes < flatBufferPrefixLimit)
       return flatBufferPrefixLimit;
     const claim = flatBufferRecognition(
       retainedPrefix(),
       Number.MAX_SAFE_INTEGER,
     );
-    flatBufferPrefixLimit =
-      claim.state === "needs-input" ? claim.neededPrefixBytes : 0;
-    return flatBufferPrefixLimit;
+    if (claim.state === "needs-input") {
+      flatBufferPrefixLimit = claim.neededPrefixBytes;
+      return flatBufferPrefixLimit;
+    }
+    flatBufferFinished = true;
+    flatBufferPrefixLimit = 0;
+    return 0;
   };
   const signaturePrefixLimit = (): number => {
     if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
