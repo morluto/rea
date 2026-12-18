@@ -28,10 +28,12 @@ import {
   type Iso9660ExtentLayout,
 } from "../domain/iso9660/iso9660Structures.js";
 import {
+  continueIso9660AlternateName,
   groupIso9660Members,
   iso9660MemberIsAssociated,
   iso9660MemberIsHidden,
   iso9660PathSegment,
+  type Iso9660ContinuationArea,
   type Iso9660DataLengthDisagreement,
   type Iso9660Member,
 } from "../domain/iso9660/iso9660Members.js";
@@ -91,6 +93,19 @@ interface PendingDirectory {
   readonly sourcePath: string;
   readonly depth: number;
 }
+
+const ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD = 32;
+
+interface NamedMember {
+  readonly member: Iso9660Member;
+  readonly limitation?: string;
+}
+
+const continuationLimitation = (
+  { block, offset, length }: Iso9660ContinuationArea,
+  reason: string,
+): string =>
+  `ISO 9660 Rock Ridge continuation area at block ${String(block)}, offset ${String(offset)}, length ${String(length)} ${reason}; rock_ridge_name is omitted and any alternate name continued there is unknown.`;
 
 const layoutLimitation = (
   layout: Exclude<Iso9660ExtentLayout, "contiguous">,
@@ -230,6 +245,10 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       this.expandedBytes,
       this.limits,
     );
+    const continuations = new RockRidgeContinuations(
+      read,
+      Math.min(fileSize, volume.volumeSpaceSize * ISO9660_SECTOR_BYTES),
+    );
     let suspSkip: number | undefined;
     let records = 0;
     const charge = () => {
@@ -292,14 +311,68 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
         }
         if (++steps % 256 === 0) await setImmediate();
         this.assertOpen(signal);
-        const member = next.value;
-        if (member === undefined) continue;
-        const child = tree.add(member, directory, used);
+        if (next.value === undefined) continue;
+        const { member, limitation } = await continuations.resolve(next.value);
+        this.assertOpen(signal);
+        const child = tree.add(member, directory, used, limitation);
         if (child !== undefined) children.push(child);
       }
       for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
     }
     return tree;
+  }
+}
+
+class RockRidgeContinuations {
+  #block: number | undefined;
+  #bytes: Buffer | undefined;
+
+  constructor(
+    private readonly read: ReturnType<typeof createExactArtifactRead>,
+    private readonly end: number,
+  ) {}
+
+  async resolve(member: Iso9660Member): Promise<NamedMember> {
+    let pending = member.rockRidgeContinuation;
+    const read = new Set<number>();
+    while (pending !== undefined) {
+      const area = pending.continuation;
+      const start = area.block * ISO9660_SECTOR_BYTES + area.offset;
+      const refusal =
+        area.offset + area.length > ISO9660_SECTOR_BYTES
+          ? "crosses its logical block"
+          : start >= this.end || start + area.length > this.end
+            ? "lies past the end of the volume"
+            : read.has(start)
+              ? "repeats an area already read for this record"
+              : read.size === ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD
+                ? `follows ${String(ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD)} continuation areas for one record, the most read`
+                : undefined;
+      if (refusal !== undefined)
+        return { member, limitation: continuationLimitation(area, refusal) };
+      read.add(start);
+      const block = await this.#blockBytes(area.block);
+      const step = continueIso9660AlternateName(
+        pending,
+        block.subarray(area.offset, area.offset + area.length),
+      );
+      if (step.kind === "name")
+        return { member: { ...member, rockRidgeName: step.name } };
+      pending = step.kind === "continued" ? step.pending : undefined;
+    }
+    return { member };
+  }
+
+  async #blockBytes(block: number): Promise<Buffer> {
+    if (this.#block !== block || this.#bytes === undefined) {
+      const offset = block * ISO9660_SECTOR_BYTES;
+      this.#bytes = await this.read(
+        offset,
+        Math.min(ISO9660_SECTOR_BYTES, this.end - offset),
+      );
+      this.#block = block;
+    }
+    return this.#bytes;
   }
 }
 
@@ -371,6 +444,7 @@ class IsoTree {
     member: Iso9660Member,
     directory: PendingDirectory,
     used: Set<string>,
+    limitation?: string,
   ): PendingDirectory | undefined {
     const index = this.entries.length;
     const { segment, renamed } = iso9660PathSegment(
@@ -396,7 +470,9 @@ class IsoTree {
         ),
       ),
     );
-    this.entries.push(entryFor(member, { index, path, sourcePath, renamed }));
+    this.entries.push(
+      entryFor(member, { index, path, sourcePath, renamed, limitation }),
+    );
     if (!member.directory) {
       this.fileCount += 1;
       if (member.layout === "interleaved") return undefined;
@@ -487,11 +563,13 @@ const entryFor = (
     path,
     sourcePath,
     renamed,
+    limitation,
   }: {
     readonly index: number;
     readonly path: string;
     readonly sourcePath: string;
     readonly renamed: boolean;
+    readonly limitation: string | undefined;
   },
 ): IsoEntry => {
   const first = member.extents[0]!;
@@ -531,6 +609,7 @@ const entryFor = (
             `ISO 9660 identifier is not a safe path segment and is listed as ${path.slice(path.lastIndexOf("/") + 1)}; source_path keeps the stored identifier.`,
           ]
         : []),
+      ...(limitation === undefined ? [] : [limitation]),
     ],
     adapterKey: `iso9660:${String(index)}`,
     formatMetadata: {

@@ -19,6 +19,7 @@ import {
   buildImage,
 } from "../../tests/fixtures/uefiImage.js";
 import {
+  bothEndian32,
   buildIso9660Image,
   type Iso9660FixtureFile,
 } from "../domain/iso9660/iso9660.fixture.js";
@@ -72,80 +73,188 @@ it("classifies an image by its sector 16 descriptor, not its name, when streamed
   ).toMatchObject({ kind: "container", format: "iso9660" });
 });
 
-it("reports an in-record Rock Ridge alternate name only when System Use is enabled", async () => {
+const nmField = (text: string | Buffer, flags: number): Buffer => {
+  const data = typeof text === "string" ? Buffer.from(text) : text;
+  return Buffer.concat([
+    Buffer.from([0x4e, 0x4d, 5 + data.length, 1, flags]),
+    data,
+  ]);
+};
+const ceField = (block: number, offset: number, length: number): Buffer => {
+  const field = Buffer.alloc(28);
+  Buffer.from([0x43, 0x45, 28, 1]).copy(field);
+  bothEndian32(field, 4, block);
+  bothEndian32(field, 12, offset);
+  bothEndian32(field, 20, length);
+  return field;
+};
+const ST = Buffer.from([0x53, 0x54, 4, 1]);
+
+const rockRidgeFile = async ({
+  enabled = true,
+  fields,
+  area = () => ST,
+}: {
+  readonly enabled?: boolean;
+  readonly fields: (sector: number) => Buffer;
+  readonly area?: (sector: number) => Buffer;
+}) => {
+  const areaLength = area(0).length;
+  const { bytes, layout } = buildIso9660Image({
+    files: [{ path: "INSTALLE.TXT", bytes: Buffer.alloc(areaLength) }],
+  });
+  const root = bytes.readUInt32LE(layout.primaryDescriptor + 158) * SECTOR;
+  const selfLength = bytes[root]!;
+  if (enabled) {
+    bytes.copyWithin(
+      root + selfLength + 8,
+      root + selfLength,
+      root + SECTOR - 8,
+    );
+    Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef, 0, 0]).copy(
+      bytes,
+      root + selfLength,
+    );
+    bytes[root] = selfLength + 8;
+  }
+  const at = layout.primaryRecords.get("INSTALLE.TXT")! + (enabled ? 8 : 0);
+  const sector = bytes.readUInt32LE(at + 2);
+  area(sector).copy(bytes, sector * SECTOR);
+  const length = bytes[at]!;
+  const systemUse = fields(sector);
+  systemUse.copy(bytes, at + length);
+  bytes[at] = length + systemUse.length + (systemUse.length % 2);
+  const { entries } = await listing(await writeCarrier("names.iso", bytes));
+  const file = entries.find((entry) => entry.kind === "file")!;
+  expect(file.formatMetadata).toMatchObject({ identifier: "INSTALLE.TXT;1" });
+  return file;
+};
+
+it("reports a Rock Ridge alternate name, in the record or its continuation areas, only when System Use is enabled", async () => {
   const name = "installer-release-notes.txt";
-  const nmField = (text: string | Buffer, flags: number) => {
-    const data = typeof text === "string" ? Buffer.from(text) : text;
-    return Buffer.concat([
-      Buffer.from([0x4e, 0x4d, 5 + data.length, 1, flags]),
-      data,
-    ]);
-  };
-  const continuation = Buffer.alloc(28);
-  Buffer.from([0x43, 0x45, 28, 1]).copy(continuation);
   const joined = Buffer.concat([
     nmField("installer-", 1),
     nmField("release-notes.txt", 0),
   ]);
-  for (const [enabled, fields, expected] of [
-    [true, nmField(name, 0), name],
-    [true, joined, name],
+  const rest = nmField("release-notes.txt", 0);
+  const first = nmField("release-", 1);
+  const last = nmField("notes.txt", 0);
+  for (const [enabled, fields, area, expected] of [
+    [true, () => nmField(name, 0), () => ST, name],
+    [true, () => joined, () => ST, name],
     [
       true,
-      Buffer.concat([
-        nmField("installer-", 1),
-        continuation,
-        nmField("release-notes.txt", 0),
-      ]),
+      (sector: number) =>
+        Buffer.concat([
+          nmField("installer-", 1),
+          ceField(sector, 0, ST.length),
+          rest,
+        ]),
+      () => ST,
       name,
     ],
-    [false, joined, undefined],
-    [true, nmField("installer-", 1), undefined],
-    [true, nmField(name, 2), undefined],
-    [true, Buffer.concat([nmField("installer-", 1), continuation]), undefined],
-    [true, Buffer.concat([nmField(name, 0), continuation]), name],
-    [true, nmField(Buffer.from([0xc3, 0x28]), 0), undefined],
+    [false, () => joined, () => ST, undefined],
+    [true, () => nmField("installer-", 1), () => ST, undefined],
+    [true, () => nmField(name, 2), () => ST, undefined],
+    [
+      true,
+      (sector: number) =>
+        Buffer.concat([
+          nmField("installer-", 1),
+          ceField(sector, 0, rest.length),
+        ]),
+      () => rest,
+      name,
+    ],
+    [
+      true,
+      (sector: number) => ceField(sector, 0, nmField(name, 0).length),
+      () => nmField(name, 0),
+      name,
+    ],
+    [
+      true,
+      (sector: number) =>
+        Buffer.concat([nmField(name, 0), ceField(sector, 0, rest.length)]),
+      () => nmField("other.txt", 0),
+      name,
+    ],
+    [
+      true,
+      (sector: number) =>
+        Buffer.concat([
+          nmField("installer-", 1),
+          ceField(sector, 0, first.length + 28),
+        ]),
+      (sector: number) =>
+        Buffer.concat([
+          first,
+          ceField(sector, first.length + 28, last.length),
+          last,
+        ]),
+      name,
+    ],
+    [true, () => nmField(Buffer.from([0xc3, 0x28]), 0), () => ST, undefined],
   ] as const) {
-    const continuationBytes =
-      expected === name
-        ? Buffer.from([0x53, 0x54, 4, 1])
-        : nmField("release-notes.txt", 0);
-    const { bytes, layout } = buildIso9660Image({
-      files: [{ path: "INSTALLE.TXT", bytes: continuationBytes }],
-    });
-    const root = bytes.readUInt32LE(layout.primaryDescriptor + 158) * SECTOR;
-    const selfLength = bytes[root]!;
-    if (enabled) {
-      bytes.copyWithin(
-        root + selfLength + 8,
-        root + selfLength,
-        root + SECTOR - 8,
-      );
-      Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef, 0, 0]).copy(
-        bytes,
-        root + selfLength,
-      );
-      bytes[root] = selfLength + 8;
-    }
-    const at = layout.primaryRecords.get("INSTALLE.TXT")! + (enabled ? 8 : 0);
-    const length = bytes[at]!;
-    fields.copy(bytes, at + length);
-    const ce = fields.indexOf(continuation);
-    if (ce >= 0) {
-      const pointer = at + length + ce;
-      const sector = bytes.readUInt32LE(at + 2);
-      bytes.writeUInt32LE(sector, pointer + 4);
-      bytes.writeUInt32BE(sector, pointer + 8);
-      bytes.writeUInt32LE(continuationBytes.length, pointer + 20);
-      bytes.writeUInt32BE(continuationBytes.length, pointer + 24);
-    }
-    bytes[at] = length + fields.length + (fields.length % 2);
-    const { entries } = await listing(await writeCarrier("names.iso", bytes));
-    const file = entries.find((entry) => entry.kind === "file")!;
-    expect(file.formatMetadata).toMatchObject({ identifier: "INSTALLE.TXT;1" });
+    const file = await rockRidgeFile({ enabled, fields, area });
     if (expected !== undefined)
       expect(file.formatMetadata).toHaveProperty("rock_ridge_name", expected);
     else expect(file.formatMetadata).not.toHaveProperty("rock_ridge_name");
+    expect(file.limitations.join(" ")).not.toContain("Rock Ridge");
+  }
+});
+
+it("follows at most 32 Rock Ridge continuation areas for one record", async () => {
+  const hop = (last: number) => (sector: number) =>
+    Buffer.concat(
+      Array.from({ length: 33 }, (_, index) =>
+        index === last
+          ? Buffer.concat([nmField("a", 0), Buffer.alloc(28)])
+          : Buffer.concat([
+              nmField("a", 1),
+              ceField(sector, (index + 1) * 34, 34),
+            ]),
+      ),
+    );
+  const fields = (sector: number) => ceField(sector, 0, 34);
+  const within = await rockRidgeFile({ fields, area: hop(31) });
+  expect(within.formatMetadata).toHaveProperty(
+    "rock_ridge_name",
+    "a".repeat(32),
+  );
+  const beyond = await rockRidgeFile({ fields, area: hop(32) });
+  expect(beyond.formatMetadata).not.toHaveProperty("rock_ridge_name");
+  expect(beyond.limitations.join(" ")).toContain(
+    "offset 1088, length 34 follows 32 continuation areas for one record, the most read; rock_ridge_name is omitted and any alternate name continued there is unknown.",
+  );
+});
+
+it("omits a Rock Ridge name whose continuation area cannot be read and says why", async () => {
+  const head = nmField("installer-", 1);
+  for (const [fields, area, reason] of [
+    [
+      () => Buffer.concat([head, ceField(0, 2040, 20)]),
+      () => ST,
+      "crosses its logical block",
+    ],
+    [
+      () => Buffer.concat([head, ceField(0x7fffffff, 0, 10)]),
+      () => ST,
+      "lies past the end of the volume",
+    ],
+    [
+      (sector: number) => Buffer.concat([head, ceField(sector, 0, 34)]),
+      (sector: number) =>
+        Buffer.concat([nmField("a", 1), ceField(sector, 0, 34)]),
+      "repeats an area already read for this record",
+    ],
+  ] as const) {
+    const file = await rockRidgeFile({ fields, area });
+    expect(file.formatMetadata).not.toHaveProperty("rock_ridge_name");
+    expect(file.limitations.join(" ")).toContain(reason);
+    expect(file.limitations.join(" ")).toContain(
+      "rock_ridge_name is omitted and any alternate name continued there is unknown.",
+    );
   }
 });
 

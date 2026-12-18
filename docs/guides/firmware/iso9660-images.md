@@ -141,10 +141,13 @@ rea extract-artifact ./installer.iso --json
 
 ## Rock Ridge names
 
-On a primary tree that advertises SUSP, a complete in-record Rock Ridge
-`NM` name appears in `format_metadata.rock_ridge_name`. The ISO identifier
-and inventory path retain their original spelling. Alternate names that
-require a continuation area and names outside UTF-8 are omitted.
+On a primary tree that advertises SUSP, a complete Rock Ridge `NM` name
+appears in `format_metadata.rock_ridge_name`. The ISO identifier and inventory
+path retain their original spelling. A name that continues past its directory
+record is read from its `CE` continuation areas, up to 32 for one record. When
+a continuation area crosses its logical block, lies past the end of the volume,
+repeats, or is past that count, the name is omitted and the entry's
+limitations say why. Names outside UTF-8 are omitted.
 
 ## Not decoded
 
