@@ -12,28 +12,25 @@ rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --json
 
 ## Delivery budget
 
-`inspect_vsix_package` is an agent-budget operation. With `detail` omitted,
-the CLI and an MCP server that retains Evidence return the complete report
-inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-A larger result returns a summary that keeps identity, engine, target
-platform, entry points, signature presence, coverage, and counts of activation
-events, commands, contents, interesting members and limitations. The complete
-report is retained, not truncated.
+With `detail` omitted, the CLI returns the complete report inline when it
+fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete
+Evidence subject to the transport limit.
 
-Follow `delivery.next` to page the retained report. On MCP, the summary's
-`normalized_result.parent_evidence_id` identifies the retained report for
-`inspect_analysis_view` kind `evidence-json`. A CLI that retained the report
-in its Evidence cache includes an `evidence-file` source path in
-`delivery.next`. If a summary cannot be returned within the budget, MCP
-reports `resource_constraint` and puts the same recovery at
+A report above the budget can return a summary when the summary fits and can
+be retained. It keeps identity, engine, target platform, entry points, signature
+presence, coverage, and counts of activation events, commands, contents,
+interesting members and limitations. Follow `delivery.next` to page the
+complete report. If the summary is withheld, the CLI prints the delivery facts
+and MCP returns `resource_constraint` with the paging call at
 `details.reported_limits.agent_budget.next`.
 
 Use `--detail complete` on the CLI or `detail: "complete"` on MCP to request
-the full report inline even above the budget; the MCP transport limit still
-applies. `detail: "summary"` retains the complete report and returns the
+the full report inline even above the budget. The MCP transport limit still
+applies. In an MCP session with retention, `detail: "summary"` requests the
 summary directly. For explicit CLI summary delivery, combine `--detail summary`
-with `--evidence_output` to save the complete Evidence as a new bundle:
+with `--evidence_output` to save the complete report as a bundle.
 
 ```sh
 rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --detail summary --evidence_output /absolute/path/vsix.json --json
