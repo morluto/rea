@@ -223,7 +223,9 @@ function normalizeReport({ identity, jobs, observedAt }) {
 }
 
 function normalizeJob(job) {
-  const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
+  const steps = Array.isArray(job.steps)
+    ? job.steps.map((step) => normalizeStep(step, job.conclusion === "skipped"))
+    : [];
   const startedStatus = ["in_progress", "completed"].includes(job.status);
   const unassigned =
     startedStatus &&
@@ -263,7 +265,7 @@ function normalizeJob(job) {
   };
 }
 
-function normalizeStep(step) {
+function normalizeStep(step, jobSkipped) {
   if (
     typeof step !== "object" ||
     step === null ||
@@ -271,7 +273,7 @@ function normalizeStep(step) {
     typeof step.name !== "string"
   )
     throw new Error("GitHub jobs API contains a malformed job step");
-  const skipped = step.conclusion === "skipped";
+  const skipped = jobSkipped || step.conclusion === "skipped";
   const cost = skipped
     ? undefined
     : STEP_COSTS.find(
@@ -280,10 +282,10 @@ function normalizeStep(step) {
       );
   return {
     name: step.name,
-    conclusion: skipped ? "skipped" : stringOrNull(step.conclusion),
+    conclusion: stringOrNull(step.conclusion),
     costKey: cost?.key ?? null,
     duration: skipped
-      ? unknownDuration("step was skipped")
+      ? unknownDuration(jobSkipped ? "job was skipped" : "step was skipped")
       : step.status !== undefined && step.status !== "completed"
         ? unknownDuration("step is not completed")
         : duration(step.started_at, step.completed_at),

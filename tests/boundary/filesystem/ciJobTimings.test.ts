@@ -228,6 +228,25 @@ it.each(["ci.yml", "release.yml"])(
   },
 );
 
+it("keeps steps from skipped jobs out of install and artifact metrics", async () => {
+  const fixture = await completedJobFixture("Skipped build", {
+    conclusion: "skipped",
+    steps: ["Run npm ci", "Upload reports artifact"].map((name) => ({
+      name,
+      started_at: "2026-10-13T00:00:00Z",
+      completed_at: "2026-10-13T00:01:00Z",
+    })),
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.stepCosts.npmCi).toEqual([]);
+  expect(report.stepCosts.artifactUpload).toEqual([]);
+  expect(report.jobs[0].steps).toHaveLength(2);
+  expect(report.jobs[0].steps[0].duration.seconds).toBeNull();
+});
+
 it("excludes skipped artifact steps even when GitHub supplies timestamps", async () => {
   const at = "2026-10-13T00:00:10Z";
   const fixture = await completedJobFixture("Portable tests", {
