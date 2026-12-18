@@ -7,6 +7,7 @@ import type { BunStandaloneAdmission } from "./bun/BunStandaloneAdmission.js";
 import type { DenoStandaloneAdmission } from "./deno/DenoStandaloneAdmission.js";
 import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
+import type { SquirrelSetupAdmission } from "./SquirrelSetupArtifactReader.js";
 import type { EspFlashAdmission } from "./EspFlashImageArtifactReader.js";
 
 export type ArtifactFormatAdmission =
@@ -16,6 +17,7 @@ export type ArtifactFormatAdmission =
   | PyInstallerAdmission
   | DotnetBundleAdmission
   | DotnetAssemblyAdmission
+  | SquirrelSetupAdmission
   | BunStandaloneAdmission
   | DenoStandaloneAdmission
   | EspFlashAdmission;

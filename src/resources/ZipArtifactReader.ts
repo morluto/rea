@@ -126,6 +126,11 @@ export const ZIP_READER_OPTIONS = {
   filenameValidation: "tolerant",
 } as const satisfies ZipReaderConstructorOptions;
 
+export interface ZipCarrierRegion {
+  readonly offset: number;
+  readonly bytes: number;
+}
+
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_SMALL_READ_BYTES = 256;
 
@@ -134,11 +139,13 @@ class NodeFileReader extends Reader<string> {
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
   #initPromise: Promise<void> | undefined;
+  #base = 0;
 
   constructor(
     private readonly path: string,
     private readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
+    private readonly region?: ZipCarrierRegion,
   ) {
     super(path);
     this.#source = new ArtifactFileSource(path, "ZIP", admitted);
@@ -152,7 +159,25 @@ class NodeFileReader extends Reader<string> {
   async #initialize(): Promise<void> {
     const source = await this.#source.read();
     this.#handle = source.handle;
-    this.size = source.initial.size;
+    const region = this.region;
+    if (region === undefined) {
+      this.size = source.initial.size;
+      return;
+    }
+    if (
+      !Number.isSafeInteger(region.offset) ||
+      !Number.isSafeInteger(region.bytes) ||
+      region.offset < 0 ||
+      region.bytes < 0 ||
+      region.offset > source.initial.size - region.bytes
+    )
+      throw malformedArtifact(
+        "zip",
+        `ZIP region ${String(region.offset)} + ${String(region.bytes)} leaves the ${String(source.initial.size)}-byte carrier`,
+        { offset: region.offset },
+      );
+    this.#base = region.offset;
+    this.size = region.bytes;
   }
 
   verify(): Promise<StableRegularFileDescriptor> {
@@ -199,7 +224,7 @@ class NodeFileReader extends Reader<string> {
       ? Buffer.from(
           window.bytes.subarray(index - window.start, end - window.start),
         )
-      : await readFileHandleRange(handle, index, readBytes);
+      : await readFileHandleRange(handle, this.#base + index, readBytes);
     if (bytes.length !== readBytes)
       throw new ArtifactReaderFailure(
         "integrity",
@@ -216,7 +241,7 @@ class NodeFileReader extends Reader<string> {
         : 0;
     const ahead =
       headroom > 0
-        ? await readFileHandleRange(handle, end, headroom).catch(
+        ? await readFileHandleRange(handle, this.#base + end, headroom).catch(
             () => undefined,
           )
         : undefined;
@@ -235,7 +260,7 @@ class NodeFileReader extends Reader<string> {
 }
 
 export class ZipArtifactReader implements ArtifactReader {
-  readonly format: ZipPackageFormat;
+  readonly format: ZipPackageFormat | "squirrel-setup";
   readonly #source: NodeFileReader;
   readonly #reader: ZipReader<string>;
   readonly #streams = new Map<Readable, Promise<void>>();
@@ -250,15 +275,21 @@ export class ZipArtifactReader implements ArtifactReader {
   readonly #memberCount: number;
   constructor(
     path: string,
-    format: ZipPackageFormat,
+    format: ZipPackageFormat | "squirrel-setup",
     maximumMetadataReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
     private readonly expandedBytes?: number,
     memberCount?: number,
+    region?: ZipCarrierRegion,
   ) {
     this.format = format;
     this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
-    this.#source = new NodeFileReader(path, maximumMetadataReadBytes, admitted);
+    this.#source = new NodeFileReader(
+      path,
+      maximumMetadataReadBytes,
+      admitted,
+      region,
+    );
     this.#reader = new ZipReader(
       new Zip64TailReader(this.#source),
       ZIP_READER_OPTIONS,
