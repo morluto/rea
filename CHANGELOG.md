@@ -480,6 +480,8 @@
 
 - Run the Windows compiler and the native capability checks on separate CI runners.
 
+- Reduce file hashing overhead when preparing and verifying the portable Windows bundle.
+
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
