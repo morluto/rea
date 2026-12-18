@@ -84,8 +84,8 @@ class Function:
         self.comment = ""
         self.comments = {}
         self.instructions = [
-            ([types.SimpleNamespace(__str__=lambda self: "nop")], start + 4),
-            ([types.SimpleNamespace(__str__=lambda self: "ret")], start),
+            (["nop"], start + 4),
+            (["ret"], start),
         ]
 
 
@@ -247,6 +247,35 @@ def make_fake_binaryninja(view_factory):
     )
     bn.LinearViewCursor = FakeCursor
     return bn
+
+
+def fixture_api(package_file):
+    log = Path(package_file).parents[2] / "events"
+
+    def record(stage):
+        with log.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(stage + "\n")
+
+    def view_for(path):
+        view = FakeView("ELF", Path(path).read_bytes())
+        view.platform.name = "linux-x86_64"
+        close = view.file.close
+
+        def close_and_record():
+            close()
+            record("closed")
+
+        view.file.close = close_and_record
+        record("opened")
+        return view
+
+    if not (sys.flags.isolated and sys.flags.utf8_mode and sys.dont_write_bytecode):
+        raise RuntimeError("expected isolated UTF-8 Python without bytecode writes")
+    bn = make_fake_binaryninja(view_for)
+    bn.LogLevel = types.SimpleNamespace(WarningLog=1)
+    bn.disable_default_log = lambda: None
+    bn.log_to_stderr = lambda _level: None
+    return {key: value for key, value in vars(bn).items() if not key.startswith("__")}
 
 
 class Writer:
