@@ -137,6 +137,7 @@ class HtmlReferences(HeadTitleParser):
         super().__init__()
         self.ids = set()
         self.has_named_anchors = False
+        self.named_anchors = ()
         self.references = []
         self.duplicate_ids = []
         self.meta = {}
@@ -381,7 +382,6 @@ def check_site(site):
     site = site.resolve()
     resolve_absolute = cache(Path.resolve)
     pages = {}
-    named_anchors = {}
     unreadable = set()
     errors = []
     references = 0
@@ -395,7 +395,7 @@ def check_site(site):
         parser.feed(source)
         pages[path] = parser
         if parser.has_named_anchors:
-            named_anchors[path] = html_named_anchors(source)
+            parser.named_anchors = html_named_anchors(source)
     index = site / "index.html"
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
@@ -436,7 +436,11 @@ def check_site(site):
             elif target in pages:
                 anchor = url.fragment.partition(":~:")[0]
                 identifier = unquote(anchor)
-                if identifier and identifier not in pages[target].ids and identifier not in named_anchors.get(target, ()):
+                if (
+                    identifier and identifier.lower() != "top"
+                    and identifier not in pages[target].ids
+                    and identifier not in pages[target].named_anchors
+                ):
                     errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
