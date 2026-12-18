@@ -138,6 +138,8 @@
 
 - Report short standalone and embedded Godot PCK headers as truncated with the available and required byte counts. [#21133](https://github.com/morluto/rea/pull/21133). Thanks @2SinceJuly.
 
+- Report PE files cut inside the declared optional header as truncated, with the available and required bytes. [#21165](https://github.com/morluto/rea/pull/21165). Thanks @XiaoBinGan.
+
 - Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
 - Report Nintendo DS cartridge headers cut before 512 bytes as truncated once the format is recognized. [#21132](https://github.com/morluto/rea/pull/21132). Thanks @XiaoBinGan.

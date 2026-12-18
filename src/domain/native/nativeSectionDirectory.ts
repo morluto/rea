@@ -22,7 +22,10 @@ import {
   readElfTableDeclarations,
   validateElfDeclaredRanges,
 } from "../elfDeclaredRanges.js";
-import { readPeOptionalHeaderStructure } from "../peOptionalHeader.js";
+import {
+  readPeOptionalHeaderStructure,
+  requirePeOptionalHeaderExtent,
+} from "../peOptionalHeader.js";
 import {
   BinaryFormatFailure,
   rejectMalformedBinary as reject,
@@ -450,12 +453,10 @@ export function* readPeSectionDirectory(
     symbolTableOffset,
     symbolCount,
   } = parsedCoff.value;
+  const optionalOffset = pe + PE_COFF_FRAME_BYTES;
+  requirePeOptionalHeaderExtent(fileSize, optionalOffset, optionalSize);
   const optional = readPeOptionalHeaderStructure(
-    yield request(
-      fileSize,
-      BigInt(pe + PE_COFF_FRAME_BYTES),
-      BigInt(optionalSize),
-    ),
+    yield request(fileSize, BigInt(optionalOffset), BigInt(optionalSize)),
   );
   if (!optional.ok) {
     switch (optional.error.reason) {
@@ -473,7 +474,7 @@ export function* readPeSectionDirectory(
   }
   const { bits } = optional.value;
   const { sectionTableOffset, sectionTableBytes } = peSectionTableExtent(
-    pe + PE_COFF_FRAME_BYTES,
+    optionalOffset,
     optionalSize,
     count,
   );
