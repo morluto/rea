@@ -112,6 +112,8 @@
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
 
+- Guide CLI and MCP users to extract firmware regions and verify the CPU and entry address before opening them as code. [#20824](https://github.com/morluto/rea/pull/20824). Thanks @Entrpi.
+
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
 - Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
