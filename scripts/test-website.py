@@ -864,6 +864,49 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs one header region"):
                 WEBSITE.sync_pages(root)
 
+    def test_status_reuses_catalog_reads_and_strict_check_still_rejects_missing_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "website/locales"
+            locales.mkdir(parents=True)
+            inventory = [{"code": code} for code in ("en", "de", "fr")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="Read"))
+            with (
+                patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                extract_catalogs(root)
+                with (
+                    patch.object(polib, "pofile", wraps=polib.pofile) as read,
+                    patch.object(sys, "argv", ["website.py", "translations", "status", "--language", "fr"]),
+                ):
+                    self.assertEqual(WEBSITE.main(), 0)
+                    self.assertEqual(read.call_count, 2)
+                self.assertIn("fr: 0/1 translated", output.getvalue())
+                self.assertNotIn("de: 0/1 translated", output.getvalue())
+                with (
+                    patch.object(sys, "argv", ["website.py", "translations", "check", "--strict"]),
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(WEBSITE.main(), 1)
+                    self.assertIn("untranslated/fuzzy", error.getvalue())
+
+                french_path = locales / "fr/messages.po"
+                french = polib.pofile(french_path, encoding="utf-8")
+                french.append(polib.POEntry(msgctxt="page", msgid="Stale"))
+                french.save(french_path)
+                with (
+                    patch.object(sys, "argv", ["website.py", "translations", "check", "--strict"]),
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(WEBSITE.main(), 1)
+                    self.assertIn("Translation sources changed:", error.getvalue())
+                    self.assertIn("messages.po", error.getvalue())
+                    self.assertNotIn("untranslated/fuzzy", error.getvalue())
+
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
             with (

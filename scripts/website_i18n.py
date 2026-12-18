@@ -434,7 +434,7 @@ def source_catalog(root):
     return catalog
 
 
-def extract_catalogs(root, check=False):
+def extract_catalogs(root, check=False, *, inspect_catalog=None):
     """Refresh standard catalogs, preserving translations/comments and archiving removed text."""
     inventory = languages(root)
     template = source_catalog(root)
@@ -454,6 +454,8 @@ def extract_catalogs(root, check=False):
         active = {(entry.msgctxt, entry.msgid) for entry in catalog if not entry.obsolete}
         if active != expected:
             changed.append(path)
+        if check and not changed and inspect_catalog is not None:
+            inspect_catalog(language, template, catalog)
         if not check:
             declared = catalog.metadata.get("Language")
             if declared and declared != language["code"]:
@@ -493,10 +495,11 @@ def restore_inline(text, slots):
     return PLACEHOLDER.sub(lambda match: slots.get(match[1], match[0]), escape(text, quote=False))
 
 
-def checked_catalog(root, language, template, strict=False):
+def checked_catalog(root, language, template, strict=False, *, catalog=None):
     """Reject malformed catalogs and report missing or fuzzy messages independently."""
     path = root / "website/locales" / language["code"] / "messages.po"
-    catalog = polib.pofile(path, encoding="utf-8")
+    if catalog is None:
+        catalog = polib.pofile(path, encoding="utf-8")
     active_by_key = {}
     if catalog.metadata.get("Language") != language["code"]:
         raise ValueError(f"{path}: wrong Language header")
