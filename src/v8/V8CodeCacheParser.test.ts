@@ -129,9 +129,41 @@ it.each([
   V8_CODE_CACHE_NARROW_HEADER_BYTES - 1,
 ])("fails closed on a header truncated to %i bytes", async (length) => {
   await expect(parse(real.subarray(0, length))).rejects.toThrow(
-    expect.objectContaining({ kind: "malformed" }),
+    expect.objectContaining({
+      kind:
+        length < V8_CODE_CACHE_LEGACY_HEADER_BYTES ? "truncated" : "malformed",
+      ...(length < V8_CODE_CACHE_LEGACY_HEADER_BYTES
+        ? {
+            failure: expect.objectContaining({
+              kind: "truncated",
+              format: "v8-code-cache",
+              offset: 0,
+              field: "header",
+              extent: { availableBytes: length, requiredBytes: 24 },
+            }),
+          }
+        : {}),
+    }),
   );
 });
+
+it.each([0, 2, 4, 8, 16, 20, 23])(
+  "reports a file cut to %i bytes as a truncated V8 code cache header",
+  async (length) => {
+    await expect(parse(real.subarray(0, length))).rejects.toThrow(
+      expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: length, requiredBytes: 24 },
+        }),
+      }),
+    );
+  },
+);
 
 it("treats the observed header as version-dependent rather than a fixed ABI", async () => {
   const otherBuild = withHeaderWord(

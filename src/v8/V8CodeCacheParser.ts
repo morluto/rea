@@ -19,6 +19,7 @@ import { readAdmittedRange } from "../resources/index.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
@@ -29,6 +30,20 @@ const unsupported = (message: string): never => {
 };
 const malformed = (message: string): never => {
   throw malformedInput(V8_CODE_CACHE_FORMAT, message);
+};
+const truncatedHeader = (availableBytes: number): never => {
+  throw truncatedInput(
+    V8_CODE_CACHE_FORMAT,
+    `Selected file is shorter than the ${String(V8_CODE_CACHE_MIN_HEADER_BYTES)}-byte V8 code cache header.`,
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes,
+        requiredBytes: V8_CODE_CACHE_MIN_HEADER_BYTES,
+      },
+    },
+  );
 };
 
 const HEADER_ROLES: ReadonlyArray<{
@@ -80,10 +95,7 @@ const parseV8CodeCacheHeader = (
   headerBytes: Buffer,
   totalBytes: number,
 ): ParsedV8Header => {
-  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES)
-    malformed(
-      `Selected file is shorter than the ${String(V8_CODE_CACHE_MIN_HEADER_BYTES)}-byte V8 code cache header.`,
-    );
+  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES) truncatedHeader(totalBytes);
 
   const headerReader = new BinaryReader(
     headerBytes.subarray(

@@ -149,6 +149,25 @@ export default targetFailureReaders([
     "inspect_native_exports",
     "inspect_binary_hardening",
   ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
+  {
+    operation: "inspect_v8_code_cache",
+    cases: [
+      {
+        name: "v8-code-cache-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from([0xde, 0xc0, 0x06, 0x89, 0x00, 0x00, 0x00, 0x00]),
+        facts: {
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 24,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
     "inspect_elf_notes",
     "inspect_elf_dependencies",

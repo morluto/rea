@@ -297,6 +297,42 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
+  "reports a short V8 code cache header as truncated through CLI and MCP",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-v8-short-");
+    const path = join(root, "short.jsc");
+    const bytes = v8CodeCacheFixture().subarray(0, 8);
+    await writeFile(path, bytes);
+    const result = await inspect(root, path);
+    expect(result.exitCode).toBe(1);
+    const response = await client.callTool({
+      name: operation,
+      arguments: { path },
+    });
+    const { error } = parseMcpToolError(response);
+    expectAdapterErrorParity(error, result.json, operation);
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation,
+        failure_kind: "truncated",
+        format: "v8-code-cache",
+        offset: 0,
+        field: "header",
+        available_bytes: 8,
+        required_bytes: 24,
+        partial_observation: {
+          kind: "file-snapshot-hash",
+          path,
+          bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      },
+    });
+  },
+);
+
+fileInspectionTest(
   "reports a payload-length disagreement as a malformed target",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-v8-malformed-");
