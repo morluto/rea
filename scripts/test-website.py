@@ -1538,6 +1538,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(site.is_symlink(), use_symlink)
                 self.assertEqual(content.read_text(), "previous")
 
+    def test_mixed_case_exclusions_protect_entire_inline_subtrees(self):
+        protected = '<span translate="No" title="Keep title">Keep <b>this</b></span>'
+        source = '<div translate="NO"><p>Original</p></div><p>Read ' + protected + '</p>'
+        units = prose_units(source, "guide")
+        self.assertEqual([(context, text) for context, text, *_ in units], [("page:guide", "Read {ph0}")])
+        self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
+        output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
+        self.assertEqual(output, source.replace("Read ", "Lire "))
+
     def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
         from website_i18n import render_prose
 
