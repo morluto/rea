@@ -514,6 +514,7 @@ const runAnalysis = async (
     }
     const openOptions = {
       signal,
+      ...(options.progress === undefined ? {} : { progress: options.progress }),
       ...targetSelection(options),
       ...(snapshot === undefined ? {} : { snapshot }),
       ...(options.providerId === undefined
@@ -754,6 +755,7 @@ const executeAnalysisTool = async (input: {
           input.progress,
         ),
       composedLimitationBudget(tool),
+      input.progress,
     );
     retainPartialWorkflowEvidence(result, {
       target: input.openedTarget,

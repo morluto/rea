@@ -74,6 +74,7 @@ export const ghidraJavaLaunch = async (options: {
   readonly homeRoot: string;
   readonly tempRoot: string;
   readonly arguments: readonly string[];
+  readonly applicationJvmOptions?: readonly string[];
   readonly environment: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
   readonly resourceScope?: ArtifactResourceScope;
@@ -195,6 +196,7 @@ export const ghidraJavaLaunch = async (options: {
       "-XX:CICompilerCount=2",
       "-Djava.awt.headless=true",
       ...isolatedProperties,
+      ...(options.applicationJvmOptions ?? []),
       "-showversion",
       "-cp",
       appendCallerPath(
