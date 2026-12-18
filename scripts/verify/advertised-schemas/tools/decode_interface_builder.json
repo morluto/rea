@@ -4,9 +4,6 @@
     "output compact": "e345f0377ecbe795"
   },
   "patterns": {
-    "output": [
-      "^[^\\x00]*$",
-      "^ev_[0-9a-f]{64}$"
-    ]
+    "output": ["^[^\\x00]*$", "^ev_[0-9a-f]{64}$"]
   }
 }

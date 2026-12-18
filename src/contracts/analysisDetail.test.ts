@@ -191,6 +191,9 @@ it("describes inspect_macho's omitted detail as budgeted delivery", () => {
 });
 
 it("describes artifact inspection omitted detail as budgeted delivery", () => {
+  expect(toolContract("inspect_artifact").description).toContain(
+    "Omitted detail follows the agent result budget",
+  );
   for (const name of [
     "inspect_artifact",
     "decode_interface_builder",
