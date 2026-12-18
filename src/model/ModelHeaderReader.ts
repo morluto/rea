@@ -63,11 +63,15 @@ export class ModelHeaderReader {
     );
   }
 
-  guarantee(bytes: number | bigint): void {
+  guarantee(bytes: number | bigint, field?: string): void {
     if (typeof bytes === "number" && !Number.isSafeInteger(bytes))
       rejectModel("Invalid header field length");
     const length = BigInt(bytes);
-    this.requireFileExtent(this.position, length);
+    this.requireFileExtent(
+      this.position,
+      length,
+      field === undefined ? undefined : { offset: this.position, field },
+    );
     const end = this.position + Number(length);
     this.#validateEnd(end);
     this.#guaranteedEnd = Math.max(this.#guaranteedEnd, end);

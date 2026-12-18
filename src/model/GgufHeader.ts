@@ -110,7 +110,7 @@ export class GgufHeader {
     const rawLength = await this.#unsigned(STRING_LENGTH_BYTES);
     if (maximum !== undefined && rawLength > BigInt(maximum))
       rejectModel("GGUF name exceeds its format byte limit");
-    this.reader.guarantee(rawLength + BigInt(requiredAfter));
+    this.reader.guarantee(rawLength + BigInt(requiredAfter), "directory");
     const length = Number(rawLength);
     if (retain) this.#budget.charge(6 * length + 2);
     return this.#decodeTextBytes(length, retain);
@@ -130,7 +130,7 @@ export class GgufHeader {
     const width = WIDTHS[type];
     if (width === undefined)
       rejectModel(`Unknown GGUF metadata type ${String(type)}`);
-    this.reader.guarantee(width + requiredAfter);
+    this.reader.guarantee(width + requiredAfter, "directory");
     if (type === 8)
       return scalarMetadata(await this.#text(retain, requiredAfter));
     if (type === 9) {
@@ -145,7 +145,10 @@ export class GgufHeader {
       const minimum = WIDTHS[element];
       if (minimum === undefined)
         rejectModel(`Unknown GGUF array element type ${String(element)}`);
-      this.reader.guarantee(rawCount * BigInt(minimum) + BigInt(requiredAfter));
+      this.reader.guarantee(
+        rawCount * BigInt(minimum) + BigInt(requiredAfter),
+        "directory",
+      );
       const count = Number(rawCount);
       const preview: JsonValue[] = [];
       if (retain)
@@ -171,14 +174,14 @@ export class GgufHeader {
         const keep = retain && index < MODEL_ARRAY_PREVIEW;
         const remaining = (count - index - 1) * minimum + requiredAfter;
         if (element === 8) {
-          this.reader.guarantee(minimum + remaining);
+          this.reader.guarantee(minimum + remaining, "directory");
           if (!keep) {
             const lenOffset = this.reader.takeOffsetSync(STRING_LENGTH_BYTES);
             if (lenOffset !== undefined) {
               const rawLength = this.reader
                 .binaryReader(this.#little)
                 .word(lenOffset, 64);
-              this.reader.guarantee(rawLength + BigInt(remaining));
+              this.reader.guarantee(rawLength + BigInt(remaining), "directory");
               const length = Number(rawLength);
               if (length <= 65536) {
                 const slice =
@@ -323,7 +326,11 @@ export class GgufHeader {
     const minimumDirectoryBytes =
       rawTensorCount * BigInt(MIN_TENSOR_DESCRIPTOR_BYTES) +
       rawMetadataCount * BigInt(MIN_METADATA_ROW_BYTES);
-    this.reader.requireFileExtent(this.reader.position, minimumDirectoryBytes);
+    const directoryStart = this.reader.position;
+    this.reader.requireFileExtent(directoryStart, minimumDirectoryBytes, {
+      offset: directoryStart,
+      field: "directory",
+    });
     const tensorCount = Number(rawTensorCount);
     const metadataCount = Number(rawMetadataCount);
     progress?.onHeader({
@@ -332,14 +339,14 @@ export class GgufHeader {
       declared_metadata_count: metadataCount,
       declared_tensor_count: tensorCount,
     });
-    this.reader.guarantee(minimumDirectoryBytes);
+    this.reader.guarantee(minimumDirectoryBytes, "directory");
     this.#budget.charge((tensorCount + metadataCount) * 512);
     const metadata: ModelMetadata[] = progress?.metadata ?? [];
     const keys = new Set<string>();
     let alignment = 32;
     let remainingDirectoryBytes = Number(minimumDirectoryBytes);
     for (let index = 0; index < metadataCount; index++) {
-      this.reader.guarantee(remainingDirectoryBytes);
+      this.reader.guarantee(remainingDirectoryBytes, "directory");
       remainingDirectoryBytes -= MIN_METADATA_ROW_BYTES;
       const start = this.reader.position;
       const key = await this.#text(
@@ -398,7 +405,7 @@ export class GgufHeader {
       progress?.onLimitation(message);
     };
     for (let index = 0; index < tensorCount; index++) {
-      this.reader.guarantee(remainingDirectoryBytes);
+      this.reader.guarantee(remainingDirectoryBytes, "directory");
       remainingDirectoryBytes -= MIN_TENSOR_DESCRIPTOR_BYTES;
       const start = this.reader.position;
       const name = await this.#text(
@@ -415,6 +422,7 @@ export class GgufHeader {
         rejectModel("GGUF tensor dimension count must be at most 4");
       this.reader.guarantee(
         dimensions * 8 + TENSOR_STORAGE_FIELDS_BYTES + remainingDirectoryBytes,
+        "directory",
       );
       const shape: string[] = [];
       let parameters = 1n;
@@ -425,7 +433,8 @@ export class GgufHeader {
       }
       const id = Number(await this.#unsigned(4));
       const rawOffset = await this.#unsigned(8);
-      this.reader.requireFileExtent(0, rawOffset);
+      if (rawOffset > BigInt(Number.MAX_SAFE_INTEGER))
+        rejectModel("Declared extent is outside the file");
       const offset = Number(rawOffset);
       if (offset % alignment !== 0)
         rejectModel(`GGUF tensor ${name} offset is not aligned`);
@@ -446,7 +455,7 @@ export class GgufHeader {
         else if (blockBytes !== null) {
           const bytes =
             (parameters / BigInt(rowElementMultiple)) * BigInt(blockBytes);
-          if (bytes > BigInt(this.reader.size))
+          if (bytes > BigInt(Number.MAX_SAFE_INTEGER))
             rejectModel(
               `GGUF tensor ${name} declared byte length exceeds the file`,
             );
@@ -480,15 +489,21 @@ export class GgufHeader {
       tensorCount === 0 && this.reader.size === directoryEnd
         ? directoryEnd
         : alignedDataOffset;
-    if (tensor_data_offset > this.reader.size)
-      rejectModel("GGUF tensor data section begins outside the file");
+    this.reader.requireFileExtent(
+      directoryEnd,
+      BigInt(tensor_data_offset - directoryEnd),
+      { offset: directoryEnd, field: "tensor_data_offset" },
+    );
     for (const tensor of tensors) {
       const offset = BigInt(tensor_data_offset) + BigInt(tensor.data_offset);
-      if (
-        offset > BigInt(this.reader.size) ||
-        offset + BigInt(tensor.byte_length ?? 0) > BigInt(this.reader.size)
-      )
-        rejectModel(`GGUF tensor ${tensor.name} range is outside the file`);
+      this.reader.requireFileExtent(
+        tensor_data_offset,
+        BigInt(tensor.data_offset) + BigInt(tensor.byte_length ?? 0),
+        {
+          offset: tensor_data_offset,
+          field: `tensors.${tensor.name}.data_offset`,
+        },
+      );
       tensor.file_offset = Number(offset);
     }
     const completeTensors: LocatedModelTensor[] = tensors.map((tensor) => ({

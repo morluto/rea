@@ -334,6 +334,67 @@ export default targetFailureReaders([
         identity: false,
       },
       {
+        name: "gguf-directory-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([
+            Buffer.from("GGUF"),
+            Buffer.from([3, 0, 0, 0]),
+            Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]),
+            Buffer.alloc(8),
+          ]),
+        facts: {
+          format: "model",
+          offset: 24,
+          field: "directory",
+          available_bytes: 0,
+          required_bytes: 24,
+        },
+        identity: false,
+      },
+      {
+        name: "gguf-tensor-data-cut-short",
+        kind: "truncated",
+        bytes: () => {
+          const u32 = (value: number): Buffer => {
+            const bytes = Buffer.alloc(4);
+            bytes.writeUInt32LE(value);
+            return bytes;
+          };
+          const u64 = (value: bigint): Buffer => {
+            const bytes = Buffer.alloc(8);
+            bytes.writeBigUInt64LE(value);
+            return bytes;
+          };
+          const name = Buffer.from("w");
+          const header = Buffer.concat([
+            Buffer.from("GGUF"),
+            u32(3),
+            u64(1n),
+            u64(0n),
+            u64(BigInt(name.length)),
+            name,
+            u32(1),
+            u64(4n),
+            u32(0),
+            u64(0n),
+          ]);
+          const dataOffset = Math.ceil(header.length / 32) * 32;
+          return Buffer.concat([
+            header,
+            Buffer.alloc(dataOffset - header.length + 8),
+          ]);
+        },
+        facts: {
+          format: "model",
+          offset: 64,
+          field: "tensors.w.data_offset",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: false,
+      },
+      {
         name: "safetensors-header-cut-short",
         kind: "truncated",
         bytes: () => {

@@ -17,7 +17,25 @@ value. A file that begins with the `GGUF` magic but ends before the fixed
 `failure_kind: "truncated"`, `details.format: "model"`, `details.offset: 0`,
 `details.field: "header"`, `details.available_bytes`, and
 `details.required_bytes: 24`. An unsupported version in a file of at least 8
-bytes is still reported as `unsupported`.
+bytes is still reported as `unsupported`. Once the fixed header is read, a
+declared metadata and tensor directory whose minimum extent extends past the
+end of the file fails with `failure_kind: "truncated"`, `details.format:
+"model"`, `details.offset` at the start of the directory, `details.field:
+"directory"`, `details.available_bytes` from that start to the file end and
+`details.required_bytes` as the minimum directory extent (13 bytes per metadata
+row and 24 bytes per tensor descriptor). A file cut inside a metadata row,
+tensor descriptor or metadata array row fails the same way with
+`details.field: "directory"` and `details.offset` where the missing bytes
+begin. A file that ends inside the alignment padding before the tensor data
+section reports `details.offset` at the directory end, `details.field:
+"tensor_data_offset"`, `details.available_bytes` from that offset to the file
+end and `details.required_bytes` as the padding needed to reach the aligned
+offset. A tensor whose declared `data_offset` plus derived byte length ends
+past the file fails with `details.offset` at the start of the tensor data
+section, `details.field` as `tensors.<name>.data_offset`, `details.available_bytes`
+from that section start to the file end and `details.required_bytes` as its
+declared end relative to that section. Extents that exceed exact host offset
+precision remain `malformed`.
 
 Once the opening JSON brace identifies a safetensors header, a declared header
 extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
@@ -74,8 +92,8 @@ commitment to the weights. Different files can have identical headers and sizes.
 The reported GGUF tensor-data offset follows the aligned tensor directory when
 padding is present. For zero-tensor metadata-only files that end at the
 directory, it is the directory end; no tensor payload is implied. A partial
-alignment gap is rejected. `header_length` still ends at the directory, before
-any padding.
+alignment gap is rejected as `truncated`. `header_length` still ends at the
+directory, before any padding.
 
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
@@ -305,7 +323,9 @@ the fixed eight-byte length prefix; GGUF counts the complete header) and a separ
 retained representation budget before retaining rows or expanding strings.
 GGUF checks that a declared string leaves room for the minimum framing of
 later metadata rows, tensor descriptors and array elements before charging
-its representation budget.
+its representation budget. A file that ends before those declared directory
+rows or tensor data extents reports `truncated` before any representation
+budget refusal.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals
 are typed, rather than returned as complete empty inventories. Cancellation
