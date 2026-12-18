@@ -308,6 +308,7 @@
 * **cli:** report source as none for unconfigured settings in rea config ([#14040](https://github.com/morluto/rea/issues/14040)) ([e7d8ded](https://github.com/morluto/rea/commit/e7d8ded674d46956f17af79c958da62115e2a596))
 * **cli:** report the fixed JSON stdin ceiling ([#19409](https://github.com/morluto/rea/issues/19409)) ([29a6704](https://github.com/morluto/rea/commit/29a6704d0ad84cfa46ea0025d0b563b7fe7b15c6))
 * **cli:** require decimal slice bounds in --filter-output expressions ([#19715](https://github.com/morluto/rea/issues/19715)) ([557d689](https://github.com/morluto/rea/commit/557d689744ccfd0e76fb2139f2b60d2cce7ee28f))
+* **cli:** save evidence when an initial view exceeds its budget ([#20782](https://github.com/morluto/rea/issues/20782)) ([f3e19aa](https://github.com/morluto/rea/commit/f3e19aa4556f1a3f3669df1b8a03c06b20ff8dcd))
 * **cli:** show full command help after terminal validation errors ([#19454](https://github.com/morluto/rea/issues/19454)) ([89f00f4](https://github.com/morluto/rea/commit/89f00f486043b7a997daefd60e24c8d80d84cab6))
 * **cli:** snapshot JSON stdin bytes before reading the next chunk ([#19441](https://github.com/morluto/rea/issues/19441)) ([9c0e695](https://github.com/morluto/rea/commit/9c0e695fbca52bce94f666eaed740c982dcbd7c6))
 * **cli:** stop waiting when structured output closes before acknowledgement ([#19835](https://github.com/morluto/rea/issues/19835)) ([587ba11](https://github.com/morluto/rea/commit/587ba11b180b2b627b49d2073bdc1c3098025d32))
