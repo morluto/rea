@@ -1626,6 +1626,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(keys, {("page:index.html", "Guide"), ("runtime", "Next"), ("runtime", "Previous")})
             self.assertEqual(parse.call_count, 1)
 
+    def test_video_posters_share_asset_resolution_and_translation_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "index.html"
+            site.mkdir(parents=True)
+            source = ('<video poster="assets/figures/start.svg?v=2#frame" src="clip.mp4"></video>'
+                      '<video poster="https://example.org/cover.png"></video>')
+            page.write_text(source)
+            entry = polib.POEntry(msgctxt="figure:start.svg", msgid="Start")
+            self.assertIn(("figure:start.svg", "Start"), required_messages(root, page, [entry], runtime_labels=[]))
+            output = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/start.svg"},
+            )
+            self.assertIn('poster="../assets/localized/fr/figures/start.svg?v=2#frame"', output)
+            self.assertIn('src="../clip.mp4"', output)
+            self.assertIn("https://example.org/cover.png", AUDIT.external_links(root))
+            self.assertIn("index.html: missing local target: assets/figures/start.svg?v=2#frame", VERIFY.check_site(site)[3])
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

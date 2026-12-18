@@ -16,7 +16,7 @@ import yaml
 
 from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
-from website_references import markdown_references, parse_markdown, split_reference
+from website_references import markdown_references, parse_markdown, reference_attributes, split_reference
 
 LEGACY_ORIGIN = "morluto.github.io"
 PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
@@ -169,7 +169,7 @@ class HtmlReferences(HeadTitleParser):
             if identifier in self.ids:
                 self.duplicate_ids.append(identifier)
             self.ids.add(identifier)
-        for attribute in ("href", "src"):
+        for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
                 self.references.append(reference)

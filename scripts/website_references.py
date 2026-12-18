@@ -34,12 +34,16 @@ def parse_markdown(source):
     return _MARKDOWN.parse(source)
 
 
+def reference_attributes(tag):
+    return ("href", "src", "poster") if tag == "video" else ("href", "src")
+
+
 def html_references(source):
     references = []
 
     class Links(HTMLParser):
         def handle_starttag(self, tag, attrs):
-            references.extend(value for key, value in attrs if key in ("href", "src") and value)
+            references.extend(value for key, value in attrs if key in reference_attributes(tag) and value)
 
     parser = Links()
     parser.feed(source)
