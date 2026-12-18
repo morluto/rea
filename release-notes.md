@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-17)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-18)
 
 
 ### ⚠ BREAKING CHANGES
@@ -1060,6 +1060,7 @@
 * **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
 * **uimage:** batch payload CRC reads ([#20305](https://github.com/morluto/rea/issues/20305)) ([fa6e593](https://github.com/morluto/rea/commit/fa6e59332d6eb89417c7ef01f2f0cb12b049861f))
 * **views:** bound managed enum argument summary work ([#20456](https://github.com/morluto/rea/issues/20456)) ([5a1cb28](https://github.com/morluto/rea/commit/5a1cb28bd054a5c91ea77ed7692c2eefb16ae338))
+* **views:** skip sorting messages that cannot fit the response ([#20706](https://github.com/morluto/rea/issues/20706)) ([3832e89](https://github.com/morluto/rea/commit/3832e8932e27a4897f8359ee86c38399fcb528a7))
 * **zip:** avoid extra promises for source checks and writes ([#20424](https://github.com/morluto/rea/issues/20424)) ([bf8fb6d](https://github.com/morluto/rea/commit/bf8fb6de52be16af85788eb90285e959256595c3))
 * **zip:** reuse a bounded read-ahead window for adjacent members ([#20023](https://github.com/morluto/rea/issues/20023)) ([61e55dd](https://github.com/morluto/rea/commit/61e55dd516b231ee0272591cc14be0ade9a669f3))
 * **zip:** reuse the expansion budget across members ([#20385](https://github.com/morluto/rea/issues/20385)) ([32af7e2](https://github.com/morluto/rea/commit/32af7e21b546245955058c246d473b3ea0ad997c))
