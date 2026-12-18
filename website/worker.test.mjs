@@ -150,6 +150,26 @@ await test("missing Markdown keeps HTML, and asset redirects and missing routes 
   }
 });
 
+await test("an HTML fallback for the sidecar is not Markdown", async () => {
+  for (const accept of ["text/markdown", "text/html"]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) =>
+      request.url.endsWith(".md")
+        ? new Response(request.method === "HEAD" ? null : "Fallback", {
+            headers: { "Content-Type": "Text/HTML; charset=utf-8" },
+          })
+        : fetch(request);
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", { headers: { Accept: accept } }),
+      env,
+    );
+    assert.equal(await response.text(), "<h1>Guide</h1>");
+    assert.equal(response.headers.get("Content-Type"), "text/html");
+    assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
+  }
+});
+
 await test("HTML validators still work when the Markdown sidecar is missing", async () => {
   for (const accept of ["text/html", "text/markdown"]) {
     const response = await fetchAsset(
