@@ -116,6 +116,8 @@
 
 ### Changes
 
+- Use the official Node distribution for the final CI gate and fall back to setup-node when downloads fail.
+
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.

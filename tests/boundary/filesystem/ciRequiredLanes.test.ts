@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1927,5 +1928,133 @@ it.skipIf(process.platform === "win32").each([
         ).toMatch(/^Acquire::Retries=[1-9]\d*$/u);
     }
     if (last) expect(result.stdout).toContain(`last exit ${last}`);
+  },
+);
+
+it("tries setup-node only when downloading the official pinned Node release fails", async () => {
+  const steps = z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        run: z.string().optional(),
+        uses: z.string().optional(),
+        if: z.string().optional(),
+        "continue-on-error": z.boolean().optional(),
+        with: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .parse((await workflow()).jobs.required?.steps);
+  const install = steps.findIndex(({ id }) => id === "gate-node");
+  const fallback = steps.findIndex(({ uses }) =>
+    uses?.startsWith("actions/setup-node@"),
+  );
+  expect(install).toBeGreaterThan(0);
+  expect(fallback).toBe(install + 1);
+  expect(steps[install]).toMatchObject({
+    run: "bash scripts/ci/install-required-node.sh",
+  });
+  expect(steps[install]?.["continue-on-error"]).toBeUndefined();
+  expect(steps[fallback]).toMatchObject({
+    if: "steps.gate-node.outputs.fallback == 'true'",
+    with: { "node-version-file": ".nvmrc", "package-manager-cache": false },
+  });
+});
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["verified", "transport", "checksum"] as const)(
+  "admits the final gate Node runtime with a %s archive",
+  async (scenario) => {
+    const root = await createTestTempDirectory("rea-required-node-");
+    const version = (await readRepoFile("../../../.nvmrc")).trim();
+    const release = "node-v" + version + "-linux-x64";
+    const archive = join(root, release + ".tar.xz");
+    const mockBin = join(root, "mock-bin");
+    const runner = join(root, "runner");
+    const expectedBin = join(root, release, "bin");
+    const execution = join(root, "node-execution");
+    for (const directory of [mockBin, runner, expectedBin])
+      await mkdir(directory, { recursive: true });
+    await writeFile(join(root, ".nvmrc"), version + "\n");
+    await writeFile(
+      join(expectedBin, "node"),
+      '#!/bin/sh\nprintf "invoked\\n" >> "$fixture_execution"\n' +
+        "printf 'v" +
+        version +
+        "\\n'\n",
+      { mode: 0o755 },
+    );
+    await executeWorkflowFixture("tar", ["-cJf", archive, "-C", root, release]);
+    const validDigest = createHash("sha256")
+      .update(await readFile(archive))
+      .digest("hex");
+    const digest = scenario === "checksum" ? "0".repeat(64) : validDigest;
+    await writeFile(
+      join(root, "SHASUMS256.txt"),
+      digest + "  " + release + ".tar.xz\n",
+    );
+    await writeFile(
+      join(mockBin, "curl"),
+      [
+        "#!/bin/sh",
+        "set -eu",
+        'while [ "$1" != --output ]; do shift; done',
+        'case "$3" in',
+        '  "https://nodejs.org/dist/v$fixture_version/SHASUMS256.txt") cp "$fixture_root/SHASUMS256.txt" "$2" ;;',
+        '  "https://nodejs.org/dist/v$fixture_version/$fixture_archive")',
+        '    if [ "$fixture_scenario" = transport ]; then exit 7; fi',
+        '    cp "$fixture_root/$fixture_archive" "$2" ;;',
+        "  *) exit 99 ;;",
+        "esac",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const output = join(root, "step-output");
+    const path = join(root, "step-path");
+    for (const file of [output, path, execution]) await writeFile(file, "");
+    const install = fileURLToPath(
+      new URL("../../../scripts/ci/install-required-node.sh", import.meta.url),
+    );
+    const verified = executeWorkflowFixture("/bin/bash", [install], {
+      cwd: root,
+      env: workflowFixtureEnvironment({
+        fixture_version: version,
+        fixture_execution: execution,
+        fixture_root: root,
+        fixture_archive: release + ".tar.xz",
+        fixture_scenario: scenario,
+        RUNNER_OS: "Linux",
+        RUNNER_ARCH: "X64",
+        RUNNER_TEMP: runner,
+        GITHUB_PATH: path,
+        GITHUB_OUTPUT: output,
+        PATH: mockBin + ":" + (process.env.PATH ?? ""),
+      }),
+    });
+    if (scenario === "checksum") {
+      await expect(verified).rejects.toHaveProperty(
+        "stderr",
+        expect.stringContaining("did not match its SHA-256 checksum"),
+      );
+    } else {
+      await verified;
+    }
+    expect(await readFile(output, "utf8")).toBe(
+      scenario === "transport" ? "fallback=true\n" : "",
+    );
+    expect(await readFile(execution, "utf8")).toBe(
+      scenario === "verified" ? "invoked\n" : "",
+    );
+    const addedPath = (await readFile(path, "utf8")).trim();
+    if (scenario === "verified") {
+      expect(addedPath).toBeTruthy();
+      expect(await readFile(join(addedPath, "node"), "utf8")).toContain(
+        "printf 'v" + version + "\\n'",
+      );
+    } else {
+      expect(addedPath).toBe("");
+      expect(await readdir(runner)).toEqual([]);
+    }
   },
 );
