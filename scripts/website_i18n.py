@@ -257,7 +257,11 @@ def unit_text(document, node):
 
 def prose_units(source, path):
     """Extract paragraph-sized units, or individual orphan text when structure requires it."""
-    document = Document(source)
+    return document_prose_units(Document(source), path)
+
+
+def document_prose_units(document, path):
+    source = document.source
     units = []
     shared_bounds = [
         (
@@ -303,9 +307,13 @@ def prose_units(source, path):
 
 def attribute_units(source, path, *, track_attribute_spans=False):
     """Extract accessibility labels and authored metadata without translating URLs."""
+    return document_attribute_units(Document(source, track_attribute_spans=track_attribute_spans), path)
+
+
+def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT
+    source = document.source
     units = []
-    document = Document(source, track_attribute_spans=track_attribute_spans)
     header_start = source.find("<!-- website:header:start -->")
     header_end = source.find("<!-- website:header:end -->")
     for node in document.nodes:
@@ -641,14 +649,15 @@ def required_messages(root, path, template, *, runtime_labels=None):
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
     source = path.read_text(encoding="utf-8")
-    required = {(unit[0], unit[1]) for unit in prose_units(source, relative)}
-    required.update((unit[0], unit[1]) for unit in attribute_units(source, relative))
+    document = Document(source)
+    required = {(unit[0], unit[1]) for unit in document_prose_units(document, relative)}
+    required.update((unit[0], unit[1]) for unit in document_attribute_units(document, relative))
     if runtime_labels is None:
         runtime_labels = read_runtime(root, path)
     required.update(("runtime", text) for text in runtime_labels)
     figures = set()
     figure_root = (site / "assets/figures").resolve()
-    for node in Document(source).nodes:
+    for node in document.nodes:
         for attribute in ("src", "href"):
             reference = local_reference(node.attrs.get(attribute) or "")
             if reference is not None:
