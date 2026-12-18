@@ -38,11 +38,29 @@ Identical repeats do not lower coverage. Different decoded bytes make coverage
 `partial` and add a limitation with the number of conflicting copies. Other
 recovered files remain available in the descriptor set.
 
+## Delivery when detail is omitted
+
+`recover_protobuf_descriptors` is an agent-budget operation. With `detail`
+omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger result returns the retained per-file summary with `delivery` facts:
+the budget, the complete size and the `next` call that pages the complete
+record. The CLI keeps that record in its private retained-Evidence cache and
+names the path in `evidence_bundle`; an MCP session retains it for
+`inspect_analysis_view` kind `evidence-json`. A summary omits the
+`descriptor_set` base64 data, so a result requested with `detail` omitted can
+arrive without it.
+
+`--detail complete` / `detail: "complete"` requests the full report inline even
+when it exceeds the budget. Explicit `detail: "summary"` returns only the
+summary; pair it with `--evidence_output /absolute/path/app.evidence.json` on
+the CLI to save the complete report at a path you choose.
+
 To decode gRPC or protobuf payloads in
 [web network captures](../web/web-network-captures.md), save the set and use
-its path as `protobuf.schema.descriptor_set_path`. Request complete delivery
-because a summary omits the base64 data. Choose a new output path. This
-example stops before writing if the set is missing or the file already exists.
+its path as `protobuf.schema.descriptor_set_path`. Choose a new output path.
+This example requests `--detail complete` and stops before writing if the set
+is missing or the file already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
