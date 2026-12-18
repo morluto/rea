@@ -167,6 +167,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Model file declarations](model-artifacts.md)
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
+- [Nuitka compiled Python applications](guides/artifacts/nuitka-python-applications.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
 - [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)

@@ -1324,8 +1324,15 @@ counts separately from available record counts, observed entry kinds, inventory
 Evidence IDs, the inventory producer's traversal `source_coverage` and
 inspection coverage. Inspection coverage is `partial` when that traversal
 coverage is unknown. An inventory view selects `nodes`,
-`occurrences`, `edges`, or `integrity_contradictions`, with `offset` and `limit`
-defaulting to 0 and 64. For occurrences, optional `logical_paths` matches exact
+`occurrences`, `edges`, `integrity_contradictions`, or the Nuitka
+`nuitka_modules` and `nuitka_constants` collections (refused when the parent
+Evidence retains no Nuitka facts), with `offset` and `limit`
+defaulting to 0 and 64. `nuitka_modules` additionally accepts optional
+`module_names`, `module_refs`, `module_kinds`, and `fields` row filters;
+`nuitka_constants` accepts optional `module_refs`, `value_kinds`,
+`decoded_statuses`, and `fields`; each lists exact recorded values and
+follows the same omission and `[]`-selects-none rules as the occurrence
+filters. For occurrences, optional `logical_paths` matches exact
 recorded strings: omission selects all available records; `[]` selects none.
 Optional `entry_kinds` and `artifact_kinds` match exact recorded kinds with the
 same omission and `[]` rules, for example `artifact_kinds: ["native-addon"]`;
@@ -2679,8 +2686,8 @@ known and differ. If only one value is known, storage comparison is unknown;
 when both are omitted, storage is not compared.
 
 `compare_artifacts` also compares the declarations in the `format_metadata` of <!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->JAR entries (`jar-entry`), UnityFS members (`unityfs-entry`), PyInstaller entries
-(`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
-UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
+(`pyinstaller-entry`), Node SEA members (`node-sea-entry`), Nuitka entries
+(`nuitka-entry`), UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
