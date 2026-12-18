@@ -245,6 +245,25 @@ class WebsiteSrcsetChecks(unittest.TestCase):
         )
         self.assertIn('<template><img srcset="../../assets/inert.png 1x"></template>', output)
 
+    def test_srcset_only_figures_require_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<picture><source srcset="../../assets/figures/wide.svg 960w">'
+                '<img srcset="../../assets/figures/default.svg 1x"></picture>'
+                '<template><img srcset="../../assets/figures/inert.svg 1x"></template>',
+                encoding="utf-8",
+            )
+            names = ("wide.svg", "default.svg", "inert.svg")
+            template = [SimpleNamespace(msgctxt=f"figure:{name}", msgid="Caption") for name in names]
+            required = I18N.required_messages(root, page, template, runtime_labels=[])
+            self.assertEqual(
+                {key for key in required if key[0].startswith("figure:")},
+                {("figure:wide.svg", "Caption"), ("figure:default.svg", "Caption")},
+            )
+
 
 class WebsiteObjectReferenceChecks(unittest.TestCase):
     def test_object_data_targets_are_local_references(self):

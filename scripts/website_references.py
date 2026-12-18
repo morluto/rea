@@ -60,9 +60,9 @@ def srcset_candidates(tag, value):
         start = position
         while position < len(value) and value[position] not in space:
             position += 1
-        end = position
-        if value[start:end].endswith(","):
-            end = start + len(value[start:end].rstrip(","))
+        reference = value[start:position]
+        if reference.endswith(","):
+            reference = reference.rstrip(",")
         else:
             in_parens = False
             while position < len(value):
@@ -72,8 +72,8 @@ def srcset_candidates(tag, value):
                 if character in "()":
                     in_parens = character == "("
                 position += 1
-        if end > start:
-            yield value[start:end], start, end
+        if reference:
+            yield reference, start, start + len(reference)
 
 
 def srcset_references(tag, value):

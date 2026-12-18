@@ -16,7 +16,7 @@ from urllib.parse import quote, unquote, urlunsplit
 import polib
 
 from website import ElementContext, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
-from website_references import local_reference, reference_attributes, srcset_candidates
+from website_references import local_reference, reference_attributes, srcset_candidates, srcset_references
 
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
@@ -708,20 +708,16 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
                 )
             replacements.append(attribute_edit(node, attribute, value))
-        if node.tag in ("img", "source") and node.attrs.get("srcset"):
-            srcset = node.attrs["srcset"]
-            edits = [
-                (
-                    start,
-                    end,
-                    relative_reference(
-                        reference, source_path, output_path, site,
-                        available, code, figures, resolved_site=resolved_site,
-                    ),
+        srcset = node.attrs.get("srcset")
+        if srcset:
+            edits = []
+            for reference, start, end in srcset_candidates(node.tag, srcset):
+                value = relative_reference(
+                    reference, source_path, output_path, site,
+                    available, code, figures, resolved_site=resolved_site,
                 )
-                for reference, start, end in srcset_candidates(node.tag, srcset)
-                if local_reference(reference) is not None
-            ]
+                if value != reference:
+                    edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, "srcset", apply_edits(srcset, edits)))
     return apply_edits(source, replacements)
@@ -784,8 +780,10 @@ def page_requirements(root, path, template, *, runtime_labels=None, units=None):
     for node in document.nodes:
         if node.in_template:
             continue
-        for attribute in reference_attributes(node.tag):
-            reference = local_reference(node.attrs.get(attribute) or "")
+        references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
+        references.extend(srcset_references(node.tag, node.attrs.get("srcset")))
+        for value in references:
+            reference = local_reference(value)
             if reference is not None:
                 target = (path.parent / unquote(reference.path)).resolve()
                 if target.parent == figure_root:
