@@ -169,11 +169,12 @@ def prepare_markdown(site):
         if index:
             links += f'<meta name="guide-search" content="{index}" />\n'
         head_end = metadata.head_end_offset(source)
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            body_end = metadata.body_end_offset(source)
+            if body_end is not None:
+                source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
-        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
-            payload = section_payload(main, canonical)
-            source = source.replace("</body>", payload + "</body>", 1)
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():
