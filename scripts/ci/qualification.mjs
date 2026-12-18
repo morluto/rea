@@ -12,6 +12,7 @@ import {
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const ARTIFACT_PAGE_SIZE = 100;
 const commitSha = (value) =>
   typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 
@@ -101,15 +102,27 @@ function admit() {
       : [ARTIFACT_NAME];
   try {
     for (const artifactName of acceptedArtifactNames) {
-      const { artifacts } = api(
-        `repos/${repository}/actions/artifacts`,
-        "-f",
-        `name=${artifactName}`,
-        "-F",
-        "per_page=100",
-      );
-      if (!Array.isArray(artifacts))
-        throw new Error("Missing qualification artifact inventory");
+      const artifacts = [];
+      for (let page = 1; ; page += 1) {
+        const listing = api(
+          `repos/${repository}/actions/artifacts`,
+          "-f",
+          `name=${artifactName}`,
+          "-F",
+          `per_page=${ARTIFACT_PAGE_SIZE}`,
+          "-F",
+          `page=${page}`,
+        );
+        if (!Array.isArray(listing?.artifacts))
+          throw new Error("Missing qualification artifact inventory");
+        artifacts.push(...listing.artifacts);
+        if (
+          listing.artifacts.length < ARTIFACT_PAGE_SIZE ||
+          (Number.isSafeInteger(listing.total_count) &&
+            artifacts.length >= listing.total_count)
+        )
+          break;
+      }
       const candidates = artifacts.filter((artifact) => {
         const lineage = artifact?.workflow_run;
         const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
