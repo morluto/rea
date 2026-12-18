@@ -46,6 +46,19 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_guide_search_collision_preserves_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text("<html><head></head><body><main><h1>Guide</h1></main></body></html>")
+            index = site / "guide-search.json"
+            index.write_text("handwritten")
+            with self.assertRaisesRegex(ValueError, "guide-search.json"):
+                prepare_markdown(site)
+            self.assertEqual(index.read_text(), "handwritten")
+            self.assertFalse(page.with_suffix(".md").exists())
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -57,6 +70,18 @@ class AgentPublishingChecks(unittest.TestCase):
                 prepare_markdown(site)
             self.assertEqual(download.read_text(), "Handwritten reference")
             self.assertNotIn('type="text/markdown"', page.read_text())
+
+    def test_section_payload_handles_optional_end_tags(self):
+        for ending in ("</html>", ""):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as fixture:
+                site = Path(fixture)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text('<html><head></head><body><main><section class="article-section" id="a">'
+                                '<h2>Example</h2><p>Copy me</p></section></main>' + ending)
+                prepare_markdown(site)
+                body = BeautifulSoup(page.read_text(), "html.parser").body
+                self.assertIn("Copy me", json.loads(body.find(id="section-markdown").string)["a"])
 
     def test_section_payload_ignores_body_examples_in_scripts(self):
         with tempfile.TemporaryDirectory() as directory:

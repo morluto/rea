@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import unquote, urlsplit
 
+import html5lib
 from markdown_it import MarkdownIt
 import yaml
 
@@ -65,6 +66,18 @@ def markdown_references(source):
                 yield from destinations(token.children)
 
     return destinations(parse_markdown(source))
+
+
+def render_markdown(tokens):
+    return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
+
+
+def html_named_anchors(source):
+    document = html5lib.parse(source, scripting=True)
+    return {
+        name for node in document.iter("{http://www.w3.org/1999/xhtml}a")
+        if (name := node.get("name"))
+    }
 
 
 def split_reference(value):

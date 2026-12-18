@@ -255,6 +255,7 @@ class HeadTitleParser(HTMLParser):
         self.titles = []
         self.head_end_position = None
         self.body_end_position = None
+        self.html_end_position = None
 
     def handle_starttag(self, tag, attrs):
         if tag == "template":
@@ -279,6 +280,8 @@ class HeadTitleParser(HTMLParser):
             return
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
+        if tag == "html" and self.html_end_position is None:
+            self.html_end_position = self.getpos()
         if tag == "head":
             if self.in_head and self.head_end_position is None:
                 self.head_end_position = self.getpos()
@@ -300,7 +303,9 @@ class HeadTitleParser(HTMLParser):
         return self.end_offset(source, self.head_end_position)
 
     def body_end_offset(self, source):
-        return self.end_offset(source, self.body_end_position)
+        """HTML permits omitting both the body and document end tags."""
+        position = self.body_end_position or self.html_end_position
+        return self.end_offset(source, position) if position else len(source)
 
     @staticmethod
     def end_offset(source, position):
@@ -364,7 +369,7 @@ def page_url(site, path):
     return f"{SITE_ORIGIN}/{page_route(site, path)}"
 
 
-def shared_blocks(root, path, source, *, templates=None):
+def shared_blocks(root, path, source, *, templates=None, inventory=None):
     """Render shared regions while keeping the page's body and metadata authored."""
     site = root / "website/public"
     metadata = PageMetadata()
@@ -393,7 +398,7 @@ def shared_blocks(root, path, source, *, templates=None):
         "description": escape(metadata.descriptions[0].strip(), quote=True),
     }
     from website_i18n import language_markup
-    selector, alternates = language_markup(root, path.relative_to(site).as_posix())
+    selector, alternates = language_markup(root, path.relative_to(site).as_posix(), inventory=inventory)
     values["language_picker"] = indent(selector, "      ") if not metadata.noindex else ""
     values["alternates"] = alternates if not metadata.noindex else ""
     if templates is None:
@@ -412,6 +417,8 @@ def shared_blocks(root, path, source, *, templates=None):
 def sync_pages(root, check=False):
     """Update shared regions, or reject drift without changing any authored file."""
     site = root / "website/public"
+    from website_i18n import languages
+    inventory = languages(root)
     changes = []
     templates = {}
     for path in sorted(site.rglob("*.html")):
@@ -420,7 +427,7 @@ def sync_pages(root, check=False):
             continue
         original = path.read_text(encoding="utf-8")
         source = original
-        blocks = shared_blocks(root, path, source, templates=templates)
+        blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         for name, block in blocks.items():
@@ -522,17 +529,32 @@ def main():
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
                 parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
-            from website_i18n import checked_catalog, extract_catalogs, languages
-            template = extract_catalogs(root, check=args.action != "extract")
-            if args.action != "extract":
-                inventory = languages(root)[1:]
-                if args.language:
-                    inventory = [item for item in inventory if item["code"] == args.language]
-                    if not inventory:
-                        raise ValueError(f"Unknown translation language: {args.language}")
-                for language in inventory:
-                    messages, missing = checked_catalog(root, language, template, strict=args.strict)
-                    print(f"{language['code']}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
+            from website_i18n import checked_catalog, extract_catalogs
+            if args.action == "extract":
+                extract_catalogs(root)
+                return 0
+            reports = []
+            validation_error = None
+
+            def inspect_catalog(language, template, catalog):
+                nonlocal validation_error
+                code = language["code"]
+                if validation_error is not None or (args.language and code != args.language):
+                    return
+                try:
+                    messages, missing = checked_catalog(root, language, template, strict=args.strict, catalog=catalog)
+                except ValueError as error:
+                    validation_error = str(error)
+                    return
+                reports.append(f"{code}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
+
+            extract_catalogs(root, check=True, inspect_catalog=inspect_catalog)
+            for report in reports:
+                print(report)
+            if validation_error is not None:
+                raise ValueError(validation_error)
+            if args.language and not reports:
+                raise ValueError(f"Unknown translation language: {args.language}")
         elif args.command == "new-page":
             new_page(root, args.route, args.title, args.description)
         elif args.command == "sync":

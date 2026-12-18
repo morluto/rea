@@ -46,10 +46,19 @@ export const ESP8266_REGION_REFUSAL = `The region begins with an ESP8266 image h
 
 export type EspImageRecognition = "esp-image" | "esp8266";
 
-export interface EspImageFailure {
-  readonly kind: "malformed" | "unsupported";
-  readonly message: string;
-}
+export type EspImageFailure =
+  | {
+      readonly kind: "malformed" | "unsupported";
+      readonly message: string;
+    }
+  | {
+      readonly kind: "truncated";
+      readonly message: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    };
 
 export interface EspImageDecoder<
   Metadata extends EspImageMetadata | Esp8266ImageMetadata = EspImageMetadata,
@@ -106,16 +115,32 @@ export const recognizeEspImage = (
   return u32(prefix, 28) % 4 === 0 ? "esp-image" : undefined;
 };
 
+const incompleteHeader = (
+  header: Uint8Array,
+  availableBytes: number,
+  requiredBytes: number,
+  label: string,
+): EspImageFailure => {
+  const message = `${label} header needs ${String(requiredBytes)} bytes; the file holds ${String(availableBytes)}`;
+  return availableBytes > 0 && header[0] === ESP_IMAGE_MAGIC
+    ? { kind: "truncated", message, extent: { availableBytes, requiredBytes } }
+    : { kind: "malformed", message };
+};
+
 export const admitEsp8266ImageHeader = (
   header: Uint8Array,
   fileSize: number,
 ): Result<null, EspImageFailure> => {
   const held = Math.min(header.length, fileSize);
   if (held < ESP8266_IMAGE_HEADER_BYTES)
-    return err({
-      kind: "malformed",
-      message: `ESP8266 image header needs ${String(ESP8266_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(held)}`,
-    });
+    return err(
+      incompleteHeader(
+        header,
+        held,
+        ESP8266_IMAGE_HEADER_BYTES,
+        "ESP8266 image",
+      ),
+    );
   if (header[0] === ESP8266_V2_MAGIC)
     return err({
       kind: "unsupported",
@@ -279,10 +304,14 @@ class StreamingEspImageDecoder<
         message: `${label} input ended at offset ${offsetText(this.#position)}, before the admitted size ${offsetText(this.#fileSize)}`,
       });
     if (this.#stage === "header")
-      return err({
-        kind: "malformed",
-        message: `${label} header needs ${String(this.#layout.headerBytes)} bytes; the file holds ${String(this.#position)}`,
-      });
+      return err(
+        incompleteHeader(
+          this.#header,
+          this.#position,
+          this.#layout.headerBytes,
+          label,
+        ),
+      );
     return ok(
       this.#layout.derive({
         fileSize: this.#fileSize,

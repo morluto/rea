@@ -23,7 +23,7 @@ const FLASH = Uint8Array.from([1, 2, 3, 4]);
 const OPTION_BYTES = Uint8Array.from([0xaa, 0x55]);
 
 import {
-  inspectInventorySummary,
+  inspectRegionInventorySummary,
   inspectRetainedOccurrences,
 } from "../fixtures/artifactInventoryMcp.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -113,15 +113,12 @@ cliTest.for(cases)(
         .filter((row) => row.logical_path !== ".")
         .map((row) => row.logical_path),
     ).toEqual(Object.keys(regions));
-    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
-      "open_binary",
-    ]);
     const { call } = await connectLocalToolsMcp({
       REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
     });
     await callOk(call, "open_binary", { path: source });
     try {
-      const summary = await inspectInventorySummary(call);
+      const summary = await inspectRegionInventorySummary(call, inspection);
       expect(summary.summary.root_format_metadata).toEqual(
         graph.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,

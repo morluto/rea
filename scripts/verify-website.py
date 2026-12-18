@@ -14,6 +14,7 @@ from zlib import error as DeflateError
 
 import yaml
 
+from website_references import html_named_anchors, render_markdown
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, reference_attributes, split_reference
@@ -58,7 +59,8 @@ def markdown_ids(source):
             next_suffix[slug] += 1
         next_suffix[identifier] = 1
     parser.close()
-    return parser.ids.union(parser.named_anchors, next_suffix)
+    named_anchors = html_named_anchors(render_markdown(tokens)) if parser.has_named_anchors else ()
+    return parser.ids.union(named_anchors, next_suffix)
 
 
 def read_utf8(path, label, errors):
@@ -147,8 +149,8 @@ class HtmlReferences(PageMetadata):
     def __init__(self):
         super().__init__()
         self.ids = set()
-        self.named_anchors = set()
-        self.svg_scopes = []
+        self.has_named_anchors = False
+        self.named_anchors = ()
         self.references = []
         self.duplicate_ids = []
         self.canonicals = []
@@ -163,9 +165,6 @@ class HtmlReferences(PageMetadata):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        inside_svg = self.svg_scopes and self.svg_scopes[-1] == "svg"
-        if tag == "svg" or (inside_svg and tag in ("desc", "foreignobject", "title")):
-            self.svg_scopes.append(tag)
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
@@ -179,8 +178,8 @@ class HtmlReferences(PageMetadata):
             self.empty_sources.append(tag)
             del attributes["src"]
         super().handle_starttag(tag, attrs)
-        if tag == "a" and not inside_svg and attributes.get("name"):
-            self.named_anchors.add(attributes["name"])
+        if tag == "a" and attributes.get("name"):
+            self.has_named_anchors = True
         identifier = attributes.get("id")
         if identifier is not None:
             if identifier in self.ids:
@@ -206,11 +205,6 @@ class HtmlReferences(PageMetadata):
             self.alternates[language] = attributes.get("href") or ""
         if "canonical" in relations:
             self.canonicals.append(attributes.get("href") or "")
-
-    def handle_endtag(self, tag):
-        if self.svg_scopes and self.svg_scopes[-1] == tag:
-            self.svg_scopes.pop()
-        super().handle_endtag(tag)
 
     def handle_page_text(self, data):
         self.text.append(data)
@@ -408,6 +402,8 @@ def check_site(site):
         parser = HtmlReferences()
         parser.feed(source)
         pages[path] = parser
+        if parser.has_named_anchors:
+            parser.named_anchors = html_named_anchors(source)
     index = site / "index.html"
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")

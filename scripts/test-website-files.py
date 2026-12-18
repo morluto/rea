@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 
@@ -17,6 +18,7 @@ def load_script(name):
 
 
 VERIFY = load_script("verify-website")
+I18N = load_script("website_i18n")
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
@@ -133,6 +135,33 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                             str(failure.exception),
                             f"guides/demo/index.html: incomplete sharing metadata: {missing}",
                         )
+
+
+class WebsiteEditionAttributeChecks(unittest.TestCase):
+    def test_localized_editions_rewrite_valid_unquoted_attributes(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        language = {"code": "fr", "dir": "ltr"}
+        metadata = SimpleNamespace(titles=["Guide"], descriptions=["Description"])
+        head = '<head><meta property="og:title" content="Guide"><meta property="og:url" content="https://rea.tools/"></head>'
+
+        def render(source):
+            return I18N.rewrite_edition_tags(root, page, source, language, metadata=metadata)
+
+        cases = [
+            ('<html lang=en>' + head + '<body></body></html>', '<html lang="fr" dir="ltr">'),
+            ('<html lang="en"><head><meta property="og:title" content=Guide></head><body></body></html>',
+             '<meta property="og:title" content="Guide">'),
+            ('<html lang="en">' + head + '<body><a href=guide.html>Guide</a></body></html>',
+             '<a href="../guide.html">Guide</a>'),
+            ('<html lang="en">' + head + '<body><img src=chart.png alt="Chart"></body></html>',
+             '<img src="../chart.png" alt="Chart">'),
+            ('<html lang="en">' + head + '<body><video poster=preview.png></video></body></html>',
+             '<video poster="../preview.png"></video>'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertIn(expected, render(source))
 
 
 if __name__ == "__main__":
