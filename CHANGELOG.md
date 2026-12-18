@@ -234,6 +234,8 @@
 
 - Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
 
+- Match uppercase Greek guide searches that end in sigma to the same headings as lowercase searches. [#20711](https://github.com/morluto/rea/pull/20711). Thanks @RAJ-IITROORKEE.
+
 - Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
 
 - Run the real agentenv environment bundle check on GitHub-hosted Linux ARM64 to reduce runner waits.

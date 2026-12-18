@@ -19,7 +19,10 @@ function initializeGuideSearch() {
   breadcrumb.after(search);
 
   const normalize = (text) =>
-    text.normalize("NFC").toLocaleLowerCase(document.documentElement.lang);
+    text
+      .normalize("NFC")
+      .toLocaleLowerCase(document.documentElement.lang)
+      .replaceAll("ς", "σ");
   let revision = 0;
   let request;
   async function loadGuides() {
