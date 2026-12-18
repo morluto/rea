@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { blankComments } from "../../scripts/verify/source-tokens.mjs";
+import {
+  blankComments,
+  tokenize,
+} from "../../scripts/verify/source-tokens.mjs";
 
 const cliText = /--pool-policy/gu;
 const count = (source: string) =>
@@ -39,6 +42,32 @@ it("reads a regular expression after a statement block", () => {
       'const r = { n: 1 } / 2; const h = "--pool-policy"; const g = "a/b";',
     ),
   ).toBe(1);
+});
+
+it("reads a regular expression after a for-await statement head", () => {
+  for (const source of [
+    [
+      "for await (const item of items) /[/*]/.test(item);",
+      'const r = "--pool-policy";',
+    ],
+    [
+      "async function read(items) {",
+      "  for await (const item of items) /[/*]/.test(item);",
+      '  return "--pool-policy";',
+      "}",
+    ],
+  ]) {
+    const text = source.join("\n");
+    expect(count(text)).toBe(1);
+    expect(blankComments(text)).toContain("--pool-policy");
+  }
+});
+
+it("keeps division after an await expression", () => {
+  const { tokens } = tokenize("const q = await (load()) / 2;");
+  expect(
+    tokens.some((token) => token.kind === "punct" && token.text === "/"),
+  ).toBe(true);
 });
 
 it("blanks line and block comments in place", () => {

@@ -114,14 +114,21 @@ const wordToken = (source, at) => {
   return undefined;
 };
 
+const controlHead = (tokens) => {
+  const previous = tokens.at(-1);
+  if (previous?.kind !== "id") return false;
+  if (controlKeywords.has(previous.text)) return !isMemberAccess(tokens.at(-2));
+  return (
+    previous.text === "await" &&
+    tokens.at(-2)?.kind === "id" &&
+    tokens.at(-2)?.text === "for" &&
+    !isMemberAccess(tokens.at(-3))
+  );
+};
+
 const markToken = (token, tokens, parens, braces) => {
   const previous = tokens.at(-1);
-  if (token.text === "(")
-    parens.push(
-      previous?.kind === "id" &&
-        controlKeywords.has(previous.text) &&
-        !isMemberAccess(tokens.at(-2)),
-    );
+  if (token.text === "(") parens.push(controlHead(tokens));
   else if (token.text === ")" && parens.pop() === true)
     token.controlHead = true;
   else if (
