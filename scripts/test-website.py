@@ -782,6 +782,10 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(VERIFY.check_publisher(root), [])
             other.write_text('jobs: {ship: {steps: [{"uses": "actions/deploy-pages@v4"}]}}')
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+            other.write_text("jobs: {ship: {steps: [{uses: Actions/Deploy-Pages@v4}]}}")
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+            other.write_text("jobs: {ship: {steps: [{uses: Actions/Deploy-Pages-preview@v4}]}}")
+            self.assertEqual(VERIFY.check_publisher(root), [])
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
