@@ -153,6 +153,13 @@ export default targetFailureReaders([
     operation: "inspect_v8_code_cache",
     cases: [
       {
+        name: "v8-code-cache-short-foreign-magic",
+        kind: "unsupported",
+        bytes: () => Buffer.from([0xef, 0xbe, 0xad, 0xde, 0, 0, 0, 0]),
+        facts: { format: "v8-code-cache" },
+        identity: true,
+      },
+      {
         name: "v8-code-cache-header-cut-short",
         kind: "truncated",
         bytes: () =>

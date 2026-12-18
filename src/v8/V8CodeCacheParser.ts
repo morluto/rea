@@ -95,7 +95,7 @@ const parseV8CodeCacheHeader = (
   headerBytes: Buffer,
   totalBytes: number,
 ): ParsedV8Header => {
-  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES) truncatedHeader(totalBytes);
+  if (totalBytes < Uint32Array.BYTES_PER_ELEMENT) truncatedHeader(totalBytes);
 
   const headerReader = new BinaryReader(
     headerBytes.subarray(
@@ -111,6 +111,8 @@ const parseV8CodeCacheHeader = (
     unsupported(
       `Container magic 0x${magic.toString(16).padStart(8, "0")} does not carry the V8 code cache high half 0x${V8_CODE_CACHE_MAGIC_HIGH.toString(16)}; this file is not a V8 code cache.`,
     );
+
+  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES) truncatedHeader(totalBytes);
 
   const declaredPayload = headerReader.u32(0x14);
   const alignedOffset = totalBytes - declaredPayload;
