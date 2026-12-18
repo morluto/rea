@@ -370,6 +370,13 @@ class HeadTitleParser(HTMLParser):
         else:
             super().handle_startendtag(tag, attrs)
 
+    def set_cdata_mode(self, elem, *args, **kwargs):
+        """Enter text mode only for HTML elements, not foreign SVG or MathML names."""
+        context = self._templates[-1] if self._templates else self._elements
+        if not context.elements or context.elements[-1][:2] != (elem, "html"):
+            return
+        super().set_cdata_mode(elem, *args, **kwargs)
+
     def handle_head_tag(self, tag, attrs):
         pass
 
@@ -398,7 +405,9 @@ class HeadTitleParser(HTMLParser):
             self.in_title = False
 
     def handle_data(self, data):
-        if self.template_depth:
+        if self.template_depth or any(
+            tag in ("script", "style") for tag, _, _ in self._elements.elements
+        ):
             return
         if data.startswith("\ufeff") and self.getpos() == (1, 0):
             data = data[1:]

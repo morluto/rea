@@ -118,6 +118,65 @@ class WebsitePageTextChecks(unittest.TestCase):
         ])
 
 
+class WebsiteForeignTextModeChecks(unittest.TestCase):
+    def test_foreign_script_and_style_source_are_not_visible_page_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><svg>'
+                '<script>const docs = "https://rea.tools/api/missing/";</script>'
+                '<style>path{fill:url("https://rea.tools/assets/missing.svg")}</style>'
+                '</svg><p>https://rea.tools/visible-missing.html</p></body></html>',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
+        self.assertEqual(errors, [
+            "index.html: missing local target: https://rea.tools/visible-missing.html",
+        ])
+
+    def test_foreign_text_elements_do_not_hide_live_references(self):
+        for content in (
+            '<svg><title><a href="missing.html">Missing</a></title></svg>',
+            '<svg><script><a href="missing.html">Missing</a></script></svg>',
+            '<svg><style><a href="missing.html">Missing</a></style></svg>',
+        ):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                (site / "index.html").write_text(
+                    '<html lang="en"><head><title>Guide</title>'
+                    '<meta name="robots" content="noindex"></head>'
+                    '<body><h1>Guide</h1>' + content + '</body></html>',
+                    encoding="utf-8",
+                )
+                errors = [
+                    error for error in VERIFY.check_site(site)[3]
+                    if error.startswith("index.html:")
+                ]
+                self.assertEqual(errors, ["index.html: missing local target: missing.html"])
+
+    def test_foreign_text_elements_keep_live_ids_and_html_templates_inert(self):
+        content = (
+            '<svg><title><a id="live" href="#live">Live</a>'
+            '<template><a href="inert.html">Inert</a><span id="ghost"></span></template>'
+            '</title></svg><a href="#live">Live</a><a href="#ghost">Ghost</a>'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1>' + content + '</body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html:")
+            ]
+        self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
+
+
 class WebsiteSrcsetChecks(unittest.TestCase):
     def test_missing_image_candidates_in_srcset_are_local_targets(self):
         with tempfile.TemporaryDirectory() as directory:
