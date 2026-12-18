@@ -854,6 +854,7 @@
 * **ci:** select CodeQL languages on Linux ARM64 ([#20203](https://github.com/morluto/rea/issues/20203)) ([7630ef0](https://github.com/morluto/rea/commit/7630ef0aeaf9600bda016acce38eab5b5e70fd39))
 * **ci:** select workflow-policy tests for title changes ([#20607](https://github.com/morluto/rea/issues/20607)) ([2fc7144](https://github.com/morluto/rea/commit/2fc7144a8570d378e5820b7fda0e206aded97e17))
 * **ci:** skip duplicate npm audits on matching test shards ([#20774](https://github.com/morluto/rea/issues/20774)) ([29f9216](https://github.com/morluto/rea/commit/29f9216ff8800a454403e0289829fa3da9d3870c))
+* **ci:** skip main run lookups without PR failures ([#20719](https://github.com/morluto/rea/issues/20719)) ([3be6007](https://github.com/morluto/rea/commit/3be60073eb94a687b88ab4a108a910ebdc6f9542))
 * **ci:** skip native registration for test project configuration ([#20306](https://github.com/morluto/rea/issues/20306)) ([3593182](https://github.com/morluto/rea/commit/35931823495f7d4914418312c1c5c22b9417625f))
 * **ci:** skip packaged schema checks for test-only PRs ([#20300](https://github.com/morluto/rea/issues/20300)) ([f2c09d1](https://github.com/morluto/rea/commit/f2c09d11e45405f14f97c52ccdea07305ade8691))
 * **ci:** skip routing for cancelled PR title runs ([#20308](https://github.com/morluto/rea/issues/20308)) ([e5d113b](https://github.com/morluto/rea/commit/e5d113b51d7ecc92621b0ec312fda636bff7440a))
