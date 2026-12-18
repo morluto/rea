@@ -63,22 +63,45 @@ const inspectedInventory = (raw: unknown) => {
   );
 };
 
-cliTest(
-  "identifies standalone JVM class bytes with a digest through CLI and stdio MCP",
+const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
+
+cliTest.skipIf(realFixtureRoot === undefined)(
+  "matches javac and desktop, server and nested JDK class identities through CLI and MCP",
   async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-jvm-inspection-");
     const { call } = await connectLocalToolsMcp();
-    const fixtures = [
-      { major: 52, minor: 0, constantBytes: 0 },
-      { major: 65, minor: 0, constantBytes: 9000 },
-      { major: 70, minor: 65535, constantBytes: 0 },
+    const runtimeClass = join(
+      realFixtureRoot!,
+      "classes",
+      "java",
+      "lang",
+      "String.class",
+    );
+    const compiled = [8, 11, 17, 21].map((release) => ({
+      path: join(realFixtureRoot!, String(release), "fixtures", "Probe.class"),
+      major: release + 44,
+    }));
+    const classes = join(realFixtureRoot!, "classes");
+    const samples = [
+      ...compiled,
+      { path: runtimeClass, major: 65 },
+      { path: join(classes, "java", "util", "Map$Entry.class"), major: 65 },
+      { path: join(classes, "java", "awt", "Window.class"), major: 65 },
+      {
+        path: join(
+          classes,
+          "com",
+          "sun",
+          "net",
+          "httpserver",
+          "HttpServer.class",
+        ),
+        major: 65,
+      },
     ];
-    for (const { major, minor, constantBytes } of fixtures) {
-      const path = join(directory, `class-${major}.data`);
-      const bytes = javaClassFile(constantBytes, true);
-      bytes.writeUInt16BE(minor, 4);
-      bytes.writeUInt16BE(major, 6);
-      await writeFile(path, bytes);
+    for (const { path, major } of samples) {
+      const bytes = await readFile(path);
+      expect(bytes.readUInt16BE(6)).toBe(major);
+      if (path === runtimeClass) expect(bytes.byteLength).toBeGreaterThan(8192);
       const result = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
@@ -104,25 +127,22 @@ cliTest(
   },
 );
 
-const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
-
-cliTest.skipIf(realFixtureRoot === undefined)(
-  "matches javac class identity across Java releases through CLI and MCP",
+cliTest(
+  "identifies standalone JVM class bytes with a digest through CLI and stdio MCP",
   async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-jvm-inspection-");
     const { call } = await connectLocalToolsMcp();
-    const runtimeClass = join(
-      realFixtureRoot!,
-      "classes",
-      "java",
-      "lang",
-      "String.class",
-    );
-    const compiled = [8, 11, 17, 21].map((release) =>
-      join(realFixtureRoot!, String(release), "fixtures", "Probe.class"),
-    );
-    for (const path of [...compiled, runtimeClass]) {
-      const bytes = await readFile(path);
-      if (path === runtimeClass) expect(bytes.byteLength).toBeGreaterThan(8192);
+    const fixtures = [
+      { major: 52, minor: 0, constantBytes: 0 },
+      { major: 65, minor: 0, constantBytes: 9000 },
+      { major: 70, minor: 65535, constantBytes: 0 },
+    ];
+    for (const { major, minor, constantBytes } of fixtures) {
+      const path = join(directory, `class-${major}.data`);
+      const bytes = javaClassFile(constantBytes, true);
+      bytes.writeUInt16BE(minor, 4);
+      bytes.writeUInt16BE(major, 6);
+      await writeFile(path, bytes);
       const result = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });

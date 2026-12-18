@@ -72,7 +72,10 @@ jobs:
           done
           (
             cd "$root"
-            "$jdk/bin/jar" --extract --file "$jdk/jmods/java.base.jmod" classes/java/lang/String.class
+            "$jdk/bin/jar" --extract --file "$jdk/jmods/java.base.jmod" \
+              classes/java/lang/String.class 'classes/java/util/Map$Entry.class'
+            "$jdk/bin/jar" --extract --file "$jdk/jmods/java.desktop.jmod" classes/java/awt/Window.class
+            "$jdk/bin/jar" --extract --file "$jdk/jmods/jdk.httpserver.jmod" classes/com/sun/net/httpserver/HttpServer.class
             "$jdk/bin/javap" -verbose classes/java/lang/String.class | grep -F 'major version: 65'
           )
           if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
