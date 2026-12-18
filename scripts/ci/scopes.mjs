@@ -80,6 +80,7 @@ const CLI_LAUNCHER_INPUTS = [
 const PATH_SCOPES = {
   python: [
     "bridge/**/*.py",
+    "tests/conformance/binary-ninja/*.py",
     "tests/support/analysis-efficiency/**",
     "scripts/run-python-tests.py",
   ],

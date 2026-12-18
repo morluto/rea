@@ -50,7 +50,7 @@ def verify(bn, target, view_type):
             raise ValueError("The engine's Raw view differs from the fixture bytes")
         view.update_analysis_and_wait()
 
-        names = {function.name.lstrip("_") for function in view.functions}
+        names = {function.name.removeprefix("_") for function in view.functions}
         if not {"rea_entry", "rea_branch", "rea_leaf"} <= names:
             raise ValueError("The fixture function inventory is incomplete")
         if not any(string.value == "REA_C_ENTRY" for string in view.strings):

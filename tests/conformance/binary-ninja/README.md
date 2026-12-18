@@ -1,5 +1,9 @@
 # Binary Ninja headless Python API probe
 
+Run the stand-in checks without a Binary Ninja license from the repository
+root with `python3 -B -m unittest bridge/binaryninja/test_headless_api_probe.py`.
+The Python producer suite also discovers these tests.
+
 This manual test checks a user-provided licensed installation without starting
 the GUI or executing the fixture. The Python library requires a license that
 supports headless use. The vendor's standalone MCP server has a separate
@@ -27,6 +31,8 @@ for a symbol-bearing fixture built with Clang on Windows.
 The probe compares the Raw view digest with the source file before analysis,
 checks known fixture functions and a string, closes the view, and hashes the
 file again. A successful JSON record identifies the engine and target used.
+The API's product type may be generic or unknown. Record the actual license
+edition separately when reporting results.
 An import alone cannot establish licensed headless analysis. Probe results
 cover the vendor Python API. REA CLI/MCP Evidence, cancellation, and
 process cleanup require verification through the REA provider.
