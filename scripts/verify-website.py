@@ -58,6 +58,15 @@ def markdown_ids(path):
     return parser.ids.union(next_suffix)
 
 
+def read_utf8(path, label, errors):
+    """Read authored UTF-8 text while reporting failures without stopping verification."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        errors.append(f"{label}: cannot read file ({error})")
+        return None
+
+
 def checked_references(references, label, errors, *, obsolete_hint=""):
     """Yield parsed references while recording rejected URLs in encounter order."""
     for reference in references:
@@ -300,11 +309,14 @@ def check_search_metadata(site, pages):
             )
 
     robots_path = site / "robots.txt"
-    if not robots_path.is_file():
-        errors.append("robots.txt: authored crawl rules are missing")
+    if robots_path.is_file():
+        robots = read_utf8(robots_path, "robots.txt", errors)
     else:
+        robots = None
+        errors.append("robots.txt: authored crawl rules are missing")
+    if robots is not None:
         directives = []
-        for line in robots_path.read_text(encoding="utf-8").splitlines():
+        for line in robots.splitlines():
             value = line.split("#", 1)[0].strip()
             if value:
                 key, separator, content = value.partition(":")
@@ -349,8 +361,12 @@ def check_site(site):
     errors = []
     references = 0
     for path in sorted(site.rglob("*.html")):
+        label = path.relative_to(site).as_posix()
+        source = read_utf8(path, label, errors)
+        if source is None:
+            continue
         parser = HtmlReferences()
-        parser.feed(path.read_text(encoding="utf-8"))
+        parser.feed(source)
         pages[path] = parser
     if site / "index.html" not in pages:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
