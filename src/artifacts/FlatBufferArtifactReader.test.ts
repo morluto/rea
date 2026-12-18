@@ -3,7 +3,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { flatbufferMetadataSchema } from "../domain/formatMetadata/flatbufferMetadata.js";
-import { flatBufferFixture } from "../domain/flatbuffer/flatbuffer.fixture.js";
+import {
+  flatBufferFixture,
+  type FlatBufferFixtureField,
+} from "../domain/flatbuffer/flatbuffer.fixture.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { FlatBufferArtifactReader } from "./FlatBufferArtifactReader.js";
@@ -134,4 +137,52 @@ it("reads a FlatBuffer without a file identifier", async () => {
   } finally {
     await reader.close();
   }
+});
+
+it("publishes a sparse table whose only present field is at slot 256", async () => {
+  const fields: FlatBufferFixtureField[] = Array.from({ length: 256 }, () => ({
+    kind: "absent" as const,
+  }));
+  fields.push({ kind: "scalar", value: 7 });
+  const reader = new FlatBufferArtifactReader(
+    await writeFixture(
+      flatBufferFixture({ identifier: "TFL3", fields }),
+      "sparse.bin",
+    ),
+  );
+  try {
+    for await (const _entry of reader.entries()) continue;
+    const metadata = flatbufferMetadataSchema.parse(reader.formatMetadata());
+    expect(metadata.tables[0]!.fields).toEqual([
+      expect.objectContaining({ slot: 256, kind: "scalar" }),
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("inventories a FlatBuffer whose root table lies beyond the initial probe", async () => {
+  const base = flatBufferFixture({
+    identifier: "TFL3",
+    fields: [{ kind: "string", value: "far" }],
+  });
+  const padding = 9000;
+  const bytes = Buffer.concat([
+    base.subarray(0, 8),
+    Buffer.alloc(padding),
+    base.subarray(8),
+  ]);
+  bytes.writeUInt32LE(base.readUInt32LE(0) + padding, 0);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFixture(bytes, "far.tflite"),
+  );
+  expect(snapshot.manifest.root_format).toBe("flatbuffer");
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+  expect(root).toMatchObject({
+    artifact_format: "flatbuffer",
+    format_metadata: {
+      kind: "flatbuffer",
+      root_offset: bytes.readUInt32LE(0),
+    },
+  });
 });

@@ -33,6 +33,7 @@ import {
   amigaHunkPrefixDecision,
   amigaHunkPrefixGrowth,
 } from "../domain/amigaHunk.js";
+import { flatBufferRecognition } from "../domain/flatbuffer/flatbufferFormat.js";
 import {
   createAsarHeaderSignatureProbe,
   type FinalAsarHeaderProbeObservation,
@@ -296,6 +297,19 @@ export const createArtifactClassificationProbe = (
     return prefix;
   };
   let signatureLimit: number | undefined;
+  let flatBufferPrefixLimit = 0;
+  const flatBufferLimit = (): number => {
+    if (retainedBytes < 4) return 0;
+    if (flatBufferPrefixLimit !== 0 && retainedBytes < flatBufferPrefixLimit)
+      return flatBufferPrefixLimit;
+    const claim = flatBufferRecognition(
+      retainedPrefix(),
+      Number.MAX_SAFE_INTEGER,
+    );
+    flatBufferPrefixLimit =
+      claim.state === "needs-input" ? claim.neededPrefixBytes : 0;
+    return flatBufferPrefixLimit;
+  };
   const signaturePrefixLimit = (): number => {
     if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
       return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
@@ -313,6 +327,7 @@ export const createArtifactClassificationProbe = (
         gzipTarProbePrefixBytes(blocks[0]!),
       )),
       amigaPrefixLimit,
+      flatBufferLimit(),
     );
   };
 

@@ -1,6 +1,7 @@
 export const FLATBUFFER_FORMAT = "flatbuffer" as const;
 
 export const FLATBUFFER_MAX_FILE_BYTES = 64 * 1024 * 1024;
+export const FLATBUFFER_MAX_RECOGNITION_BYTES = 4 * 1024 * 1024;
 export const FLATBUFFER_MAX_TABLES = 1024;
 export const FLATBUFFER_MAX_DEPTH = 16;
 export const FLATBUFFER_MAX_FIELDS = 4096;

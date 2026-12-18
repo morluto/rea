@@ -48,7 +48,7 @@ import {
   hasMamSignature,
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
-import { hasFlatBufferStructure } from "./flatbuffer/flatbufferFormat.js";
+import { flatBufferRecognition } from "./flatbuffer/flatbufferFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -121,8 +121,13 @@ export interface ArtifactRecognitionInput {
 
 type Recognition<Format extends ArtifactFormatId> =
   | {
-      readonly state: "recognized" | "needs-input";
+      readonly state: "recognized";
       readonly format: Format;
+    }
+  | {
+      readonly state: "needs-input";
+      readonly format: Format;
+      readonly neededPrefixBytes?: number;
     }
   | {
       readonly state: "refused";
@@ -359,10 +364,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,
-  ({ prefix, fileSize }) =>
-    hasFlatBufferStructure(prefix, fileSize)
+  ({ prefix, fileSize }) => {
+    const claim = flatBufferRecognition(prefix, fileSize);
+    if (claim.state === "rejected") return undefined;
+    return claim.state === "recognized"
       ? { state: "recognized", format: "flatbuffer" }
-      : undefined,
+      : {
+          state: "needs-input",
+          format: "flatbuffer",
+          neededPrefixBytes: claim.neededPrefixBytes,
+        };
+  },
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
 export type RecognizedArtifactFormat = NonNullable<

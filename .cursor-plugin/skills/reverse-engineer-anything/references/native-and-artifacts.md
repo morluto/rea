@@ -222,6 +222,24 @@ occurrence (the root) is reported and there are no openable members. MAM
 containers are typed `unsupported`, and complete MAM headers are not decoded.
 See [Windows Prefetch files](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-prefetch.md).
 
+## FlatBuffer containers
+
+Use `inspect_artifact` on a local schema-less FlatBuffer container (for example
+`.tflite`) when the question concerns table structure before a full analysis. No
+provider, `.fbs` schema, or target execution is required; the CLI equivalent is
+`inspect-artifact PATH`. Recognition validates the root offset alignment, root
+table and vtable bounds, and in-range field offsets (growing a bounded probe
+prefix up to 4 MiB when the root lies beyond the initial prefix). The root
+reports the optional four-byte `file_identifier`, root offset, table/vtable
+extents, inferred `scalar`/`string`/`vector`/`table`/`unknown` field summaries,
+bounded string previews, vector element counts and first-element kinds, counts,
+a `truncated` flag and offset diagnostics. Field kinds are heuristic without a
+schema; enum/union meanings, scalar widths and deeper structures remain unknown.
+Reaching any traversal ceiling or malformed extent marks `truncated: true` with
+a diagnostic, and invalid UTF-8 string previews report `invalid-string`. One
+occurrence (the root) is reported and there are no openable members. See
+[FlatBuffer containers](https://github.com/morluto/rea/blob/main/docs/guides/native/flatbuffer.md).
+
 ## PE TLS callbacks and load configuration
 
 Use `inspect_pe_load_config` for an explicit local PE32/PE32+ image when the

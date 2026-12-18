@@ -4,6 +4,7 @@ export interface FlatBufferFixtureOptions {
 }
 
 export type FlatBufferFixtureField =
+  | { readonly kind: "absent" }
   | { readonly kind: "scalar"; readonly value: number }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "scalar-vector"; readonly values: readonly number[] }
@@ -66,9 +67,14 @@ export const flatBufferFixture = (
     writeU32(tableOffset, tableOffset - vtableOffset);
     fields.forEach((field, index) => {
       const relativeOffset = 4 + index * 4;
-      writeU16(vtableOffset + 4 + index * 2, relativeOffset);
+      writeU16(
+        vtableOffset + 4 + index * 2,
+        field.kind === "absent" ? 0 : relativeOffset,
+      );
       const fieldPosition = tableOffset + relativeOffset;
       switch (field.kind) {
+        case "absent":
+          break;
         case "scalar":
           writeU32(fieldPosition, field.value >>> 0);
           break;

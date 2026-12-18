@@ -13,7 +13,7 @@ const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const fieldKind = z.enum(["scalar", "string", "vector", "table", "unknown"]);
 
 export const flatBufferFieldSummarySchema = z.strictObject({
-  slot: z.number().int().min(0).max(255),
+  slot: z.number().int().min(0).max(0xffff),
   offset: z.number().int().min(0).max(0xffff),
   kind: fieldKind,
   target_offset: count.nullable(),

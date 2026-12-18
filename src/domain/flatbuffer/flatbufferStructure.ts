@@ -1,14 +1,43 @@
+import { BinaryReader } from "../binaryContainer.js";
+import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
+import {
+  FLATBUFFER_FORMAT,
+  FLATBUFFER_MAX_STRING_PREVIEW_BYTES,
+} from "./flatbufferLimits.js";
 import type {
+  FlatBufferDiagnosticCode,
   FlatBufferFieldKind,
   FlatBufferFieldSummary,
 } from "./flatbufferFormat.js";
-import { FLATBUFFER_MAX_STRING_PREVIEW_BYTES } from "./flatbufferLimits.js";
 
 export interface VTableInfo {
   readonly vtableOffset: number;
   readonly vtableBytes: number;
   readonly tableBytes: number;
 }
+
+export type TableProbe =
+  | { readonly state: "ok"; readonly table: VTableInfo }
+  | {
+      readonly state: "malformed";
+      readonly field: string;
+      readonly offset: number;
+      readonly message: string;
+    }
+  | {
+      readonly state: "truncated";
+      readonly field: string;
+      readonly offset: number;
+      readonly requiredBytes: number;
+      readonly message: string;
+    };
+
+export const createFlatBufferReader = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    true,
+    FLATBUFFER_FORMAT,
+  );
 
 export const isInBounds = (
   size: number,
@@ -21,88 +50,163 @@ export const isInBounds = (
   length >= 0 &&
   offset + length <= size;
 
-export const readU16 = (bytes: Uint8Array, offset: number): number =>
-  (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
-
-export const readU32 = (bytes: Uint8Array, offset: number): number =>
-  ((bytes[offset] ?? 0) |
-    ((bytes[offset + 1] ?? 0) << 8) |
-    ((bytes[offset + 2] ?? 0) << 16) |
-    ((bytes[offset + 3] ?? 0) << 24)) >>>
-  0;
-
-export const readI32 = (bytes: Uint8Array, offset: number): number =>
-  readU32(bytes, offset) | 0;
+export const inspectTable = (
+  reader: BinaryReader,
+  offset: number,
+): TableProbe => {
+  const size = reader.bytes.length;
+  if (!Number.isSafeInteger(offset) || offset < 0)
+    return {
+      state: "malformed",
+      field: "table",
+      offset: Math.max(0, offset),
+      message: `Table offset ${String(offset)} is not a valid file offset.`,
+    };
+  if (offset + 4 > size)
+    return {
+      state: "truncated",
+      field: "table",
+      offset,
+      requiredBytes: offset + 4,
+      message: "The file ends before the FlatBuffer table header.",
+    };
+  const vtableOffset = offset - reader.i32(offset);
+  if (vtableOffset < 0 || vtableOffset >= size)
+    return {
+      state: "malformed",
+      field: "vtable",
+      offset,
+      message: `Table at offset ${String(offset)} points to a vtable outside the file.`,
+    };
+  if (vtableOffset + 4 > size)
+    return {
+      state: "truncated",
+      field: "vtable",
+      offset: vtableOffset,
+      requiredBytes: vtableOffset + 4,
+      message: "The file ends before the FlatBuffer vtable header.",
+    };
+  const vtableBytes = reader.u16(vtableOffset);
+  const tableBytes = reader.u16(vtableOffset + 2);
+  if (vtableBytes < 4 || vtableBytes % 2 !== 0)
+    return {
+      state: "malformed",
+      field: "vtable",
+      offset: vtableOffset,
+      message: "The FlatBuffer vtable size is invalid.",
+    };
+  if (vtableOffset + vtableBytes > size)
+    return {
+      state: "truncated",
+      field: "vtable",
+      offset: vtableOffset,
+      requiredBytes: vtableOffset + vtableBytes,
+      message: "The file ends inside the FlatBuffer vtable.",
+    };
+  if (tableBytes < 4)
+    return {
+      state: "malformed",
+      field: "table",
+      offset,
+      message: "The FlatBuffer table size is invalid.",
+    };
+  if (offset + tableBytes > size)
+    return {
+      state: "truncated",
+      field: "table",
+      offset,
+      requiredBytes: offset + tableBytes,
+      message: "The file ends inside the FlatBuffer table.",
+    };
+  return {
+    state: "ok",
+    table: { vtableOffset, vtableBytes, tableBytes },
+  };
+};
 
 export const probeTable = (
-  bytes: Uint8Array,
-  size: number,
+  reader: BinaryReader,
   offset: number,
 ): VTableInfo | undefined => {
-  if (!isInBounds(size, offset, 4)) return undefined;
-  const vtableOffset = offset - readI32(bytes, offset);
-  if (!isInBounds(size, vtableOffset, 4)) return undefined;
-  const vtableBytes = readU16(bytes, vtableOffset);
-  const tableBytes = readU16(bytes, vtableOffset + 2);
-  if (
-    vtableBytes < 4 ||
-    vtableBytes % 2 !== 0 ||
-    !isInBounds(size, vtableOffset, vtableBytes)
-  )
-    return undefined;
-  if (tableBytes < 4 || !isInBounds(size, offset, tableBytes)) return undefined;
-  return { vtableOffset, vtableBytes, tableBytes };
+  const probe = inspectTable(reader, offset);
+  return probe.state === "ok" ? probe.table : undefined;
 };
 
 export const printableIdentifier = (
-  bytes: Uint8Array,
+  reader: BinaryReader,
   offset: number,
 ): string | null => {
-  if (!isInBounds(bytes.length, offset, 4)) return null;
+  if (!isInBounds(reader.bytes.length, offset, 4)) return null;
   let identifier = "";
   for (let index = 0; index < 4; index += 1) {
-    const value = bytes[offset + index] ?? 0;
+    const value = reader.u8(offset + index);
     if (value < 0x20 || value > 0x7e) return null;
     identifier += String.fromCharCode(value);
   }
   return identifier;
 };
 
+const isContinuationByte = (value: number): boolean => (value & 0xc0) === 0x80;
+
+const previewBoundary = (
+  reader: BinaryReader,
+  start: number,
+  length: number,
+): number => {
+  const limit = Math.min(length, FLATBUFFER_MAX_STRING_PREVIEW_BYTES);
+  if (limit === length) return limit;
+  let boundary = limit;
+  while (boundary > 0 && isContinuationByte(reader.u8(start + boundary)))
+    boundary -= 1;
+  return boundary;
+};
+
+export type StringProbe =
+  | {
+      readonly state: "ok";
+      readonly length: number;
+      readonly preview: string;
+    }
+  | { readonly state: "invalid"; readonly length: number };
+
 export const probeString = (
-  bytes: Uint8Array,
-  size: number,
+  reader: BinaryReader,
   target: number,
-): { readonly length: number; readonly preview: string } | undefined => {
-  if (target > size - 5) return undefined;
-  const length = readU32(bytes, target);
+): StringProbe | undefined => {
+  const size = reader.bytes.length;
+  if (!isInBounds(size, target, 5)) return undefined;
+  const length = reader.u32(target);
   if (length > size - target - 5) return undefined;
-  if ((bytes[target + 4 + length] ?? 1) !== 0) return undefined;
-  const previewLength = Math.min(length, FLATBUFFER_MAX_STRING_PREVIEW_BYTES);
-  for (let index = 0; index < previewLength; index += 1) {
-    const value = bytes[target + 4 + index] ?? 0;
+  if (reader.u8(target + 4 + length) !== 0) return undefined;
+  const previewLimit = Math.min(length, FLATBUFFER_MAX_STRING_PREVIEW_BYTES);
+  for (let index = 0; index < previewLimit; index += 1) {
+    const value = reader.u8(target + 4 + index);
     if (value === 0) return undefined;
     if (value < 0x20 && value !== 0x09 && value !== 0x0a && value !== 0x0d)
       return undefined;
   }
-  const preview = new TextDecoder("utf-8", { fatal: false }).decode(
-    bytes.subarray(target + 4, target + 4 + previewLength),
-  );
-  return { length, preview };
+  const boundary = previewBoundary(reader, target + 4, length);
+  const previewBytes = reader.bytes.subarray(target + 4, target + 4 + boundary);
+  if (!isStrictUtf8(previewBytes)) return { state: "invalid", length };
+  return {
+    state: "ok",
+    length,
+    preview: decodeStrictUtf8(previewBytes, "preserve"),
+  };
 };
 
 export const looksLikeVector = (
-  bytes: Uint8Array,
-  size: number,
+  reader: BinaryReader,
   target: number,
 ): boolean => {
+  const size = reader.bytes.length;
   if (!isInBounds(size, target, 4)) return false;
-  const count = readU32(bytes, target);
+  const count = reader.u32(target);
   return count <= size - target - 4;
 };
 
 export const probeVector = (
-  bytes: Uint8Array,
-  size: number,
+  reader: BinaryReader,
   target: number,
 ):
   | {
@@ -110,25 +214,25 @@ export const probeVector = (
       readonly elementKind: FlatBufferFieldKind | null;
     }
   | undefined => {
-  if (!looksLikeVector(bytes, size, target)) return undefined;
-  const count = readU32(bytes, target);
+  if (!looksLikeVector(reader, target)) return undefined;
+  const size = reader.bytes.length;
+  const count = reader.u32(target);
   if (count === 0) return { count, elementKind: null };
   let elementKind: FlatBufferFieldKind = "scalar";
   if (count <= Math.floor((size - target - 4) / 4)) {
     const firstPosition = target + 4;
-    const first = readU32(bytes, firstPosition);
+    const first = reader.u32(firstPosition);
     const elementTarget = firstPosition + first;
     if (
       first !== 0 &&
       Number.isSafeInteger(elementTarget) &&
       elementTarget < size
     ) {
-      if (probeTable(bytes, size, elementTarget) !== undefined)
+      if (probeTable(reader, elementTarget) !== undefined)
         elementKind = "table";
-      else if (probeString(bytes, size, elementTarget) !== undefined)
+      else if (probeString(reader, elementTarget)?.state === "ok")
         elementKind = "string";
-      else if (looksLikeVector(bytes, size, elementTarget))
-        elementKind = "vector";
+      else if (looksLikeVector(reader, elementTarget)) elementKind = "vector";
     }
   }
   return { count, elementKind };
@@ -140,6 +244,10 @@ export interface ClassifiedField {
   readonly length: number | null;
   readonly elementKind: FlatBufferFieldKind | null;
   readonly preview: string | null;
+  readonly diagnostic?: {
+    readonly code: FlatBufferDiagnosticCode;
+    readonly message: string;
+  };
 }
 
 export const scalarField: ClassifiedField = {
@@ -151,18 +259,18 @@ export const scalarField: ClassifiedField = {
 };
 
 export const classifyField = (
-  bytes: Uint8Array,
-  size: number,
+  reader: BinaryReader,
   fieldPosition: number,
   tableEnd: number,
 ): ClassifiedField => {
   if (!isInBounds(tableEnd, fieldPosition, 4)) return scalarField;
-  const relative = readU32(bytes, fieldPosition);
+  const relative = reader.u32(fieldPosition);
   if (relative === 0) return scalarField;
   const target = fieldPosition + relative;
+  const size = reader.bytes.length;
   if (!Number.isSafeInteger(target) || target < 0 || target >= size)
     return scalarField;
-  const table = probeTable(bytes, size, target);
+  const table = probeTable(reader, target);
   if (table !== undefined)
     return {
       kind: "table",
@@ -171,8 +279,20 @@ export const classifyField = (
       elementKind: null,
       preview: null,
     };
-  const string = probeString(bytes, size, target);
-  if (string !== undefined)
+  const string = probeString(reader, target);
+  if (string !== undefined) {
+    if (string.state === "invalid")
+      return {
+        kind: "string",
+        targetOffset: target,
+        length: string.length,
+        elementKind: null,
+        preview: null,
+        diagnostic: {
+          code: "invalid-string",
+          message: `String field at offset ${String(target)} is not valid UTF-8.`,
+        },
+      };
     return {
       kind: "string",
       targetOffset: target,
@@ -180,7 +300,8 @@ export const classifyField = (
       elementKind: null,
       preview: string.preview,
     };
-  const vector = probeVector(bytes, size, target);
+  }
+  const vector = probeVector(reader, target);
   if (vector !== undefined)
     return {
       kind: "vector",

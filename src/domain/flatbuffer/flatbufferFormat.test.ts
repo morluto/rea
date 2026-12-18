@@ -4,7 +4,10 @@ import {
   FLATBUFFER_MAX_DEPTH,
   FLATBUFFER_MAX_FIELDS_PER_TABLE,
 } from "./flatbufferLimits.js";
-import { hasFlatBufferStructure } from "./flatbufferFormat.js";
+import {
+  flatBufferRecognition,
+  hasFlatBufferStructure,
+} from "./flatbufferFormat.js";
 import { parseFlatBufferSummary } from "./flatbufferParser.js";
 import {
   flatBufferFixture,
@@ -191,4 +194,72 @@ it("stops at the per-table field allowance and marks the result truncated", () =
   expect(
     summary.diagnostics.some((item) => item.code === "limit-exceeded"),
   ).toBe(true);
+});
+
+it("requests more prefix bytes when the root table is beyond the current prefix", () => {
+  const bytes = flatBufferFixture({ identifier: "TFL3" });
+  const recognition = flatBufferRecognition(bytes.subarray(0, 8), bytes.length);
+  expect(recognition).toEqual({
+    state: "needs-input",
+    neededPrefixBytes: bytes.readUInt32LE(0) + 4,
+  });
+  expect(
+    flatBufferRecognition(
+      bytes.subarray(0, bytes.readUInt32LE(0) + 4),
+      bytes.length,
+    ),
+  ).toEqual({ state: "recognized" });
+  const padding = 9000;
+  const padded = Buffer.concat([
+    bytes.subarray(0, 8),
+    Buffer.alloc(padding),
+    bytes.subarray(8),
+  ]);
+  padded.writeUInt32LE(bytes.readUInt32LE(0) + padding, 0);
+  expect(
+    flatBufferRecognition(padded.subarray(0, 8200), padded.length),
+  ).toEqual({
+    state: "needs-input",
+    neededPrefixBytes: padded.readUInt32LE(0) + 4,
+  });
+  expect(flatBufferRecognition(padded, padded.length)).toEqual({
+    state: "recognized",
+  });
+});
+
+it("marks omitted vector table elements as truncated with a diagnostic", () => {
+  const tables = Array.from({ length: 9 }, () => [
+    { kind: "scalar" as const, value: 0 },
+  ]);
+  const summary = summaryOf({
+    identifier: "TFL3",
+    fields: [{ kind: "table-vector", tables }],
+  });
+  expect(summary.truncated).toBe(true);
+  expect(summary.tableCount).toBe(9);
+  expect(
+    summary.diagnostics.some((item) => item.code === "limit-exceeded"),
+  ).toBe(true);
+});
+
+it("reports invalid UTF-8 string content with an explicit diagnostic", () => {
+  const bytes = flatBufferFixture({
+    identifier: "TFL3",
+    fields: [{ kind: "string", value: "hello" }],
+  });
+  const stringOffset = bytes.indexOf(Buffer.from("hello", "utf8"));
+  bytes[stringOffset] = 0xff;
+  bytes[stringOffset + 1] = 0xfe;
+  const parsed = parseFlatBufferSummary(bytes, bytes.length);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.value.truncated).toBe(true);
+  expect(parsed.value.tables[0]!.fields[0]).toMatchObject({
+    kind: "string",
+    length: 5,
+    preview: null,
+  });
+  expect(parsed.value.diagnostics).toContainEqual(
+    expect.objectContaining({ code: "invalid-string" }),
+  );
 });

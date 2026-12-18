@@ -1,8 +1,7 @@
+import { FLATBUFFER_MAX_RECOGNITION_BYTES } from "./flatbufferLimits.js";
 import {
-  probeTable,
+  createFlatBufferReader,
   printableIdentifier,
-  readU16,
-  readU32,
 } from "./flatbufferStructure.js";
 
 export type FlatBufferFieldKind =
@@ -61,26 +60,123 @@ export interface FlatBufferSummary {
   readonly limitations: readonly string[];
 }
 
+export type FlatBufferRecognition =
+  | { readonly state: "recognized" }
+  | { readonly state: "rejected" }
+  | {
+      readonly state: "needs-input";
+      readonly neededPrefixBytes: number;
+    };
+
+const needsInput = (neededPrefixBytes: number): FlatBufferRecognition =>
+  neededPrefixBytes <= FLATBUFFER_MAX_RECOGNITION_BYTES
+    ? { state: "needs-input", neededPrefixBytes }
+    : { state: "rejected" };
+
+const isRootOffsetValid = (rootOffset: number, fileSize: number): boolean =>
+  rootOffset >= 4 && rootOffset % 4 === 0 && rootOffset + 4 <= fileSize;
+
+const isValidVtableExtent = (facts: {
+  readonly vtableOffset: number;
+  readonly vtableBytes: number;
+  readonly tableBytes: number;
+  readonly rootOffset: number;
+  readonly fileSize: number;
+}): boolean =>
+  facts.vtableBytes >= 4 &&
+  facts.vtableBytes % 2 === 0 &&
+  facts.vtableOffset + facts.vtableBytes <= facts.fileSize &&
+  facts.tableBytes >= 4 &&
+  facts.rootOffset + facts.tableBytes <= facts.fileSize;
+
+type RootTableProbe =
+  | {
+      readonly state: "ok";
+      readonly rootOffset: number;
+      readonly vtableOffset: number;
+      readonly vtableBytes: number;
+      readonly tableBytes: number;
+    }
+  | FlatBufferRecognition;
+
+const probeRootTable = (
+  reader: ReturnType<typeof createFlatBufferReader>,
+  prefixLength: number,
+  fileSize: number,
+): RootTableProbe => {
+  const rootOffset = reader.u32(0);
+  if (!isRootOffsetValid(rootOffset, fileSize)) return { state: "rejected" };
+  if (rootOffset + 4 > prefixLength) return needsInput(rootOffset + 4);
+  const vtableOffset = rootOffset - reader.i32(rootOffset);
+  if (vtableOffset < 0 || vtableOffset + 4 > fileSize)
+    return { state: "rejected" };
+  if (vtableOffset + 4 > prefixLength) return needsInput(vtableOffset + 4);
+  const vtableBytes = reader.u16(vtableOffset);
+  const tableBytes = reader.u16(vtableOffset + 2);
+  if (
+    !isValidVtableExtent({
+      vtableOffset,
+      vtableBytes,
+      tableBytes,
+      rootOffset,
+      fileSize,
+    })
+  )
+    return { state: "rejected" };
+  if (vtableOffset + vtableBytes > prefixLength)
+    return needsInput(vtableOffset + vtableBytes);
+  return {
+    state: "ok",
+    rootOffset,
+    vtableOffset,
+    vtableBytes,
+    tableBytes,
+  };
+};
+
+const validateFieldSlots = (facts: {
+  readonly reader: ReturnType<typeof createFlatBufferReader>;
+  readonly rootOffset: number;
+  readonly vtableOffset: number;
+  readonly vtableBytes: number;
+  readonly tableBytes: number;
+}): boolean => {
+  const { reader, rootOffset, vtableOffset, vtableBytes, tableBytes } = facts;
+  const slots = (vtableBytes - 4) / 2;
+  let validField = false;
+  for (let slot = 0; slot < slots; slot += 1) {
+    const relative = reader.u16(vtableOffset + 4 + slot * 2);
+    if (relative === 0) continue;
+    if (relative < 4 || relative >= tableBytes) return false;
+    validField = true;
+  }
+  return (
+    validField || (rootOffset >= 8 && printableIdentifier(reader, 4) !== null)
+  );
+};
+
+export const flatBufferRecognition = (
+  prefix: Uint8Array,
+  fileSize: number,
+): FlatBufferRecognition => {
+  if (!Number.isSafeInteger(fileSize) || fileSize < 12)
+    return { state: "rejected" };
+  if (prefix.length < 4) return needsInput(Math.min(12, fileSize));
+  const reader = createFlatBufferReader(prefix);
+  const root = probeRootTable(reader, prefix.length, fileSize);
+  if (root.state !== "ok") return root;
+  return validateFieldSlots({
+    reader,
+    rootOffset: root.rootOffset,
+    vtableOffset: root.vtableOffset,
+    vtableBytes: root.vtableBytes,
+    tableBytes: root.tableBytes,
+  })
+    ? { state: "recognized" }
+    : { state: "rejected" };
+};
+
 export const hasFlatBufferStructure = (
   prefix: Uint8Array,
   fileSize: number,
-): boolean => {
-  if (!Number.isSafeInteger(fileSize) || fileSize < 12) return false;
-  const size = Math.min(prefix.length, fileSize);
-  if (size < 12) return false;
-  const rootOffset = readU32(prefix, 0);
-  if (rootOffset < 4 || rootOffset % 4 !== 0) return false;
-  const root = probeTable(prefix, size, rootOffset);
-  if (root === undefined) return false;
-  const slots = (root.vtableBytes - 4) / 2;
-  let validField = false;
-  for (let slot = 0; slot < slots; slot += 1) {
-    const relative = readU16(prefix, root.vtableOffset + 4 + slot * 2);
-    if (relative === 0) continue;
-    if (relative < 4 || relative >= root.tableBytes) return false;
-    validField = true;
-  }
-  if (!validField)
-    return rootOffset >= 8 && printableIdentifier(prefix, 4) !== null;
-  return true;
-};
+): boolean => flatBufferRecognition(prefix, fileSize).state === "recognized";
