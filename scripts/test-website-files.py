@@ -137,6 +137,21 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                         )
 
 
+class WebsiteNamedAnchorChecks(unittest.TestCase):
+    def test_named_anchors_inside_templates_are_inert(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<template><a name="inert"></a><template><a name="nested"></a></template></template>'
+                '<a name="live"></a><a href="#inert">Bad</a><a href="#nested">Bad</a><a href="#live">OK</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "missing HTML fragment" in error],
+            ["index.html: missing HTML fragment: #inert", "index.html: missing HTML fragment: #nested"],
+        )
+
+
 class WebsiteEditionAttributeChecks(unittest.TestCase):
     def test_localized_editions_rewrite_valid_unquoted_attributes(self):
         root = Path("project")

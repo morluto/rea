@@ -74,10 +74,20 @@ def render_markdown(tokens):
 
 def html_named_anchors(source):
     document = html5lib.parse(source, scripting=True)
-    return {
-        name for node in document.iter("{http://www.w3.org/1999/xhtml}a")
-        if (name := node.get("name"))
-    }
+    anchors = set()
+
+    def collect(node, inside_template=False):
+        namespace = "{http://www.w3.org/1999/xhtml}"
+        if node.tag == namespace + "template":
+            inside_template = True
+        elif not inside_template and node.tag == namespace + "a":
+            if name := node.get("name"):
+                anchors.add(name)
+        for child in node:
+            collect(child, inside_template)
+
+    collect(document)
+    return anchors
 
 
 def split_reference(value):
