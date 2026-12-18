@@ -1213,10 +1213,11 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
                 errors = VERIFY.check_repository_links(root)
                 self.assertEqual(sum(call.args == (guide,) for call in resolve.call_args_list), 1)
-            self.assertEqual(len(errors), 1)
-            self.assertIn("missing Markdown fragment", errors[0])
-            guide.unlink()
-            self.assertEqual(len(VERIFY.check_repository_links(root)), 2)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("missing Markdown fragment", errors[0])
+                guide.unlink()
+                self.assertEqual(len(VERIFY.check_repository_links(root)), 2)
+                self.assertEqual(sum(call.args == (guide,) for call in resolve.call_args_list), 2)
 
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
