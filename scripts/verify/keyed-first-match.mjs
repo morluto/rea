@@ -55,7 +55,7 @@ const indexesFirstResult = (content, open, pairs) => {
     if (end === undefined) return false;
     end = skipNonNullAssertion(content, end);
   }
-  return /^(?:(?:\?\.)?\[\s*0\s*\]|(?:\?\.|\.)at\(\s*0\s*\))/u.test(
+  return /^(?:(?:\?\.)?\[\s*0\s*\]|(?:\?\.|\.)(?:at\(\s*0\s*\)|shift\(\s*\)))/u.test(
     content.slice(end),
   );
 };

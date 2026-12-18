@@ -26,6 +26,12 @@ it.each([
   "rows.filter((row) => row.name === wanted)?.map((row) => row.value)[0]",
   "rows.filter((row) => row.name === wanted).map(convert)![0]",
   "rows.filter(({ type }) => type === wanted)?.map(convert)?.[0]",
+  "rows.filter((row) => row.name === wanted).shift()",
+  "rows.filter((row) => row.name === wanted)?.shift()",
+  "rows.filter((row) => row.name === wanted)!.shift()",
+  "rows.filter((row) => row.name === wanted).shift( )",
+  "rows.filter((row) => row.name === wanted).map(convert).shift()",
+  "rows.filter(({ type }) => type === wanted)?.map(convert)?.shift()",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
