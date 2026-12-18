@@ -1,0 +1,120 @@
+name: Apple bundle stage profile
+
+on:
+  push:
+    branches: [test/ci-apple-bundle-stage-profile]
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: "0"
+
+jobs:
+  profile:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fe43bca4f833603dde3ed9f8da2d7f12b7a664fa
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/npm-cache
+        with:
+          save: false
+      - run: npm ci
+      - run: npm run build:cached
+      - name: Measure native bundle verification stages
+        shell: bash
+        env:
+          REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import resource
+          import signal
+          import subprocess
+          import time
+          from pathlib import Path
+
+          verifier = Path("scripts/verify/apple/macos-bundle.mjs")
+          original = verifier.read_text()
+          edition = original
+          def change(before, after):
+              global edition
+              assert edition.count(before) == 1, before
+              edition = edition.replace(before, after)
+          def wrap(expression, name):
+              change(f"await {expression}", f"await measured({name}, () => {expression})")
+          change("await preflightMacosBundleFixture();", '''const measured = async (name, action) => {
+            const start = performance.now();
+            try {
+              return await action();
+            } finally {
+              console.error("STAGE " + JSON.stringify({ name, seconds: (performance.now() - start) / 1000 }));
+            }
+          };
+          await measured("check fixture tools", preflightMacosBundleFixture);''')
+          wrap("buildMacosBundleFixture(root)", '"build fixture"')
+          wrap("verifyNativeProvenance(app, executable)", '"native provenance"')
+          wrap("verifyMachOOccurrences(app, executable)", '"Mach-O occurrences"')
+          wrap('exec("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zip])', '"build ZIP"')
+          before = 'await exec("/usr/bin/hdiutil", [\n    "create",'
+          change(before, 'await measured("build DMG", () => exec("/usr/bin/hdiutil", [\n    "create",')
+          change('    dmg,\n  ]);', '    dmg,\n  ]));')
+          wrap('artifactCliEvidence("inspect-artifact", target)', 'format + " inventory"')
+          wrap('artifactCliEvidence(\n      "project-apple-application-graph",\n      input,\n    )', 'format + " graph"')
+          wrap('verifyDylibResolution(app)', '"dylib resolution"')
+          wrap('verifyDyldEnvironment(root)', '"dyld environment"')
+          def family_rss(pid):
+              rows = [tuple(map(int, line.split())) for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="], text=True).splitlines()]
+              family = {pid}
+              while True:
+                  expanded = family | {child for child, parent, _ in rows if parent in family}
+                  if expanded == family:
+                      return sum(rss * 1024 for child, _, rss in rows if child in family)
+                  family = expanded
+          root = Path(os.environ["RUNNER_TEMP"])
+          stdout = root / "bundle-summary.json"
+          stderr = root / "bundle-profile.log"
+          start = time.monotonic()
+          before = resource.getrusage(resource.RUSAGE_CHILDREN)
+          samples = peak = 0
+          try:
+              verifier.write_text(edition)
+              with stdout.open("wb") as out, stderr.open("wb") as err:
+                  child = subprocess.Popen(["node", str(verifier)], stdout=out, stderr=err, start_new_session=True)
+                  try:
+                      while child.poll() is None:
+                          if time.monotonic() - start > 650:
+                              raise TimeoutError("Bundle verifier exceeded its profile budget")
+                          peak = max(peak, family_rss(child.pid))
+                          samples += 1
+                          time.sleep(1)
+                      if child.returncode != 0:
+                          raise RuntimeError(stderr.read_text(errors="replace")[-4000:])
+                  finally:
+                      if child.poll() is None:
+                          os.killpg(child.pid, signal.SIGTERM)
+                          try:
+                              child.wait(timeout=10)
+                          except subprocess.TimeoutExpired:
+                              os.killpg(child.pid, signal.SIGKILL)
+                              child.wait()
+              elapsed = time.monotonic() - start
+              after = resource.getrusage(resource.RUSAGE_CHILDREN)
+              report = json.loads(stdout.read_text())
+              assert report["ok"] and report["cli"] and report["stdio_mcp"] and report["dmg_detached"]
+              assert report["containers"] == ["directory", "zip", "dmg"] and report["bundles"] == 6
+              assert report["native_provenance"]["real_native_utilities"]
+              stages = [json.loads(line.removeprefix("STAGE ")) for line in stderr.read_text(errors="replace").splitlines() if line.startswith("STAGE ")]
+              assert len(stages) == 14, stages
+              print(json.dumps({"wallSeconds":elapsed,"cpuSecondsWithSampling":after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,"sampledPeakFamilyRSS":peak,"samples":samples,"stages":stages}),flush=True)
+          finally:
+              verifier.write_text(original)
+          PY
