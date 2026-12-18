@@ -632,12 +632,14 @@ collections `static-endpoints`, `observed-groups` and `matches`. An explicit
 `view` overrides `detail` and returns that page in the first call.
 `detail: "complete"` returns all facts inline.
 
-On the CLI, omitting `--detail` returns complete Evidence inline. An explicit
-`--detail summary` or `--view` requires `--evidence_output` so all facts and
-their source closure survive process exit; the saved bundle retains the inputs
-and the comparison record for later `inspect-analysis-view` calls. The
-operation is not an agent-budget operation: delivery does not switch between
-complete and summary based on the agent result budget.
+On the CLI, omitting `--detail` applies the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Complete Evidence returns inline when it fits. A larger result returns
+`delivery` information for recovering the comparison, with a summary when
+that also fits the budget. Pass
+`--detail complete` to return all facts inline. An explicit `--detail summary`
+or `--view` requires `--evidence_output`. The bundle keeps the comparison and
+its inputs for later `inspect-analysis-view` calls.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \
