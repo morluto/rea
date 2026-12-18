@@ -1,4 +1,5 @@
 import type { MatchNativeFunctionsInput } from "../../contracts/native/functionMatchingContracts.js";
+import { sameTargetIdentity } from "../../domain/targetIdentity.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import {
@@ -120,8 +121,10 @@ export const resolveNativeMatchingSources = async (
     for (const [index, input] of inputs.entries()) {
       const record = await select(input, [field, index], OBSERVATION_ROLE);
       if (
-        digestCanonicalValue(record.subject) !==
-          digestCanonicalValue(inventory.subject) ||
+        !sameTargetIdentity(
+          record.subject.identity,
+          inventory.subject.identity,
+        ) ||
         digestCanonicalValue(record.provider) !==
           digestCanonicalValue(inventory.provider) ||
         digestCanonicalValue(record.analysis_profile) !==

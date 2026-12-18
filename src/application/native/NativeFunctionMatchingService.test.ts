@@ -1346,3 +1346,31 @@ it.each(["left_observations", "right_observations"] as const)(
     expect(restored.report.summary.matched).toBe(1);
   },
 );
+
+it.each(["left_observations", "right_observations"] as const)(
+  "matches the same target after moving an observation at %s",
+  async (field) => {
+    const inventory = nativeMatchingInventory("1", [
+      { address: "0x10", value: "main" },
+    ]);
+    const [info, read] = nativeMatchingDetails("1", "0x10", "c3");
+    const input = { left: inventory, right: inventory };
+    const original = await compare({ ...input, [field]: [info, read] });
+    for (const path of ["/copy/matching-1.elf", "/copy/renamed.elf"]) {
+      const moved = createEvidence(
+        { ...nativeMatchingTarget("1"), path },
+        nativeMatchingProvider,
+        {
+          operation: read!.operation,
+          parameters: read!.parameters,
+          result: read!.normalized_result,
+        },
+      );
+      expect(moved.evidence_id).toBe(read!.evidence_id);
+      const replay = await compare({ ...input, [field]: [info, moved] });
+      expect(replay.evidence.evidence_id).toBe(original.evidence.evidence_id);
+      expect(replay.report).toEqual(original.report);
+      expect(replay.sources).toContainEqual(moved);
+    }
+  },
+);
