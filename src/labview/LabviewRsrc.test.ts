@@ -459,6 +459,69 @@ describe("parseLabviewRsrc", () => {
     });
   });
 
+  it("reports data or info ranges past the file end with the failing range and extent", () => {
+    const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
+    const infoOffset = container.readUInt32BE(16);
+    const infoBytes = container.readUInt32BE(20);
+    container.writeUInt32BE(infoBytes + 10, 20);
+    const parsed = parseLabviewRsrc(container);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.failure.failure).toMatchObject({
+      kind: "truncated",
+      format: "labview-rsrc",
+      offset: infoOffset,
+      field: "info offset",
+      extent: {
+        availableBytes: container.length - infoOffset,
+        requiredBytes: infoBytes + 10,
+      },
+    });
+  });
+
+  it("reports a section-start table cut inside the list with its byte extent", () => {
+    const container = singleBlockRsrc("LVSR", [Buffer.from("x")]);
+    const info = container.readUInt32BE(16);
+    const blockInfo = info + container.readUInt32BE(info + 44);
+    const startsAt = blockInfo + container.readUInt32BE(blockInfo + 4 + 8);
+    const listEnd = info + container.readUInt32BE(info + 48);
+    container.writeUInt32BE(10, blockInfo + 4 + 4);
+    const parsed = parseLabviewRsrc(container);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.failure.failure).toMatchObject({
+      kind: "truncated",
+      format: "labview-rsrc",
+      offset: startsAt,
+      field: "LVSR",
+      extent: {
+        availableBytes: listEnd - startsAt,
+        requiredBytes: 11 * 20,
+      },
+    });
+  });
+
+  it("reports block headers cut inside the info list with their byte extent", () => {
+    const container = singleBlockRsrc("LVSR", [Buffer.from("x")]);
+    const info = container.readUInt32BE(16);
+    const blockInfo = info + container.readUInt32BE(info + 44);
+    const listEnd = info + container.readUInt32BE(info + 48);
+    container.writeUInt32BE(4, blockInfo);
+    const parsed = parseLabviewRsrc(container);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.failure.failure).toMatchObject({
+      kind: "truncated",
+      format: "labview-rsrc",
+      offset: blockInfo + 4,
+      field: "block headers",
+      extent: {
+        availableBytes: listEnd - (blockInfo + 4),
+        requiredBytes: 5 * 12,
+      },
+    });
+  });
+
   it("fails a truncated or non-RSRC container instead of returning a partial inventory", () => {
     expect(parseLabviewRsrc(Buffer.from("not a container"))).toMatchObject({
       ok: false,
