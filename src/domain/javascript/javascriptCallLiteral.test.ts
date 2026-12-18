@@ -51,3 +51,20 @@ it("retains wrapped TypeScript call literals for semantic queries", () => {
   expect(result.seed_node_ids).toContain(argument.node_id);
   expect(result.nodes.map(({ node_id }) => node_id)).toContain(call.node_id);
 });
+
+it("keeps URL userinfo out of argument and operand facts", () => {
+  const source =
+    'import.meta.resolve("https://fixture:placeholder@cdn.example.test/p.mjs");' +
+    'import.meta.resolve("https://fixture:placeholder@cdn.example.test/" + name);' +
+    'import.meta.resolve("@scope/plugin");';
+  const parsed = parseJavaScriptSource(source, "entry.mjs");
+  if (parsed === null) throw new Error("Expected module source to parse");
+  const graph = graphForJavaScript(
+    source,
+    analyzeParsedJavaScriptSemantics(parsed),
+  );
+  expect(JSON.stringify(graph)).not.toContain("fixture:placeholder");
+  expect(
+    graph.nodes.map((node) => node.properties.literal_argument_value),
+  ).toContain("@scope/plugin");
+});

@@ -6,6 +6,7 @@ import type {
   JavaScriptSemanticPrimitive,
   JavaScriptSemanticValue,
 } from "./javascriptSemanticValueTypes.js";
+import { stripRecordedTransportUrlUserInfo } from "../recordedTransportUrl.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticPrimitiveKey } from "./javascriptSemanticProvenance.js";
 import {
@@ -29,11 +30,17 @@ export const semanticPrimitiveSet = (
         status: "unknown",
         reason: "Negative zero cannot be preserved by JSON primitive evidence.",
       };
-    if (values.length === 1)
-      return typeof value === "string" &&
-        exceedsSemanticPrimitiveStringByteBudget([value], precision)
-        ? semanticResourceLimitUnknown("primitive-bytes", precision)
-        : { status: "literal", value };
+    if (typeof value === "string") {
+      if (exceedsSemanticPrimitiveStringByteBudget([value], precision))
+        return semanticResourceLimitUnknown("primitive-bytes", precision);
+      if (stripRecordedTransportUrlUserInfo(value) !== value)
+        return {
+          status: "unknown",
+          reason:
+            "URL credentials cannot be retained as exact literal evidence.",
+        };
+    }
+    if (values.length === 1) return { status: "literal", value };
     uniqueValues ??= new Set<JavaScriptSemanticPrimitive>();
     uniqueValues.add(value);
     if (uniqueValues.size > precision.primitive_candidates)

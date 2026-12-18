@@ -148,12 +148,16 @@ export const inspectCall = (
     !t.isNewExpression(node) &&
     isUnmodifiedImportMetaProperty(node.callee, bindings, "resolve")
   )
-    addReference(context, {
-      node,
-      kind: "import-meta-resolve",
-      operation: "resolve",
-      specifier: node.arguments.length === 1 ? first : undefined,
-    });
+    addReference(
+      context,
+      {
+        node,
+        kind: "import-meta-resolve",
+        operation: "resolve",
+        specifier: node.arguments.length === 1 ? first : undefined,
+      },
+      argumentNode(node.arguments[0]) ?? node,
+    );
   const chunkLoad = chunkLoadSpecifier(node, bindings, context);
   if (chunkLoad !== null)
     addReference(context, {
