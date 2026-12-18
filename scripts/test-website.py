@@ -438,7 +438,19 @@ class WebsiteSearchChecks(unittest.TestCase):
             for name in PREPARE.REDIRECT_ROUTES:
                 self.assertFalse((site / name).exists())
             page.write_text("<html><head></head></html>")
+            occupied = site / alias
+            occupied.write_text("authored")
+            with self.assertRaises(FileExistsError):
+                PREPARE.prepare_redirects(site)
+            self.assertEqual(occupied.read_text(), "authored")
+            self.assertFalse((site / "_redirects").exists())
+            for name in PREPARE.REDIRECT_ROUTES:
+                if name != alias:
+                    self.assertFalse((site / name).exists())
+            occupied.unlink()
             PREPARE.prepare_redirects(site)
+            for name in PREPARE.REDIRECT_ROUTES:
+                self.assertTrue((site / name / "index.html").is_file())
             self.assertTrue((site / "_redirects").is_file())
 
     def test_redirect_collision_preserves_authored_rules_and_skips_aliases(self):
