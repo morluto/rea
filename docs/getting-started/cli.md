@@ -249,7 +249,10 @@ explicit destination; existing files are preserved. Later
 `inspect-analysis-view` calls can page the exact parent from the saved bundle
 without reopening the assembly. See
 [CLI summary and saved member rows](../guides/managed/managed-code-analysis.md#cli-summary-and-saved-member-rows)
-for the complete command sequence. Omitted or `--detail complete` retains the
+for the complete command sequence. With `detail` omitted, the CLI and MCP
+return complete Evidence inline when it fits the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise; `--detail complete` always returns the
 full inline response.
 
 `compare-managed-members` is a composite command. It runs
