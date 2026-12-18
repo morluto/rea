@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from website import SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import HeadTitleParser, SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
 from website_agents import prepare_discovery, prepare_markdown
 
 
@@ -130,11 +130,21 @@ def breadcrumb_list(source, url):
     }
 
 
-def prepare_search_images(site):
+def parsed_page_head(source):
     from bs4 import BeautifulSoup
+
+    parser = HeadTitleParser()
+    parser.feed(source)
+    end = parser.head_end_offset(source)
+    return end, BeautifulSoup(source[:end], "html.parser")
+
+
+def prepare_search_images(site):
     for path in site.rglob("*.html"):
         source = path.read_text(encoding="utf-8")
-        head = BeautifulSoup(source.partition("</head>")[0], "html.parser")
+        end, head = parsed_page_head(source)
+        if end is None:
+            continue
         fields = {tag["property"]: tag["content"] for tag in head.select("meta[property][content]")}
         if "og:image" not in fields:
             continue
@@ -157,7 +167,8 @@ def prepare_search_images(site):
             data = {"@graph": [data, *site_identity(fields["og:description"])]}
         data = {"@context": "https://schema.org", **data}
         payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-        path.write_text(source.replace("</head>", f'<script type="application/ld+json">{payload}</script>\n  </head>', 1), encoding="utf-8")
+        markup = f'<script type="application/ld+json">{payload}</script>\n  '
+        path.write_text(source[:end] + markup + source[end:], encoding="utf-8")
 
 
 def prepare_redirects(site):
@@ -166,13 +177,12 @@ def prepare_redirects(site):
         "showcases": ("showcase", "REA showcases"),
         "environments": ("guides/rl-environments", "Build RL environments"),
     }
-    from bs4 import BeautifulSoup
     rules = []
     for alias, (target, title) in routes.items():
         rules.extend(f"/{alias}{suffix} /{target}/ 301" for suffix in ("", "/"))
         directory = site / alias
         directory.mkdir()
-        destination = BeautifulSoup((site / target / "index.html").read_text(encoding="utf-8").partition("</head>")[0], "html.parser")
+        _, destination = parsed_page_head((site / target / "index.html").read_text(encoding="utf-8"))
         sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:"], meta[name^="twitter:"]'))
         directory.joinpath("index.html").write_text(
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
