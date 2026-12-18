@@ -23,10 +23,24 @@ Select a compact view in either MCP analysis call:
 
 Keep the original analysis inputs in that call. For the CLI, pass the same
 selection as `--view '<JSON>' --detail summary --evidence_output routes.json`.
-The complete Evidence bundle is written without overwriting existing files.
-Unselected delivery retains the existing complete result. A web-bundle summary
-requires an explicit route or web-bundle view; application summaries also support the existing
-general summary when `view` is omitted.
+The complete Evidence bundle is written without overwriting existing files. A
+web-bundle summary requires an explicit route or web-bundle view; application
+summaries also support the existing general summary when `view` is omitted.
+
+## Delivery without a selected view
+
+Both tools remain agent-budget operations when no route view is selected. With
+`detail` omitted, MCP and the CLI return complete Evidence inline when it fits
+the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and otherwise retain the complete Evidence and return its summary with
+`delivery` metadata. That metadata names the complete byte size, the effective
+budget and the `inspect_analysis_view` call that pages the retained record;
+`delivery.next` does not rerun analysis. An MCP server without Evidence
+retention and `inspect_analysis_view` delivers the complete Evidence instead. `detail: "complete"` (CLI
+`--detail complete`) requests the full Evidence inline. For CLI summary delivery,
+`--detail summary` still requires `--evidence_output` to save the complete
+bundle before the process exits. Selecting no view changes which list the caller
+reads; it does not restore complete delivery above the budget.
 
 Use the returned `normalized_result.parent_evidence_id` with
 `inspect_analysis_view` on the same connection. The CLI's exported bundle can be
