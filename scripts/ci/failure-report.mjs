@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  classifyFailure,
+  classifyFailureWithBlobLookup,
   diagnosticPaths,
   isEligibleMainRun,
   isFailedConclusion,
@@ -261,15 +261,6 @@ async function compareCandidate({
   if (!main?.evidence) return null;
   const { job: mainJob, evidence: mainEvidence } = main;
   const ancestry = await api.getAncestry(repository, mainRun.head_sha, baseSha);
-  const paths = [
-    ...new Set(evidence.diagnostics.flatMap(diagnosticPaths)),
-  ].slice(0, MAX_PATHS_PER_COMPARISON);
-  const blobs = await api.getBlobIdentity(
-    repository,
-    mainRun.head_sha,
-    baseSha,
-    paths,
-  );
   const executionSourcesVerified =
     (await api.verifyExecutionSource(repository, run, evidence.context)) &&
     (await api.verifyExecutionSource(
@@ -277,21 +268,28 @@ async function compareCandidate({
       mainRun,
       mainEvidence.context,
     ));
-  return classifyFailure({
-    repository,
-    defaultBranch,
-    run,
-    job,
-    diagnostics: evidence.diagnostics,
-    context: evidence.context,
-    mainRun,
-    mainJob,
-    mainDiagnostics: mainEvidence.diagnostics,
-    mainContext: mainEvidence.context,
-    executionSourcesVerified,
-    ancestry,
-    blobs,
-  });
+  return classifyFailureWithBlobLookup(
+    {
+      repository,
+      defaultBranch,
+      run,
+      job,
+      diagnostics: evidence.diagnostics,
+      context: evidence.context,
+      mainRun,
+      mainJob,
+      mainDiagnostics: mainEvidence.diagnostics,
+      mainContext: mainEvidence.context,
+      executionSourcesVerified,
+      ancestry,
+    },
+    () => {
+      const paths = [
+        ...new Set(evidence.diagnostics.flatMap(diagnosticPaths)),
+      ].slice(0, MAX_PATHS_PER_COMPARISON);
+      return api.getBlobIdentity(repository, mainRun.head_sha, baseSha, paths);
+    },
+  );
 }
 
 // Static artifacts are addressed by name and attempt, so even successful siblings matter.

@@ -60,6 +60,11 @@ export function classifyFailure(input: {
   reason: string;
 };
 
+export function classifyFailureWithBlobLookup(
+  input: Omit<Parameters<typeof classifyFailure>[0], "blobs">,
+  lookup: () => Promise<Readonly<Record<string, boolean>>>,
+): Promise<ReturnType<typeof classifyFailure>>;
+
 export function diagnosticPaths(item: StaticDiagnostic): readonly string[];
 export function isFailedConclusion(
   value: unknown,
