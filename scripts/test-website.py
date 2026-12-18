@@ -439,6 +439,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "Notes example ZIP has stale source: notes-example/renderer.js",
             ])
 
+            read_member = VERIFY.ZipFile.read
+
+            def read_with_crc_error(archive, name):
+                if name == "notes-example/main.js":
+                    raise VERIFY.BadZipFile("Bad CRC-32 for main.js")
+                return read_member(archive, name)
+
+            with patch.object(VERIFY.ZipFile, "read", autospec=True, side_effect=read_with_crc_error):
+                self.assertCountEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot be read: Bad CRC-32 for main.js",
+                    "Notes example ZIP has missing source: notes-example/main.js",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+
     def test_electron_guide_renderer_matches_download(self):
         public = ROOT / "website/public"
         source = (public / "guides/javascript/index.html").read_text(encoding="utf-8")
