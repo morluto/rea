@@ -279,6 +279,7 @@ const openContainer = (
   depth: number,
   ancestors: Set<object>,
   canonical: boolean,
+  rowKeys?: JsonKeyEncoder,
 ): ContainerFrame => {
   if (typeof value !== "object" || value === null)
     throw new TypeError("JSON output requires ordinary JSON values");
@@ -289,12 +290,15 @@ const openContainer = (
     throw new TypeError("JSON output requires ordinary JSON objects");
   ancestors.add(value);
   const keys = array ? undefined : Object.keys(value);
-  if (canonical) keys?.sort();
+  const ordered =
+    canonical && keys !== undefined && keys.length > 1
+      ? (rowKeys?.order(keys) ?? keys.sort())
+      : keys;
   const count = array ? value.length : (keys?.length ?? 0);
   return {
     value,
     array,
-    keys,
+    keys: ordered,
     count,
     depth,
     index: 0,
@@ -356,6 +360,7 @@ function* encodeValue(
           stack.length,
           ancestors,
           canonical,
+          keys,
         );
         if (keys === undefined && !frame.array && stack.at(-1)?.array)
           keys = new JsonKeyEncoder();

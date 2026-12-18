@@ -92,6 +92,18 @@ describe("streamed JSON representation", () => {
     expect([...canonicalJsonParts(rows)].join("")).toBe(JSON.stringify(rows));
   });
 
+  it("keeps canonical order when rows of equal width change keys", () => {
+    const rows = [
+      { z: 1, a: 2, "😀": 3 },
+      { z: 4, a: 5, "😀": 6 },
+      { z: 7, a: 8, "😀": 9 },
+      { z: 10, b: 11, "\ue000": 12 },
+      { a: 13, "😀": 14, z: 15 },
+    ];
+    expect([...canonicalJsonParts(rows)].join("")).toBe(canonicalize(rows));
+    expectNativeJson(rows);
+  });
+
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {
     const shared = { z: -0, a: [1e-7, 1e30, "雪😀"] };
     const ownKeys: unknown = JSON.parse(
