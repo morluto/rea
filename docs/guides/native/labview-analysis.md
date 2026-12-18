@@ -96,7 +96,15 @@ the inventory identifies a block.
   field is null there.
 - Member VIs stored inside an `.llb` are not listed in this release.
 - Malformed or oversized containers fail instead of returning a partial
-  inventory. The reader accepts complete artifacts up to 256 MiB. A container
+  inventory. Truncated refusals report `details.failure_kind: "truncated"`,
+  `details.format: "labview-rsrc"`, the failing `offset` and `field`, and
+  `details.available_bytes` and `details.required_bytes` measured from that
+  offset to the enclosing file, info list, or data section. A header cut before
+  32 bytes reports `offset: 0`, `field: "header"`; a data or info range past the
+  file names the failing range. A short block count, block header list,
+  section-start table, section name, or section data reports its own start
+  offset and the bytes it needs. The reader accepts complete
+  artifacts up to 256 MiB. A container
   that exceeds the block, total-section, or directory-walk allowance fails with
   `resource_constraint` rather than returning a partial inventory or a silently
   truncated scan. A section whose decode would exceed the container's fixed

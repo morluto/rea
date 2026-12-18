@@ -166,6 +166,8 @@
 
 - Describe the `trace_javascript_semantics` seed kinds, numeric literal matching and directions, advertise a property-seed example, and show the required `property_keys` of `javascript-facts` views in `inspect_analysis_view`, since the compact MCP schema reduces `query` and `view` to plain objects.
 
+- Report the failing LabVIEW RSRC range, its offset, and its available and required bytes. [#21190](https://github.com/morluto/rea/pull/21190). Thanks @2SinceJuly.
+
 - Avoid allocating escaped JSON text beyond the remaining byte budget when measuring long strings in reports and Evidence.
 
 - Report the location and byte counts for truncated Android OTA payload headers and manifests. [#21157](https://github.com/morluto/rea/pull/21157). Thanks @2SinceJuly.
