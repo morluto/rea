@@ -572,6 +572,16 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     return apply_edits(source, replacements)
 
 
+def render_attributes(source, relative, messages):
+    """Accumulate edits to each start tag using the spans from attribute extraction."""
+    replacements = {}
+    for context, text, _, node, attribute in attribute_units(source, relative):
+        span = node.start, node.open_end
+        raw = replacements.get(span, source[node.start:node.open_end])
+        replacements[span] = replace_attribute(raw, attribute, messages[(context, text)])
+    return apply_edits(source, [(start, end, raw) for (start, end), raw in replacements.items()])
+
+
 def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
@@ -581,11 +591,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
-    replacements = {}
-    for context, text, _, node, attribute in attribute_units(source, relative):
-        raw = replacements.get(node.start, source[node.start:node.open_end])
-        replacements[node.start] = replace_attribute(raw, attribute, messages[(context, text)])
-    source = apply_edits(source, [(node.start, node.open_end, replacements[node.start]) for node in Document(source).nodes if node.start in replacements])
+    source = render_attributes(source, relative, messages)
     metadata.feed(source)
     source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)

@@ -1054,6 +1054,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
+    def test_translated_attributes_share_one_parse_and_preserve_neighboring_markup(self):
+        from website_i18n import render_attributes
+
+        source = '<img alt="Open chart" src="a.svg" title="More details"><input placeholder="Search">'
+        messages = {
+            ("page:guide.html", "Open chart"): "Ouvrir",
+            ("page:guide.html", "More details"): "A & B",
+            ("page:guide.html", "Search"): "Rechercher",
+        }
+        with patch("website_i18n.Document", wraps=Document) as parse:
+            translated = render_attributes(source, "guide.html", messages)
+            parse.assert_called_once_with(source)
+        self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
+
     def test_runtime_message_drift_and_page_specific_completeness(self):
         with self.translated_project() as root:
             script = root / "website/public/assets/dino-demo.js"
