@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_route, page_url, write_download_member
 
 
 def write_json(path, value):
@@ -119,7 +119,7 @@ def index_guide(site, path, soup, main, indexes):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
-    route = "/".join(quote(part, safe="") for part in parts) + "/"
+    route = page_route(edition, path)
     sections = [
         [heading_text(heading), quote(heading.parent["id"], safe="")]
         for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]

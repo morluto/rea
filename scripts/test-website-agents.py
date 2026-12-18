@@ -126,6 +126,22 @@ class AgentPublishingChecks(unittest.TestCase):
                 prepare_discovery(root, site)
             self.assertFalse((site / ".well-known").exists())
 
+    def test_search_distinguishes_sibling_html_files_in_localized_guides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            guides = site / "fr/guides"
+            guides.mkdir(parents=True)
+            for name in ("index.html", "step one.html", "step-two.html"):
+                (guides / name).write_text(
+                    f'<html lang="fr"><head></head><body><main><h1>{name}</h1></main></body></html>'
+                )
+            prepare_markdown(site)
+            entries = json.loads((site / "fr/guide-search.json").read_text())
+            self.assertEqual([entry["path"] for entry in entries], [
+                "guides/", "guides/step%20one.html", "guides/step-two.html",
+            ])
+            self.assertIn('content="../guide-search.json"', (guides / "step one.html").read_text())
+
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
