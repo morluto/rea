@@ -623,12 +623,21 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. With `detail` omitted, `compare_static_and_observed_endpoints` returns
-complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-When the CLI summarizes a larger result, its `delivery` metadata explains how
-to recover the complete Evidence. An explicit `--detail summary` requires a
-bundle so all facts and their source closure survive process exit.
+flags.
+
+MCP defaults to `detail: "summary"`. It retains the complete comparison and
+returns counts and source coverage instead of the full report; page the
+retained parent through `inspect_analysis_view` kind `endpoint-comparison`
+collections `static-endpoints`, `observed-groups` and `matches`. An explicit
+`view` overrides `detail` and returns that page in the first call.
+`detail: "complete"` returns all facts inline.
+
+On the CLI, omitting `--detail` returns complete Evidence inline. An explicit
+`--detail summary` or `--view` requires `--evidence_output` so all facts and
+their source closure survive process exit; the saved bundle retains the inputs
+and the comparison record for later `inspect-analysis-view` calls. The
+operation is not an agent-budget operation: delivery does not switch between
+complete and summary based on the agent result budget.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \
