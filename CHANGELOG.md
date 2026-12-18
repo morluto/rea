@@ -458,7 +458,7 @@
 
 - Run native provenance and dyld environment verification concurrently in the macOS bundle check.
 
-- Verify both packaged Python bridges in one archive pass.
+- Verify both packaged Python bridges in one process without decompressing the archive again for each file.
 - Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
