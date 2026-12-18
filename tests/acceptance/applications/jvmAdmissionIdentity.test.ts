@@ -110,14 +110,19 @@ cliTest.skipIf(realFixtureRoot === undefined)(
   "matches javac class identity across Java releases through CLI and MCP",
   async ({ cli }) => {
     const { call } = await connectLocalToolsMcp();
-    for (const release of [8, 11, 17, 21]) {
-      const path = join(
-        realFixtureRoot!,
-        String(release),
-        "fixtures",
-        "Probe.class",
-      );
+    const runtimeClass = join(
+      realFixtureRoot!,
+      "classes",
+      "java",
+      "lang",
+      "String.class",
+    );
+    const compiled = [8, 11, 17, 21].map((release) =>
+      join(realFixtureRoot!, String(release), "fixtures", "Probe.class"),
+    );
+    for (const path of [...compiled, runtimeClass]) {
       const bytes = await readFile(path);
+      if (path === runtimeClass) expect(bytes.byteLength).toBeGreaterThan(8192);
       const result = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
@@ -127,6 +132,14 @@ cliTest.skipIf(realFixtureRoot === undefined)(
         root_format: "jvm-class",
         root_sha256: createHash("sha256").update(bytes).digest("hex"),
       });
+      expect(inventory.nodes).toContainEqual(
+        expect.objectContaining({
+          artifact_id: inventory.manifest.root_artifact_id,
+          format: "jvm-class",
+          sha256: inventory.manifest.root_sha256,
+          architecture: null,
+        }),
+      );
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
