@@ -455,8 +455,6 @@
 - Run native provenance and dyld environment verification concurrently in the macOS bundle check.
 
 - Verify both packaged Python bridges in one archive pass.
-
-- Run the Windows compiler and the native capability checks on separate CI runners.
 - Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
@@ -471,6 +469,8 @@
 - Build the Windows OpenCode test package once through npm's packaging hook.
 
 - Run installed-package and portable Windows CI checks in parallel.
+
+- Run the Windows compiler and the native capability checks on separate CI runners.
 
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
 
