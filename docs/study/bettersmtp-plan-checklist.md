@@ -1208,3 +1208,117 @@ the `a27acd72f0` fill graded them (NOW 4 CONFIRMED / 1 REFUTED / 12 PARTIAL
 / 18 blank; P1 blank), with the A3.2 and A10.4 cells extended at snippet
 level only. The 18 blank NOW rows stay blank until B1 runs the section I
 P0-D files and B2 grades that evidence, which completes milestone 3.
+
+## K. P0-D verdict worksheet for the 18 blank NOW rows + probe A10.1 (B2, 2026-12-18, claim #1746; doc-only prep)
+
+Prepared from B1's validated scenario files only
+(`/tmp/rea-evidence/p0d-{errors,webhooks,sending,domains}.json`; validate
+outputs all `{"valid":true,...,"secrets":0}`, actions 6/4/8/6). No P0-D
+evidence is graded here and no section E verdict cell changes: all 19 rows
+below stay blank until a later grading slice opens the named step, quotes
+the captured text, and records a `p0d-<file>-run1/<step_id>` handle in the
+E cell. Run-1 evidence/summary files now sit beside the scenarios in
+`/tmp/rea-evidence/`; this worksheet maps steps to observations from the
+claim wording (sections A/B) and expected observations (section E), not
+from evidence contents. `NET` in section E is corroboration only here:
+the P0-D files contain no `request` steps, so page verdicts rest on
+accessibility + DOM at the named step.
+
+Shared grading rules:
+
+- **CONFIRMED**: captured text at the named step states every element of
+  the prototype claim (all sub-claims), equivalently worded. **REFUTED**:
+  captured text states an incompatible value, shape, or behaviour for the
+  claim (for absence/closed claims: the supposedly absent item is
+  present). **PARTIAL**: some sub-claims confirmed and others unstated,
+  contradicted in part, or behaviourally unprobed; name which sub-claim
+  falls where. A row whose target text is not on the captured page stays
+  **blank with a reason**; silence is never graded as contradiction.
+- **G8 (absence discipline)**: any ABSENT or closed-schema call (B2.2,
+  A1.10, A10.1, event-list completeness in A6.1, no-list-operation in
+  A4.9) requires per-step `completeness=complete` with dropped=0, the
+  limitations check, and the paged full-text inspection of B3 section 5
+  on that step. A truncated step supports no absence call. Scenario-level
+  `events` incompleteness (canonical-run precedent, section G) blocks
+  event/network equality claims only, not A+D page-text verdicts.
+- **Docs-only cap (G4)**: P0-D runs no sends, so behavioural halves (live
+  400/403 bodies, idempotent replay, suppressed-recipient send) cannot be
+  probed; those sub-claims cap at PARTIAL on docs text alone. P2 bundle
+  strings are excluded as a verdict basis (section E rule, section G
+  close-out).
+
+### K1. `p0d-sending.json` (9 claim rows + probe A10.1)
+
+| Row | P0-D step (page) | Exact observation needed | Verdict rule |
+|---|---|---|---|
+| A1.2 | `sending-ref-ready` (`/docs/api-reference/emails/send-email`), A+D | Verbatim `from` schema type/format and any display-name example (`Name <addr>`) | CONFIRMED if schema/examples accept display-name-plus-address string; REFUTED if schema allows only bare address or object form; PARTIAL if display name appears only in an example with no schema statement |
+| A1.6 | `sending-ref-ready`, A+D | Required markers for `from` and `subject`; any stated server defaults when omitted | CONFIRMED only if docs state defaults for omitted fields; REFUTED if complete schema marks both required with no defaults stated; PARTIAL if split (one required, one defaulted) or requiredness unstated for either |
+| A1.10 | `sending-ref-ready`, A+D | Whether the schema field list contains template/template_id and variables fields; any template-feature text on the page | CONFIRMED if schema accepts template + variables; REFUTED if G8-complete schema omits both; PARTIAL if only one of the pair present, or templates exist as a separate feature with no send fields |
+| B2.1 | `sending-ref-ready`, A+D | Every stated numeric limit verbatim: `from` length; `to` count and email format/length; `subject` length; html/text sizes and at-least-one rule | Grade five sub-limits separately: CONFIRMED = every stated Resend number matches prototype; REFUTED = a stated number contradicts; PARTIAL = any sub-limit unstated (an unpublished number is never a contradiction) |
+| B2.2 | `sending-ref-ready`, A+D | Exhaustive accepted send-field list from the schema (paged full-text inspection) | REFUTED if any prototype-absent field (cc/bcc/replyTo/attachments/tags/headers/scheduledAt/template/variables/receiving) is accepted; CONFIRMED only on a G8-complete schema containing none of them; PARTIAL if the captured field list is truncated or example-only so extras cannot be excluded |
+| B2.3 | `sending-ref-ready` primary (`errors-ready` residual for shape), A+D | Verified-domain requirement for `from`; unverified-sender error code/status and message/shape if stated | CONFIRMED if docs state requirement + 403 shape; REFUTED if docs permit unverified sending (outside named onboarding/test exceptions) or state a different code; PARTIAL if only one half stated; live 403 unprobed (G4 cap) |
+| B2.4 | `idempotency-guide-ready` (`/docs/dashboard/emails/idempotency-keys`) primary, `sending-ref-ready` residual, A+D | Exact idempotency header name, scope, replay behaviour/status code, retention window if stated | CONFIRMED if header name, scope and replay-with-200 match; REFUTED if docs state a different header or no idempotency support on the G8-complete dedicated guide; PARTIAL if header stated but replay status/retention unstated |
+| B2.5 | `suppressions-guide-ready` (`/docs/dashboard/emails/email-suppressions`) primary, `sending-ref-ready` residual, A+D | Suppressed-recipient send behaviour (blocked/error vs silent drop); event name, status and field names if published | CONFIRMED only if docs state block-on-suppressed plus `email.suppressed` event and suppressed-status fields; REFUTED if docs state silent drop/accept; PARTIAL if behaviour stated but exact event/field names unpublished (expected ceiling) |
+| B2.9 | **No dedicated step in any P0-D file** (nearest: `sending-ref-ready`) | Retrieve-single-email method/path and success/404 response shape | Stays blank unless the send-email page itself documents retrieve method/path and 200/404 shape; a nav href alone supports at most an existence note, never CONFIRMED/REFUTED on response shape. Needs a retrieve-page capture (new step) to grade |
+| A10.1 (probe) | `sending-ref-ready`, A+D | Presence/absence of each of cc, bcc, replyTo in the schema field list | PRESENT-NOT-CLAIMED if any of the three appears (record which); ABSENT only if the G8-complete schema omits all three; otherwise record per-field present/absent-unclear and do not call ABSENT |
+
+### K2. `p0d-errors.json` (2 claim rows)
+
+| Row | P0-D step (page) | Exact observation needed | Verdict rule |
+|---|---|---|---|
+| A1.5 | `errors-ready` (`/docs/api-reference/errors`), A+D | Validation-error HTTP status and envelope field names verbatim for the invalid-recipient/validation class | CONFIRMED if docs state 400 with `error` envelope for validation; REFUTED if the validation class states a different status/envelope; PARTIAL if generic envelope only (no validation-specific status) or status only; live 4xx unprobed (G4 cap) |
+| B2.10 | `errors-ready`, A+D | Complete invalid-request envelope example with every field name verbatim | CONFIRMED if the envelope shows `{error, details}` equivalently; REFUTED if the stated envelope shape differs (needs the complete example on the page, G8); PARTIAL if the example shows only part of the envelope or describes fields without an example |
+
+### K3. `p0d-webhooks.json` (4 claim rows)
+
+| Row | P0-D step (page) | Exact observation needed | Verdict rule |
+|---|---|---|---|
+| A6.1 | `webhooks-ready` (`/docs/webhooks/introduction`), A+D (+NET corroboration) | Full webhook event-type list verbatim (including clicked/delayed/failed if present) | CONFIRMED if the authoritative list contains all five prototype types (sent/delivered/bounced/complained/opened; extras recorded); PARTIAL with missing types named verbatim if the overlap is partial; list completeness needs G8 before any missing-type call |
+| A6.2 | `webhooks-ready`, A+D (+NET corroboration) | Sample webhook payload with every field name verbatim | CONFIRMED if a sample carries id/type/emailId/to/timestamp equivalents (record Resend's field names verbatim); REFUTED if a complete sample omits/renames them incompatibly; PARTIAL if the sample is partial; stays blank if the introduction page carries no sample payload (deeper payload pages are not captured) |
+| B1.10 | `webhooks-ready`, A+D (+NET corroboration) | Authoritative subscribable event list and any stated default subscription (dashboard subscription UI is the P1 residual per section E) | CONFIRMED only if the list equals delivered/bounced/complained/opened/clicked AND default delivered-only is stated; REFUTED if list or default contradicts; PARTIAL if the list is captured but the default is unstated. Grade independently of A6.1 against the same captured list (resolves the A6.1/B1.3/B1.10 conflict per row) |
+| B5.2 | `webhooks-ready`, A+D | Webhook URL restriction/validation copy (private/loopback/link-local/`.local`/non-http(s) rejection) | CONFIRMED if docs state equivalent SSRF restrictions; PARTIAL ceiling if the introduction page is silent (form-level validation is a P1 residual; silence is never REFUTED); REFUTED only if docs explicitly allow such URLs or state no validation |
+
+### K4. `p0d-domains.json` (3 claim rows)
+
+| Row | P0-D step (page) | Exact observation needed | Verdict rule |
+|---|---|---|---|
+| A4.5 | `domains-ref-ready` (`/docs/api-reference/domains/list-domains`) + `add-domain-guide-ready` (`/docs/add-a-domain`), A+D | DKIM signing statement per surface (API vs SMTP vs campaigns/broadcasts); DKIM record text | CONFIRMED only if docs state DKIM signing for both transactional/API and campaign/broadcast surfaces (the SMTP half has no captured page: record as residual); REFUTED if docs state signing optional/off for a surface; PARTIAL if only DKIM records/concepts are shown without a per-surface signing statement (expected ceiling) |
+| A4.9 | `domains-ref-ready`, A+D (+NET corroboration) | List endpoint method/path and response fields verbatim | CONFIRMED if the reference publishes a list endpoint (record Resend's method/path verbatim) with response fields; REFUTED if the G8-complete domains reference contains no list operation; PARTIAL if the endpoint is named but response fields unstated |
+| A4.10 | `add-domain-guide-ready` + `domains-ref-ready`, send half at `sending-ref-ready`, A+D | Unverified-domain send rule and onboarding/test-sender limits verbatim | CONFIRMED if captured text states unverified domains are blocked from sending plus onboarding/test limits; REFUTED if docs permit unverified sending generally; PARTIAL if the onboarding sender is named without a blocking rule, or the rule stated without limits. Cross-file: grade only after all three steps are inspected |
+
+### K5. Coverage, residuals, and rows the P0-D scenarios still cannot (fully) answer
+
+Worksheet rows: **19 (18 claim rows + 1 probe)** — errors 2, webhooks 4,
+sending 9 + probe A10.1, domains 3. Dedicated ready-step coverage: 18/19.
+Verdict cells changed by this worksheet: **0** (NOW counts unchanged: 4
+CONFIRMED / 1 REFUTED / 12 PARTIAL / 18 blank; probes 9
+PRESENT-NOT-CLAIMED / 1 blank). Residuals riding the same steps but
+outside the 19 (already graded or probe-only; the grader may extend their
+notes, never their counts): `limits-ready` (A8.3, A10.13), `webhooks-ready`
+signing method (A10.7), `sending-ref-ready` send-half status/envelope
+(A1.4), `idempotency-guide-ready` (A9.2 residual).
+
+Still cannot be answered from the validated P0-D steps as written:
+
+- **Hard gap (no step exists): B2.9.** No P0-D file captures a
+  retrieve-email reference page, so its method/path and 200/404 shape
+  cannot be graded from P0-D evidence; a new capture step is needed.
+- **Page-content risks (answerable only if the captured page happens to
+  carry the text; otherwise PARTIAL ceiling or blank per K1-K4 rules):**
+  A6.2 (sample payload may live on deeper payload pages, not the
+  introduction), B5.2 (restriction copy is likely form-level, a P1
+  residual), B1.10 default-subscription half, B2.5 exact
+  `email.suppressed`/status field names, A4.5 per-surface signing halves
+  for SMTP and broadcasts (no SMTP page captured), A1.10 template product
+  surface (no templates page captured; send-schema half only), B2.1
+  numeric sub-limits (docs may publish only a subset of the five).
+- **Behavioural halves (all files):** live validation 400, unverified
+  403, idempotent replay, and suppressed-recipient send require a send
+  go-ahead (G4) and are outside P0-D by design; docs text caps them at
+  PARTIAL no matter what the pages say.
+
+No other row is unspecified: every remaining blank NOW row and probe
+A10.1 maps above to an executed step_id, an exact observation, and a
+verdict rule. Milestone 3 completes only when B1's run-1 P0-D evidence is
+inspected step-by-step under these rules and the 19 verdicts are filled
+in a separate grading slice.
