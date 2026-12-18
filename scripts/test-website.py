@@ -369,7 +369,7 @@ class WebsiteSearchChecks(unittest.TestCase):
             Image.new("RGB", (1200, 630)).save(card)
             self.assertFalse(any("Social preview" in e for e in VERIFY.check_search_metadata(site, {})[1]))
             original = card.read_bytes()
-            for broken in (original[:24], original[:-12]):
+            for broken in (original[:24], original[:-12], original[:-1]):
                 card.write_bytes(broken)
                 errors = VERIFY.check_search_metadata(site, {})[1]
                 self.assertTrue(any("rea-social-card.png" in e for e in errors))
