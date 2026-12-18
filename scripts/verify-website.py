@@ -333,7 +333,7 @@ def check_search_metadata(site, pages):
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
-    resolve_target = cache(Path.resolve)
+    resolve_absolute = cache(Path.resolve)
     pages = {}
     errors = []
     references = 0
@@ -346,6 +346,7 @@ def check_site(site):
 
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
+        resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for identifier in page.copy_targets:
@@ -357,14 +358,14 @@ def check_site(site):
                 if url.scheme != "https" or url.netloc != "rea.tools":
                     errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
                     continue
-                target = resolve_target(site / unquote(url.path).lstrip("/"))
+                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
             elif url.scheme or url.netloc:
                 continue
             elif url.path.startswith("/"):
                 errors.append(f"{label}: use a relative site reference: {reference}")
                 continue
             else:
-                target = resolve_target(path.parent / unquote(url.path)) if url.path else path
+                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
             references += 1
             if not target.is_relative_to(site):
                 errors.append(f"{label}: reference leaves the website: {reference}")
