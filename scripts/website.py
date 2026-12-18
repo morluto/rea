@@ -226,6 +226,16 @@ def authored_markdown(root):
     ]
 
 
+def head_meta_keys(attributes):
+    """Read case-insensitive metadata keys while keeping names and properties distinct."""
+    return (attributes.get("name") or "").lower(), (attributes.get("property") or "").lower()
+
+
+def link_relations(attributes):
+    """Read the case-insensitive relation tokens of a parsed link."""
+    return (attributes.get("rel") or "").lower().split()
+
+
 class HeadTitleParser(HTMLParser):
     """Track head scope and collect title text for authored pages."""
 
@@ -279,7 +289,7 @@ class PageMetadata(HeadTitleParser):
             return
         if tag == "meta":
             attributes = dict(attrs)
-            name = (attributes.get("name") or "").lower()
+            name, _ = head_meta_keys(attributes)
             content = attributes.get("content") or ""
             if name == "description":
                 self.descriptions.append(content)

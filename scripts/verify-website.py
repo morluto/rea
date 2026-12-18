@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, ranked_contributors, social_image_path, sync_pages
+from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
 
@@ -131,7 +131,7 @@ class HtmlReferences(HeadTitleParser):
             self.h1_count += 1
         super().handle_starttag(tag, attrs)
         if self.in_head:
-            relations = (attributes.get("rel") or "").lower().split() if tag == "link" else []
+            relations = link_relations(attributes) if tag == "link" else []
             if "alternate" in relations and attributes.get("hreflang"):
                 language = attributes["hreflang"]
                 if language in self.alternates:
@@ -140,13 +140,10 @@ class HtmlReferences(HeadTitleParser):
             if "canonical" in relations:
                 self.canonicals.append(attributes.get("href") or "")
             if tag == "meta":
-                for attribute, collection in (
-                    ("name", self.meta),
-                    ("property", self.properties),
-                ):
-                    key = attributes.get(attribute)
+                name, property_key = head_meta_keys(attributes)
+                for key, collection in ((name, self.meta), (property_key, self.properties)):
                     if key:
-                        collection.setdefault(key.lower(), []).append(
+                        collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
         identifier = attributes.get("id")
