@@ -114,8 +114,11 @@ def index_guide(site, path, soup, main, indexes):
         return ""
 
     def heading_text(node):
-        if node.find("br"):
+        if node.find("br") or node.find(attrs={"hidden": True}):
             node = copy(node)
+            for hidden in node.select("[hidden]"):
+                if hidden.parent is not None:
+                    hidden.decompose()
             for line_break in node.find_all("br"):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
