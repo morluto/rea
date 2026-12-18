@@ -1001,6 +1001,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
 
+    def test_attribute_context_tracks_shared_header_boundaries(self):
+        source = ('<img alt="Before"><!-- website:header:start -->'
+                  '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
+        def contexts(html):
+            return {text: context for context, text, *_ in website_i18n.attribute_units(html, "guide")}
+
+        self.assertEqual(contexts(source), {
+            "Before": "page:guide", "Inside": "shared", "Label": "shared", "After": "page:guide",
+        })
+        self.assertEqual(contexts('<img alt="Outside">'), {"Outside": "page:guide"})
+
     def test_language_switcher_preserves_encoded_paths_under_both_site_prefixes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
