@@ -363,7 +363,25 @@ describe("Game Boy Advance cartridge header", () => {
         }),
       }),
     );
-    expect(recognize(rom)).toBeUndefined();
+    expect(recognize(rom)).toMatchObject({
+      state: "refused",
+      format: "gba-rom",
+      reason: expect.stringContaining("file ends at offset 0xb0"),
+    });
+    expect(recognize(gbaRom().subarray(0, 0xa0))).toMatchObject({
+      state: "refused",
+      format: "gba-rom",
+      reason: expect.stringContaining("file ends at offset 0xa0"),
+    });
+    expect(recognize(gbaRom().subarray(0, 0xb1))).toMatchObject({
+      state: "refused",
+      format: "gba-rom",
+      reason: expect.stringContaining("file ends at offset 0xb1"),
+    });
+    expect(recognize(gbaRom().subarray(0, 0x9f))).toBeUndefined();
+    expect(
+      recognize(gbaRom({ breakLogo: true }).subarray(0, 0xb0)),
+    ).toBeUndefined();
     const checkable = gbaRom().subarray(0, 0xb8);
     expect(recognize(checkable)).toMatchObject({
       state: "refused",
