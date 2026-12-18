@@ -39,21 +39,37 @@ def reference_attributes(tag):
     return ("href", "src", "poster") if tag == "video" else ("href", "src")
 
 
+class _ReferenceParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.template_depth = 0
+        self.references = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "template":
+            self.template_depth += 1
+        if self.template_depth:
+            return
+        self.references.extend(
+            value for key, value in attrs if key in reference_attributes(tag) and value
+        )
+
+    def handle_endtag(self, tag):
+        if tag == "template" and self.template_depth:
+            self.template_depth -= 1
+
+
 def html_references(source):
-    references = []
-
-    class Links(HTMLParser):
-        def handle_starttag(self, tag, attrs):
-            references.extend(value for key, value in attrs if key in reference_attributes(tag) and value)
-
-    parser = Links()
+    parser = _ReferenceParser()
     parser.feed(source)
     parser.close()
-    return references
+    return parser.references
 
 
 def markdown_references(source):
     """Yield link and image destinations as Markdown would interpret them."""
+    html = _ReferenceParser()
+
     def destinations(tokens):
         for token in tokens:
             if token.type == "link_open":
@@ -61,7 +77,9 @@ def markdown_references(source):
             elif token.type == "image":
                 yield token.attrGet("src")
             elif token.type in ("html_block", "html_inline"):
-                yield from html_references(token.content)
+                start = len(html.references)
+                html.feed(token.content)
+                yield from html.references[start:]
             if token.children:
                 yield from destinations(token.children)
 

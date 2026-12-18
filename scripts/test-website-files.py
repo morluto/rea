@@ -154,6 +154,32 @@ class WebsiteNamedAnchorChecks(unittest.TestCase):
         )
 
 
+class WebsiteInertMarkdownReferenceChecks(unittest.TestCase):
+    def test_markdown_template_references_are_inert(self):
+        source = (
+            "# Guide\n\n"
+            '<template><a href="missing.md">Inert</a>'
+            '<template><a href="nested.md">Nested</a></template>'
+            '<img src="missing.png"></template>\n\n'
+            "[Real](missing-real.md)\n"
+        )
+        self.assertEqual(list(VERIFY.markdown_references(source)), ["missing-real.md"])
+
+    def test_missing_links_inside_markdown_templates_are_not_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "website/guide.md").write_text(
+                '# Guide\n\n<template><a href="missing.md">Inert</a></template>\n\n'
+                "[Real](missing-real.md)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                VERIFY.check_repository_links(root),
+                ["website/guide.md: missing repository target: missing-real.md"],
+            )
+
+
 class WebsiteEditionAttributeChecks(unittest.TestCase):
     def test_localized_editions_rewrite_valid_unquoted_attributes(self):
         root = Path("project")
