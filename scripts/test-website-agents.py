@@ -207,6 +207,33 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["title"], "WebAssembly guide")
             self.assertEqual(guide["sections"], [["Read foo.js before editing", "file"]])
 
+    def test_inert_template_contents_are_excluded_from_published_markdown_and_copy_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><h1>Guide</h1>'
+                            '<section class="article-section" id="live"><h2>Live</h2><p>Visible copy</p>'
+                            '<template><p>Draft template copy</p>'
+                            '<section class="article-section" id="draft"><h2>Draft heading</h2></section>'
+                            '</template></section>'
+                            '<template><h2>Template heading</h2><p>Outside template copy</p></template>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            markdown = page.with_suffix(".md").read_text()
+            self.assertIn("Visible copy", markdown)
+            output = BeautifulSoup(page.read_text(), "html.parser")
+            sections = json.loads(output.find(id="section-markdown").string)
+            self.assertEqual(set(sections), {"live"})
+            self.assertIn("Visible copy", sections["live"])
+            guide = json.loads((site / "guide-search.json").read_text())[0]
+            self.assertEqual(guide["title"], "Guide")
+            self.assertEqual(guide["sections"], [["Live", "live"]])
+            for inert in ("Draft template copy", "Draft heading", "Outside template copy", "Template heading"):
+                self.assertNotIn(inert, markdown)
+                self.assertNotIn(inert, sections["live"])
+            self.assertIn("Draft template copy", page.read_text())
+
     def test_copyable_sections_exclude_hidden_variants_and_hidden_ancestors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

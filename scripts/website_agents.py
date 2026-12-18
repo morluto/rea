@@ -45,7 +45,7 @@ class ReadingMarkdown(MarkdownConverter):
 
 
 def remove_hidden_descendants(node):
-    for hidden in node.select("[hidden]"):
+    for hidden in node.select("[hidden], template"):
         if hidden.parent is not None:
             hidden.decompose()
 
@@ -164,7 +164,7 @@ def prepare_markdown(site):
         main = soup.find("main")
         if main is None:
             continue
-        for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
+        for node in main.select('script, style, nav, button, svg, template, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
         sidecar = path.with_suffix(".md")
