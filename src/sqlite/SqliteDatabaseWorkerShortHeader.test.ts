@@ -37,8 +37,13 @@ const inspect = async (bytes: Buffer): Promise<unknown> => {
 
 it("reports a SQLite header cut before 100 bytes as truncated", async () => {
   const header = Buffer.from("SQLite format 3\0", "latin1");
-  expect(await inspect(header)).toMatchObject({ ok: false, reason: "truncated" });
-  expect(await inspect(Buffer.concat([header, Buffer.alloc(84)]))).toMatchObject({
+  expect(await inspect(header)).toMatchObject({
+    ok: false,
+    reason: "truncated",
+  });
+  expect(
+    await inspect(Buffer.concat([header, Buffer.alloc(84)])),
+  ).toMatchObject({
     ok: false,
     reason: "malformed",
   });
