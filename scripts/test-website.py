@@ -495,7 +495,7 @@ class WebsiteSearchChecks(unittest.TestCase):
                        '<meta name="robots" content="noindex"><link rel="canonical" href="/sample">'
                        '</template><title>Guide &amp; Help</title>'
                        '<link rel="canonical" href="https://rea.tools/guide.html">',
-                draft: '<title>Using <template> &amp; examples</title>'
+                draft: '<title>Using <br/> <MARK>HTML</MARK> <template> &amp; examples</title>'
                        '<meta name="robots" content="noindex">',
             }
             pages = {}
@@ -507,7 +507,7 @@ class WebsiteSearchChecks(unittest.TestCase):
                 pages[path] = parser
             self.assertEqual(pages[guide].titles, ["Guide & Help"])
             self.assertEqual(pages[guide].canonicals, ["https://rea.tools/guide.html"])
-            self.assertEqual(pages[draft].titles, ["Using <template> & examples"])
+            self.assertEqual(pages[draft].titles, ["Using <br/> <MARK>HTML</MARK> <template> & examples"])
             self.assertTrue(pages[draft].noindex)
 
             PREPARE.prepare_sitemap(site)
