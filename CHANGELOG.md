@@ -104,6 +104,8 @@
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
+- Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
+
 ### Fixes
 
 - Explain a `trace_javascript_semantics` result without seed matches: name the semantic node retention control that stopped the analyzed graph early, and the numeric value to pass when a literal seed is numeric text such as `"30000"`.
@@ -476,6 +478,8 @@
 
 - Run installed-package and portable Windows CI checks in parallel.
 
+- Run the Windows compiler and the native capability checks on separate CI runners.
+
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
@@ -577,6 +581,8 @@
 - Reject installed direct packages whose manifest version differs from the lockfile before a source build or cache restore. [#19916](https://github.com/morluto/rea/pull/19916). Thanks @Zarl-prog.
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
+
+- Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
 
@@ -1329,6 +1335,9 @@
 
 - List modules in PyInstaller archives built with Python 3.15 using bytecode magic 3666. [#20440](https://github.com/morluto/rea/pull/20440).
 - Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
+- Report truncated payloads and trailing bytes in DDS textures using DXGI A4B4G4R4_UNORM. Thanks @mvanhorn.
+
+- Report invalid granule positions on unfinished Ogg OpusTags pages while preserving the vendor and audio data. Thanks @mvanhorn.
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
