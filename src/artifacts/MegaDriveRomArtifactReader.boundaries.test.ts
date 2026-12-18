@@ -68,7 +68,14 @@ it("refuses an SMD dump cut inside its first block as truncated", async () => {
   );
   await expect(readRejected(smd.subarray(0, 0x400))).rejects.toMatchObject({
     reason: "truncated",
-    parseFailure: { kind: "truncated", format: "mega-drive-rom" },
+    parseFailure: {
+      kind: "truncated",
+      format: "mega-drive-rom",
+      extent: {
+        availableBytes: 0x400,
+        requiredBytes: MEGA_DRIVE_SMD_HEADER_BYTES + MEGA_DRIVE_SMD_BLOCK_BYTES,
+      },
+    },
   });
 });
 
