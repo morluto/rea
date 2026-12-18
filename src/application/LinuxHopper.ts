@@ -393,7 +393,11 @@ export const termuxDistribution = (
 
 export const readLinuxDistribution = async (
   architecture: NodeJS.Architecture,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<LinuxDistribution | undefined> => {
+  const termux = termuxDistribution(platform, environment);
+  if (termux !== undefined) return termux;
   try {
     return parseLinuxDistribution(
       await readFile("/etc/os-release", "utf8"),
@@ -401,7 +405,7 @@ export const readLinuxDistribution = async (
     );
   } catch (cause: unknown) {
     void cause;
-    return termuxDistribution();
+    return undefined;
   }
 };
 

@@ -1191,7 +1191,8 @@ export const systemDoctorHost = (
     ...terminalProbeHost,
     macosVersion: () =>
       readMacosVersion(hostExecFileOutput, commandEnvironment),
-    linuxDistribution: () => readLinuxDistribution(architecture),
+    linuxDistribution: () =>
+      readLinuxDistribution(architecture, platform, environment),
     ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
     async inspectTarget(path) {
