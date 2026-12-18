@@ -153,6 +153,23 @@ const containerCases: readonly TargetFailureCase[] = [
     identity: false,
   },
   {
+    name: "android-ota-payload-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      Buffer.concat([
+        Buffer.from("CrAU", "latin1"),
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 2]),
+      ]),
+    facts: {
+      format: "android-ota-payload",
+      offset: 0,
+      field: "header",
+      available_bytes: 12,
+      required_bytes: 24,
+    },
+    identity: false,
+  },
+  {
     name: "uf2-conflicting-rewrite",
     kind: "malformed",
     bytes: conflictingUf2,

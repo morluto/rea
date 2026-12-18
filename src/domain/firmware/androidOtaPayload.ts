@@ -136,8 +136,17 @@ const ANDROID_OTA_FORMAT = "android-ota-payload";
 const malformed = (message: string): AndroidOtaPayloadParseError =>
   malformedInput(ANDROID_OTA_FORMAT, message);
 
-const truncated = (message: string) =>
-  err(truncatedInput(ANDROID_OTA_FORMAT, message));
+const truncated = (
+  message: string,
+  site?: {
+    readonly offset?: number;
+    readonly field?: string;
+    readonly extent?: {
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    };
+  },
+) => err(truncatedInput(ANDROID_OTA_FORMAT, message, site));
 
 const unsupportedVersion = (
   majorVersion: bigint,
@@ -368,6 +377,14 @@ export const parseAndroidOtaHeader = (
   if (bytes.length < ANDROID_OTA_HEADER_V2_BYTES)
     return truncated(
       `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
+      {
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: ANDROID_OTA_HEADER_V2_BYTES,
+        },
+      },
     );
   const manifestSize = readUint64At(bytes, 12, false);
   const metadataSignatureSize = readUint32At(bytes, 20, false);
@@ -380,6 +397,17 @@ export const parseAndroidOtaHeader = (
   if (fileSize < manifestEnd)
     return truncated(
       `Android OTA payload manifest is truncated: header declares ${String(size.value)} manifest bytes but the file ends at ${String(fileSize)}`,
+      {
+        offset: ANDROID_OTA_HEADER_V2_BYTES,
+        field: "manifest",
+        extent: {
+          availableBytes: Math.max(
+            0,
+            Math.min(fileSize, manifestEnd) - ANDROID_OTA_HEADER_V2_BYTES,
+          ),
+          requiredBytes: size.value,
+        },
+      },
     );
   if (size.value > ANDROID_OTA_MAX_MANIFEST_BYTES)
     return err(
@@ -926,6 +954,14 @@ export const parseAndroidOtaPayload = (
   if (metadata.length < header.manifestSize)
     return truncated(
       `Android OTA payload manifest is truncated: header declares ${String(header.manifestSize)} bytes starting at ${String(header.manifestOffset)}`,
+      {
+        offset: header.manifestOffset,
+        field: "manifest",
+        extent: {
+          availableBytes: metadata.length,
+          requiredBytes: header.manifestSize,
+        },
+      },
     );
   const manifest = decodeManifest(metadata.subarray(0, header.manifestSize));
   if (!manifest.ok) return manifest;
@@ -1396,6 +1432,14 @@ function* reconstructAndroidOtaPartitionSteps(
       if (raw.length !== operation.dataLength)
         return truncated(
           `operation data for ${partition.name} is truncated: expected ${String(operation.dataLength)} bytes`,
+          {
+            offset: operation.dataOffset,
+            field: "data",
+            extent: {
+              availableBytes: raw.length,
+              requiredBytes: operation.dataLength,
+            },
+          },
         );
       if (operation.dataHashHex !== null) {
         const observed = blobHashes.get(raw) ?? sha256Hex(raw);

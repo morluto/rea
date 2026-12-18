@@ -314,7 +314,21 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
+      return truncatedArtifact(FORMAT, failure.message, {
+        cause: failure,
+        ...(failure.failure.offset === undefined
+          ? {}
+          : { offset: failure.failure.offset }),
+        ...(failure.failure.field === undefined
+          ? {}
+          : { field: failure.failure.field }),
+        ...(failure.failure.extent === undefined
+          ? {}
+          : {
+              availableBytes: failure.failure.extent.availableBytes,
+              requiredBytes: failure.failure.extent.requiredBytes,
+            }),
+      });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
