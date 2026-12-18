@@ -529,13 +529,20 @@ their own status. `open_binary` keeps the refusal described above.
 
 ## Diagnose, update, and remove
 
-`rea doctor --json` is strictly read-only. `rea update` updates only the npm or Bun global installation that owns the running CLI. Source checkouts and package-runner copies must be updated through the mechanism that owns them; a fresh package-runner invocation can use `npx rea-agents@latest` or `bunx rea-agents@latest`. `rea uninstall` removes only REA-owned agent registrations and skill files; `--purge-data` additionally removes REA cache and state paths.
+`rea doctor --json` is strictly read-only. `rea update` updates only the npm or Bun global installation that owns the running CLI. Source checkouts and package-runner copies must be updated through the mechanism that owns them; a fresh package-runner invocation can use `npx rea-agents@latest` or `bunx rea-agents@latest`.
 
-```bash
-rea update
-rea uninstall
-rea uninstall --purge-data
-```
+Choose the removal scope before running a command.
+
+- To remove REA-owned user registrations and managed skills, run
+  `rea uninstall`. Running it from a project directory still selects the
+  user scope and leaves project registrations in place.
+- To remove REA-owned registrations from supported project files in one
+  directory, run `rea uninstall --project DIR`. Replace `DIR` with the path
+  to that directory. This can affect several clients. It leaves user
+  registrations, ancestor files and skills in place.
+- To also clear REA caches and state during user-level removal, run
+  `rea uninstall --purge-data`. You cannot combine
+  `--project` with `--purge-data`.
 
 Uninstall preserves Hopper, Node.js, Evidence files, captures, unrelated skills
 and other MCP servers. Uninstall and `--purge-data` leave the saved provider
