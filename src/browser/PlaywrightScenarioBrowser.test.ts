@@ -19,7 +19,10 @@ import type {
   Page,
 } from "playwright-core";
 
-import { DEFAULT_CDP_COMMAND_TIMEOUT_MS } from "../domain/browserDeadline.js";
+import {
+  CDP_CLEANUP_GRACE_MS,
+  DEFAULT_CDP_COMMAND_TIMEOUT_MS,
+} from "../domain/browserDeadline.js";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -2096,6 +2099,98 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
     });
   }
 });
+
+it.each(["context", "browser"] as const)(
+  "terminates the coordinated Chromium process when the %s close never settles",
+  async (stuckStep) => {
+    const attempts = { context: 0, browser: 0 };
+    const hangFirst = (step: "context" | "browser") => async () => {
+      attempts[step] += 1;
+      if (step === stuckStep && attempts[step] === 1)
+        await new Promise<void>(() => undefined);
+    };
+    const contextClose = vi.fn(hangFirst("context"));
+    const browserClose = vi.fn(hangFirst("browser"));
+    const proxyClose = vi.fn(async () => undefined);
+    const processClose = vi.fn(async () => undefined);
+    const page = {} as Page;
+    const context = {
+      pages: () => [page],
+      newPage: async () => page,
+      close: contextClose,
+    } as unknown as BrowserContext;
+    const browser = {
+      contexts: () => [context],
+      newContext: async () => context,
+      isConnected: () => true,
+      close: browserClose,
+      version: () => "158.0.0.0",
+    } as unknown as Browser;
+    const seededScenario = browserScenarioSchema.parse({
+      ...launchScenario,
+      storage: {
+        local_storage: [
+          {
+            origin: "https://example.test",
+            entries: [
+              { name: "probe", value: { source: "literal", value: "v" } },
+            ],
+          },
+        ],
+      },
+    });
+    const opened = await openPlaywrightScenarioBrowser(
+      seededScenario,
+      {},
+      {
+        launcher: {
+          launchPersistentContext: async () => {
+            throw new Error("Unexpected launchPersistentContext");
+          },
+          connectOverCDP: async () => browser,
+        },
+        launchCoordinatedBrowser: async () => ({
+          chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc-123",
+          proxy: {
+            endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy-1",
+            coordinator: {
+              enable: vi.fn(),
+              releaseTarget: vi.fn(),
+              releaseAll: vi.fn(),
+            },
+            close: proxyClose,
+          },
+          closeProcess: processClose,
+          close: async () => {
+            await proxyClose();
+            await processClose();
+          },
+        }),
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      const firstAttempt = opened.cleanup
+        .close()
+        .then(() => undefined)
+        .catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(CDP_CLEANUP_GRACE_MS);
+      expect(processClose).toHaveBeenCalled();
+      expect(await firstAttempt).toMatchObject({ reason: "cleanup_failed" });
+      expect(opened.cleanup.cleanupResources).toContain("browser_transport");
+      await expect(access(opened.profilePath!)).resolves.toBeUndefined();
+
+      await opened.cleanup.close();
+      expect(opened.cleanup.cleanupResources).toEqual([]);
+      expect(attempts[stuckStep]).toBe(2);
+      await expect(access(opened.profilePath!)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("closes late-settling coordinated Chromium instances before removing their profile", async () => {
   const order: string[] = [];

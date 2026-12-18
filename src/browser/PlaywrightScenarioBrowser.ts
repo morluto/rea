@@ -31,6 +31,7 @@ import {
   type BrowserObservationEndpoint,
 } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
+import { CDP_CLEANUP_GRACE_MS } from "../domain/browserDeadline.js";
 import {
   withPlaywrightExecutionBoundary,
   PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS,
@@ -1094,7 +1095,10 @@ const openCoordinatedScenarioBrowser = async (input: {
         (browser?.isConnected() ?? true)
       ) {
         try {
-          await createdContext.close();
+          await withPlaywrightExecutionBoundary(
+            () => createdContext!.close(),
+            CDP_CLEANUP_GRACE_MS,
+          );
           contextClosed = true;
         } catch (cause: unknown) {
           if (browser?.isConnected() === false) contextClosed = true;
@@ -1104,7 +1108,12 @@ const openCoordinatedScenarioBrowser = async (input: {
       let browserFailure: unknown;
       if (browser !== undefined) {
         try {
-          await disconnectAtBoundary(() => browser!.close());
+          await disconnectAtBoundary(() =>
+            withPlaywrightExecutionBoundary(
+              () => browser!.close(),
+              CDP_CLEANUP_GRACE_MS,
+            ),
+          );
         } catch (cause: unknown) {
           browserFailure = cause;
         }

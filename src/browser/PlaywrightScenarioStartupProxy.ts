@@ -207,8 +207,10 @@ export const createPlaywrightScenarioStartupProxy = async (
         response.writeHead(403).end();
         return;
       }
-      const requestPath = new URL(request.url ?? "/", "http://127.0.0.1")
-        .pathname;
+      const requestPath = URL.parse(
+        request.url ?? "/",
+        "http://127.0.0.1",
+      )?.pathname;
       if (request.method === "GET" && requestPath === "/json/version") {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ webSocketDebuggerUrl: endpoint }));
@@ -230,8 +232,10 @@ export const createPlaywrightScenarioStartupProxy = async (
       );
       return;
     }
-    const requestPath = new URL(request.url ?? "/", "http://127.0.0.1")
-      .pathname;
+    const requestPath = URL.parse(
+      request.url ?? "/",
+      "http://127.0.0.1",
+    )?.pathname;
     if (closed || requestPath !== wsPath) {
       socket.destroy();
       return;

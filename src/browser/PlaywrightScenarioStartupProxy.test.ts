@@ -243,6 +243,56 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     expect(status).toBe(200);
   });
 
+  it("survives HTTP and WebSocket requests whose path cannot be parsed", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const parsed = new URL(proxy.endpoint);
+
+    const httpSocket = connect(Number(parsed.port), "127.0.0.1");
+    await once(httpSocket, "connect");
+    httpSocket.write(
+      [
+        "GET //[ HTTP/1.1",
+        `Host: 127.0.0.1:${parsed.port}`,
+        "Connection: close",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    const [httpResponse] = (await once(httpSocket, "data")) as [Buffer];
+    expect(httpResponse.toString("latin1")).toMatch(/^HTTP\/1\.1 404 /);
+    httpSocket.destroy();
+
+    const upgradeSocket = connect(Number(parsed.port), "127.0.0.1");
+    await once(upgradeSocket, "connect");
+    upgradeSocket.on("error", () => undefined);
+    upgradeSocket.write(
+      [
+        "GET //[ HTTP/1.1",
+        `Host: 127.0.0.1:${parsed.port}`,
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    await once(upgradeSocket, "close");
+
+    const status = await new Promise<number | undefined>((resolve) => {
+      const req = httpRequest(
+        `http://127.0.0.1:${parsed.port}/json/version`,
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.end();
+    });
+    expect(status).toBe(200);
+  });
+
   it("holds Runtime.runIfWaitingForDebugger and subsequent session messages only for enabled canAccessOpener page targets", async () => {
     const upstream = await startFakeUpstream();
     const proxy = await startProxy(upstream.wsUrl);
