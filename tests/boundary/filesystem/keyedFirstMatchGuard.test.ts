@@ -16,6 +16,9 @@ it.each([
   "rows.filter((row) => row.name === wanted && /[)]/u.test(row.name))[0]",
   "rows.filter((row) => row.name === wanted && /\\(/u.test(row.name))[0]",
   'rows.filter((row) => row.name === wanted).map((row) => row.name.replace(/\\)/u, ""))[0]',
+  "rows.filter((row) => row.name === wanted).at(0)",
+  "rows.filter(({ type }) => type === wanted).map(convert).at(0)",
+  "rows.filter((row) => row.name === wanted).at( 0 )",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -28,8 +31,26 @@ it.each([
   "named(name).find((candidate) => (candidate.flags & SHF_ALLOC) !== 0n)",
   "rows.find(({ name: label }) => name === label)",
   "rows.some((row) => row.name === wanted)",
+  "rows.filter((row) => row.name === wanted).at(-1)",
+  "rows.filter((row) => row.name === wanted).at(1)",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
+});
+
+it("counts .at(0) after a multiline filter and mapping step", () => {
+  expect(
+    countKeyedFirstMatches(
+      [
+        "rows",
+        "  .filter(",
+        "    (row) =>",
+        "      row.name === wanted,",
+        "  )",
+        "  .map((row) => row.value)",
+        "  .at(0);",
+      ].join("\n"),
+    ),
+  ).toBe(1);
 });
 
 it("counts each lookup in a file", () => {
