@@ -1052,6 +1052,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "website/guide.md: missing repository target: /../outside.md",
             ])
 
+    def test_network_path_references_validate_host_and_port(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            (site / "links.md").write_text("[A](//cdn.example:bad/a) [B](//:443/b) [C](//cdn.example:443/c)")
+            errors = VERIFY.check_repository_links(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("invalid URL '//cdn.example:bad/a'", errors[0])
+            self.assertIn("invalid URL '//:443/b'", errors[1])
+
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
