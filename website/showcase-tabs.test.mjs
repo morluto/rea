@@ -61,3 +61,61 @@ await test("showcase arrow keys move visually left and right in each edition", a
     });
   }
 });
+
+await test("showcase follows reduced motion changes after loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const origin = "https://rea.tools";
+  const page = await browser.newPage({
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 900 },
+  });
+  const files = new Map([
+    ["/", "index.html"],
+    ["/assets/home.js", "assets/home.js"],
+    ["/assets/i18n.js", "assets/i18n.js"],
+    ["/assets/styles.css", "assets/styles.css"],
+  ]);
+  await page.route("**/*", (request) => {
+    const url = new URL(request.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? request.fulfill({
+          path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
+        })
+      : request.abort();
+  });
+  const animations = () =>
+    page
+      .locator(".showcase-progress")
+      .evaluate((element) => element.getAnimations().length);
+  await page.goto(origin + "/");
+  assert.equal(await animations(), 0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".showcase-progress").getAnimations().length === 1,
+    null,
+    { timeout: 5000 },
+  );
+  const initial = await page
+    .locator('[role="tab"][aria-selected="true"]')
+    .getAttribute("id");
+  const next = await page.locator('[role="tab"]').nth(1).getAttribute("id");
+  await page
+    .locator(".showcase-progress")
+    .evaluate((element) => element.getAnimations()[0].finish());
+  await page.waitForFunction(
+    (id) =>
+      document.getElementById(id).getAttribute("aria-selected") === "true",
+    next,
+  );
+  assert.notEqual(next, initial);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".showcase-progress").getAnimations().length === 0,
+  );
+});

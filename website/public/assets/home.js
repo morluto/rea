@@ -214,6 +214,7 @@ function initializeShowcaseTabs() {
   root.addEventListener("focusin", stop);
   still.addEventListener("change", () => {
     if (still.matches) stop();
+    else play();
   });
   tablist.hidden = false;
   play();
