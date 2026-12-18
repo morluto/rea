@@ -36,11 +36,14 @@ function prefersMarkdown(accept) {
         if (separator < 0) continue;
         const name = parameter.slice(0, separator).trim();
         const value = parameter.slice(separator + 1).trim();
-        if (name === "q") {
+        if (name === "q" && quality === undefined) {
           quality = Number(value);
-          break;
+        } else if (name === "charset") {
+          charset =
+            value.startsWith('"') && value.endsWith('"')
+              ? value.slice(1, -1).replace(/\\(.)/gu, "$1")
+              : value;
         }
-        if (name === "charset") charset = value.replace(/^"|"$/g, "");
       }
       const q = quality === undefined ? 1 : quality;
       return {

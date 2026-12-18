@@ -286,6 +286,8 @@ await test("Markdown Accept ranges require a matching charset", async () => {
   for (const [accept, markdown] of [
     ["text/markdown; charset=iso-8859-1; q=1, text/html; q=0.5", false],
     ['text/markdown; charset="utf-8"; q=0.9, text/html; q=0.8', true],
+    ['text/markdown; charset="utf\\-8"; q=0.9, text/html; q=0.5', true],
+    ["text/markdown; q=0.9; charset=iso-8859-1, text/html; q=0.5", false],
     [
       "text/markdown; charset=utf-8; q=0.4, text/markdown; q=0.9, text/html; q=0.5",
       false,
