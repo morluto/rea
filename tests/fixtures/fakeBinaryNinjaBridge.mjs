@@ -231,6 +231,7 @@ const functionResult = (selector, facets) => {
 };
 
 let open = false;
+let openPath;
 const handle = (request) => {
   const { id, op, params = {} } = request;
   const reply = (result) => send({ id, ok: true, result });
@@ -239,9 +240,14 @@ const handle = (request) => {
   switch (op) {
     case "health":
       return reply({
-        open,
-        core_version: ready.core_version,
-        ...(open ? { analysis_state: "IdleState", path: params.path } : {}),
+        open: open && mode !== "health-closed",
+        core_version: mode === "health-core" ? "changed" : ready.core_version,
+        ...(open
+          ? {
+              analysis_state: "IdleState",
+              path: mode === "health-path" ? "wrong" : openPath,
+            }
+          : {}),
       });
     case "open": {
       if (mode === "digest-mismatch")
@@ -264,11 +270,14 @@ const handle = (request) => {
       if (mode === "exit-during-open") process.exit(9);
       const respond = () => {
         open = true;
+        openPath = params.path;
         reply({
-          path: params.path,
-          view_type: "PE",
+          path: mode === "wrong-path" ? "other" : params.path,
+          raw_sha256: mode === "wrong-digest" ? "f".repeat(64) : params.sha256,
+          raw_length: 64,
+          view_type: mode === "wrong-view" ? "PE" : "ELF",
           architecture: "x86_64",
-          platform: "windows-x86_64",
+          platform: "linux-x86_64",
           entry_point: "0x140001000",
           start: "0x140000000",
           end: "0x140010000",
@@ -281,7 +290,7 @@ const handle = (request) => {
           segment_count: 3,
           has_symbols: true,
           relocatable: true,
-          core_version: ready.core_version,
+          core_version: mode === "wrong-core" ? "changed" : ready.core_version,
           load_and_analysis_ms: 12,
         });
       };
