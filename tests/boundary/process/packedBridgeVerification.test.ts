@@ -203,6 +203,35 @@ it("rejects a missing actual Python member even when the listing advertises it",
   expect(await readdir(input.workspace)).toEqual([]);
 });
 
+it("parses only the last occurrence of each packed Python source", async () => {
+  const input = await fixture();
+  await exec("python3", [
+    "-I",
+    "-S",
+    "-c",
+    [
+      "import io, sys, tarfile",
+      "first, second = sys.argv[2:]",
+      "valid, invalid = b'pass\\n', b'def broken(:\\n'",
+      "with tarfile.open(sys.argv[1], 'w:gz') as archive:",
+      "    for path, data in [(first, invalid), (second, valid), (first, valid), (second, invalid)]:",
+      "        member = tarfile.TarInfo(path)",
+      "        member.size = len(data)",
+      "        archive.addfile(member, io.BytesIO(data))",
+    ].join("\n"),
+    input.tarball,
+    hopper,
+    hexRays,
+  ]);
+  const result = verifyPackedBridge(input);
+  await expect(result).rejects.toMatchObject(
+    expectedPythonCommandFailure(hexRays),
+  );
+  await expect(result).rejects.toMatchObject(
+    expectedPythonCommandFailure("SyntaxError"),
+  );
+});
+
 it.each([hopper, hexRays])(
   "reports invalid packed Python syntax in %s",
   async (member) => {
