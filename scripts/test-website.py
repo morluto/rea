@@ -740,6 +740,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                         "website/README.md: missing repository target: ../../outside.md",
                     ])
 
+    def test_file_links_cannot_request_directory_routes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "guide").mkdir()
+            (site / "guide/index.html").write_text("<h1>Guide</h1>")
+            (site / "app.js").write_text("")
+            (site / "index.html").write_text(
+                '<script src="app.js/"></script><a href="https://rea.tools/app.js/?v=2">Bad</a>'
+                '<a href="guide/">Guide</a><script src="app.js?v=2"></script>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if "missing local target" in error], [
+                "index.html: missing local target: app.js/",
+                "index.html: missing local target: https://rea.tools/app.js/?v=2",
+            ])
+
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
