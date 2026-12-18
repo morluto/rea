@@ -17,6 +17,7 @@ const TIER_PROFILES = {
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 5;
+const ARTIFACT_PAGE_SIZE = 100;
 const SUCCESSFUL_RUN_PAGE_SIZE = 100;
 const MAX_SUCCESSFUL_RUN_PAGES = 3;
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
@@ -64,17 +65,24 @@ function findTimingRuns({
   const candidates = [];
   let listed = 0;
   for (let page = 1; ; page += 1) {
-    const { artifacts, total_count } = api(
-      `repos/${repository}/actions/artifacts`,
-      "-f",
-      `name=${artifactName}`,
-      "-F",
-      "per_page=100",
-      "-F",
-      `page=${page}`,
-    );
-    if (!Array.isArray(artifacts))
-      throw new Error("Missing timing artifact inventory");
+    let listing;
+    try {
+      listing = api(
+        `repos/${repository}/actions/artifacts`,
+        "-f",
+        `name=${artifactName}`,
+        "-F",
+        `per_page=${ARTIFACT_PAGE_SIZE}`,
+        "-F",
+        `page=${page}`,
+      );
+      if (!Array.isArray(listing?.artifacts))
+        throw new Error("Missing timing artifact inventory");
+    } catch (cause) {
+      if (page === 1) throw cause;
+      break;
+    }
+    const { artifacts, total_count } = listing;
     listed += artifacts.length;
     candidates.push(
       ...artifacts.filter((artifact) => {
@@ -96,7 +104,7 @@ function findTimingRuns({
       }),
     );
     if (
-      artifacts.length < 100 ||
+      artifacts.length < ARTIFACT_PAGE_SIZE ||
       (Number.isSafeInteger(total_count) && listed === total_count)
     )
       break;

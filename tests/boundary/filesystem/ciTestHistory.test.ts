@@ -90,7 +90,7 @@ async function invoke(
     tier?: string;
     successfulRuns?: unknown[];
     successfulRunPages?: unknown[][];
-    artifactPages?: unknown[][];
+    artifactPages?: (unknown[] | null)[];
     attemptJobs?: Record<string, unknown>;
   } = {},
 ) {
@@ -123,7 +123,7 @@ async function invoke(
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
       'if [ "$4" = "$GH_LIMITED_ENDPOINT" ]; then echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; fi',
       'if [ "$4" = "repos/example/rea/actions/artifacts" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const pages=x.artifactPages??[x.artifacts]; const page=Number(process.argv[1].split("=")[1]??1); process.stdout.write(JSON.stringify({total_count:pages.flat().length,artifacts:pages[page-1]??[]}));\' "${10:-page=1}"',
+      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const pages=x.artifactPages??[x.artifacts]; const page=Number(process.argv[1].split("=")[1]??1); if(pages[page-1]===null)process.exit(1); process.stdout.write(JSON.stringify({total_count:pages.flat().length,artifacts:pages[page-1]??[]}));\' "${10:-page=1}"',
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
       'elif [ "${4##*/}" = "jobs" ]; then',
@@ -349,6 +349,30 @@ it("finds timing history beyond the first artifact page", async () => {
       tier: "full",
       artifactPages: [firstPage, [artifact(50)]],
     },
+  );
+
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["50"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls).toContain("page=2");
+});
+
+it("keeps verified timing history when a later artifact page fails", async () => {
+  const firstPage = [
+    artifact(50),
+    ...Array.from({ length: 99 }, (_, index) => {
+      const entry = artifact(200 + index);
+      return {
+        ...entry,
+        workflow_run: { ...entry.workflow_run, head_branch: "feature" },
+      };
+    }),
+  ];
+  const { result, calls } = await invoke(
+    [],
+    { 50: run(50) },
+    { tier: "full", artifactPages: [firstPage, null] },
   );
 
   expect(JSON.parse(result.stdout)).toEqual({
