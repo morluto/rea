@@ -11,21 +11,27 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-`inspect_oci_image_layout` is an agent-budget operation. With `detail` omitted,
-the CLI and an MCP server that retains Evidence return the complete report
-inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-A larger result returns a summary with layout identity, coverage, and counts of
-indexes, images, blobs, findings and limitations. On MCP, the complete report
-stays retained for `inspect_analysis_view` kind `evidence-json`, using
-`normalized_result.parent_evidence_id`. On the CLI, combine `--detail summary`
-with `--evidence_output` to save the complete report as a new bundle and read
-it later through an `evidence-file` source.
+With `detail` omitted, the CLI returns the complete report inline when it
+fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete
+Evidence subject to the transport limit.
 
-`--detail complete` / `detail: "complete"` requests the full report inline even
-when it exceeds the budget. `detail: "summary"` retains the complete report and
-returns the summary without attempting inline delivery. Delivery detail does
-not change decoding, coverage or the per-call limits below.
+If the complete report exceeds the budget, a summary can be returned when it
+fits and can be retained. It includes layout identity, coverage, and counts
+of indexes, images, blobs, findings and limitations. Follow `delivery.next`
+to page the complete report. If the summary is withheld, the CLI prints the
+delivery facts and MCP returns `resource_constraint` with the paging call at
+`details.reported_limits.agent_budget.next`.
+
+For explicit CLI summary delivery, combine `--detail summary` with
+`--evidence_output` to save the complete report as a bundle. Read it later
+through an `evidence-file` source. In an MCP session with retention,
+`detail: "summary"` requests the summary directly.
+
+Use `--detail complete` on CLI or
+`detail: "complete"` on MCP to request the full report inline even when it
+exceeds the agent result budget. The MCP transport limit still applies.
 
 ```sh
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --detail complete --json
