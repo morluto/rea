@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { suggestCommand } from "./commandSuggestion.js";
+import { suggestCommand } from "../../../src/cli/commandSuggestion.js";
 
 it("keeps the first suggestion on tied scores across match kinds", () => {
   const prefix = "rea" + "x".repeat(101);
