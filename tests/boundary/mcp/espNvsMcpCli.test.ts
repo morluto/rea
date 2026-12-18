@@ -208,7 +208,12 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     );
     let stdout = "";
     let exitCode = 0;
-    await createCli({ REA_AGENT_RESULT_BUDGET_BYTES: "8192" }).serve(
+    await createCli({
+      REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+      HOME: dir,
+      USERPROFILE: dir,
+      XDG_CACHE_HOME: dir,
+    }).serve(
       ["inspect-esp-nvs", path, "--max-entries", "100", "--format", "json"],
       {
         env: {},
