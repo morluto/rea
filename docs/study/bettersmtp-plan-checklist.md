@@ -277,4 +277,346 @@ dashboard. Claims here supersede Matrix A on conflict.
   (A1.1…B7.4). Head of Development merges on Proof's SHA sign-off; this branch
   freezes at push time.
 
+## E. Verdict mapping addendum (B2 prep for B1 capture)
+
+Added after Matrix B, per the mapping rule in B3's capture plan section 7
+(`docs/study/resend-capture-plan.md` @ `builder-3/resend-capture-plan`
+c53aff4): each claim gets `flow/page (section 3) | step_id | artifact(s)
+(section 4) | expected observation | verdict`. This addendum invents no
+verdicts: every Verdict cell below is blank until B1 evidence lands, and B3
+then ticks both this table and the Matrix A/B Verdict columns against the
+same IDs.
+
+How to read:
+
+- **Flow/page** uses B3 section 3 flows: `P0-A` marketing/pricing, `P0-B`
+  public docs, `P0-C` login wall, `P1` authenticated read-only. A trailing
+  `*` marks a page B3 section 3 does not name (plan gap, see section F).
+- **step_id**: only `home-ready`, `goto-pricing`, `pricing-ready` exist in
+  B3's example scenario JSON. Every other step_id below is B2-planned and
+  B1/B3 must adopt the exact strings before the first run, because rerun
+  comparison aligns by identical step_id (B3 sections 3 and 7). P0-B
+  destinations stay provisional: B3 requires confirming exact docs paths
+  from P0-A link evidence rather than guessing.
+- **Category**: `NOW` = answerable-now (public: P0-A/P0-B, or P0-C up to the
+  login wall). `P1` = blocked-awaiting-P1-test-account (authenticated
+  dashboard checks; verdict needs Pete's disposable test account or exported
+  session per B3 section 3). `N/A` = N/A-prototype-extension (mock numbers,
+  seed data, internal operator surface, or rebrand churn: not Resend claims,
+  capture at most incidentally). Mixed rows take the category of the page
+  where the claim's distinctive assertion is verified, and the residual
+  sub-check is noted in Expected observation or section F.
+- **Artifacts** shorthand (B3 section 4): `A` accessibility, `D` dom,
+  `SS` screenshot, `NET` network events with bodies/headers, `URL` url
+  artifact. Text claims rest primarily on `A+D`; `SS` is layout proof;
+  `NET` is added only where endpoint/payload shape is itself the claim.
+  B3 section 4 caveats apply to every verdict later drawn from these:
+  `not_requested` means not looked, and capture `limitations` block
+  equality claims.
+- **P2** (offline JS bundle inventory) is assigned to no row below: bundle
+  strings may corroborate endpoints, but verdicts rest on rendered
+  docs/dashboard evidence from P0/P1 first.
+
+### E-A1. Transactional HTTP API
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A1.1 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs name the send endpoint, method, and required from/to/subject/html fields with a verbatim request example, or a different field set | NOW | |
+| A1.2 | P0-B docs/send | docs-send-ready* | A+D | Docs show the accepted `from` format, including whether a display name is supported | NOW | |
+| A1.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether `to` is a single address or an array, and any max-recipients-per-send number | NOW | |
+| A1.4 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs example response shows the success status code and whether an `id` field (and what envelope) is returned | NOW | |
+| A1.5 | P0-B docs/errors* | docs-errors-ready* | A+D | Docs state the validation-error status and error envelope for an invalid recipient (a live 4xx probe needs a send go-ahead, see F) | NOW | |
+| A1.6 | P0-B docs/send | docs-send-ready* | A+D | Docs show `from` and `subject` as required fields with no server defaults stated, or the defaults if stated | NOW | |
+| A1.7 | P1 emails | p1-emails-ready | A+D+SS, NET | Emails list surface with pagination/filter params; any list endpoint in docs is a secondary sub-check | P1 | |
+| A1.8 | P1 email detail* | p1-email-detail-ready | A+D+SS | Email detail field labels verbatim: which of id/from/to/subject/status/timestamps/(latency) are shown | P1 | |
+| A1.9 | P0-A home/pricing | home-ready, pricing-ready | A+D | Only if Resend itself publishes latency or performance numbers; the prototype 90-180 ms mock is not a claim | N/A | |
+| A1.10 | P0-B docs/send, docs/templates* | docs-send-ready*, docs-templates-ready* | A+D | Send schema either accepts template+variables fields or not; template feature surface captured separately if present | NOW | |
+
+### E-A2. Auth and credentials
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A2.1 | P0-B docs/auth* | docs-auth-ready* | A+D | Auth section states the header verbatim (Authorization: Bearer\<key\> scheme or other); dashboard key format is a P1 residual | NOW | |
+| A2.2 | P0-B docs/auth* | docs-auth-ready* | A+D | Docs snippets show env-var key guidance; how many keys a workspace holds is a P1 residual on the API keys page | NOW | |
+| A2.3 | P1 api-keys | p1-api-keys-ready, p1-api-key-create-ready | A+D+SS | API Keys page: create entry point, show-once warning copy (opening the form only under read-only P1), prefix display, revoke/delete controls | P1 | |
+| A2.4 | P0-A home, P0-C login wall | home-ready, goto-login, login-wall-ready | A+D+SS, URL | Exact nav CTA labels on the landing page, then at the wall only: form fields, OAuth/SSO buttons, bot-check widgets, error text | NOW | |
+
+### E-A3. SMTP relay
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A3.1 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | Docs index/nav either contains an SMTP relay product page or shows its absence | NOW | |
+| A3.2 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | SMTP docs state host, port(s), and TLS requirement verbatim, or no such page exists | NOW | |
+| A3.3 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential UI/docs: username shape, show-once password warning copy, revoke flow (value issuance needs a create go-ahead) | P1 | |
+
+### E-A4. Sending domains and DNS
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A4.1 | P1 domains | p1-domains-ready | A+D+SS | Domains list/detail shows a region label per domain, or no region concept is presented | P1 | |
+| A4.2 | P1 domains | p1-domains-ready | A+D, SS | Full domain status vocabulary and badge labels (pending/verified/failed or other set) | P1 | |
+| A4.3 | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Domain detail presents per-check DNS states with exact record types, hosts, and values for SPF/DKIM/DMARC | P1 | |
+| A4.4 | P1 domain add/detail* | p1-domain-add-ready, p1-domain-detail-ready | A+D+SS | Guided verification steps with records issued and a verify action; suppression sub-check sits on P1 suppressions (A5.3) | P1 | |
+| A4.5 | P0-B docs/domains* | docs-domains-ready* | A+D | Docs state DKIM signing behaviour per surface (API vs SMTP vs broadcasts); per-domain detail is a P1 residual | NOW | |
+| A4.6 | P1 domain detail* | p1-domain-detail-ready | A+D | Domain DNS instructions give the exact SPF include value issued for a test domain | P1 | |
+| A4.7 | P1 domain detail* | p1-domain-detail-ready | A+D | Instructions either issue a DMARC record to add or only recommend one; capture the verbatim guidance | P1 | |
+| A4.8 | P1 domain add* | p1-domain-add-ready | A+D+SS | Add-domain flow step labels/counts and any time-to-verify claim copy (form opened only, no submit under read-only P1) | P1 | |
+| A4.9 | P0-B docs/domains* | docs-domains-ready* | A+D, NET | Domains API reference shows a list endpoint and its response fields, if published; dashboard field set is a P1 residual | NOW | |
+| A4.10 | P0-B docs/send, docs/domains* | docs-send-ready*, docs-domains-ready* | A+D | Docs state unverified-domain sending rules and any test/onboarding sender limits verbatim | NOW | |
+
+### E-A5. Statuses, test mode, suppression
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A5.1 | P1 emails, email detail* | p1-emails-ready, p1-email-detail-ready | A+D+SS | Full message status set and labels as displayed in list and detail (sent/delivered/bounced/complained/failed/opened or actual set) | P1 | |
+| A5.2 | P0-B docs/send* | docs-send-ready* | A+D | Docs name any test/sandbox addresses or test mode verbatim, or state none; exercising them needs a send go-ahead (F) | NOW | |
+| A5.3 | P1 suppressions*, docs | p1-suppressions-ready | A+D+SS | Suppression list behaviour and any automatic-suppression-on-bounce/complaint statements (docs sub-check in docs-send-ready*) | P1 | |
+| A5.4 | P1 emails | p1-emails-ready | A+D+SS, NET | Emails/log view shows per-message status and its refresh behaviour observable read-only | P1 | |
+
+### E-A6. Webhooks, events, analytics
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A6.1 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs list the full subscribable event-type set verbatim (incl. clicked/delayed/failed if present) | NOW | |
+| A6.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Sample webhook payload captured with every field name verbatim | NOW | |
+| A6.3 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs timing/delivery-guarantee and retry-policy language for events | NOW | |
+| A6.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS, NET | Webhooks page surface: endpoint list, event subscription UI, delivery log (any docs list endpoint is a secondary sub-check) | P1 | |
+| A6.5 | P1 usage* | p1-usage-ready | A+D+SS | Metrics/analytics page: metric names, definitions, and date ranges presented | P1 | |
+| A6.6 | P1 usage* | p1-usage-ready | A+D+SS | Open/click tracking availability, metric labels, and any tracking-disabled caveats | P1 | |
+| A6.7 | P1 usage* | p1-usage-ready | A+D+SS | Chart series and dimensions presented on the analytics/usage page | P1 | |
+| A6.8 | P0-A home (footer)* | home-ready | A+D | Only Resend's own published status/uptime/region labels if present; prototype 99.99% mock is not a claim (no status-page flow in B3, F) | N/A | |
+
+### E-A7. Marketing extensions (presence/absence only)
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A7.1 | P0-A home, pricing | home-ready, pricing-ready | A+D+SS | Nav and pricing feature lists either show a broadcast/campaign product or record its absence; prototype extension either way | N/A | |
+| A7.2 | P0-A home, pricing; P0-B docs index* | home-ready, pricing-ready, docs-home-ready* | A+D | Nav/docs/pricing either show an automations/workflows surface or record its absence | N/A | |
+| A7.3 | P0-A home, pricing; P0-B docs index* | home-ready, pricing-ready, docs-home-ready* | A+D | Nav/docs either show contacts/audiences/segments surface or record its absence | N/A | |
+| A7.4 | P0-A home, pricing; P0-B docs index* | home-ready, pricing-ready, docs-home-ready* | A+D | Feature lists either show signup forms/pop-ups/hosted pages or record their absence | N/A | |
+| A7.5 | P0-B docs index* | docs-home-ready* | A+D | Docs/nav either show an editor/builder product surface or record its absence | N/A | |
+| A7.6 | P0-B docs/templates*, P0-A pricing | docs-templates-ready*, pricing-ready | A+D+SS | Template library existence and category labels if present, or absence recorded; a P1-only gallery would be a residual | N/A | |
+| A7.7 | P0-A home | home-ready | A+D+SS | Landing hero positioning copy verbatim; the prototype MailerLite/Brevo positioning is not itself a Resend claim | N/A | |
+
+### E-A8. Pricing, limits, UI surface at 2912
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A8.1 | P0-A pricing | goto-pricing, pricing-ready | A+D+SS | Free tier existence with every price/limit number on the page captured verbatim | NOW | |
+| A8.2 | P0-A pricing | pricing-ready | A+D+SS | Plan names, included-email allowances, and overage pricing (fills the prototype's absent numbers) | NOW | |
+| A8.3 | P0-B docs/send, docs/limits* | docs-send-ready*, docs-errors-ready* | A+D | Published API rate limits, max recipients, and attachment/size limits with all numbers verbatim | NOW | |
+| A8.4 | P0-A home | home-ready | A+D+SS | Marketing nav section names verbatim; app sidebar names are the P1 residual answered under B7.1 | NOW | |
+| A8.5 | P0-A home (footer)* | home-ready | A+D | Footer status link/label if present; a dedicated status page has no B3 flow (F) | NOW | |
+
+### E-A9. Delta 6b46b50 to 2912644
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| A9.1 | — | — | — | Nothing to capture: prototype rebrand is not a Resend claim | N/A | |
+| A9.2 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether Resend supports an idempotency header (gap check despite its removal at 2912; replay behaviour needs a send go-ahead, F) | NOW | |
+| A9.3 | — | — | — | Nothing to capture directly: snippet-surface churn, covered indirectly by A1/A3/A7 rows | N/A | |
+| A9.4 | — | — | — | Nothing to capture directly: component-to-section template churn, covered by A1.10/A7.6 | N/A | |
+| A9.5 | — | — | — | Nothing to capture: rebrand-only server/test string changes in range | N/A | |
+
+### E-A10. Explicit non-claims at 2912 (negative-space probes)
+
+Numbered here only so B1/B3 can tick them; these are probes, not prototype
+claims, and are counted separately from the 102 claim rows in section F.
+Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
+
+| # | Probe | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|---|
+| A10.1 | cc/bcc/replyTo fields | P0-B docs/send | docs-send-ready* | A+D | Send schema field list includes or omits cc, bcc, replyTo | NOW | |
+| A10.2 | attachments | P0-B docs/send | docs-send-ready* | A+D | Send schema/docs state attachment support and any size limit, or omit it | NOW | |
+| A10.3 | custom headers/tags | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits headers/tags fields | NOW | |
+| A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | |
+| A10.5 | batch sending | P0-B docs/send, docs index* | docs-send-ready*, docs-home-ready* | A+D, NET | Docs/API reference shows a batch endpoint or product surface, or records its absence | NOW | |
+| A10.6 | receiving / inbound | P0-B docs index* | docs-home-ready* | A+D | Docs nav/index shows a receiving/inbound product or records its absence | NOW | |
+| A10.7 | webhook signing verification | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs describe payload signing and how receivers verify it, or omit it | NOW | |
+| A10.8 | API-key scopes / key UI | P1 api-keys, docs/auth* | p1-api-keys-ready, docs-auth-ready* | A+D+SS | Scopes/key UI visible in dashboard (P1); any scopes stated in docs are a NOW sub-check | P1 | |
+| A10.9 | domain deletion | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Delete/remove control visible on domain detail if present (not exercised under read-only P1) | P1 | |
+| A10.10 | webhook endpoint CRUD | P1 webhooks* | p1-webhooks-ready, p1-webhook-create-ready | A+D+SS | Create/edit/delete controls visible on webhooks pages (not exercised under read-only P1) | P1 | |
+| A10.11 | pricing tiers | P0-A pricing | pricing-ready | A+D+SS | Every plan tier and price captured verbatim | NOW | |
+| A10.12 | quotas | P0-A pricing; P1 usage residual* | pricing-ready, p1-usage-ready | A+D+SS | Quota numbers per plan on pricing; in-account quota display is the P1 residual (B6.1) | NOW | |
+| A10.13 | rate limits | P0-B docs/limits*, pricing | docs-errors-ready*, pricing-ready | A+D | Published rate-limit numbers in docs/pricing, or their absence recorded | NOW | |
+
+### E-B1. Locked contracts
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B1.1 | P1 email detail* | p1-email-detail-ready | A+D+SS | Email detail lifecycle/status vocabulary and plain-language labels, compared against the prototype 9-value set | P1 | |
+| B1.2 | P1 domains | p1-domains-ready | A+D+SS | Domain status set shown (pending/verified/failed or actual set) | P1 | |
+| B1.3 | P1 email detail* | p1-email-detail-ready | A+D+SS, NET | Per-message timeline event labels and order shown in detail view | P1 | |
+| B1.4 | P1 email detail*; P0-B docs/send | p1-email-detail-ready, docs-send-ready* | A+D, NET | Customer-exposed message fields in detail/docs schema vs operator-internal fields (node/queue ids not customer fields) | P1 | |
+| B1.5 | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Whole DNS table for a test domain: record types, purposes, hosts, values, verified flags | P1 | |
+| B1.6 | P1 domains, domain detail* | p1-domains-ready, p1-domain-detail-ready | A+D+SS | Domain fields exposed in list/detail (region default assertion sits in B3.1) | P1 | |
+| B1.7 | P1 api-keys | p1-api-keys-ready | A+D+SS | Scope names and default, prefix display, last-used column, revoked-state behaviour | P1 | |
+| B1.8 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential summary field set as presented to customers | P1 | |
+| B1.9 | P1 webhooks* | p1-webhooks-ready, p1-webhook-deliveries-ready* | A+D+SS | Signing-secret handling/prefix, enable-disable control, delivery log fields (status/attempt/replayed), replay control visibility | P1 | |
+| B1.10 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Authoritative subscribable event list from docs, resolving the A6.1/B1.3/B1.10 three-way prototype conflict; dashboard subscription UI is the P1 residual | NOW | |
+| B1.11 | P1 suppressions* | p1-suppressions-ready | A+D+SS | Suppression reasons presented and whether any policy-version concept is customer-visible | P1 | |
+| B1.12 | P1 usage* | p1-usage-ready | A+D+SS | Usage page: period label, quota display, billable-recipient definition (per recipient vs per email) | P1 | |
+| B1.13 | P1 settings*; P0-B docs/auth* | p1-settings-ready, docs-auth-ready* | A+D+SS | Org/project/role names and switcher presence in dashboard; docs sub-check: no tenant headers in API auth docs (Bearer key carries tenancy) | P1 | |
+
+### E-B2. Email sending API
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B2.1 | P0-B docs/send | docs-send-ready* | A+D | Field-limit numbers verbatim (recipient count, subject length, body size, html/text required-ness) | NOW | |
+| B2.2 | P0-B docs/send | docs-send-ready* | A+D | Complete accepted send-field list; any Resend field absent from the prototype closed list recorded as a gap | NOW | |
+| B2.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state unverified-sender behaviour and error code/shape (live 403 probe needs a send go-ahead, F) | NOW | |
+| B2.4 | P0-B docs/send | docs-send-ready* | A+D | Docs state idempotency support: header name, replay status code, retention window if given | NOW | |
+| B2.5 | P0-B docs/send* | docs-send-ready* | A+D | Docs state suppressed-recipient behaviour (error vs silent drop); dashboard suppression surface is the P1 residual (B1.11/B6.2) | NOW | |
+| B2.6 | P0-B docs/send* | docs-send-ready* | A+D | Test-mode local-part names verbatim, including whether a deferred simulation exists (cf. A5.2) | NOW | |
+| B2.7 | P1 email detail* | p1-email-detail-ready | A+D+SS | Timeline label sequence on a sent message (queued, accepted, terminal outcome or actual labels/order) | P1 | |
+| B2.8 | P1 emails*; P0-B docs/send | p1-emails-ready, docs-send-ready* | A+D+SS, NET | Filter/search behaviour in dashboard emails (status filter, id/subject/recipient search); docs list-endpoint params are a NOW sub-check | P1 | |
+| B2.9 | P0-B docs/send | docs-send-ready* | A+D, NET | Retrieve-single-email endpoint existence and response shape in docs | NOW | |
+| B2.10 | P0-B docs/errors* | docs-errors-ready* | A+D | Error envelope format verbatim (error/details fields or actual shape) | NOW | |
+
+### E-B3. Domains API
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B3.1 | P1 domain add* | p1-domain-add-ready | A+D+SS | Add-domain form: required fields and whether a region choice (or default) is presented; form opened only under read-only P1 | P1 | |
+| B3.2 | P1 domain add* | p1-domain-add-ready | A+D+SS | Duplicate-domain handling copy if visible pre-submit; the 409 behaviour itself needs a submit go-ahead (F) | P1 | |
+| B3.3 | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Exact record set Resend issues for a new/test domain: types, hostnames, value patterns, SPF merge guidance, DMARC issuance, return-path record | P1 | |
+| B3.4 | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Verify mechanism presented (manual button vs automatic check), per-record status updates, failure states; flipping state needs a write go-ahead | P1 | |
+| B3.5 | P1 domains (incidental) | p1-domains-ready | A+D | Only if the domains page exposes region/node info to customers; assigned-node binding is prototype-internal | N/A | |
+
+### E-B4. Credentials API
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B4.1 | P1 api-key create* | p1-api-key-create-ready | A+D+SS | Create form: secret format/prefix presentation and show-once warning copy, scope picker (form opened only; issuance needs a create go-ahead, F) | P1 | |
+| B4.2 | P1 api-keys | p1-api-keys-ready | A+D+SS | List columns (prefix, last-used, revoked state) and revoke-vs-delete semantics as presented; no revoke exercised read-only | P1 | |
+| B4.3 | P1 smtp-creds* | p1-smtp-creds-ready, p1-smtp-cred-create-ready* | A+D+SS | SMTP credential create presentation: label field, username shape, host/port, show-once password copy (cf. A3.2/A3.3) | P1 | |
+| B4.4 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential list/revoke UI symmetric to API keys, as presented | P1 | |
+
+### E-B5. Webhooks API
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B5.1 | P1 webhook create* | p1-webhook-create-ready | A+D+SS | Create form: URL and events fields, signing-secret presentation copy; signing scheme name is a docs sub-check (A10.7) | P1 | |
+| B5.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs state any webhook URL restrictions/validation copy; form-level validation is a P1 residual on the create form | NOW | |
+| B5.3 | P1 webhooks* | p1-webhooks-ready, p1-webhook-deliveries-ready* | A+D+SS, NET | Endpoint list plus delivery-history surface (how many deliveries, which fields) | P1 | |
+| B5.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS | Send-test-event control existence and exact label; exercising it is a write action excluded by read-only P1 (F) | P1 | |
+| B5.5 | P1 webhook deliveries* | p1-webhook-deliveries-ready* | A+D+SS | Replay/resend control existence and copy on delivery detail; exercising it is excluded by read-only P1 (F) | P1 | |
+
+### E-B6. Usage, suppressions, health, operator
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B6.1 | P1 usage*; P0-A pricing sub-check | p1-usage-ready, pricing-ready | A+D+SS | Usage summary as presented in-account (quota, billable definition, series); quota numbers per plan are the NOW sub-check on pricing (cf. A8.2; prototype 100,000 is a placeholder) | P1 | |
+| B6.2 | P1 suppressions* | p1-suppressions-ready | A+D+SS | Suppression list fields, search behaviour, and manual add/remove controls as presented | P1 | |
+| B6.3 | — (status page has no B3 flow)* | — | — | Nothing direct: prototype health/auth-me mocks are not Resend claims; tenant half is answered under B1.13, status half under A6.8/A8.5 if a status page is ever captured | N/A | |
+| B6.4 | — | — | — | Nothing to capture: fleet/drain operator surface is BetterSMTP-internal, explicitly not a Resend claim | N/A | |
+| B6.5 | — | — | — | Nothing to capture: local-sink root/404 shape is not a Resend claim (API base behaviour only if docs state one, via B2.9) | N/A | |
+
+### E-B7. Dashboard UI surface
+
+| # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
+|---|---|---|---|---|---|---|
+| B7.1 | P1 app chrome* | p1-emails-ready | A+D+SS | Logged-in app sidebar: exact page names and order (the captured sidebar DOM on the first authenticated step answers this; replaces marketing-nav A8.4) | P1 | |
+| B7.2 | P1 app chrome* | p1-emails-ready (switchers); per-page list steps (CTAs) | A+D+SS | Org/project switcher presence in chrome, and each list page primary CTA label (send test email / add domain / create API key / add endpoint or actual labels) | P1 | |
+| B7.3 | P1 usage*, suppressions* | p1-usage-ready, p1-suppressions-ready | A+D+SS | Usage layout/labels: KPI tiles, quota bar, chart, suppression table with search (cf. A6.5-A6.7/B6.1) | P1 | |
+| B7.4 | — | — | — | Nothing to capture: demo seed values are not claims; equivalent Resend fields/states are covered by B3.3/B1.11 | N/A | |
+
+## F. Mapping summary and plan gaps for B3
+
+### F1. Row counts by category
+
+Claim rows are the 102 Matrix A/B rows. A10 probes (13) are counted
+separately; they are negative-space checks, not prototype claims.
+
+| Group | Rows | NOW (public) | P1 (blocked on test account) | N/A (prototype extension) |
+|---|---|---|---|---|
+| A1 | 10 | 7 | 2 | 1 |
+| A2 | 4 | 3 | 1 | 0 |
+| A3 | 3 | 2 | 1 | 0 |
+| A4 | 10 | 3 | 7 | 0 |
+| A5 | 4 | 1 | 3 | 0 |
+| A6 | 8 | 3 | 4 | 1 |
+| A7 | 7 | 0 | 0 | 7 |
+| A8 | 5 | 5 | 0 | 0 |
+| A9 | 5 | 1 | 0 | 4 |
+| **Matrix A subtotal** | **56** | **25** | **18** | **13** |
+| B1 | 13 | 1 | 12 | 0 |
+| B2 | 10 | 8 | 2 | 0 |
+| B3 | 5 | 0 | 4 | 1 |
+| B4 | 4 | 0 | 4 | 0 |
+| B5 | 5 | 1 | 4 | 0 |
+| B6 | 5 | 0 | 2 | 3 |
+| B7 | 4 | 0 | 3 | 1 |
+| **Matrix B subtotal** | **46** | **10** | **31** | **5** |
+| **Claim rows total** | **102** | **35** | **49** | **18** |
+| A10 probes (separate) | 13 | 10 | 3 | 0 |
+| **All mapped rows** | **115** | **45** | **52** | **18** |
+
+### F2. Claims B3's plan cannot answer as written (gaps for B3 to fix)
+
+- **G1. step_ids exist only for P0-A.** B3 section 3's example JSON names
+  `home-ready`, `goto-pricing`, `pricing-ready`; every other step_id in
+  section E is B2-planned. B1/B3 must adopt the exact strings before run 1
+  (identical step_ids are required for rerun comparison, B3 sections 3/7).
+  P0-B destinations additionally stay provisional until P0-A link evidence
+  confirms exact docs paths, per B3's own do-not-guess rule.
+- **G2. P0-B page list is thinner than the matrix.** B3 names docs home,
+  a getting-started/send-email page, and an API-keys-or-domains reference
+  page. No step exists yet for: webhooks docs (A6.1-A6.3, B1.10, B5.2,
+  A10.7), SMTP docs (A3.1, A3.2), errors/limits reference (A1.5, A8.3,
+  B2.10, A10.13), templates docs (A1.10, A7.6), a standalone auth section
+  (A2.1, A2.2; may live on the send page, unknown until recon), or a
+  domains reference beyond the dashboard (A4.5, A4.9, A4.10). Rows marked
+  `*` in section E need B3 to extend P0-B from docs-home link evidence.
+- **G3. P1 page list is thinner than the matrix.** B3's P1 names emails
+  list, domains list, API keys list, and account/settings. Not named:
+  email detail/timeline (A1.8, A5.1, B1.1, B1.3, B1.4, B2.7), domain
+  detail and add-domain flow (A4.3, A4.4, A4.6-A4.8, B1.5, B1.6, B3.1-B3.4,
+  A10.9), API-key create form (A2.3, B1.7, B4.1), SMTP credentials page
+  and create form (A3.3, B1.8, B4.3, B4.4), webhooks pages including create
+  and deliveries (A6.4, B1.9, B5.1, B5.3-B5.5, A10.10), usage/metrics page
+  (A6.5-A6.7, B1.12, B6.1, B7.3), suppressions page (A5.3, B1.11, B6.2), and
+  team/roles detail in settings (B1.13). Sidebar/switcher chrome (B7.1,
+  B7.2) rides on every P1 step's DOM; B3 should state that explicitly.
+- **G4. Read-only P1 cannot exercise write behaviour.** B3's P1 forbids
+  send/create/delete/rotate without Pete's go-ahead in that turn, so even
+  with a test account the following can only be observed as controls/copy,
+  not behaviour: show-once secret values (A2.3, A3.3, B4.1, B4.3, B5.1),
+  revoke/delete (A10.8-A10.10, B4.2, B4.4), domain-add submit, duplicate
+  409, and verify flip (A4.8, B3.2, B3.4), webhook test and replay
+  (B5.4, B5.5), and real sends including invalid-recipient, unverified
+  sender, suppressed recipient, test-mode addresses, and idempotent
+  replay probes (A1.5, A5.2, B2.3-B2.6). B3.3's exact issued record set is
+  answerable from an existing test domain's detail page; records issued
+  only at creation may need the submit in G4. Behavioural verdicts on
+  these rows need a separate Pete approval beyond providing the account,
+  and may otherwise land as PARTIAL (docs/UI copy only).
+- **G5. Origin and deep-link unknowns.** Per B3 section 6, `request` steps
+  and storage seeds bind to the `start_url` origin. If the app origin
+  differs from the marketing/docs origin, P1 may need separate scenario
+  files per origin (B3 already derives the P1 start URL from P0-C's final
+  URL). Detail steps in section E (email/domain/webhook delivery) assume
+  run-1 list pages expose clickable rows; selectors and destinations come
+  from that recon, step_ids should not.
+- **G6. Login ceiling.** P0-C answers A2.4 only up to the wall. If P1 login
+  hits email verification, captcha/2FA, or SSO (B3 section 6), all 49 P1
+  claim rows plus 3 P1 probes stay blocked. The P0 bot-check fallback
+  (connect mode against a manually verified browser) may also change what
+  run 1 produces; freeze the step_id list after recon and before the
+  evidence run used for verdicts.
+- **G7. No status page flow.** A6.8/B6.3 are N/A regardless, and A8.5's
+  footer label is reachable from `home-ready`. Capturing a dedicated
+  status page (possibly a separate origin needing its own scenario) is
+  optional; B3 should either add it or record it as out of scope.
+- **G8. Absence verdicts need schema completeness.** ABSENT/REFUTED calls
+  on field-absence rows (A1.10, B2.2, A10.1-A10.5) are only as strong as
+  the captured docs schema: large pages need the paged text inspection in
+  B3 section 5 plus the completeness/`limitations` check in section 4
+  before ticking. A truncated capture cannot support an absence verdict.
+
+What the plan can answer once G1-G3 page/step extensions are adopted: all
+35 NOW claim rows and 10 NOW probes from public pages, and the 49 P1 claim
+rows plus 3 P1 probes once Pete provides the test account (subject to G4
+approvals for behavioural verdicts). The 18 N/A rows need no capture.
+
 
