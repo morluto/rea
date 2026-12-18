@@ -278,8 +278,17 @@ MCP. Those tests exercise a portable reader without starting a JADX process.
 For x64, select `verify_x64` in the same workflow. Linux and Windows Server
 run `npm run verify:android` against the pinned APK and engine. The Windows
 job uses the matching native controls built and verified from the same
-revision on Linux. Both options install locked npm dependencies only on
-the selected architectures. Leave both off for the metadata checks alone.
+revision on Linux.
+
+For Intel macOS and Windows 11 Arm with x64 Node, select
+`verify_additional_x64`. The Windows runner uses its native arm64 JDK 21
+and runs x64 Node with the verified x64 helper. This exercises Windows'
+x64 emulation. Native arm64 Node still takes the APK signature path above.
+Selecting this option alone runs just these two hosts and the Windows
+cross-build.
+
+The workflow installs locked npm dependencies only for selected application
+checks. Leave all options off for the original five metadata checks alone.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
