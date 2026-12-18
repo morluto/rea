@@ -596,6 +596,7 @@
 * **mcp:** point unbound tool recovery to provider candidates ([#19711](https://github.com/morluto/rea/issues/19711)) ([1474a85](https://github.com/morluto/rea/commit/1474a850e2265e42134ff966256a3d029ebf02ea))
 * **mcp:** preserve complete startup diagnostics across stderr chunk boundaries ([#19923](https://github.com/morluto/rea/issues/19923)) ([175c8e9](https://github.com/morluto/rea/commit/175c8e936aceca41b18d306e8aa31e73d4ab3528))
 * **mcp:** preserve field diagnostics without parsing SDK message paths ([#19722](https://github.com/morluto/rea/issues/19722)) ([03c7250](https://github.com/morluto/rea/commit/03c7250fe0bb667159339ad8174c355b15171269))
+* **mcp:** preserve omitted workflow parameters in Evidence ([#20904](https://github.com/morluto/rea/issues/20904)) ([6a77826](https://github.com/morluto/rea/commit/6a77826c37d8ca5f84001087100a4f7854fca2c1))
 * **mcp:** prevent transport startup after outer owner cancellation ([#19784](https://github.com/morluto/rea/issues/19784)) ([4018cf7](https://github.com/morluto/rea/commit/4018cf732f64599c8cc5431848fc001c74c5c413))
 * **mcp:** reject malformed percent-encoded evidence resource URIs ([#20320](https://github.com/morluto/rea/issues/20320)) ([99358c3](https://github.com/morluto/rea/commit/99358c35e225fc68758c7cbff992ea0ac28392db))
 * **mcp:** reject outstanding sends when the owned process exits ([#19941](https://github.com/morluto/rea/issues/19941)) ([601a723](https://github.com/morluto/rea/commit/601a72366fa547d89fa3640bcc241a9cdadea54d))
