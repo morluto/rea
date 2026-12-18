@@ -1259,6 +1259,8 @@
 
 - Report invalid UTF-8 in Debian package control files and retain metadata from readable sibling files. [#20624](https://github.com/morluto/rea/pull/20624). Thanks @2SinceJuly.
 
+- Identify incomplete gzip and Zstandard streams inside Debian packages as truncated and retain the observed package members. [#20947](https://github.com/morluto/rea/pull/20947). Thanks @2SinceJuly.
+
 - Report case mismatches for VSIX entry points selected by a nested `package.json`. [#20641](https://github.com/morluto/rea/pull/20641). Thanks @2SinceJuly.
 
 - Count a single VS Code extension configuration or keybinding as one contribution in VSIX reports. [#20750](https://github.com/morluto/rea/pull/20750). Thanks @Anurag-5ingh.

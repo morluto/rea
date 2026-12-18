@@ -1,4 +1,5 @@
 import { throwIfCancelled } from "../domain/throwIfCancelled.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
@@ -714,35 +715,17 @@ const expandArchive = async (
     }
     return decoded.value;
   }
-  if (compression === "gzip") {
+  if (compression === "gzip" || compression === "zstd") {
+    const format = compression === "gzip" ? "gzip" : "Zstandard";
     try {
-      return gunzipSync(member.bytes, { maxOutputLength: limit });
+      return compression === "gzip"
+        ? gunzipSync(member.bytes, { maxOutputLength: limit })
+        : zstdDecompressSync(member.bytes, {
+            maxOutputLength: Math.max(1, limit),
+            params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
+          });
     } catch (cause: unknown) {
-      const code = (cause as { readonly code?: unknown }).code;
-      if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
-      if (code === "Z_BUF_ERROR")
-        throw new DebPackageFormatFailure(
-          "truncated",
-          `${member.name} is a truncated gzip stream.`,
-          undefined,
-          { cause },
-        );
-      throw new DebPackageFormatFailure(
-        "malformed",
-        `${member.name} is not a readable gzip stream.`,
-        undefined,
-        { cause },
-      );
-    }
-  }
-  if (compression === "zstd") {
-    try {
-      return zstdDecompressSync(member.bytes, {
-        maxOutputLength: Math.max(1, limit),
-        params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
-      });
-    } catch (cause: unknown) {
-      const code = (cause as { readonly code?: unknown }).code;
+      const code = reportedSystemCode(cause);
       if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
       if (code === "ZSTD_error_frameParameter_windowTooLarge")
         throw new DebPackageAllowanceFailure(
@@ -752,16 +735,12 @@ const expandArchive = async (
           undefined,
           { cause },
         );
-      if (code === "Z_BUF_ERROR")
-        throw new DebPackageFormatFailure(
-          "truncated",
-          `${member.name} is a truncated Zstandard stream.`,
-          undefined,
-          { cause },
-        );
+      const truncated = code === "Z_BUF_ERROR";
       throw new DebPackageFormatFailure(
-        "malformed",
-        `${member.name} is not a readable Zstandard stream.`,
+        truncated ? "truncated" : "malformed",
+        truncated
+          ? `${member.name} is a truncated ${format} stream.`
+          : `${member.name} is not a readable ${format} stream.`,
         undefined,
         { cause },
       );
