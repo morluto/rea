@@ -223,6 +223,35 @@ it("accounts for a nested page envelope without adding top-level items", () => {
   ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
 });
 
+it("retains the first oversized match without replaying the page", () => {
+  const visited: number[] = [];
+  const projected: number[] = [];
+  const big = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const page = selectByteBoundedViewRowsWithSingleRowFallback(
+    [0, 1, 2, 3, 4, 5],
+    { offset: 1, limit: 3 },
+    {
+      candidateIndices: new Set([5, 3, 2, 1]),
+      matches: (row) => {
+        visited.push(row);
+        return row !== 2;
+      },
+      project: (row) => {
+        projected.push(row);
+        return { row, big };
+      },
+    },
+    owner,
+  );
+  expect(page).toEqual({
+    rows: [{ row: 3, big }],
+    total: 3,
+    byte_limited: true,
+  });
+  expect(visited).toEqual([1, 2, 3, 5]);
+  expect(projected).toEqual([3]);
+});
+
 it("retains the oversized-final-row flag only in contracts that expose it", () => {
   const rows = ["x".repeat(ANALYSIS_VIEW_PAGE_BYTES)];
   const view = { offset: 0, limit: 2 };
