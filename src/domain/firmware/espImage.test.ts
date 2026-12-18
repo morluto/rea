@@ -1096,7 +1096,7 @@ describe("ESP8266 image integrity and refusals", () => {
       esp8266ImageOf({ segments: [], segmentCount: 17 }),
       "malformed",
     ],
-    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "malformed"],
+    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "truncated"],
   ] as const)("refuses %s", (_name, bytes, kind) => {
     expect(decodeEsp8266(bytes)).toMatchObject({ ok: false, error: { kind } });
   });
@@ -1109,9 +1109,18 @@ describe("ESP8266 image integrity and refusals", () => {
     expect(admitEsp8266ImageHeader(ESP8266, 7)).toMatchObject({
       ok: false,
       error: {
-        kind: "malformed",
+        kind: "truncated",
         message: "ESP8266 image header needs 8 bytes; the file holds 7",
+        extent: { availableBytes: 7, requiredBytes: 8 },
       },
+    });
+    expect(admitEsp8266ImageHeader(ESP8266, 0)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(admitEsp8266ImageHeader(pattern(7, 0x5a), 7)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
     });
   });
 });
