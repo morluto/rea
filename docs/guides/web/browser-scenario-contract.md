@@ -198,7 +198,10 @@ also does not assert that the page's background work has finished.
 The browser boundary is part of the contract. Launch mode requires a
 caller-selected executable and always uses a provider-owned temporary profile
 that is closed and deleted during cleanup. Connect mode accepts only an
-explicit-port loopback CDP endpoint. The Playwright driver preserves this
+explicit-port loopback CDP endpoint: HTTP discovery such as
+`http://127.0.0.1:9222`, or a browser socket such as
+`ws://127.0.0.1:9222/devtools/browser/<id>`, which Evidence records with its
+`<id>` redacted. The Playwright driver preserves this
 distinction: it closes and deletes provider-owned profiles, but only disconnects
 from an external CDP browser. Real-browser verification checks both outcomes and
 confirms that an attached external browser remains alive.
@@ -234,10 +237,13 @@ be starting in an orphaned browser and is kept, as is any profile whose lock or
 marker inspection fails or is unprovable. Hosts that cannot read a start
 identity keep their profiles. The reclamation sweep is time-bounded and best
 effort, and a named pipe or oversized marker cannot hold up the caller's launch.
+Cancellation stops the sweep only before its first profile mutation; once a
+removal starts, its cleanup owner is retained so the caller can join it.
 Playwright artifacts directories cannot be attributed this way and can still be
-left behind after abrupt termination. Playwright 1.58.2 can also leave an
-artifacts directory when launch preparation fails before a browser process
-exists, such as for a missing executable. POSIX wrappers can request awaited
+left behind after abrupt termination. REA supplies an artifacts directory
+inside the owned launch profile. When no artifacts directory is supplied,
+Playwright 1.65.2 can leave its default directory after a launch preparation
+failure, such as a missing executable. POSIX wrappers can request awaited
 cancellation with `SIGINT` or `SIGTERM`; Windows process termination is not an
 equivalent graceful-cancellation channel. Do not identify owned artifacts by
 directory prefix or creation time alone. See
@@ -270,6 +276,14 @@ cookie or local storage value from the page, and request steps and `goto`
 destinations can send [saved values](#saved-values). Raw URL userinfo credentials are rejected.
 Captured credential-header
 values are not retained, and declared secret values are redacted automatically.
+A literal `Authorization` header value or cookie seed is a transport credential,
+so it is redacted the same way: Evidence parameters and the scenario digest
+record `[REDACTED:literal:<step_id>.authorization]` or
+`[REDACTED:literal:storage.cookies.<index>]`, and captured content that echoes
+the value is redacted with that marker. Set `retain_literal_credentials: true`
+to keep such literals in Evidence as written, for example a disposable test
+token. Other literal values are ordinary evidence; secrecy is not inferred from
+names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
 storage value still needs a declaration. Ordinary query values

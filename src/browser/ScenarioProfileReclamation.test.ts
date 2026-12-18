@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   readdir,
+  readFile,
   readlink,
   rm,
   symlink,
@@ -13,6 +14,8 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import type { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 import { readWithoutFifoWriter } from "../../tests/fixtures/fifoInput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -544,3 +547,68 @@ it.skipIf(process.platform === "win32")(
     await expect(existing(path)).resolves.toBe(true);
   },
 );
+
+it("stops before the first mutation when cancellation arrives during the owner check", async () => {
+  const root = await createTestTempDirectory(
+    "rea-scenario-cancel-before-mutation-",
+  );
+  const path = await profileDirectory(root, "cancelled-before-mutation");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+  const before = (await readdir(path)).sort();
+  const controller = new AbortController();
+  const identityGate = phaseGate<void, ScenarioOwnerIdentityObservation>();
+  const leases: AnalysisCleanupLease[] = [];
+  const pending = reclaim(root, {
+    signal: controller.signal,
+    isProcessAlive: () => false,
+    observeIdentity: () => identityGate.hold(),
+    retainCleanup: (lease) => leases.push(lease),
+  });
+
+  await identityGate.reached(pending, "owner identity");
+  controller.abort();
+  identityGate.release({ state: "gone" });
+  const result = await pending;
+
+  expect(result).toEqual({ reclaimed: [], skipped: [] });
+  expect(leases).toEqual([]);
+  expect((await readdir(path)).sort()).toEqual(before);
+  await expect(existing(path)).resolves.toBe(true);
+});
+
+it("retains a cleanup owner for a removal that started before cancellation", async () => {
+  const root = await createTestTempDirectory(
+    "rea-scenario-cancel-during-removal-",
+  );
+  const path = await profileDirectory(root, "cancelled-during-removal");
+  await writeOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+  const controller = new AbortController();
+  const renameGate = phaseGate();
+  const leases: AnalysisCleanupLease[] = [];
+  const pending = reclaim(root, {
+    signal: controller.signal,
+    isProcessAlive: () => false,
+    beforeRename: async () => {
+      await renameGate.hold();
+    },
+    retainCleanup: (lease) => leases.push(lease),
+  });
+
+  await renameGate.reached(pending, "before rename");
+  expect(leases).toHaveLength(1);
+  expect(leases[0]!.cleanupResources).toEqual(["browser_profile"]);
+  const owner = JSON.parse(
+    await readFile(join(path, SCENARIO_PROFILE_OWNER_FILE), "utf8"),
+  ) as { reclaiming?: boolean };
+  expect(owner.reclaiming).toBe(true);
+  controller.abort();
+  renameGate.release();
+
+  await expect(leases[0]!.release()).resolves.toBeUndefined();
+  const result = await pending;
+  expect(result).toEqual({ reclaimed: [path], skipped: [] });
+  await expect(existing(path)).resolves.toBe(false);
+  expect(leases[0]!.released).toBe(true);
+});

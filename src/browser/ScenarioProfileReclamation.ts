@@ -13,6 +13,7 @@ import { hostname as osHostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { AnalysisCleanupLease } from "../resources/index.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
@@ -443,6 +444,8 @@ export const reclaimStaleScenarioProfiles = async (
     readonly observeHost?: () => Promise<string | undefined>;
     readonly singletonFileSystem?: SingletonFileSystem;
     readonly retainFailedClose?: (owner: FailedCloseOwner) => void;
+    /** Retain the cleanup owner that joins a removal after the sweep mutates. */
+    readonly retainCleanup?: (lease: AnalysisCleanupLease) => void;
     readonly removeEntry?: (path: string) => Promise<void>;
     readonly beforeRename?: (path: string) => Promise<void>;
   } = {},
@@ -480,143 +483,171 @@ export const reclaimStaleScenarioProfiles = async (
   }
   const reclaimed: string[] = [];
   const skipped: Array<{ path: string; reason: string }> = [];
+  let removalLease: AnalysisCleanupLease | undefined;
+  let finishRemoval: (() => void) | undefined;
+  const beginRemoval = (): void => {
+    if (removalLease !== undefined) return;
+    let settle!: () => void;
+    const removalDone = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    finishRemoval = settle;
+    removalLease = new AnalysisCleanupLease(
+      () => removalDone,
+      ["browser_profile"],
+    );
+    options.retainCleanup?.(removalLease);
+  };
+  const cancellationRequested = (): boolean => options.signal?.aborted === true;
   let entries: Dirent[];
   try {
     entries = await readdir(root, { withFileTypes: true });
   } catch {
     return { reclaimed, skipped };
   }
-  for (const entry of entries) {
-    if (options.signal?.aborted === true) break;
-    if (!entry.name.startsWith(SCENARIO_PROFILE_PREFIX)) continue;
-    // A symlink is never a directory REA owns, even when it resolves to one.
-    if (!entry.isDirectory()) continue;
-    const path = join(root, entry.name);
-    const currentUid = process.getuid?.();
-    let verified: Stats;
-    try {
-      verified = await lstat(path);
-    } catch {
-      continue;
-    }
-    // Bind deletion to this exact directory, never to a path another local
-    // user could swap for a symlink into REA's or another user's files.
-    if (
-      currentUid === undefined ||
-      !verified.isDirectory() ||
-      verified.uid !== currentUid
-    ) {
-      skipped.push({ path, reason: "owner directory unproven" });
-      continue;
-    }
-    const owner = await readScenarioProfileOwner(
-      path,
-      options.retainFailedClose,
-    );
-    if (owner === undefined) {
-      skipped.push({ path, reason: "no owner marker" });
-      continue;
-    }
-    if (
-      currentHostIdentity === undefined ||
-      owner.host_identity !== currentHostIdentity
-    ) {
-      skipped.push({ path, reason: "owner host unknown" });
-      continue;
-    }
-    // A marker already in the reclaiming state passed these checks in an
-    // earlier sweep, so a missing singleton link cannot strand its remainder.
-    if (owner.reclaiming !== true) {
-      if (owner.start_identity === undefined) {
-        skipped.push({ path, reason: "owner identity unknown" });
-        continue;
-      }
-      let observed: ScenarioOwnerIdentityObservation;
+  try {
+    for (const entry of entries) {
+      if (cancellationRequested()) break;
+      if (!entry.name.startsWith(SCENARIO_PROFILE_PREFIX)) continue;
+      // A symlink is never a directory REA owns, even when it resolves to one.
+      if (!entry.isDirectory()) continue;
+      const path = join(root, entry.name);
+      const currentUid = process.getuid?.();
+      let verified: Stats;
       try {
-        observed = await observeIdentity(owner.pid);
+        verified = await lstat(path);
       } catch {
-        observed = { state: "unavailable" };
+        continue;
       }
-      if (observed.state === "unavailable") {
-        skipped.push({ path, reason: "owner identity unknown" });
+      // Bind deletion to this exact directory, never to a path another local
+      // user could swap for a symlink into REA's or another user's files.
+      if (
+        currentUid === undefined ||
+        !verified.isDirectory() ||
+        verified.uid !== currentUid
+      ) {
+        skipped.push({ path, reason: "owner directory unproven" });
+        continue;
+      }
+      const owner = await readScenarioProfileOwner(
+        path,
+        options.retainFailedClose,
+      );
+      if (owner === undefined) {
+        skipped.push({ path, reason: "no owner marker" });
         continue;
       }
       if (
-        observed.state === "readable" &&
-        observed.identity === owner.start_identity
+        currentHostIdentity === undefined ||
+        owner.host_identity !== currentHostIdentity
       ) {
-        skipped.push({ path, reason: "owner is live" });
+        skipped.push({ path, reason: "owner host unknown" });
         continue;
       }
-      if (
-        await profileLockIsHeld(
-          path,
-          isProcessAlive,
-          singletonFileSystem,
-          localHostname,
-        )
-      ) {
-        skipped.push({ path, reason: "profile lock is held" });
-        continue;
+      // A marker already in the reclaiming state passed these checks in an
+      // earlier sweep, so a missing singleton link cannot strand its remainder.
+      if (owner.reclaiming !== true) {
+        if (owner.start_identity === undefined) {
+          skipped.push({ path, reason: "owner identity unknown" });
+          continue;
+        }
+        let observed: ScenarioOwnerIdentityObservation;
+        try {
+          observed = await observeIdentity(owner.pid);
+        } catch {
+          observed = { state: "unavailable" };
+        }
+        if (observed.state === "unavailable") {
+          skipped.push({ path, reason: "owner identity unknown" });
+          continue;
+        }
+        if (
+          observed.state === "readable" &&
+          observed.identity === owner.start_identity
+        ) {
+          skipped.push({ path, reason: "owner is live" });
+          continue;
+        }
+        if (
+          await profileLockIsHeld(
+            path,
+            isProcessAlive,
+            singletonFileSystem,
+            localHostname,
+          )
+        ) {
+          skipped.push({ path, reason: "profile lock is held" });
+          continue;
+        }
+        // Cancellation may stop a sweep only before its first mutation. Once a
+        // removal starts, the retained cleanup owner must be able to join it.
+        if (cancellationRequested()) break;
+        beginRemoval();
+        if (!(await markProfileReclaiming(path, owner))) {
+          skipped.push({ path, reason: "removal failed" });
+          continue;
+        }
+      } else {
+        if (cancellationRequested()) break;
+        beginRemoval();
       }
-      if (!(await markProfileReclaiming(path, owner))) {
+      // Rename before recursive removal: if `rm` fails after deleting the
+      // marker, the quarantined directory still carries proof of ownership and
+      // a later sweep can retry instead of treating it as a foreign directory.
+      // Reuse an existing quarantine name so repeated failures cannot grow the
+      // component past the filesystem's name limit.
+      const quarantinedAlready = entry.name.includes(".reclaiming-");
+      const quarantine = quarantinedAlready
+        ? path
+        : join(root, `${entry.name}.reclaiming-${randomUUID()}`);
+      try {
+        await options.beforeRename?.(path);
+        if (!quarantinedAlready) await rename(path, quarantine);
+      } catch {
         skipped.push({ path, reason: "removal failed" });
         continue;
       }
-    }
-    // Rename before recursive removal: if `rm` fails after deleting the
-    // marker, the quarantined directory still carries proof of ownership and
-    // a later sweep can retry instead of treating it as a foreign directory.
-    // Reuse an existing quarantine name so repeated failures cannot grow the
-    // component past the filesystem's name limit.
-    const quarantinedAlready = entry.name.includes(".reclaiming-");
-    const quarantine = quarantinedAlready
-      ? path
-      : join(root, `${entry.name}.reclaiming-${randomUUID()}`);
-    try {
-      await options.beforeRename?.(path);
-      if (!quarantinedAlready) await rename(path, quarantine);
-    } catch {
-      skipped.push({ path, reason: "removal failed" });
-      continue;
-    }
-    let confirmed: Stats;
-    try {
-      confirmed = await lstat(quarantine);
-    } catch {
-      skipped.push({ path, reason: "owner directory unproven" });
-      continue;
-    }
-    // The quarantine name is observable and can be swapped after the rename.
-    // Only delete children when it still names the same owned directory.
-    if (
-      !confirmed.isDirectory() ||
-      confirmed.uid !== verified.uid ||
-      confirmed.dev !== verified.dev ||
-      confirmed.ino !== verified.ino
-    ) {
-      skipped.push({ path, reason: "owner directory unproven" });
-      continue;
-    }
-    try {
-      // Delete children first and the owner marker last. If any removal
-      // fails, the quarantined tree still carries proof of ownership so the
-      // next sweep retries instead of classifying it as unowned.
-      const removeEntry =
-        options.removeEntry ??
-        ((entry: string) =>
-          rm(entry, { recursive: true, force: true, maxRetries: 3 }));
-      const children = await readdir(quarantine);
-      for (const child of children) {
-        if (child === SCENARIO_PROFILE_OWNER_FILE) continue;
-        await removeEntry(join(quarantine, child));
+      let confirmed: Stats;
+      try {
+        confirmed = await lstat(quarantine);
+      } catch {
+        skipped.push({ path, reason: "owner directory unproven" });
+        continue;
       }
-      await removeEntry(join(quarantine, SCENARIO_PROFILE_OWNER_FILE));
-      await rmdir(quarantine);
-      reclaimed.push(path);
-    } catch {
-      skipped.push({ path, reason: "removal failed" });
+      // The quarantine name is observable and can be swapped after the rename.
+      // Only delete children when it still names the same owned directory.
+      if (
+        !confirmed.isDirectory() ||
+        confirmed.uid !== verified.uid ||
+        confirmed.dev !== verified.dev ||
+        confirmed.ino !== verified.ino
+      ) {
+        skipped.push({ path, reason: "owner directory unproven" });
+        continue;
+      }
+      try {
+        // Delete children first and the owner marker last. If any removal
+        // fails, the quarantined tree still carries proof of ownership so the
+        // next sweep retries instead of classifying it as unowned.
+        const removeEntry =
+          options.removeEntry ??
+          ((entry: string) =>
+            rm(entry, { recursive: true, force: true, maxRetries: 3 }));
+        const children = await readdir(quarantine);
+        for (const child of children) {
+          if (child === SCENARIO_PROFILE_OWNER_FILE) continue;
+          await removeEntry(join(quarantine, child));
+        }
+        await removeEntry(join(quarantine, SCENARIO_PROFILE_OWNER_FILE));
+        await rmdir(quarantine);
+        reclaimed.push(path);
+      } catch {
+        skipped.push({ path, reason: "removal failed" });
+      }
     }
+  } finally {
+    finishRemoval?.();
+    if (removalLease !== undefined) await removalLease.release();
   }
   return { reclaimed, skipped };
 };
