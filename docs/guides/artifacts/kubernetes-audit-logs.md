@@ -39,7 +39,15 @@ Each sampled request can retain its URI, verb, user, groups, source IPs, user
 agent, resource, namespace, object name and response code. Each entry in
 `stages` identifies the stage, response code and one-based source `line`.
 
-Use `source_range.offset` and `source_range.length` to read that line from
+The request's `response_code` is the first non-null code in file order.
+`response_code_line` identifies its source even if the four-stage sample
+later drops that line. For example, a repeated `ResponseStarted` on line 4
+can supply the first code (201) and then give up its slot to
+`ResponseComplete` on line 5 (500). The request still reports 201 from
+line 4. Check the terminal stage's own code for the outcome and use the
+original log to look up an omitted line.
+
+For a retained stage, use its `source_range.offset` and `source_range.length` to read the line from
 the same log. The offset counts bytes from zero, including skipped lines.
 The length includes any leading BOM, padding and the CR in CRLF. It excludes
 the LF delimiter. The inventory does not embed the line.
