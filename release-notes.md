@@ -346,6 +346,7 @@
 * **deb:** reject empty architecture restriction tokens and empty ar member names ([#20253](https://github.com/morluto/rea/issues/20253)) ([47b4f80](https://github.com/morluto/rea/commit/47b4f8085a0a1b759764e883af6d0e660f6d5244))
 * **deb:** report partial coverage for bytes after the tar end marker ([#19322](https://github.com/morluto/rea/issues/19322)) ([0133bb3](https://github.com/morluto/rea/commit/0133bb3aff8d44cf20e199fa88cdc9bf0a0d3893))
 * **deb:** report partial coverage for unreadable conffiles ([#20801](https://github.com/morluto/rea/issues/20801)) ([4029713](https://github.com/morluto/rea/commit/40297133bef4b3c83f923735b82cb34816a6f45b))
+* **deb:** report partial coverage for unreadable md5sums ([#20828](https://github.com/morluto/rea/issues/20828)) ([80b0766](https://github.com/morluto/rea/commit/80b076697f8792849913b30f1937e2818446c46f))
 * **decompile:** retain typed pseudocode representation facts on bulk export ([#19365](https://github.com/morluto/rea/issues/19365)) ([972a3bc](https://github.com/morluto/rea/commit/972a3bc676f05d38fa909b4023fef8c2bbaec8fb))
 * **deps:** patch development minimatch and update ws and Knip ([#16907](https://github.com/morluto/rea/issues/16907)) ([d33b2bb](https://github.com/morluto/rea/commit/d33b2bb8c958b042897e0f78d4c1d4083b11ffd4))
 * **deps:** pin patched minimatch for the optional Frida runtime ([#19701](https://github.com/morluto/rea/issues/19701)) ([1691e5f](https://github.com/morluto/rea/commit/1691e5f7abc1fd39395bee71b7aed5e15f24440f))
