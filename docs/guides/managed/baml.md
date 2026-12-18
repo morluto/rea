@@ -23,9 +23,10 @@ A larger result returns a summary with the artifact identity, format,
 `class_name`, coverage and counts of assemblies, types, elements, bindings and
 resource references. On MCP, the complete report stays retained for
 `inspect_analysis_view` kind `evidence-json`, using
-`normalized_result.parent_evidence_id`. On the CLI, combine `--detail summary`
-with `--evidence_output` to save the complete report as a new bundle and read
-it later through an `evidence-file` source.
+`normalized_result.parent_evidence_id`. If the CLI retains a file in its local
+Evidence cache, use `evidence_bundle.path` as the path for an `evidence-file`
+source. To save the full report to a path you choose, combine `--detail summary`
+with `--evidence_output`.
 
 `--detail complete` / `detail: "complete"` requests the full report inline
 even when it exceeds the budget. `detail: "summary"` retains the complete
