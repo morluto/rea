@@ -112,6 +112,7 @@ class HtmlReferences(HeadTitleParser):
         super().__init__()
         self.ids = set()
         self.named_anchors = set()
+        self.svg_scopes = []
         self.references = []
         self.duplicate_ids = []
         self.meta = {}
@@ -127,6 +128,10 @@ class HtmlReferences(HeadTitleParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        inside_svg = self.svg_scopes and self.svg_scopes[-1] == "svg"
+        # These SVG elements put their children back in HTML content.
+        if tag == "svg" or (inside_svg and tag in ("desc", "foreignobject", "title")):
+            self.svg_scopes.append(tag)
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
@@ -150,7 +155,7 @@ class HtmlReferences(HeadTitleParser):
                         collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
-        if tag == "a" and attributes.get("name"):
+        if tag == "a" and not inside_svg and attributes.get("name"):
             self.named_anchors.add(attributes["name"])
         identifier = attributes.get("id")
         if identifier is not None:
@@ -163,6 +168,11 @@ class HtmlReferences(HeadTitleParser):
                 self.references.append(reference)
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
+
+    def handle_endtag(self, tag):
+        if self.svg_scopes and self.svg_scopes[-1] == tag:
+            self.svg_scopes.pop()
+        super().handle_endtag(tag)
 
     def handle_data(self, data):
         self.text.append(data)
