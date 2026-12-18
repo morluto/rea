@@ -6,6 +6,7 @@ import {
   mbnLegacyImage,
 } from "./qualcommMbnImage.fixture.js";
 import {
+  hasQualcommMbnHeader,
   inspectQualcommMbnImage,
   qualcommMbnInventoryCoverage,
   qualcommMbnStoredRegions,
@@ -263,4 +264,26 @@ it("reports v6 metadata that crosses the ELF hash segment boundary", () => {
     { name: "header", range: { offset: 96, length: 48 } },
     { name: "metadata0", range: { offset: 144, length: 8 } },
   ]);
+});
+
+describe("legacy headers cut before their version header", () => {
+  it.each([
+    { version: 3 as const, length: 8 },
+    { version: 5 as const, length: 12 },
+    { version: 6 as const, length: 40 },
+  ])(
+    "reports a version $version header cut to $length bytes as truncated",
+    ({ version, length }) => {
+      const bytes = Buffer.alloc(length);
+      bytes.writeUInt32LE(21, 0);
+      bytes.writeUInt32LE(version, 4);
+      expect(hasQualcommMbnHeader(bytes, length)).toBe(true);
+      expect(inspectQualcommMbnImage(bytes, length)).toEqual({
+        kind: "truncated",
+        version,
+        availableBytes: length,
+        requiredBytes: { 3: 40, 5: 40, 6: 48 }[version],
+      });
+    },
+  );
 });

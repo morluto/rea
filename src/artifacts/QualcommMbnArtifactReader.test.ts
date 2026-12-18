@@ -358,6 +358,29 @@ it("fails an ELF without a hash segment when read directly", async () => {
   }
 });
 
+it("reports a legacy header cut after the version as truncated", async () => {
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(21, 0);
+  header.writeUInt32LE(3, 4);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("short-header.mbn", header),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "qualcomm-mbn",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: 40 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails bytes that are not an MBN header", async () => {
   const reader = new QualcommMbnArtifactReader(
     await writeMbn("zero.mbn", Buffer.alloc(64)),
