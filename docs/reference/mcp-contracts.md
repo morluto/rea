@@ -945,6 +945,25 @@ tables retain their declared condition unevaluated. See
 [offline Cargo manifests](../guides/data/cargo-manifests.md) for identities, source pointers
 and resource bounds.
 
+## Offline JVM field and method declarations
+
+After `open_binary` selects a standalone class, call `inspect_jvm_members`
+with `{"table":"methods","offset":0,"limit":8}` or select `"fields"`.
+Use a class extracted from a JAR when needed. DEX uses the Android tools.
+Each call checks the selected file against its admitted digest and reads
+declarations without loading any Java code.
+
+Table order, constant-pool indexes, raw flags and original declaration byte
+ranges come from the class. Names and descriptors are decoded from JVM
+modified UTF-8. A decoding failure leaves the affected value null and
+preserves the other observations. Flag labels depend on the table and class
+version. The descriptor identifies overloads without inferring source types.
+
+The default limit is 32. A page uses the analysis-view row byte budget and
+retains at least one remaining row. `byte_limited` reports an early page end.
+Continue at `coverage.next_offset` until null. Each request produces Evidence
+for that selection. The declaration range includes its attributes.
+
 ## Offline Windows event log records
 
 `inspect_evtx_archive` lists the records of one local Windows Event Log

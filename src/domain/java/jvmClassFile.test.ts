@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
-import { parseJvmClassMetadata } from "../apple/jvmClassFile.js";
+import { parseJvmClassMetadata } from "./jvmClassFile.js";
 
 it.each([
   [0x0000, []],

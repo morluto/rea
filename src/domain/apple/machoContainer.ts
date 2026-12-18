@@ -5,7 +5,7 @@ import {
   hasJvmClassHeader,
   parseJvmClassMetadata,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "./jvmClassFile.js";
+} from "../java/jvmClassFile.js";
 import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
 
 export const machoLoadCommandAlignment = (wide: boolean): 4 | 8 =>

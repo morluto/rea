@@ -330,6 +330,26 @@ table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
 
+## Inspect JVM members
+
+Use a standalone class file, including one extracted from a JAR. These commands
+read the declarations without loading the class or installing a JDK.
+
+```bash
+rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
+rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+```
+
+Use the name and descriptor together to distinguish overloaded methods. Each
+row identifies the original declaration by its zero-based index, byte offset
+and length in the class file. A null name or descriptor means its modified
+UTF-8 could not be decoded. The constant-pool index remains available.
+
+The default page contains up to 32 entries. Pass the returned
+`coverage.next_offset` as `--offset` until it is null. A page can end before
+the requested limit when the next row would exceed the byte budget.
+These are bytecode declarations. They do not reconstruct Java source.
+
 ## Native analysis
 
 Inspect embedded Go build metadata without installing Go or configuring a

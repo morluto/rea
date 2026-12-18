@@ -72,6 +72,7 @@ A zero `super_class_index` means no superclass was declared. A nonzero index
 with a null `super_internal_name` means the name could not be decoded.
 `access_flag_names` lists recognized bits from the file. REA keeps the raw
 `access_flags` value and does not load the named classes or need a JDK.
+For field and method declarations, use [JVM member inspection](../getting-started/cli.md#inspect-jvm-members).
 Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |

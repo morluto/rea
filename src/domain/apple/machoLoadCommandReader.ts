@@ -18,7 +18,7 @@ import {
 import {
   hasJvmClassHeader,
   MAX_JVM_CLASS_IDENTITY_BYTES,
-} from "./jvmClassFile.js";
+} from "../java/jvmClassFile.js";
 import type {
   MachoDependency,
   MachoImageFacts,
