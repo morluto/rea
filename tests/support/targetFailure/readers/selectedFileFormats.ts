@@ -201,7 +201,7 @@ export default targetFailureReaders([
         name: "v8-code-cache-header-cut-short",
         kind: "truncated",
         bytes: () =>
-          Buffer.from([0xde, 0xc0, 0x06, 0x89, 0x00, 0x00, 0x00, 0x00]),
+          Buffer.from([0x06, 0x89, 0xde, 0xc0, 0x00, 0x00, 0x00, 0x00]),
         facts: {
           format: "v8-code-cache",
           offset: 0,
