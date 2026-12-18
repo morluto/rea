@@ -1,4 +1,4 @@
-name: Intel macOS package install profile
+name: Intel macOS packed bridge profile
 
 on:
   push:
@@ -16,7 +16,7 @@ env:
 jobs:
   profile:
     runs-on: macos-15-intel
-    timeout-minutes: 28
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -46,218 +46,130 @@ jobs:
           github-token: ${{ github.token }}
       - run: npm run verify:windows-native:artifact
       - run: npm run build:cached
-      - name: Compare install verification on one runner
+      - name: Compare Python verification of the same package archive
         shell: bash
         env:
           npm_config_cache: ${{ steps.npm-cache.outputs.path }}
         run: |
-          cat > "$RUNNER_TEMP/install-profile.mjs" <<'JS'
+          cat > "$RUNNER_TEMP/bridge-profile.mjs" <<'JS'
           import assert from "node:assert/strict";
           import { constants } from "node:fs";
-          import { copyFile, cp, lstat, mkdir, readFile } from "node:fs/promises";
-          import { basename, join, resolve } from "node:path";
+          import { copyFile, readFile } from "node:fs/promises";
+          import { join, resolve } from "node:path";
           import { pathToFileURL } from "node:url";
           
           const mode = process.argv[2];
           const root = process.cwd();
-          const experiment = join(process.env.RUNNER_TEMP, "rea-intel-install-profile");
-          const tarball = join(experiment, "package.tgz");
+          const tarball = join(process.env.RUNNER_TEMP, "rea-packed-bridge-profile.tgz");
           const local = (path) => pathToFileURL(resolve(root, "scripts", path)).href;
           const [owner, cleanup, fixtures] = await Promise.all([
             import(local("lib/verify-package-commands.mjs")),
             import(local("lib/verifier-cleanup.mjs")),
             import(local("lib/verifier-fixture.mjs")),
           ]);
-          const fixture = await fixtures.VerifierFixture.open({ prefix: "rea-install-profile-", private: false });
-          const workspace = fixture.path;
+          const fixture = await fixtures.VerifierFixture.open({ prefix: "rea-bridge-profile-", private: false });
           let commands;
           
           await cleanup.withVerifierCleanup(async () => {
             commands = await owner.createPackageVerifierCommands({
-              workspace: { path: workspace, close: () => fixture.release() },
+              workspace: { path: fixture.path, close: () => fixture.release() },
             });
             if (mode === "prepare") {
-              await mkdir(experiment);
               const { verifyPackagePack } = await import(local("verify-package-pack.mjs"));
-              const packed = await verifyPackagePack({ root, workspace, commands });
+              const packed = await verifyPackagePack({ root, workspace: fixture.path, commands });
               await copyFile(packed.tarball, tarball, constants.COPYFILE_FICLONE);
-              const npmCache = process.env.npm_config_cache;
-              assert.ok(npmCache);
-              await cp(npmCache, join(experiment, "baseline-cache"), { recursive: true, mode: constants.COPYFILE_FICLONE });
-              await cp(npmCache, join(experiment, "candidate-cache"), { recursive: true, mode: constants.COPYFILE_FICLONE });
-              assert.ok((await lstat(tarball)).size > 0);
-              console.log("Prepared the exact packaged archive and matching npm cache snapshots");
+              const { parseTarListing } = await import(local("lib/verify-package-listing.mjs"));
+              const { stdout } = await commands.exec("tar", ["-tf", tarball]);
+              const { writeFile } = await import("node:fs/promises");
+              await writeFile(join(process.env.RUNNER_TEMP, "bridge-listing.json"), JSON.stringify(parseTarListing(stdout)));
               return;
             }
             assert.ok(mode === "baseline" || mode === "candidate");
-            process.env.npm_config_cache = join(experiment, mode + "-cache");
-            const { verifyPackageEnvironment } = await import(local("verify-package-environment.mjs"));
-            const initialized = await verifyPackageEnvironment({
-              root,
-              workspace,
-              evidenceRoot: join(workspace, "evidence"),
-              referenceRoot: join(workspace, "reference-source"),
-            });
-            const chosen = mode === "candidate"
+            const verifier = mode === "candidate"
               ? await import("data:text/javascript;base64," + Buffer.from(
                   (await readFile(join(process.env.RUNNER_TEMP, "candidate.mjs"), "utf8"))
-                    .replace("./lib/verify-package-core.mjs", local("lib/verify-package-core.mjs")),
+                    .replaceAll('from "../src/', 'from "' + pathToFileURL(resolve(root, "src")).href + '/')
+                    .replace("import.meta.url", JSON.stringify(local("verify-packed-bridge.mjs"))),
                 ).toString("base64"))
-              : await import(local("verify-package-install.mjs"));
-            const measured = async (command, run) => {
-              const start = performance.now();
-              try {
-                return await run();
-              } finally {
-                console.error("MEASURE " + JSON.stringify({ command, seconds: (performance.now() - start) / 1000 }));
-              }
-            };
-            const instrumented = {
-              execNpm: (args, options) => measured(args[0] === "pack" ? "installed npm pack" :
-                  args.includes("--omit=optional") ? "npm install without optional deps" : "npm install default",
-                () => commands.execNpm(args, options)),
-              exec: (command, args, options) => measured("installed PTY capability", () => commands.exec(command, args, options)),
-              run: (command, args, env) => measured(basename(command) + " CLI help", () => commands.run(command, args, env)),
-            };
+              : await import(local("verify-packed-bridge.mjs"));
+            const packedFiles = JSON.parse(await readFile(join(process.env.RUNNER_TEMP, "bridge-listing.json"), "utf8"));
+            const invocations = [];
             const start = performance.now();
-            const installed = await chosen.verifyPackageInstall({
-              commands: instrumented,
-              workspace,
+            await verifier.verifyPackedBridge({
               tarball,
-              prefix: initialized.prefix,
-              environment: initialized.environment,
+              packedFiles,
+              commands: {
+                exec: (command, args) => {
+                  assert.equal(command, "python3");
+                  assert.deepEqual(args.slice(0, 3), ["-I", "-S", "-c"]);
+                  assert.equal(args[4], tarball);
+                  invocations.push(args.slice(5));
+                  return commands.exec(command, args);
+                },
+              },
             });
-            assert.deepEqual(installed, { cli: join(initialized.prefix, "bin", "rea"), packageRunnerCli: join(initialized.prefix, "bin", "rea-agents") });
-            assert.ok((await lstat(installed.cli)).isSymbolicLink());
-            assert.ok((await lstat(installed.packageRunnerCli)).isSymbolicLink());
-            console.log(JSON.stringify({ mode, verifierSeconds: (performance.now() - start) / 1000, installAssertionsPassed: true }));
+            assert.deepEqual(invocations.flat(), ["package/bridge/hopper_bridge.py", "package/bridge/ida/hexrays_queries.py"]);
+            console.log(JSON.stringify({ mode, verifierSeconds: (performance.now() - start) / 1000, passes: invocations.length }));
           }, [() => commands?.close() ?? fixture.release()]);
           JS
           cat > "$RUNNER_TEMP/candidate.mjs" <<'JS'
-          import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
-          import { rm } from "node:fs/promises";
-          import { join } from "node:path";
-          import { pathToFileURL } from "node:url";
+          import { relative, sep } from "node:path";
+          import { fileURLToPath } from "node:url";
           
-          export async function verifyPackageInstall({
-            tarball,
-            prefix,
-            workspace,
-            environment,
-            commands,
-          }) {
-            const readInstalledCapability = async (installedPrefix) => {
-              const capabilityUrl = pathToFileURL(
-                join(
-                  installedPrefix,
-                  "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
-                ),
-              ).href;
-              const { stdout } = await commands.exec(
-                process.execPath,
-                [
-                  "--input-type=module",
-                  "--eval",
-                  `const { probeProcessCaptureCapability } = await import(${JSON.stringify(capabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
-                ],
-                { env: environment },
-              );
-              return JSON.parse(stdout);
-            };
+          import { AGENTENV_BRIDGE_SOURCES } from "../src/desktop/AgentEnvBridgeSources.ts";
+          import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
           
-            const cli = join(prefix, "bin", "rea");
-            const packageRunnerCli = join(prefix, "bin", "rea-agents");
+          const packedHopperBridge = "package/bridge/hopper_bridge.py";
+          const packedCutterBridge = "package/bridge/cutter/rea_bridge.py";
+          const packedHexRaysBridge = "package/bridge/ida/hexrays_queries.py";
+          const root = fileURLToPath(new URL("../", import.meta.url));
+          const packedAgentEnvSources = Object.values(AGENTENV_BRIDGE_SOURCES).map(
+            (url) => `package/${relative(root, fileURLToPath(url)).split(sep).join("/")}`,
+          );
           
-            const verifyDefaultInstall = async () => {
-              await commands.execNpm(
-                [
-                  "install",
-                  "--global",
-                  "--ignore-scripts",
-                  "--omit=dev",
-                  "--no-audit",
-                  "--no-fund",
-                  "--install-strategy=nested",
-                  "--prefix",
-                  prefix,
-                  tarball,
-                ],
-                { env: environment },
-              );
-              if (
-                !(await commands.run(packageRunnerCli, ["--help"], environment)).includes(
-                  "setup",
-                )
+          export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
+            if (
+              packedFiles.some(
+                (path) => path.includes("__pycache__") || path.endsWith(".pyc"),
               )
-                throw new Error("packaged rea-agents alias did not expose setup");
-              const processCaptureCapability = await readInstalledCapability(prefix);
-              if (processCaptureCapability.available !== true)
-                throw new Error(
-                  `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
-                );
-              await verifyInstalledPackageCanRepack(commands, prefix, environment);
-            };
-            const verifyNoOptionalInstall = async () => {
-              const noOptionalPrefix = join(workspace, "prefix-no-optional");
-              await commands.execNpm(
-                [
-                  "install",
-                  "--global",
-                  "--ignore-scripts",
-                  "--prefer-offline",
-                  "--omit=optional",
-                  "--no-audit",
-                  "--no-fund",
-                  "--prefix",
-                  noOptionalPrefix,
-                  tarball,
-                ],
-                { env: environment },
-              );
-              const noOptionalCli = join(noOptionalPrefix, "bin", "rea");
-              await rm(
-                join(
-                  noOptionalPrefix,
-                  "lib/node_modules/rea-agents/node_modules/@lydell",
-                  `node-pty-${process.platform}-${process.arch}`,
-                ),
-                { recursive: true, force: true },
-              );
-              const noOptionalCapability = await readInstalledCapability(noOptionalPrefix);
-              if (
-                !(await commands.run(noOptionalCli, ["--help"], environment)).includes(
-                  "setup",
-                ) ||
-                noOptionalCapability.available !== false
-              )
-                throw new Error(
-                  `packaged CLI did not degrade without the optional PTY binary: ${JSON.stringify(noOptionalCapability)}`,
-                );
-            };
-            await runSettledConcurrent(
-              [verifyDefaultInstall, verifyNoOptionalInstall],
-              2,
-              (verify) => verify(),
-            );
-            return { cli, packageRunnerCli };
+            ) {
+              throw new Error("package contained generated Python bytecode");
+            }
+            for (const path of [
+              packedHopperBridge,
+              packedCutterBridge,
+              packedHexRaysBridge,
+              ...packedAgentEnvSources,
+              ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
+                (name) => `package/bridge/ghidra/${name}`,
+              ),
+            ]) {
+              if (!packedFiles.includes(path)) throw new Error(`package omitted ${path}`);
+            }
+            // Read the packed source without extracting into the caller's leased root.
+            // Only the interpreter's standard library is needed; caller-local modules
+            // and site startup hooks must not replace the parser or execute here.
+            await commands.exec("python3", [
+              "-I",
+              "-S",
+              "-c",
+              [
+                "import ast, sys, tarfile",
+                "with tarfile.open(sys.argv[1]) as archive:",
+                "    for path in sys.argv[2:]:",
+                "        member = archive.getmember(path)",
+                "        if not member.isfile():",
+                "            raise ValueError(f'{member.name} is not a regular file')",
+                "        with archive.extractfile(member) as source:",
+                "            ast.parse(source.read().decode('utf-8'), filename=path)",
+              ].join("\n"),
+              tarball,
+              packedHopperBridge,
+              packedHexRaysBridge,
+            ]);
           }
-          
-          const verifyInstalledPackageCanRepack = async (
-            commands,
-            prefix,
-            environment,
-          ) => {
-            const installedPackageRoot = join(prefix, "lib/node_modules/rea-agents");
-            const repackedTarball = (
-              await commands.execNpm(["pack", "--silent"], {
-                cwd: installedPackageRoot,
-                env: environment,
-              })
-            ).stdout.trim();
-            await rm(join(installedPackageRoot, repackedTarball), { force: true });
-          };
           JS
-          node "$RUNNER_TEMP/install-profile.mjs" prepare
+          node "$RUNNER_TEMP/bridge-profile.mjs" prepare
           python3 - <<'PY'
           import json
           import os
@@ -276,21 +188,21 @@ jobs:
                       return sum(rss * 1024 for child, _, rss in rows if child in family)
                   family = expanded
           root = Path(os.environ["RUNNER_TEMP"])
-          for mode in ("baseline", "candidate"):
+          for mode in ("baseline", "candidate", "candidate", "baseline", "baseline", "candidate"):
               stdout = root / (mode + ".json")
               stderr = root / (mode + ".log")
               start = time.monotonic()
               before = resource.getrusage(resource.RUSAGE_CHILDREN)
               samples = peak = 0
               with stdout.open("wb") as out, stderr.open("wb") as err:
-                  child = subprocess.Popen(["node", str(root / "install-profile.mjs"), mode], stdout=out, stderr=err, start_new_session=True)
+                  child = subprocess.Popen(["node", str(root / "bridge-profile.mjs"), mode], stdout=out, stderr=err, start_new_session=True)
                   try:
                       while child.poll() is None:
-                          if time.monotonic() - start > 600:
-                              raise TimeoutError("Package install verifier exceeded its profile budget")
+                          if time.monotonic() - start > 120:
+                              raise TimeoutError("Packed bridge verifier exceeded its profile budget")
                           peak = max(peak, family_rss(child.pid))
                           samples += 1
-                          time.sleep(1)
+                          time.sleep(0.25)
                       if child.returncode != 0:
                           raise RuntimeError(stderr.read_text(errors="replace")[-4000:])
                   finally:
@@ -303,10 +215,8 @@ jobs:
                               child.wait()
               elapsed = time.monotonic() - start
               after = resource.getrusage(resource.RUSAGE_CHILDREN)
-              stage = [json.loads(line.removeprefix("MEASURE ")) for line in stderr.read_text().splitlines() if line.startswith("MEASURE ")]
-              assert len(stage) == 7, stage
               result = json.loads(stdout.read_text().splitlines()[-1])
-              assert result["installAssertionsPassed"]
-              result.update(wallSeconds=elapsed,cpuSecondsWithSampling=after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,sampledPeakFamilyRSS=peak,samples=samples,commands=stage)
+              assert result["passes"] == (2 if mode == "baseline" else 1)
+              result.update(wallSeconds=elapsed,cpuSecondsWithSampling=after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,sampledPeakFamilyRSS=peak,samples=samples)
               print(json.dumps(result), flush=True)
           PY
