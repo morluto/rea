@@ -248,4 +248,25 @@ export default targetFailureReaders([
     "inspect_managed_members",
     "inspect_managed_native_boundaries",
   ].map((operation) => ({ operation, cases: [managedCase] })),
+  {
+    operation: "inspect_windows_shortcut",
+    cases: [
+      {
+        name: "shell-link-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from(
+            "4c0000000114020000000000c0000000000000460000000000000000",
+            "hex",
+          ),
+        facts: {
+          format: "windows-shortcut",
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 76,
+        },
+        identity: true,
+      },
+    ],
+  },
 ]);
