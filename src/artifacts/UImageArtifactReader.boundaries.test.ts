@@ -251,6 +251,26 @@ it("reports impossible over-cap component extents as malformed", async () => {
   }
 });
 
+it("reports a uImage header cut short after its magic as truncated", async () => {
+  const reader = new UImageArtifactReader(
+    await fixture(buildUImage().subarray(0, 12)),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "uimage",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: UIMAGE_HEADER_SIZE },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 artifactPreparationRecoveryCases({
   image: () => buildUImage({ payload: Buffer.from("payload") }),
   createReader: (path, admitted) => new UImageArtifactReader(path, admitted),
