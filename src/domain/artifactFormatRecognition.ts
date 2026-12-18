@@ -18,7 +18,7 @@ import {
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
-import { hasUf2Block } from "./firmware/uf2.js";
+import { recognizeUf2 } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
@@ -250,7 +250,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const format = detectHexRecordEncoding(prefix);
     return format === undefined ? undefined : { state: "recognized", format };
   },
-  when("uf2", hasUf2Block),
+  whenClaimed("uf2", recognizeUf2),
   ({ prefix, fileSize }) => {
     const claim = amigaHunkPrefixDecision(prefix, fileSize);
     if (claim === undefined) return undefined;
