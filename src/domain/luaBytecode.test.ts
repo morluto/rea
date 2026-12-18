@@ -66,9 +66,9 @@ const refusal = (bytes: Uint8Array): ParseFailureError => {
 describe("hasLuaBytecodeHeader", () => {
   it("claims the Lua signature and nothing shorter", () => {
     expect(hasLuaBytecodeHeader(chunk("5.4"))).toBe(true);
-    expect(
-      hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75, 0x61])),
-    ).toBe(true);
+    expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75, 0x61]))).toBe(
+      true,
+    );
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75]))).toBe(false);
     expect(
       hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x4a, 0x02, 0x0a])),
