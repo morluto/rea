@@ -213,11 +213,17 @@ and runtime pair, replace both example IDs below with the IDs from your session.
   "static_layers": [
     {
       "role": "application",
-      "analysis": { "kind": "retained-evidence", "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000001" }
+      "analysis": {
+        "kind": "retained-evidence",
+        "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000001"
+      }
     }
   ],
   "runtime_observations": [
-    { "kind": "retained-evidence", "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002" }
+    {
+      "kind": "retained-evidence",
+      "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002"
+    }
   ]
 }
 ```
