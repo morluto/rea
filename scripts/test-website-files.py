@@ -183,6 +183,16 @@ class WebsiteInertMarkdownReferenceChecks(unittest.TestCase):
             ])
 
 
+    def test_image_alt_markup_does_not_change_template_scope(self):
+        for source, expected in (
+            ("![<template>](image.png) [Live](live.md)", ["image.png", "live.md"]),
+            ("Before <template>![</template>](inert.png) [Inert](inert.md)"
+             "</template> [Live](live.md)", ["live.md"]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(list(VERIFY.markdown_references(source)), expected)
+
+
 class WebsiteEditionAttributeChecks(unittest.TestCase):
     def test_localized_editions_rewrite_valid_unquoted_attributes(self):
         root = Path("project")

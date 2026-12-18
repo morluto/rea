@@ -75,7 +75,7 @@ def markdown_references(source):
                     yield token.attrGet("href")
                 elif token.type == "image":
                     yield token.attrGet("src")
-            if token.children:
+            if token.children and token.type != "image":
                 yield from destinations(token.children)
 
     yield from destinations(parse_markdown(source))
