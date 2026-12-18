@@ -1117,6 +1117,7 @@
 * **json:** keep multiline text in bounded sizing chunks ([#20709](https://github.com/morluto/rea/issues/20709)) ([90adef6](https://github.com/morluto/rea/commit/90adef6636a590178b4ee04e9afa1af186b6c2c7))
 * **json:** reuse encoded keys across object rows ([#19586](https://github.com/morluto/rea/issues/19586)) ([b081472](https://github.com/morluto/rea/commit/b081472df7de5042edb6292d5efa7367db98e84b))
 * **json:** size escaped strings in bounded chunks ([#20122](https://github.com/morluto/rea/issues/20122)) ([7355501](https://github.com/morluto/rea/commit/73555012ef9f794f2b36ce8e7a335fbb4fd614b0))
+* **json:** size scalar code units without starting a stream ([#20974](https://github.com/morluto/rea/issues/20974)) ([678ad9d](https://github.com/morluto/rea/commit/678ad9d8173a7e794266a6a8051758f31735a4cf))
 * **json:** size single-part scalars without starting a stream ([#20745](https://github.com/morluto/rea/issues/20745)) ([6386501](https://github.com/morluto/rea/commit/6386501a65cd9a820f138343312b6c68b8598555))
 * **json:** skip sorting keys already in canonical order ([#20174](https://github.com/morluto/rea/issues/20174)) ([2c1f16a](https://github.com/morluto/rea/commit/2c1f16afc74fb4e29eb3899ba3127c3409aa0dc6))
 * **json:** skip the exact-number reviver when every JSON number is exact ([#20827](https://github.com/morluto/rea/issues/20827)) ([5727d06](https://github.com/morluto/rea/commit/5727d06c22b7b0ac7b1cadabb943f872e24842a3))
