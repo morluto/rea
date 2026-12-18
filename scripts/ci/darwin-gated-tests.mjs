@@ -39,6 +39,23 @@ const constantInitializer = (path) => {
   return initializer.node ? initializer : undefined;
 };
 
+const constantArrayPath = (path, aliases = new Set()) => {
+  if (
+    path.isTSAsExpression() ||
+    path.isTSSatisfiesExpression() ||
+    path.isTSNonNullExpression() ||
+    path.isParenthesizedExpression()
+  )
+    return constantArrayPath(path.get("expression"), aliases);
+  if (path.isIdentifier()) {
+    const init = constantInitializer(path);
+    if (init === undefined || aliases.has(init.node)) return undefined;
+    aliases.add(init.node);
+    return constantArrayPath(init, aliases);
+  }
+  return path.isArrayExpression() ? path : undefined;
+};
+
 const directMemberName = (node) =>
   node.type === "MemberExpression" &&
   !node.computed &&
@@ -109,11 +126,12 @@ const evaluate = (path, platform, resolving = new Set()) => {
       const { callee } = node;
       if (
         directMemberName(callee) !== "includes" ||
-        callee.object.type !== "ArrayExpression" ||
         node.arguments.length !== 1
       )
         return UNKNOWN;
-      const items = path.get("callee").get("object").get("elements").map(visit);
+      const array = constantArrayPath(path.get("callee").get("object"));
+      if (array === undefined) return UNKNOWN;
+      const items = array.get("elements").map(visit);
       const needle = visit(path.get("arguments")[0]);
       if (!known(needle) || !items.every(known)) return UNKNOWN;
       return items.includes(needle);

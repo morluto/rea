@@ -44,6 +44,8 @@ const FIXTURES = {
   "ungated.test.ts": `it("runs everywhere", () => {});`,
   "linuxOnly.test.ts": `it.skipIf(process.platform !== "linux")("runs", () => {});`,
   "posixHosts.test.ts": `it.skipIf(!["darwin", "linux"].includes(process.platform))("runs", () => {});`,
+  "darwinArrayAlias.test.ts": `const unsupported = ["linux", "win32"] as const; const alias = unsupported; it.skipIf(alias.includes(process.platform))("runs", () => {});`,
+  "portableArrayAlias.test.ts": `const hosts = ["darwin", "linux"] as const; it.runIf(hosts.includes(process.platform))("runs", () => {});`,
   "windowsOnly.test.ts": `it.runIf(process.platform === "win32")("runs", () => {});`,
   "notDarwin.test.ts": `it.skipIf(process.platform === "darwin")("runs", () => {});`,
   "unknownGate.test.ts": `it.skipIf(process.env.CI === "1")("runs", () => {});`,
@@ -52,6 +54,7 @@ const FIXTURES = {
 
 const GATED = [
   "darwinArm64.test.ts",
+  "darwinArrayAlias.test.ts",
   "darwinCaseConstant.test.ts",
   "darwinCases.test.ts",
   "darwinConstant.test.ts",
