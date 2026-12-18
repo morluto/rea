@@ -452,6 +452,49 @@ class WebsiteSearchChecks(unittest.TestCase):
             metadata.feed(body_only)
             self.assertIsNone(metadata.head_end_offset(body_only))
 
+    def test_body_text_closes_an_implied_head(self):
+        head = (
+            '<title>Guide</title><style>body{margin:0}</style>'
+            '<script>window.guide = true;</script>'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+        )
+        source = (
+            '<html lang="en">' + head + 'Visible body'
+            '<meta property="og:title" content="Body title">'
+            '<main><h1>Guide</h1></main></html>'
+        )
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.head_end_offset(source), source.index('Visible body'))
+        self.assertEqual(metadata.properties['og:title'], ['Guide'])
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(source, encoding="utf-8")
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            before_body, marker, _ = result.partition("Visible body")
+            self.assertTrue(marker)
+            _, marker, script = before_body.partition('<script type="application/ld+json">')
+            self.assertTrue(marker)
+            payload = json.loads(script.split("</script>", 1)[0])
+            self.assertEqual(payload["name"], "Guide")
+
+    def test_template_can_imply_head_while_its_metadata_stays_inert(self):
+        source = (
+            '<html lang="en"><template><meta property="og:title" content="Draft">'
+            '</template><body><main><h1>Guide</h1></main></body></html>'
+        )
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.head_end_offset(source), source.index('<body>'))
+        self.assertNotIn('og:title', metadata.properties)
+
     def test_breadcrumb_uses_visible_trail_instead_of_hidden_variant(self):
         url = "https://rea.tools/guide/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
