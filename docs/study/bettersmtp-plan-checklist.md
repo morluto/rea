@@ -322,15 +322,15 @@ How to read:
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
 | A1.1 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs name the send endpoint, method, and required from/to/subject/html fields with a verbatim request example, or a different field set | NOW | PARTIAL (p0a-run3/home-ready DOM snippets): published examples show POST https://api.resend.com/emails with from/to/subject/html; API Sending reference page not captured |
-| A1.2 | P0-B docs/send | docs-send-ready* | A+D | Docs show the accepted `from` format, including whether a display name is supported | NOW | |
+| A1.2 | P0-B docs/send | docs-send-ready* | A+D | Docs show the accepted `from` format, including whether a display name is supported | NOW | CONFIRMED (p0d-sending-run1/sending-ref-ready): `from` string, required; "To include a friendly name, pass the sender as Name <email@example.com>", example Acme <onboarding@example.dev>; Node snippet Acme <onboarding@resend.dev> |
 | A1.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether `to` is a single address or an array, and any max-recipients-per-send number | NOW | PARTIAL (p0a-run3/home-ready DOM snippets): TypeScript snippet sends to as an array, wget snippet as a string; max recipients not captured |
 | A1.4 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs example response shows the success status code and whether an `id` field (and what envelope) is returned | NOW | PARTIAL (p0a-run3/home-ready demo copy shows HTTP 200 with an id; p0b-run2/api-ready code table lists 200 and no 201): prototype 201/envelope not observed; Sends reference uncaptured |
-| A1.5 | P0-B docs/errors* | docs-errors-ready* | A+D | Docs state the validation-error status and error envelope for an invalid recipient (a live 4xx probe needs a send go-ahead, see F) | NOW | |
-| A1.6 | P0-B docs/send | docs-send-ready* | A+D | Docs show `from` and `subject` as required fields with no server defaults stated, or the defaults if stated | NOW | |
+| A1.5 | P0-B docs/errors* | docs-errors-ready* | A+D | Docs state the validation-error status and error envelope for an invalid recipient (a live 4xx probe needs a send go-ahead, see F) | NOW | PARTIAL (p0d-errors-run1/errors-ready): `validation_error` Status 400, "An error was found with one or more fields in the request", suggested action says the message contains field details; no invalid-recipient-specific entry and no JSON `error` envelope shown; live 4xx unprobed (G4) |
+| A1.6 | P0-B docs/send | docs-send-ready* | A+D | Docs show `from` and `subject` as required fields with no server defaults stated, or the defaults if stated | NOW | REFUTED (p0d-sending-run1/sending-ref-ready): `from` and `subject` both string, required, no server defaults stated; template-send defaults are template-scoped only (payload `from`/`subject`/`reply_to` override template defaults, and must be provided if the template has none), not a general omitted-field default |
 | A1.7 | P1 emails | p1-emails-ready | A+D+SS, NET | Emails list surface with pagination/filter params; any list endpoint in docs is a secondary sub-check | P1 | |
 | A1.8 | P1 email detail* | p1-email-detail-ready | A+D+SS | Email detail field labels verbatim: which of id/from/to/subject/status/timestamps/(latency) are shown | P1 | |
 | A1.9 | P0-A home/pricing | home-ready, pricing-ready | A+D | Only if Resend itself publishes latency or performance numbers; the prototype 90-180 ms mock is not a claim | N/A | |
-| A1.10 | P0-B docs/send, docs/templates* | docs-send-ready*, docs-templates-ready* | A+D | Send schema either accepts template+variables fields or not; template feature surface captured separately if present | NOW | |
+| A1.10 | P0-B docs/send, docs/templates* | docs-send-ready*, docs-templates-ready* | A+D | Send schema either accepts template+variables fields or not; template feature surface captured separately if present | NOW | CONFIRMED (p0d-sending-run1/sending-ref-ready): `template` object accepted with `id` (id or alias of the published template) + `variables` object (key/value; key no more than 50 characters, string value maximum 2,000 characters); template excludes html/text/react else validation error; Resend shape is nested `template:{id,variables}`, not the prototype flat pair |
 
 ### E-A2. Auth and credentials
 
@@ -357,12 +357,12 @@ How to read:
 | A4.2 | P1 domains | p1-domains-ready | A+D, SS | Full domain status vocabulary and badge labels (pending/verified/failed or other set) | P1 | |
 | A4.3 | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Domain detail presents per-check DNS states with exact record types, hosts, and values for SPF/DKIM/DMARC | P1 | |
 | A4.4 | P1 domain add/detail* | p1-domain-add-ready, p1-domain-detail-ready | A+D+SS | Guided verification steps with records issued and a verify action; suppression sub-check sits on P1 suppressions (A5.3) | P1 | |
-| A4.5 | P0-B docs/domains* | docs-domains-ready* | A+D | Docs state DKIM signing behaviour per surface (API vs SMTP vs broadcasts); per-domain detail is a P1 residual | NOW | |
+| A4.5 | P0-B docs/domains* | docs-domains-ready* | A+D | Docs state DKIM signing behaviour per surface (API vs SMTP vs broadcasts); per-domain detail is a P1 residual | NOW | PARTIAL (p0d-domains-run1/add-domain-guide-ready + domains-ref-ready; p0d-sending-run1/sending-ref-ready): DKIM and SPF configurations (TXT and MX or CNAME records) must match Resend-generated records exactly; no per-surface DKIM-signing statement for API vs SMTP vs broadcasts on captured pages, and list-domains carries no DKIM/records fields (create/get-domain not captured) |
 | A4.6 | P1 domain detail* | p1-domain-detail-ready | A+D | Domain DNS instructions give the exact SPF include value issued for a test domain | P1 | |
 | A4.7 | P1 domain detail* | p1-domain-detail-ready | A+D | Instructions either issue a DMARC record to add or only recommend one; capture the verbatim guidance | P1 | |
 | A4.8 | P1 domain add* | p1-domain-add-ready | A+D+SS | Add-domain flow step labels/counts and any time-to-verify claim copy (form opened only, no submit under read-only P1) | P1 | |
-| A4.9 | P0-B docs/domains* | docs-domains-ready* | A+D, NET | Domains API reference shows a list endpoint and its response fields, if published; dashboard field set is a P1 residual | NOW | |
-| A4.10 | P0-B docs/send, docs/domains* | docs-send-ready*, docs-domains-ready* | A+D | Docs state unverified-domain sending rules and any test/onboarding sender limits verbatim | NOW | |
+| A4.9 | P0-B docs/domains* | docs-domains-ready* | A+D, NET | Domains API reference shows a list endpoint and its response fields, if published; dashboard field set is a P1 residual | NOW | CONFIRMED (p0d-domains-run1/domains-ref-ready): GET /domains, "Retrieve a list of domains for the authenticated user", `limit` required 1-100 with `after`/`before` pagination; Response example `{object:list, has_more, data:[{id, name, status, created_at, region, open_tracking, click_tracking, capabilities{sending, receiving}}]}` (no DKIM/records fields on the list page) |
+| A4.10 | P0-B docs/send, docs/domains* | docs-send-ready*, docs-domains-ready* | A+D | Docs state unverified-domain sending rules and any test/onboarding sender limits verbatim | NOW | CONFIRMED (p0d-domains-run1/add-domain-guide-ready; p0d-errors-run1/errors-ready; p0d-sending-run1/sending-ref-ready): "Before you can send or receive emails with Resend, you must have a verified domain"; 403 `validation_error` "The domain ... is not verified" with `from` matching a verified domain, plus testing limit "You can only send testing emails to your own email address ... verify a domain ... to send to other recipients"; onboarding sender named in the send snippet |
 
 ### E-A5. Statuses, test mode, suppression
 
@@ -377,7 +377,7 @@ How to read:
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| A6.1 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs list the full subscribable event-type set verbatim (incl. clicked/delayed/failed if present) | NOW | |
+| A6.1 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs list the full subscribable event-type set verbatim (incl. clicked/delayed/failed if present) | NOW | PARTIAL (p0d-webhooks-run1/webhooks-settle): rendered intro prose names delivery, open, bounce, and click events and links the Event types page (uncaptured); no verbatim `email.*` list on the page and sent/complained are not named as events in prose; DOM nav titles enumerate email.sent/delivered/bounced/complained/opened/clicked plus delivery_delayed/failed/received/scheduled/suppressed, but that is nav metadata, not a page list |
 | A6.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Sample webhook payload captured with every field name verbatim | NOW | |
 | A6.3 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs timing/delivery-guarantee and retry-policy language for events | NOW | PARTIAL (p0a-run3/home-ready webhooks section): real-time notifications for delivered/opened/bounces/clicks; retry and timing policy uncaptured |
 | A6.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS, NET | Webhooks page surface: endpoint list, event subscription UI, delivery log (any docs list endpoint is a secondary sub-check) | P1 | |
@@ -426,7 +426,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 
 | # | Probe | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|---|
-| A10.1 | cc/bcc/replyTo fields | P0-B docs/send | docs-send-ready* | A+D | Send schema field list includes or omits cc, bcc, replyTo | NOW | |
+| A10.1 | cc/bcc/replyTo fields | P0-B docs/send | docs-send-ready* | A+D | Send schema field list includes or omits cc, bcc, replyTo | NOW | PRESENT-NOT-CLAIMED (p0d-sending-run1/sending-ref-ready): schema includes `bcc`, `cc`, and `replyTo`, each string \| string[] with no required marker |
 | A10.2 | attachments | P0-B docs/send | docs-send-ready* | A+D | Send schema/docs state attachment support and any size limit, or omit it | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Attachments guide): size limit uncaptured |
 | A10.3 | custom headers/tags | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits headers/tags fields | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Custom Headers and Tags guides): schema fields uncaptured |
 | A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Schedule Email guide; p0a-run3/pricing-ready row Schedule emails): P2 snippet extension (JS-INVENTORY-B1 chunk `01eyavqqa98g-.js`, p0a+p0c send snippet) supplies field names `scheduledAt` (TS x2) / `scheduled_at` (Python x5); schema verdict still needs the docs-send page |
@@ -453,7 +453,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | B1.7 | P1 api-keys | p1-api-keys-ready | A+D+SS | Scope names and default, prefix display, last-used column, revoked-state behaviour | P1 | |
 | B1.8 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential summary field set as presented to customers | P1 | |
 | B1.9 | P1 webhooks* | p1-webhooks-ready, p1-webhook-deliveries-ready* | A+D+SS | Signing-secret handling/prefix, enable-disable control, delivery log fields (status/attempt/replayed), replay control visibility | P1 | |
-| B1.10 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Authoritative subscribable event list from docs, resolving the A6.1/B1.3/B1.10 three-way prototype conflict; dashboard subscription UI is the P1 residual | NOW | |
+| B1.10 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Authoritative subscribable event list from docs, resolving the A6.1/B1.3/B1.10 three-way prototype conflict; dashboard subscription UI is the P1 residual | NOW | PARTIAL (p0d-webhooks-run1/webhooks-settle): same intro surface as A6.1; prose confirms delivered/bounce/open/click concepts, complained is not named, no authoritative subscribable list is stated on the rendered page and no default-subscription statement appears (delivered-only unstated); DOM nav titles list extras beyond the prototype five |
 | B1.11 | P1 suppressions* | p1-suppressions-ready | A+D+SS | Suppression reasons presented and whether any policy-version concept is customer-visible | P1 | |
 | B1.12 | P1 usage* | p1-usage-ready | A+D+SS | Usage page: period label, quota display, billable-recipient definition (per recipient vs per email) | P1 | |
 | B1.13 | P1 settings*; P0-B docs/auth* | p1-settings-ready, docs-auth-ready* | A+D+SS | Org/project/role names and switcher presence in dashboard; docs sub-check: no tenant headers in API auth docs (Bearer key carries tenancy) | P1 | |
@@ -462,16 +462,16 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| B2.1 | P0-B docs/send | docs-send-ready* | A+D | Field-limit numbers verbatim (recipient count, subject length, body size, html/text required-ness) | NOW | |
-| B2.2 | P0-B docs/send | docs-send-ready* | A+D | Complete accepted send-field list; any Resend field absent from the prototype closed list recorded as a gap | NOW | |
-| B2.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state unverified-sender behaviour and error code/shape (live 403 probe needs a send go-ahead, F) | NOW | |
-| B2.4 | P0-B docs/send | docs-send-ready* | A+D | Docs state idempotency support: header name, replay status code, retention window if given | NOW | |
-| B2.5 | P0-B docs/send* | docs-send-ready* | A+D | Docs state suppressed-recipient behaviour (error vs silent drop); dashboard suppression surface is the P1 residual (B1.11/B6.2) | NOW | |
+| B2.1 | P0-B docs/send | docs-send-ready* | A+D | Field-limit numbers verbatim (recipient count, subject length, body size, html/text required-ness) | NOW | PARTIAL (p0d-sending-run1/sending-ref-ready): `to` Max 50 matches the prototype 1-50; `from` length, `to` email format/length, `subject` length, and html/text size plus at-least-one rule are unstated on the reference page (html/text are each optional strings, omitted html auto-generates text; attachments max 40MB after Base64 is a separate field); no stated number contradicts |
+| B2.2 | P0-B docs/send | docs-send-ready* | A+D | Complete accepted send-field list; any Resend field absent from the prototype closed list recorded as a gap | NOW | REFUTED (p0d-sending-run1/sending-ref-ready, G8-complete schema): accepted fields include prototype-absent `cc`, `bcc`, `replyTo`, `scheduledAt`, `headers`, `attachments`, `tags`, and `template`+`variables` (plus `react` and `topicId`); the closed prototype list is contradicted (`receiving` is not a send field) |
+| B2.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state unverified-sender behaviour and error code/shape (live 403 probe needs a send go-ahead, F) | NOW | PARTIAL (p0d-domains-run1/add-domain-guide-ready; p0d-errors-run1/errors-ready; sending-ref-ready silent): verified-domain requirement stated, plus 403 `validation_error` "domain is not verified" requiring `from` to match a verified domain and the testing-domain 403 (own address only); JSON error envelope shape unstated and live 403 unprobed (G4) |
+| B2.4 | P0-B docs/send | docs-send-ready* | A+D | Docs state idempotency support: header name, replay status code, retention window if given | NOW | PARTIAL (p0d-sending-run1/idempotency-guide-ready primary, sending-ref-ready Headers residual): `Idempotency-Key` header, unique per request, maximum 256 characters, expires after 24 hours; same key within 24 hours returns the same response without resending, success returns the email ID, 400 invalid key and 409 different-payload/concurrent stated; org:project:key scope and a numeric replay status code are unstated, live replay unprobed (G4) |
+| B2.5 | P0-B docs/send* | docs-send-ready* | A+D | Docs state suppressed-recipient behaviour (error vs silent drop); dashboard suppression surface is the P1 residual (B1.11/B6.2) | NOW | REFUTED (p0d-sending-run1/suppressions-guide-ready primary, sending-ref-ready silent): suppressed addresses are skipped when sending transactional/broadcast email (automation Send Email step shows skipped; log status `suppressed`; origins bounce/complaint/manual), i.e. silent drop per recipient rather than a send-blocking error; no `email.suppressed` event or `mtaAccepted` field on captured pages (`suppression.added`/`suppression.removed` are list-change notifications) |
 | B2.6 | P0-B docs/send* | docs-send-ready* | A+D | Test-mode local-part names verbatim, including whether a deferred simulation exists (cf. A5.2) | NOW | PARTIAL (p0b-run2/send-ready): same test-address evidence as A5.2; no deferred simulation on captured page |
 | B2.7 | P1 email detail* | p1-email-detail-ready | A+D+SS | Timeline label sequence on a sent message (queued, accepted, terminal outcome or actual labels/order) | P1 | |
 | B2.8 | P1 emails*; P0-B docs/send | p1-emails-ready, docs-send-ready* | A+D+SS, NET | Filter/search behaviour in dashboard emails (status filter, id/subject/recipient search); docs list-endpoint params are a NOW sub-check | P1 | |
 | B2.9 | P0-B docs/send | docs-send-ready* | A+D, NET | Retrieve-single-email endpoint existence and response shape in docs | NOW | |
-| B2.10 | P0-B docs/errors* | docs-errors-ready* | A+D | Error envelope format verbatim (error/details fields or actual shape) | NOW | |
+| B2.10 | P0-B docs/errors* | docs-errors-ready* | A+D | Error envelope format verbatim (error/details fields or actual shape) | NOW | PARTIAL (p0d-errors-run1/errors-ready): "Error schema" is classification-by-type only (type name, Status, Message, Suggested action per entry; `validation_error` 400, `missing_required_field` 422); no JSON envelope example and no `{error, details}`-equivalent fields are shown, so the prototype envelope is unverified rather than contradicted on wire shape |
 
 ### E-B3. Domains API
 
@@ -1322,3 +1322,78 @@ A10.1 maps above to an executed step_id, an exact observation, and a
 verdict rule. Milestone 3 completes only when B1's run-1 P0-D evidence is
 inspected step-by-step under these rules and the 19 verdicts are filled
 in a separate grading slice.
+
+## L. P0-D grading addendum (B2, 2026-12-18, claim #1754; doc-only)
+
+Graded strictly under section K against canonical P0-D run1 evidence,
+hashes recomputed before grading and matching the dispatch: errors
+12,702,594 B `72619607...dee20`, webhooks 8,639,683 B `0b3d3d5c...9b7d90`,
+sending 19,922,921 B `39ae2e53...fc51`, domains 14,957,861 B
+`19af7fdd...55fc6b`. G8: every step in all four runs is `completed` with
+per-step `completeness=complete`, dropped=0; scenario-level events
+incompleteness (`missing=[events]`, retained 537/400/885/704) blocks
+network equality only, per section K. Full accessibility text was paged
+for each named step; DOM was checked for hidden/schema text (SVG-path
+false positives for 403/422 on the sending page disregarded).
+
+Counts by parsing section E (pipe-aware). Before: NOW claims (35)
+CONFIRMED 4 / REFUTED 1 / PARTIAL 12 / blank 18; NOW probes (10)
+PRESENT-NOT-CLAIMED 9 / blank 1 (A10.1). After: NOW claims CONFIRMED 8 /
+REFUTED 4 / PARTIAL 20 / blank 3; NOW probes PRESENT-NOT-CLAIMED 10 /
+blank 0. P1 (49 claims + 3 probes) and N/A (18) untouched and blank.
+16 of the 19 worksheet rows filled; A10.7 and all other residual cells
+unchanged (A10.7 stays PARTIAL: intro carries only a verify-requests
+link, no svix/whsec strings).
+
+Filled: A1.2 CONFIRMED, A1.5 PARTIAL, A1.6 REFUTED, A1.10 CONFIRMED,
+A4.5 PARTIAL, A4.9 CONFIRMED, A4.10 CONFIRMED, A6.1 PARTIAL, B1.10
+PARTIAL, B2.1 PARTIAL, B2.2 REFUTED, B2.3 PARTIAL, B2.4 PARTIAL,
+B2.5 REFUTED, B2.10 PARTIAL, probe A10.1 PRESENT-NOT-CLAIMED
+(cc/bcc/replyTo all present as optional string|string[]).
+
+Still blank, with reasons (E cells left empty; no evidence invented):
+
+- **B2.9 (retrieve-email)**: no step in any P0-D file. The sending-ref
+  nav lists `GET Retrieve Sent Email` at
+  `/docs/api-reference/emails/retrieve-email`, but that page was not
+  captured, so method/path shape beyond the nav label and the 200/404
+  response shape cannot be graded. Pending B1's parallel retrieve
+  capture; grade in a later slice.
+- **A6.2 (sample webhook payload)**: the captured webhooks intro page
+  carries no sample payload (prose only: a JSON payload with metadata
+  like from/to/status). Per section K it stays blank; needs the linked
+  Event types page or a specific event page capture.
+- **B5.2 (webhook URL SSRF restrictions)**: the intro page is silent on
+  URL restrictions/validation. Per section K silence is never REFUTED
+  and supports no grade; needs the linked create-webhook page (form
+  validation remains a P1 residual).
+
+Residual gaps and caps carried forward: A4.5 stays PARTIAL (DKIM
+records/concepts only, no per-surface signing statement; SMTP half has
+no captured page) pending B3's create-domain capture in parallel;
+A4.9's response fields rest on the docs Response example (no DKIM/
+records fields on list-domains); behavioural halves remain G4-gated
+(live 400 for A1.5, live 403 for B2.3, live replay for B2.4, live
+suppressed send for B2.5); P1 rows await Pete's route decision.
+
+Premise discrepancies found while grading (flagged for Proof): the
+dispatch/B1-index statement that list-domains has no response fields
+does not hold for the captured accessibility tail, which contains a
+Response example (`object`/`has_more`/`data[{id,name,status,
+created_at,region,open_tracking,click_tracking,capabilities}]`);
+A4.9 is graded CONFIRMED on that example under the literal section K
+rule. A4.10 is likewise CONFIRMED on cross-page captured text
+(add-domain verified-before-send rule plus the errors-page 403
+unverified-domain and testing-own-address entries), not on
+list-domains. A6.1/B1.10 are capped at PARTIAL because the rendered
+intro page states no verbatim event list or default (DOM nav titles
+were treated as nav metadata, not a page list). B2.5 is REFUTED under
+the section K row rule (docs state skip/silent drop, not a
+send-blocking error; the `suppressed` log status corroborates only
+that sub-claim).
+
+Milestone 3 statement: for NOW rows the evidence comparison is complete
+except the three named blank claims above (B2.9, A6.2, B5.2) and the
+residual caps listed here; P1 scope is excluded by design pending
+Pete's route decision. No milestone was ticked by this slice
+(Organizer ticks after verifying the head).
