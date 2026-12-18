@@ -1304,6 +1304,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     base = "https://example.com" + prefix
                     self.assertEqual(urljoin(base + encoded, picker.attrs["href"]), base + "zh-CN/" + encoded)
 
+    def test_language_blocks_only_replace_real_head_comments(self):
+        start, end = "<!-- website:languages:start -->", "<!-- website:languages:end -->"
+        example = f'<script>const sample = "{start}keep{end}";</script>'
+        picker = '<details class="language-picker"></details>'
+        source = f"<head>{example}{start}old{end}</head><body>{picker}</body>"
+        with patch.object(website_i18n, "language_markup", return_value=(picker, "alternate")):
+            result = website_i18n.replace_language_markup(source, Path("."), "index.html", "en", {"en"})
+            self.assertIn(example, result)
+            self.assertIn(start + "\nalternate\n" + end, result)
+            self.assertEqual(result.count("alternate"), 1)
+            recovered = start.replace("-->", "--!>")
+            declaration = "<!website:languages:start>"
+            for opener, prefix in ((recovered, ""), (start, declaration)):
+                with self.subTest(opener=opener, prefix=prefix):
+                    input_html = source.replace(start + "old", prefix + opener + "old")
+                    result = website_i18n.replace_language_markup(input_html, Path("."), "index.html", "en", {"en"})
+                    self.assertIn(prefix + opener + "\nalternate\n" + end, result)
+                    self.assertIn(example, result)
+            with self.assertRaisesRegex(ValueError, "index.html"):
+                website_i18n.replace_language_markup(source.replace("old" + end, ""), Path("."), "index.html", "en", {"en"})
+
     def test_language_offer_labels_decorate_only_complete_editions(self):
         site = ROOT / "website/public"
         template = extract_catalogs(ROOT, check=True)
