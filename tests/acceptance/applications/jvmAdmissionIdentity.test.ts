@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readFile, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
@@ -65,6 +65,14 @@ const inspectedInventory = (raw: unknown) => {
 
 const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
 
+const javacReleases = async (root: string) => {
+  const releases = (await readdir(root))
+    .filter((name) => /^[1-9][0-9]*$/u.test(name))
+    .map(Number);
+  expect(releases).toEqual(expect.arrayContaining([8, 11, 17, 21]));
+  return releases;
+};
+
 cliTest.skipIf(realFixtureRoot === undefined)(
   "matches javac and desktop, server and nested JDK class identities through CLI and MCP",
   async ({ cli }) => {
@@ -76,7 +84,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       "lang",
       "String.class",
     );
-    const compiled = [8, 11, 17, 21].map((release) => ({
+    const compiled = (await javacReleases(realFixtureRoot!)).map((release) => ({
       path: join(realFixtureRoot!, String(release), "fixtures", "Probe.class"),
       major: release + 44,
     }));
