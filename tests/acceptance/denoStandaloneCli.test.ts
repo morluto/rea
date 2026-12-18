@@ -21,6 +21,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
 import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { callOk } from "../support/mcp/toolResult.js";
 
 const contents = "throw new Error('must not execute');\n";
 
@@ -123,8 +124,7 @@ cliTest(
     expect(inspected.json).toMatchObject(expected);
 
     const call = await cli.sharedMcpCall!();
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    await callOk(call, "open_binary", { path });
     const reply = await call("inspect_artifact", { detail: "summary" });
     expect(reply.isError).toBe(true);
     expect(parseMcpToolError(reply).error).toMatchObject(expected);
