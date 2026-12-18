@@ -29,6 +29,7 @@ import {
   headerlessIncbinRegion,
   kaxPayload,
   kayGlobalPayload,
+  kayPerFilePayload,
   NUITKA_BYTECODE_CHUNK_NAME,
   tocPayload,
 } from "./Nuitka.fixture.js";
@@ -183,6 +184,7 @@ describe("NuitkaStandaloneAnnotation per-member annotation", () => {
       const budgets = {
         metadataReadBytes: new Budget(nuitkaElfMember().length + 200),
         expandedBytes: new Budget(64 * 1024 * 1024),
+        memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
       };
       const occurrence = occurrenceFor(entry);
       const outcome = await annotateStandaloneDirectoryMember({
@@ -297,6 +299,7 @@ describe("NuitkaStandaloneAnnotation per-member annotation", () => {
         budgets: {
           metadataReadBytes: new Budget(4),
           expandedBytes: new Budget(4),
+          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
         },
       });
       expect(outcome.status).toBe("truncated");
@@ -317,6 +320,7 @@ describe("NuitkaStandaloneAnnotation per-member annotation", () => {
 
     expect(budgets.metadataReadBytes.remaining).toBe(4096);
     expect(budgets.expandedBytes.remaining).toBe(512);
+    expect(budgets.memberBytes).toBe(limits.nuitka.member_bytes);
   });
 
   it("does not spend the metadata budget on in-memory carrier location", async () => {
@@ -328,6 +332,7 @@ describe("NuitkaStandaloneAnnotation per-member annotation", () => {
     const budgets = {
       metadataReadBytes: new Budget(windowBytes),
       expandedBytes: new Budget(windowBytes),
+      memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
     };
     const annotate = async (name: string) => {
       const entry = entries.get(name);
@@ -370,11 +375,44 @@ describe("NuitkaStandaloneAnnotation per-member annotation", () => {
         budgets: {
           metadataReadBytes: new Budget(64 * 1024),
           expandedBytes: new Budget(1),
+          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
         },
       });
       expect(outcome.status).toBe("truncated");
       if (outcome.status !== "truncated") return;
       expect(outcome.limitation).toContain("expanded_bytes");
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("applies the caller's member_bytes budget before inflating a per-file member", async () => {
+    const { reader, entries } = await fixture({
+      "kay.bin": elfRoDataCarrier(
+        kayPerFilePayload({
+          dialect: "posix",
+          members: [{ name: "hello", flags: 1, content: Buffer.from("print") }],
+        }),
+      ).bytes,
+    });
+    try {
+      const entry = entries.get("kay.bin");
+      if (entry === undefined) throw new Error("fixture omitted kay.bin");
+      const occurrence = occurrenceFor(entry);
+      const outcome = await annotateStandaloneDirectoryMember({
+        reader,
+        entry,
+        occurrence,
+        budgets: {
+          metadataReadBytes: new Budget(64 * 1024),
+          expandedBytes: new Budget(64 * 1024 * 1024),
+          memberBytes: 1,
+        },
+      });
+      expect(outcome.status).toBe("truncated");
+      if (outcome.status !== "truncated") return;
+      expect(outcome.limitation).toContain("member_bytes");
+      expect(occurrence.artifact_format).not.toBe("nuitka");
     } finally {
       await reader.close();
     }
@@ -532,6 +570,7 @@ describe("NuitkaStandaloneAnnotation scanReader integration", () => {
         {
           metadataReadBytes: new Budget(4),
           expandedBytes: new Budget(4),
+          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
         },
       );
       expect(result.nuitkaStandalone.truncated).toBe(true);
@@ -566,6 +605,7 @@ describe("NuitkaStandaloneAnnotation scanReader integration", () => {
         {
           metadataReadBytes: new Budget(memberLength + 10),
           expandedBytes: new Budget(64 * 1024 * 1024),
+          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
         },
       );
       expect(result.nuitkaStandalone.truncated).toBe(true);
