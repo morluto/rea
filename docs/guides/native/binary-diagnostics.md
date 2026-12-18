@@ -542,10 +542,12 @@ framework fit 7,243,718 bytes.
 
 With `detail` omitted, complete Evidence is returned when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
-otherwise the summary. The summary reports the window, settings, `string_count`,
-per-encoding `encoding_counts` and the first 64 strings in offset order.
-`inspect_analysis_view` pages the retained list by index without rereading the
-file:
+larger results can include a summary with the window, settings, `string_count`,
+per-encoding `encoding_counts` and up to 64 strings in file-offset order.
+
+The `file-strings` view uses a string index, unlike the byte offset of the
+scan window. If you received the first 64 strings and want the remaining
+ones, continue at index 64 without rereading the file:
 
 ```json
 {
@@ -554,9 +556,14 @@ file:
 }
 ```
 
-`limit` defaults to 256. Continue with `coverage.next_offset`. On the CLI, add
-`--evidence_output PATH` to keep the complete record and page it with an
-`evidence-file` source.
+If the summary was withheld, start at index **0** to avoid skipping the
+first 64 strings. Use the retained source from `delivery.next.arguments.source`
+on the CLI or `details.reported_limits.agent_budget.next.arguments.source`
+in an MCP budget error. Replace the suggested JSON view with the
+`file-strings` view above, adjusting `offset`. The default `limit` is 256.
+Continue with `coverage.next_offset`. If the CLI saved no copy, repeat the
+scan with `--evidence_output PATH` and use that bundle as an `evidence-file`
+source.
 
 A string is a byte pattern, not a parsed field: it does not show how the file
 uses those bytes. Local measurement (macOS arm64, Node 24.22.1, file in the OS
