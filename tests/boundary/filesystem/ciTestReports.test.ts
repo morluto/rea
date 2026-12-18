@@ -775,6 +775,10 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
   const root = await createTestTempDirectory("rea-ci-report-nested-windows-");
   const portable = "tests/portable.test.ts";
   const windows = "tests/windows-suite.test.ts";
+  const consequent = "tests/windows-consequent.test.ts";
+  const alternate = "tests/windows-alternate.test.ts";
+  const shortCircuit = "tests/windows-short-circuit.test.ts";
+  const windowsFiles = [windows, consequent, alternate, shortCircuit];
   const optional = "tests/optional-suite.test.ts";
   const conditional = "tests/conditional-registration.test.ts";
   const disabled = "tests/disabled-by-option.test.ts";
@@ -791,6 +795,20 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
       "",
     ].join("\n"),
   );
+  const windowsTest =
+    'it.runIf(process.platform === "win32")("Windows", () => {});';
+  for (const [file, registration] of [
+    [consequent, 'if (process.platform === "win32") { ' + windowsTest + " }"],
+    [
+      alternate,
+      'if (process.platform !== "win32") {} else { ' + windowsTest + " }",
+    ],
+    [shortCircuit, 'process.platform === "win32" && ' + windowsTest],
+  ] as const)
+    await writeFile(
+      join(root, file),
+      'describe("Windows", () => { ' + registration + " });",
+    );
   await writeFile(
     join(root, optional),
     [
@@ -823,7 +841,7 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
     version: 3,
     mode: "selected",
     reason: "Affected tests: 1 changed",
-    files: [portable, windows, optional, conditional, disabled, todo],
+    files: [portable, ...windowsFiles, optional, conditional, disabled, todo],
     shards: 1,
   });
   await writeTimingReport(root, {
@@ -831,7 +849,11 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
     success: true,
     files: [
       { name: portable, durationMs: 1, state: "passed" },
-      { name: windows, durationMs: 1, state: "skipped" },
+      ...windowsFiles.map((name) => ({
+        name,
+        durationMs: 1,
+        state: "skipped" as const,
+      })),
       { name: optional, durationMs: 1, state: "skipped" },
       { name: conditional, durationMs: 1, state: "skipped" },
       { name: disabled, durationMs: 1, state: "skipped" },
@@ -849,7 +871,7 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
     JSON.parse(
       await readFile(join(root, ".cache/ci-windows-test-files.json"), "utf8"),
     ),
-  ).toEqual([windows]);
+  ).toEqual(windowsFiles);
 });
 
 it("requires Windows execution evidence for an entirely skipped portable PR selection", async () => {

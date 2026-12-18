@@ -246,20 +246,33 @@ const isUnconditionalSuiteCallback = (path) => {
   });
 };
 
-const isInConditionalSuite = (path) => {
-  if (path.getFunctionParent() === null) return false;
+const isRegisteredOnWindows = (path) => {
   for (let child = path; child.parentPath !== null; child = child.parentPath) {
     const parent = child.parentPath;
     if (parent.isFunction() && !isUnconditionalSuiteCallback(parent))
-      return true;
+      return false;
     if (
-      ((parent.isIfStatement() || parent.isConditionalExpression()) &&
-        child.key !== "test") ||
-      (parent.isLogicalExpression() && child.key === "right")
-    )
-      return true;
+      (parent.isIfStatement() || parent.isConditionalExpression()) &&
+      child.key !== "test"
+    ) {
+      const condition = evaluate(parent.get("test"), "win32");
+      if (
+        !known(condition) ||
+        Boolean(condition) !== (child.key === "consequent")
+      )
+        return false;
+    }
+    if (parent.isLogicalExpression() && child.key === "right") {
+      const condition = evaluate(parent.get("left"), "win32");
+      if (
+        parent.node.operator === "??" ||
+        !known(condition) ||
+        Boolean(condition) !== (parent.node.operator === "&&")
+      )
+        return false;
+    }
   }
-  return false;
+  return true;
 };
 
 function* caseConditions(argument) {
@@ -289,7 +302,7 @@ const hasPlatformGate = (source, target) => {
   let gated = false;
   traverse(tree, {
     CallExpression(path) {
-      if (windows && isInConditionalSuite(path)) return;
+      if (windows && !isRegisteredOnWindows(path)) return;
       const method = calleeMethod(path.node);
       const [argument] = path.get("arguments");
       if (!argument) return;
