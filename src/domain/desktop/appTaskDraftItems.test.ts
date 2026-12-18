@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
 import { isPlacedItem, placedItemCheck } from "./appTaskDraftItems.js";
@@ -66,17 +66,27 @@ it("checks several added notes without rescanning the layer for each one", () =>
     baseline: { root: { name: "layer", attributes: {}, children: seeded } },
     final: { root: { name: "layer", attributes: {}, children } },
   };
-  for (const [index] of added.entries())
-    expect(
-      placedItemCheck(
-        { file: FILE, ends, name: (pointer) => pointer, chars: 200 },
-        `/root/children/${String(seeded.length + index)}`,
-      )?.check,
-    ).toMatchObject({
-      kind: "member_count",
-      matching: `[name=text][>text()=Added note ${String(index)}]`,
-    });
+  const additions = vi.spyOn(Set.prototype, "add");
+  let seedTextAdds: number;
+  try {
+    for (const [index] of added.entries())
+      expect(
+        placedItemCheck(
+          { file: FILE, ends, name: (pointer) => pointer, chars: 200 },
+          `/root/children/${String(seeded.length + index)}`,
+        )?.check,
+      ).toMatchObject({
+        kind: "member_count",
+        matching: `[name=text][>text()=Added note ${String(index)}]`,
+      });
+    seedTextAdds = additions.mock.calls.filter(
+      ([value]) => value === "Seed note 0",
+    ).length;
+  } finally {
+    additions.mockRestore();
+  }
   expect(reads).toBeLessThanOrEqual(3 * added.length + seeded.length + 8);
+  expect(seedTextAdds).toBeLessThanOrEqual(1);
 });
 
 describe("draftTaskFiles for items placed by their own position", () => {

@@ -85,9 +85,7 @@ const placedTexts = (siblings: PlacedSiblings): readonly SiblingTexts[] =>
 const EMPTY_TEXTS: ReadonlySet<string> = new Set();
 
 const siblingTextSet = (siblings: PlacedSiblings): ReadonlySet<string> =>
-  (siblings.textSet ??= new Set(
-    placedTexts(siblings).map(({ text }) => text),
-  ));
+  (siblings.textSet ??= new Set(placedTexts(siblings).map(({ text }) => text)));
 
 export const isPlacedItem = (
   view: JsonValue | null,
