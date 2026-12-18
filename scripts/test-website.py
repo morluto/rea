@@ -1380,6 +1380,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing local target: missing.html#:~:text=hello",
             ])
 
+    def test_mathml_names_only_target_links_in_html_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<math><a name="math" id="equation"></a><mtext><a name="text"></a>'
+                '<math><a name="nested"></a></math></mtext>'
+                '<annotation-xml encoding="TEXT/HTML"><a name="note"></a></annotation-xml>'
+                '<annotation-xml encoding="application/xml"><a name="xml"></a></annotation-xml>'
+                '</math><a name="after"></a>'
+                '<math><mtext><mglyph><a name="glyph"></a></mglyph></mtext></math>'
+                '<math><p><a name="breakout"></a></p></math>'
+                '<a href="#math">Bad</a><a href="#nested">Bad</a><a href="#xml">Bad</a><a href="#glyph">Bad</a>'
+                '<a href="#equation">OK</a><a href="#text">OK</a><a href="#note">OK</a>'
+                '<a href="#after">OK</a><a href="#breakout">OK</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([error for error in errors if "missing HTML fragment" in error], [
+                f"index.html: missing HTML fragment: #{name}" for name in ("math", "nested", "xml", "glyph")
+            ])
+
     def test_named_anchors_are_link_targets_but_not_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
