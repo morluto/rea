@@ -748,6 +748,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_publisher_check_distinguishes_steps_from_run_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            publisher = workflows / "website-pages.yml"
+            publisher.write_text("jobs:\n  publish:\n    steps:\n      - uses: actions/deploy-pages@v4\n")
+            other = workflows / "examples.yaml"
+            other.write_text("jobs:\n  show:\n    steps:\n      - run: |\n          uses: actions/deploy-pages@v4\n")
+            self.assertEqual(VERIFY.check_publisher(root), [])
+            other.write_text('jobs: {ship: {steps: [{"uses": "actions/deploy-pages@v4"}]}}')
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+            other.write_text("jobs: [")
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
