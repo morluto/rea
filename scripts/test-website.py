@@ -414,6 +414,16 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 class WebsiteSearchChecks(unittest.TestCase):
     """Use authored pages and temporary fixtures to check the publishing boundary."""
 
+    def test_breadcrumb_uses_visible_trail_instead_of_hidden_variant(self):
+        url = "https://rea.tools/guide/"
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
+        for attr in ('hidden', 'aria-hidden="true"'):
+            with self.subTest(attr=attr):
+                hidden = f'<p class="breadcrumb" {attr}><a href="/old/">Old</a> / Draft</p>'
+                self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+                data = PREPARE.breadcrumb_list(hidden + visible, url)
+                self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span></a>'

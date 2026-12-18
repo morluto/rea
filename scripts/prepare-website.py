@@ -112,7 +112,9 @@ def site_identity(description):
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
     from bs4 import BeautifulSoup, Comment, SoupStrainer
-    trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
+    candidates = SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())
+    trails = BeautifulSoup(source, "html.parser", parse_only=candidates)
+    trail = trails.select_one('p.breadcrumb:not([hidden], [aria-hidden="true" i])')
     if trail is None:
         return None
     for hidden in trail.select('[hidden], [aria-hidden="true"], script, style'):
