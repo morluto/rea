@@ -409,5 +409,24 @@ class WebsiteUrlWhitespaceChecks(unittest.TestCase):
         ])
 
 
+class WebsiteValuelessReferenceChecks(unittest.TestCase):
+    def test_localized_editions_keep_valueless_reference_attributes(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        source = (
+            '<html lang="en"><head></head><body>'
+            '<a class="current" href>Current page</a>'
+            '<video poster></video>'
+            '<img src="chart.png" alt="Chart">'
+            '</body></html>'
+        )
+        output = I18N.rewrite_edition_tags(
+            root, page, source, {"code": "fr", "dir": "ltr"},
+        )
+        self.assertIn('<a class="current" href>Current page</a>', output)
+        self.assertIn('<video poster></video>', output)
+        self.assertIn('<img src="../chart.png" alt="Chart">', output)
+
+
 if __name__ == "__main__":
     unittest.main()

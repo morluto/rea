@@ -682,6 +682,8 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if attribute not in node.attrs:
                 continue
             reference = node.attrs[attribute]
+            if reference is None:
+                continue
             if attribute == "href" and node.tag == "link" and "canonical" in link_relations(node.attrs):
                 value = canonical
             else:
