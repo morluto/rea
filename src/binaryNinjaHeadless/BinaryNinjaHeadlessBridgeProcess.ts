@@ -257,7 +257,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
           new Utf8NdjsonOversizeError(maximum, bytes),
           {
             requestSent: false,
-            retryable: false,
             reportedLimitContext: { bytes_at_least: bytes },
             ...fixedAllowanceOptions(
               "The Binary Ninja bridge request line",
