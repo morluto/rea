@@ -466,6 +466,7 @@ const attributeTexts = (
 ) => {
   const { file, ends, tree, limit } = collected.context;
   const covered: { element: string; key: string }[] = [];
+  const coveredElements = new Set<string>();
   for (const { owner, key } of textAttributes(
     change,
     ends,
@@ -485,10 +486,8 @@ const attributeTexts = (
             key,
           )
         : undefined;
-    if (
-      found !== undefined &&
-      !covered.some(({ element }) => element === found.element)
-    ) {
+    if (found !== undefined && !coveredElements.has(found.element)) {
+      coveredElements.add(found.element);
       covered.push({ element: found.element, key });
       take(collected, "elements", [found.check]);
     }
