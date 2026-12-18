@@ -907,6 +907,7 @@
 * **website:** stop localized pages from overwriting authored routes ([#20981](https://github.com/morluto/rea/issues/20981)) ([04f6d5c](https://github.com/morluto/rea/commit/04f6d5c0560792cf15cbab1ea03dc04ea18e56b3))
 * **website:** translate the Roman Urdu Contributors label ([#18520](https://github.com/morluto/rea/issues/18520)) ([fea7429](https://github.com/morluto/rea/commit/fea74290c9d19bccdea4dce8f017e4de95155aa6))
 * **website:** trim URL whitespace before external link probes ([#21114](https://github.com/morluto/rea/issues/21114)) ([e455508](https://github.com/morluto/rea/commit/e45550838d2a0cb065c27f39c533cfa302d2bc07))
+* **website:** trim URL whitespace before resolving local link targets ([#21142](https://github.com/morluto/rea/issues/21142)) ([fecf873](https://github.com/morluto/rea/commit/fecf87335647b6c3c960f8f7dbdcd3e0984dd8b7))
 * **website:** update hreflang markers without rewriting script examples ([#20986](https://github.com/morluto/rea/issues/20986)) ([de162eb](https://github.com/morluto/rea/commit/de162eb2a897c813221cd07d0abdb07f298d7c57))
 * **website:** use portable source paths in link reports ([#15804](https://github.com/morluto/rea/issues/15804)) ([80695c2](https://github.com/morluto/rea/commit/80695c2913edb54f58de76211f0c0ae55149587e))
 * **website:** validate hosts and ports in scheme-relative website links ([#21038](https://github.com/morluto/rea/issues/21038)) ([d6d22a3](https://github.com/morluto/rea/commit/d6d22a35463387b2c3c7e698b771686f6c1e126e))
