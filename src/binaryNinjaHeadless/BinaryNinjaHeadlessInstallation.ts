@@ -1,5 +1,10 @@
-import { statSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+
+import {
+  appendCallerPath,
+  isQualifiedCallerPath,
+} from "../filesystem/callerPath.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -9,12 +14,13 @@ export interface BinaryNinjaHeadlessSettings {
   readonly binaryNinjaPythonPath?: string | undefined;
 }
 
+type Component = "directory" | "api" | "python";
+type Probe = "present" | "missing" | { readonly systemCode: string | null };
+
 export interface BinaryNinjaHeadlessInstallationHost {
   readonly platform: NodeJS.Platform;
-
   readonly programFiles?: string | undefined;
-  isRegularFile(path: string): boolean;
-  isDirectory(path: string): boolean;
+  probe(path: string, component: Component): Probe;
 }
 
 export interface AvailableBinaryNinjaHeadlessInstallation {
@@ -33,6 +39,11 @@ export interface UnavailableBinaryNinjaHeadlessInstallation {
   readonly reason: string;
   readonly installDir: string | null;
   readonly installDirSource: "setting" | "default" | null;
+  readonly apiDir: string | null;
+  readonly pythonPath: string | null;
+  readonly pythonSource: "setting" | "bundled" | null;
+  readonly component: Component;
+  readonly systemCode: string | null;
 }
 
 export type BinaryNinjaHeadlessInstallation =
@@ -47,10 +58,10 @@ const defaultInstallDir = (
 ): string | undefined => {
   switch (host.platform) {
     case "win32":
-      return join(
+      return appendCallerPath(
         host.programFiles ?? "C:\\Program Files",
-        "Vector35",
-        "BinaryNinja",
+        "Vector35/BinaryNinja",
+        host.platform,
       );
     case "darwin":
       return "/Applications/Binary Ninja.app/Contents/Resources";
@@ -59,12 +70,24 @@ const defaultInstallDir = (
   }
 };
 
-const probeFilesystem = (path: string, kind: "file" | "directory"): boolean => {
+const probeFilesystem = (
+  path: string,
+  component: Component,
+  platform: NodeJS.Platform,
+): Probe => {
   try {
     const stats = statSync(path);
-    return kind === "file" ? stats.isFile() : stats.isDirectory();
-  } catch {
-    return false;
+    if (component === "directory")
+      return stats.isDirectory() ? "present" : "missing";
+    if (!stats.isFile()) return "missing";
+    if (component === "api") accessSync(path, constants.R_OK);
+    else if (platform !== "win32") accessSync(path, constants.X_OK);
+    return "present";
+  } catch (cause) {
+    const systemCode = systemCodeFromError(cause);
+    return systemCode === "ENOENT" || systemCode === "ENOTDIR"
+      ? "missing"
+      : { systemCode: systemCode ?? null };
   }
 };
 
@@ -73,9 +96,8 @@ export const systemBinaryNinjaHeadlessInstallationHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): BinaryNinjaHeadlessInstallationHost => ({
   platform,
-  programFiles: environment.ProgramFiles ?? environment.PROGRAMFILES,
-  isRegularFile: (path) => probeFilesystem(path, "file"),
-  isDirectory: (path) => probeFilesystem(path, "directory"),
+  programFiles: environment.PROGRAMFILES ?? environment.ProgramFiles,
+  probe: (path, component) => probeFilesystem(path, component, platform),
 });
 
 export const inspectBinaryNinjaHeadlessInstallation = (
@@ -85,73 +107,101 @@ export const inspectBinaryNinjaHeadlessInstallation = (
   const selected = settings.binaryNinjaInstallDir;
   const installDir = selected ?? defaultInstallDir(host);
   const installDirSource = selected === undefined ? "default" : "setting";
-  if (installDir === undefined)
-    return {
-      status: "unavailable",
-      code: "not_configured",
-      reason: `Set ${INSTALL_DIR_SETTING} to the Binary Ninja installation directory that contains its python/binaryninja package; this host has no vendor default location.`,
-      installDir: null,
-      installDirSource: null,
-    };
-  if (!host.isDirectory(installDir))
-    return {
-      status: "unavailable",
-      code: selected === undefined ? "not_configured" : "runtime_missing",
-      reason:
-        selected === undefined
-          ? `No Binary Ninja installation was found at the default location ${installDir}; set ${INSTALL_DIR_SETTING} to the installation directory.`
-          : `${INSTALL_DIR_SETTING} does not name an existing directory: ${installDir}`,
-      installDir,
-      installDirSource,
-    };
-  const apiDir = join(installDir, "python");
-  if (!host.isRegularFile(join(apiDir, "binaryninja", "__init__.py")))
-    return {
-      status: "unavailable",
-      code: "runtime_missing",
-      reason: `The Binary Ninja Python API package was not found at ${join(apiDir, "binaryninja")}; ${INSTALL_DIR_SETTING} must name the installation directory that contains python/binaryninja.`,
-      installDir,
-      installDirSource,
-    };
-  const selectedPython = settings.binaryNinjaPythonPath;
-  if (selectedPython !== undefined) {
-    if (!host.isRegularFile(selectedPython))
-      return {
-        status: "unavailable",
-        code: "executable_missing",
-        reason: `${PYTHON_SETTING} does not name an existing Python interpreter file: ${selectedPython}`,
-        installDir,
-        installDirSource,
-      };
-    return {
-      status: "available",
-      installDir,
-      installDirSource,
-      apiDir,
-      pythonPath: selectedPython,
-      pythonSource: "setting",
-    };
-  }
-  const bundled =
-    host.platform === "win32"
-      ? join(installDir, "plugins", "python", "python.exe")
-      : undefined;
-  if (bundled !== undefined && host.isRegularFile(bundled))
-    return {
-      status: "available",
-      installDir,
-      installDirSource,
-      apiDir,
-      pythonPath: bundled,
-      pythonSource: "bundled",
-    };
-  return {
+  const apiDir =
+    installDir === undefined
+      ? undefined
+      : appendCallerPath(installDir, "python", host.platform);
+  const pythonPath =
+    settings.binaryNinjaPythonPath ??
+    (host.platform === "win32" && installDir !== undefined
+      ? appendCallerPath(installDir, "plugins/python/python.exe", host.platform)
+      : undefined);
+  const pythonSource =
+    settings.binaryNinjaPythonPath === undefined ? "bundled" : "setting";
+
+  const unavailable = (
+    component: Component,
+    code: ProviderRejectionCode,
+    reason: string,
+    systemCode: string | null = null,
+  ): UnavailableBinaryNinjaHeadlessInstallation => ({
     status: "unavailable",
-    code: "executable_missing",
-    reason: `Set ${PYTHON_SETTING} to a Python 3 interpreter able to load the Binary Ninja API from ${apiDir}; REA does not search PATH for one.`,
-    installDir,
-    installDirSource,
+    code,
+    reason,
+    component,
+    systemCode,
+    installDir: installDir ?? null,
+    installDirSource: installDir === undefined ? null : installDirSource,
+    apiDir: apiDir ?? null,
+    pythonPath: pythonPath ?? null,
+    pythonSource: pythonPath === undefined ? null : pythonSource,
+  });
+
+  if (installDir === undefined || apiDir === undefined)
+    return unavailable(
+      "directory",
+      "not_configured",
+      `Set ${INSTALL_DIR_SETTING} to the Binary Ninja installation directory that contains its python/binaryninja package. This host has no vendor default location.`,
+    );
+  const check = (
+    path: string,
+    component: Component,
+    code: ProviderRejectionCode,
+    missing: string,
+  ) => {
+    if (!isQualifiedCallerPath(path, host.platform))
+      return unavailable(
+        component,
+        "runtime_unavailable",
+        `Binary Ninja requires a fully qualified path for ${component}: ${path}`,
+      );
+    const result = host.probe(path, component);
+    if (result === "present") return undefined;
+    if (result === "missing") return unavailable(component, code, missing);
+    return unavailable(
+      component,
+      "runtime_unavailable",
+      `Cannot access the Binary Ninja ${component} at ${path} (${result.systemCode ?? "unknown system error"}).`,
+      result.systemCode,
+    );
   };
+  const failure =
+    check(
+      installDir,
+      "directory",
+      selected === undefined ? "not_configured" : "runtime_missing",
+      selected === undefined
+        ? `No Binary Ninja installation was found at ${installDir}. Set ${INSTALL_DIR_SETTING} to the installation directory.`
+        : `${INSTALL_DIR_SETTING} does not name an existing directory: ${installDir}`,
+    ) ??
+    check(
+      appendCallerPath(apiDir, "binaryninja/__init__.py", host.platform),
+      "api",
+      "runtime_missing",
+      `${INSTALL_DIR_SETTING} must name an installation containing python/binaryninja. The Python API package is missing under ${apiDir}.`,
+    );
+  if (failure !== undefined) return failure;
+  if (pythonPath === undefined)
+    return unavailable(
+      "python",
+      "executable_missing",
+      `Set ${PYTHON_SETTING} to a Python 3 interpreter able to load the Binary Ninja API from ${apiDir}. REA does not search PATH.`,
+    );
+  return (
+    check(
+      pythonPath,
+      "python",
+      "executable_missing",
+      `No Python interpreter file was found at ${pythonPath}. Set ${PYTHON_SETTING} to a compatible Python 3 interpreter.`,
+    ) ?? {
+      status: "available",
+      installDir,
+      installDirSource,
+      apiDir,
+      pythonPath,
+      pythonSource,
+    }
+  );
 };
 
 export const binaryNinjaHeadlessInstallationDiagnostics = (
@@ -161,12 +211,11 @@ export const binaryNinjaHeadlessInstallationDiagnostics = (
   platform,
   install_dir: inspection.installDir,
   install_dir_source: inspection.installDirSource,
-  ...(inspection.status === "available"
-    ? {
-        api_dir: inspection.apiDir,
-        python_path: inspection.pythonPath,
-        python_source: inspection.pythonSource,
-      }
-    : { api_dir: null, python_path: null, python_source: null }),
+  api_dir: inspection.apiDir,
+  python_path: inspection.pythonPath,
+  python_source: inspection.pythonSource,
+  ...(inspection.status === "unavailable"
+    ? { component: inspection.component, system_code: inspection.systemCode }
+    : {}),
   engine_probed: false,
 });
