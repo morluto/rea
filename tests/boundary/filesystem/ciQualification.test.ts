@@ -174,6 +174,30 @@ it("reuses the next verified qualification after a run disappears", async () => 
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
 });
 
+it("counts distinct producer runs when qualification receipts repeat", async () => {
+  const fixture = await admissionFixture();
+  const duplicate = {
+    ...artifact(),
+    workflow_run: { ...artifact().workflow_run, id: 8 },
+  };
+  await writeFile(
+    fixture.env.GH_FIXTURE_RESPONSE,
+    JSON.stringify({
+      artifacts: [duplicate, duplicate, duplicate, artifact()],
+      run: run(),
+    }),
+  );
+  const { stdout } = await executeWorkflowFixture(
+    process.execPath,
+    [qualificationScript],
+    {
+      cwd: fixture.directory,
+      env: fixture.env,
+    },
+  );
+  expect(JSON.parse(stdout)).toMatchObject({ run_full: false, run_id: 7 });
+});
+
 const rejectedCandidates: Array<
   [string, () => Record<string, unknown>, () => Record<string, unknown>]
 > = [

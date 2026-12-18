@@ -121,7 +121,18 @@ function admit() {
           lineage?.head_sha === head
         );
       });
-      for (const artifact of candidates.slice(0, 3)) {
+      const latestByRun = new Map();
+      for (const artifact of candidates) {
+        const id = String(artifact.workflow_run.id);
+        const previous = latestByRun.get(id);
+        if (
+          !previous ||
+          parseGitHubTimestamp(artifact.created_at) >
+            parseGitHubTimestamp(previous.created_at)
+        )
+          latestByRun.set(id, artifact);
+      }
+      for (const artifact of [...latestByRun.values()].slice(0, 3)) {
         let run;
         try {
           run = normalizeWorkflowRun(
