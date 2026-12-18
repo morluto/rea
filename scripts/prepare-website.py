@@ -112,10 +112,24 @@ def site_identity(description):
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
     from bs4 import BeautifulSoup, Comment, SoupStrainer
-    trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
+    def inactive(name, attrs):
+        return name in ("template", "script", "style") or (
+            attrs is not None and (
+                "hidden" in attrs or (attrs.get("aria-hidden") or "").lower() == "true"
+            )
+        )
+
+    class BreadcrumbRoots(SoupStrainer):
+        def allow_tag_creation(self, nsprefix, name, attrs):
+            return inactive(name, attrs) or super().allow_tag_creation(nsprefix, name, attrs)
+
+    candidates = BreadcrumbRoots("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())
+    trails = BeautifulSoup(source, "html.parser", parse_only=candidates)
+    trail = next((node for node in trails.find_all("p", class_="breadcrumb", recursive=False)
+                  if not inactive(node.name, node.attrs)), None)
     if trail is None:
         return None
-    for hidden in trail.select('[hidden], [aria-hidden="true"], template, script, style'):
+    for hidden in trail.find_all(lambda node: inactive(node.name, node.attrs)):
         if hidden.parent is not None:
             hidden.decompose()
     for line_break in trail.find_all("br"):

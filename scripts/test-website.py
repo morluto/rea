@@ -414,9 +414,26 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 class WebsiteSearchChecks(unittest.TestCase):
     """Use authored pages and temporary fixtures to check the publishing boundary."""
 
+    def test_breadcrumb_uses_visible_trail_instead_of_hidden_variant(self):
+        url = "https://rea.tools/guide/"
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
+        variants = (
+            '<p class="breadcrumb" hidden><a href="/old/">Old</a> / Draft</p>',
+            '<p class="breadcrumb" aria-hidden="true"><a href="/old/">Old</a> / Draft</p>',
+            '<nav hidden><div><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></div></nav>',
+            '<div aria-hidden="TRUE"><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></div>',
+            '<template><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template>',
+        )
+        for hidden in variants:
+            with self.subTest(hidden=hidden):
+                self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+                data = PREPARE.breadcrumb_list(hidden + visible, url)
+                self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
-                  '<a href="../">Ho<span>me</span><span hidden>Old</span></a>'
+                  '<a href="../">Ho<span>me</span><span hidden>Old</span>'
+                  '<span aria-hidden="TRUE">Preview</span><template>Draft</template></a>'
                   '<span aria-hidden="true"> → </span><!-- build note --><template>Draft name</template>Start<br>here'
                   '<a href="/other-decoration"><span hidden>Icon</span></a></p>')
         data = PREPARE.breadcrumb_list(source, "https://rea.tools/guide/")
