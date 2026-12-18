@@ -250,6 +250,12 @@ it("keeps the client's own close advice and limit on the retained close failure"
   if (closed.ok) throw new Error("the refused close unexpectedly succeeded");
   expect(closed.error).toMatchObject({ remediationAction: advice });
   const projected = projectAnalysisError(closed.error);
+  expect(projected.details).toMatchObject({
+    operation: "close_binary",
+    diagnostics: {
+      client_close_failure: { details: { operation: "close_binary" } },
+    },
+  });
   expect(projected.remediation.action).toContain(advice);
   expect(projected.details?.limit).toEqual(limit);
   expect(await creation.close()).toEqual(ok(null));

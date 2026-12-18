@@ -52,6 +52,7 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+// distinct-adapter: CLI checks source agreement before treating HAR responses as empty, saved scalar pseudocode without engine, batch/body pages from a saved bundle, portable parent authentication, native relationship coverage, typed module references and query-name projection. MCP boundary checks retained layout symbol bytes across ordinary and oversized pages, model artifact metadata rows across byte-bounded pages and IL2CPP native type references with stable row identity.
 
 const inspectViewFile = async (
   cli: TestCli,
