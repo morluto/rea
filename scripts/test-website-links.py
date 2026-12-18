@@ -24,6 +24,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         for value, transport in (
             ("https://例え.テスト/guide?q=café#part", "https://xn--r8jz45g.xn--zckzah/guide?q=caf%C3%A9"),
             ("https://例え.テスト:8443/guide", "https://xn--r8jz45g.xn--zckzah:8443/guide"),
+            ("https://faß.test/guide", "https://xn--fa-hia.test/guide"),
         ):
             with self.subTest(value=value), patch.object(AUDIT, "urlopen") as probe:
                 reply = probe.return_value.__enter__.return_value
@@ -33,6 +34,20 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 self.assertEqual(probe.call_args.args[0].full_url, transport)
                 self.assertEqual(reports[0]["url"], value)
                 self.assertEqual(reports[0]["status"], "ok")
+
+
+    def test_normalized_raw_github_host_keeps_the_file_check(self):
+        sha = "a" * 40
+        value = f"https://ｒａｗ.githubusercontent.com/morluto/rea/{sha}/README.md"
+        with (
+            patch.object(AUDIT, "github_api", return_value={"type": "file"}) as lookup,
+            patch.object(AUDIT, "urlopen", side_effect=AssertionError("Unexpected direct HTTP probe")) as probe,
+        ):
+            reports = AUDIT.audit_links({value: {AUDIT.AuthoredReference("guide.md", value)}})
+        probe.assert_not_called()
+        lookup.assert_called_once_with(f"repos/morluto/rea/contents/README.md?ref={sha}")
+        self.assertEqual(reports[0]["url"], value)
+        self.assertEqual(reports[0]["status"], "ok")
 
 
 if __name__ == "__main__":
