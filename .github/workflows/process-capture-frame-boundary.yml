@@ -1,0 +1,81 @@
+name: Process capture frame-boundary control
+
+on:
+  push:
+    branches: [test/ci-process-capture-frame-boundary]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  HUSKY: "0"
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: cac67d50ed5cb3fa8f8a08d4d4db366880bf9efe
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/npm-cache
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rea-build-cache
+          path: .turbo/cache/
+          run-id: 50277307228
+          github-token: ${{ github.token }}
+      - run: npm run build:cached
+      - name: Compare normalized output under different PTY chunk boundaries
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          
+          test = Path("tests/boundary/process/processDescendantPidAdapters.test.ts")
+          fixture = Path("tests/fixtures/processDescendantIdentifiers.mjs")
+          original_test = test.read_text()
+          original_fixture = fixture.read_text()
+          anchor = "    if (second !== undefined)\n      expect(compareProcessCaptures(first, second).terminal).toBe(\"unchanged\");"
+          diagnostic = "    if (second !== undefined) {\n      const finalScreen = (capture: typeof first) => {\n        const frame = capture.rendered_frames.at(-1);\n        if (frame === undefined) throw new Error(\"Final terminal screen was not retained\");\n        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;\n        return screen;\n      };\n      const comparison = compareProcessCaptures(first, second);\n      console.error(\"TERMINAL CONTROL \" + JSON.stringify({\n        sameNormalizedBytes: first.frames.map(({ data }) => data).join(\"\") === second.frames.map(({ data }) => data).join(\"\"),\n        sameFinalScreen: JSON.stringify(finalScreen(first)) === JSON.stringify(finalScreen(second)),\n        leftRawFrameLengths: first.frames.map(({ data }) => data.length),\n        rightRawFrameLengths: second.frames.map(({ data }) => data.length),\n        terminal: comparison.terminal,\n      }));\n      expect(comparison.terminal).toBe(\"unchanged\");\n    }"
+          candidate = "    if (second !== undefined) {\n      const finalScreen = (capture: typeof first) => {\n        const frame = capture.rendered_frames.at(-1);\n        if (frame === undefined) throw new Error(\"Final terminal screen was not retained\");\n        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;\n        return screen;\n      };\n      expect(finalScreen(second)).toEqual(finalScreen(first));\n    }"
+          before = "  writeFileSync(\n    process.argv[2],\n    JSON.stringify({ root_pid: process.pid, child_pid: child.pid }),\n  );\n  process.stdout.write(\n    `root pid ${process.pid}\\nchild pid ${child.pid}\\ncount 9007199254740991\\n`,\n  );\n  child.on(\"exit\", (code) => {\n    process.exitCode = code ?? 1;\n  });"
+          after = "  const split = existsSync(process.argv[2]);\n  writeFileSync(\n    process.argv[2],\n    JSON.stringify({ root_pid: process.pid, child_pid: child.pid }),\n  );\n  process.stdout.write(\n    `root pid ${process.pid}\\nchild pid ${child.pid}\\ncount 900719925` +\n      (split ? \"\" : \"4740991\\n\"),\n  );\n  child.on(\"exit\", (code) => {\n    if (split) process.stdout.write(\"4740991\\n\");\n    process.exitCode = code ?? 1;\n  });"
+          def execute(label, variant):
+              assert original_test.count(anchor) == 1
+              test.write_text(original_test.replace(anchor, variant))
+              output = Path(os.environ["RUNNER_TEMP"]) / f"descendant-{label}.json"
+              command = ["node", "scripts/run-exact-tests.mjs", "run", "--project", "process-boundary",
+                         "--coverage.enabled=false", "--reporter=json", f"--outputFile={output}", str(test)]
+              result = subprocess.run(command, text=True, capture_output=True, timeout=160)
+              observed = json.loads(output.read_text())
+              checks = [(a["title"], a["status"]) for report in observed["testResults"] for a in report["assertionResults"]]
+              assert len(checks) == 4, (checks, result.stderr[-800:])
+              print(json.dumps({"label":label, "code":result.returncode,"cases":checks}),flush=True)
+              return result, checks
+          try:
+              assert original_fixture.count(before) == 1
+              fixture.write_text(original_fixture.replace(before, after).replace("import { writeFileSync }", "import { existsSync, writeFileSync }"))
+              result, checks = execute("original assertion", diagnostic)
+              assert result.returncode==1
+              assert all(state == ("failed" if "pids=true" in title else "passed") for title,state in checks)
+              controls = [json.loads(line.split("TERMINAL CONTROL ",1)[1]) for line in result.stderr.splitlines() if "TERMINAL CONTROL " in line]
+              assert len(controls)==2, result.stderr[-2400:]
+              assert all(item["sameNormalizedBytes"] and item["sameFinalScreen"] and item["terminal"]=="changed"
+                         and item["leftRawFrameLengths"]!=item["rightRawFrameLengths"] for item in controls), controls
+              print(json.dumps({"fragmentationControls":controls}),flush=True)
+              result, checks = execute("screen comparison", candidate)
+              assert result.returncode==0 and all(state=="passed" for _,state in checks)
+          finally:
+              fixture.write_text(original_fixture)
+              test.write_text(original_test)
+          PY
