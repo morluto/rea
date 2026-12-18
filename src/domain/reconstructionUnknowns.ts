@@ -9,6 +9,7 @@ import type {
   ReconstructionVerificationResult,
 } from "./reconstructionVerificationSchemas.js";
 import type { ResidualUnknown } from "./residualUnknown.js";
+import { isNormalizedViewDimension } from "./functionComparisonSchemas.js";
 
 export const reconstructionUnknownHeads = (
   revisions: readonly ResidualUnknown[],
@@ -28,14 +29,16 @@ export const reconstructionClaimUnknowns = (
   sourceIds: readonly string[],
   dimensions?: readonly string[],
 ): ResidualUnknown[] => {
+  const coversScope = (scoped: string): boolean =>
+    dimensions === undefined ||
+    dimensions.includes(scoped) ||
+    (dimensions.includes("overall") && !isNormalizedViewDimension(scoped));
   const appliesToClaim = (item: ResidualUnknown): boolean => {
     const scope = item.comparison_conclusion_scope;
     return (
       scope === undefined ||
       (scope.comparison_evidence_id === comparisonId &&
-        (dimensions === undefined ||
-          dimensions.includes("overall") ||
-          scope.dimensions.some((dimension) => dimensions.includes(dimension))))
+        scope.dimensions.some(coversScope))
     );
   };
   const evidenceIds = new Set([comparisonId, ...sourceIds]);
