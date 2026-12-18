@@ -216,6 +216,7 @@ def external_links(root):
     def add(value, source):
         authored = value
         trimmed = value.strip()
+        value = trimmed
         if trimmed.startswith("//") and not trimmed.startswith("///"):
             value = "https:" + trimmed
         if re.match(r"\s*https?:", value, re.IGNORECASE):

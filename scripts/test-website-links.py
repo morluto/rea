@@ -36,6 +36,36 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 self.assertEqual(reports[0]["status"], "ok")
 
 
+    def test_external_links_trim_url_whitespace_before_shared_probing(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "guide.html").write_text(
+                '<a href=" https://example.com/path ">Example</a>'
+                '<a href="\n//cdn.example.com/lib.js\t">CDN</a>',
+                encoding="utf-8",
+            )
+            (root / "website/guide.md").write_text(
+                '<a href=" https://example.com/doc ">Doc</a>',
+                encoding="utf-8",
+            )
+            links = AUDIT.external_links(root)
+        self.assertEqual(
+            list(links),
+            [
+                "https://example.com/path",
+                "https://cdn.example.com/lib.js",
+                "https://example.com/doc",
+            ],
+        )
+        self.assertEqual(
+            [reference.url for reference in links["https://example.com/path"]],
+            [" https://example.com/path "],
+        )
+
     def test_github_app_pages_are_ui_routes_not_repositories(self):
         for value in (
             "https://github.com/apps/github-actions",
