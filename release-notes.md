@@ -963,6 +963,7 @@
 * **evidence:** reuse the ledger for link inspection ([#20153](https://github.com/morluto/rea/issues/20153)) ([a91fc3d](https://github.com/morluto/rea/commit/a91fc3dca9cbc636ff892ce56053c43fd21e57fe))
 * **evidence:** serve direct links in one pass ([#20449](https://github.com/morluto/rea/issues/20449)) ([408b4e9](https://github.com/morluto/rea/commit/408b4e9a502163ff77874fef6fd45a661b9b1c02))
 * **evidence:** size automatic JSON pages before hashing ([#20110](https://github.com/morluto/rea/issues/20110)) ([e7484be](https://github.com/morluto/rea/commit/e7484be150cf8a893fd6c17adf4c62677a84b505))
+* **evidence:** size long escaped strings in chunks for storage estimates ([#20710](https://github.com/morluto/rea/issues/20710)) ([d92e777](https://github.com/morluto/rea/commit/d92e7774d9a9b68ca707623ce62197ebf265fb1a))
 * **evidence:** skip fitting chunks in JSON pages ([#20116](https://github.com/morluto/rea/issues/20116)) ([be2c886](https://github.com/morluto/rea/commit/be2c886aa4388169885b3908a09e80c6fdd6e475))
 * **evidence:** skip plain prefixes when sizing JSON strings ([#20065](https://github.com/morluto/rea/issues/20065)) ([803aa45](https://github.com/morluto/rea/commit/803aa45fae845a546655044305a914a3b6fbccda))
 * **evidence:** skip text sizing for storage-only estimates ([#20352](https://github.com/morluto/rea/issues/20352)) ([8195245](https://github.com/morluto/rea/commit/81952458d903d93600edfd61c270253b8d9fe7c1))
