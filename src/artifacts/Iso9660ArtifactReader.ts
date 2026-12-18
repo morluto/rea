@@ -94,8 +94,6 @@ interface PendingDirectory {
   readonly depth: number;
 }
 
-const ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD = 32;
-
 interface NamedMember {
   readonly member: Iso9660Member;
   readonly limitation?: string;
@@ -247,6 +245,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     );
     const continuations = new RockRidgeContinuations(
       read,
+      (bytes) => tree.chargeDirectoryBytes(bytes),
       fileSize,
       volume.volumeSpaceSize * ISO9660_SECTOR_BYTES,
     );
@@ -330,6 +329,7 @@ class RockRidgeContinuations {
 
   constructor(
     private readonly read: ReturnType<typeof createExactArtifactRead>,
+    private readonly charge: (bytes: number) => void,
     private readonly fileEnd: number,
     private readonly volumeEnd: number,
   ) {}
@@ -352,12 +352,11 @@ class RockRidgeContinuations {
               ? "lies past the end of the file"
               : read.has(start)
                 ? "repeats an area already read for this record"
-                : read.size === ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD
-                  ? `follows ${String(ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD)} continuation areas for one record, the most read`
-                  : undefined;
+                : undefined;
       if (refusal !== undefined)
         return { member, limitation: continuationLimitation(area, refusal) };
       read.add(start);
+      this.charge(area.length);
       const block = await this.#blockBytes(area.block);
       const step = continueIso9660AlternateName(
         pending,
@@ -373,10 +372,9 @@ class RockRidgeContinuations {
   async #blockBytes(block: number): Promise<Buffer> {
     if (this.#block !== block || this.#bytes === undefined) {
       const offset = block * ISO9660_SECTOR_BYTES;
-      this.#bytes = await this.read(
-        offset,
-        Math.min(ISO9660_SECTOR_BYTES, this.fileEnd - offset),
-      );
+      const length = Math.min(ISO9660_SECTOR_BYTES, this.fileEnd - offset);
+      this.charge(length);
+      this.#bytes = await this.read(offset, length);
       this.#block = block;
     }
     return this.#bytes;
@@ -431,16 +429,20 @@ class IsoTree {
       );
     const extent = extentOf(record);
     this.admitExtent(extent);
-    this.#directoryBytes.charge(record.dataLength, () =>
+    this.chargeDirectoryBytes(record.dataLength);
+    return extent;
+  }
+
+  chargeDirectoryBytes(bytes: number): void {
+    this.#directoryBytes.charge(bytes, () =>
       parseFailure(
         iso9660LimitFailure(
           ISO9660_LIMITS.directoryBytes,
-          this.#directoryBytes.used + record.dataLength,
+          this.#directoryBytes.used + bytes,
           this.#limits.directory_bytes,
         ),
       ),
     );
-    return extent;
   }
 
   admitExtent(extent: Iso9660Extent): void {

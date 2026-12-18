@@ -210,11 +210,12 @@ it("reports a Rock Ridge alternate name, in the record or its continuation areas
   }
 });
 
-it("follows at most 32 Rock Ridge continuation areas for one record", async () => {
-  const hop = (last: number) => (sector: number) =>
+it("reads a long continuation chain and charges it to directory_bytes", async () => {
+  const hops = 40;
+  const area = (sector: number) =>
     Buffer.concat(
-      Array.from({ length: 33 }, (_, index) =>
-        index === last
+      Array.from({ length: hops }, (_, index) =>
+        index === hops - 1
           ? Buffer.concat([nmField("a", 0), Buffer.alloc(28)])
           : Buffer.concat([
               nmField("a", 1),
@@ -222,17 +223,37 @@ it("follows at most 32 Rock Ridge continuation areas for one record", async () =
             ]),
       ),
     );
-  const fields = (sector: number) => ceField(sector, 0, 34);
-  const within = await rockRidgeFile({ fields, area: hop(31) });
-  expect(within.formatMetadata).toHaveProperty(
+  const listed = await rockRidgeFile({
+    fields: (sector) => ceField(sector, 0, 34),
+    area,
+  });
+  expect(listed.formatMetadata).toHaveProperty(
     "rock_ridge_name",
-    "a".repeat(32),
+    "a".repeat(hops),
   );
-  const beyond = await rockRidgeFile({ fields, area: hop(32) });
-  expect(beyond.formatMetadata).not.toHaveProperty("rock_ridge_name");
-  expect(beyond.limitations.join(" ")).toContain(
-    "offset 1088, length 34 follows 32 continuation areas for one record, the most read; rock_ridge_name is omitted and any alternate name continued there is unknown.",
-  );
+  const required = SECTOR + SECTOR + hops * 34;
+  const entriesWithin = async (directory_bytes: number) => {
+    const reader = new Iso9660ArtifactReader(
+      listed.carrier,
+      undefined,
+      undefined,
+      { ...DEFAULT_ISO9660_READER_LIMITS, directory_bytes },
+    );
+    try {
+      return await collectEntries(reader);
+    } finally {
+      await reader.close();
+    }
+  };
+  await expect(entriesWithin(required)).resolves.toHaveLength(1);
+  await expect(entriesWithin(required - 1)).rejects.toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.iso9660.directory_bytes",
+      effective_value: required - 1,
+      required_value: required,
+    },
+  });
 });
 
 it("omits a Rock Ridge name whose continuation area cannot be read and says why", async () => {
