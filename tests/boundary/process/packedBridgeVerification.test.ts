@@ -104,9 +104,9 @@ it("parses packed Python without executing it or extracting archive members", as
 });
 
 it.each(["cwd", "pythonpath", "sitecustomize"] as const)(
-  "rejects invalid packed Python without importing ambient %s code",
+  "rejects invalid packed Binary Ninja Python without importing ambient %s code",
   async (kind) => {
-    const input = await fixture("def broken(:\n");
+    const input = await fixture("def broken(:\n", false, binaryNinja);
     const modules = join(input.workspace, "local modules");
     await mkdir(modules);
     const marker = join(input.workspace, "ambient-import-executed.txt");
@@ -178,6 +178,7 @@ try {
       code: 1,
       stderr: expect.stringContaining("SyntaxError"),
     });
+    expect(observation.stderr).toContain(binaryNinja);
     await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -203,7 +204,7 @@ it("rejects a missing actual Python member even when the listing advertises it",
   expect(await readdir(input.workspace)).toEqual([]);
 });
 
-it.each(pythonSources)(
+it.each([hopper, hexRays])(
   "reports invalid packed Python syntax in %s",
   async (member) => {
     const input = await fixture("def broken(:\n", false, member);
