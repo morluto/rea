@@ -281,3 +281,32 @@ await test("quoted Accept parameters do not split media ranges", async () => {
     );
   }
 });
+
+await test("Markdown Accept ranges require a matching charset", async () => {
+  for (const [accept, markdown] of [
+    ["text/markdown; charset=iso-8859-1; q=1, text/html; q=0.5", false],
+    ['text/markdown; charset="utf-8"; q=0.9, text/html; q=0.8', true],
+    [
+      "text/markdown; charset=utf-8; q=0.4, text/markdown; q=0.9, text/html; q=0.5",
+      false,
+    ],
+    [
+      "text/markdown; charset=iso-8859-1; q=1, text/*; q=0.4, text/html; q=0.5",
+      false,
+    ],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
+});

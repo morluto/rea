@@ -29,24 +29,48 @@ function prefersMarkdown(accept) {
   const ranges = splitOutsideQuotes((accept ?? "").toLowerCase(), ",").map(
     (range) => {
       const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
-      const quality = parameters
-        .map((value) => value.trim())
-        .find((value) => value.startsWith("q="));
-      const q = quality === undefined ? 1 : Number(quality.slice(2));
+      let quality;
+      let charset;
+      for (const parameter of parameters) {
+        const separator = parameter.indexOf("=");
+        if (separator < 0) continue;
+        const name = parameter.slice(0, separator).trim();
+        const value = parameter.slice(separator + 1).trim();
+        if (name === "q") {
+          quality = Number(value);
+          break;
+        }
+        if (name === "charset") charset = value.replace(/^"|"$/g, "");
+      }
+      const q = quality === undefined ? 1 : quality;
       return {
         type: type.trim(),
+        charset,
         q: q >= 0 && q <= 1 ? q : 0,
       };
     },
   );
-  const quality = (types) => {
+  const quality = (types, markdown) => {
     for (const match of types) {
-      const matches = ranges.filter((range) => range.type === match);
-      if (matches.length) return Math.max(...matches.map((range) => range.q));
+      const matches = ranges.filter(
+        (range) =>
+          range.type === match &&
+          (!markdown ||
+            range.charset === undefined ||
+            range.charset === "utf-8"),
+      );
+      if (matches.length) {
+        const specific = markdown
+          ? matches.filter((range) => range.charset !== undefined)
+          : [];
+        return Math.max(
+          ...(specific.length ? specific : matches).map((range) => range.q),
+        );
+      }
     }
     return 0;
   };
-  const markdown = quality(["text/markdown", "text/*", "*/*"]);
+  const markdown = quality(["text/markdown", "text/*", "*/*"], true);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 
