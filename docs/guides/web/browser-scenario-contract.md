@@ -849,11 +849,20 @@ built-in rule identities participate in the normalization digest.
 ## Summary delivery and retained views
 
 `capture_browser_scenario` accepts `detail: "summary"` to retain the complete
-capture in the MCP session and return its summary. With `detail` omitted, it
-returns complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. Delivery detail does not change scenario
-parameters or identity.
+capture in the MCP session and return its summary. Delivery detail does not
+change scenario parameters or identity.
+
+With `detail` omitted, an MCP session that retains Evidence and offers
+`inspect_analysis_view` returns the complete capture inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For a larger capture, REA retains the complete Evidence and returns a summary
+if it fits with the delivery metadata and can be retained.
+
+If the summary also exceeds the budget or cannot be retained, MCP returns
+`resource_constraint` with `details.reported_limits.agent_budget.next.arguments`.
+Pass those arguments to `inspect_analysis_view` to page the retained capture.
+Do not rerun the scenario to retrieve the result. Its actions have already
+run and repeating them can change application state.
 
 The summary reports each step's status, error, URL and captured/missing/truncated
 section names. It omits `not_requested` sections and repeated `before_url` values.
