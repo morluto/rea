@@ -2780,6 +2780,34 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     f"<main><{tag}/>Bonjour</{tag}></main>",
                 )
 
+    def test_omitted_paragraph_end_tags_keep_each_paragraph_translatable(self):
+        translations = {
+            "Read {ph0}this{ph1}": "Lire {ph0}ceci{ph1}",
+            "Next": "Suivant",
+            "First": "Premier",
+            "Second": "Deuxième",
+            "Last": "Dernier",
+            "Only": "Seul",
+        }
+        for source, units, expected in (
+            (
+                "<main><p>Read <em>this</em><p>Next</main>",
+                ["Read {ph0}this{ph1}", "Next"],
+                "<main><p>Lire <em>ceci</em><p>Suivant</main>",
+            ),
+            (
+                "<main><p>First<div>Second</div></main>",
+                ["First", "Second"],
+                "<main><p>Premier<div>Deuxième</div></main>",
+            ),
+            ("<main><p>Last</main>", ["Last"], "<main><p>Dernier</main>"),
+            ("<p>Only", ["Only"], "<p>Seul"),
+        ):
+            messages = {("page:guide", text): translations[text] for text in units}
+            with self.subTest(source=source):
+                self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], units)
+                self.assertEqual(website_i18n.render_prose(source, "guide", messages), expected)
+
     def test_foreign_self_closing_tags_keep_their_own_scope(self):
         source = "<main><p>Hello</p><svg><path/><title/></svg></main>"
         self.assertEqual(

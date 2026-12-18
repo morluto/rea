@@ -23,6 +23,14 @@ TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
 PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
 PROTECTED = {"code", "kbd", "pre", "script", "style", "svg", "math"}
+P_CLOSING_STARTS = frozenset((
+    "address article aside blockquote details dialog div dl fieldset figcaption figure "
+    "footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre search "
+    "section table ul"
+).split())
+P_SCOPE_BOUNDARIES = frozenset((
+    "applet", "button", "caption", "html", "marquee", "object", "table", "td", "th", "template",
+))
 ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
@@ -139,6 +147,7 @@ class Node:
     def __init__(self, tag, attrs, start, open_end, line, *, parent=None, namespace="html"):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
+        self.namespace = namespace
         self.attribute_spans = None
         self.children = []
         self.parent = parent
@@ -164,6 +173,8 @@ class Document(HTMLParser):
         self.element_nodes, self.dom_stack = [], [self.root]
         self.feed(source)
         self.close()
+        while len(self.stack) > 1 and self.stack[-1].namespace == "html" and self.stack[-1].tag == "p":
+            self._close_implicit(self.stack[-1], len(source))
         if len(self.stack) != 1:
             raise ValueError(f"Unclosed HTML element: {self.stack[-1].tag}")
 
@@ -174,7 +185,44 @@ class Document(HTMLParser):
     def handle_starttag(self, tag, attrs):
         self._start_tag(tag, attrs, self_closing=False)
 
+    def _close_implicit(self, node, position):
+        self.stack.pop()
+        node.end_start = node.end = position
+        if self.dom_stack[-1] is node:
+            self.dom_stack.pop()
+        if self.element_nodes and self.element_nodes[-1] is node:
+            self.element_nodes.pop()
+        self.elements.end(node.tag)
+
+    def _close_paragraph(self, position):
+        for open_node in reversed(self.stack[1:]):
+            if open_node.namespace != "html":
+                return
+            if open_node.tag == "p":
+                while self.stack[-1] is not open_node:
+                    self._close_implicit(self.stack[-1], position)
+                self._close_implicit(open_node, position)
+                return
+            if open_node.tag in P_SCOPE_BOUNDARIES:
+                return
+
+    def _close_implied_paragraph(self, tag):
+        for open_node in reversed(self.stack[1:]):
+            if open_node.tag == tag:
+                break
+            if open_node.namespace != "html" or open_node.tag != "p":
+                return
+        else:
+            return
+        position = self.position()
+        while self.stack[-1].tag != tag:
+            self._close_implicit(self.stack[-1], position)
+
     def _start_tag(self, tag, attrs, *, self_closing):
+        start = self.position()
+        namespace = self.elements.namespace_for(tag, attrs)
+        if namespace == "html" and tag in P_CLOSING_STARTS:
+            self._close_paragraph(start)
         namespace = self.elements.start(tag, attrs, self_closing)
         tracked = (
             (namespace != "html" and not self_closing)
@@ -184,7 +232,6 @@ class Document(HTMLParser):
         while len(self.element_nodes) > remaining:
             closed = self.element_nodes.pop()
             del self.dom_stack[self.dom_stack.index(closed):]
-        start = self.position()
         raw = self.get_starttag_text()
         node = Node(tag, attrs, start, start + len(raw), self.getpos()[0],
                     parent=self.dom_stack[-1], namespace=namespace)
@@ -225,6 +272,8 @@ class Document(HTMLParser):
         self.stack.pop()
 
     def handle_endtag(self, tag):
+        if len(self.stack) < 2 or self.stack[-1].tag != tag:
+            self._close_implied_paragraph(tag)
         if len(self.stack) < 2 or self.stack[-1].tag != tag:
             raise ValueError(f"Unbalanced HTML at line {self.getpos()[0]}: </{tag}>")
         self.elements.end(tag)
