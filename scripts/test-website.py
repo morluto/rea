@@ -993,6 +993,42 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
 
+    def test_edition_metadata_matches_head_tokens_case_insensitively(self):
+        root = Path("project")
+        page = root / "website/public/guide/index.html"
+        source = ('<html lang="en"><head><link rel="external CANONICAL" href="https://rea.tools/guide/">'
+                  '<meta property="OG:URL" content="https://rea.tools/guide/">'
+                  '<meta name="Twitter:Title" content="Original"><title>Guide</title>'
+                  '<meta name="Description" content="Original description">'
+                  '<meta property="OG:Description" content="Original description">'
+                  '<meta name="Twitter:Description" content="Original description">'
+                  '<meta property="OG:Image:Alt" content="Cover image">'
+                  '<meta name="Twitter:Image:Alt" content="Cover image"></head></html>')
+        messages = {
+            ("page:guide/index.html", "Original description"): "Beschreibung",
+            ("page:guide/index.html", "Cover image"): "Titelbild",
+        }
+        translated = website_i18n.render_attributes(source, "guide/index.html", messages)
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(translated)
+        for edition, head in ((translated, metadata), (source, None)):
+            with self.subTest(fallback=head is None):
+                rendered = website_i18n.rewrite_edition_tags(
+                    root, page, edition, {"code": "de", "dir": "ltr"}, metadata=head,
+                )
+                parsed = VERIFY.HtmlReferences()
+                parsed.feed(rendered)
+                self.assertEqual(parsed.canonicals, ["https://rea.tools/de/guide/"])
+                self.assertEqual(parsed.properties["og:url"], parsed.canonicals)
+                self.assertEqual(parsed.meta["twitter:title"], ["Guide" if head else "Original"])
+                description = "Beschreibung" if head else "Original description"
+                image_alt = "Titelbild" if head else "Cover image"
+                self.assertEqual(parsed.meta["description"], [description])
+                self.assertEqual(parsed.meta["twitter:description"], [description])
+                self.assertEqual(parsed.properties["og:description"], [description])
+                self.assertEqual(parsed.meta["twitter:image:alt"], [image_alt])
+                self.assertEqual(parsed.properties["og:image:alt"], [image_alt])
+
     def test_span_edits_keep_original_offsets_and_reject_invalid_ranges(self):
         from website_i18n import apply_edits
 

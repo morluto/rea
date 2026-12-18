@@ -303,7 +303,7 @@ def prose_units(source, path):
 
 def attribute_units(source, path, *, track_attribute_spans=False):
     """Extract accessibility labels and authored metadata without translating URLs."""
-    from website import DEFAULT_IMAGE_ALT
+    from website import DEFAULT_IMAGE_ALT, head_meta_keys
     units = []
     document = Document(source, track_attribute_spans=track_attribute_spans)
     header_start = source.find("<!-- website:header:start -->")
@@ -312,8 +312,10 @@ def attribute_units(source, path, *, track_attribute_spans=False):
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
-        if node.tag == "meta" and (node.attrs.get("name") == "description" or node.attrs.get("property") == "og:image:alt" or node.attrs.get("name") == "twitter:image:alt"):
-            names.add("content")
+        if node.tag == "meta":
+            name, property_key = head_meta_keys(node.attrs)
+            if name in {"description", "twitter:image:alt"} or property_key == "og:image:alt":
+                names.add("content")
         for name in names:
             text = node.attrs.get(name)
             if text and translatable(text):
@@ -562,7 +564,7 @@ def replace_language_markup(source, root, relative, code, available, suggestions
 
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
     """Rewrite start tags against the output route without changing adjacent markup."""
-    from website import page_url
+    from website import head_meta_keys, link_relations, page_url
     site = root / "website/public"
     relative = source_path.relative_to(site).as_posix()
     code = language["code"]
@@ -572,32 +574,30 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     for node in Document(source, track_attribute_spans=True).nodes:
         if "data-language" in node.attrs:
             continue
-        if metadata is not None:
-            if node.tag == "html":
+        if node.tag == "html":
+            if metadata is None:
+                replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
+            else:
                 replacements.append(attribute_edit(node, "lang", code))
                 replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
-            if node.tag == "meta":
-                key = node.attrs.get("property") or node.attrs.get("name")
-                if key in {"og:title", "twitter:title"}:
+        if node.tag == "meta":
+            name, property_key = head_meta_keys(node.attrs)
+            if property_key == "og:url":
+                replacements.append(attribute_edit(node, "content", canonical))
+            elif metadata is not None:
+                if property_key == "og:title" or name == "twitter:title":
                     replacements.append(attribute_edit(node, "content", metadata.titles[0]))
-                elif key in {"og:description", "twitter:description"}:
+                elif property_key == "og:description" or name == "twitter:description":
                     replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
-                elif key == "og:url":
-                    replacements.append(attribute_edit(node, "content", canonical))
         for attribute in ("href", "src"):
             if attribute not in node.attrs:
                 continue
             reference = node.attrs[attribute]
-            if node.tag == "link" and node.attrs.get("rel") == "canonical":
+            if attribute == "href" and node.tag == "link" and "canonical" in link_relations(node.attrs):
                 value = canonical
             else:
                 value = relative_reference(reference, source_path, output_path, site, available, code, figures)
             replacements.append(attribute_edit(node, attribute, value))
-        if metadata is None:
-            if node.tag == "meta" and node.attrs.get("property") == "og:url":
-                replacements.append(attribute_edit(node, "content", canonical))
-            if node.tag == "html":
-                replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
     return apply_edits(source, replacements)
 
 
