@@ -825,6 +825,7 @@
 * **ci:** defer blob reads until failure diagnostics match ([#20727](https://github.com/morluto/rea/issues/20727)) ([186a5c3](https://github.com/morluto/rea/commit/186a5c328d4216cbc9ef364fda11c0d3039107a2))
 * **ci:** fetch PR mergeability details concurrently ([#20151](https://github.com/morluto/rea/issues/20151)) ([e476126](https://github.com/morluto/rea/commit/e4761263a76fd4462b0131526dfe99d638373265))
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
+* **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
 * **ci:** overlap independent macOS bundle checks ([#20790](https://github.com/morluto/rea/issues/20790)) ([06cb8ed](https://github.com/morluto/rea/commit/06cb8edfa9226bcf1db20d2d3930b4e77ed9dd0a))
