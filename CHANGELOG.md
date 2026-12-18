@@ -162,6 +162,8 @@
 
 - Report incomplete Python bytecode magic and headers as truncated with their available and required byte counts. [#20967](https://github.com/morluto/rea/pull/20967). Thanks @2SinceJuly.
 
+- Report Go build-info headers cut before 32 bytes as truncated with the available and required byte counts. [#21143](https://github.com/morluto/rea/pull/21143). Thanks @XiaoBinGan.
+
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
 - Keep published pages in the sitemap when a template contains draft metadata, and share the active head indexing policy with verification. [#21073](https://github.com/morluto/rea/pull/21073). Thanks @ShuaixinHuang.
