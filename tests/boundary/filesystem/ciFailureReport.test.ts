@@ -77,6 +77,22 @@ it("requires string commit identities for main and pull request attribution", ()
   ).toBeNull();
 });
 
+it("requires consistent identity for a workflow run's compact base repository", () => {
+  const base = (repo: { id?: number; full_name?: string }) =>
+    pullRequestBaseSha(
+      run({
+        repository: { id: 42, full_name: "owner/rea" },
+        pull_requests: [{ base: { sha: sha("b"), repo } }],
+      }),
+      "owner/rea",
+    );
+  expect(base({ id: 42 })).toBe(sha("b"));
+  expect(base({ id: 41 })).toBeNull();
+  expect(base({})).toBeNull();
+  expect(base({ id: 42, full_name: "other/rea" })).toBeNull();
+  expect(base({ id: 41, full_name: "owner/rea" })).toBeNull();
+});
+
 const job = (overrides: Partial<CiJob> = {}) => ({
   name: "Static checks",
   status: "completed",
@@ -364,6 +380,76 @@ it("retries failed blob reads and never caches mutable refs", async () => {
   await compare("main");
   await compare("main");
   expect(calls).toBe(6);
+});
+
+it("reserves blob requests for failures that fit the comparison path limit", async () => {
+  const directory = await createTestTempDirectory("rea-ci-path-budget-");
+  const { run: pr, mainRun } = comparison();
+  const groups = [51, 51, 51, 50].map((count, index) =>
+    Array.from({ length: count }, (_, file) => ({
+      ...diagnostic,
+      path: `src/group-${index}/file-${file}.ts`,
+    })),
+  );
+  const last = groups[3]!;
+  last.push(last[0]!);
+  let requests = 0;
+  const { getBlobIdentity } = createGitHubApi({
+    token: "fixture",
+    async apiRequest() {
+      requests++;
+      return { type: "file", sha: sha("f") };
+    },
+  });
+  const api: FailureReportApi = {
+    async getRun(_repo, id) {
+      return id === 20 ? mainRun : { ...pr, id };
+    },
+    async getJobs(_repo, id) {
+      return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+    },
+    async getStaticEvidence(_repo, selected) {
+      return {
+        context: context(selected.head_sha!),
+        diagnostics:
+          selected.id === 20
+            ? groups.flat()
+            : groups[Number(selected.id) - 10]!,
+      };
+    },
+    async getAncestry() {
+      return { status: "ahead", mergeBaseSha: sha("c") };
+    },
+    async verifyExecutionSource() {
+      return true;
+    },
+    getBlobIdentity,
+  };
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    api,
+    outputDirectory: directory,
+    batchManifest: {
+      repository: "owner/rea",
+      runs: [10, 11, 12, 13, 20].map((id) => ({
+        id,
+        runAttempt: 1,
+        workflow: "CI",
+        event: id === 20 ? "push" : "pull_request",
+        headBranch: id === 20 ? "main" : "feature",
+        conclusion: "failure",
+        status: "collected",
+      })),
+    },
+  });
+  expect(report.failures[3]?.classification).toBe("matching-main-diagnostics");
+  expect(requests).toBe(100);
+  for (const failure of report.failures.slice(0, 3))
+    expect(failure).toMatchObject({
+      classification: "unknown",
+      reason: "diagnostic_path_limit_exceeded",
+    });
 });
 
 it("writes informational JSON and Markdown from the supplied manifest using only read API calls", async () => {
@@ -667,9 +753,8 @@ it("proves checkout merge parents in base-then-PR-head order and rejects false i
   const mergeSha = sha("c");
   const prRun = run({
     head_sha: headSha,
-    pull_requests: [
-      { base: { sha: baseSha, repo: { full_name: "owner/rea" } } },
-    ],
+    repository: { id: 42, full_name: "owner/rea" },
+    pull_requests: [{ base: { sha: baseSha, repo: { id: 42 } } }],
   });
   let parents = [baseSha, headSha];
   const calls: string[] = [];
