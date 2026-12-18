@@ -791,7 +791,15 @@ it("keeps the md5sums cross-check unknown when md5sums is not UTF-8", async () =
       ],
     }),
   );
-  expect(report.control?.md5sums.present).toBe(true);
+  expect(report.control?.md5sums).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "md5sums",
+      detail: "md5sums is not valid UTF-8.",
+    }),
+  );
   expect(report.md5sums_cross_check).toBeNull();
   expect(report.limitations).toContain(
     "md5sums is not readable UTF-8 text; the md5sums cross-check is unknown.",

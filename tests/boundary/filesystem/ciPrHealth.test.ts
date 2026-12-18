@@ -323,6 +323,31 @@ it("scans target-branch PRs through public gh GET requests and writes JSON and M
   expect(markdown).toContain("completed_failure");
 });
 
+it.each([
+  ["2026-10-13T17:59:59Z", "missing"],
+  ["2026-10-13T18:00:00Z", "completed_success"],
+  ["2026-10-13T18:00:01Z", "completed_success"],
+])(
+  "checks original run creation at %s before reusing a branch and commit",
+  async (created, expected) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        workflow_runs: [
+          run({
+            head_branch: "feature-62",
+            created_at: created,
+            run_attempt: 2,
+            run_started_at: "2026-10-13T19:00:00Z",
+          }),
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci.category).toBe(expected);
+  },
+);
+
 it("counts older open PRs when deciding whether a branch/ref fallback is unique", async () => {
   const olderPull = rawPull(63, {
     created_at: "2026-09-01T00:00:00Z",
@@ -341,6 +366,7 @@ it("counts older open PRs when deciding whether a branch/ref fallback is unique"
         workflow_runs: [
           run({
             head_branch: "shared-feature",
+            created_at: currentPull.created_at,
             pull_requests: [],
           }),
         ],
@@ -487,7 +513,14 @@ it.each([
       if (endpoint.includes("/pulls?")) return [rawPull(63)];
       if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
         return {
-          workflow_runs: hasRun ? [run({ head_branch: "feature-63" })] : [],
+          workflow_runs: hasRun
+            ? [
+                run({
+                  head_branch: "feature-63",
+                  created_at: rawPull(63).created_at,
+                }),
+              ]
+            : [],
         };
       return rawPull(63, { mergeable: true, ...change });
     });
@@ -624,6 +657,7 @@ child.execFile[util.promisify.custom] = async (command, args) => {
     error.stderr = fixture.diagnostic;
     throw error;
   }
+  if (fixture.success) return { stdout: fixture.success, stderr: "" };
   if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
   return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
@@ -683,6 +717,21 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      const quota = createGhReportingClient({ now: () => now });
+      const last = quota.apiRequest;
+      gh.requests.length = 0;
+      gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "", "[42]"].join("\\r\\n");
+      assert.deepEqual(await last("GET", endpoint, budget), [42]);
+      gh.success = null;
+      now = 104999;
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      assert.deepEqual(await quota.apiHeadLookup("owner/rea", ["topic"], budget), { data: {} });
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 2);
+      now = 105000;
+      assert.deepEqual(await last("GET", endpoint, budget), { ok: true });
+      now = start;
       const client = createGhReportingClient({ now: () => now });
       const heads = () => client.apiHeadLookup("owner/rea", ["topic"], budget);
       const pulls = () => client.apiRequest("GET", endpoint, budget);
@@ -1197,6 +1246,7 @@ it.each([
         workflow_runs: Array.from({ length: 100 }, (_, index) =>
           run({
             id: duplicate && index === 99 ? 2 : offset + index + 1,
+            created_at: "2026-10-13T19:00:00Z",
             head_branch: offset + index === 0 ? "feature-62" : "other",
           }),
         ),
@@ -1311,6 +1361,25 @@ it("quarantines overlapping PR pages while retaining unrelated candidates", asyn
     "deferred",
     "deferred",
   ]);
+});
+
+it("reserves mergeability lookups for PRs with a verifiable head", async () => {
+  const requests: string[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return [
+        rawPull(1, { head: { ...rawPull(1).head, repo: null } }),
+        ...Array.from({ length: 40 }, (_, i) => rawPull(i + 2)),
+      ];
+    if (endpoint.includes("/actions/")) return { workflow_runs: [] };
+    requests.push(endpoint);
+    const id = Number(endpoint.split("/").at(-1));
+    return rawPull(id, { mergeable: id !== 41 });
+  });
+  expect(report.pullRequests[40]?.ci.category).toBe("merge_conflict");
+  expect(report.pullRequests[0]?.ci.category).toBe("unknown");
+  expect(requests).toHaveLength(40);
+  expect(requests).not.toContain("repos/owner/rea/pulls/1");
 });
 
 it("keeps PR observations with unknown numbers separate", async () => {

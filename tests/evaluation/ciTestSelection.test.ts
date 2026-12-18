@@ -472,6 +472,25 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
       [...expected].toSorted(),
     );
 
+  const combined = plan(
+    [
+      "src/ghidra/First.ts",
+      "src/ghidra/Second.ts",
+      "bridge/ghidra/ReaGhidraBridge.java",
+      "src/adb/Other.ts",
+    ],
+    sources,
+  );
+  expect(selectedFiles(combined)).toEqual(
+    [
+      ...packagedTests,
+      "src/ghidra/GhidraRawProfileDigest.test.ts",
+      "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
+      "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+      "tests/boundary/providers/adb/adbBugreport.test.ts",
+    ].toSorted(),
+  );
+
   const omit = (target: string) =>
     Object.fromEntries(
       Object.entries(sources).filter(([path]) => path !== target),

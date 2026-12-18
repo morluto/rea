@@ -100,11 +100,17 @@
 
 - Show JAR, WAR and EAR archive names in artifact inventory while preserving the ZIP member paths, stored identities and extraction workflow.
 
+- Reduce work when suggesting corrections for unknown CLI commands and client names.
+
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
 ### Fixes
+
+- Explain a `trace_javascript_semantics` result without seed matches: name the semantic node retention control that stopped the analyzed graph early, and the numeric value to pass when a literal seed is numeric text such as `"30000"`.
+
+- Describe the `trace_javascript_semantics` seed kinds, numeric literal matching and directions, advertise a property-seed example, and show the required `property_keys` of `javascript-facts` views in `inspect_analysis_view`, since the compact MCP schema reduces `query` and `view` to plain objects.
 
 - Avoid allocating escaped JSON text beyond the remaining byte budget when measuring long strings in reports and Evidence.
 
@@ -456,7 +462,7 @@
 
 - Run native provenance and dyld environment verification concurrently in the macOS bundle check.
 
-- Verify both packaged Python bridges in one archive pass.
+- Verify both packaged Python bridges in one process without decompressing the archive again for each file.
 - Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
