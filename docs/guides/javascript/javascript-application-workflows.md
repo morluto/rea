@@ -722,9 +722,23 @@ All six CLI commands accept inline JSON or a path to a JSON file. File inputs
 must be regular files or symlinks to regular files. Directories, named pipes
 and device files fail before JSON parsing.
 
-A large application can exceed the CLI's default result budget. Passing the
-entire summary response as `application` then fails Evidence validation. Save
-the complete graph with `--evidence_output` and use its ID in the next call.
+`analyze_javascript_application` is an agent-budget operation. With `detail`
+omitted, the CLI and MCP return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes; otherwise they retain the complete
+Evidence and return a summary. `detail: "complete"` requests the full inline
+result, and `detail: "summary"` requests the retained summary explicitly. On the
+CLI, explicit summary delivery requires `--evidence_output` to save the complete
+Evidence bundle.
+
+The summary's `normalized_result.parent_evidence_id` identifies the complete
+record. Passing the entire summary response as `application` fails Evidence
+validation; use a `{"kind":"retained-evidence","evidence_id":…}` reference with
+that ID, or follow `delivery.next` to page the retained Evidence. When the
+summary itself exceeds the budget or cannot be retained, MCP returns
+`resource_constraint`; use `details.reported_limits.agent_budget.next` for the
+paging call. The CLI prints the bundle or cache path in `delivery.next`.
+
 For a small working example, run these commands in an empty directory:
 
 ```bash
