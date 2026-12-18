@@ -403,7 +403,8 @@ describe("Binary Ninja headless target support", () => {
 
 describe("Binary Ninja headless profile resolution", () => {
   const installDir = "/opt/binaryninja";
-  const api = posix.join(installDir, "python", "binaryninja", "__init__.py");
+  const apiDir = posix.join(installDir, "python");
+  const api = posix.join(apiDir, "binaryninja", "__init__.py");
   const provider = new BinaryNinjaHeadlessProvider(
     config({
       BINARY_NINJA_INSTALL_DIR: installDir,
@@ -423,7 +424,7 @@ describe("Binary Ninja headless profile resolution", () => {
       provider: BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY,
       parameters: {
         mode: "owned-headless",
-        api_dir: join(installDir, "python"),
+        api_dir: apiDir,
         python_path: "/usr/bin/python3",
         user_plugins: "disabled",
         cache_policy: "live",
