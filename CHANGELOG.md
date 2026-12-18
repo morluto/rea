@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.
