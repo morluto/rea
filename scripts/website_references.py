@@ -69,7 +69,7 @@ def markdown_references(source):
 
 def split_reference(value):
     url = urlsplit(value)
-    if url.scheme in ("http", "https"):
+    if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
         if not url.hostname:
             raise ValueError("missing hostname")
         _ = url.port
