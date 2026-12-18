@@ -53,19 +53,17 @@ function prefersMarkdown(accept) {
       };
     },
   );
-  const quality = (types, markdown) => {
+  const quality = (types) => {
     for (const match of types) {
       const matches = ranges.filter(
         (range) =>
           range.type === match &&
-          (!markdown ||
-            range.charset === undefined ||
-            range.charset === "utf-8"),
+          (range.charset === undefined || range.charset === "utf-8"),
       );
       if (matches.length) {
-        const specific = markdown
-          ? matches.filter((range) => range.charset !== undefined)
-          : [];
+        const specific = matches.filter(
+          (range) => range.charset !== undefined,
+        );
         return Math.max(
           ...(specific.length ? specific : matches).map((range) => range.q),
         );
@@ -73,7 +71,7 @@ function prefersMarkdown(accept) {
     }
     return 0;
   };
-  const markdown = quality(["text/markdown", "text/*", "*/*"], true);
+  const markdown = quality(["text/markdown", "text/*", "*/*"]);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 

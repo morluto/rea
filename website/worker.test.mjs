@@ -312,3 +312,45 @@ await test("Markdown Accept ranges require a matching charset", async () => {
     );
   }
 });
+
+await test("Accept charset constraints and specificity apply to HTML ranges too", async () => {
+  for (const [accept, markdown] of [
+    [
+      "text/markdown; charset=utf-8; q=0.5, text/html; charset=iso-8859-1; q=0.9",
+      true,
+    ],
+    [
+      "text/markdown; charset=utf-8; q=0.9, text/html; charset=iso-8859-1; q=0.8",
+      true,
+    ],
+    [
+      "text/markdown; charset=utf-8; q=0.5, text/*; charset=iso-8859-1; q=0.9",
+      true,
+    ],
+    [
+      "text/html; charset=utf-8; q=0.4, text/html; q=0.9, text/markdown; q=0.5",
+      true,
+    ],
+    [
+      "text/markdown; charset=utf-8; q=0.8, text/html; charset=UTF-8; q=0.9",
+      false,
+    ],
+    ["text/markdown; q=0.5, text/html; q=0.9", false],
+  ]) {
+    const response = await fetchAsset(
+      "/guide/",
+      { headers: { Accept: accept } },
+      { htmlType: "text/html; charset=utf-8" },
+    );
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html; charset=utf-8",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
+});
