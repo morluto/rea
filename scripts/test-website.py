@@ -1658,6 +1658,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "website/README.md: missing Markdown fragment: ../docs/guide.md#शर-कर",
             ])
 
+    def test_repository_links_check_qualified_main_branch_but_not_tags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide\n")
+            repo = "https://github.com/morluto/rea"
+            (root / "website/public/index.html").write_text(
+                f'<a href="{repo}/blob/refs/heads/main/docs/guide.md#guide">Guide</a>'
+                f'<a href="{repo}/blob/refs/heads/main/docs/guide.md#old">Old heading</a>'
+                f'<a href="{repo}/tree/refs/heads/main/removed">Old directory</a>'
+                f'<a href="{repo}/blob/refs/tags/main/archived.md">Tagged copy</a>'
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/index.html: missing Markdown fragment: {repo}/blob/refs/heads/main/docs/guide.md#old",
+                f"website/public/index.html: missing repository target: {repo}/tree/refs/heads/main/removed",
+            ])
+
     def test_repository_links_preserve_targets_and_containment_through_aliased_roots(self):
         with tempfile.TemporaryDirectory() as directory:
             container = Path(directory)

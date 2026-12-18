@@ -132,7 +132,7 @@ def check_repository_links(root):
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
             if url.hostname == "github.com":
-                match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
+                match = re.match(r"^/morluto/rea/(?:blob|tree)/(?:refs/heads/)?main/(.+)$", url.path)
                 if not match:
                     continue
                 target = resolve_target(root / unquote(match[1]))
