@@ -394,6 +394,7 @@
 * **deb:** report partial coverage for unreadable md5sums ([#20828](https://github.com/morluto/rea/issues/20828)) ([80b0766](https://github.com/morluto/rea/commit/80b076697f8792849913b30f1937e2818446c46f))
 * **deb:** report truncated gzip and zstd members as truncated ([#20947](https://github.com/morluto/rea/issues/20947)) ([e7ef919](https://github.com/morluto/rea/commit/e7ef91948be66b05eb2d2146fcf7dc38aac03cd8))
 * **decompile:** retain typed pseudocode representation facts on bulk export ([#19365](https://github.com/morluto/rea/issues/19365)) ([972a3bc](https://github.com/morluto/rea/commit/972a3bc676f05d38fa909b4023fef8c2bbaec8fb))
+* **deno:** report a section cut inside a fixed field as truncated ([#21186](https://github.com/morluto/rea/issues/21186)) ([7c57980](https://github.com/morluto/rea/commit/7c57980a34c654d6b88bf7dc556d4a9d574cd178))
 * **deps:** patch development minimatch and update ws and Knip ([#16907](https://github.com/morluto/rea/issues/16907)) ([d33b2bb](https://github.com/morluto/rea/commit/d33b2bb8c958b042897e0f78d4c1d4083b11ffd4))
 * **deps:** pin patched minimatch for the optional Frida runtime ([#19701](https://github.com/morluto/rea/issues/19701)) ([1691e5f](https://github.com/morluto/rea/commit/1691e5f7abc1fd39395bee71b7aed5e15f24440f))
 * **deps:** update frida to 17.31.1 ([#19002](https://github.com/morluto/rea/issues/19002)) ([49db422](https://github.com/morluto/rea/commit/49db422484883d5ab9212978fe2928bbbac0d931))
