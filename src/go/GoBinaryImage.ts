@@ -394,8 +394,13 @@ function* findHeaderSteps(
       if (address % 16n === 0n) {
         if (end - candidate < 32)
           throw new BinaryFormatFailure(
-            "malformed",
+            "truncated",
             "Go build-info header is truncated",
+            {
+              offset: candidate,
+              field: "header",
+              extent: { availableBytes: end - candidate, requiredBytes: 32 },
+            },
           );
         return candidate;
       }
