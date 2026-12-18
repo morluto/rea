@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -37,15 +38,14 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
 
 
     def test_external_links_trim_url_whitespace_before_shared_probing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             site = root / "website/public"
             site.mkdir(parents=True)
             (site / "guide.html").write_text(
                 '<a href=" https://example.com/path ">Example</a>'
-                '<a href="\n//cdn.example.com/lib.js\t">CDN</a>',
+                '<a href="\n//cdn.example.com/lib.js\t">CDN</a>'
+                '<a href="https://example.com/unicode&nbsp; ">Unicode</a>',
                 encoding="utf-8",
             )
             (root / "website/guide.md").write_text(
@@ -58,6 +58,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             [
                 "https://example.com/path",
                 "https://cdn.example.com/lib.js",
+                "https://example.com/unicode\u00a0",
                 "https://example.com/doc",
             ],
         )
@@ -65,6 +66,18 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             [reference.url for reference in links["https://example.com/path"]],
             [" https://example.com/path "],
         )
+
+        unicode_url = "https://example.com/unicode\u00a0"
+        self.assertEqual(
+            [reference.url for reference in links[unicode_url]],
+            [unicode_url + " "],
+        )
+        with patch.object(AUDIT, "urlopen") as probe:
+            reply = probe.return_value.__enter__.return_value
+            reply.status = 200
+            reply.url = "https://example.com/unicode%C2%A0"
+            self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
+            self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
     def test_github_app_pages_are_ui_routes_not_repositories(self):
         for value in (
