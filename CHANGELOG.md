@@ -182,6 +182,8 @@
 
 - Preserve literal placeholder text inside code examples in website translations. [#20917](https://github.com/morluto/rea/pull/20917). Thanks @ShuaixinHuang.
 
+- Verify website links with surrounding URL whitespace while preserving the authored links in diagnostics. [#21142](https://github.com/morluto/rea/pull/21142). Thanks @XiaoBinGan.
+
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
 
 - Publish translated website pages when authored HTML uses valid unquoted attributes. [#21061](https://github.com/morluto/rea/pull/21061). Thanks @XiaoBinGan.
