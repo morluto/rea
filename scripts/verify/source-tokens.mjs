@@ -70,13 +70,11 @@ const closesDeclarationHeritage = (tokens, end) => {
       (previous.text === "class" || previous.text === "interface")
     )
       return true;
-    if (
-      !(
-        (previous?.kind === "id" &&
-          (previous.text === "extends" || previous.text === "implements")) ||
-        (previous?.kind === "punct" && previous.text === ",")
-      )
-    )
+    if (!(
+      (previous?.kind === "id" &&
+        (previous.text === "extends" || previous.text === "implements")) ||
+      (previous?.kind === "punct" && previous.text === ",")
+    ))
       return false;
     index = typeReferenceStart(tokens, index - 2);
   }
