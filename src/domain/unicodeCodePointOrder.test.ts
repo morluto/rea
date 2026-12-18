@@ -52,6 +52,32 @@ describe("compareUnicodeCodePoints", () => {
     const sorted = [...unsorted].sort(compareUnicodeCodePoints);
     expect(sorted).toEqual(["A", "a", "ab", "b", "✨", "\uE000", "🚀", "🚀a"]);
   });
+
+  it("keeps UTF-16 order equivalent to code-point order for BMP-only pairs", () => {
+    const pairs: readonly (readonly [string, string])[] = [
+      ["\u0000", "\u007f"],
+      ["\u007f", "\u0080"],
+      ["\uD7FF", "\uE000"],
+      ["\uE000", "\uFFFF"],
+      ["\uF8FF", "\u0000"],
+    ];
+    for (const [first, second] of pairs) {
+      expect(Math.sign(compareUnicodeCodePoints(first, second))).toBe(
+        first < second ? -1 : first > second ? 1 : 0,
+      );
+      expect(Math.sign(compareUnicodeCodePoints(second, first))).toBe(
+        second < first ? -1 : second > first ? 1 : 0,
+      );
+    }
+  });
+
+  it("orders a lone surrogate against BMP and supplementary code points", () => {
+    expect(compareUnicodeCodePoints("\ud800", "\ue000")).toBeLessThan(0);
+    expect(compareUnicodeCodePoints("\udfff", "\ue000")).toBeLessThan(0);
+    expect(compareUnicodeCodePoints("\ue000", "\ud800")).toBeGreaterThan(0);
+    expect(compareUnicodeCodePoints("\ud800", "\u{10000}")).toBeLessThan(0);
+    expect(compareUnicodeCodePoints("\u{10000}", "\ud800")).toBeGreaterThan(0);
+  });
 });
 
 describe("compositeKey", () => {
