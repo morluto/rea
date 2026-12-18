@@ -194,14 +194,17 @@ await test("showcase progress grows from the reading edge in right-to-left editi
     await t.test(route, async (t) => {
       const page = await openShowcase(browser, route);
       t.after(() => page.close());
-      const progress = await page.locator(".showcase-progress").evaluate((element) => {
-        const [originX] = getComputedStyle(element).transformOrigin.split(" ");
-        return {
-          direction: document.documentElement.dir || "ltr",
-          originX: parseFloat(originX),
-          width: element.offsetWidth,
-        };
-      });
+      const progress = await page
+        .locator(".showcase-progress")
+        .evaluate((element) => {
+          const [originX] =
+            getComputedStyle(element).transformOrigin.split(" ");
+          return {
+            direction: document.documentElement.dir || "ltr",
+            originX: parseFloat(originX),
+            width: element.offsetWidth,
+          };
+        });
       assert.equal(progress.direction, direction);
       assert.ok(progress.width > 0);
       const expected = direction === "rtl" ? progress.width : 0;
