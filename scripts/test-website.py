@@ -740,6 +740,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                         "website/README.md: missing repository target: ../../outside.md",
                     ])
 
+    def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "index.html").write_text('<a href="guide.html#one">One</a><a href="guide.html#two">Two</a>')
+            guide = site / "guide.html"
+            guide.write_text('<h1 id="one">Guide</h1>')
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                errors = VERIFY.check_site(site)[3]
+                self.assertEqual(sum(call.args == (guide,) for call in resolve.call_args_list), 1)
+            self.assertIn("index.html: missing HTML fragment: guide.html#two", errors)
+            guide.unlink()
+            errors = VERIFY.check_site(site)[3]
+            for fragment in ("one", "two"):
+                self.assertIn(f"index.html: missing local target: guide.html#{fragment}", errors)
+
     def test_site_links_preserve_containment_through_aliased_roots(self):
         with tempfile.TemporaryDirectory() as directory:
             site = (Path(directory) / "site").resolve()
