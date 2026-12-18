@@ -1,8 +1,10 @@
 """Prepare downloads, the sitemap and the sharing image for the static website."""
 
+from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
 import json
+import re
 import sys
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
@@ -109,9 +111,46 @@ def site_identity(description):
     ]
 
 
+TEMPLATE_START = re.compile(r"<template(?=[\s/>])", re.IGNORECASE)
+
+
+class SelfClosingTemplateScanner(HTMLParser):
+    CDATA_CONTENT_ELEMENTS = HeadTitleParser.CDATA_CONTENT_ELEMENTS
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.positions = []
+
+    def handle_startendtag(self, tag, attrs):
+        if tag == "template":
+            line, column = self.getpos()
+            self.positions.append((line, column + self.get_starttag_text().rindex("/")))
+
+
+def expand_self_closing_templates(source):
+    """Ignore the self-closing flag on HTML template start tags."""
+    if not TEMPLATE_START.search(source):
+        return source
+    scanner = SelfClosingTemplateScanner()
+    scanner.feed(source)
+    scanner.close()
+    if not scanner.positions:
+        return source
+    line_offsets = [0, *(match.end() for match in re.finditer("\n", source))]
+    parts = []
+    start = 0
+    for line, column in scanner.positions:
+        slash = line_offsets[line - 1] + column
+        parts.append(source[start:slash])
+        start = slash + 1
+    parts.append(source[start:])
+    return "".join(parts)
+
+
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
     from bs4 import BeautifulSoup, Comment, SoupStrainer
+    source = expand_self_closing_templates(source)
     def inactive(name, attrs):
         return name in ("template", "script", "style") or (
             attrs is not None and (
