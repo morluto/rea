@@ -211,10 +211,14 @@ class Document(HTMLParser):
         self.stack[-1].children.append((start, end))
 
 
+def translation_disabled(node):
+    return "data-i18n-skip" in node.attrs or (node.attrs.get("translate") or "").lower() == "no"
+
+
 def skipped(node):
     """Respect protected evidence and explicit exclusions throughout a subtree."""
     while node:
-        if node.tag in PROTECTED or "data-i18n-skip" in node.attrs or node.attrs.get("translate") == "no":
+        if node.tag in PROTECTED or translation_disabled(node):
             return True
         node = node.parent
     return False
@@ -242,7 +246,7 @@ def unit_text(document, node):
     def visit(child):
         if not isinstance(child, Node):
             parts.append(unescape(document.source[child[0]:child[1]]))
-        elif child.tag in {"code", "kbd"} or "data-i18n-skip" in child.attrs or child.attrs.get("translate") == "no":
+        elif child.tag in {"code", "kbd"} or translation_disabled(child):
             parts.append(slot(document.source[child.start:child.end]))
         else:
             parts.append(slot(document.source[child.start:child.open_end]))
