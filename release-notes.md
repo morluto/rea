@@ -842,6 +842,7 @@
 * **website:** keep placeholder text inside translated code examples intact ([#20917](https://github.com/morluto/rea/issues/20917)) ([3a51a23](https://github.com/morluto/rea/commit/3a51a23d65d98fb645c17f2c697c409a7a9cca75))
 * **website:** keep quoted Accept parameters inside their media range ([#21043](https://github.com/morluto/rea/issues/21043)) ([64cdbbf](https://github.com/morluto/rea/commit/64cdbbf58c6881c48c37ac5dd8d051b0498318f6))
 * **website:** keep self-closing template content inert ([#21128](https://github.com/morluto/rea/issues/21128)) ([76416a7](https://github.com/morluto/rea/commit/76416a7b9a352f5e77d30fb64f13ef7a6712f2f5))
+* **website:** keep self-closing template content inert for translations ([#21141](https://github.com/morluto/rea/issues/21141)) ([122e1a1](https://github.com/morluto/rea/commit/122e1a1d7e73248c925cc9f0d4146ada8fc9bbba))
 * **website:** link guide search results to their actual HTML files ([#20991](https://github.com/morluto/rea/issues/20991)) ([54aa969](https://github.com/morluto/rea/commit/54aa969d4e6881e6cd34911a9299b8e56ab9519b))
 * **website:** load list thumbnails with the page ([#18848](https://github.com/morluto/rea/issues/18848)) ([3ba4be4](https://github.com/morluto/rea/commit/3ba4be43b0ee6eaed271c9f96aa6d3bf0a10adb4))
 * **website:** localize video poster paths and verify their assets ([#21025](https://github.com/morluto/rea/issues/21025)) ([d3695fe](https://github.com/morluto/rea/commit/d3695feeb1cf914160ee167c2c63d25492029fcd))
