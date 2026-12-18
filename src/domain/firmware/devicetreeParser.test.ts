@@ -104,21 +104,29 @@ describe("flattened devicetree", () => {
       }),
     ),
   );
-  it("reports an FDT header cut short as truncated with its extent", () => {
-    expect(() => parse(devicetreeFixture().subarray(0, 32))).toThrow(
-      expect.objectContaining({
-        _tag: "ParseFailureError",
-        kind: "truncated",
-        failure: expect.objectContaining({
+  it.each([
+    [4, 28],
+    [32, 40],
+  ])(
+    "reports an FDT header cut to %i bytes as truncated",
+    (availableBytes, requiredBytes) => {
+      expect(() =>
+        parse(devicetreeFixture().subarray(0, availableBytes)),
+      ).toThrow(
+        expect.objectContaining({
+          _tag: "ParseFailureError",
           kind: "truncated",
-          format: "devicetree",
-          offset: 0,
-          field: "header",
-          extent: { availableBytes: 32, requiredBytes: 40 },
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "devicetree",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes, requiredBytes },
+          }),
         }),
-      }),
-    );
-  });
+      );
+    },
+  );
   it("reports a file ending before the declared totalsize as truncated", () => {
     const full = devicetreeFixture();
     expect(() => parse(full.subarray(0, full.length - 16))).toThrow(

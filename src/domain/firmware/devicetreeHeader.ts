@@ -36,8 +36,11 @@ export const readDevicetreeHeader = (
   structureEnd: number;
   reservationEnd: number;
 } => {
-  if (bytes.length < FDT_MIN_HEADER_BYTES)
+  if (bytes.length < FDT_MIN_HEADER_BYTES) {
+    if (!hasDevicetreeMagic(bytes))
+      malformed("Not a flattened devicetree blob");
     truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
+  }
   const reader = new BinaryReader(bytes, false, "devicetree");
   const magic = reader.u32(0);
   if (magic !== FDT_MAGIC)

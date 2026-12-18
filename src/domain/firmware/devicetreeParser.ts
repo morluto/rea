@@ -12,23 +12,8 @@ import {
 import { knownCoverage } from "../coverageAccumulator.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
-import type { TruncatedExtent } from "../targetFailure.js";
 
 export const DEVICETREE_FORMAT = "devicetree";
-
-const detailedTruncated = (
-  detail: string,
-  site: {
-    readonly offset?: number;
-    readonly field?: string;
-    readonly extent?: TruncatedExtent;
-  },
-): never => {
-  throw new BinaryFormatFailure("truncated", detail, {
-    format: DEVICETREE_FORMAT,
-    ...site,
-  });
-};
 
 export type DevicetreeLimit = keyof Omit<InspectDevicetreeInput, "path">;
 
@@ -95,9 +80,11 @@ export const parseDevicetree = (
   } = readDevicetreeHeader(bytes);
   const end = header.totalsize;
   if (end > bytes.length)
-    throw detailedTruncated(
+    throw new BinaryFormatFailure(
+      "truncated",
       `FDT totalsize ${String(end)} exceeds the ${String(bytes.length)}-byte file`,
       {
+        format: DEVICETREE_FORMAT,
         offset: 0,
         field: "totalsize",
         extent: { availableBytes: bytes.length, requiredBytes: end },

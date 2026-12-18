@@ -128,7 +128,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_devicetree",
     cases: [
-      { ...truncatedElfHeader, kind: "truncated" },
+      truncatedElfHeader,
       shortFdtHeader,
       {
         name: "fdt-totalsize-past-eof",
