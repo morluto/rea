@@ -1,8 +1,3 @@
-/**
- * Path syntax that Windows destination materialization refuses before touching
- * the filesystem: backslashes (path separators), colons (NTFS alternate data
- * streams), and U+0001-U+001F control characters.
- */
 export const windowsDestinationPathIssue = (
   path: string,
 ): "backslash" | "colon" | "control" | undefined => {
@@ -12,26 +7,24 @@ export const windowsDestinationPathIssue = (
   return undefined;
 };
 
-/**
- * Windows-reserved filename characters beyond those already refused by
- * {@link windowsDestinationPathIssue} (`\`, `:`, U+0001-U+001F) and POSIX (`/`, NUL).
- */
 const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 
-/**
- * Windows reserved device names, alone or before any extension (including
- * Win32 superscript digits and spaces immediately before the dot).
- */
-const WINDOWS_RESERVED_DEVICE_NAME =
-  /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.|$)/iu;
+export const hasWindowsReservedFilenameCharacter = (name: string): boolean =>
+  WINDOWS_RESERVED_FILENAME_CHARACTER.test(name);
 
-/**
- * Whether a single path segment is portable across POSIX and Windows
- * destinations: nonempty, not `.` or `..`, free of `/` and NUL, admitted by
- * the shared Windows destination rules ({@link windowsDestinationPathIssue}),
- * free of other Windows-reserved characters (`* ? " < > |`), not a Windows
- * reserved device name, and without a trailing dot or space.
- */
+export const hasWindowsTrailingDotOrSpace = (name: string): boolean =>
+  /[. ]$/u.test(name);
+
+export const isWindowsNullDeviceName = (name: string): boolean =>
+  /^nul$/iu.test(name);
+
+export const WINDOWS_DEVICE_NAME_STEMS =
+  "con|conin\\$|conout\\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
+const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
+  `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
+  "iu",
+);
+
 export const isPortablePathSegment = (segment: string): boolean =>
   segment.length > 0 &&
   segment !== "." &&
@@ -41,4 +34,4 @@ export const isPortablePathSegment = (segment: string): boolean =>
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
   !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
-  !/[. ]$/u.test(segment);
+  !hasWindowsTrailingDotOrSpace(segment);

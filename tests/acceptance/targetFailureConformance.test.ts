@@ -16,9 +16,6 @@ const fileIdentity = (path: string, bytes: Buffer) => ({
   sha256: createHash("sha256").update(bytes).digest("hex"),
 });
 
-// One generated suite for every registered reader: each case runs through
-// the CLI and the MCP adapter, and both must report the kind's contract and
-// the owner's facts.
 for (const { operation, session, cases } of await loadTargetFailureReaders()) {
   const command = operation.replaceAll("_", "-");
   for (const testCase of cases) {
@@ -49,7 +46,6 @@ for (const { operation, session, cases } of await loadTargetFailureReaders()) {
         expect(result.json).toMatchObject(expected);
         expect(result.json).not.toHaveProperty("recovery");
         expect(result.json).not.toHaveProperty("details.issues");
-        // The CLI names operations by command, never by MCP tool name.
         expect(
           (result.json as { remediation: { action: string } }).remediation
             .action,
@@ -64,14 +60,10 @@ for (const { operation, session, cases } of await loadTargetFailureReaders()) {
           ...(session === true ? {} : { path }),
           ...testCase.mcp,
         });
-        // A target failure is an isError tool result carrying the projected
-        // diagnostic as JSON text, never a JSON-RPC error. The transport
-        // removes the private structured carrier before sending errors.
         expect(response.isError).toBe(true);
         const { error } = parseMcpToolError(response);
         expect(error).toMatchObject(expected);
         expect(error).not.toHaveProperty("recovery");
-        // A refusal never alters the caller's selected file.
         expect((await readFile(path)).equals(bytes)).toBe(true);
       },
     );

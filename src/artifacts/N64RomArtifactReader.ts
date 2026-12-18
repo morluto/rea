@@ -1,6 +1,8 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   N64_CHECKSUM_END,
   N64_FORMAT,
@@ -10,7 +12,7 @@ import {
   n64RomMemberBytes,
   n64RomSizeFailure,
   parseN64Rom,
-  swapN64Bytes,
+  swapOwnedN64Bytes,
   type N64ByteOrder,
   type N64RomMetadata,
 } from "../domain/n64Rom.js";
@@ -20,9 +22,11 @@ import {
   artifactFixedLimitFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   decodedArtifactMemberSource,
   type ArtifactMemberLifecycle,
@@ -35,13 +39,8 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Nintendo 64 cartridge ROM. Header facts come from the domain parser.
- * `header.bin`, `ipl3.bin` and `program.z64` are stored ranges when the dump
- * is already big-endian. v64 and n64 dumps serve those same ranges after one
- * byte-order swap so every entry is big-endian. Nothing is executed or
- * patched. A CRC mismatch stays a limitation.
- */
+const NORMALIZED_CHUNK_BYTES = 64 * 1024;
+
 export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadata> {
   override readonly format = N64_FORMAT;
 
@@ -55,11 +54,6 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     super(path, "Nintendo 64 ROM", admitted);
   }
 
-  formatMetadata(): N64RomMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<N64RomMetadata>> {
@@ -68,17 +62,13 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     try {
       const sizeFailure = n64RomSizeFailure(initial.size);
       if (sizeFailure !== undefined) throw sizeFailure;
-      // The member layout depends only on the size and byte order, so the
-      // allowance is charged from the first word before the checksum window
-      // is read and normalized.
-      const magic = await readArtifactFileBytes(
+      const readBytes = createExactArtifactRead(
         this.format,
         handle,
-        0,
-        4,
         initial.size,
         signal,
       );
+      const magic = await readBytes(0, 4);
       this.assertOpen(signal);
       const order = n64ByteOrder(magic);
       if (order !== undefined) {
@@ -87,14 +77,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
         this.#admitMembers(initial.size, order);
       }
       const covered = Math.min(initial.size, N64_CHECKSUM_END);
-      const bytes = await readArtifactFileBytes(
-        this.format,
-        handle,
-        0,
-        covered,
-        initial.size,
-        signal,
-      );
+      const bytes = await readBytes(0, covered);
       this.assertOpen(signal);
       image = parseN64Rom(bytes, initial.size);
     } catch (cause: unknown) {
@@ -132,26 +115,13 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     };
   }
 
-  /** Refuse before allocation when the served members exceed the allowance. */
   #admitMembers(fileSize: number, order: N64ByteOrder): void {
     const expansionBudget =
       this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     const required = n64RomMemberBytes(fileSize, order);
-    if (required > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        required,
-        "memory",
-      );
+    admitArtifactExpansion(required, expansionBudget);
   }
 
-  /**
-   * Big-endian bytes for a v64 or n64 member. z64 members stay on the stored
-   * range. Header, IPL3 and `program.z64` each use one {@link swapN64Bytes}
-   * of the stored slice.
-   */
   protected override entrySource(
     entry: PositionalArtifactEntry,
     carrier: StableRegularFileDescriptor,
@@ -170,33 +140,34 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     onStateChange: (state: DecodedMemberReadState) => void,
   ): AsyncIterable<Buffer> {
     const { signal, cancellationFailure } = member;
-    onStateChange("pending");
-    let normalized: Uint8Array;
-    try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
-      const stored = await readArtifactFileBytes(
-        N64_FORMAT,
-        handle,
-        entry.byteOffset,
-        entry.declaredSize,
-        initial.size,
-        signal,
-      );
-      normalized = swapN64Bytes(stored, this.#order);
-      onStateChange("idle");
-    } catch (cause) {
-      onStateChange("failed");
-      if (artifactReadCancelledBy(cause, signal))
-        throw cancellationFailure(signal.reason);
-      if (cause instanceof ParseFailureError)
-        throw artifactParseFailure(cause, signal);
-      throw cause;
+    const end = entry.byteOffset + entry.declaredSize;
+    for (let position = entry.byteOffset; position < end;) {
+      const length = Math.min(NORMALIZED_CHUNK_BYTES, end - position);
+      onStateChange("pending");
+      let normalized: Buffer;
+      try {
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
+        const stored = await readArtifactFileBytes(
+          N64_FORMAT,
+          handle,
+          position,
+          length,
+          initial.size,
+          signal,
+        );
+        normalized = swapOwnedN64Bytes(stored, this.#order);
+        onStateChange("idle");
+      } catch (cause: unknown) {
+        onStateChange("failed");
+        if (artifactReadCancelledBy(cause, signal))
+          throw cancellationFailure(signal.reason);
+        if (cause instanceof ParseFailureError)
+          throw artifactParseFailure(cause, signal);
+        throw cause;
+      }
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
+      position += length;
+      yield normalized;
     }
-    if (signal.aborted) throw cancellationFailure(signal.reason);
-    yield Buffer.from(
-      normalized.buffer,
-      normalized.byteOffset,
-      normalized.length,
-    );
   }
 }

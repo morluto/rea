@@ -28,6 +28,19 @@ const duplicateGuidFixture = (variant: Variant) =>
     variant,
   );
 
+const duplicateHeapIssue = (
+  scope: string,
+  offset: number,
+  variant: Variant,
+) => ({
+  code: "invalid-stream",
+  scope,
+  offset,
+  detail: expect.stringContaining(
+    variant === "alias" ? "same byte range" : "distinct byte ranges",
+  ),
+});
+
 it.each([
   ["forward", null],
   ["reverse", null],
@@ -48,14 +61,7 @@ it.each([
         ? [members]
         : [members, inspectManagedArtifactBytes(bytes, target), boundaries];
     const scope = "metadata.#GUID";
-    const issue = {
-      code: "invalid-stream",
-      scope,
-      offset: duplicateHeader,
-      detail: expect.stringContaining(
-        variant === "alias" ? "same byte range" : "distinct byte ranges",
-      ),
-    };
+    const issue = duplicateHeapIssue(scope, duplicateHeader, variant);
 
     for (const report of reports) {
       expect(report).toMatchObject({
@@ -101,7 +107,6 @@ const duplicateUserStringFixture = (variant: Variant) => {
     tokens: [token],
   } = fixtureUserStringHeap(["one"]);
   if (token === undefined) throw new Error("Fixture omitted a user string");
-  // ldstr, pop, ret in a tiny method body.
   const ilBody = Buffer.from([0x1e, 0x72, 0, 0, 0, 0, 0x26, 0x2a]);
   ilBody.writeUInt32LE(Number.parseInt(token, 16), 2);
 
@@ -135,16 +140,7 @@ it.each(["forward", "reverse", "alias"] as const)(
         variant === "alias"
           ? [{ token, offset: firstRange + 1, value: "one" }]
           : [],
-      issues: [
-        {
-          code: "invalid-stream",
-          scope: "metadata.#US",
-          offset: duplicateHeader,
-          detail: expect.stringContaining(
-            variant === "alias" ? "same byte range" : "distinct byte ranges",
-          ),
-        },
-      ],
+      issues: [duplicateHeapIssue("metadata.#US", duplicateHeader, variant)],
     });
     if (variant === "forward") {
       expect(inspectManagedArtifactBytes(bytes, target).metadata.status).toBe(
@@ -177,7 +173,6 @@ const duplicateBlobFixture = (
     const assembly = layout.table(32);
     if (assembly === undefined)
       throw new Error("Fixture omitted Assembly metadata");
-    // Assembly.PublicKey follows the hash algorithm, version, and flags.
     bytes.writeUInt16LE(1, assembly.offset + 16);
   }
   return duplicateHeap(bytes, "#Blob", Buffer.from([0, 3, 0, 0, 1]), variant);
@@ -212,14 +207,7 @@ it.each(["forward", "reverse", "alias"] as const)(
         ({ scope }) => scope === "metadata.#Blob",
       );
       expect(issues).toEqual([
-        {
-          code: "invalid-stream",
-          scope: "metadata.#Blob",
-          offset: duplicateHeader,
-          detail: expect.stringContaining(
-            variant === "alias" ? "same byte range" : "distinct byte ranges",
-          ),
-        },
+        duplicateHeapIssue("metadata.#Blob", duplicateHeader, variant),
       ]);
     }
 
@@ -270,7 +258,6 @@ it("withholds a nonzero Assembly public key without claiming the key is absent",
 it("preserves a decoded body while its nonzero locals blob is unresolved", () => {
   const original = buildManagedPeFixture({
     methodSignature: Buffer.alloc(0),
-    // Fat header with a one-byte ret body and a StandAloneSig row-1 token.
     ilBody: Buffer.from([0x03, 0x30, 8, 0, 1, 0, 0, 0, 1, 0, 0, 0x11, 0x2a]),
     standaloneSignatures: [Buffer.from([0x07, 0x01, 0x08])],
   });

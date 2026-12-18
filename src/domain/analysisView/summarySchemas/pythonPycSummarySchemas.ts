@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -9,11 +9,10 @@ import {
   pythonPycViewRequestSchema,
 } from "../pythonPycView.js";
 
-export const pythonPycSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_python_pyc"),
-  summary: pythonPycSummarySchema,
-});
+export const pythonPycSummaryViewResultSchema = producerSummarySchema(
+  "inspect_python_pyc",
+  pythonPycSummarySchema,
+);
 
 export const pythonPycCodeObjectsViewResultSchema = z.strictObject({
   ...viewResultBaseFields,

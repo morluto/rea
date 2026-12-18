@@ -1,8 +1,9 @@
+import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -11,8 +12,14 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const MARKER = "REA_TEST_RESOLVED ";
-// Dependencies and composition modules used by one command family; startup
-// must not resolve them just to register the complete command catalog.
+const BROWSER_COMPOSITION = {
+  name: "browser-composition",
+  path: "/dist/composition/browserObservation.js",
+};
+const BUNDLED_BROWSER_COMPOSITION = {
+  ...BROWSER_COMPOSITION,
+  bundledSource: true,
+};
 const DEFERRED_IMPORTS = [
   {
     name: "inspect-byte-entropy",
@@ -160,10 +167,13 @@ const HEAVY_SHARED_MODULES = [
   ...DEFERRED_IMPORTS,
 ] as const;
 
-// Report each resolved deferred package on stderr without changing resolution.
-const createResolutionHook = (
-  entries: readonly { readonly name: string; readonly path: string }[],
-): string =>
+interface ImportMarker {
+  readonly name: string;
+  readonly path: string;
+  readonly bundledSource?: boolean;
+}
+
+const createResolutionHook = (entries: readonly ImportMarker[]): string =>
   `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
 const imports = ${JSON.stringify(entries)};
@@ -171,6 +181,7 @@ registerHooks({
   resolve(specifier, context, next) {
     const resolved = next(specifier, context);
     const name = imports.find((item) => {
+      if (item.bundledSource) return false;
       if (resolved.url.includes(item.path)) return true;
       if (!item.path.startsWith("/dist/") || !item.path.endsWith(".js")) return false;
       const facade = "/dist/cli-runtime/" + item.path.slice(6, -3).split("/").join("__") + "-";
@@ -180,6 +191,20 @@ registerHooks({
     if (name !== undefined)
       process.stderr.write(${JSON.stringify(MARKER)} + name.name + "\\n");
     return resolved;
+  },
+  load(url, context, next) {
+    const loaded = next(url, context);
+    if (!url.includes("/dist/cli-runtime/") || loaded.source == null) return loaded;
+    const bundled = imports.filter((item) => item.bundledSource);
+    if (bundled.length === 0) return loaded;
+    const source = typeof loaded.source === "string"
+      ? loaded.source
+      : Buffer.from(loaded.source).toString("utf8");
+    for (const item of bundled) {
+      if (source.includes("// " + item.path.slice(1) + "\\n"))
+        process.stderr.write(${JSON.stringify(MARKER)} + item.name + "\\n");
+    }
+    return loaded;
   },
 });
 `)}`;
@@ -194,10 +219,7 @@ const resolvedMarkers = (stderr: string): ReadonlySet<string> =>
 
 const resolvedPackages = async (
   arguments_: readonly string[],
-  entries: readonly {
-    readonly name: string;
-    readonly path: string;
-  }[] = DEFERRED_IMPORTS,
+  entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
 ): Promise<ReadonlySet<string>> => {
   const commands = await createVerifierCommands();
   onTestFinished(() => commands.close());
@@ -235,6 +257,12 @@ describe("CLI startup imports", () => {
         ),
       ),
     ).resolves.toContain("environment-export");
+    await expect(
+      resolvedPackages(
+        evaluate('await import("./dist/composition/browserObservation.js");'),
+        [BROWSER_COMPOSITION],
+      ),
+    ).resolves.toContain("browser-composition");
     const missingBrowser = join(
       await createTestTempDirectory("rea-startup-browser-"),
       "missing-browser",
@@ -315,6 +343,84 @@ describe("CLI startup imports", () => {
     ).resolves.toEqual(new Set(["javascript-application"]));
   });
 
+  it("detects marked modules by source inside bundled chunks", async () => {
+    const directory = "dist/cli-runtime";
+    const names = (await readdir(directory)).filter((name) =>
+      name.endsWith(".js"),
+    );
+    const chunks = await Promise.all(
+      names.map(async (name) => {
+        const path = join(directory, name);
+        return { path, source: await readFile(path, "utf8") };
+      }),
+    );
+    const controls = [
+      {
+        name: "composed-workflow-evidence",
+        path: "/dist/application/WorkflowEvidence.js",
+        symbol: /export \{[^}]*\bcreateWorkflowEvidence\b/u,
+        bundledSource: true,
+      },
+      {
+        name: "one-shot-operation-catalog",
+        path: "/dist/application/oneShotOperationInput.js",
+        symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
+        bundledSource: true,
+      },
+      {
+        ...BUNDLED_BROWSER_COMPOSITION,
+        symbol: /export \{[^}]*\bcreateBrowserObservationProvider\b/u,
+      },
+    ];
+    const entries = controls.map(({ symbol }) => {
+      const chunk = chunks.find(({ source }) => symbol.test(source));
+      if (chunk === undefined)
+        throw new Error("Missing bundled control export");
+      return "./" + chunk.path.replaceAll("\\", "/");
+    });
+    const imports = await resolvedPackages(
+      evaluate(
+        entries
+          .map((entry) => `await import(${JSON.stringify(entry)});`)
+          .join("\n"),
+      ),
+      controls,
+    );
+    expect(imports).toEqual(new Set(controls.map(({ name }) => name)));
+  });
+
+  it("inspects a ZIP without loading unrelated provider and workflow modules", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-cli-artifact-imports-",
+    );
+    const archive = join(directory, "fixture.zip");
+    const zip = new ZipWriter(new Uint8ArrayWriter());
+    await zip.add("hello.txt", new TextReader("hello"));
+    await writeFile(archive, await zip.close());
+
+    const imports = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-artifact", archive, "--json"],
+      [
+        {
+          name: "artifact-session",
+          path: "/dist/composition/artifactSession.js",
+        },
+        { name: "binary-composition", path: "/dist/composition/binary.js" },
+        {
+          name: "one-shot-operation-catalog",
+          path: "/dist/application/oneShotOperationInput.js",
+          bundledSource: true,
+        },
+        {
+          name: "composed-workflow-evidence",
+          path: "/dist/application/WorkflowEvidence.js",
+          bundledSource: true,
+        },
+      ],
+    );
+    expect(imports).toEqual(new Set(["artifact-session"]));
+  });
+
   it("loads native provider composition when a provider operation is called", async () => {
     const resolved = await resolvedPackages(
       evaluate(
@@ -331,6 +437,77 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("keeps the live browser out of offline comparison and observation discovery", async () => {
+    const imports = [BUNDLED_BROWSER_COMPOSITION];
+    for (const name of ["compare-web-screenshots", "inspect-web-page"])
+      await expect(
+        resolvedPackages(
+          ["scripts/rea.mjs", name, "--schema", "--json"],
+          imports,
+        ),
+      ).resolves.toEqual(new Set());
+  });
+
+  it("does not load artifact comparison for inventory discovery", async () => {
+    const imports = [
+      {
+        name: "artifact-comparison",
+        path: "/dist/cli/artifactComparisonCommand.js",
+        bundledSource: true,
+      },
+    ];
+    await expect(
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--schema", "--json"],
+        imports,
+      ),
+    ).resolves.toEqual(new Set());
+    await expect(
+      resolvedPackages(
+        ["scripts/rea.mjs", "compare-artifacts", "--schema", "--json"],
+        imports,
+      ),
+    ).resolves.toEqual(new Set(["artifact-comparison"]));
+  });
+
+  it("loads static JavaScript discovery without registering Electron runtime commands", async () => {
+    const entries = [
+      {
+        name: "javascript-application-contract",
+        path: "/dist/contracts/javascript/javascriptApplicationContract.js",
+      },
+      {
+        name: "electron-commands",
+        path: "/dist/cli/electronCommands.js",
+      },
+      {
+        name: "electron-contracts",
+        path: "/dist/contracts/javascript/electronToolContracts.js",
+      },
+      {
+        name: "javascript-application",
+        path: "/dist/application/javascript/JavaScriptApplicationService.js",
+      },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "analyze-javascript-application",
+          "--schema",
+          "--json",
+        ],
+        entries,
+      ),
+    ).resolves.toEqual(new Set(["javascript-application-contract"]));
+    const electron = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-electron-fuses", "--schema", "--json"],
+      entries,
+    );
+    expect(electron).toContain("electron-commands");
+    expect(electron).toContain("electron-contracts");
+  });
+
   it("loads only the selected diagnostic factory for a standalone command", async () => {
     const directory = await createTestTempDirectory(
       "rea-cli-diagnostics-imports-",
@@ -438,6 +615,10 @@ describe("Bundled heavy startup controls", () => {
       "guided-workflows",
       "compare-source-to-bundle",
       "compare-static-and-observed-endpoints",
+      "environment-serve",
+      "environment-compare",
+      "environment-export",
+      "environment-build",
     ]) {
       await expect(
         resolvedPackages(
@@ -446,6 +627,94 @@ describe("Bundled heavy startup controls", () => {
         ),
       ).resolves.toEqual(new Set());
     }
+  });
+
+  it("defers AnalysisViewService for artifact inspection, non-summary comparison, Frida, and environment modules", async () => {
+    for (const command of [
+      "inspect-artifact",
+      "compare-artifacts",
+      "frida-devices",
+    ]) {
+      await expect(
+        resolvedPackages(
+          ["scripts/rea.mjs", command, "--help"],
+          HEAVY_SHARED_MODULES,
+        ),
+      ).resolves.not.toContain("analysis-view-service");
+    }
+
+    for (const modulePath of [
+      "./dist/application/environment/environmentState.js",
+      "./dist/application/environment/environmentBuild.js",
+    ]) {
+      await expect(
+        resolvedPackages(
+          evaluate(`await import(${JSON.stringify(modulePath)});`),
+          HEAVY_SHARED_MODULES,
+        ),
+      ).resolves.not.toContain("analysis-view-service");
+    }
+
+    const dir = await createTestTempDirectory("rea-startup-artifact-compare-");
+    const leftDir = join(dir, "left");
+    const rightDir = join(dir, "right");
+    const leftEvidence = join(dir, "left-evidence.json");
+    const rightEvidence = join(dir, "right-evidence.json");
+    await mkdir(leftDir);
+    await mkdir(rightDir);
+    await writeFile(join(leftDir, "a.txt"), "one\n");
+    await writeFile(join(rightDir, "a.txt"), "two\n");
+    const inspectCommands = await createVerifierCommands();
+    onTestFinished(() => inspectCommands.close());
+    const [leftOut, rightOut] = await withVerifierCleanup(
+      () =>
+        Promise.all([
+          inspectCommands.exec(
+            process.execPath,
+            [
+              `--import=${createResolutionHook(HEAVY_SHARED_MODULES)}`,
+              "scripts/rea.mjs",
+              "inspect-artifact",
+              leftDir,
+              "--json",
+            ],
+            {
+              cwd: process.cwd(),
+              maxBuffer: 16 * 1_024 * 1_024,
+              timeout: 15_000,
+            },
+          ),
+          inspectCommands.exec(
+            process.execPath,
+            ["scripts/rea.mjs", "inspect-artifact", rightDir, "--json"],
+            {
+              cwd: process.cwd(),
+              maxBuffer: 16 * 1_024 * 1_024,
+              timeout: 15_000,
+            },
+          ),
+        ]),
+      [() => inspectCommands.close()],
+    );
+    expect(resolvedMarkers(leftOut.stderr)).not.toContain(
+      "analysis-view-service",
+    );
+    await writeFile(leftEvidence, leftOut.stdout);
+    await writeFile(rightEvidence, rightOut.stdout);
+
+    const compareInput = join(dir, "compare.json");
+    await writeFile(
+      compareInput,
+      JSON.stringify({
+        left: { kind: "evidence-file", path: leftEvidence },
+        right: { kind: "evidence-file", path: rightEvidence },
+      }),
+    );
+    const compareResolved = await resolvedPackages(
+      ["scripts/rea.mjs", "compare-artifacts", compareInput, "--json"],
+      HEAVY_SHARED_MODULES,
+    );
+    expect(compareResolved).not.toContain("analysis-view-service");
   });
 });
 

@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { registerHooks } from "node:module";
@@ -17,8 +18,6 @@ const { browserStepArtifactsSchema } = await load(
 const { sanitizeBrowserUrl } = await load("domain/browserObservation.js");
 const { AnalysisCancelledError } = await load("domain/analysisErrorCore.js");
 
-// No Chromium process or profile is created. The real provider and cleanup
-// owner manage a controlled session; only the public CLI receives OS signals.
 class ControlledSession {
   mode = "launch";
   processOwnership = "provider-owned";
@@ -51,16 +50,7 @@ class ControlledSession {
     return 0;
   }
   events() {
-    return {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    };
+    return emptyBrowserScenarioEvents();
   }
   async perform(action, signal) {
     assert.equal(action.action, "wait_for_timeout");

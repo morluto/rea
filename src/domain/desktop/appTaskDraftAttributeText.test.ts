@@ -1,8 +1,32 @@
 import { describe, expect, it } from "vitest";
 
 import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import { readsText } from "./appTaskDraftAttributeText.js";
 
 const FILE = "Documents/doc.xml";
+
+it("checks only covered XML runs and uses the view supplied for each query", () => {
+  const frame = "/root/children/[name=frame][@id=headline]";
+  const run = frame + "/children/[name=run]";
+  const check = readsText([
+    { element: frame, key: "caption" },
+    { element: frame, key: "CH" },
+  ]);
+  const before = xml(
+    '<doc><frame id="headline"><run CH="old" FONT="Regular"/></frame></doc>',
+  );
+  const after = xml(
+    '<doc><frame id="headline"><run FONT="Italic"/></frame></doc>',
+  );
+
+  expect(check(run, before)).toBe(true);
+  expect(check(run, after)).toBe(false);
+  expect(check(run + "/attributes/CH", null)).toBe(true);
+  expect(check(run + "/attributes/FONT", after)).toBe(false);
+  expect(
+    check("/root/children/[name=frame][@id=other]/attributes/CH", before),
+  ).toBe(false);
+});
 
 describe("draftTaskFiles for text an app keeps in an attribute", () => {
   const FRAME =
@@ -113,7 +137,6 @@ describe("draftTaskFiles for text an app keeps in an attribute", () => {
             `<node TEXT="${text ?? ""}" ID="${id ?? ""}" CREATED="1793955120032" MODIFIED="1793955121800"/>`,
         )
         .join("")}</node><node TEXT="Food" ID="ID_523079613"/></node></map>`;
-    // The trip, the map's one root node, holds its id as a hold against another root node.
     const TRIP = "/root/children/[name=node][@ID=ID_1360674148]";
     const tent = ["Tent", "ID_1749680464"];
     const bags = ["Sleeping bags", "ID_1227863932"];
@@ -146,7 +169,6 @@ describe("draftTaskFiles for text an app keeps in an attribute", () => {
         equals: 3,
       },
     ]);
-    // Another save of the same edit gives the node another id and times.
     const solved = map([tent, bags, ["Water filter", "ID_1048576333"]]);
     expect(passing(FILE, xml(solved), added.suggested)).toEqual([true, true]);
   });
@@ -169,4 +191,23 @@ describe("draftTaskFiles for a run's formatting", () => {
       },
     ]);
   });
+});
+
+it("checks many covered XML pointers by complete ancestor segments", () => {
+  const entries = Array.from({ length: 4096 }, (_, i) => ({
+    element: "/doc/row" + i,
+    key: "CH",
+  }));
+  const check = readsText([
+    ...entries,
+    { element: "/doc/a~1b", key: "other" },
+    { element: "/doc/a~1b", key: "CH" },
+  ]);
+  let count = 0;
+  for (const { element } of entries)
+    if (check(element + "/attributes/CH", null)) count++;
+  expect(count).toBe(entries.length);
+  expect(check("/doc/row10extra/attributes/CH", null)).toBe(false);
+  expect(check("/doc/a~1b/run/attributes/CH", null)).toBe(true);
+  expect(check("/doc/a~1b/run/attributes/other", null)).toBe(true);
 });

@@ -16,7 +16,9 @@ describe("resolveSupportedClientName", () => {
     [" claude -- code ", "claude_code"],
     ["claude-desktop", "claude_desktop"],
     ["gemini", "gemini_cli"],
-    ["github-copilot", "vscode"],
+    ["vscode", "vscode"],
+    ["vscode-local", "vscode"],
+    ["github-copilot", "copilot_cli"],
     ["kilocode", "kilo"],
     ["Pi Agent", "pi"],
   ])("resolves %j to %s", (input, expected) => {

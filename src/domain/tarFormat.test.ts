@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { tarHeader } from "../../tests/fixtures/tar.js";
 
 import {
   parsePaxRecords,
   parseTarNumber,
-  TAR_BLOCK_BYTES,
   tarHeaderChecksumMatches,
   tarHeaderDialect,
   walkPaxRecords,
@@ -13,17 +13,8 @@ const buildHeader = (
   mutate?: (block: Buffer) => void,
   signed = false,
 ): Buffer => {
-  const block = Buffer.alloc(TAR_BLOCK_BYTES);
-  block.write("hello.txt", 0);
-  block.write("0000644\0", 100);
-  block.write("0000000\0", 108);
-  block.write("0000000\0", 116);
-  block.write("00000000000\0", 124);
-  block.write("00000000000\0", 136);
-  block.write("        ", 148);
-  block[156] = 0x30;
-  block.write("ustar\0", 257);
-  block.write("00", 263);
+  const block = tarHeader({ name: "hello.txt", zeroMetadata: true }, 0);
+  block.fill(0x20, 148, 156);
   mutate?.(block);
   block.write("        ", 148);
   let sum = 0;
@@ -52,6 +43,17 @@ describe("parseTarNumber", () => {
     ).toBe(-1n);
     expect(parseTarNumber(Buffer.from("07x5\0"))).toBeUndefined();
   });
+
+  it.each([17, 18, 36])(
+    "parses %i octal digits exactly and rejects digits after a terminator",
+    (width) => {
+      const digits = "7".repeat(width);
+      expect(parseTarNumber(Buffer.from(`  ${digits}\0 `))).toBe(
+        (1n << BigInt(width * 3)) - 1n,
+      );
+      expect(parseTarNumber(Buffer.from(`${digits}\0 1`))).toBeUndefined();
+    },
+  );
 });
 
 describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
@@ -64,6 +66,13 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
       block[0] = 0xff;
     }, true);
     expect(tarHeaderChecksumMatches(signed)).toBe(true);
+
+    const binaryChecksum = Buffer.from(signed);
+    const checksum = parseTarNumber(signed.subarray(148, 156));
+    if (checksum === undefined) throw new Error("Missing fixture checksum");
+    binaryChecksum.writeBigInt64BE(checksum, 148);
+    binaryChecksum[148] = binaryChecksum[148]! | 0x80;
+    expect(tarHeaderChecksumMatches(binaryChecksum)).toBe(true);
 
     const bad = Buffer.from(ustar);
     bad[0] = (bad[0] ?? 0) ^ 1;
@@ -79,13 +88,41 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
 });
 
 describe("walkPaxRecords and parsePaxRecords", () => {
+  it("skips byte-counted SCHILY xattrs while preserving ordinary pax records", () => {
+    const extended = Buffer.concat([
+      Buffer.from("32 SCHILY.xattr.user.demo="),
+      Buffer.from([0, 0xff, 0x0a, 0x3d, 0x80, 0x0a]),
+      Buffer.from("12 path=abc\n"),
+    ]);
+    expect(parsePaxRecords(extended)).toEqual({
+      records: new Map([["path", "abc"]]),
+      latin1: [],
+      binary: false,
+    });
+    const missingTerminator = Buffer.from(extended);
+    missingTerminator[31] = 0x21;
+    expect(parsePaxRecords(missingTerminator)).toEqual({
+      reason: "pax record does not end with a newline",
+    });
+    const unnamed = Buffer.concat([
+      Buffer.from("19 SCHILY.xattr.="),
+      Buffer.from([0xff, 0x0a]),
+    ]);
+    expect(parsePaxRecords(unnamed)).toEqual({
+      reason: "pax record value is not UTF-8",
+    });
+  });
+
   it("walks raw records with byte offsets and leaves UTF-8 policy to callers", () => {
     const valid = Buffer.from("12 path=abc\n");
     const nonUtf8 = Buffer.concat([
       Buffer.from("11 uname="),
       Buffer.from([0xff, 0x0a]),
     ]);
-    const payload = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const records = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const backing = new Uint8Array(records.length + 2).fill(0xff);
+    backing.set(records, 1);
+    const payload = backing.subarray(1, -1);
     const seen: [string, Uint8Array][] = [];
     const error = walkPaxRecords(payload, (key, value) => {
       seen.push([Buffer.from(key).toString("utf8"), value]);
@@ -98,10 +135,26 @@ describe("walkPaxRecords and parsePaxRecords", () => {
     expect([...(seen[1]?.[1] ?? [])]).toEqual([0xff]);
 
     expect(parsePaxRecords(payload)).toEqual({
+      records: new Map([
+        ["path", "abc"],
+        ["uname", "ÿ"],
+      ]),
+      latin1: ["uname"],
+      binary: false,
+    });
+    const comment = Buffer.concat([
+      Buffer.from("13 comment="),
+      Buffer.from([0xff, 0x0a]),
+    ]);
+    expect(parsePaxRecords(comment)).toEqual({
       reason: "pax record value is not UTF-8",
     });
 
-    const malformed = Buffer.concat([valid, Buffer.from("99 path=abc\n")]);
+    const invalidLength = Buffer.from("99 path=abc\n");
+    expect(parsePaxRecords(Buffer.concat([comment, invalidLength]))).toEqual({
+      reason: "pax record length exceeds its extended header",
+    });
+    const malformed = Buffer.concat([valid, invalidLength]);
     expect(walkPaxRecords(malformed, () => undefined)).toEqual({
       offset: valid.length,
       reason: "pax record length exceeds its extended header",

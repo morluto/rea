@@ -59,67 +59,37 @@ createRuleTester({
        expect(bytes).toEqual(value);`,
   ],
   invalid: [
-    {
-      code: `import { readFileSync as read } from "node:fs";
+    `import { readFileSync as read } from "node:fs";
                import { expect } from "vitest";
                const before = read(path);
                expect(value).toStrictEqual(before);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { readFile as sourceRead } from "node:fs/promises";
+    `import { readFile as sourceRead } from "node:fs/promises";
                import { expect } from "vitest";
                const read = sourceRead;
                const bytes = await read(path);
                expect(bytes).not.toEqual(value);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import * as fs from "node:fs/promises";
+    `import * as fs from "node:fs/promises";
                import { expect } from "vitest";
                expect(await fs.readFile(path)).toEqual(value);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { Buffer as NodeBuffer } from "node:buffer";
+    `import { Buffer as NodeBuffer } from "node:buffer";
                import { expect } from "vitest";
                expect(value).toEqual(NodeBuffer.from("x"));`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { expect } from "vitest";
+    `import { expect } from "vitest";
                const Bytes = Buffer;
                const bytes = Bytes.allocUnsafe(16);
                expect(bytes).toEqual(value);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { readFile } from "node:fs/promises";
+    `import { readFile } from "node:fs/promises";
                import { expect } from "vitest";
                expect(await readFile(path), "bytes unchanged").toEqual(before);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { readFile } from "node:fs/promises";
+    `import { readFile } from "node:fs/promises";
                import { expect } from "vitest";
                expect(readFile(path)).resolves.toEqual(Buffer.from("x"));`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { readFile } from "node:fs/promises";
+    `import { readFile } from "node:fs/promises";
                import { expect } from "vitest";
                expect(readFile(path)).resolves.not.toEqual(value);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { expect } from "vitest";
+    `import { expect } from "vitest";
                expect(Promise.reject(Buffer.from("x"))).rejects.toStrictEqual(Buffer.from("x"));`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-    {
-      code: `import { expect as check } from "vitest";
+    `import { expect as check } from "vitest";
                check(Buffer.alloc(4)).toEqual(value);`,
-      errors: [{ messageId: "nativeBytes" }],
-    },
-  ],
+  ].map((code) => ({ code, errors: [{ messageId: "nativeBytes" }] })),
 });

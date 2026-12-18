@@ -1,9 +1,10 @@
-import { lstat, opendir } from "node:fs/promises";
 import { sep } from "node:path";
 import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import {
   firmwareFileSizeLimitReached,
   firmwareStagingLimit,
+  lstatStagedEntry,
+  openStagedDirectory,
   throwIfFirmwareInventoryCancelled,
 } from "./FirmwareFiles.js";
 
@@ -15,23 +16,6 @@ const joinRawPath = (directory: Buffer, name: Uint8Array): Buffer =>
     ? Buffer.concat([directory, name])
     : Buffer.concat([directory, SEP_BYTES, name]);
 
-const optionalLstat = async (path: Buffer) =>
-  lstat(path).catch((cause: unknown) => {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
-    throw cause;
-  });
-
-const optionalOpendirBuffer = async (directory: Buffer) =>
-  opendir(directory, {
-    encoding: "buffer" as BufferEncoding,
-  }).catch((cause: unknown) => {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
-    throw cause;
-  });
-
-/** Parameters for lightweight staging-budget verification while extraction runs. */
 export interface FirmwareStagingBudgetCheck {
   readonly root: string;
   readonly maxBytes: number;
@@ -42,7 +26,6 @@ export interface FirmwareStagingBudgetCheck {
   readonly deadline?: FirmwareDeadline | undefined;
 }
 
-/** Observed entry count and regular-file bytes in the staging directory. */
 export interface FirmwareStagingUsage {
   readonly bytes: number;
   readonly entries: number;
@@ -59,7 +42,7 @@ const flushStagingBudgetStats = async (
     options.operation,
     options.deadline,
   );
-  const settledStats = await Promise.allSettled(batch.map(optionalLstat));
+  const settledStats = await Promise.allSettled(batch.map(lstatStagedEntry));
   const firstRejected = settledStats.find(
     (outcome): outcome is PromiseRejectedResult =>
       outcome.status === "rejected",
@@ -89,11 +72,6 @@ const flushStagingBudgetStats = async (
   }
 };
 
-/**
- * Lightweight staging-budget check used during command execution: counts
- * entries and regular-file bytes without decoding names, sorting, or reading
- * symlink targets.
- */
 export const checkFirmwareStagingBudget = async (
   options: FirmwareStagingBudgetCheck,
 ): Promise<FirmwareStagingUsage> => {
@@ -105,14 +83,14 @@ export const checkFirmwareStagingBudget = async (
     throwIfFirmwareInventoryCancelled(signal, operation, deadline);
     const directory = pending.pop();
     if (directory === undefined) break;
-    const directoryStat = await optionalLstat(directory);
+    const directoryStat = await lstatStagedEntry(directory);
     if (
       directoryStat === undefined ||
       !directoryStat.isDirectory() ||
       directoryStat.isSymbolicLink()
     )
       continue;
-    const handle = await optionalOpendirBuffer(directory);
+    const handle = await openStagedDirectory(directory);
     if (handle === undefined) continue;
     let statBatch: Buffer[] = [];
     for await (const entry of handle) {

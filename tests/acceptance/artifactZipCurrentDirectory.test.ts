@@ -84,6 +84,7 @@ cliTest(
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("./", undefined, { directory: true });
     await writer.add("././", undefined, { directory: true });
+    await writer.add("/", undefined, { directory: true });
     await writeFile(archivePath, await writer.close());
 
     const inspected = await cli.run({

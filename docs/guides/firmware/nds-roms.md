@@ -51,8 +51,9 @@ layout fields excluded from metadata comparison.
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when both stored checksums agree, every table
-was read in full and every range fits in the file. Otherwise coverage is
-`unknown` and a limitation names the problem:
+was read in full, and every range fits in the file. For cartridge images,
+bytes beyond both the declared capacity and the last declared range also
+make coverage `unknown`. The reader names each problem in a limitation.
 
 - A logo or header CRC mismatch is named. A header CRC mismatch means the
   fields that locate every region may be corrupt.
@@ -69,8 +70,12 @@ was read in full and every range fits in the file. Otherwise coverage is
   and leaves coverage unknown. The walk uses only complete rows. A root
   subtable that starts inside the declared main table is also reported.
 - An FNT directory reached twice (a loop or shared subdirectory) is walked
-  once. If directories share or overlap subtables, so that the walk would read
-  more bytes than the FNT holds, the walk stops there.
+  once. Directory rows that share a subtable start cannot establish name
+  ownership, so their names are omitted. Each usable subtable ends at the
+  next declared start or the end of the FNT. An entry crossing that bound,
+  or a subtable reaching it without a terminator, leaves coverage unknown.
+  Other directories can still be read, and FAT entries without usable names
+  remain available by file ID.
 - A name that is not a portable path segment (`/`, `\`, `..`, non-ASCII
   bytes, or a Windows-reserved character, trailing dot/space or device name),
   or the same name twice in one directory, is reported, and its file is listed
@@ -80,6 +85,11 @@ was read in full and every range fits in the file. Otherwise coverage is
 - An overlay that names a file ID another entry already claimed is reported,
   and the earlier listing is kept.
 - An overlay that names a file with no valid FAT entry is not listed.
+- The declared cartridge capacity starts at 128 KiB and doubles for each
+  increment of `device_capacity`. A tail limitation reports the byte count
+  and first offset. Padding up to capacity can still receive `complete`
+  coverage. REA checks `nds` and `nds-dsi` headers, and `dsi` headers whose
+  game code starts with `D`.
 
 Repeated limitations of one kind, such as bad FAT entries or unsafe names,
 are itemized up to eight times; one more line counts the rest.
@@ -100,7 +110,7 @@ when it is handed one directly.
 ## CLI
 
 ```sh
-rea inspect-artifact game.nds --detail summary --json
+rea inspect-artifact game.nds --detail summary --evidence_output nds-evidence.json --json
 rea extract-artifact game.nds --json
 ```
 

@@ -51,10 +51,13 @@ is not a security recommendation. REA does not fetch advisories at runtime.
 On Windows, a `.bat` or `.cmd` launcher (such as Chocolatey's `apktool.bat`)
 runs through an explicit `cmd.exe /d /s /c` call. That call has no AutoRun,
 no delayed expansion, and quotes every argument. A launcher path that
-contains `"`, `%`, `^`, `!`, `&`, `|`, `<` or `>` is reported as
-`not_configured` instead of being passed to `cmd.exe`. If REA's temporary
-decode paths contain those characters, decoding through a batch launcher
-reports `capability_unavailable`.
+contains a quote, a line break, or a percent expansion is not passed to
+`cmd.exe`. Inspection reports `not_configured`. Decoding reports
+`configuration_invalid`. A percent span that appears only after the quoted
+tokens are joined is refused the same way. Quoted `&`, `^`, and `!` are
+passed through. If REA's temporary decode paths contain a quote, a line
+break, or a percent expansion, decoding through a batch launcher reports
+`configuration_invalid`.
 
 ## Answer an analyst question
 
@@ -159,8 +162,10 @@ the CLI, `--detail summary` and `--view` require `--evidence_output`.
   The `version: 2.9.0`-or-later header that Apktool 2.9+ and 3 emit selects
   their single-line string dialect: literal hashes, single quotes, empty
   strings, and the text `null` stay part of the value; producer backslashes
-  and Unicode escapes decode once. Older/tagged documents retain YAML scalar
-  semantics; double-quoted values also retain YAML string semantics.
+  and Unicode escapes decode once. Apktool 2.9 through 2.11 write `null` for
+  a missing version name or code, so a bare `null` under `versionInfo` from
+  those versions is reported as absent. Older/tagged documents retain YAML
+  scalar semantics; double-quoted values also retain YAML string semantics.
   This distinction follows the released
   [2.9.0 metadata writer](https://github.com/iBotPeaches/Apktool/blob/b64e257c9b689eb9630ad0241f2fe4f4a749955b/brut.apktool/apktool-lib/src/main/java/brut/androlib/apk/VersionInfo.java#L38-L42),
   [3.0.3 metadata writer](https://github.com/iBotPeaches/Apktool/blob/18b5e99cb56ff9451e8aa55b065dcf5bbd616975/brut.apktool/apktool-lib/src/main/java/brut/androlib/meta/VersionInfo.java#L49-L55)

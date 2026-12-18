@@ -40,7 +40,6 @@ const BOOKS = [
   },
 ].map((book) => entity({ ...book, active: true }));
 
-/** A line as the gate reads it: its query, and the books it listed in order. */
 const line = (
   query: string,
   listed: readonly number[],
@@ -94,32 +93,16 @@ describe("explaining a recorded line", () => {
   });
 
   it("sorts by the field a value names, with a direction parameter, prefix or suffix", () => {
+    const sortedIds = (query: string) => ids(query, { sort: { role: "sort" } });
     expect(
       explainLine(line("?orderBy=name&orderDirection=desc", [3, 1, 2, 4])),
     ).toEqual({
       orderBy: { role: "sort" },
       orderDirection: { role: "direction" },
     });
-    expect(ids("?sort=-name", { sort: { role: "sort" } })).toEqual([
-      "3",
-      "1",
-      "2",
-      "4",
-    ]);
-    expect(ids("?sort=NAME-asc", { sort: { role: "sort" } })).toEqual([
-      "4",
-      "2",
-      "1",
-      "3",
-    ]);
-    // Null values sort last ascending.
-    expect(ids("?sort=shelf", { sort: { role: "sort" } })).toEqual([
-      "1",
-      "3",
-      "2",
-      "4",
-    ]);
-    // The collection has the sort field even when none of the matches do.
+    expect(sortedIds("?sort=-name")).toEqual(["3", "1", "2", "4"]);
+    expect(sortedIds("?sort=NAME-asc")).toEqual(["4", "2", "1", "3"]);
+    expect(sortedIds("?sort=shelf")).toEqual(["1", "3", "2", "4"]);
     expect(
       ids("?sort=url&shelf=b", {
         sort: { role: "sort" },
@@ -209,7 +192,6 @@ describe("learning a list's query", () => {
     expect(learned).toEqual({
       parameters: {
         shelf: { role: "filter", field: "shelf" },
-        // The URL on Kelp also contains TIDE. Only the names explained the recording.
         q: { role: "search", fields: ["name"] },
         variant: { role: "inert", values: ["blue", "green"] },
       },
@@ -313,6 +295,37 @@ describe("queries the state can always answer", () => {
     }
   });
 
+  it("keeps numeric ties and case-insensitive text ties positional after sorting", () => {
+    const rows = [
+      entity({ id: 1, rank: 2, name: "delta" }),
+      entity({ id: 2, rank: 1, name: "Echo" }),
+      entity({ id: 3, rank: 2, name: "echo" }),
+      entity({ id: 4, rank: 1, name: "Foxtrot" }),
+    ];
+    const byRank = evaluateQuery(
+      { sort: { role: "sort" } },
+      singleQueryValues("?sort=rank")!,
+      rows,
+    );
+    expect(byRank?.page.map((row) => row.id)).toEqual(["2", "4", "1", "3"]);
+    expect(
+      byRank?.positional === "all"
+        ? []
+        : byRank?.positional.map((row) => row.id),
+    ).toEqual(["2", "4", "1", "3"]);
+    const byName = evaluateQuery(
+      { sort: { role: "sort" } },
+      singleQueryValues("?sort=name")!,
+      rows,
+    );
+    expect(byName?.page.map((row) => row.id)).toEqual(["1", "2", "3", "4"]);
+    expect(
+      byName?.positional === "all"
+        ? []
+        : byName?.positional.map((row) => row.id),
+    ).toEqual(["2", "3"]);
+  });
+
   it("answers a sort of an emptied collection with no entities rather than giving up", () => {
     expect(
       evaluateQuery(
@@ -365,7 +378,6 @@ describe("parameters that ask for an order", () => {
       sortKey: { role: "sort" },
       sortDirection: { role: "direction" },
     });
-    // A sort value naming no field leaves the line unexplained rather than without effect.
     expect(explainLine(line("?_sort=newest", [1, 2, 3, 4]))).toBeUndefined();
   });
 
@@ -378,4 +390,169 @@ describe("parameters that ask for an order", () => {
     });
     expect(explainLine(line("?reverse=true", [1, 2, 3, 4]))).toBeUndefined();
   });
+});
+
+it("declines unsupported PostgREST filters before selecting rows", () => {
+  const parameters = {
+    id: { role: "filter", field: "id", syntax: "postgrest" },
+    other: { role: "filter", field: "id", syntax: "postgrest" },
+  } as const;
+  const rows = [entity({ id: 1 }), entity({ id: 2 }), entity({ id: null })];
+  for (const bad of [
+    "eq.otherBad",
+    "neq.otherBad",
+    "in.(1,otherBad)",
+    "gt.otherBad",
+    "not.eq.otherBad",
+  ])
+    for (const prefix of [[], [["other", "eq.99"]]] as const)
+      expect(
+        evaluateQuery(parameters, new Map([...prefix, ["id", bad]]), rows),
+      ).toBeUndefined();
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.1"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([1]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "is.null"]]), rows)?.page,
+  ).toEqual([rows[2]]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.otherBad"]]), [
+      entity({ id: null }),
+    ]),
+  ).toBeUndefined();
+});
+
+it("keeps PostgREST numeric ordering without guessing text collation", () => {
+  const parameters = { order: { role: "sort", syntax: "postgrest" } } as const;
+  const rows = [
+    entity({ id: 1, title: "a" }),
+    entity({ id: 2, title: "B" }),
+    entity({ id: null, title: "c" }),
+  ];
+  expect(
+    evaluateQuery(parameters, new Map([["order", "title.asc"]]), rows),
+  ).toBeUndefined();
+  expect(
+    evaluateQuery(parameters, new Map([["order", "id.asc"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([1, 2, null]);
+  expect(
+    evaluateQuery(parameters, new Map([["order", "id.desc"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([null, 2, 1]);
+  expect(
+    evaluateQuery(
+      parameters,
+      new Map([["order", "id.desc.nullslast"]]),
+      rows,
+    )?.page.map((row) => row.fields["id"]),
+  ).toEqual([2, 1, null]);
+  expect(
+    evaluateQuery(
+      { order: { role: "sort" } },
+      new Map([["order", "title:asc"]]),
+      rows,
+    )?.page.map((row) => row.fields["title"]),
+  ).toEqual(["a", "B", "c"]);
+});
+
+it("requires Boolean evidence for Boolean IS predicates and decimal evidence for decimal operands", () => {
+  const parameters = {
+    id: { role: "filter", field: "id", syntax: "postgrest" },
+  } as const;
+  for (const value of [
+    "is.true",
+    "is.false",
+    "is.unknown",
+    "not.is.false",
+    "eq.1.0",
+    "eq.1e0",
+    "in.(1,2e0)",
+  ])
+    expect(
+      evaluateQuery(parameters, new Map([["id", value]]), [
+        entity({ id: 1 }),
+        entity({ id: 2 }),
+      ]),
+    ).toBeUndefined();
+  for (const value of ["is.true", "is.false", "is.unknown"])
+    for (const id of ["text", null])
+      expect(
+        evaluateQuery(parameters, new Map([["id", value]]), [entity({ id })]),
+      ).toBeUndefined();
+  const booleans = [
+    entity({ id: true }),
+    entity({ id: false }),
+    entity({ id: null }),
+  ];
+  for (const [value, index] of [
+    ["is.true", 0],
+    ["is.false", 1],
+    ["is.unknown", 2],
+  ] as const)
+    expect(
+      evaluateQuery(parameters, new Map([["id", value]]), booleans)?.page,
+    ).toEqual([booleans[index]]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.1.50"]]), [
+      entity({ id: 1.5 }),
+      entity({ id: 2 }),
+    ])?.page.map((row) => row.fields["id"]),
+  ).toEqual([1.5]);
+});
+
+it("retains PostgREST operand evidence after the final row disappears", () => {
+  const filter = (
+    observed_types: readonly ("string" | "integer" | "decimal" | "boolean")[],
+  ) =>
+    ({
+      field: {
+        role: "filter",
+        field: "field",
+        syntax: "postgrest",
+        observed_types: Array.from(observed_types),
+      },
+    }) as const;
+  for (const [types, value] of [
+    [["string"], "eq.new"],
+    [["string"], "like.*new*"],
+    [["integer"], "eq.2"],
+    [["boolean"], "is.true"],
+    [["decimal"], "eq.1.5"],
+  ] as const)
+    expect(
+      evaluateQuery(filter(types), new Map([["field", value]]), [])?.page,
+    ).toEqual([]);
+  for (const [types, value] of [
+    [["integer"], "eq.1.5"],
+    [["integer"], "in.(1,2e0)"],
+    [["integer"], "is.true"],
+    [["boolean"], "eq.not-a-boolean"],
+  ] as const)
+    expect(
+      evaluateQuery(filter(types), new Map([["field", value]]), []),
+    ).toBeUndefined();
+  expect(
+    evaluateQuery(filter(["integer"]), new Map([["field", "eq.2"]]), [
+      entity({ field: "new-type" }),
+    ])?.page,
+  ).toEqual([]);
+  expect(
+    evaluateQuery(filter(["boolean"]), new Map([["field", "is.true"]]), [
+      entity({ field: "new-type" }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    evaluateQuery(
+      {
+        field: { role: "filter", field: "field", syntax: "postgrest" },
+      },
+      new Map([["field", "eq.new"]]),
+      [],
+    ),
+  ).toBeUndefined();
 });

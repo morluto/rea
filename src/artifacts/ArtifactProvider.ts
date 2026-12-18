@@ -10,6 +10,7 @@ import {
   type ArtifactReaderLimitsInput,
 } from "../domain/artifactReaderLimits.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import { callerSelectedRootFormat } from "../domain/targetFormats.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { runtimeAsarHeaderAdmission } from "../config/runtimeAnalysisSettings.js";
@@ -21,6 +22,7 @@ import {
   ArtifactResourceScope,
   withArtifactTargetIdentity,
   translateArtifactFailure,
+  outputDirectoryAdmissionRefusal,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -65,14 +67,12 @@ import { interfaceBuilderLimitsSchema } from "../domain/apple/interfaceBuilderGr
 import { err, ok, type Result } from "../domain/result.js";
 import { artifactCapabilities } from "./ArtifactProviderMetadata.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
-import {
-  createEvidence,
-  type EvidenceSubjectTarget,
-} from "../domain/evidence.js";
+import type { EvidenceSubjectTarget } from "../domain/evidence.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import type { ArtifactInventoryResult } from "../domain/artifactGraph.js";
 import {
   artifactInventorySubject,
+  createArtifactInventoryEvidence,
   type ArtifactInventorySubject as InventorySubject,
 } from "../domain/artifactInventoryEvidence.js";
 import { freezeJsonSnapshot } from "../domain/immutableJson.js";
@@ -80,6 +80,7 @@ import {
   artifactInspectionSources,
   createArtifactInspection,
   type ArtifactInspectionRootImage,
+  type ArtifactInspectionRootPath,
 } from "../domain/artifactInspection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type {
@@ -89,7 +90,6 @@ import type {
 import { BUNDLE_ARTIFACT_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Read-only inventory and exclusively owned extraction provider. */
 export class ArtifactProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[];
   readonly #platform: NodeJS.Platform;
@@ -97,7 +97,6 @@ export class ArtifactProvider implements AnalysisProvider {
 
   constructor(
     environment: Readonly<NodeJS.ProcessEnv>,
-    /** The host whose readers run; tests select another host's rules. */
     platform: NodeJS.Platform = HOST_PLATFORM.platform,
     private readonly settings?: AnalysisSettingsReader,
   ) {
@@ -123,16 +122,10 @@ export class ArtifactProvider implements AnalysisProvider {
     );
   }
 
-  /**
-   * Inspect a caller-selected directory without a session target. The
-   * directory's subject is its complete tree digest, or an explicit unknown
-   * when the walk was partial.
-   */
   async inspectDirectory(
     path: string,
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
-    /** The caller's lifetime, which keeps a failed cleanup retryable. */
     retained?: RetainedResourceScope,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const resources = new ArtifactResourceScope();
@@ -156,6 +149,7 @@ export class ArtifactProvider implements AnalysisProvider {
         (inventory) => ({
           subject: artifactInventorySubject(path, inventory),
           rootImage: undefined,
+          rootPath: { path },
         }),
         options,
       );
@@ -165,9 +159,6 @@ export class ArtifactProvider implements AnalysisProvider {
       );
     }
     if (!inspected.ok) policy.bind(inspected.error, parameters);
-    // A completed inspection still fails when its readers could not be
-    // released. The caller's lifetime keeps this scope, so a later close of
-    // that lifetime retries exactly the owners that are still pending.
     const closed = await closeArtifactResources(resources, path);
     if (!closed.ok)
       retained?.retain(
@@ -191,7 +182,6 @@ export class ArtifactProvider implements AnalysisProvider {
   }
 }
 
-/** Project both artifact clients' shutdown through the exact retained cleanup owner. */
 const closeArtifactResources = (
   resources: ArtifactResourceScope,
   fallbackResource: string,
@@ -399,8 +389,6 @@ class ArtifactClient implements AnalysisClient {
         );
       }
       if (operation === "inspect_keyed_archive") {
-        // A bundle target reads bundle-relative archives whatever its
-        // executable admitted as; only a plist opened on its own is standalone.
         const standalone =
           this.target.bundleInfoPlist === undefined &&
           this.target.kind === "artifact" &&
@@ -481,7 +469,13 @@ class ArtifactClient implements AnalysisClient {
             resourceScope: this.#resourceScope,
           },
           options?.signal,
-        );
+        ).catch((cause: unknown) => {
+          throw outputDirectoryAdmissionRefusal(
+            "extract_artifact",
+            "output_root",
+            cause,
+          );
+        });
         return ok(
           createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
             rawResult: null,
@@ -489,7 +483,6 @@ class ArtifactClient implements AnalysisClient {
             subject: executionSubject(
               subjectFor(this.target, { manifest: result.manifest }),
             ),
-            // Each extracted file's path is already in artifacts.
             locations: [],
           }),
         );
@@ -501,7 +494,6 @@ class ArtifactClient implements AnalysisClient {
           rawResult: null,
           limitations: result.limitations,
           subject: executionSubject(subjectFor(this.target, result)),
-          // Each occurrence's logical path is already in the result.
           locations: [],
         }),
       );
@@ -509,7 +501,6 @@ class ArtifactClient implements AnalysisClient {
       return err(
         translateArtifactFailure(
           operation as ArtifactAnalysisOperation,
-          // The caller's spelling, not the resolved file the reader opened.
           this.target.callerInputPath ??
             artifactTargetSelectedPath(this.target),
           cause,
@@ -522,7 +513,6 @@ class ArtifactClient implements AnalysisClient {
     return closeArtifactResources(this.#resourceScope, "artifact resources");
   }
 
-  /** The active target's kind is outside this operation's supported targets. */
   private unsupportedTarget(
     operation: string,
     reason: string,
@@ -569,8 +559,6 @@ class ArtifactClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ) {
-    // Only a target opened from an app bundle directory carries its Info.plist;
-    // a regular file whose name ends in .app is a standalone image.
     const bundle =
       this.target.bundleInfoPlist === undefined
         ? undefined
@@ -591,8 +579,6 @@ class ArtifactClient implements AnalysisClient {
           kind: "artifact-path" as const,
           path,
         })),
-        // A universal trace selects its own slices. Thin files retain their
-        // architecture and use the default subject for the open target.
         ...(this.target.format === "mach-o-universal"
           ? {
               subject: {
@@ -619,6 +605,7 @@ class ArtifactClient implements AnalysisClient {
       (inventory) => ({
         subject: subjectFor(this.target, inventory),
         rootImage: rootImage(this.target, inventory.manifest),
+        rootPath: rootPathFor(this.target, inventory.manifest),
       }),
       options,
     );
@@ -637,6 +624,7 @@ class ArtifactClient implements AnalysisClient {
       selectedPath: this.target.artifactSelectedPath,
       resourceScope: this.#resourceScope,
       espFlashSelection: espFlashSelection(this.target),
+      selectedRootFormat: callerSelectedRootFormat(this.target.format),
       ...inventoryRuntimeOptions(
         this.environment,
         this.settings,
@@ -648,13 +636,11 @@ class ArtifactClient implements AnalysisClient {
   }
 }
 
-/** The inventory request facts an inspection records and its nested inventory runs with. */
 interface InventoryParameters {
   readonly integrity_policy: "fail" | "record-and-continue";
   readonly artifact_limits?: ArtifactReaderLimitsInput | undefined;
 }
 
-/** Runtime inventory options shared by session-target and path inspections. */
 const inventoryRuntimeOptions = (
   environment: Readonly<NodeJS.ProcessEnv>,
   settings: AnalysisSettingsReader | undefined,
@@ -666,15 +652,10 @@ const inventoryRuntimeOptions = (
   asarHeaderAdmission: runtimeAsarHeaderAdmission(environment, settings),
   ...(options?.signal === undefined ? {} : { signal: options.signal }),
   integrity: parsed.integrity_policy,
+  requestedReaderLimits: parsed.artifact_limits,
   ...policy.readerLimits(parsed.artifact_limits),
 });
 
-/**
- * One call's reader admission policy. The session member count is resolved at
- * most once, so the limits a reader enforced and the setting a refusal names
- * agree. Without a caller selection or a non-default session value, readers
- * keep their own defaults and Evidence reports no effective limits.
- */
 class ArtifactReaderPolicy {
   #memberCount: ArtifactMemberCount | undefined;
 
@@ -692,8 +673,6 @@ class ArtifactReaderPolicy {
   }
 
   readerLimits(selected: ArtifactReaderLimitsInput | undefined) {
-    // The caller's fields come first: when every backed field is selected,
-    // the session value (and an invalid launch seed) is never consulted.
     if (
       selected !== undefined &&
       ARTIFACT_MEMBER_COUNT_PARAMETERS.every((parameter) =>
@@ -712,10 +691,6 @@ class ArtifactReaderPolicy {
         };
   }
 
-  /**
-   * Report a member-count refusal as the setting that backs its field, with
-   * that field as the per-call route and the value's source.
-   */
   bind(
     error: AnalysisError,
     parameters: Readonly<Record<string, JsonValue>>,
@@ -731,7 +706,6 @@ class ArtifactReaderPolicy {
     );
     const requested =
       selected.success && artifactMemberCountSelected(selected.data, parameter);
-    // An unselected field took the session value this call resolved.
     const source = requested ? "request" : this.#memberCount?.source;
     if (source === undefined) return;
     error.bindLimit({
@@ -748,11 +722,6 @@ class ArtifactReaderPolicy {
   }
 }
 
-/**
- * Inventory once, commit the inventory as nested Evidence, and derive the
- * inspection from it. The subject and root image come from the caller, which
- * owns what the inventoried root is.
- */
 const inspectInventory = async (
   parsed: InventoryParameters,
   inventory: (
@@ -761,6 +730,7 @@ const inspectInventory = async (
   describe: (inventory: ArtifactInventoryResult) => {
     readonly subject: InventorySubject;
     readonly rootImage: ArtifactInspectionRootImage | undefined;
+    readonly rootPath: ArtifactInspectionRootPath | undefined;
   },
   options: ExecutionOptions | undefined,
 ): Promise<Result<AnalysisExecution, AnalysisError>> => {
@@ -776,31 +746,15 @@ const inspectInventory = async (
     total: 1,
     message: "inventory substep started",
   });
-  // The freshly parsed inventory is exclusively owned here. Sealing it lets
-  // the nested Evidence share it instead of cloning and re-digesting it.
-  const inventoryResult = freezeJsonSnapshot(
-    await inventory(inventoryParameters),
-  );
-  const { subject, rootImage: image } = describe(inventoryResult);
-  // Sealed at creation, the nested Evidence is borrowed when the session
-  // records it as a source, rather than parsed and digested again.
-  const inventoryEvidence = createEvidence(
+  const inventoryResult = await inventory(inventoryParameters);
+  const { subject, rootImage: image, rootPath } = describe(inventoryResult);
+  const inventoryEvidence = createArtifactInventoryEvidence(
     subject,
-    ARTIFACT_GRAPH_PROVIDER,
-    {
-      operation: "inventory_artifact",
-      parameters: inventoryParameters,
-      result: inventoryResult,
-      rawResult: null,
-      limitations: inventoryResult.limitations,
-      // The nested inventory already names every occurrence's logical path.
-      locations: [],
-    },
-    { immutable: true },
+    inventoryParameters,
+    inventoryResult,
   );
-  // The returned execution and its Evidence then reuse this owned report.
   const result = freezeJsonSnapshot(
-    createArtifactInspection(inventoryEvidence, image),
+    createArtifactInspection(inventoryEvidence, image, rootPath),
   );
   await options?.progress?.report({
     phase: "inspect_artifact.inventory",
@@ -819,12 +773,10 @@ const inspectInventory = async (
   );
 };
 
-/** An execution names a local subject, or null for an explicit unknown. */
 const executionSubject = (
   subject: InventorySubject,
 ): EvidenceSubjectTarget | null => ("path" in subject ? subject : null);
 
-/** Caller inputs of an explicitly selected ESP flash image, for its readers. */
 const espFlashSelection = (
   target: BinaryTarget,
 ): EspFlashSelection | undefined =>
@@ -842,7 +794,6 @@ const isArtifactOperation = (
     operation as (typeof ARTIFACT_ANALYSIS_OPERATIONS)[number],
   );
 
-/** The native image target admission parsed from the inventory root's bytes. */
 const rootImage = (
   target: BinaryTarget,
   manifest: { readonly root_sha256: string },
@@ -856,12 +807,14 @@ const rootImage = (
     : undefined;
 };
 
-/**
- * The inventory root as an Evidence subject. When the root is the open
- * target's own bytes, it carries the target's selection (ESP flash offsets)
- * and the architecture target admission parsed from its header, so
- * observations of different selections name different subjects.
- */
+const rootPathFor = (
+  target: BinaryTarget,
+  manifest: { readonly root_sha256: string },
+): ArtifactInspectionRootPath | undefined =>
+  manifest.root_sha256 === target.sha256
+    ? { path: target.sourcePath ?? target.path }
+    : undefined;
+
 const subjectFor = (
   target: BinaryTarget,
   inventory: Pick<ArtifactInventoryResult, "manifest" | "root_digest">,

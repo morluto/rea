@@ -76,6 +76,7 @@ import {
 } from "../boundary/providers/ghidra/ghidraClient.fixture.js";
 import { waitForExit } from "../support/process/processFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { expectRemoved } from "../support/expectRemoved.js";
 
 const clients: GhidraClient[] = [];
 beforeEach(() => {
@@ -186,8 +187,6 @@ it.skipIf(process.platform === "win32").each(["released", "failed"] as const)(
         throw new Error("Expected the retained endpoint descriptor owner");
       expect(endpointCause.reason).toBe("io");
       expect(endpointCause.cancellation).toBeUndefined();
-      // The descriptor reader retains native EIO directly, without an opaque
-      // callback marker; the wrapper still owns the failed operation and close.
       expect(artifactFilePrimaryFacts(endpointCause).origin).toBe(
         "owned-or-classified",
       );
@@ -298,9 +297,7 @@ it
     if (child === undefined)
       throw new Error("Expected admitted fixture process");
     expect(await waitForExit(child, 5000)).toBe(true);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   },
 );
 

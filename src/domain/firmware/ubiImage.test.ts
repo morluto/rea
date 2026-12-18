@@ -20,6 +20,7 @@ import {
 import {
   twoVolumeUbiImage,
   ubiImageWithEmbeddedPebHeaders,
+  ubiImageWithLayoutPadding,
   ubiImageWithStaticGeometryEvidence,
   ubiImage,
   ubiLayoutPebs,
@@ -32,7 +33,14 @@ import {
 } from "./ubiImage.fixture.js";
 import type { Result } from "../result.js";
 
-/** Parse an in-memory image through the shared domain parser. */
+const volumeZeroFirstLeb = (data: Uint8Array): UbiFixturePeb => ({
+  kind: "leb",
+  volId: 0,
+  lnum: 0,
+  data,
+  sqnum: 2n,
+});
+
 const parse = (bytes: Buffer): Promise<Result<UbiImage, UbiImageParseError>> =>
   parseUbiImage(bytes.length, (offset, length) =>
     bytes.subarray(offset, offset + length),
@@ -52,6 +60,11 @@ const reassemble = async (bytes: Buffer, name: string): Promise<Buffer> => {
     ),
   );
 };
+
+const malformedResultContaining = (text: string) => ({
+  ok: false,
+  error: { kind: "malformed", message: expect.stringContaining(text) },
+});
 
 const RECORDS: readonly UbiFixtureVolumeRecord[] = [
   { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 4 },
@@ -155,7 +168,6 @@ it("recognizes UBI# with a valid header and refuses a bad CRC or version", () =>
   });
   const badVersion = ubiImage([{ kind: "free" }, { kind: "free" }]);
   badVersion[4] = 2;
-  // Recompute the CRC so only the version differs.
   badVersion.writeUInt32BE(~crc32(badVersion.subarray(0, 60)) >>> 0, 60);
   expect(recognizeUbiImage(badVersion, badVersion.length)).toEqual({
     state: "refused",
@@ -174,7 +186,6 @@ it("refuses a UBI# file too short to hold the erase-counter header", () => {
       ),
     });
   }
-  // A short prefix read from a longer file still defers to the reader.
   expect(recognizeUbiImage(header.subarray(0, 8), 4096)).toEqual({
     state: "recognized",
   });
@@ -184,13 +195,7 @@ it("skips PEBs with a bad EC or VID header CRC and names the limitation", async 
   const records = RECORDS;
   const bytes = ubiImage([
     ...ubiLayoutPebs(records),
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 0,
-      data: ubiLebData(0x30, "LEB0"),
-      sqnum: 2n,
-    },
+    volumeZeroFirstLeb(ubiLebData(0x30, "LEB0")),
     {
       kind: "leb",
       volId: 0,
@@ -278,13 +283,7 @@ describe("a volume whose only LEB sits in a corrupt PEB", () => {
 it("refuses a dynamic volume with a missing LEB instead of inventing bytes", async () => {
   const bytes = ubiImage([
     ...ubiLayoutPebs(RECORDS),
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 0,
-      data: ubiLebData(0x30),
-      sqnum: 2n,
-    },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     {
       kind: "leb",
       volId: 0,
@@ -380,24 +379,16 @@ it("uses the first valid volume table copy and names a disagreement", async () =
       { kind: "free" },
     ]),
   );
-  expect(none).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("no valid volume table"),
-    },
-  });
+  expect(none).toMatchObject(
+    malformedResultContaining("no valid volume table"),
+  );
 });
 
 it("refuses an inconsistent eraseblock size or header layout", async () => {
   const bytes = twoVolumeUbiImage();
-  expect(await parse(bytes.subarray(0, bytes.length - 512))).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("is not a multiple of the 2048-byte"),
-    },
-  });
+  expect(await parse(bytes.subarray(0, bytes.length - 512))).toMatchObject(
+    malformedResultContaining("is not a multiple of the 2048-byte"),
+  );
   expect(await parse(bytes.subarray(0, 2048))).toMatchObject({
     ok: false,
     error: {
@@ -421,11 +412,7 @@ it("refuses an inconsistent eraseblock size or header layout", async () => {
 it("treats a zero image sequence as unspecified, as Linux UBI attach does", async () => {
   const legacy = ubiImage([{ kind: "free" }], { imageSeq: 0 });
   const tail = (imageSeq: number) =>
-    ubiImage(
-      [{ kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n }],
-      { imageSeq },
-    );
-  // PEB 0 and PEB 1 carry 0; the next nonzero sequence is the image's.
+    ubiImage([volumeZeroFirstLeb(ubiLebData(0x30))], { imageSeq });
   const zeroFirst = (later: Buffer) =>
     Buffer.concat([
       ubiImage(ubiLayoutPebs(RECORDS), { imageSeq: 0 }),
@@ -438,7 +425,6 @@ it("treats a zero image sequence as unspecified, as Linux UBI attach does", asyn
     imageSeq: 0x1234_5678,
   });
   expect(parsed.volumes[0]).toMatchObject({ dataBytes: 1920 });
-  // A zero sequence after a nonzero one is accepted while sizing.
   expect(
     (
       await image(
@@ -450,7 +436,6 @@ it("treats a zero image sequence as unspecified, as Linux UBI attach does", asyn
       )
     ).geometry,
   ).toMatchObject({ pebSize: 2048, pebCount: 3, imageSeq: 0x1234_5678 });
-  // Two different nonzero sequences still disagree after zeros.
   expect(
     await parse(Buffer.concat([zeroFirst(tail(5)), tail(6)])),
   ).toMatchObject({
@@ -530,13 +515,11 @@ it("counts missing LEBs from mapped entries when a volume declares billions", as
 });
 
 it("refuses a PEB size measured across a skipped eraseblock", async () => {
-  // PEB 1 is erased, so the second header is at PEB 2 and an even image size
-  // divides by the doubled size; the header at PEB 3 contradicts it.
   const bytes = ubiImage([
     ...ubiLayoutPebs(RECORDS).slice(0, 1),
     { kind: "erased" },
     ...ubiLayoutPebs(RECORDS).slice(1),
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
   ]);
   expect(await parse(bytes)).toMatchObject({
     ok: false,
@@ -552,13 +535,7 @@ describe("interrupted wear-leveling copies", () => {
   const copied = (dataCrc?: number) =>
     ubiImage([
       ...ubiLayoutPebs(RECORDS),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: ubiLebData(0x30, "ORIGINAL"),
-        sqnum: 2n,
-      },
+      volumeZeroFirstLeb(ubiLebData(0x30, "ORIGINAL")),
       {
         kind: "leb",
         volId: 0,
@@ -727,18 +704,13 @@ describe("unverified wear-leveling copies of the layout volume", () => {
       ...unverifiedLayoutLeb(0, table, 1n),
       ...unverifiedLayoutLeb(1, table, 3n),
     ]);
-    expect(await parse(bytes)).toMatchObject({
-      ok: false,
-      error: {
-        kind: "malformed",
-        message: expect.stringContaining("no valid volume table"),
-      },
-    });
+    expect(await parse(bytes)).toMatchObject(
+      malformedResultContaining("no valid volume table"),
+    );
   });
 });
 
 it("classifies a wear-leveling copy with data_size beyond leb_size - data_pad as corrupt", async () => {
-  // leb_size 1920 with alignment 1000 gives data_pad 920 and usable LEB 1000.
   const records: UbiFixtureVolumeRecord[] = [
     {
       id: 0,
@@ -847,7 +819,6 @@ it("refuses a static volume whose nonfinal LEB is short", async () => {
 it("refuses a volume whose VID type or data_pad differs from its record", async () => {
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "typed", type: "dynamic", reservedPebs: 2 },
-    // 1920 % 928 = 64, so the record itself is consistent.
     {
       id: 1,
       name: "padded",
@@ -911,9 +882,6 @@ it("keeps the stored bytes of a volume name that is not valid UTF-8", async () =
 });
 
 it("refuses an eraseblock size that also fits with erased eraseblocks between", async () => {
-  // Written 32 KiB eraseblocks alternate with erased ones, so the second EC
-  // header is 64 KiB away, the size divides the file, and no header lies off
-  // the 64 KiB grid. The 128-slot volume table fits either LEB size.
   const geometry = { pebSize: 32 * 1024 };
   const [layout0, layout1] = ubiLayoutPebs(RECORDS, geometry);
   const rootfs = {
@@ -934,17 +902,10 @@ it("refuses an eraseblock size that also fits with erased eraseblocks between", 
     ],
     geometry,
   );
-  expect(await parse(alternating)).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining(
-        "also fits a 32768-byte eraseblock size",
-      ),
-    },
-  });
+  expect(await parse(alternating)).toMatchObject(
+    malformedResultContaining("also fits a 32768-byte eraseblock size"),
+  );
 
-  // Data written across the half-way point rules the smaller size out.
   const wide = { pebSize: 64 * 1024 };
   const full = ubiImage(
     [
@@ -961,18 +922,12 @@ it("refuses an eraseblock size that also fits with erased eraseblocks between", 
 it("refuses a truncated image when embedded headers suggest a larger eraseblock", async () => {
   const bytes = ubiImageWithEmbeddedPebHeaders();
   expect((await image(bytes)).geometry.pebSize).toBe(32_768);
-  expect(await parse(bytes.subarray(0, 73_728))).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("32768-byte eraseblock size"),
-    },
-  });
+  expect(await parse(bytes.subarray(0, 73_728))).toMatchObject(
+    malformedResultContaining("32768-byte eraseblock size"),
+  );
 });
 
 it("refuses an image whose next erase-counter header disagrees with the first", async () => {
-  // A valid header with another image_seq or layout begins an eraseblock, so
-  // it is the eraseblock size and the image is refused, not measured past.
   const geometry = { pebSize: 32 * 1024 };
   const [layout0, layout1] = ubiLayoutPebs(RECORDS, geometry);
   const rootfs = {
@@ -990,15 +945,11 @@ it("refuses an image whose next erase-counter header disagrees with the first", 
     ]);
   expect(
     await parse(withSecond(ubiImage([rootfs], { ...geometry, imageSeq: 7 }))),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining(
-        "eraseblock 1 declares image_seq 7, which differs",
-      ),
-    },
-  });
+  ).toMatchObject(
+    malformedResultContaining(
+      "eraseblock 1 declares image_seq 7, which differs",
+    ),
+  );
   expect(
     await parse(
       withSecond(
@@ -1009,18 +960,12 @@ it("refuses an image whose next erase-counter header disagrees with the first", 
         }),
       ),
     ),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining(
-        "eraseblock 1 declares vid_hdr_offset 128 and data_offset 192",
-      ),
-    },
-  });
+  ).toMatchObject(
+    malformedResultContaining(
+      "eraseblock 1 declares vid_hdr_offset 128 and data_offset 192",
+    ),
+  );
 
-  // Sequences alternating between two nonzero values are refused rather than
-  // read as eraseblocks of twice the size.
   const alternating = Buffer.concat(
     [layout0!, rootfs, layout1!, { kind: "free" as const }].map((peb, index) =>
       ubiImage([peb], { ...geometry, imageSeq: index % 2 === 0 ? 5 : 6 }),
@@ -1037,41 +982,7 @@ it("refuses an image whose next erase-counter header disagrees with the first", 
 });
 
 it("accepts an eraseblock size whose volume table padding rules out the smaller one", async () => {
-  // 128 KiB eraseblocks with data_offset 4096 leave a 126976-byte LEB, so
-  // alignment 6144 pads 4096 bytes. A 64 KiB eraseblock would leave a
-  // 61440-byte LEB that alignment 6144 divides, so its table would need
-  // data_pad 0 and cannot describe this image, though every header position
-  // on that grid is erased.
-  const geometry = {
-    pebSize: 128 * 1024,
-    vidHeaderOffset: 2048,
-    dataOffset: 4096,
-  };
-  const records: UbiFixtureVolumeRecord[] = [
-    {
-      id: 0,
-      name: "rootfs",
-      type: "dynamic",
-      reservedPebs: 1,
-      alignment: 10_240,
-      dataPad: 4096,
-    },
-  ];
-  const bytes = ubiImage(
-    [
-      ...ubiLayoutPebs(records, geometry),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.from("ROOTFS"),
-        sqnum: 2n,
-        dataPad: 4096,
-      },
-    ],
-    geometry,
-  );
-  const parsed = await image(bytes);
+  const parsed = await image(ubiImageWithLayoutPadding(10_240, 4096));
   expect(parsed.geometry).toMatchObject({ pebSize: 131072, pebCount: 3 });
   expect(parsed.volumes[0]).toMatchObject({
     name: "rootfs",
@@ -1079,23 +990,7 @@ it("accepts an eraseblock size whose volume table padding rules out the smaller 
     dataPad: 4096,
   });
 
-  // With alignment 1 both sizes pad nothing, so the ambiguity stands.
-  const unaligned = ubiImage(
-    [
-      ...ubiLayoutPebs(
-        [{ ...records[0]!, alignment: 1, dataPad: 0 }],
-        geometry,
-      ),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.from("ROOTFS"),
-        sqnum: 2n,
-      },
-    ],
-    geometry,
-  );
+  const unaligned = ubiImageWithLayoutPadding(1, 0);
   expect(await parse(unaligned)).toMatchObject({
     ok: false,
     error: {
@@ -1128,7 +1023,6 @@ it("refuses two copies of one LEB that share a sequence number", async () => {
       ),
     },
   });
-  // The layout volume is held to the same rule.
   const [layout0] = ubiLayoutPebs(RECORDS);
   expect(
     await parse(
@@ -1138,7 +1032,6 @@ it("refuses two copies of one LEB that share a sequence number", async () => {
     ok: false,
     error: { message: expect.stringContaining("so neither copy is newer") },
   });
-  // Equal sqnums on different LEBs are not a conflict.
   expect(
     (
       await image(
@@ -1153,7 +1046,6 @@ it("rejects a volume table record whose data_pad is not leb_size % alignment", a
   const padded = (alignment: number, dataPad: number) =>
     ubiVolumeTable([{ ...RECORDS[0]!, alignment, dataPad }], slots);
   const bad = padded(1, 1);
-  // A malformed first copy loses to a valid second copy.
   const fallback = await image(
     ubiImage([
       ...ubiLayoutPebs(RECORDS, {}, [bad, ubiVolumeTable(RECORDS, slots)]),
@@ -1173,7 +1065,6 @@ it("rejects a volume table record whose data_pad is not leb_size % alignment", a
     ok: false,
     error: { message: expect.stringContaining("outside the UBI layout") },
   });
-  // 1920 % 1000 = 920 is the only padding alignment 1000 admits.
   const aligned = await image(
     ubiImage([
       ...ubiLayoutPebs(RECORDS, {}, [padded(1000, 920), padded(1000, 920)]),
@@ -1211,7 +1102,6 @@ it("refuses a mapped static LEB that declares zero used_ebs", async () => {
     ranges: [],
     limitations: [UBI_IMAGE_LIMITATIONS.invalidStaticSize],
   });
-  // A static volume with no mapped LEB is empty, not contradictory.
   expect(empty).toMatchObject({
     extractRefusal: null,
     usedEbs: 0,
@@ -1219,7 +1109,6 @@ it("refuses a mapped static LEB that declares zero used_ebs", async () => {
   });
 });
 
-/** Rewrite one PEB's erase-counter header field and reseal its CRC. */
 const withEcField = (
   bytes: Buffer,
   peb: number,
@@ -1234,10 +1123,6 @@ const withEcField = (
 };
 
 it("refuses a header on a smaller grid beyond the spacing check", async () => {
-  // Odd 2 KiB eraseblocks 1..9 are erased, so the second header is 4 KiB
-  // away and the spacing check finds nothing off that grid. The free
-  // eraseblock 11 begins on the 2 KiB grid, so 4 KiB would merge it into
-  // eraseblock 10's data.
   const erased = { kind: "erased" as const };
   const [layout0, layout1] = ubiLayoutPebs(RECORDS);
   const bytes = ubiImage([
@@ -1245,7 +1130,7 @@ it("refuses a header on a smaller grid beyond the spacing check", async () => {
     erased,
     layout1!,
     erased,
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     erased,
     erased,
     erased,
@@ -1267,10 +1152,6 @@ it("refuses a header on a smaller grid beyond the spacing check", async () => {
 });
 
 it("refuses a smaller-grid header after written positions and on a finer grid", async () => {
-  // The second header is 8 KiB away and nothing else lies off that grid in
-  // the spacing check. The 4 KiB position at real eraseblock 2 is written (a
-  // corrupt EC header), and the free eraseblock 21 begins on the 2 KiB grid
-  // only, 42 KiB into the image.
   const erased = { kind: "erased" as const };
   const [layout0, layout1] = ubiLayoutPebs(RECORDS);
   const pebs: UbiFixturePeb[] = Array.from({ length: 24 }, () => erased);
@@ -1284,13 +1165,7 @@ it("refuses a smaller-grid header after written positions and on a finer grid", 
     ecCrc: 0,
   };
   pebs[4] = layout1!;
-  pebs[8] = {
-    kind: "leb",
-    volId: 0,
-    lnum: 0,
-    data: ubiLebData(0x30),
-    sqnum: 2n,
-  };
+  pebs[8] = volumeZeroFirstLeb(ubiLebData(0x30));
   pebs[21] = { kind: "free" };
   expect(await parse(ubiImage(pebs))).toMatchObject({
     ok: false,
@@ -1305,8 +1180,6 @@ it("refuses a smaller-grid header after written positions and on a finer grid", 
 });
 
 it("accepts an eraseblock size whose static LEB cannot fit the smaller one", async () => {
-  // Every header position on the 32 KiB grid is erased, but the static LEB
-  // declares more data than a 32 KiB eraseblock holds.
   const wide = { pebSize: 64 * 1024 };
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
@@ -1335,10 +1208,6 @@ it("accepts an eraseblock size whose static LEB cannot fit the smaller one", asy
 });
 
 it("probes finer PEB divisors even when a coarser divisor fails volume-table padding", async () => {
-  // With 128 KiB PEBs and data_offset 4096 (LEB 126976), alignment 12288 gives
-  // data_pad 4096. For 64 KiB (LEB 61440), 61440 % 12288 === 0 != 4096, so
-  // 64 KiB is invalid, but 32 KiB (LEB 28672) has 28672 % 12288 === 4096 and
-  // keeps the volume table valid.
   const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
   const records: UbiFixtureVolumeRecord[] = [
     {
@@ -1354,7 +1223,6 @@ it("probes finer PEB divisors even when a coarser divisor fails volume-table pad
     wide.pebSize - wide.dataOffset - 4096,
     0x52,
   );
-  // Erase the header positions at 32 KiB, 64 KiB, and 96 KiB inside the PEB.
   for (const pos of [32 * 1024, 64 * 1024, 96 * 1024]) {
     erasedOffGrid.fill(
       0xff,
@@ -1376,16 +1244,10 @@ it("probes finer PEB divisors even when a coarser divisor fails volume-table pad
     ],
     wide,
   );
-  expect(await parse(ambiguous)).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("32768-byte eraseblock size"),
-    },
-  });
+  expect(await parse(ambiguous)).toMatchObject(
+    malformedResultContaining("32768-byte eraseblock size"),
+  );
 
-  // Control: writing non-header data at one 32 KiB off-grid position rules out
-  // 32 KiB and accepts 128 KiB.
   const written = Buffer.from(erasedOffGrid);
   written.fill(
     0x52,
@@ -1413,9 +1275,6 @@ it("probes finer PEB divisors even when a coarser divisor fails volume-table pad
 });
 
 it("does not let an orphan VID with oversized data_size hide a real smaller-grid EC header", async () => {
-  // Damaged 32 KiB image: [layout0, erased, layout1, erased, rootfs0, erased, orphan, free].
-  // Discovery measures 64 KiB. The orphan VID declares data_size=40000 (fits 64 KiB,
-  // would be corrupt under 32 KiB), which must not hide the valid free EC header at 7 * 32 KiB.
   const narrow = { pebSize: 32 * 1024, dataOffset: 128 };
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 2 },
@@ -1427,13 +1286,9 @@ it("does not let an orphan VID with oversized data_size hide a real smaller-grid
       { kind: "erased" },
       layout1!,
       { kind: "erased" },
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x41),
-        sqnum: 2n,
-      },
+      volumeZeroFirstLeb(
+        Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x41),
+      ),
       { kind: "erased" },
       {
         kind: "leb",
@@ -1458,9 +1313,6 @@ it("does not let an orphan VID with oversized data_size hide a real smaller-grid
 });
 
 it("preserves smaller-PEB ambiguity when an off-grid EC header is corrupt", async () => {
-  // 128 KiB image [layout0, rootfs LEB0 (bad EC CRC, valid VID), layout1, erased].
-  // Initial scan skips the corrupt EC header and measures 256 KiB; smaller-grid
-  // probing must recognize the damaged UBI header at 128 KiB as ambiguous.
   const narrow = { pebSize: 128 * 1024, dataOffset: 4096 };
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 },
@@ -1482,13 +1334,9 @@ it("preserves smaller-PEB ambiguity when an off-grid EC header is corrupt", asyn
     ],
     narrow,
   );
-  expect(await parse(bytes)).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("131072-byte eraseblock size"),
-    },
-  });
+  expect(await parse(bytes)).toMatchObject(
+    malformedResultContaining("131072-byte eraseblock size"),
+  );
 });
 
 it("refuses a dynamic volume with a corrupt trailing PEB instead of truncating it", async () => {
@@ -1502,13 +1350,7 @@ it("refuses a dynamic volume with a corrupt trailing PEB instead of truncating i
     const bytes = ubiImage(
       [
         ...ubiLayoutPebs(records, wide),
-        {
-          kind: "leb",
-          volId: 0,
-          lnum: 0,
-          data: Buffer.alloc(lebBytes, 0x30),
-          sqnum: 2n,
-        },
+        volumeZeroFirstLeb(Buffer.alloc(lebBytes, 0x30)),
         {
           kind: "leb",
           volId: 0,
@@ -1536,8 +1378,6 @@ it("refuses a dynamic volume with a corrupt trailing PEB instead of truncating i
       dataBytes: null,
       ranges: [],
     });
-    // Control: a dynamic volume whose mapped LEBs already fill reservedPebs is
-    // still extractable even when another PEB is corrupt.
     expect(parsed.volumes[1]).toMatchObject({
       name: "full",
       mappedLebCount: 1,
@@ -1548,10 +1388,6 @@ it("refuses a dynamic volume with a corrupt trailing PEB instead of truncating i
 });
 
 it("probes the full grid of a passed-over non-dividing candidate beyond the prefix window", async () => {
-  // 11 x 128 KiB image truncated by 64 KiB (1344 KiB = 7 x 192 KiB).
-  // Dynamic volume with alignment=65536, data_pad=61440 fits both 128 KiB and 192 KiB.
-  // Genuine EC header at 896 KiB (7 * 128 KiB, past (4 + 1) * 128 KiB = 640 KiB)
-  // falls inside a layout PEB under the 192 KiB retry and must refuse the retry.
   const real = { pebSize: 128 * 1024, dataOffset: 4096 };
   const trial = { pebSize: 192 * 1024, dataOffset: 4096 };
   const realLeb = real.pebSize - real.dataOffset - 61_440;
@@ -1566,9 +1402,6 @@ it("probes the full grid of a passed-over non-dividing candidate beyond the pref
     },
   ];
   const [layout0, layout1] = ubiLayoutPebs(records, real);
-  // Build payload headers at 192 KiB multiples inside the early dynamic LEBs
-  // so 192 KiB looks like a dividing candidate with layout PEBs at PEB 4 (768 KiB)
-  // and PEB 5 (960 KiB).
   const fakeHeader = ubiImage(
     [
       {
@@ -1603,7 +1436,7 @@ it("probes the full grid of a passed-over non-dividing candidate beyond the pref
       sqnum: 2n,
       dataPad: 61_440,
     },
-    lebWithFake(1, 3n), // offset 128 KiB -> fake header at 192 KiB
+    lebWithFake(1, 3n),
     {
       kind: "leb",
       volId: 0,
@@ -1620,7 +1453,7 @@ it("probes the full grid of a passed-over non-dividing candidate beyond the pref
       sqnum: 5n,
       dataPad: 61_440,
     },
-    lebWithFake(4, 6n), // offset 512 KiB -> fake header at 576 KiB
+    lebWithFake(4, 6n),
     {
       kind: "leb",
       volId: 0,
@@ -1629,8 +1462,8 @@ it("probes the full grid of a passed-over non-dividing candidate beyond the pref
       sqnum: 7n,
       dataPad: 61_440,
     },
-    layout0!, // offset 768 KiB (4 * 192 KiB)
-    { kind: "free" }, // offset 896 KiB (7 * 128 KiB, inside 192 KiB layout0!)
+    layout0!,
+    { kind: "free" },
     {
       kind: "leb",
       volId: 0,
@@ -1639,8 +1472,8 @@ it("probes the full grid of a passed-over non-dividing candidate beyond the pref
       sqnum: 8n,
       dataPad: 61_440,
     },
-    layout1!, // offset 1152 KiB (6 * 192 KiB)
-    { kind: "free" }, // offset 1280 KiB (truncated to 64 KiB)
+    layout1!,
+    { kind: "free" },
   ];
   const full = ubiImage(pebs, real);
   const truncated = full.subarray(0, 11 * real.pebSize - 64 * 1024);
@@ -1667,7 +1500,7 @@ it("retries past a trial-grid layout conflict when a later static LEB proves the
   const kernelData = Buffer.alloc(lebBytes, 0x4b);
   const bytes = ubiImage(
     [
-      { kind: "leb", volId: 0, lnum: 0, data: rootfsData, sqnum: 2n },
+      volumeZeroFirstLeb(rootfsData),
       ...ubiLayoutPebs(records, wide),
       {
         kind: "leb",
@@ -1690,13 +1523,9 @@ it("retries past a trial-grid layout conflict when a later static LEB proves the
 });
 
 describe("erase-counter headers inside static LEB payload", () => {
-  // 128 KiB eraseblocks with full 126976-byte static LEBs: no smaller
-  // eraseblock holds such a LEB, so a valid EC header on a smaller grid
-  // inside the payload, as a nested UBI image writes, is data.
   const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
   const lebBytes = wide.pebSize - wide.dataOffset;
   const nestedHeader = ubiImage([{ kind: "free" }], wide).subarray(0, 64);
-  /** LEBs 0..5 of one volume; `headers` maps a LEB to payload header offsets. */
   const nestedImage = (
     type: "dynamic" | "static",
     headers: ReadonlyMap<number, number>,
@@ -1724,7 +1553,6 @@ describe("erase-counter headers inside static LEB payload", () => {
       wide,
     );
   };
-  // LEB 0 sits in PEB 2, inside the spacing check; LEB 5 in PEB 7 beyond it.
   const inSpacingCheck = new Map([[0, 64 * 1024 - wide.dataOffset]]);
   const beyondSpacingCheck = new Map([[5, 32 * 1024 - wide.dataOffset]]);
 
@@ -1755,7 +1583,6 @@ describe("erase-counter headers inside static LEB payload", () => {
   ])(
     "still refuses a header %s when a smaller LEB fits",
     async (_case, at, offset) => {
-      // Dynamic LEBs declare no data size, so a smaller size stays possible.
       expect(await parse(nestedImage("dynamic", at))).toMatchObject({
         ok: false,
         error: {
@@ -1775,9 +1602,6 @@ describe("erase-counter headers no eraseblock could begin at", () => {
   const lebBytes = wide.pebSize - wide.dataOffset;
 
   it("reads a dynamic LEB holding a nested image the same in any PEB", async () => {
-    // A nested image of 2 KiB eraseblocks at the start of a dynamic LEB puts
-    // valid headers 4096 and 6144 bytes into the outer eraseblock, which no
-    // eligible smaller eraseblock (8 KiB and up, dividing 128 KiB) begins at.
     const nested = ubiImage([{ kind: "free" }, { kind: "free" }]);
     const records: UbiFixtureVolumeRecord[] = [
       { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 6 },
@@ -1800,7 +1624,6 @@ describe("erase-counter headers no eraseblock could begin at", () => {
         ],
         wide,
       );
-    // LEB 0 sits in PEB 2, inside the spacing check; LEB 3 in PEB 5 beyond it.
     const inSpacingCheck = await parse(withNestedLeb(0));
     expect(inSpacingCheck).toMatchObject({
       ok: true,
@@ -1818,9 +1641,6 @@ describe("erase-counter headers no eraseblock could begin at", () => {
   ])(
     "measures past a nested header of %s inside the first PEB's static data",
     async (_case, inner) => {
-      // The dump starts with a static LEB, layout LEBs elsewhere, and a
-      // nested header 64 KiB into it. Its VID header declares 126976 bytes of
-      // data, so the next eraseblock cannot begin before 128 KiB.
       const nestedHeader = ubiImage([{ kind: "free" }], inner).subarray(0, 64);
       const records: UbiFixtureVolumeRecord[] = [
         { id: 0, name: "kernel", type: "static", reservedPebs: 6 },
@@ -1875,8 +1695,6 @@ describe("erase-counter headers no eraseblock could begin at", () => {
   });
 
   it("measures past a nested image in the first PEB's dynamic data", async () => {
-    // A dynamic VID header declares no data size, so only the file size rules
-    // out the nested header 6144 bytes in: 524288 is not a multiple of it.
     const nested = ubiImage([{ kind: "free" }, { kind: "free" }]);
     const records: UbiFixtureVolumeRecord[] = [
       { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 2 },
@@ -1927,15 +1745,12 @@ it("retries past a dividing small EC header whose PEB count exceeds the ceiling"
     sqnum: 2n,
   };
   const bytes = ubiImage([rootfsLeb, ...ubiLayoutPebs(records, wide)], wide);
-  // Extend to the smallest 128 KiB-aligned size where the 512-byte candidate
-  // exceeds UBI_MAX_PEBS while the 128 KiB grid stays under it.
   const pebCount =
     Math.floor((UBI_MAX_PEBS * smallCandidate) / wide.pebSize) + 1;
   const fileSize = pebCount * wide.pebSize;
   expect(fileSize % smallCandidate).toBe(0);
   expect(fileSize / smallCandidate).toBeGreaterThan(UBI_MAX_PEBS);
   expect(pebCount).toBeLessThanOrEqual(UBI_MAX_PEBS);
-  // Model the zero-filled tail without issuing file reads across the small grid.
   const zeroes = Buffer.alloc(wide.pebSize);
   const parsed = await parseUbiImage(fileSize, (offset, length) => {
     if (offset >= bytes.length) return zeroes.subarray(0, length);
@@ -2022,10 +1837,6 @@ it.each([
 ])(
   "retries past a dividing 64 KiB EC header (%s) in a dynamic first LEB when the volume table rules out smaller sizes",
   async (_case, inner) => {
-    // 128 KiB PEBs with data_offset 4096 leave a 126976-byte LEB. With
-    // alignment 10240 and data_pad 4096 (126976 % 10240 === 4096), every
-    // smaller dividing PEB size (64, 32, 16, 8 KiB) invalidates the volume
-    // table, leaving 122880 usable bytes per LEB.
     const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
     const lebBytes = wide.pebSize - wide.dataOffset;
     const records: UbiFixtureVolumeRecord[] = [
@@ -2098,10 +1909,8 @@ it.each(["static CRC mismatch", "extra header in a layout PEB"] as const)(
   async (failure) => {
     const { bytes, wide } = ubiImageWithStaticGeometryEvidence(7);
     if (failure === "static CRC mismatch") {
-      // Change payload beyond the narrower boundary without touching the VID.
       bytes[2 * wide.pebSize - 1] = 0;
     } else {
-      // Put a second conflicting EC header beyond the layout table.
       bytes.copy(
         bytes,
         2 * wide.pebSize + 64 * 1024,
@@ -2109,26 +1918,17 @@ it.each(["static CRC mismatch", "extra header in a layout PEB"] as const)(
         64 * 1024 + 64,
       );
     }
-    expect(await parse(bytes)).toMatchObject({
-      ok: false,
-      error: {
-        kind: "malformed",
-        message: expect.stringContaining("eraseblock 1 declares image_seq 7"),
-      },
-    });
+    expect(await parse(bytes)).toMatchObject(
+      malformedResultContaining("eraseblock 1 declares image_seq 7"),
+    );
   },
 );
 
 it("rejects an image sequence conflict outside the undersized LEB span", async () => {
   const narrow = { pebSize: 64 * 1024, dataOffset: 4096 };
-  const rootfs: UbiFixturePeb = {
-    kind: "leb",
-    volId: 0,
-    lnum: 0,
-    // Written data across the 32 KiB boundary rules out a finer grid.
-    data: Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x52),
-    sqnum: 2n,
-  };
+  const rootfs: UbiFixturePeb = volumeZeroFirstLeb(
+    Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x52),
+  );
   const [layout0, layout1] = ubiLayoutPebs(RECORDS, narrow);
   const bytes = Buffer.concat([
     ubiImage([rootfs], { ...narrow, imageSeq: 5 }),
@@ -2152,15 +1952,11 @@ it("rejects an image sequence conflict outside the undersized LEB span", async (
       { ...narrow, imageSeq: 5 },
     ),
   ]);
-  expect(await parse(bytes)).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining(
-        "eraseblock 1 declares image_seq 6, which differs from image_seq 5",
-      ),
-    },
-  });
+  expect(await parse(bytes)).toMatchObject(
+    malformedResultContaining(
+      "eraseblock 1 declares image_seq 6, which differs from image_seq 5",
+    ),
+  );
 });
 
 it("bounds reads of overlapping static payloads during geometry checks", async () => {
@@ -2218,7 +2014,6 @@ it("reuses static payload CRCs across PEB size candidates", async () => {
   const geometry = { pebSize: 1536, dataOffset: 512, imageSeq: 5 };
   const bytes = Buffer.alloc(18_432, 0xff);
   const free: UbiFixturePeb = { kind: "free" };
-  // Both candidate grids see the conflict and the same table and payloads.
   for (const offset of [0, 1024, 1536])
     ubiImage([free], geometry).subarray(0, 64).copy(bytes, offset);
   ubiImage([free], { ...geometry, imageSeq: 6 }).copy(bytes, 3072);
@@ -2238,7 +2033,6 @@ it("reuses static payload CRCs across PEB size candidates", async () => {
     sqnum: 1n,
   };
   ubiImage([{ ...staticPeb, dataCrc: 0 }], geometry).copy(bytes, 9216);
-  // A matching CRC lets each candidate retry after checking the bad range.
   ubiImage([staticPeb], geometry).copy(bytes, 12_288);
   data.copy(bytes, 12_288 + geometry.dataOffset);
 
@@ -2318,13 +2112,9 @@ describe("passed-over candidate boundaries", () => {
     "refuses a 128 KiB retry when passed-over 64 KiB headers lie outside mapped non-layout LEBs (%s)",
     async (_case, pebs) => {
       const parsed = await parse(ubiImage(pebs, narrow));
-      expect(parsed).toMatchObject({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("no valid volume table"),
-        },
-      });
+      expect(parsed).toMatchObject(
+        malformedResultContaining("no valid volume table"),
+      );
     },
   );
 
@@ -2354,7 +2144,7 @@ describe("passed-over candidate boundaries", () => {
     const second = Buffer.alloc(lebBytes, 0x53);
     const bytes = ubiImage(
       [
-        { kind: "leb", volId: 0, lnum: 0, data: first, sqnum: 2n },
+        volumeZeroFirstLeb(first),
         ...ubiLayoutPebs(
           [{ id: 0, name: "rootfs", type: "dynamic", reservedPebs: 2 }],
           wide,
@@ -2380,20 +2170,16 @@ describe("passed-over candidate boundaries", () => {
 
   it("keeps refusing a truncated dump when the later dividing candidate puts the mapped boundary inside a layout PEB", async () => {
     const truncated = ubiImageWithEmbeddedPebHeaders().subarray(0, 73_728);
-    expect(await parse(truncated)).toMatchObject({
-      ok: false,
-      error: {
-        kind: "malformed",
-        message: expect.stringContaining("32768-byte eraseblock size"),
-      },
-    });
+    expect(await parse(truncated)).toMatchObject(
+      malformedResultContaining("32768-byte eraseblock size"),
+    );
   });
 });
 
 it("keeps erase-counter facts of an eraseblock whose VID header is corrupt", async () => {
   const bytes = ubiImage([
     ...ubiLayoutPebs(RECORDS),
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     {
       kind: "leb",
       volId: 0,
@@ -2415,15 +2201,9 @@ it("keeps erase-counter facts of an eraseblock whose VID header is corrupt", asy
   const conflicting = withEcField(bytes, 3, 2048, (header) =>
     header.writeUInt32BE(0x9999, 24),
   );
-  expect(await parse(conflicting)).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining(
-        "UBI eraseblock 3 declares image_seq 39321",
-      ),
-    },
-  });
+  expect(await parse(conflicting)).toMatchObject(
+    malformedResultContaining("UBI eraseblock 3 declares image_seq 39321"),
+  );
 });
 
 it("falls back to the other volume table copy when an update marker is invalid", async () => {
@@ -2458,7 +2238,6 @@ it("counts known LEB gaps even when an earlier refusal prevents extraction", asy
   ];
   const bytes = ubiImage([
     ...ubiLayoutPebs(records),
-    // Static volume with used_ebs 3 mapping LEBs 0 and 2 where LEB 0 is short.
     {
       kind: "leb",
       volId: 0,
@@ -2477,7 +2256,6 @@ it("counts known LEB gaps even when an earlier refusal prevents extraction", asy
       volType: "static",
       usedEbs: 3,
     },
-    // Dynamic volume with vid_record_mismatch and a gap at LEB 1.
     {
       kind: "leb",
       volId: 1,
@@ -2494,7 +2272,6 @@ it("counts known LEB gaps even when an earlier refusal prevents extraction", asy
       data: ubiLebData(0x32),
       sqnum: 5n,
     },
-    // Over-large used_ebs is bounded by reservedPebs when counting gaps.
     {
       kind: "leb",
       volId: 2,
@@ -2504,7 +2281,6 @@ it("counts known LEB gaps even when an earlier refusal prevents extraction", asy
       volType: "static",
       usedEbs: 100,
     },
-    // Inconsistent used_ebs claims no gaps.
     {
       kind: "leb",
       volId: 3,
@@ -2563,7 +2339,7 @@ it("classifies a block with erased headers and written payload as corrupt instea
   ];
   const intact = ubiImage([
     ...ubiLayoutPebs(records),
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     { kind: "leb", volId: 0, lnum: 1, data: ubiLebData(0x31), sqnum: 3n },
   ]);
   expect((await image(intact)).volumes[0]).toMatchObject({
@@ -2571,9 +2347,6 @@ it("classifies a block with erased headers and written payload as corrupt instea
     dataBytes: 3840,
   });
 
-  // Erase only the first 128 bytes (EC + VID headers) of the last block while
-  // keeping its payload. It must classify as corrupt so rootfs is not silently
-  // truncated from 3,840 bytes to 1,920 bytes.
   const headersErased = Buffer.from(intact);
   headersErased.fill(0xff, 3 * 2048, 3 * 2048 + 128);
   const damaged = await image(headersErased);
@@ -2589,7 +2362,6 @@ it("classifies a block with erased headers and written payload as corrupt instea
     ranges: [],
   });
 
-  // Control: erasing the entire last block makes it genuinely erased.
   const fullyErased = Buffer.from(intact);
   fullyErased.fill(0xff, 3 * 2048, 4 * 2048);
   const clean = await image(fullyErased);
@@ -2604,24 +2376,16 @@ it("classifies a block with erased headers and written payload as corrupt instea
     dataBytes: 1920,
   });
 
-  // Bounded chunked reads detect a written byte past the 64 KiB chunk boundary.
   const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
   const wideLeb = wide.pebSize - wide.dataOffset;
   const wideBytes = ubiImage(
     [
       ...ubiLayoutPebs(records, wide),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.alloc(wideLeb, 0x30),
-        sqnum: 2n,
-      },
+      volumeZeroFirstLeb(Buffer.alloc(wideLeb, 0x30)),
       { kind: "erased" },
     ],
     wide,
   );
-  // Write a single non-0xFF byte near the end of the 128 KiB erased block.
   wideBytes[wideBytes.length - 1] = 0x42;
   let maxChunkRead = 0;
   const parsedWide = await parseUbiImage(wideBytes.length, (offset, length) => {
@@ -2643,10 +2407,6 @@ it("classifies a block with erased headers and written payload as corrupt instea
 });
 
 it("keeps total read bytes bounded when many dividing EC headers appear in a mostly-erased file", async () => {
-  // 512 * 5040 = 2,580,480 bytes has 60 divisors; placing a valid EC header at
-  // offset 0 and every dividing offset exercises every trial block size without
-  // a valid volume table. Erased-body verification must be deferred past table
-  // validation so retries do not reread the file body for each divisor.
   const unit = 512;
   const units = 5040;
   const probe = Buffer.alloc(unit * units, 0xff);
@@ -2660,13 +2420,9 @@ it("keeps total read bytes bounded when many dividing EC headers appear in a mos
     bytesRead += length;
     return probe.subarray(offset, offset + length);
   });
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("no valid volume table"),
-    },
-  });
+  expect(result).toMatchObject(
+    malformedResultContaining("no valid volume table"),
+  );
   expect(bytesRead).toBeLessThanOrEqual(2 * probe.length);
 });
 
@@ -2747,10 +2503,6 @@ it("verifies tens of thousands of erased blocks in linear time", async () => {
 });
 
 it("reuses dynamic wear-leveling copy CRCs across PEB size candidates", async () => {
-  // 512 * 5040 = 2,580,480 bytes has 60 divisors; placing two competing dynamic
-  // wear-leveling copies at offsets 0 and 512 * 2520 puts both on the grid of
-  // every divisor of 2520 (48 divisors). Each copy's payload must be read and
-  // hashed once instead of once per trial candidate.
   const unit = 512;
   const units = 5040;
   const half = 2520;
@@ -2806,13 +2558,9 @@ it("reuses dynamic wear-leveling copy CRCs across PEB size candidates", async ()
       copyPayloadReads.set(offset, (copyPayloadReads.get(offset) ?? 0) + 1);
     return probe.subarray(offset, offset + length);
   });
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining("no valid volume table"),
-    },
-  });
+  expect(result).toMatchObject(
+    malformedResultContaining("no valid volume table"),
+  );
   expect(copyPayloadReads).toEqual(
     new Map([
       [dataOffset, 1],
@@ -2823,12 +2571,6 @@ it("reuses dynamic wear-leveling copy CRCs across PEB size candidates", async ()
 });
 
 it("reuses cached EC header locations across multi-trial oversized-VID retries", async () => {
-  // 3 * 5 * 7 * 32 KiB = 3,440,640 bytes with data_offset = 32 KiB admits
-  // three coprime-multiple trials (96 KiB, 160 KiB, 224 KiB) whose smaller
-  // plausible divisors (48 KiB, 80 KiB, 112 KiB) do not collide with the other
-  // trials' EC headers. An oversized VID triggers retries across all three
-  // trials; caching the EC header scan keeps total reads bounded near 1x-2x
-  // file size instead of rescanning the whole image per trial.
   const unit = 32 * 1024;
   const fileSize = 3 * 5 * 7 * unit;
   const trials = [3 * unit, 5 * unit, 7 * unit] as const;
@@ -2869,7 +2611,6 @@ it("reuses cached EC header locations across multi-trial oversized-VID retries",
       geometry: { pebSize: trials[0], pebCount: fileSize / trials[0] },
     },
   });
-  // Confirm all three block-size trials ran findSmallerGridError.
   expect([...seenSmallerProbes].sort((a, b) => a - b)).toEqual([
     ...smallerProbes,
   ]);
@@ -2889,10 +2630,6 @@ it("bounds the EC header scan cache when payloads are stuffed with valid UBI# he
   const layoutPrefix = ubiImage([layout0!, layout1!], wide);
   const validEcHeader = ubiImage([{ kind: "free" }], wide).subarray(0, 64);
 
-  // Stuff every 512-byte slot outside all smaller-block grids (multiples of
-  // 8 KiB) with a CRC-valid UBI# header: 233 payload headers + 1 PEB header
-  // per block => > 70,000 valid EC headers across 300 blocks, exceeding
-  // UBI_MAX_CACHED_EC_HEADERS.
   const stuffedPayload = Buffer.alloc(lebBytes, 0x55);
   for (let inPeb = wide.dataOffset; inPeb < wide.pebSize; inPeb += 512) {
     if (inPeb % 8192 === 0) continue;
@@ -2912,8 +2649,6 @@ it("bounds the EC header scan cache when payloads are stuffed with valid UBI# he
       wide,
     );
   const templateBlock = makeLebBlock(0);
-  // Precompute only the 128-byte EC+VID header per dynamic PEB to keep fixture
-  // memory tiny while serving distinct valid lnum/sqnum headers.
   const dynamicHeaders = Array.from({ length: dynamicPebs }, (_, lnum) =>
     makeLebBlock(lnum).subarray(0, wide.dataOffset),
   );
@@ -2987,23 +2722,17 @@ it("bounds the EC header scan cache when payloads are stuffed with valid UBI# he
   expect(cleanStats!.cacheCapped).toBe(true);
   expect(cleanStats!.ecHeaderScanEnd).toBeLessThan(fileSize);
 
-  // A spacing conflict placed beyond the cache cap must still be detected by
-  // the streaming tail scan without growing the cache.
   let conflictStats: UbiEcHeaderCacheStats | undefined;
   const conflicted = await parseUbiImage(fileSize, readVirtual(true), {
     onEcHeaderCacheStats: (stats) => {
       conflictStats = stats;
     },
   });
-  expect(conflicted).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed",
-      message: expect.stringContaining(
-        `offset ${String(conflictOffset)} contradicts the ${String(wide.pebSize)}-byte eraseblock size`,
-      ),
-    },
-  });
+  expect(conflicted).toMatchObject(
+    malformedResultContaining(
+      `offset ${String(conflictOffset)} contradicts the ${String(wide.pebSize)}-byte eraseblock size`,
+    ),
+  );
   expect(conflictStats).toBeDefined();
   expect(conflictStats!.cachedHeaderCount).toBe(UBI_MAX_CACHED_EC_HEADERS);
   expect(conflictStats!.cacheCapped).toBe(true);
@@ -3053,7 +2782,6 @@ describe("layout volume VID validation", () => {
         volType: "dynamic",
       };
 
-      // Invalid LEB 0 falls back to sound LEB 1 instead of supplying the stale table.
       const fallback = await image(
         ubiImage([
           invalidCopy(0, 1n),
@@ -3071,7 +2799,6 @@ describe("layout volume VID validation", () => {
         { name: "current", reservedPebs: 4, extractRefusal: null },
       ]);
 
-      // Both layout copies invalid -> refuse the image.
       expect(
         await parse(
           ubiImage([
@@ -3086,13 +2813,7 @@ describe("layout volume VID validation", () => {
             },
           ]),
         ),
-      ).toMatchObject({
-        ok: false,
-        error: {
-          kind: "malformed",
-          message: expect.stringContaining("no valid volume table"),
-        },
-      });
+      ).toMatchObject(malformedResultContaining("no valid volume table"));
     },
   );
 });

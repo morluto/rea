@@ -22,10 +22,10 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { ok, type Result } from "../../domain/result.js";
+import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../../domain/providerSelection.js";
 import { admitCompletedAnalysis } from "../investigation/admitCompletedAnalysis.js";
 import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
 
-const NATIVE_PROVIDERS = new Set(["hopper", "ghidra", "ida", "kuna"]);
 const executionSelections = new WeakMap<
   AnalysisExecution,
   | {
@@ -40,7 +40,6 @@ const executionSelections = new WeakMap<
     }
 >();
 
-/** Capture facts from this dispatch's route, never from a later active target. */
 export const bindFreshNativeExecution = (
   execution: AnalysisExecution,
   route: SessionProviderRoute,
@@ -48,7 +47,7 @@ export const bindFreshNativeExecution = (
   const binding = route.binding;
   if (
     binding === null ||
-    !NATIVE_PROVIDERS.has(binding.identity.id) ||
+    !NATIVE_ANALYSIS_PROVIDER_IDS.has(binding.identity.id) ||
     execution.provider.id !== binding.identity.id ||
     (execution.provider.version !== null &&
       binding.identity.version !== null &&
@@ -60,8 +59,6 @@ export const bindFreshNativeExecution = (
     return execution;
   const selection = selectionProvenanceForRoute(route);
   if (selection === undefined) return execution;
-  // Own the returned envelope so a provider reusing its result object cannot
-  // overwrite the provenance associated with an earlier execution.
   const observed = { ...execution };
   executionSelections.set(observed, {
     kind: "fresh",
@@ -72,7 +69,6 @@ export const bindFreshNativeExecution = (
   return observed;
 };
 
-/** Keep the original record's metadata when the snapshot owner authenticates a replay. */
 export const bindSnapshotReplayExecution = (
   execution: AnalysisExecution,
   source: Evidence,
@@ -85,7 +81,6 @@ export const bindSnapshotReplayExecution = (
   return execution;
 };
 
-/** Carry provenance only across an owner-controlled execution projection. */
 export const carrySessionExecutionProvenance = <
   Execution extends AnalysisExecution,
 >(
@@ -97,7 +92,6 @@ export const carrySessionExecutionProvenance = <
   return projected;
 };
 
-/** Resolve captured metadata against the observation identity at the owning boundary. */
 const selectionForObservation = (
   execution: AnalysisExecution,
   providerId: string,
@@ -116,7 +110,6 @@ const selectionForObservation = (
   return captured.selection;
 };
 
-/** Borrow only the captured metadata that recovery must budget before materialization. */
 export const sessionExecutionEvidenceMetadata = (
   execution: AnalysisExecution,
 ): Readonly<Pick<Evidence, "provider_selection">> => {
@@ -130,7 +123,6 @@ export const sessionExecutionEvidenceMetadata = (
   );
 };
 
-/** Use captured native dispatch facts or authenticated historical replay metadata. */
 export const withSessionExecutionProvenance = (
   execution: AnalysisExecution,
   evidence: Evidence,
@@ -146,8 +138,6 @@ export const withSessionExecutionProvenance = (
     : withEvidenceProviderSelection(evidence, selection);
 };
 
-// Proof belongs to the exact object issued by the session. A wrapper that
-// copies or transforms the observation cannot carry it forward.
 const issued = new WeakMap<AnalysisExecution, Evidence>();
 
 export const bindSessionEvidenceExecution = (
@@ -155,9 +145,6 @@ export const bindSessionEvidenceExecution = (
   evidence: Evidence,
   callerInputPath: string | undefined,
 ): AnalysisExecution => {
-  // A sourced execution reuses its record only when that record links exactly
-  // the sources the execution carries, in order, so the reused Evidence keeps
-  // its authenticated provenance.
   const sources = execution.sourceEvidence ?? [];
   if (
     sources.length !== evidence.evidence_links.length ||
@@ -167,8 +154,6 @@ export const bindSessionEvidenceExecution = (
     evidence.caller_input_path !== callerInputPath
   )
     return execution;
-  // Semantic IDs intentionally omit display paths and names. A duplicate in
-  // the ledger can therefore refer to the same bytes at a different path.
   const selected = execution.subject;
   const display = evidenceSubjectDisplay(evidence);
   if (
@@ -223,21 +208,12 @@ const sessionEvidenceForExecution = (
   return evidence;
 };
 
-/** How one completed session execution becomes Evidence. */
 export interface CompletedOperationEvidenceOptions {
-  /** The subject when the provider names none. */
   readonly target: BinaryTarget | null;
   readonly admitRecovery?: RecoveryAdmission | undefined;
-  /** The session's records, to reuse the record it issued for this call. */
   readonly evidenceById?: ((id: string) => Evidence | undefined) | undefined;
 }
 
-/**
- * The Evidence of one completed provider operation, built once for every
- * adapter: the record the session issued for this exact execution and
- * parameters when it holds one, else a new record admitted against the
- * completed analysis.
- */
 export const completedOperationEvidence = (
   operation: string,
   parameters: Readonly<Record<string, JsonValue>>,

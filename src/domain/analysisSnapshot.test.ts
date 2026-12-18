@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   analysisSnapshotSchema,
+  type AnalysisSnapshotEntry,
   analysisQueryId,
+  evidenceMatchesEntry,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
   snapshotBinding,
@@ -17,7 +19,11 @@ import {
   ANALYSIS_SNAPSHOT_TARGET,
 } from "./analysisSnapshot.fixture.js";
 import { createAnalysisProfile } from "./analysisProfile.js";
-import { createEvidence, evidenceSubject } from "./evidence.js";
+import {
+  createEvidence,
+  evidenceSubject,
+  immutableEvidence,
+} from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import {
   createEvidenceBundle,
@@ -33,6 +39,22 @@ import {
   rawLoadAtEntry,
   vectorTableWords,
 } from "./rawBinary.fixture.js";
+
+type SnapshotExecution = AnalysisSnapshotEntry["execution"];
+
+const snapshotExecution = (
+  provider: SnapshotExecution["provider"],
+  subject: SnapshotExecution["subject"],
+  result: SnapshotExecution["result"] = null,
+) => ({
+  result,
+  raw_result: null,
+  provider,
+  limitations: [],
+  relationship_coverage: null,
+  locations: [],
+  subject,
+});
 
 const snapshotWithHistoricalEvidence = () => {
   const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
@@ -50,15 +72,9 @@ const snapshotWithHistoricalEvidence = () => {
     query_id: analysisQueryId(target, binding, "analyze_function", parameters),
     operation: "analyze_function",
     parameters,
-    execution: {
-      result: { summary: "cached" },
-      raw_result: null,
-      provider: binding.provider,
-      limitations: [],
-      relationship_coverage: null,
-      locations: [],
-      subject: current.subject,
-    },
+    execution: snapshotExecution(binding.provider, current.subject, {
+      summary: "cached",
+    }),
   };
   return {
     current,
@@ -167,8 +183,6 @@ describe("analysis snapshot target identity", () => {
     };
     const snapshot = snapshotTarget(target);
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    // A load based at its caller-selected entry selects its entry only, as
-    // before separate bases and variants existed.
     expect(snapshot).toStrictEqual({
       kind: "executable",
       identity: {
@@ -187,7 +201,6 @@ describe("analysis snapshot target identity", () => {
         entrySource: { kind: "caller" },
       },
     };
-    // Another spelling of the same entry is the same load.
     expect(
       snapshotMatchesTarget(snapshot, {
         ...target,
@@ -209,7 +222,6 @@ describe("analysis snapshot target identity", () => {
       kind: "entry-point",
       entry_point: target.rawLoad.entryPoint,
     });
-    // A raw target without its entry selection is not one REA can open.
     expect(
       analysisSnapshotSchema.safeParse({
         ...parsed,
@@ -310,8 +322,6 @@ it("refuses a snapshot target whose kind its format cannot have", () => {
     evidence_bundle: createEvidenceBundle([]),
   };
   expect(analysisSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  // Query IDs commit to the kind: such a header would import entries that no
-  // lookup or export of the executable can reach.
   expect(
     analysisSnapshotSchema.safeParse({
       ...snapshot,
@@ -414,15 +424,7 @@ describe("analysis snapshot contract", () => {
             ),
             operation: "analyze_function",
             parameters: {},
-            execution: {
-              result: null,
-              raw_result: null,
-              provider: binding.provider,
-              limitations: [],
-              relationship_coverage: null,
-              locations: [],
-              subject: evidence.subject,
-            },
+            execution: snapshotExecution(binding.provider, evidence.subject),
           },
         ],
         workflow_entries: [],
@@ -447,25 +449,17 @@ describe("analysis snapshot contract", () => {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
-      execution: {
-        result: null,
-        raw_result: null,
-        provider: binding.provider,
-        limitations: [],
-        relationship_coverage: null,
-        locations: [],
-        subject: {
-          identity: {
-            kind: "file",
-            sha256: "a".repeat(64),
-            format: "elf",
-            architecture: null,
-            selection: null,
-          },
-          name: "b",
-          local_path: localPath,
+      execution: snapshotExecution(binding.provider, {
+        identity: {
+          kind: "file",
+          sha256: "a".repeat(64),
+          format: "elf",
+          architecture: null,
+          selection: null,
         },
-      },
+        name: "b",
+        local_path: localPath,
+      }),
     });
     const parsed = (localPath: string) =>
       analysisSnapshotSchema.safeParse({
@@ -485,15 +479,10 @@ describe("analysis snapshot contract", () => {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
-      execution: {
-        result: null,
-        raw_result: null,
-        provider: binding.provider,
-        limitations: [],
-        relationship_coverage: null,
-        locations: [],
-        subject: evidenceSubject(unknownTarget("not-observed")),
-      },
+      execution: snapshotExecution(
+        binding.provider,
+        evidenceSubject(unknownTarget("not-observed")),
+      ),
     };
 
     const parsed = analysisSnapshotSchema.parse({
@@ -719,15 +708,11 @@ it("binds raw Evidence only when its entry point matches the snapshot target", (
           ),
           operation: "analyze_function",
           parameters,
-          execution: {
-            result: { summary: "cached" },
-            raw_result: null,
-            provider: binding.provider,
-            limitations: [],
-            relationship_coverage: null,
-            locations: [],
-            subject: evidenceSubject(selected),
-          },
+          execution: snapshotExecution(
+            binding.provider,
+            evidenceSubject(selected),
+            { summary: "cached" },
+          ),
         },
       ],
       workflow_entries: [],
@@ -805,7 +790,16 @@ describe("analysis snapshot Evidence binding", () => {
       missingCoverageEntry.execution,
       "relationship_coverage",
     );
-    expect(() => parseAnalysisSnapshot(missingCoverage)).toThrow();
+    expect(() => parseAnalysisSnapshot(missingCoverage)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["entries", 0, "execution", "relationship_coverage"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
 
     expect(() =>
       parseAnalysisSnapshot({
@@ -815,7 +809,16 @@ describe("analysis snapshot Evidence binding", () => {
     ).toThrow(/no profile-bound Evidence/u);
     const { workflow_entries: _workflows, ...missingWorkflowEntries } =
       snapshot;
-    expect(() => parseAnalysisSnapshot(missingWorkflowEntries)).toThrow();
+    expect(() => parseAnalysisSnapshot(missingWorkflowEntries)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["workflow_entries"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
 
     const alterations = [
       (altered: typeof snapshot) => {
@@ -852,6 +855,47 @@ describe("analysis snapshot Evidence binding", () => {
 });
 
 describe("analysis snapshot payload ownership", () => {
+  it("borrows authenticated bundle data and detaches public snapshot exports", () => {
+    const { snapshot } = snapshotWithHistoricalEvidence();
+    const bundle = createImmutableEvidenceBundle(
+      snapshot.evidence_bundle.records,
+    );
+    const input = { ...snapshot, evidence_bundle: bundle };
+    expect(immutableAnalysisSnapshot(input).evidence_bundle).toBe(bundle);
+
+    const detached = parseAnalysisSnapshot(input).evidence_bundle;
+    expect(detached).toEqual(bundle);
+    const record = detached.records[0]!;
+    const originalResult = bundle.records[0]?.normalized_result;
+    record.normalized_result = { modified: true };
+    expect(bundle.records[0]?.normalized_result).toBe(originalResult);
+
+    const forged = Object.freeze({ ...bundle, records: detached.records });
+    expect(() =>
+      immutableAnalysisSnapshot({ ...input, evidence_bundle: forged }),
+    ).toThrow("Evidence semantic identifier does not match its record");
+  });
+
+  it("tracks changes on mutable copies independently of the sealed content proof", () => {
+    const { snapshot, current } = snapshotWithHistoricalEvidence();
+    const restored = immutableAnalysisSnapshot(snapshot);
+    const entry = restored.entries[0];
+    if (entry === undefined) throw new Error("Missing restored entry");
+    const evidence = immutableEvidence(current);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+
+    const editableEntry = structuredClone(entry);
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(true);
+    editableEntry.execution.limitations.push("changed");
+    expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(false);
+
+    const editableEvidence = structuredClone({ ...evidence });
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(true);
+    editableEvidence.normalized_result = { summary: "edited" };
+    expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(false);
+    expect(evidenceMatchesEntry(evidence, entry, restored)).toBe(true);
+  });
+
   it.each(["provider", "workflow"] as const)(
     "shares authenticated %s payloads only in immutable snapshots",
     (kind) => {

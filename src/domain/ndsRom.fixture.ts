@@ -1,6 +1,5 @@
 import { NDS_LOGO_CRC, ndsCrc16 } from "./ndsRom.js";
 
-/** Layout offsets of {@link ndsRomFixture}, for tests that corrupt a field. */
 export const NDS_FIXTURE = {
   arm9: { offset: 0x4000, size: 0x100, ram: 0x0200_0000, entry: 0x0200_0800 },
   arm7: { offset: 0x4100, size: 0x80, ram: 0x0238_0000, entry: 0x0238_0000 },
@@ -17,10 +16,6 @@ export const NDS_FIXTURE_FILES = {
   asset: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]),
 } as const;
 
-/**
- * Two bytes after 154 zero bytes that make the logo area's CRC16 equal the
- * stored 0xCF56, so the fixture carries no copy of the real boot logo.
- */
 let logoTail: number | undefined;
 const solveLogoTail = (): number => {
   if (logoTail !== undefined) return logoTail;
@@ -32,17 +27,11 @@ const solveLogoTail = (): number => {
   throw new Error("no logo tail solves the CRC");
 };
 
-/** Recompute the header CRC after a test edits header bytes. */
 export const resealNdsHeader = (rom: Buffer): Buffer => {
   rom.writeUInt16LE(ndsCrc16(rom.subarray(0, 0x15e)), 0x15e);
   return rom;
 };
 
-/**
- * A minimal synthetic DS ROM: ARM9 and ARM7 binaries, one ARM9 overlay
- * (file 0), and a filesystem holding `readme.txt` (file 1) and
- * `data/a.bin` (file 2).
- */
 export const ndsRomFixture = ({
   overlays = true,
 }: { readonly overlays?: boolean } = {}): Buffer => {
@@ -101,8 +90,6 @@ export const ndsRomFixture = ({
     rom.writeUInt32LE(0, table + 24);
   }
 
-  // FNT main table: root (0xF000, first file 1, two directories), then
-  // data (0xF001, first file 2, parent root). Subtables follow.
   const fnt = layout.fnt;
   const rootSub = 16;
   const root = Buffer.concat([
@@ -134,4 +121,38 @@ export const ndsRomFixture = ({
     file.copy(rom, start);
   });
   return resealNdsHeader(rom);
+};
+
+export const ndsDirectoryChainFnt = (depth: number): Buffer => {
+  const directoryCount = depth + 1;
+  const mainBytes = directoryCount * 8;
+  const subtables: Buffer[] = [];
+  const subtableOffsets: number[] = [];
+  let cursor = mainBytes;
+  for (let level = 0; level < depth; level++) {
+    subtableOffsets.push(cursor);
+    const name = Buffer.from(`d${String(level).padStart(2, "0")}`, "latin1");
+    const sub = Buffer.alloc(1 + name.length + 2 + 1);
+    sub[0] = 0x80 | name.length;
+    name.copy(sub, 1);
+    sub.writeUInt16LE(0xf000 + level + 1, 1 + name.length);
+    sub[sub.length - 1] = 0;
+    subtables.push(sub);
+    cursor += sub.length;
+  }
+  subtableOffsets.push(cursor);
+  subtables.push(Buffer.from([0]));
+  cursor += 1;
+
+  const fnt = Buffer.alloc(cursor);
+  for (let index = 0; index < directoryCount; index++) {
+    fnt.writeUInt32LE(subtableOffsets[index]!, index * 8);
+    fnt.writeUInt16LE(0, index * 8 + 4);
+    fnt.writeUInt16LE(
+      index === 0 ? directoryCount : 0xf000 + index - 1,
+      index * 8 + 6,
+    );
+  }
+  Buffer.concat(subtables).copy(fnt, mainBytes);
+  return fnt;
 };

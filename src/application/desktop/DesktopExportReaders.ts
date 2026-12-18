@@ -30,7 +30,6 @@ import {
 } from "./DesktopTaskReaders.js";
 import type { DesktopExportRequest } from "./DesktopApplicationExport.js";
 
-/** What the export reads a reader's file from: the retained content, the seeds it ships and each file's versions. */
 export interface ReaderSources {
   readonly capture: string;
   readonly viewPolicy?: DesktopViewPolicyInput | undefined;
@@ -41,12 +40,10 @@ export interface ReaderSources {
   readonly maxBytes: number;
   readonly signal: AbortSignal | undefined;
   readonly taskReader: DesktopTaskReaderRunner;
-  /** The capture's checkpoint names, and the folder a build computer keeps a screenshot of each in, if any. */
   readonly checkpoints: readonly string[];
   readonly screens: string | undefined;
 }
 
-/** The screenshot a build computer took at the seed or at a checkpoint's position, a task's end, too large to ship, or undefined when there is none. */
 const screenAt = async (
   sources: ReaderSources,
   at: "seed" | number,
@@ -59,7 +56,6 @@ const screenAt = async (
   return found.size > SCREEN_EXAMPLE_MAX_BYTES ? "too-large" : readFile(path);
 };
 
-/** A reader's file at the seed, as the bundle ships it, or at a checkpoint's position, a task's end or near miss, as retained. */
 const readerFile = async (
   sources: ReaderSources,
   content: RetainedContent,
@@ -93,7 +89,6 @@ const readerFile = async (
       };
 };
 
-/** Each reader's view of its file at the seed or at a checkpoint's position, run on this host, where the export runs: in the build computer, beside the app. */
 const exportReaderViews =
   (sources: ReaderSources) =>
   (
@@ -112,7 +107,6 @@ const exportReaderViews =
       sources.maxBytes,
     );
 
-/** What a task's checks read beyond the state view: the text seeds' views as the bundle ships them, its readers' and its screenshots. */
 export const taskReads = async (
   request: Pick<
     DesktopExportRequest,

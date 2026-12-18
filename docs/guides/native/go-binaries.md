@@ -25,9 +25,16 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-For build identity and counts, select `detail: "summary"`. MCP retains the same
-complete Evidence and returns `normalized_result.parent_evidence_id`. Read
-selected dependency versions without reopening the file:
+If the MCP session retained the complete Evidence, you can query dependency
+versions without reopening the file. Set `source.evidence_id` in
+`inspect_analysis_view` according to the shape of the `inspect_go_binary`
+reply from that session.
+
+- For complete Evidence, use `evidence_id`.
+- For an explicit `detail: "summary"` request for build identity and counts,
+  use `normalized_result.parent_evidence_id`.
+- If you omit `detail` and the complete result exceeds the agent result budget,
+  use `delivery.evidence_id`. The summary is nested under `summary` in this reply.
 
 ```json
 {
@@ -55,7 +62,11 @@ when collected with `include_string_literals: true`, `string_literals` (exact
 selection, and pagination. Filters intersect; empty filter arrays select no rows
 and `fields: []` returns only row identity. Each row keeps its original `index`,
 scoped to the parent Evidence and collection; duplicate module paths and setting
-keys keep distinct indices. Page offsets count matching records. Exhausting
+keys keep distinct indices. Page offsets count matching records. Pages may
+return fewer rows than `limit` to fit the analysis-view byte budget. Follow
+`coverage.next_offset` with the same filters and limit to continue; a single row
+that exceeds the view budget by itself is returned alone if it fits the
+adapter's response limit. Exhausting
 retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
@@ -71,7 +82,11 @@ rea inspect-go-binary ./application --detail summary --evidence_output ./go-evid
 ```
 
 `--evidence_output` is required for CLI summary delivery and never overwrites an
-existing file. The default CLI/MCP reply remains complete.
+existing file. With `detail` omitted, the CLI and MCP return complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. For the full
+result, pass `--detail complete` in the CLI or `detail: "complete"` in MCP.
 
 [Measured workflows](https://github.com/morluto/rea/blob/42e1a17d6e6c0487f17be0bae248553c4caba7f7/experiments/analysis-efficiency/go-build-views.md) include
 catalog repetition and extra calls. Identity/count questions benefit from a

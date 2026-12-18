@@ -14,7 +14,6 @@ const selectedSession = (options: { signal?: AbortSignal } = {}) => ({
   options,
 });
 
-/** Deliver one event as the collection does: document owner first, then the window. */
 const deliver = (
   session: ReturnType<typeof selectedSession>,
   window: CdpExecutionWindow,
@@ -79,8 +78,6 @@ it("settles caller cancellation and removes its local timer", async () => {
   }
 });
 
-// The target session's document owner decides whether a main-frame commit is
-// another document; a re-fired commit of the selected one keeps the window.
 it.each([
   ["the selected loader again", "loader-selected", "window_elapsed"],
   ["a new loader", "loader-next", "document_changed"],
@@ -118,8 +115,6 @@ it.each([
   },
 );
 
-// Another root frame proves a change even when its loader is malformed, so
-// the window keeps what it collected instead of failing.
 it.each([
   ["another root frame", "document_changed", "new-main"],
   ["the selected frame", "protocol_error", "selected-main"],
@@ -141,3 +136,29 @@ it.each([
     await expect(result).resolves.toBe(expected);
   },
 );
+
+it("rejects caller cancellation even when another listener stops propagation", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const reason = new Error("operator stopped the armed window");
+  controller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const window = new CdpExecutionWindow(
+    selectedSession({ signal: controller.signal }),
+  );
+  try {
+    const settled = vi.fn();
+    void window.start(100).then(settled, settled);
+    controller.abort(reason);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cause: reason }),
+    );
+    expect(window.active).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    window.dispose();
+    vi.useRealTimers();
+  }
+});

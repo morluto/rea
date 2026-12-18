@@ -31,9 +31,13 @@ const HEADER_BYTES = IL2CPP_METADATA_PREFIX_BYTES + SECTION_NAMES.length * 12;
 const SAMPLE_STRINGS = 16;
 const SAMPLE_BYTES = 128;
 const SCAN_BATCH_BYTES = 64 * 1024;
-const utf8 = strictUtf8Decoder("preserve");
-
-/** A bounded, header-only observation; never a decoded metadata report. */
+const decodeSample = (raw: Buffer, cut: boolean): string | null => {
+  try {
+    return strictUtf8Decoder("preserve").decode(raw, { stream: cut });
+  } catch {
+    return null;
+  }
+};
 export const inspectIl2cppMetadataV108 = async (
   bytes: Buffer,
   afterBatch?: () => Promise<void>,
@@ -74,16 +78,9 @@ export const inspectIl2cppMetadataV108 = async (
       terminatedCount++;
       if (sample.length < SAMPLE_STRINGS) {
         const length = at - start;
-        const raw = bytes.subarray(
-          start,
-          start + Math.min(length, SAMPLE_BYTES),
-        );
-        let value: string | null;
-        try {
-          value = utf8.decode(raw);
-        } catch {
-          value = null;
-        }
+        const sampleEnd = start + Math.min(length, SAMPLE_BYTES);
+        const raw = bytes.subarray(start, sampleEnd);
+        const value = decodeSample(raw, length > SAMPLE_BYTES);
         sample.push({
           offset: start - strings.offset,
           value,

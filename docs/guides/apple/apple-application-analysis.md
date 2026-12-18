@@ -1,11 +1,11 @@
 # Apple Application Inventory Projection
 
-REA can project one or more authenticated `inventory_artifact` Evidence records
-for the same IPA, macOS `.app` directory, ZIP, or DMG into an Apple application
-inventory. The projection is execution-free: it reports exact paths, content
+REA can project one or more authenticated inventory records from
+`inspect_artifact` for the same IPA, macOS `.app` directory, ZIP, or DMG into
+an Apple application inventory. The projection reports exact paths, content
 hashes, detected formats, bundle anatomy, runtime-family hints, and path-based
-bridge hypotheses. It does not parse plist or CMS semantics or claim observed
-runtime calls.
+bridge hypotheses without running the application. It does not parse plist or
+CMS semantics or claim observed runtime calls.
 
 Framework hints match complete path segments such as `React.framework`,
 `ReactNative.framework`, `hermes.framework`, `Flutter.framework`, and
@@ -17,15 +17,26 @@ and dylib paths do not establish Swift or Objective-C; this projection does not
 decode language metadata. A bridge basis is inferred from the native path and
 repeated for each paired script, rather than proving a particular binding.
 
+For example, use the CLI and `jq` to place the complete inspection Evidence
+object in the `inventory_evidence` array:
+
 ```sh
-rea project-apple-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.ipa --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-apple-application-graph projection-input.json --json
 ```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_apple_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```
@@ -160,7 +171,8 @@ anatomy components.
 
 The projection does not read plists. Use `inspect_plist` on a bundle's
 `info_plist_path` or a launchd plist to read `CFBundleExecutable`, identifiers,
-`SMPrivilegedExecutables`, `BundleProgram`, URL schemes, and usage descriptions.
+`SMPrivilegedExecutables`, `BundleProgram`, URL schemes, and usage descriptions,
+and any CarPlay scene declaration (see [CarPlay detection](#carplay-detection)).
 MCP calls require an existing `open_binary` or `open_bundle_resources` session,
 including when `inspect_plist.path` is explicit. For a bundle without a resolved
 executable, open its resource session first. The CLI `rea inspect-plist <path>`
@@ -173,6 +185,66 @@ codesign can select, `slices.checked` the ones whose own signing state was
 read, and `slices.unsigned` those reported unsigned. Any other slice in
 `architectures` that is not in `checked`, and any slice behind
 `unmapped: true`, has an unknown signing state.
+
+## CarPlay detection
+
+An app declares CarPlay support in two places, and REA reads both without
+launching anything. Neither declaration establishes a runtime CarPlay session,
+the templates the app presents, or support in a particular vehicle.
+
+- `inspect_plist` returns `carplay` projected from the plist's
+  `UIApplicationSceneManifest`: `declared`, each configured CarPlay scene
+  (`role`, `configuration_name`, `scene_class_name`, `delegate_class_name`),
+  `supports_dashboard_navigation_scene`,
+  `supports_instrument_cluster_navigation_scene`, and
+  `instrument_cluster_navigation_scene_options_declared` (the presence of
+  `CPInstrumentClusterNavigationSceneOptions`). At most 32 scene records are
+  retained; `scenes_total` counts every declared entry under the recognized
+  roles and `scenes_truncated` says when records were omitted (the complete
+  plist remains in the result's `value`). The recognized roles are
+  `CPTemplateApplicationSceneSessionRoleApplication`,
+  `CPTemplateApplicationDashboardSceneSessionRoleApplication`, and
+  `CPTemplateApplicationInstrumentClusterSceneSessionRoleApplication`.
+- `inspect_signature` returns `carplay` projected from the signed
+  entitlements: each recognized entitlement with its `category`, whether Apple
+  has `deprecated` it, and whether it is `enabled`; the enabled `categories`;
+  and `video_supported`.
+
+| Entitlement                                            | Category                 |
+| ------------------------------------------------------ | ------------------------ |
+| `com.apple.developer.carplay-audio`                    | audio                    |
+| `com.apple.developer.carplay-communication`            | communication            |
+| `com.apple.developer.carplay-driving-task`             | driving-task             |
+| `com.apple.developer.carplay-charging`                 | ev-charging              |
+| `com.apple.developer.carplay-fueling`                  | fueling                  |
+| `com.apple.developer.carplay-maps`                     | navigation               |
+| `com.apple.developer.carplay-parking`                  | parking                  |
+| `com.apple.developer.carplay-public-safety`            | public-safety            |
+| `com.apple.developer.carplay-quick-ordering`           | quick-food-ordering      |
+| `com.apple.developer.carplay-video`                    | video                    |
+| `com.apple.developer.carplay-voice-based-conversation` | voice-based-conversation |
+| `com.apple.developer.carplay-messaging` (deprecated)   | communication            |
+| `com.apple.developer.carplay-calling` (deprecated)     | communication            |
+| `com.apple.developer.playable-content` (deprecated)    | audio                    |
+
+`video_supported: true` means the signed binary declares Apple's CarPlay
+video app category. That is detection of the declaration only: REA does not
+decode or play a CarPlay video stream, and media asset payloads in artifacts
+are [not decoded](../../media-asset-headers.md).
+
+Limits of the two declarations:
+
+- Scenes may be declared dynamically in code instead of in Info.plist, so
+  `declared: false` means only that this plist declares no CarPlay scene.
+- An entitlement key whose value is not a Boolean is reported with
+  `enabled: null` and is not counted in `categories`; for the video key this
+  also leaves `video_supported: null` rather than false. A plist scalar
+  (such as data) where a dictionary is expected likewise stays unknown
+  instead of looking like a dictionary.
+- When codesign returns no entitlements for the inspected slice, the
+  signature result reports `status: "unknown"` and `video_supported: null`
+  rather than no CarPlay support. An observed empty entitlements dictionary
+  reports `status: "observed"` with no categories.
 
 ## Dylib load resolution
 

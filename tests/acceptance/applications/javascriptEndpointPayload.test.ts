@@ -9,7 +9,7 @@ import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/j
 import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { analyzeJavaScriptDirectoryWithMcpEvidence } from "../../support/cli/javascriptApplication.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -19,7 +19,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-endpoint-payload-");
     const endpoint = `https://example.invalid/${"part/ğ".repeat(160_000)}`;
     const digestLookalike = `value-sha256:${createHash("sha256").update(JSON.stringify(endpoint)).digest("hex")}`;
-    // UTF-8 replacement would conflate these distinct JavaScript strings.
     const surrogate = "\ud800".repeat(100);
     const replacement = "\ufffd".repeat(100);
     const values = [
@@ -33,41 +32,11 @@ cliTest(
     const requests = values
       .map((value) => `fetch(${JSON.stringify(value)});`)
       .join("\n");
-    // The primitive lattice is bounded; exact endpoint lookup identities stay
-    // available for feature/semantic tracing and version comparison.
     const source = `${requests}\nexport const oversized = ${JSON.stringify(endpoint)};`;
     const sourcePath = join(root, "main.js");
     await writeFile(sourcePath, source);
-    const cliResponse = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
-    });
-    expect(cliResponse.exitCode).toBe(0);
-    const cliEvidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(cliResponse.json);
-
-    const { client } = await connectLocalToolsMcp();
-    const response = await client.callTool({
-      name: "analyze_javascript_application",
-      arguments: { input_path: root, format: "directory" },
-    });
-    expect(response.isError).not.toBe(true);
-    const evidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(response.structuredContent);
-    expect(evidence.evidence_id).toBe(cliEvidence.evidence_id);
-    const text = response.content.find((item) => item.type === "text");
-    if (text?.type !== "text") throw new Error("Missing MCP text result");
-    const textEvidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(JSON.parse(text.text));
-    expect(textEvidence.evidence_id).toBe(evidence.evidence_id);
+    const { client, evidence } =
+      await analyzeJavaScriptDirectoryWithMcpEvidence(cli, root);
     const result = javascriptApplicationAnalysisResultSchema.parse(
       evidence.normalized_result,
     );

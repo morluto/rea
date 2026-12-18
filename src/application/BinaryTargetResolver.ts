@@ -1,5 +1,7 @@
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
+import type { TargetFormatsOfKind } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   artifactNameForClassification,
@@ -84,18 +86,28 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
+import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
 import {
+  hasMamSignature,
+  hasPrefetchSignature,
+} from "../domain/windows/prefetchFormat.js";
+import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../domain/firmware/espFlashLocation.js";
 import { espFlashSelectionError } from "../domain/firmware/espFlashSelection.js";
 import { zipDeclaresAndroidPackage } from "../domain/zip/androidPackageDirectory.js";
+import {
+  ESP8266_IMAGE_HEADER_BYTES,
+  admitEsp8266ImageHeader,
+} from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
   zipRootPackageFormat,
@@ -107,26 +119,20 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
+const UNRECOGNIZED_LEADING_BYTES = 16;
+const UNRECOGNIZED_FORMAT_REMEDIATION =
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
-/** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;
   readonly hostArchitecture?: NodeJS.Architecture;
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
-  /** Inputs for format=esp-flash-image; rejected with any other format. */
   readonly espFlash?: EspFlashSelection;
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
 }
 
-/**
- * Resolve and classify a readable local target before a provider is selected.
- * FAT Mach-O inputs select the host-compatible slice. Several subtypes of that
- * family use subtype preference, then the earliest capability variant.
- * Otherwise the first foreign family declared once is selected. Unsupported
- * or ambiguous inputs are returned as typed errors.
- */
 export const parseBinaryTarget = async (
   input: string,
   options: BinaryTargetResolverOptions = {},
@@ -148,8 +154,6 @@ export const parseBinaryTarget = async (
   }
   const cwd = options.cwd ?? process.cwd();
   const candidate = absoluteCallerPath(admitted.data, { cwd });
-  // Failures before canonicalization concern the selected path itself; later
-  // failures concern the canonical path opened with symbolic links rejected.
   let stage: TargetFilesystemStage = "resolve";
   const resolve = async (): Promise<TargetResolution> => {
     throwIfTargetResolutionCancelled(signal);
@@ -157,7 +161,6 @@ export const parseBinaryTarget = async (
     throwIfTargetResolutionCancelled(signal);
     const canonical = await realpath(candidate);
     stage = "read";
-    // Windows native admission must inspect the caller-selected reparse components.
     const sourcePath =
       HOST_PLATFORM.platform === "win32" ? candidate : canonical;
     throwIfTargetResolutionCancelled(signal);
@@ -171,8 +174,6 @@ export const parseBinaryTarget = async (
     } = resolved.value;
     const bundle =
       infoPlist === undefined ? {} : { bundleInfoPlist: infoPlist };
-    // A bundle directory is selected for its executable, so the executable's
-    // own name classifies it; a selected file keeps the caller's spelling.
     const classifiedAs = infoPlist === undefined ? candidate : path;
     return withOwnedRegularFile<TargetResolution>(
       path,
@@ -229,8 +230,6 @@ export const parseBinaryTarget = async (
         return err(
           targetFileCleanupError(retried.failure, candidate, stage, signal),
         );
-      // Retry settles ownership. Use the file owner's original outcome so
-      // the retry helper's raw cancellation reason cannot be mistaken for I/O.
       const { operationFailure, outcome } = fileFailure;
       if (outcome.kind === "failed")
         return targetResolutionFailure(
@@ -268,7 +267,6 @@ type TargetResolution = Result<
   BinaryTargetError | AnalysisCancelledError
 >;
 
-/** Classify and hash the one descriptor admitted by the lifetime owner. */
 const readOpenedBinaryTarget = async (
   source: StableRegularFileDescriptor,
   selected: {
@@ -276,7 +274,6 @@ const readOpenedBinaryTarget = async (
     readonly sourcePath: string;
     readonly callerInputPath: string;
     readonly selectedPath: string;
-    /** Spelling whose name supplies format hints: the selected file, or a bundle's executable. */
     readonly classifiedAs: string;
   } & Pick<BinaryTarget, "bundleInfoPlist" | "bundleExecutableSelection">,
   options: BinaryTargetResolverOptions,
@@ -292,7 +289,6 @@ const readOpenedBinaryTarget = async (
     bundleExecutableSelection,
   } = selected;
   const bundle = bundleInfoPlist === undefined ? {} : { bundleInfoPlist };
-  // Every admitted target shares one identity; routes add their own facts.
   const identity = async () => ({
     path,
     sourcePath,
@@ -308,7 +304,6 @@ const readOpenedBinaryTarget = async (
   const { targetKind, signal, loadSelection = {} } = options;
   const formatHint = loadSelection.format;
   throwIfTargetResolutionCancelled(signal);
-  // Flash inputs pair with one format; check before any hint branch.
   const flashPairing = espFlashSelectionError({
     format: formatHint,
     flashOffset: options.espFlash?.flashOffset,
@@ -339,7 +334,6 @@ const readOpenedBinaryTarget = async (
     });
     let admitted: Result<RawBinaryAdmission, RawBinaryAdmissionRejection>;
     if (!selected.ok) admitted = selected;
-    // An omitted M-profile entry is the Reset word of the selected vector table.
     else if ("admit" in selected.value)
       admitted = selected.value.admit(
         await readHandleRange(
@@ -388,7 +382,6 @@ const readOpenedBinaryTarget = async (
           { constraint: "load_selection_rejected" },
         ),
       );
-    // Only the fixed header is parsed; section bounds use the file size from metadata.
     const headerBytes = await readLeadingBytes(
       handle,
       Math.min(metadata.size, DOL_HEADER_SIZE),
@@ -429,7 +422,6 @@ const readOpenedBinaryTarget = async (
         ),
       );
     const selection = options.espFlash ?? {};
-    // An encrypted dump has no readable table: unknown, not malformed.
     const located = await locateEspFlashLayout(
       metadata.size,
       (position, length) => readHandleRange(handle, position, length, signal),
@@ -478,6 +470,37 @@ const readOpenedBinaryTarget = async (
       format: "dos-com",
       architecture: "x86",
       availableArchitectures: ["x86"],
+    });
+  }
+  if (formatHint === "esp8266-image") {
+    if (targetKind !== undefined && targetKind !== "archive")
+      return err(
+        new BinaryTargetError(
+          path,
+          "ESP8266 image format requires an archive target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    const admitted = admitEsp8266ImageHeader(
+      await readLeadingBytes(
+        handle,
+        Math.min(metadata.size, ESP8266_IMAGE_HEADER_BYTES),
+        path,
+        signal,
+      ),
+      metadata.size,
+    );
+    if (!admitted.ok)
+      return err(
+        new BinaryTargetError(path, admitted.error.message, {
+          constraint: "file_format_rejected",
+        }),
+      );
+    return ok({
+      ...(await identity()),
+      artifactSelectedPath: selectedPath,
+      kind: "archive",
+      format: "esp8266-image",
     });
   }
   // Probe WASM content before suffix-only database routing; an explicit
@@ -535,8 +558,6 @@ const readOpenedBinaryTarget = async (
     signal,
   );
   if (!detected.ok) {
-    // Only bytes no other format claims may lead a located ZIP, so an
-    // executable with an appended archive keeps its executable route.
     if (
       !(await claimsLeadingExecutableHeader(handle, metadata.size, signal)) &&
       (await hasTrailingZipArchive(metadata.size, (position, length) =>
@@ -566,6 +587,16 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
+        observedContent: {
+          fileBytes: metadata.size,
+          leadingBytes: await readLeadingBytes(
+            handle,
+            Math.min(metadata.size, UNRECOGNIZED_LEADING_BYTES),
+            path,
+            signal,
+          ),
+        },
+        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
       }),
     );
   }
@@ -576,7 +607,6 @@ const readOpenedBinaryTarget = async (
   });
 };
 
-/** Retain a later interruption without changing the selected admission failure. */
 const retainTargetCancellation = <
   Failure extends BinaryTargetError | AnalysisCancelledError,
 >(
@@ -591,7 +621,6 @@ const retainTargetCancellation = <
   return failure;
 };
 
-/** Preserve an earlier admission refusal over an interruption during final close. */
 const finalizedTargetResolution = (
   result: TargetResolution,
   signal?: AbortSignal,
@@ -605,7 +634,6 @@ const finalizedTargetResolution = (
   );
 };
 
-/** Descriptor cleanup retains the physical result and binds its exact release lease. */
 const targetFileCleanupError = (
   failure: RetainedRegularFileCleanupFailure<TargetResolution>,
   candidate: string,
@@ -674,7 +702,6 @@ const targetResolutionFailure = (
   stage: TargetFilesystemStage,
   signal?: AbortSignal,
 ): TargetResolution => {
-  // Physical rejection values do not grant ownership of foreign descriptors.
   const physical =
     cause instanceof OwnedRegularFileOperationFailure
       ? cause.operationCause
@@ -699,7 +726,6 @@ const targetResolutionFailure = (
   return err(retainTargetCancellation(failure, signal));
 };
 
-/** IDA databases carry a signature; Hopper databases are known only by suffix. */
 const detectDatabaseEngine = async (
   path: string,
   handle: FileHandle,
@@ -710,11 +736,6 @@ const detectDatabaseEngine = async (
   return path.toLowerCase().endsWith(".hop") ? "hopper" : null;
 };
 
-/**
- * Named ZIP suffixes win. A generic ZIP root is an APK when its central
- * directory lists a root Android package entry. An `.aab` stays a ZIP:
- * an Android App Bundle is not a standalone APK.
- */
 const zipRootFormatByContent = async (
   path: string,
   size: number,
@@ -730,26 +751,13 @@ const detectArtifactFormat = async (
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
-): Promise<
-  | Exclude<
-      BinaryTarget["format"],
-      | "analysis-database"
-      | "mach-o"
-      | "mach-o-universal"
-      | "elf"
-      | "pe"
-      | "dos-mz"
-      | "dos-com"
-      | "raw-binary"
-      | "gamecube-dol"
-    >
-  | undefined
-> => {
+): Promise<TargetFormatsOfKind<"archive" | "artifact"> | undefined> => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
-  // Fill the prefix so a short host read cannot hide a signature.
-  const magic = Buffer.from(await readHandleRange(handle, 0, 4096, signal));
+  const magic = Buffer.from(
+    await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
+  );
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",
@@ -776,26 +784,34 @@ const detectArtifactFormat = async (
       "WebAssembly v1 artifacts are not supported by the native opening route",
       { constraint: "wasm_requires_static_inspection" },
     );
+  const pointer = parseGitLfsPointer(magic, initial.size);
+  if (pointer !== undefined)
+    throw new BinaryTargetError(
+      path,
+      `The file is a Git LFS pointer for ${pointer.oid} (${pointer.sizeBytes} bytes)`,
+      {
+        constraint: "file_format_rejected",
+        diagnostics: {
+          git_lfs: { oid: pointer.oid, size_bytes: pointer.sizeBytes },
+        },
+        remediationAction:
+          "Select the materialized file containing the Git LFS object, then retry.",
+      },
+    );
   const readCachedRange = createCachedPrefixReader(
     handle,
     magic,
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
-  const gzipProbeBytes = Math.min(
-    initial.size,
-    gzipTarExtraFieldProbeBytes(magic),
-  );
-  const recognitionPrefix =
+  const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
+  let recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
           magic,
           await readCachedRange(magic.length, gzipProbeBytes - magic.length),
         ])
       : magic;
-  // The shared recognizer table decides; this route reads the trailer or
-  // locates an ESP flash layout only when a recognizer asks for it, and
-  // refuses a file whose header names a format it cannot open.
   let suffix: Uint8Array | undefined;
   let espFlashLayout: boolean | undefined;
   let iso9660Descriptor: Uint8Array | undefined;
@@ -836,7 +852,26 @@ const detectArtifactFormat = async (
         ISO9660_SIGNATURE_BYTES,
         signal,
       );
-    else if (recognition.format === "kubernetes-audit-log") {
+    else if (recognition.format === "amiga-hunk") {
+      const before = recognitionPrefix.length;
+      const limit = amigaHunkPrefixGrowth(
+        before,
+        recognition.neededPrefixBytes,
+        initial.size,
+      );
+      if (limit > before) {
+        const extra = await readCachedRange(before, limit - before);
+        if (extra.byteLength > 0)
+          recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
+      }
+      if (recognitionPrefix.length === before) {
+        recognition = recognizeArtifactFormat(
+          recognitionInput(),
+          recognition.index + 1,
+        );
+        continue;
+      }
+    } else if (recognition.format === "kubernetes-audit-log") {
       const probe = new KubernetesAuditEventProbe();
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;
@@ -884,8 +919,6 @@ const detectArtifactFormat = async (
     })
   )
     return "uefi";
-  // XML property lists can use archive-specific suffixes such as .archive.
-  // The named-format check above keeps .js, .map, and .asar classifications.
   const xmlProbe = createXmlPlistSignatureProbe();
   let xmlState = xmlProbe.write(magic);
   if (xmlState === "matched") return "plist";
@@ -919,22 +952,10 @@ const detectArtifactFormat = async (
 };
 
 const isArchiveFormat = (
-  format: Exclude<
-    BinaryTarget["format"],
-    | "analysis-database"
-    | "mach-o"
-    | "mach-o-universal"
-    | "elf"
-    | "pe"
-    | "dos-mz"
-    | "dos-com"
-    | "raw-binary"
-    | "gamecube-dol"
-  >,
-): format is Extract<BinaryTarget, { kind: "archive" }>["format"] =>
+  format: TargetFormatsOfKind<"archive" | "artifact">,
+): format is TargetFormatsOfKind<"archive"> =>
   BINARY_TARGET_FORMAT_KINDS[format] === "archive";
 
-/** Whether the leading bytes begin any executable header family, valid or not. */
 const claimsLeadingExecutableHeader = async (
   handle: FileHandle,
   size: number,
@@ -945,7 +966,6 @@ const claimsLeadingExecutableHeader = async (
     size,
   );
 
-/** Read exactly `size` bytes by offset; a short read means the file changed or ended early. */
 const readLeadingBytes = async (
   handle: FileHandle,
   size: number,
@@ -969,7 +989,6 @@ const readLeadingBytes = async (
   return bytes;
 };
 
-/** The admitted target's SHA-256 from the descriptor that was classified. */
 const sha256Handle = async (
   source: StableRegularFileDescriptor,
   path: string,
@@ -978,7 +997,6 @@ const sha256Handle = async (
   try {
     return (
       await hashStableRegularFileDescriptor(source, path, {
-        // Target admission refuses a symbolic-link final component.
         symlinks: "reject",
         ...(signal === undefined ? {} : { signal }),
       })
@@ -1002,8 +1020,6 @@ const resolveAppBundle = async (
   if (!metadata.isDirectory()) return ok({ executable: path });
   if (openableAppleBundleExtension(extname(path)) !== undefined)
     return resolveAppleBundleExecutable(path, options);
-  // Another Apple bundle type, such as a driver or kernel extension, is not
-  // an application directory and has no JavaScript route.
   if (isUnopenedAppleBundleExtension(extname(path)))
     return err(
       new BinaryTargetError(

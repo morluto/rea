@@ -2,19 +2,11 @@ import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
 
 const bytes = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
-/** The largest count field any reader group accepts. */
 export const MAXIMUM_ARTIFACT_READER_COUNT = 0x7fffffff;
 
-/**
- * `artifact.member_count`: the session default for the member, entry, module
- * and asset count each archive reader admits from one container. An explicit
- * `artifact_limits` field wins for that call; otherwise a runtime override,
- * then the `REA_ARTIFACT_MEMBER_COUNT` launch seed, then this default.
- */
 export const ARTIFACT_MEMBER_COUNT_SETTING = "artifact.member_count" as const;
 export const DEFAULT_ARTIFACT_MEMBER_COUNT = 100_000;
 
-/** Where the session member count came from. */
 export type ArtifactMemberCountSource = "default" | "setting" | "runtime";
 export interface ArtifactMemberCount {
   readonly value: number;
@@ -95,10 +87,6 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
-/**
- * Android vbmeta admission. The format caps none of these: the header declares
- * both block sizes as u64 values and the descriptor table has no count field.
- */
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -124,11 +112,20 @@ export const androidSparseImageReaderLimitsSchema = z.strictObject({
 export type AndroidSparseImageReaderLimits = z.output<
   typeof androidSparseImageReaderLimitsSchema
 >;
-/**
- * Media asset admission. Ogg, RIFF and Bink headers bound neither the pages
- * walked for the Opus header packets nor the RIFF chunk count, so the regions
- * one container lists are admitted against this count.
- */
+export const DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS = {
+  slot_count: 4,
+  metadata_bytes: 2 * 1024 * 1024,
+  record_count: 8192,
+};
+const androidSuperImageReaderLimitsSchema = z.strictObject({
+  slot_count: count.max(8),
+  metadata_bytes: bytes.max(8 * 1024 * 1024),
+  record_count: count.max(32_768),
+});
+export type AndroidSuperImageReaderLimits = z.output<
+  typeof androidSuperImageReaderLimitsSchema
+>;
+
 export const DEFAULT_MEDIA_ASSET_READER_LIMITS = {
   region_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
 };
@@ -138,6 +135,20 @@ export const mediaAssetReaderLimitsSchema = z.strictObject({
 export type MediaAssetReaderLimits = z.output<
   typeof mediaAssetReaderLimitsSchema
 >;
+
+export const DEFAULT_SWF_READER_LIMITS = {
+  movie_bytes: 64 * 1024 * 1024,
+  tag_count: 100_000,
+  binary_data_count: 8192,
+  symbol_bytes: 1024 * 1024,
+};
+export const swfReaderLimitsSchema = z.strictObject({
+  movie_bytes: bytes.max(128 * 1024 * 1024),
+  tag_count: count.max(200_000),
+  binary_data_count: count.max(16_384),
+  symbol_bytes: bytes.max(4 * 1024 * 1024),
+});
+export type SwfReaderLimits = z.output<typeof swfReaderLimitsSchema>;
 export const DEFAULT_ISO9660_READER_LIMITS = {
   descriptor_count: 64,
   directory_depth: 64,
@@ -187,11 +198,6 @@ export const denoReaderLimitsSchema = z.strictObject({
   vfs_entries: count,
   vfs_name_units: count,
   retained_bytes: bytes,
-  /**
-   * Indexed fallbacks live under a reserved top-level namespace directory
-   * (`deno-vfs/<index>`, `deno-remote/<index>`) that keeps them collision-free,
-   * so the smallest representable logical path has two parts.
-   */
   path_parts: count.min(2),
   path_nodes: count,
 });
@@ -207,6 +213,59 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
 
+export const DEFAULT_ZIP_READER_LIMITS = {
+  member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+};
+export const zipReaderLimitsSchema = z.strictObject({
+  member_count: count,
+});
+
+export const DEFAULT_AR_READER_LIMITS = {
+  header_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  name_bytes: 4096,
+  name_table_bytes: 4 * 1024 * 1024,
+  retained_name_bytes: 8 * 1024 * 1024,
+};
+export const arReaderLimitsSchema = z.strictObject({
+  header_count: count,
+  name_bytes: representedBytes,
+  name_table_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type ArReaderLimits = z.output<typeof arReaderLimitsSchema>;
+
+export const DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS = {
+  resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  metadata_bytes: 64 * 1024 * 1024,
+  representation_bytes: 64 * 1024 * 1024,
+  retained_name_bytes: 16 * 1024 * 1024,
+};
+export const dotnetAssemblyReaderLimitsSchema = z.strictObject({
+  resource_count: count,
+  metadata_bytes: representedBytes,
+  representation_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type DotnetAssemblyReaderLimits = z.output<
+  typeof dotnetAssemblyReaderLimitsSchema
+>;
+
+export const DEFAULT_DOTNET_RESOURCES_READER_LIMITS = {
+  resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  type_count: 4096,
+  header_bytes: 16 * 1024 * 1024,
+  retained_name_bytes: 16 * 1024 * 1024,
+};
+export const dotnetResourcesReaderLimitsSchema = z.strictObject({
+  resource_count: count,
+  type_count: count,
+  header_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type DotnetResourcesReaderLimits = z.output<
+  typeof dotnetResourcesReaderLimitsSchema
+>;
+
 export const DEFAULT_TAR_READER_LIMITS = {
   extended_header_bytes: 1024 * 1024,
   metadata_bytes: 64 * 1024 * 1024,
@@ -217,11 +276,9 @@ export const tarReaderLimitsSchema = z.strictObject({
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
-/** Kubernetes audit JSON is decoded one line at a time. */
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
 };
-/** Bound the one-line UTF-8 and JSON decoder working set. */
 export const MAX_KUBERNETES_AUDIT_LINE_BYTES = 16 * 1024 * 1024;
 const kubernetesAuditLogReaderLimitsSchema = z.strictObject({
   line_bytes: bytes.max(MAX_KUBERNETES_AUDIT_LINE_BYTES),
@@ -230,7 +287,6 @@ export type KubernetesAuditLogReaderLimits = z.output<
   typeof kubernetesAuditLogReaderLimitsSchema
 >;
 
-/** Input selections preserve omission; only the producing operation resolves defaults. */
 export const artifactReaderLimitsInputSchema = z.strictObject({
   bun: z
     .strictObject({
@@ -324,6 +380,31 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Android sparse image admission; omitted fields use ${JSON.stringify(DEFAULT_ANDROID_SPARSE_IMAGE_READER_LIMITS)}. The declared total_chunks is admitted before the chunk walk; it bounds walked chunk headers and the retained expansion plan.`,
     ),
+  android_super_image: z
+    .strictObject({
+      slot_count:
+        androidSuperImageReaderLimitsSchema.shape.slot_count.exactOptional(),
+      metadata_bytes:
+        androidSuperImageReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+      record_count:
+        androidSuperImageReaderLimitsSchema.shape.record_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Android super image admission; omitted fields use ${JSON.stringify(DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS)}. Metadata bytes bound the declared reservation, including raw backup slots. Record count bounds total table records examined across copies.`,
+    ),
+  swf: z
+    .strictObject({
+      movie_bytes: swfReaderLimitsSchema.shape.movie_bytes.exactOptional(),
+      tag_count: swfReaderLimitsSchema.shape.tag_count.exactOptional(),
+      binary_data_count:
+        swfReaderLimitsSchema.shape.binary_data_count.exactOptional(),
+      symbol_bytes: swfReaderLimitsSchema.shape.symbol_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds top-level traversal, binary-data count bounds entry rows, and symbol bytes bound aggregate SymbolClass tag contents.`,
+    ),
   media_asset: z
     .strictObject({
       region_count:
@@ -393,6 +474,57 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
     ),
+  zip: z
+    .strictObject({
+      member_count: zipReaderLimitsSchema.shape.member_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `ZIP admission; omitted fields use ${JSON.stringify(DEFAULT_ZIP_READER_LIMITS)}. Member count bounds central-directory records retained for one archive, including zero-byte members.`,
+    ),
+  ar: z
+    .strictObject({
+      header_count: arReaderLimitsSchema.shape.header_count.exactOptional(),
+      name_bytes: arReaderLimitsSchema.shape.name_bytes.exactOptional(),
+      name_table_bytes:
+        arReaderLimitsSchema.shape.name_table_bytes.exactOptional(),
+      retained_name_bytes:
+        arReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `ar admission; omitted fields use ${JSON.stringify(DEFAULT_AR_READER_LIMITS)}. Header count includes name and symbol tables. Name bytes apply before decoding; retained bytes count source and logical names, including repeated references.`,
+    ),
+  dotnet_assembly: z
+    .strictObject({
+      resource_count:
+        dotnetAssemblyReaderLimitsSchema.shape.resource_count.exactOptional(),
+      metadata_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+      representation_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.representation_bytes.exactOptional(),
+      retained_name_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `.NET assembly manifest resource admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS)}. Metadata bytes bound the CLI metadata read to list ManifestResource rows; representation bytes bound the decoded metadata rows and names; retained name bytes count every listed resource name, including names several rows share. Resource bytes are served from the file and not read into memory.`,
+    ),
+  dotnet_resources: z
+    .strictObject({
+      resource_count:
+        dotnetResourcesReaderLimitsSchema.shape.resource_count.exactOptional(),
+      type_count:
+        dotnetResourcesReaderLimitsSchema.shape.type_count.exactOptional(),
+      header_bytes:
+        dotnetResourcesReaderLimitsSchema.shape.header_bytes.exactOptional(),
+      retained_name_bytes:
+        dotnetResourcesReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `.NET resource set admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_RESOURCES_READER_LIMITS)}. Header bytes bound the headers, type table, hash and position tables and name section read before the data section; retained name bytes count every decoded UTF-16 name, including names several table entries share.`,
+    ),
   tar: z
     .strictObject({
       extended_header_bytes:
@@ -429,11 +561,17 @@ const readerLimitGroups = {
   godot: godotReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
+  android_super_image: androidSuperImageReaderLimitsSchema,
   media_asset: mediaAssetReaderLimitsSchema,
+  swf: swfReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  zip: zipReaderLimitsSchema,
+  ar: arReaderLimitsSchema,
+  dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
+  dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
@@ -446,25 +584,30 @@ export type ArtifactReaderLimits = z.output<
   typeof resolvedArtifactReaderLimitsSchema
 >;
 
-// Earlier Evidence may omit reader policies added in later versions.
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
+    android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
+    swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
+    ar: arReaderLimitsSchema.exactOptional(),
+    dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
+    dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
+    zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
 
-/**
- * The per-call fields that `artifact.member_count` backs. Each counts the
- * members one reader admits from a single container.
- */
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.bun.module_count",
   "artifact_limits.dotnet_bundle.entry_count",
   "artifact_limits.node_sea.asset_count",
   "artifact_limits.deno.vfs_entries",
+  "artifact_limits.zip.member_count",
+  "artifact_limits.ar.header_count",
+  "artifact_limits.dotnet_resources.resource_count",
+  "artifact_limits.dotnet_assembly.resource_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -495,10 +638,15 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_ANDROID_SPARSE_IMAGE_READER_LIMITS,
     ...selected?.android_sparse_image,
   },
+  android_super_image: {
+    ...DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
+    ...selected?.android_super_image,
+  },
   media_asset: {
     ...DEFAULT_MEDIA_ASSET_READER_LIMITS,
     ...selected?.media_asset,
   },
+  swf: { ...DEFAULT_SWF_READER_LIMITS, ...selected?.swf },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
   android_dtbo: {
     ...DEFAULT_ANDROID_DTBO_READER_LIMITS,
@@ -510,6 +658,26 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  zip: {
+    ...DEFAULT_ZIP_READER_LIMITS,
+    member_count: memberCount,
+    ...selected?.zip,
+  },
+  ar: {
+    ...DEFAULT_AR_READER_LIMITS,
+    header_count: memberCount,
+    ...selected?.ar,
+  },
+  dotnet_assembly: {
+    ...DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
+    resource_count: memberCount,
+    ...selected?.dotnet_assembly,
+  },
+  dotnet_resources: {
+    ...DEFAULT_DOTNET_RESOURCES_READER_LIMITS,
+    resource_count: memberCount,
+    ...selected?.dotnet_resources,
+  },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
@@ -520,10 +688,6 @@ export const resolveArtifactReaderLimits = (
     : { expanded_bytes: selected.expanded_bytes }),
 });
 
-/**
- * Whether the caller's own selection set this member-count field; otherwise
- * the session setting supplied it.
- */
 export const artifactMemberCountSelected = (
   selected: ArtifactReaderLimitsInput | undefined,
   parameter: (typeof ARTIFACT_MEMBER_COUNT_PARAMETERS)[number],
@@ -537,12 +701,19 @@ export const artifactMemberCountSelected = (
       return selected?.node_sea?.asset_count !== undefined;
     case "artifact_limits.deno.vfs_entries":
       return selected?.deno?.vfs_entries !== undefined;
+    case "artifact_limits.ar.header_count":
+      return selected?.ar?.header_count !== undefined;
+    case "artifact_limits.dotnet_resources.resource_count":
+      return selected?.dotnet_resources?.resource_count !== undefined;
+    case "artifact_limits.dotnet_assembly.resource_count":
+      return selected?.dotnet_assembly?.resource_count !== undefined;
+    case "artifact_limits.zip.member_count":
+      return selected?.zip?.member_count !== undefined;
   }
 };
 
 type ReaderLimitGroup = keyof typeof readerLimitGroups;
 
-/** The exact contract field a reader admission names on refusal. */
 export type ArtifactReaderLimitParameter =
   | {
       [
@@ -551,7 +722,6 @@ export type ArtifactReaderLimitParameter =
     }[ReaderLimitGroup]
   | "artifact_limits.expanded_bytes";
 
-/** A per-call reader admission, independent of runtime-setting registry membership. */
 export interface ArtifactReaderLimitFact {
   readonly parameter: string;
   readonly effective_value: number;
@@ -566,10 +736,6 @@ export interface ArtifactReaderLimitFact {
   readonly pending_restart: false;
 }
 
-/**
- * The supported maximum of a reader admission, read from the schema the next
- * call is validated against, so the reported range cannot drift from it.
- */
 export const artifactReaderLimitMaximum = (
   parameter: ArtifactReaderLimitParameter,
 ): number => {

@@ -60,7 +60,7 @@ it("managed reconstruction rejects stale method locks", () => {
       operation: "import_managed_reconstruction",
       issues: [
         {
-          path: ["methods", 0],
+          path: ["methods", 0, "normalized_il_sha256"],
           reason: "invalid_value",
           message: expect.stringMatching(/does not match/u),
         },
@@ -76,7 +76,7 @@ it("managed reconstruction rejects stale method locks", () => {
       _tag: "AnalysisInputError",
       issues: [
         {
-          path: ["methods", 0],
+          path: ["methods", 0, "normalized_il_sha256"],
           reason: "invalid_value",
           message: expect.stringMatching(/does not match/u),
         },
@@ -168,7 +168,7 @@ it("managed reconstruction rejects locks for partial CIL without normalized iden
       operation: "import_managed_reconstruction",
       issues: [
         {
-          path: ["methods", 0],
+          path: ["methods", 0, "normalized_il_sha256"],
           reason: "invalid_value",
           message: expect.stringMatching(/does not match/u),
         },
@@ -246,5 +246,131 @@ describe("managed reconstruction input diagnostics", () => {
       _tag: "EvidenceIntegrityError",
       message: expect.stringContaining("artifact"),
     });
+  });
+});
+
+describe("managed reconstruction admission", () => {
+  const rejectedIssues = (methods: readonly unknown[]) => {
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods,
+    });
+    if (result.ok) throw new Error("expected the import to be refused");
+    expect(result.error).toBeInstanceOf(AnalysisInputError);
+    return (result.error as AnalysisInputError).issues;
+  };
+
+  it("imports one reconstruction of each kind for the same method", () => {
+    const method = exampleMethod();
+    const il = {
+      ...method,
+      reconstruction: {
+        kind: "decompiled-il",
+        language: "il",
+        text: "IL_0000: ret",
+      },
+    };
+    const result = importManagedReconstructionEvidence({
+      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
+      methods: [method, il],
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      summary: {
+        imported_methods: 2,
+        decompiled_csharp_methods: 1,
+        decompiled_il_methods: 1,
+        pseudocode_methods: 0,
+      },
+      methods: [
+        {
+          token: "0x06000001",
+          reconstruction: { kind: "decompiled-csharp", language: "csharp" },
+        },
+        {
+          token: "0x06000001",
+          reconstruction: {
+            kind: "decompiled-il",
+            language: "il",
+            text: "IL_0000: ret",
+          },
+        },
+      ],
+    });
+  });
+
+  it("refuses a second reconstruction of the same kind for one method", () => {
+    const method = exampleMethod();
+    expect(
+      rejectedIssues([
+        method,
+        {
+          ...method,
+          reconstruction: { ...method.reconstruction, text: "return 2;" },
+        },
+      ]),
+    ).toMatchObject([
+      {
+        path: ["methods", 1, "reconstruction", "kind"],
+        reason: "invalid_value",
+        message:
+          "methods[1] repeats the decompiled-csharp reconstruction of 0x06000001 from methods[0]; import one reconstruction of each kind per method.",
+      },
+    ]);
+  });
+
+  it("refuses a kind and language that describe different text", () => {
+    const method = exampleMethod();
+    expect(
+      rejectedIssues([
+        {
+          ...method,
+          reconstruction: { ...method.reconstruction, language: "il" },
+        },
+      ]),
+    ).toMatchObject([
+      {
+        path: ["methods", 0, "reconstruction", "language"],
+        reason: "invalid_value",
+        message:
+          "language il does not match kind decompiled-csharp, whose text is csharp.",
+      },
+    ]);
+  });
+
+  it("refuses a line range that ends before it starts", () => {
+    const method = exampleMethod();
+    expect(
+      rejectedIssues([
+        {
+          ...method,
+          reconstruction: {
+            ...method.reconstruction,
+            start_line: 9,
+            end_line: 3,
+          },
+        },
+      ]),
+    ).toMatchObject([
+      {
+        path: ["methods", 0, "reconstruction", "end_line"],
+        reason: "invalid_value",
+        message: "end_line 3 is before start_line 9.",
+      },
+    ]);
+  });
+
+  it("names the lock field that differs from the static observation", () => {
+    const method = exampleMethod();
+    expect(
+      rejectedIssues([{ ...method, token: "0x06000099" }]).map(
+        ({ path }) => path,
+      ),
+    ).toEqual([["methods", 0, "token"]]);
+    expect(
+      rejectedIssues([{ ...method, signature_sha256: "5".repeat(64) }]).map(
+        ({ path }) => path,
+      ),
+    ).toEqual([["methods", 0, "signature_sha256"]]);
   });
 });

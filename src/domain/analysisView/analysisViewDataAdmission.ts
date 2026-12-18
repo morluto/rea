@@ -5,19 +5,16 @@ import type { AnalysisError } from "../analysisErrorBase.js";
 import { MAX_JSON_DEPTH } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 
-// Covers cloned member slots and per-member validation/entries/map scratch.
 const MEMBER_BYTES = 256;
 const CONTAINER_BYTES = 512;
 const textBytes = (length: number): number => 32 + length * 14;
 
-/** Inspect borrowed data without invoking accessors; only API-surface reserves bytes. */
 export const admitAnalysisViewData = (
   value: unknown,
   inline: boolean,
   reserve?: (bytes: number) => Result<void, AnalysisError>,
 ): Result<void, AnalysisError> => {
   const ancestors = new Set<object>();
-  // A single bounded stack preserves diagnostics without per-node path copies.
   const path: (string | number)[] = inline
     ? ["source", "evidence"]
     : ["source"];
@@ -33,9 +30,7 @@ export const admitAnalysisViewData = (
       ]),
     );
   const visit = (item: unknown, depth: number): Result<void, AnalysisError> => {
-    // Proxy reflection and callable constructor metadata can execute caller code.
     if (isProxy(item) || typeof item === "function") return invalid();
-    // Capture records add three levels before reported; inline Evidence adds one.
     if (
       depth > MAX_JSON_DEPTH + (inline ? 4 : 3) ||
       (typeof item === "object" && item !== null && ancestors.has(item))
@@ -59,12 +54,7 @@ export const admitAnalysisViewData = (
       path.pop();
       return admitted;
     };
-    // Walk depth-first without copying the graph. Aliases are examined each time
-    // the schema copies them, so byte reservations retain the same accounting.
     if (Array.isArray(item)) {
-      // JSON validation iterates arrays and cloning calls map (which reads
-      // constructor/species). Reject those traversal overrides without building
-      // an input-sized key list. Other array metadata is omitted by JSON cloning.
       if (
         Object.getPrototypeOf(item) !== Array.prototype ||
         Object.hasOwn(item, Symbol.iterator) ||
@@ -80,9 +70,7 @@ export const admitAnalysisViewData = (
       const prototype: unknown = Object.getPrototypeOf(item);
       if (prototype !== Object.prototype && prototype !== null)
         return invalid();
-      // Zod reads named fields even when they are non-enumerable.
       for (const key of Object.getOwnPropertyNames(item)) {
-        // Authentication hashes strings and keys alongside the schema clone.
         const keyAdmission = inline
           ? reserve?.(textBytes(key.length))
           : undefined;

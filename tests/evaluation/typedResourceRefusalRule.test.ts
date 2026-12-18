@@ -53,7 +53,6 @@ it("keeps the untyped-refusal baseline to existing source files", async () => {
   for (const [file, count] of Object.entries(baseline)) {
     expect(file).toMatch(/^src\/.+\.ts$/u);
     expect(count).toBeGreaterThan(0);
-    // The rule checks counts in files lint visits. A removed file gets no visit.
     expect((await stat(file)).isFile(), file).toBe(true);
   }
 });

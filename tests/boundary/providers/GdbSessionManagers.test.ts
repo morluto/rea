@@ -80,7 +80,6 @@ describe("persistent debugger session managers", () => {
     );
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.result.mi).toMatch(/^\d+\^done/u);
-    // Evidence names the version this GDB reported for -gdb-version.
     if (result.ok)
       expect(result.value.evidence.provider).toEqual({
         id: "gnu.gdb",
@@ -88,9 +87,12 @@ describe("persistent debugger session managers", () => {
         version: FAKE_GDB_VERSION,
       });
 
+    const [owned] = fixtureOwner.ownedProcesses();
+    expect(owned?.observedExit()).toBeUndefined();
     const closed = await manager.close(started.value.session_id);
     expect(closed.ok).toBe(true);
     expect(manager.status(started.value.session_id)).toBeUndefined();
+    expect(owned?.observedExit()).toBeDefined();
   });
 
   it("recovers GDB commands after either runtime cap is reset to an invalid seed", async () => {
@@ -158,8 +160,6 @@ describe("persistent debugger session managers", () => {
     });
   });
 
-  // A malformed ^done is not a success record: the typed MI parser refuses it
-  // where a ^done prefix match would have accepted the setting.
   it.each([
     ["rejects", '^error,msg="rejected"'],
     ["answers with a malformed ^done for", '^done,msg="unterminated'],

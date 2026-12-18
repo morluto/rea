@@ -132,17 +132,21 @@ Progress lines on stderr are JSON, `{"rea_progress": {"phase":
 "retained_files", "retained_bytes", "changed_files", "more_changed_files"}`
 once a checkpoint has been taken, the baseline, `stop` and `exit` included,
 with the paths walked, the paths changed since the checkpoint before, the
-files retained, and up to ten of the files (not folders) that changed,
-home-relative: those under a `--state-path` or absolute `--argument` first,
-then those the application held open, then those in its state directories,
-then the rest, and last caches (a folder whose name ends in `cache`, such as
-`~/.cache`) and WebKit or Chromium storage, each by path, with a count of the
-rest. An application can rewrite dozens of cache files on a save, and KDE's
-holds its service cache open, so the saved document would otherwise fall past
-the ten;
-and `{"kind": "checkpoint_refused", "name", "reason"}` for a requested name it
-refused. A driver that sends `checkpoint <name>` waits for the event naming it
-rather than for a fixed time.
+files retained, and up to ten changed files, excluding folders. Paths under
+the home directory are shown relative to it. Files named in an application
+window title seen so far come first, then files named exactly by
+`--state-path` or an absolute `--argument`, files the application held open,
+files under a selected folder, files in its state directories, and other
+files. Caches and WebKit, Chromium, or QtWebEngine storage come last unless
+a window title or exact selection gives them higher priority. Within each
+group, REA sorts by full path before shortening paths under the home directory.
+`more_changed_files` counts the files beyond the first ten. Listing caches
+last helps keep a saved document in the list when the application rewrites
+dozens of cache files on save.
+
+The capture emits `{"kind": "checkpoint_refused", "name", "reason"}` for a
+requested name it refuses. A driver that sends `checkpoint <name>` waits for the
+event naming it.
 
 When the session ends the capture sends SIGTERM to the launched process, its
 process group and every process that carries the run token, waits up to five
@@ -387,7 +391,13 @@ when its Package, Version and Architecture are the installed package's, it
 reads the file once more for its SHA-256 and size and records `package_file`:
 the file's `name` without its folder, `sha256`, `size`, `package`, `version`,
 `architecture`, and the `depends` and `pre_depends` entries as the file
-declares them. Otherwise `package_file_reason` says why, for example that
+declares them. It then lists the installed packages with
+`dpkg-query -W -f='${Package}\t${db:Status-Status}\t${Provides}\n'` and
+records `dependency_providers`: for each dependency the host has no package
+of, the installed packages that provide it, such as `libasound2t64` for a
+`libasound2` dependency on Ubuntu 24.04. When `dpkg-query` cannot say,
+`dependency_providers_reason` says why instead. Otherwise
+`package_file_reason` says why the file was not recorded, for example that
 `dpkg-deb` is not installed, that the file holds another version than the
 installed one, or that the file changed between the two reads (its device,
 inode, size and times are compared), since its fields and its hash could then

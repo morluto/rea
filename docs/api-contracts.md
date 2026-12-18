@@ -1,18 +1,32 @@
 # Offline API contract inventory
 
 `inspect_api_contract` / `rea inspect-api-contract` supports local OpenAPI JSON
-and GraphQL SDL (`format: "graphql-sdl"`). Neither profile contacts endpoints.
+(`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
+and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
-3.0, 3.1 or 3.2 JSON document. It inventories inline operation slots under
-`paths`; the facts describe declarations, not implemented, reachable or
-authorized runtime behavior. YAML, AsyncAPI, callbacks/webhooks, schema graphs,
-contract diffs and traffic correlation are outside this version.
+3.0, 3.1 or 3.2 JSON document; `openapi-yaml` reads the same declarations from
+an equivalent YAML document. Both inventory operations declared under `paths`,
+including those reached through same-document Path Item references. These facts
+describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
+diffs and traffic correlation are outside this version.
 
-The OpenAPI importer never resolves references, opens sibling documents, evaluates
-examples or contacts declared servers. OpenAPI 3.2 `query` and
+YAML is composed into the same JSON-compatible shape before inventory, so
+anchors, aliases, recognised tags and comments change nothing in the reported
+facts. A local tag the parser cannot resolve (for example `!custom`) is refused
+with an `AnalysisInputError` instead of being inventoried: the tag may define
+the value's meaning, so composing the document without it would report facts
+the author did not write. Remove the tag or use a recognised one to inventory
+the document.
+Unlike JSON, a repeated mapping key is rejected instead of resolving
+last-value-wins: YAML composition cannot express which declaration the author
+meant. `source_coverage.duplicate_json_members` records `last-value-wins` for
+JSON and `rejected` for YAML.
+
+The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
+remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
 `additionalOperations` follow the [Path Item contract](https://spec.openapis.org/oas/v3.2.1.html#path-item-object),
 including case-sensitive additional HTTP method spelling.
 
@@ -37,17 +51,23 @@ returns selected facts immediately, taking precedence over `detail`:
 `paths`, `declared_ids` and `states` filters. Filters combine by intersection;
 empty arrays select nothing. `fields` chooses columns; identity, source pointer,
 state and unknown reason remain. The other collections are
-`path-item-references` (optional `reference_ids`) and `diagnostics` (optional
-`codes`), also with fields and offset/limit. The default page contains 64 rows.
+`path-item-references` (optional `reference_ids` and `states`; select
+`["unresolved","malformed"]` to skip resolved references) and `diagnostics`
+(optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
-Query a retained result with `inspect_analysis_view`, using the same view and
-`source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
-parent ID from `normalized_result.parent_evidence_id`, not the summary's own ID.
+Query a retained result with `inspect_analysis_view`. Set
+`source.kind` to `retained-evidence` and `source.evidence_id` to the summary's
+own ID or its `normalized_result.parent_evidence_id`. Both select the complete
+result for typed views. The `evidence-json` view reads the exact record named
+by the supplied ID.
 These pages use immutable retained facts without rereading the specification.
 Complete Evidence remains available through `get_evidence_bundle`.
 
-CLI defaults to complete Evidence. For a selected answer, save that complete
-Evidence in an absent bundle path:
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` if a script reads `normalized_result.operations`
+directly. To select a page and save the full inventory, use a new bundle path:
 
 ```sh
 rea inspect-api-contract ./openapi.json --detail summary \
@@ -70,13 +90,14 @@ of revisions; they do not establish equivalence across unrelated APIs, renamed
 path templates or runtime handlers. Declared IDs are not assumed unique.
 The artifact includes the verified byte length, SHA-256 and selected path.
 
-Malformed siblings retain useful declarations plus diagnostics. A Path Item
-`$ref`, including a local fragment, remains unresolved; adjacent inline slots
-are unknown because referenced fields may overlap. Missing or malformed paths
-are explicit, and missing required OpenAPI 3.0 paths does not become a complete
-empty inventory. `source_coverage` is limited to inline paths and records that
-reference resolution and full schema validation were not performed. Page
-exhaustion describes the selected rows and never upgrades source coverage.
+Malformed siblings retain usable declarations and diagnostics. Resolved Path Item
+references include the immediate target pointer. Each operation uses the endpoint
+path and the pointer of its actual declaration. Missing targets, cycles,
+conflicting fields and external references leave adjacent inline slots unknown.
+Missing and malformed paths are explicit, including the required OpenAPI 3.0
+`paths` field. Source coverage describes this operation inventory and records
+that full schema validation was skipped. Page exhaustion describes selected rows
+only.
 
 Structured transport userinfo credentials are excluded from reference URIs;
 `credential_redacted` reports that change, and an ambiguous credential span leaves
@@ -119,7 +140,11 @@ Evidence is attached.
 
 The file-byte allowance and conservative expanded-facts allowance are each
 32 MiB resource policies, not OpenAPI format limits. `max_file_bytes` can lower
-the input allowance. Native JSON parsing additionally checks available heap
+the input allowance. `max_alias_expansions` bounds YAML alias expansion for an
+OpenAPI YAML document (default 100, up to 1,000,000); a document that shares an
+anchor across more nodes than the budget admits is refused with `details.limit`
+naming the parameter, so raise it rather than editing the anchors. Native JSON
+parsing additionally checks available heap
 against the shared representation-expansion estimate before decoding. The
 shared JSON nesting limit is 1,000, including uninterpreted schema regions.
 Capacity refusals are typed; reply paging does not increase parser allowances.
@@ -149,7 +174,10 @@ and `diagnostics`. Each supports `fields`, `offset` and `limit` (default 64).
 Exact batch filters include type/field/definition/reference IDs, type names,
 `field_keys` such as `Query.viewer`, owning type names, binding/spread states
 and diagnostic codes. Filters intersect; an empty array selects nothing.
-Identity, source and applicable uncertainty fields always remain. Retained pages
+Identity, source and applicable uncertainty fields always remain. Pages may
+contain fewer rows than the requested limit to fit the view byte allowance.
+Follow `coverage.next_offset` to continue. If one row exceeds the allowance,
+select fewer fields or export the complete Evidence. Retained pages
 and bundle-based queries use the same `graphql-contract` views without rereading
 SDL or rebuilding its schema model.
 

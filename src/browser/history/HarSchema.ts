@@ -12,9 +12,6 @@ const optionalDurationSchema = {
   anyOf: [durationSchema, { const: -1 }],
 };
 
-// har-schema@2.0.0 omits object types and uses the unknown `min` keyword
-// on duration fields. Own the corrections from HAR 1.2 without changing
-// producer data or mutating the installed schemas.
 const timingsSchema = {
   $id: "timings.json#",
   $schema: "http://json-schema.org/draft-06/schema#",
@@ -42,8 +39,6 @@ interface HarProducerProfile {
   readonly nullPostDataText?: true;
 }
 
-// Match exact observed profiles. Chromium DevTools declares WebInspector with
-// the frozen AppleWebKit version from its user agent.
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
     name: "Playwright",
@@ -53,6 +48,12 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
     name: "Playwright",
     version: "1.64.1",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.65.1",
     bracketedIpv6: true,
     unavailableFailedRequestTimings: true,
   },
@@ -67,7 +68,6 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   { name: "mitmproxy", version: "12.3.1", nullPostDataText: true },
 ];
 
-/** Validation changes tied to observed spelling and the declared producer. */
 interface HarEntryAdaptation {
   readonly producer: string;
   readonly entries: readonly number[];
@@ -128,7 +128,6 @@ const compileHarValidator = (): ValidateFunction => {
   return validate;
 };
 
-/** Validate with pinned HAR 1.2 draft-06 schemas and the owned schema corrections. */
 export const createHarValidator = (): ((
   value: unknown,
 ) => HarProducerAdaptations) => {
@@ -137,8 +136,6 @@ export const createHarValidator = (): ((
     const adaptations = allowObservedProducerRepresentations(value);
     if (!validate(value)) {
       const error = validate.errors?.[0];
-      // AJV messages name the violated constraint, such as the missing
-      // property, without restating any captured value.
       throw new CaptureFormatError(
         "malformed",
         error === undefined
@@ -208,16 +205,11 @@ const adaptServerIpAddress = (
       sets.adaptedEntries.push(ordinal);
     }
   } else if (profile.emptyServerAddress && address === "") {
-    // DevTools writes request.remoteAddress(), which stays "" when a request
-    // has no remote endpoint (a failed connection, an aborted or internally
-    // redirected request). serverIPAddress is optional, so only the
-    // validation copy omits that empty value.
     delete candidate.serverIPAddress;
     sets.emptyAddressEntries.push(ordinal);
   }
 };
 
-/** Adapt only observed producer representations in the disposable validation copy. */
 const allowObservedProducerRepresentations = (
   value: unknown,
 ): HarProducerAdaptations => {
@@ -240,9 +232,6 @@ const allowObservedProducerRepresentations = (
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
     const candidate: unknown = entries[ordinal];
     if (!captureObject(candidate)) continue;
-    // Playwright leaves required durations at -1 when a request fails before
-    // response timing is available. Adapt only this observed sentinel in the
-    // disposable validation copy; the recorded values remain unchanged.
     if (profile.unavailableFailedRequestTimings)
       adaptFailedTiming(candidate, ordinal, failedRequests);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);

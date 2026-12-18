@@ -5,6 +5,12 @@ import {
 } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 
+import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  absoluteCallerPath,
+  isQualifiedCallerPath,
+} from "../filesystem/callerPath.js";
+
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import {
@@ -15,55 +21,53 @@ import { providerStartupTimeoutSchema } from "../config/providerStartupTimeout.j
 import { err, ok, type Result } from "../domain/result.js";
 import {
   KUNA_COMMAND_REMEDIATION,
+  KUNA_NOT_CONFIGURED_REMEDIATION,
   KUNA_UNSUPPORTED_HOST_REMEDIATION,
 } from "./KunaRelease.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 
-/** Kuna caps its own decode lanes and worker pool at 32. */
+export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
+
+export interface KunaSelectedSpec {
+  readonly variable: KunaSpecVariable;
+  readonly path: string;
+}
+
 export const MAXIMUM_KUNA_JOBS = 32;
 
-/**
- * A serial (`--jobs 1`) export is Kuna's reference answer: it decompiles
- * callees before callers, which recovers prototypes that parallel workers
- * cannot. Measured on coreutils sort, 40-60% of functions differ otherwise.
- * The serial export is the default and the minimum supported job count.
- */
 export const SERIAL_KUNA_JOBS = 1;
 
-/** Measured sqlite3 exports occupy ~25 MiB; four GiB retains many projects. */
 export const DEFAULT_KUNA_CACHE_MAX_BYTES = 4 * 1024 ** 3;
 
-/** One project needs its .c, .h, .asm, inventory and manifest; refuse smaller caps. */
 export const MINIMUM_KUNA_CACHE_MAX_BYTES = 1024 ** 2;
 
-/** Cache accounting must remain exactly representable. */
 export const MAXIMUM_KUNA_CACHE_MAX_BYTES = Number.MAX_SAFE_INTEGER;
 
-/** Caller-selected Kuna installation and REA-owned project cache policy. */
 export interface KunaConfiguration {
-  /** Caller-selected executable path, preserved exactly as configured. */
   readonly command: string;
-  /** REA-owned cache root; Kuna's own spec cache lives beneath it too. */
   readonly cacheRoot: string;
   readonly cacheMaxBytes: number;
   readonly projectTimeoutMs: number;
   readonly projectTimeoutSource: "default" | "setting" | "runtime";
-  /** Deadline for one single-function `kuna decompile` run. */
   readonly functionTimeoutMs: number;
   readonly functionTimeoutSource: "default" | "setting" | "runtime";
-  /** False when the launch seed was invalid and only a runtime override admitted the open. */
   readonly projectTimeoutLaunchValid?: boolean;
   readonly functionTimeoutLaunchValid?: boolean;
   readonly jobs: number;
+  readonly platform: NodeJS.Platform;
+  readonly externalSpecs: readonly KunaSelectedSpec[];
 }
 
-/** One configured deadline and the setting that owns it. */
 export interface KunaDeadline {
   readonly setting: "REA_KUNA_TIMEOUT_MS" | "REA_KUNA_PROJECT_TIMEOUT_MS";
   readonly ms: number;
   readonly source: "default" | "setting" | "runtime";
 }
 
-/** Single-function decompiles and the standalone inventory. */
 const kunaDeadline = (
   configuration: KunaConfiguration,
   setting: KunaDeadline["setting"],
@@ -86,6 +90,25 @@ const kunaDeadline = (
   return { setting, ms, source };
 };
 
+export const kunaDeadlineTimeout = (
+  operation: string,
+  deadline: KunaDeadline,
+  subject: string,
+  details?: Pick<AnalysisErrorOptions, "cause" | "capturedOutput" | "cleanup">,
+): AnalysisTimeoutError => {
+  const { setting, ms, source } = deadline;
+  const analysisSetting =
+    setting === "REA_KUNA_TIMEOUT_MS"
+      ? "kuna.function_timeout_ms"
+      : "kuna.project_timeout_ms";
+  return new AnalysisTimeoutError(operation, ms, {
+    ...details,
+    limit: analysisSettingLimit(analysisSetting, ms, source),
+    userMessage: `${subject} did not finish within ${analysisSetting} (${String(ms)} ms).`,
+    remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
+  });
+};
+
 export const kunaFunctionDeadline = (
   configuration: KunaConfiguration,
 ): KunaDeadline =>
@@ -98,7 +121,6 @@ export const kunaFunctionDeadline = (
     configuration.functionTimeoutLaunchValid,
   );
 
-/** The project export and whole-program string, graph and xref scans. */
 export const kunaProjectDeadline = (
   configuration: KunaConfiguration,
 ): KunaDeadline =>
@@ -111,7 +133,6 @@ export const kunaProjectDeadline = (
     configuration.projectTimeoutLaunchValid,
   );
 
-/** A literal Kuna cache setting bypasses all default-location inputs. */
 export const kunaCacheLocationSettings = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -120,7 +141,6 @@ export const kunaCacheLocationSettings = (
     ? reaCacheLocationSettings(environment, platform)
     : [];
 
-/** Why the configured environment cannot select a Kuna installation. */
 export interface KunaConfigurationFailure {
   readonly code: "not_configured" | "open_options_invalid" | "unsupported_host";
   readonly reason: string;
@@ -140,20 +160,52 @@ const failure = (
     remediation:
       code === "unsupported_host"
         ? KUNA_UNSUPPORTED_HOST_REMEDIATION
-        : setting === null || setting === "REA_KUNA_COMMAND"
-          ? KUNA_COMMAND_REMEDIATION
-          : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
+        : code === "not_configured"
+          ? KUNA_NOT_CONFIGURED_REMEDIATION
+          : setting === null || setting === "REA_KUNA_COMMAND"
+            ? KUNA_COMMAND_REMEDIATION
+            : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
   });
+
+const qualifiedExternalSpecs = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): Result<readonly KunaSelectedSpec[], KunaConfigurationFailure> => {
+  const qualified: KunaSelectedSpec[] = [];
+  for (const variable of KUNA_SPEC_VARIABLES) {
+    const selected = environment[variable];
+    if (selected === undefined || selected === "") continue;
+    const spec = { variable, path: selected };
+    if (isQualifiedCallerPath(spec.path, platform)) {
+      qualified.push(spec);
+      continue;
+    }
+    let path: string;
+    try {
+      path = absoluteCallerPath(spec.path, { platform });
+    } catch (cause: unknown) {
+      return failure(
+        "open_options_invalid",
+        `${spec.variable} could not be resolved from the working directory: ${errorMessage(cause)}. Received ${spec.path}.`,
+        spec.variable,
+      );
+    }
+    if (!isQualifiedCallerPath(path, platform))
+      return failure(
+        "open_options_invalid",
+        `${spec.variable} must resolve to an absolute path; received ${spec.path}.`,
+        spec.variable,
+      );
+    qualified.push({ variable, path });
+  }
+  return ok(qualified);
+};
 
 const positiveInteger = (value: string): number | undefined =>
   /^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))
     ? Number(value)
     : undefined;
 
-/**
- * A runtime override replaces an invalid launch string. Cache size and jobs
- * stay launch-only and still fail closed.
- */
 const configuredTimeout = (
   raw: string | undefined,
   setting: string,
@@ -187,11 +239,14 @@ const refuseInvalidLaunch = (
   );
 };
 
-/** Parse the Kuna settings without touching the filesystem or the executable. */
 export const readKunaConfiguration = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): Result<KunaConfiguration, KunaConfigurationFailure> => {
+  // Host support comes first: no setting makes this host usable, so an
+  // unset command must not read as a repair the person could make.
+  if (platform !== "darwin" && platform !== "linux")
+    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
   const command = environment.REA_KUNA_COMMAND;
   if (command === undefined || command.length === 0)
     return failure("not_configured", "REA_KUNA_COMMAND is not set.");
@@ -201,8 +256,6 @@ export const readKunaConfiguration = (
       `REA_KUNA_COMMAND must be an absolute path; received ${command}. ${KUNA_COMMAND_REMEDIATION}`,
       "REA_KUNA_COMMAND",
     );
-  if (platform !== "darwin" && platform !== "linux")
-    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
 
   const cacheRoot = environment.REA_KUNA_CACHE_DIR;
   if (cacheRoot !== undefined && !isAbsolute(cacheRoot))
@@ -268,6 +321,8 @@ export const readKunaConfiguration = (
       "REA_KUNA_JOBS",
     );
 
+  const externalSpecs = qualifiedExternalSpecs(environment, platform);
+  if (!externalSpecs.ok) return externalSpecs;
   return ok({
     command,
     cacheRoot: cacheRoot ?? defaultKunaCacheDirectory(environment, platform),
@@ -279,5 +334,7 @@ export const readKunaConfiguration = (
     functionTimeoutSource: functionTimeout.value.source,
     functionTimeoutLaunchValid: functionTimeout.value.launchValid,
     jobs,
+    platform,
+    externalSpecs: externalSpecs.value,
   });
 };

@@ -14,6 +14,12 @@ headers, segments, integrity and descriptors appear in the root
 `bootloader_common_loader.c`, `bootloader_utility.c` and each chip's
 `esp_rom_caps.h`).
 
+A download can end after the application and before the end of its
+partition. When the decoder reaches the checksum and any declared
+appended SHA-256 in a short partition, the inventory reports how many
+bytes it found through that point. This describes the captured range.
+Check integrity separately. A later signature sector may be missing.
+
 ## Recognition
 
 A file is a flash image when REA finds a partition table in the entry
@@ -165,7 +171,9 @@ as in an empty OTA slot) or `unrecognized` (ciphertext or other data). For an
 image they hold the [ESP image](esp-image.md) root facts, `segments`,
 `signature_blocks`, `coverage` and `limitations`, with offsets relative to
 the region. Extract a partition and inspect it as an ESP image for its
-segments as entries.
+segments as entries. A region that begins with an ESP8266 image header is
+`unrecognized`, because only the caller can name that chip: extract it and
+inspect the extracted file with format `esp8266-image`.
 
 The summary view (`inspect_artifact` with `detail: "summary"`, or the
 inventory summary of `inspect_analysis_view`) reports the root facts under
