@@ -58,7 +58,7 @@ def markdown_ids(path):
             next_suffix[slug] += 1
         next_suffix[identifier] = 1
     parser.close()
-    return parser.ids.union(next_suffix)
+    return parser.ids.union(parser.named_anchors, next_suffix)
 
 
 def read_utf8(path, label, errors):
@@ -134,6 +134,8 @@ class HtmlReferences(HeadTitleParser):
     def __init__(self):
         super().__init__()
         self.ids = set()
+        self.named_anchors = set()
+        self.svg_scopes = []
         self.references = []
         self.duplicate_ids = []
         self.meta = {}
@@ -149,6 +151,9 @@ class HtmlReferences(HeadTitleParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        inside_svg = self.svg_scopes and self.svg_scopes[-1] == "svg"
+        if tag == "svg" or (inside_svg and tag in ("desc", "foreignobject", "title")):
+            self.svg_scopes.append(tag)
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
@@ -172,6 +177,8 @@ class HtmlReferences(HeadTitleParser):
                         collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
+        if tag == "a" and not inside_svg and attributes.get("name"):
+            self.named_anchors.add(attributes["name"])
         identifier = attributes.get("id")
         if identifier is not None:
             if identifier in self.ids:
@@ -183,6 +190,11 @@ class HtmlReferences(HeadTitleParser):
                 self.references.append(reference)
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
+
+    def handle_endtag(self, tag):
+        if self.svg_scopes and self.svg_scopes[-1] == tag:
+            self.svg_scopes.pop()
+        super().handle_endtag(tag)
 
     def handle_data(self, data):
         self.text.append(data)
@@ -427,7 +439,8 @@ def check_site(site):
                 errors.append(f"{label}: missing local target: {reference}")
             elif target in pages:
                 anchor = url.fragment.partition(":~:")[0]
-                if anchor and unquote(anchor) not in pages[target].ids:
+                identifier = unquote(anchor)
+                if identifier and identifier not in pages[target].ids and identifier not in pages[target].named_anchors:
                     errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):

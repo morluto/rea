@@ -928,6 +928,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 ```
                 # Example heading
                 <span id="example-id"></span>
+                <a name="fenced-name"></a>
                 ```
                 ````
 
@@ -950,6 +951,10 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
+
+                <a name="block name"></a>
+
+                An <a name="inline-name"></a>inline named anchor.
             """), encoding="utf-8")
             (root / "docs/rule.md").write_text("---\nOrdinary heading\n---\n", encoding="utf-8")
             page = root / "website/README.md"
@@ -967,6 +972,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
+                [Block name](../docs/guide.md#block%20name)
+                [Inline name](../docs/guide.md#inline-name)
+                [Fenced name](../docs/guide.md#fenced-name)
                 [Metadata title](../docs/guide.md#title-guide)
                 [Fenced heading](../docs/guide.md#example-heading)
                 [Fenced ID](../docs/guide.md#example-id)
@@ -974,6 +982,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
             source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
+                f"{source}: missing Markdown fragment: ../docs/guide.md#fenced-name",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-id",
@@ -1123,6 +1132,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing HTML fragment: guide.html#gone:~:text=hello",
                 "index.html: missing local target: missing.html#:~:text=hello",
             ])
+
+    def test_named_anchors_are_link_targets_but_not_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="#old%20link">Jump</a><a name="old link"></a>'
+                '<button data-copy="old link">Copy</button><input name="other"><a href="#other">Bad</a>'
+                '<svg><a name="svg-name" id="svg-id"></a><foreignObject>'
+                '<a name="html-name"></a><svg><a name="nested-svg"></a></svg>'
+                '</foreignObject></svg><a name="after-svg"></a>'
+                '<a href="#svg-name">Bad</a><a href="#nested-svg">Bad</a><a href="#svg-id">Good</a>'
+                '<a href="#html-name">Good</a><a href="#after-svg">Good</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertNotIn("index.html: missing HTML fragment: #old%20link", errors)
+            self.assertIn("index.html: missing HTML fragment: #other", errors)
+            self.assertIn("index.html: missing HTML fragment: #svg-name", errors)
+            self.assertIn("index.html: missing HTML fragment: #nested-svg", errors)
+            for target in ("svg-id", "html-name", "after-svg"):
+                self.assertNotIn(f"index.html: missing HTML fragment: #{target}", errors)
+            self.assertIn("index.html: missing copy target: old link", errors)
 
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
