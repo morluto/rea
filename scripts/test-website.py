@@ -513,6 +513,13 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
 
     def test_contributor_collection_decodes_both_gh_feeds_as_utf8(self):
+        if sys.flags.utf8_mode:
+            result = subprocess.run(
+                [sys.executable, "-X", "utf8=0", __file__, f"{type(self).__name__}.{self._testMethodName}"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return
         sha = "a" * 40
         person = {"id": 1, "login": "author", "type": "User", "html_url": "https://github.com/author",
                   "avatar_url": "https://avatars.githubusercontent.com/u/1?label=雪"}
