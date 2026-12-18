@@ -1,10 +1,15 @@
+import { getEventListeners } from "node:events";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
-import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
+import { ArtifactStreamLifecycle } from "./OwnedArtifactStream.js";
+import {
+  ArtifactEntryContentUnavailable,
+  ArtifactReaderFailure,
+} from "../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
@@ -488,6 +493,58 @@ it("keeps the LEB mapping private to the reader", async () => {
     const bytes = await buffer(await reader.open(kernel!));
     expect(bytes.equals(UBI_FIXTURE_KERNEL)).toBe(true);
   } finally {
+    await reader.close();
+  }
+});
+
+it("disposes volume stream abort listeners on close and aborts when lifecycle propagation stops", async () => {
+  const path = await writeCarrier("nand-abort.ubi", twoVolumeUbiImage());
+  const reader = new UbiImageArtifactReader(path);
+  let observedSignal: AbortSignal | undefined;
+  const originalMember = ArtifactStreamLifecycle.prototype.member;
+  const memberSpy = vi
+    .spyOn(ArtifactStreamLifecycle.prototype, "member")
+    .mockImplementation(function (this: ArtifactStreamLifecycle, caller) {
+      const lifecycle = originalMember.call(this, caller);
+      observedSignal = lifecycle.signal;
+      return lifecycle;
+    });
+  let pausedStream:
+    | Awaited<ReturnType<UbiImageArtifactReader["open"]>>
+    | undefined;
+  try {
+    const entries = await collectEntries(reader);
+    const kernel = entries.find((entry) => entry.path === "volumes/kernel");
+    expect(kernel).toBeDefined();
+
+    const completed = await reader.open(kernel!);
+    expect(observedSignal).toBeDefined();
+    expect(getEventListeners(observedSignal!, "abort").length).toBeGreaterThan(
+      0,
+    );
+    expect((await buffer(completed)).equals(UBI_FIXTURE_KERNEL)).toBe(true);
+    expect(getEventListeners(observedSignal!, "abort")).toEqual([]);
+
+    observedSignal!.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    pausedStream = await reader.open(kernel!);
+    const activeStream = pausedStream;
+    activeStream.pause();
+    const closed = new Promise<unknown>((resolve) => {
+      activeStream.once("close", () => resolve(activeStream.errored));
+    });
+    await reader.close();
+    const outcome = await closed;
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    expect(outcome).toMatchObject({ reason: "unavailable" });
+    expect(activeStream.destroyed).toBe(true);
+    expect(getEventListeners(observedSignal!, "abort")).toEqual([]);
+  } finally {
+    memberSpy.mockRestore();
+    pausedStream?.destroy();
     await reader.close();
   }
 });

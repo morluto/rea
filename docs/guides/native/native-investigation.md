@@ -286,8 +286,14 @@ under the current profile. Other providers may omit the classification
 evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
-non-call outcomes from static call references. It does not establish runtime
-execution or classify Objective-C/Swift/vtable/closure mechanisms from names.
+non-call outcomes from static call references. A `direct` result describes
+the provider's classification of the transfer. To check the instruction
+itself, run `rea inspect-native-instruction` or MCP `inspect_native_instruction`
+at the same address. For a decoded instruction, compare `bytes` and `mnemonic`
+with the typed references and `flow.classification_evidence` when available.
+An `unavailable` result leaves the question open. Neither tool establishes
+runtime execution or identifies Objective-C, Swift, vtable or closure
+mechanisms from names.
 
 `batch_decompile` keeps each caller-selected symbol or address in `items[].address`.
 The separate `procedure` field reports the canonical entry and the provider's

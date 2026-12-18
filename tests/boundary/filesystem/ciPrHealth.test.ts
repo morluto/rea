@@ -624,6 +624,7 @@ child.execFile[util.promisify.custom] = async (command, args) => {
     error.stderr = fixture.diagnostic;
     throw error;
   }
+  if (fixture.success) return { stdout: fixture.success, stderr: "" };
   if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
   return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
@@ -683,6 +684,21 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      const quota = createGhReportingClient({ now: () => now });
+      const last = quota.apiRequest;
+      gh.requests.length = 0;
+      gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "", "[42]"].join("\\r\\n");
+      assert.deepEqual(await last("GET", endpoint, budget), [42]);
+      gh.success = null;
+      now = 104999;
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      assert.deepEqual(await quota.apiHeadLookup("owner/rea", ["topic"], budget), { data: {} });
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 2);
+      now = 105000;
+      assert.deepEqual(await last("GET", endpoint, budget), { ok: true });
+      now = start;
       const client = createGhReportingClient({ now: () => now });
       const heads = () => client.apiHeadLookup("owner/rea", ["topic"], budget);
       const pulls = () => client.apiRequest("GET", endpoint, budget);
@@ -1175,6 +1191,38 @@ it.each([
           : [{ id: 77, identityBasis: "ambiguous_head_identity" }]),
       ],
     });
+  },
+);
+
+it.each([
+  [100, 1, true, false],
+  [100, 1, false, true],
+  [1_000, 10, true, false],
+  [1_001, 10, false, false],
+] as const)(
+  "checks a full final page against %i advertised workflow runs (case %#)",
+  async (total, pages, complete, duplicate) => {
+    let requests = 0;
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      const offset = requests++ * 100;
+      if (offset >= total) return { total_count: total, workflow_runs: [] };
+      return {
+        total_count: total,
+        workflow_runs: Array.from({ length: 100 }, (_, index) =>
+          run({
+            id: duplicate && index === 99 ? 2 : offset + index + 1,
+            head_branch: offset + index === 0 ? "feature-62" : "other",
+          }),
+        ),
+      };
+    });
+    expect(requests).toBe(pages);
+    expect(report.scan.workflowRunInventoryComplete).toBe(complete);
+    expect(report.pullRequests[0]?.ci.category).toBe(
+      complete ? "completed_success" : "unknown",
+    );
   },
 );
 
