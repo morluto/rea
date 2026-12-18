@@ -598,6 +598,7 @@ export function createGitHubApi({
           blobAt(repository, descendant, path),
         ]);
         result[path] = left === right;
+        if (left !== right) break;
       }
       return result;
     },

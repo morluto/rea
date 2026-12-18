@@ -362,6 +362,49 @@ it("shares immutable blob reads within a failure report without spending the req
   expect(calls).toHaveLength(105);
 });
 
+it("keeps the request budget for later failures after a decisive source mismatch", async () => {
+  let requests = 0;
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      requests++;
+      const differs =
+        endpoint.includes("/changed-") && endpoint.endsWith(sha("b"));
+      return { type: "file", sha: differs ? sha("e") : sha("f") };
+    },
+  });
+  const paths = Array.from({ length: 50 }, (_, i) => `src/matched-${i}.ts`);
+  for (let group = 0; group < 3; group++) {
+    const files = paths.map((_, i) => `src/changed-${group}-${i}.ts`);
+    const diagnostics = files.map((path) => ({ ...diagnostic, path }));
+    const blobs = await api.getBlobIdentity(
+      "owner/rea",
+      sha("c"),
+      sha("b"),
+      files,
+    );
+    expect(
+      classifyFailure({
+        ...comparison(),
+        diagnostics,
+        mainDiagnostics: diagnostics,
+        blobs,
+      }),
+    ).toMatchObject({
+      classification: "unknown",
+      reason: "diagnostic_source_content_not_identical_at_main_and_tested_base",
+    });
+  }
+  const matched = await api.getBlobIdentity(
+    "owner/rea",
+    sha("c"),
+    sha("b"),
+    paths,
+  );
+  expect(Object.values(matched)).toEqual(paths.map(() => true));
+  expect(requests).toBe(106);
+});
+
 it("retries failed blob reads and never caches mutable refs", async () => {
   let calls = 0;
   const api = createGitHubApi({
