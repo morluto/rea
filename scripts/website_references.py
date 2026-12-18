@@ -41,6 +41,35 @@ def reference_attributes(tag):
     return ("href", "src", "poster") if tag == "video" else ("href", "src")
 
 
+def srcset_references(tag, value):
+    if tag not in ("img", "source") or not value:
+        return
+    space = " \t\n\f\r"
+    position = 0
+    while position < len(value):
+        while position < len(value) and (value[position] in space or value[position] == ","):
+            position += 1
+        if position >= len(value):
+            return
+        start = position
+        while position < len(value) and value[position] not in space:
+            position += 1
+        reference = value[start:position]
+        if reference.endswith(","):
+            reference = reference.rstrip(",")
+        else:
+            in_parens = False
+            while position < len(value):
+                character = value[position]
+                if character == "," and not in_parens:
+                    break
+                if character in "()":
+                    in_parens = character == "("
+                position += 1
+        if reference:
+            yield reference
+
+
 class _ReferenceParser(HeadTitleParser):
     def __init__(self):
         super().__init__()
@@ -51,6 +80,10 @@ class _ReferenceParser(HeadTitleParser):
         if not self.template_depth:
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value
+            )
+            self.references.extend(
+                reference for key, value in attrs if key == "srcset"
+                for reference in srcset_references(tag, value)
             )
 
 
