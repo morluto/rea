@@ -54,7 +54,6 @@ const truncatedHeaderMessage = (
 ) =>
   `truncated ELF header: an ELF${elfClass} header needs ${minimumSize} bytes; the file has ${totalBytes}`;
 
-/** Read the identification and admit the class-specific fixed header range. */
 export const readElfHeaderLayout = (
   bytes: Buffer,
   totalBytes: number,
