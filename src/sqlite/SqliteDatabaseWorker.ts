@@ -16,16 +16,18 @@ import {
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
+const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 const SQLITE_DATABASE_HEADER_BYTES = 100;
 
 const classifyRejectedHeader = async (
   path: string,
+  foreignReason: "unrecognized" | "malformed",
 ): Promise<"unrecognized" | "malformed" | "truncated"> => {
   const owner = new OwnedFileHandle(await open(path, "r"));
   return withOwnedFileHandle(path, owner, {}, async (handle) => {
     const prefix = await readFileHandleRange(handle, 0, SQLITE_HEADER.length);
-    if (foreignHeaderPrefix(prefix)) return "unrecognized";
+    if (foreignHeaderPrefix(prefix)) return foreignReason;
     if (prefix.length < SQLITE_HEADER.length) return "malformed";
     const { size } = await handle.stat();
     return size < SQLITE_DATABASE_HEADER_BYTES ? "truncated" : "malformed";
@@ -56,9 +58,14 @@ const main = async (): Promise<void> => {
   } catch (cause: unknown) {
     const code = sqlitePrimaryResultCode(cause);
     const message = errorMessage(cause);
+    const notADatabase =
+      code === SQLITE_NOTADB || cause instanceof SqliteNotADatabaseFailure;
     const rejectedHeader =
-      code === SQLITE_NOTADB || cause instanceof SqliteNotADatabaseFailure
-        ? await classifyRejectedHeader(request.snapshot_path)
+      notADatabase || code === SQLITE_CORRUPT
+        ? await classifyRejectedHeader(
+            request.snapshot_path,
+            notADatabase ? "unrecognized" : "malformed",
+          )
         : undefined;
     reply =
       cause instanceof SqliteColumnEvaluationFailure
