@@ -13,7 +13,7 @@ Detection reads the bytes, so the file name does not matter:
 | ----------------------- | ---------------------------------------------------------- | -------------------------------------------- |
 | `ogg-opus`              | `OggS` page whose first packet starts with `OpusHead`      | RFC 7845 Opus in Ogg                         |
 | `riff-xma2`             | `RIFF`…`WAVE` with `fmt ` tag `0x166` (`WAVE_FORMAT_XMA2`) | RIFF WAVE plus XMA2WAVEFORMATEX              |
-| `bink2`                 | `KB2` with revision `a`–`z` when present                  | Bink 2 leading header and frame-offset table |
+| `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
 The shortest recognized prefix ends at the RIFF format tag (22 bytes), the
