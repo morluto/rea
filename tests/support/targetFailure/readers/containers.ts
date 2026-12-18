@@ -139,6 +139,20 @@ const containerCases: readonly TargetFailureCase[] = [
     identity: false,
   },
   {
+    name: "systemd-journal-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      Buffer.concat([Buffer.from("LPKSHHRH", "latin1"), Buffer.alloc(32)]),
+    facts: {
+      format: "systemd-journal",
+      offset: 0,
+      field: "header",
+      available_bytes: 40,
+      required_bytes: 208,
+    },
+    identity: false,
+  },
+  {
     name: "uf2-conflicting-rewrite",
     kind: "malformed",
     bytes: conflictingUf2,

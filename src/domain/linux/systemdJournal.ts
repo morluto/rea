@@ -552,11 +552,14 @@ class JournalScanner {
   finish(): Result<JournalInventory, RegionDecodeFailure> {
     if (this.#refusal !== null) return err(this.#refusal);
     if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES)
-      return err(
-        failure(
-          `file is ${String(this.#fileBytes)} bytes, shorter than the ${String(JOURNAL_HEADER_MIN_BYTES)}-byte journal header`,
-        ),
-      );
+      return err({
+        kind: "truncated",
+        message: `file is ${String(this.#fileBytes)} bytes, shorter than the ${String(JOURNAL_HEADER_MIN_BYTES)}-byte journal header`,
+        extent: {
+          availableBytes: this.#fileBytes,
+          requiredBytes: JOURNAL_HEADER_MIN_BYTES,
+        },
+      });
     if (!hasJournalSignature(this.#headerBytes))
       return err(failure('file does not begin with the "LPKSHHRH" signature'));
     const header = this.#header;

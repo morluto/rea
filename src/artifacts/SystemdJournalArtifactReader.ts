@@ -113,7 +113,14 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
             undecodedContent: true,
           })
         : signatureSeen
-          ? truncatedInput("systemd-journal", failure.message)
+          ? truncatedInput("systemd-journal", failure.message, {
+              ...(failure.kind === "truncated"
+                ? { offset: 0, field: "header" }
+                : {}),
+              ...(failure.extent === undefined
+                ? {}
+                : { extent: failure.extent }),
+            })
           : malformedInput("systemd-journal", failure.message);
     const mapped = artifactParseFailure(cause, undefined);
     if (mapped instanceof ArtifactReaderFailure) return mapped;

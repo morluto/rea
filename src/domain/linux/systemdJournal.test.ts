@@ -76,6 +76,20 @@ describe("createJournalDecoder", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("reports a file shorter than the 208-byte header with its byte extent", () => {
+    for (const available of [8, 40, 207]) {
+      const bytes = Buffer.alloc(available);
+      MAGIC.copy(bytes, 0);
+      const result = decodeAll(bytes);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toMatchObject({
+        kind: "truncated",
+        extent: { availableBytes: available, requiredBytes: HEADER_SIZE },
+      });
+    }
+  });
+
   it("parses header facts and distinguishes boot_id from tail_entry_boot_id via compatible flags", () => {
     const legacy = decodeAll(makeJournalHeader({ compatibleFlags: 0 }));
     if (!legacy.ok) throw new Error(legacy.error.message);
