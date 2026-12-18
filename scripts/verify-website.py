@@ -102,6 +102,14 @@ def check_repository_links(root):
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url in checked_references(references, label, errors):
+            if url.hostname == "raw.githubusercontent.com":
+                match = re.fullmatch(r"/morluto/rea/(?:refs/heads/)?main(?:/(.*))?", url.path)
+                if match:
+                    file_path = match[1] or ""
+                    target = (root / unquote(file_path)).resolve()
+                    if not file_path or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
+                        errors.append(f"{label}: missing repository file: {reference}")
+                continue
             if url.hostname == "github.com":
                 match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
                 if not match:
