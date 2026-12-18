@@ -1,19 +1,19 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 import { parseBinaryTarget } from "../../application/BinaryTargetResolver.js";
 import { hasBinaryPlistHeaderPrefix } from "../../domain/apple/appleArchiveFormat.js";
 import { recognizeBoundedArtifactFormat } from "../../domain/artifactFormatRecognition.js";
 import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { parsePlistBinary } from "./plist.js";
 
 const shortHeader = Buffer.from("bplist", "latin1");
 
 const resolveShortHeader = async (bytes: Buffer) => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-bplist-short-"));
-  const path = join(directory, "short.bin");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile(
+    "rea-bplist-short-",
+    "short.bin",
+    bytes,
+  );
   return parseBinaryTarget(path);
 };
 
@@ -45,11 +45,14 @@ it("reports a cut binary plist header as truncated", () => {
   const parsed = parsePlistBinary(shortHeader);
   expect(parsed.ok).toBe(false);
   if (parsed.ok) return;
-  expect(parsed.error.cause).toMatchObject({
+  expect(parsed.error).toMatchObject({
     failure: {
       kind: "truncated",
       format: "plist",
-      detail: "binary plist trailer is truncated",
+      detail: "binary plist header is truncated",
+      field: "header",
+      offset: 0,
+      extent: { availableBytes: 6, requiredBytes: 8 },
     },
   });
 });
