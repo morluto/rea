@@ -828,6 +828,7 @@
 * **website:** reject truncated social cards with valid PNG dimensions ([#20954](https://github.com/morluto/rea/issues/20954)) ([0abe1aa](https://github.com/morluto/rea/commit/0abe1aa99e442042bbff8443511dc5b6ee0c2bd1))
 * **website:** release HTTP error responses during external link audits ([#21040](https://github.com/morluto/rea/issues/21040)) ([1067fe3](https://github.com/morluto/rea/commit/1067fe3416fca462975c9c603b2069a84b476db4))
 * **website:** replace an existing root direction when rendering RTL editions ([#20970](https://github.com/morluto/rea/issues/20970)) ([1c23b5d](https://github.com/morluto/rea/commit/1c23b5d0eb24ad48d63e4c816b70e479183be721))
+* **website:** report example ZIP and source I/O failures alongside stale files ([#21034](https://github.com/morluto/rea/issues/21034)) ([0e9a0a2](https://github.com/morluto/rea/commit/0e9a0a2472333e8365e284eb59dd2c468d5c900c))
 * **website:** report missing download sources without aborting website verification ([#20942](https://github.com/morluto/rea/issues/20942)) ([94640e8](https://github.com/morluto/rea/commit/94640e8438ad1365d2f4b511e6ff4fc00ee8423c))
 * **website:** report unreadable HTML and robots files without stopping verification ([#21003](https://github.com/morluto/rea/issues/21003)) ([3ea4a2e](https://github.com/morluto/rea/commit/3ea4a2eef36e55476c324fb8861c2d760ba91f18))
 * **website:** reserve generated Markdown heading anchors ([#15805](https://github.com/morluto/rea/issues/15805)) ([4a5d451](https://github.com/morluto/rea/commit/4a5d4514694bc8ce94233355277b1f636a96ad71))
