@@ -73,7 +73,7 @@ export const registerInventoryCommands = (
       description:
         "Extract all or selected regular artifact contents safely; DMG extraction is unavailable",
       sessionTarget: artifactTarget,
-      jsonText: ["artifact_limits"],
+      jsonText: ["artifact_limits", "jar_class"],
       fields: {
         ...artifactFields,
         occurrence_ids: {

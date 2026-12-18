@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
+  artifactExtractionResultSchema,
   artifactInventoryResultSchema,
   artifactRootOccurrence,
   type ArtifactInventoryResult,
@@ -179,5 +180,108 @@ cliTest(
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
     }
+  },
+);
+
+cliTest(
+  "extracts the effective stored JAR class by Java release through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-effective-class-");
+    const path = join(root, "releases.jar");
+    const eligible = "META-INF/versions/11/app/Main.class";
+    await writeFile(
+      path,
+      zipArchive([
+        {
+          name: "META-INF/MANIFEST.MF",
+          data: "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n",
+        },
+        { name: "app/Main.class", data: "base" },
+        { name: eligible, data: "effective" },
+        { name: "META-INF/versions/17/app/Main.class", data: "future" },
+        { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
+      ]),
+    );
+    const { call } = await connectLocalToolsMcp();
+    expect((await call("open_binary", { path })).isError).toBeFalsy();
+    for (const { release, entry, data } of [
+      { release: 8, entry: "app/Main.class", data: "base" },
+      { release: 16, entry: eligible, data: "effective" },
+    ]) {
+      const selection = { internal_name: "app/Main", java_release: release };
+      const output = join(root, `cli-${release}`);
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--jar-class",
+          JSON.stringify(selection),
+          "--output-root",
+          output,
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const cliResult = artifactExtractionResultSchema.parse(
+        parseEvidence(result.json).normalized_result,
+      );
+      expect(cliResult.artifacts).toEqual([
+        expect.objectContaining({
+          relative_path: entry,
+          sha256: createHash("sha256").update(data).digest("hex"),
+        }),
+      ]);
+      expect(await readFile(join(output, entry), "utf8")).toBe(data);
+      const mcpOutput = join(root, `mcp-${release}`);
+      const mcp = await call("extract_artifact", {
+        jar_class: selection,
+        output_root: mcpOutput,
+      });
+      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+      const mcpResult = artifactExtractionResultSchema.parse(
+        parseEvidence(mcp.structuredContent).normalized_result,
+      );
+      expect(mcpResult.artifacts).toEqual(cliResult.artifacts);
+      expect(mcpResult.extraction_manifest.selected_occurrence_ids).toEqual(
+        cliResult.extraction_manifest.selected_occurrence_ids,
+      );
+      expect(await readFile(join(mcpOutput, entry), "utf8")).toBe(data);
+    }
+  },
+);
+
+cliTest(
+  "refuses selection when case-distinct manifest names make release selection ambiguous",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-jvm-unknown-effective-class-",
+    );
+    const path = join(root, "ambiguous.jar");
+    const output = join(root, "output");
+    await writeFile(
+      path,
+      zipArchive([
+        { name: "META-INF/MANIFEST.MF", data: "Multi-Release: true\n\n" },
+        { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
+        { name: "app/Main.class", data: "base" },
+        { name: "META-INF/versions/11/app/Main.class", data: "versioned" },
+      ]),
+    );
+    const result = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--jar-class",
+        '{"internal_name":"app/Main","java_release":11}',
+        "--output-root",
+        output,
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout + result.stderr).toContain(
+      "manifest decision is unresolved",
+    );
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

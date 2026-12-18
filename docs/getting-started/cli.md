@@ -522,6 +522,16 @@ pass it to `extract-artifact --occurrence-id`. A base class and an entry under
 extracted class file. Ask your agent to do this when the inventory has several
 versions or a nested archive.
 
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+Use the returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
 overlap and archive expansion checks. The native streaming decoder keeps the

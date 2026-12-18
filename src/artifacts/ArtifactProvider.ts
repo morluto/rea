@@ -459,6 +459,9 @@ class ArtifactClient implements AnalysisClient {
             ...(parsed.occurrence_ids === undefined
               ? {}
               : { occurrenceIds: parsed.occurrence_ids }),
+            ...(parsed.jar_class === undefined
+              ? {}
+              : { jarClass: parsed.jar_class }),
             environment: this.environment,
             asarHeaderAdmission: runtimeAsarHeaderAdmission(
               this.environment,
