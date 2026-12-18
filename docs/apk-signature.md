@@ -72,7 +72,7 @@ facts; each read checks its parent subject, and new file inspections read again.
 
 With `detail` omitted, the CLI returns complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and a retained summary otherwise. Pass `--detail complete` to require complete
+and a retained summary or delivery note otherwise. Pass `--detail complete` to require complete
 delivery. A compact one-shot response with a selected page requires a complete
 Evidence export:
 
