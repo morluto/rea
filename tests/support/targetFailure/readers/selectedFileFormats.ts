@@ -333,6 +333,28 @@ export default targetFailureReaders([
         },
         identity: false,
       },
+      {
+        name: "safetensors-header-cut-short",
+        kind: "truncated",
+        bytes: () => {
+          const header = Buffer.from(
+            JSON.stringify({
+              weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+            }).padEnd(64, " "),
+          );
+          const length = Buffer.alloc(8);
+          length.writeBigUInt64LE(BigInt(header.length));
+          return Buffer.concat([length, header]).subarray(0, 20);
+        },
+        facts: {
+          format: "model",
+          offset: 0,
+          field: "header",
+          available_bytes: 20,
+          required_bytes: 72,
+        },
+        identity: false,
+      },
     ],
   },
   {

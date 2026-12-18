@@ -19,6 +19,19 @@ value. A file that begins with the `GGUF` magic but ends before the fixed
 `details.required_bytes: 24`. An unsupported version in a file of at least 8
 bytes is still reported as `unsupported`.
 
+Once the opening JSON brace identifies a safetensors header, a declared header
+extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
+`details.offset: 0`, `details.field: "header"`, `details.available_bytes`
+(the file size) and `details.required_bytes` (the eight-byte length prefix plus
+the declared header length). A declared JSON header that fits the file while a
+tensor's declared `data_offsets` end extends past it fails the same way with
+`details.offset` at the start of the tensor data section, `details.field` as
+`tensors.<name>.data_offsets`, `details.available_bytes` from that section start
+to the file end and `details.required_bytes` as the declared end offset. A
+declared length or offset that exceeds exact host offset precision, or bytes
+without the opening brace after the length prefix, remain `malformed` or
+`unrecognized` as appropriate.
+
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
 rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
