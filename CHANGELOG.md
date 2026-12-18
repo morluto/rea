@@ -236,6 +236,8 @@
 
 - Keep authored HTML templates out of website translation requirements, including messages from scripts inside templates. [#21109](https://github.com/morluto/rea/pull/21109). Thanks @XiaoBinGan.
 
+- Preserve self-closing text tags and literal examples when building website translations. [#21194](https://github.com/morluto/rea/pull/21194). Thanks @XiaoBinGan.
+
 - Report incomplete zlib streams in compressed Flash SWF files as truncated. [#20870](https://github.com/morluto/rea/pull/20870). Thanks @2SinceJuly.
 
 - Report the location and available and required byte counts for truncated Erlang BEAM headers and forms. [#21185](https://github.com/morluto/rea/pull/21185). Thanks @2SinceJuly.

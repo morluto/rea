@@ -15,10 +15,12 @@ from urllib.parse import quote, unquote, urlunsplit
 
 import polib
 
+from website import ElementContext, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES
 from website_references import local_reference, reference_attributes
 
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
 PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
 PROTECTED = {"code", "kbd", "pre", "script", "style", "svg", "math"}
@@ -135,13 +137,15 @@ def language_markup(root, relative, code="en", available=None, suggestions=None,
 class Node:
     """Keep exact source spans so translating prose cannot reserialize code blocks."""
 
-    def __init__(self, tag, attrs, start, open_end, line, *, parent=None):
+    def __init__(self, tag, attrs, start, open_end, line, *, parent=None, namespace="html"):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
         self.attribute_spans = None
         self.children = []
         self.parent = parent
-        self.in_template = tag == "template" or (parent is not None and parent.in_template)
+        self.in_template = (tag == "template" and namespace == "html") or (
+            parent is not None and parent.in_template
+        )
 
 
 class Document(HTMLParser):
@@ -157,6 +161,7 @@ class Document(HTMLParser):
         self.root = Node("document", [], 0, 0, 1)
         self.root.end = self.root.end_start = len(source)
         self.stack, self.nodes = [self.root], []
+        self.elements = ElementContext()
         self.feed(source)
         self.close()
         if len(self.stack) != 1:
@@ -167,9 +172,14 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
+        self._start_tag(tag, attrs, self_closing=False)
+
+    def _start_tag(self, tag, attrs, *, self_closing):
+        namespace = self.elements.start(tag, attrs, self_closing)
         start = self.position()
         raw = self.get_starttag_text()
-        node = Node(tag, attrs, start, start + len(raw), self.getpos()[0], parent=self.stack[-1])
+        node = Node(tag, attrs, start, start + len(raw), self.getpos()[0],
+                    parent=self.stack[-1], namespace=namespace)
         if self.track_attribute_spans and attrs:
             node.attribute_spans = {}
             cursor = tagfind_tolerant.match(raw, 1).end()
@@ -190,17 +200,25 @@ class Document(HTMLParser):
                     )
         node.parent.children.append(node)
         self.nodes.append(node)
-        if tag not in VOID:
+        if namespace != "html" or tag not in VOID:
             self.stack.append(node)
+        return namespace
 
     def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-        if tag not in VOID and tag != "template":
-            self.stack.pop()
+        namespace = self._start_tag(tag, attrs, self_closing=True)
+        if namespace == "html":
+            if tag in VOID or tag == "template":
+                return
+            if tag in TEXT_ELEMENTS:
+                self.set_cdata_mode(tag)
+                return
+            self.elements.end(tag)
+        self.stack.pop()
 
     def handle_endtag(self, tag):
         if len(self.stack) < 2 or self.stack[-1].tag != tag:
             raise ValueError(f"Unbalanced HTML at line {self.getpos()[0]}: </{tag}>")
+        self.elements.end(tag)
         node = self.stack.pop()
         node.end_start = self.position()
         node.end = self.source.index(">", node.end_start) + 1
@@ -294,7 +312,7 @@ def document_prose_units(document, path):
         return "page:" + path
 
     def visit(node):
-        if skipped(node) or node.tag in {"head", "document"}:
+        if skipped(node) or node.tag in HTML_RAW_TEXT or node.tag in {"head", "document"}:
             if node.tag == "document":
                 for child in node.children:
                     if isinstance(child, Node):
