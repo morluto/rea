@@ -11,6 +11,7 @@ import {
   selectedProviderSettings,
   settingAffectsProbe,
 } from "./doctorRuntime.js";
+import { doctorHealthy } from "./application/DoctorScope.js";
 import { DOCTOR_PROVIDER_IDS } from "./domain/doctorProviderIds.js";
 import { providerRegistrationEnvironment } from "./application/SetupRegistrationEnvironment.js";
 import { createTestTempDirectory } from "../tests/fixtures/temporaryDirectory.js";
@@ -561,6 +562,48 @@ it("shares one parsed IDA registration between timeout-budget and doctor project
       available: true,
       checks: [{ name: "registration", ok: true }],
     });
+  } finally {
+    await host.close?.();
+  }
+});
+
+test("leaves headless engine availability unknown after checking the installed files", async () => {
+  expect(DOCTOR_PROVIDER_IDS).toContain("binary-ninja-headless");
+  const root = await createTestTempDirectory("rea-binary-ninja-config-");
+  const api = join(root, "python", "binaryninja");
+  await mkdir(api, { recursive: true });
+  await writeFile(join(api, "__init__.py"), "");
+  const host = createSystemDoctorHost({
+    BINARY_NINJA_INSTALL_DIR: root,
+    REA_BINARY_NINJA_PYTHON: process.execPath,
+  });
+  try {
+    const inspections = await host.providerInspections?.([]);
+    const inspection = inspections?.find(
+      ({ id }) => id === "binary-ninja-headless",
+    );
+    expect(inspection).toMatchObject({
+      configured: true,
+      available: null,
+      providerVersion: null,
+      checks: [
+        {
+          name: "installation",
+          ok: true,
+          details: { engine_probed: false, license_verified: false },
+        },
+      ],
+    });
+    if (inspection === undefined)
+      throw new Error("Expected an installation inspection");
+    expect(
+      doctorHealthy([], {
+        hopperAvailable: false,
+        hopperConfigured: false,
+        providerInspections: [inspection],
+      }),
+    ).toBe(false);
+    expect(providerRegistrationEnvironment([inspection])).toEqual({});
   } finally {
     await host.close?.();
   }

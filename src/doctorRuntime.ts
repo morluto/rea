@@ -28,6 +28,11 @@ import {
   inspectKunaProvider,
   kunaSettingAffectsProbe,
 } from "./kuna/KunaDoctor.js";
+import {
+  BINARY_NINJA_DOCTOR_SETTINGS,
+  binaryNinjaHeadlessConfigured,
+  inspectBinaryNinjaHeadlessProvider,
+} from "./binaryNinjaHeadless/BinaryNinjaHeadlessDoctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
 import {
@@ -237,6 +242,7 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ida: IDA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
+  "binary-ninja-headless": BINARY_NINJA_DOCTOR_SETTINGS,
 };
 
 export const settingAffectsProbe = (
@@ -301,6 +307,8 @@ const providerConfigurationPresent = (
   id: string,
   environment: Readonly<NodeJS.ProcessEnv>,
 ): boolean => {
+  if (id === "binary-ninja-headless")
+    return binaryNinjaHeadlessConfigured(environment);
   const key = PROVIDER_CONFIGURATION_KEYS[id];
   const value = key === undefined ? undefined : environment[key];
   return value !== undefined && (id !== "kuna" || value.length > 0);
@@ -632,6 +640,14 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
+      const binaryNinja =
+        unresolvedProvider(
+          "binary-ninja-headless",
+          unresolved,
+          inspectionEnvironment,
+          platform,
+        ) ??
+        inspectBinaryNinjaHeadlessProvider(inspectionEnvironment, platform);
       const inspections = await settleConcurrent([
         ghidraUnresolved !== undefined
           ? Promise.resolve(ghidraUnresolved)
@@ -680,7 +696,7 @@ export const createSystemDoctorHost = (
               }),
             ),
       ]);
-      return inspections.map((inspection) =>
+      return [...inspections, binaryNinja].map((inspection) =>
         providerSettingOrigins(
           inspection,
           inspectionEnvironment,
