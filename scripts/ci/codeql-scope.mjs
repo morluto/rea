@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { matchesGlob } from "node:path";
+import { extname, matchesGlob } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** @type {readonly import("./codeql-scope.d.mts").CodeqlLanguage[]} */
 export const CODEQL_LANGUAGES = ["javascript-typescript", "python", "actions"];
+
+const PROSE_EXTENSIONS = new Set([".md", ".mermaid", ".csv"]);
 
 const EXCLUDED_PATTERNS = [
   "tests/**",
@@ -15,9 +17,6 @@ const EXCLUDED_PATTERNS = [
   "**/*.fixture.*",
   "**/test_*.py",
   "**/*_test.py",
-  "**/*.md",
-  "**/*.mermaid",
-  "**/*.csv",
   "licenses/**",
   "LICENSE",
   ".git-blame-ignore-revs",
@@ -29,19 +28,10 @@ const EXCLUDED_PATTERNS = [
   "**/*.{go,sol,rs}",
 ];
 
-const visibleHiddenPath = (file) =>
-  file
-    .split("/")
-    .map((segment) => (segment.startsWith(".") ? `_${segment}` : segment))
-    .join("/");
-
 const isExcludedFromCodeql = (file) =>
   !file.startsWith("docs/.vitepress/") &&
-  EXCLUDED_PATTERNS.some(
-    (pattern) =>
-      matchesGlob(file, pattern) ||
-      matchesGlob(visibleHiddenPath(file), pattern),
-  );
+  (PROSE_EXTENSIONS.has(extname(file)) ||
+    EXCLUDED_PATTERNS.some((pattern) => matchesGlob(file, pattern)));
 
 const isActionsInput = (file) =>
   /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(file) ||

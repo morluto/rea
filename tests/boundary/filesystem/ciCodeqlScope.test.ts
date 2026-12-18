@@ -331,12 +331,24 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
   ).toMatchObject({ run: true, languages: CODEQL_LANGUAGES });
 });
 
-it("excludes prose inside hidden directories from CodeQL language selection", () => {
+it("excludes hidden-directory prose while retaining CodeQL coverage for code", () => {
   expect(
-    selectPr([".agents/skills/reverse-engineer-anything/SKILL.md"]),
+    selectPr([
+      ".agents/skills/reverse-engineer-anything/SKILL.md",
+      ".github/pull_request_template.md",
+      ".agents/notes/flow.mermaid",
+      ".agents/notes/values.csv",
+    ]),
   ).toMatchObject({ run: false, languages: [] });
-  expect(selectPr([".github/pull_request_template.md"])).toMatchObject({
-    run: false,
-    languages: [],
+  expect(
+    selectPr([
+      ".agents/helper.ts",
+      ".agents/helper.py",
+      ".github/workflows/check.yml",
+    ]),
+  ).toMatchObject({ run: true, languages: CODEQL_LANGUAGES });
+  expect(selectPr(["docs/.vitepress/README.md"])).toMatchObject({
+    run: true,
+    languages: ["javascript-typescript"],
   });
 });
