@@ -875,6 +875,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertEqual(WEBSITE.main(), 1)
                     self.assertIn("untranslated/fuzzy", error.getvalue())
 
+                french_path = locales / "fr/messages.po"
+                french = polib.pofile(french_path, encoding="utf-8")
+                french.append(polib.POEntry(msgctxt="page", msgid="Stale"))
+                french.save(french_path)
+                with (
+                    patch.object(sys, "argv", ["website.py", "translations", "check", "--strict"]),
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(WEBSITE.main(), 1)
+                    self.assertIn("Translation sources changed:", error.getvalue())
+                    self.assertIn("messages.po", error.getvalue())
+                    self.assertNotIn("untranslated/fuzzy", error.getvalue())
+
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
             with (
