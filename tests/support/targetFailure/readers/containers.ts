@@ -7,6 +7,7 @@ import {
   uf2File,
   uf2Image,
 } from "../../../../src/domain/firmware/uf2.fixture.js";
+import { buildUnityFs } from "../../../fixtures/unityfs.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
 const zipMemberPastEof = (): Buffer => {
@@ -92,6 +93,19 @@ const containerCases: readonly TargetFailureCase[] = [
       format: "intel-hex",
       reason:
         "Intel HEX is malformed: line 4: record type 00 checksum 0xc4 does not match computed 0xc3",
+    },
+    identity: false,
+  },
+  {
+    name: "unityfs-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildUnityFs([{ path: "data", data: "x" }]).subarray(0, 20),
+    facts: {
+      format: "unityfs",
+      offset: 0,
+      field: "header",
+      available_bytes: 20,
+      required_bytes: 41,
     },
     identity: false,
   },
