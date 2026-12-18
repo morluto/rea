@@ -1,4 +1,4 @@
-"""Exercise site verification when authored files cannot be read as UTF-8."""
+"""Exercise website verification and publication with incomplete authored inputs."""
 
 import importlib.util
 from pathlib import Path
@@ -88,6 +88,22 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                                     (["fr/"], True), (["", "fr/", "fr/"], True), (["", "de/"], True)):
                 with self.subTest(routes=routes):
                     self.assertEqual(check(routes), invalid)
+
+
+    def test_incomplete_sharing_metadata_names_the_page_and_field(self):
+        prepare = load_script("prepare-website")
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<html lang="en"><head><meta property="og:image" content="preview.png">'
+                '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+                '<meta property="og:title" content="Guide"></head></html>',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, r"guides/demo/index.html: incomplete sharing metadata: og:type"):
+                prepare.prepare_search_images(site)
 
 
 if __name__ == "__main__":
