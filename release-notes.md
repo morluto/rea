@@ -1863,6 +1863,7 @@
 * **guided-workflows:** compare list and render results across CLI and stdio MCP ([#20604](https://github.com/morluto/rea/issues/20604)) ([42142cb](https://github.com/morluto/rea/commit/42142cb794b6f8b3d9ab90e522a06a375983daf6))
 * **hardening:** compare ELF hardening across CLI and MCP ([#20627](https://github.com/morluto/rea/issues/20627)) ([30aee04](https://github.com/morluto/rea/commit/30aee0419ac724a218b8c3450980a7a9f4f89e95))
 * **hermes:** share YAML registration fixtures ([#19350](https://github.com/morluto/rea/issues/19350)) ([854efa5](https://github.com/morluto/rea/commit/854efa5734ffd2cc958bdfa88d712cd95e0910e4))
+* **hopper:** exercise retained CLI cleanup without waiting for a missing socket ([#20678](https://github.com/morluto/rea/issues/20678)) ([126204b](https://github.com/morluto/rea/commit/126204b9e49e05c3fe899663535faac1287bc0f8))
 * **hopper:** stop the oversized-frame fixture at the refusal boundary ([#19404](https://github.com/morluto/rea/issues/19404)) ([c8f4907](https://github.com/morluto/rea/commit/c8f4907d50d0e43449f8d3d52f005447d8191f27))
 * **http3:** verify reset and partial-response capture semantics ([#4924](https://github.com/morluto/rea/issues/4924)) ([6fc8ab1](https://github.com/morluto/rea/commit/6fc8ab1a35951e130899a44946f8c85bbce93f17))
 * **ida:** share Windows fixture cleanup ([4e1766f](https://github.com/morluto/rea/commit/4e1766f4030d3123277710ff3809410a81237570))
