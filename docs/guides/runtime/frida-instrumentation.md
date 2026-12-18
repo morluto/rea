@@ -16,7 +16,29 @@ exits can shift rows between pages.
 
 `instrument-with-frida --json` returns the Evidence record directly, matching MCP; the session cleanup observation is at `normalized_result.cleanup_error`. If final provider cleanup fails or cancellation arrives during it, the typed error retains completed Evidence in `details.partial_observation`. Discovery commands retain their device or process report in the same field.
 
-For state and capture-coverage checks, pass `{"session_id":"SESSION_ID","detail":"summary"}` to `frida_session_status`. Each call reads the observed session state and retains the complete observation. The reply is an `inspect_analysis_view` Evidence summary with the session identity, state, scripts, `messages_retained`, and `messages_truncated`; message payloads remain in its `parent_evidence_id`. The count covers retained queued messages, not every target event. Omitted `detail` or `detail=complete` preserves the existing complete reply.
+For state and capture-coverage checks, pass `{"session_id":"SESSION_ID","detail":"summary"}` to `frida_session_status`. Each call reads the observed session state and retains the complete observation. The reply is an `inspect_analysis_view` Evidence summary with the session identity, state, scripts, `messages_retained`, and `messages_truncated`; message payloads remain in its `parent_evidence_id`. The count covers retained queued messages, not every target event.
+
+The `detail` choice controls delivery only, not how much state is observed:
+
+- `summary` retains the complete observation and returns the summary above.
+- `complete` always returns the complete observation inline, including its
+  message payloads. It can exceed the client's result budget.
+- Omitted returns the complete observation inline when it fits the
+  [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+  and the retained summary otherwise. Over budget, the reply is
+  `{"summary": ..., "delivery": ...}` when the retained summary fits the budget
+  and can be retained; `summary` is the same summary view, `delivery.next` is
+  the `inspect_analysis_view` call that pages the complete observation, and
+  `delivery` also reports `evidence_id`, `budget_bytes` and `complete_bytes`.
+  If the summary itself exceeds the budget or cannot be retained, MCP returns
+  a `resource_constraint` error instead; `details.reported_limits.agent_budget`
+  carries the same `next` paging call and the complete observation remains
+  retained.
+
+The status is historical: paging or exporting its retained Evidence does not
+query the live session again. Call `frida_session_status` again for current
+state, and export the complete parent before the server closes if its message
+payloads must survive the session.
 
 When `state` is `detached`, the reply includes `detachment.reason`, Frida's reason for the detach: `application-requested`, `process-replaced`, `process-terminated`, `connection-terminated`, or `device-lost`. It is `unobserved` when the session was detached but Frida delivered no reason. When the target crashed, `detachment.crash_summary` carries Frida's one-line crash summary. A detached session refuses new scripts and resumes; read its remaining messages with `frida_session_status`, then release it with `close_frida_session`.
 
