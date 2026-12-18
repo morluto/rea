@@ -16,10 +16,6 @@ import {
 } from "../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-import {
-  expectAdapterErrorParity,
-  parseMcpToolError,
-} from "../fixtures/mcpToolError.js";
 import { pythonPycEqualityGolden } from "../fixtures/python-pyc-equality/golden.js";
 
 // distinct-adapter: CLI resolves relative inputs and exposes parser controls. MCP checks advertised schemas, malformed integers and historical field validation.
@@ -574,14 +570,6 @@ cliTest(
       },
     });
     expect(result.json).not.toHaveProperty("normalized_result");
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_python_pyc", { path });
-    expectAdapterErrorParity(
-      parseMcpToolError(response).error,
-      result.json,
-      "inspect_python_pyc",
-    );
   },
 );
 

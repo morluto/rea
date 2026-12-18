@@ -201,10 +201,11 @@ Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
 against the string budget. Magics outside the pinned identity table, trailing
-marshal bytes, and a non-code top-level object are typed failures. A file that
-ends inside the 4-byte magic or before the 16-byte CPython 3.7+ header is a
-typed `truncated` failure with `details.offset`, `details.field`,
-`details.available_bytes`, and `details.required_bytes`. A recognized magic
+marshal bytes, and a non-code top-level object are typed failures. If a file ends
+before the 4-byte magic or the 16-byte CPython 3.7+ header is complete, the reader
+reports `truncated` with `details.offset`, `details.field`,
+`details.available_bytes`, and `details.required_bytes`. A wrong CR or LF byte
+in the magic yields `malformed` even when the header is short. A recognized magic
 with no pinned marshal code layout is a typed unsupported failure too: the
 header is qualified from its packed 16-byte fields, but no code object is
 reported and the result is never partial success.

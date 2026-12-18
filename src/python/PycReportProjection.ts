@@ -11,11 +11,7 @@ import {
   type PythonPycCodeObject,
   type PythonPycConst,
 } from "../domain/python/pythonPyc.js";
-import {
-  malformedInput,
-  truncatedInput,
-  unsupportedInput,
-} from "../domain/parseFailure.js";
+import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { PYTHON_PYC_FORMAT } from "./PythonPyc.errors.js";
 
@@ -52,20 +48,6 @@ export const malformed = (message: string): never => {
 
 export const unsupported = (message: string): never => {
   throw unsupportedInput(PYTHON_PYC_FORMAT, message);
-};
-
-export const truncated = (
-  message: string,
-  site: {
-    readonly offset: number;
-    readonly field: string;
-    readonly extent: {
-      readonly availableBytes: number;
-      readonly requiredBytes: number;
-    };
-  },
-): never => {
-  throw truncatedInput(PYTHON_PYC_FORMAT, message, site);
 };
 
 export type PythonPycWork = {

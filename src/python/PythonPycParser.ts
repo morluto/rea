@@ -17,6 +17,7 @@ import {
   type PythonPycConst,
 } from "../domain/python/pythonPyc.js";
 import { Budget } from "../domain/budget.js";
+import { truncatedInput } from "../domain/parseFailure.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { PYTHON_PYC_FORMAT, pythonPycLimit } from "./PythonPyc.errors.js";
 import { pythonPycBytecodeIdentity } from "./PythonPycBytecodeEquality.js";
@@ -30,7 +31,6 @@ import {
   parseMarshalFloat,
   sha256,
   summarizeConst,
-  truncated,
   unsupported,
   type CodeNode,
   type MarshalValue,
@@ -137,11 +137,18 @@ export const parsePythonPyc = (
     malformed("Selected artifact length disagrees with the retained bytes.");
   const prefix = observePythonBytecodePrefix(bytes);
   if (prefix.state === "incomplete")
-    return truncated("Selected file is shorter than a pyc magic.", {
-      offset: 0,
-      field: "magic",
-      extent: { availableBytes: bytes.length, requiredBytes: 4 },
-    });
+    throw truncatedInput(
+      PYTHON_PYC_FORMAT,
+      "Selected file is shorter than a pyc magic.",
+      {
+        offset: 0,
+        field: "magic",
+        extent: {
+          availableBytes: prefix.prefix.byteLength,
+          requiredBytes: prefix.requiredBytes,
+        },
+      },
+    );
   if (prefix.state === "invalid-crlf")
     return malformed(
       "Pyc magic is not a little-endian integer followed by CR LF.",
@@ -153,7 +160,8 @@ export const parsePythonPyc = (
       `Pyc magic ${magic} uses an unsupported ${identity.headerBytes}-byte CPython header.`,
     );
   if (bytes.length < PYTHON_PYC_HEADER_BYTES)
-    truncated(
+    throw truncatedInput(
+      PYTHON_PYC_FORMAT,
       "Selected file is shorter than a 16-byte CPython 3.7+ pyc header.",
       {
         offset: 0,

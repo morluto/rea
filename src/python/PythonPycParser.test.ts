@@ -442,17 +442,22 @@ it("reports a short unknown header before unsupported magic, and bad CR LF befor
       }),
     }),
   );
-  const badTrailer = Buffer.from(unknown);
-  badTrailer[3] = 0;
-  expect(() => parse(badTrailer)).toThrow(
-    expect.objectContaining({
-      kind: "malformed",
-      message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
-    }),
-  );
+  const badCarriageReturn = Buffer.from(unknown.subarray(0, 3));
+  badCarriageReturn[2] = 0;
+  const badLineFeed = Buffer.from(unknown);
+  badLineFeed[3] = 0;
+  for (const badTrailer of [badCarriageReturn, badLineFeed]) {
+    expect(() => parse(badTrailer)).toThrow(
+      expect.objectContaining({
+        kind: "malformed",
+        message: expect.stringMatching(/magic.*little.endian.*CR LF/iu),
+      }),
+    );
+  }
 });
 
 it.each([
+  { available: 0, field: "magic", required: 4 },
   { available: 1, field: "magic", required: 4 },
   { available: 2, field: "magic", required: 4 },
   { available: 3, field: "magic", required: 4 },

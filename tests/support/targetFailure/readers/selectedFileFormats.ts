@@ -163,6 +163,13 @@ export default targetFailureReaders([
         identity: true,
       },
       {
+        name: "pyc-invalid-carriage-return",
+        kind: "malformed",
+        bytes: () => Buffer.from([0xcb, 0x0d, 0x00]),
+        facts: { format: "python-pyc" },
+        identity: true,
+      },
+      {
         name: "pyc-header-cut-short",
         kind: "truncated",
         bytes: () => pythonPycFixture("py311").subarray(0, 8),
