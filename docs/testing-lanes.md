@@ -274,7 +274,12 @@ For a native arm64 check, manually run **Real Android metadata bridge** with
 `npm run verify:android` with the same JDK and verified fixtures. Windows 11
 arm64 runs the built-in APK signature inspection tests through the CLI and
 MCP. Those tests exercise a portable reader without starting a JADX process.
-The optional checks install locked npm dependencies on the arm64 runners.
+
+For x64, select `verify_x64` in the same workflow. Linux and Windows Server
+run `npm run verify:android` against the pinned APK and engine. The Windows
+job uses the matching native controls built and verified from the same
+revision on Linux. Both options install locked npm dependencies only on
+the selected architectures. Leave both off for the metadata checks alone.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
