@@ -538,12 +538,26 @@ it("rejects truncated, overlapping, and out-of-range vendor ramdisk rows", () =>
       input,
     );
   const overlap = Buffer.from(image);
-  const short = rows(image.subarray(0, table.offset + table.size - 1));
+  const shortBytes = image.subarray(
+    table.offset,
+    table.offset + table.size - 1,
+  );
+  const short = parseVendorRamdiskTable(shortBytes, {
+    ...input,
+    tableOffset: table.offset,
+  });
   if (short.ok) throw new Error("Expected a truncated ramdisk table");
   expect(short.error).toMatchObject({
     kind: "truncated",
-    failure: { field: "vendor ramdisk table" },
+    failure: {
+      field: "vendor ramdisk table",
+      offset: table.offset,
+      extent: { availableBytes: shortBytes.length, requiredBytes: table.size },
+    },
   });
+  const unlocated = parseVendorRamdiskTable(shortBytes, input);
+  if (unlocated.ok) throw new Error("Expected a truncated ramdisk table");
+  expect(unlocated.error.failure).not.toHaveProperty("offset");
   overlap.writeUInt32LE(0, table.offset + entrySize + 4);
   const overlapped = rows(overlap);
   expect(overlapped.ok).toBe(false);

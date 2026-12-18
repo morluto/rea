@@ -164,33 +164,26 @@ export const ANDROID_BOOT_FIXED_LIMITS: ReadonlyMap<
   [VENDOR_RAMDISK_ENTRY_SIZE_LIMIT.name, VENDOR_RAMDISK_ENTRY_SIZE_LIMIT],
 ]);
 
-const truncatedHeader = (
+const requireExtent = (
   availableBytes: number,
   requiredBytes: number,
-): never => {
-  throw truncatedInput(
-    ANDROID_BOOT_FORMAT,
-    `header is truncated: ${availableBytes} bytes available, at least ${requiredBytes} required`,
-    {
-      offset: 0,
-      field: "header",
-      extent: { availableBytes, requiredBytes },
-    },
-  );
-};
-
-const requireBytes = (buffer: Buffer, length: number, what: string): void => {
-  if (buffer.length < length)
+  field: string,
+  offset?: number,
+): void => {
+  if (availableBytes < requiredBytes)
     throw truncatedInput(
       ANDROID_BOOT_FORMAT,
-      `${what} is truncated: ${buffer.length} bytes available, at least ${length} required`,
+      `${field} is truncated: ${availableBytes} bytes available, at least ${requiredBytes} required`,
       {
-        offset: 0,
-        field: what,
-        extent: { availableBytes: buffer.length, requiredBytes: length },
+        ...(offset === undefined ? {} : { offset }),
+        field,
+        extent: { availableBytes, requiredBytes },
       },
     );
 };
+
+const requireBytes = (buffer: Buffer, length: number, field: string): void =>
+  requireExtent(buffer.length, length, field, 0);
 
 const littleEndianBootReader = createBinaryReaderCache(
   true,
@@ -577,7 +570,7 @@ const parseLegacyBoot = (
           structSize,
           pageSize,
         );
-  if (fileSize < headerSize) truncatedHeader(fileSize, headerSize);
+  requireExtent(fileSize, headerSize, "header", 0);
   const limitations = baseLimitations("boot");
   if (headerVersion > 0 && headerSize > structSize)
     limitations.push(
@@ -652,7 +645,7 @@ const parseModernBoot = (
     structSize,
     BOOT_V3_PAGE_SIZE,
   );
-  if (fileSize < headerSize) truncatedHeader(fileSize, headerSize);
+  requireExtent(fileSize, headerSize, "header", 0);
   const limitations = baseLimitations("boot");
   if (headerSize > structSize)
     limitations.push(
@@ -773,7 +766,7 @@ const parseVendorHeader = (
   const tagsAddr = u32(prefix, 2076);
   const name = decodeField(prefix.subarray(2080, 2080 + NAME_SIZE));
   const headerSize = requireHeaderSize(u32(prefix, 2096), structSize);
-  if (fileSize < headerSize) truncatedHeader(fileSize, headerSize);
+  requireExtent(fileSize, headerSize, "header", 0);
   if (headerSize > MAX_VENDOR_HEADER_SIZE) {
     capacityError(
       `header_size ${headerSize} exceeds the ${MAX_VENDOR_HEADER_SIZE} byte header bound`,
@@ -952,18 +945,12 @@ const readVendorRamdiskTable = (
   input: VendorRamdiskTableLayout,
 ): VendorRamdiskTableParse => {
   const expected = vendorTableByteLength(input.entryCount, input.entrySize);
-  if (table.length < expected)
-    throw truncatedInput(
-      ANDROID_BOOT_FORMAT,
-      `vendor ramdisk table is truncated: ${table.length} bytes available, at least ${expected} required`,
-      {
-        ...(input.tableOffset === undefined
-          ? {}
-          : { offset: input.tableOffset }),
-        field: "vendor ramdisk table",
-        extent: { availableBytes: table.length, requiredBytes: expected },
-      },
-    );
+  requireExtent(
+    table.length,
+    expected,
+    "vendor ramdisk table",
+    input.tableOffset,
+  );
   if (table.length > expected)
     formatError(
       `vendor ramdisk table is ${table.length} bytes, expected ${expected}`,
