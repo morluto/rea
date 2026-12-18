@@ -490,6 +490,8 @@
 
 - Run the Windows compiler and the native capability checks on separate CI runners.
 
+- Overlap independent PowerShell launcher probes during portable Windows verification.
+
 - Reduce file hashing overhead when preparing and verifying the portable Windows bundle.
 
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
