@@ -129,8 +129,11 @@ Its `normalized_result.parent_evidence_id` names the retained layout for later
 section, symbol, mitigation or linkage views. With `detail` omitted,
 `inspect_binary_layout` returns complete Evidence inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. The one-shot CLI command returns complete
-Evidence inline.
+and a retained summary for larger layouts when the summary fits and can be
+retained. Otherwise, use `details.reported_limits.agent_budget.next` from
+the MCP `resource_constraint` error to page the retained layout. Budgeted
+delivery requires a retaining session with `inspect_analysis_view`.
+The one-shot CLI command returns complete Evidence inline.
 
 Complete results have a 32 MiB input, 64 MiB reply, 1 MiB combined diagnostics
 and 30-second owned command deadline. `REA_PWNTOOLS_MAX_INPUT_BYTES` is the
@@ -584,7 +587,14 @@ The complete Evidence identifies the stable artifact snapshot by path, byte
 count and SHA-256. With `detail` omitted, `inspect_native_exports` returns
 complete Evidence inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. For a small initial MCP reply, select
+and delivery facts for larger inventories. A summary accompanies those facts
+only when it fits. On the CLI, follow `delivery.next` to page a saved inventory.
+If the CLI saved no copy, use `--evidence_output` with a new path on the next run.
+In a retaining MCP session with `inspect_analysis_view`, a summary that exceeds
+the budget or cannot be retained produces `resource_constraint`. Follow
+`details.reported_limits.agent_budget.next` to read the retained exports.
+
+For a small initial MCP reply, select
 `detail: "summary"`; this retains the complete Evidence and
 returns artifact identity, table coverage and row counts. Use its
 `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
@@ -623,7 +633,7 @@ and apply to matching rows in original order.
 View `coverage` describes the selected page; `summary.coverage` or
 `exports.coverage` preserves source-table coverage. An exhausted or empty page
 does not make a partial source complete. Retained views never reopen the file.
-The CLI uses the same projector and requires a durable bundle for a summary:
+The CLI uses the same projector and requires a durable bundle for an explicit summary:
 
 ```sh
 rea inspect-native-exports ./libexample.so --detail summary --evidence_output ./exports.bundle.json --json
