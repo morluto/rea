@@ -1,0 +1,90 @@
+# Reconstruct source for one JVM class
+
+Start with the exact `.class` file you want to understand. REA can show
+what the compiler stored, including a method's original bytes. A separate
+decompiler can suggest Java source. Keep both results so you can check
+a missing or surprising method against the class.
+
+## Identify the input
+
+If the class came from an archive, record the archive SHA-256, the chosen
+entry and its SHA-256. For a multi-release JAR, record the intended Java
+release and the actual stored path, including any `META-INF/versions/`
+prefix. For nested archives, keep those details for each step. Class names
+alone cannot distinguish two copies. Compare the extracted file's digest
+with the entry digest before continuing.
+
+A JAR can contain Android DEX instead of JVM classes. For an APK with
+`classes.dex`, use the [Android workflow](../android/android-analysis.md).
+An Android library can also contain a `classes.jar` with ordinary JVM classes.
+Check the bytes of the member you selected.
+
+## Find the method
+
+For example, `sample/Example` has two methods called `read`. Select the
+one that takes an `int` and returns an `int` by its descriptor, `(I)I`.
+
+```sh
+rea inspect-jvm-members ./input/Example.class --table methods --name read --json
+rea inspect-jvm-members ./input/Example.class --table methods --name read --descriptor '(I)I' --include-bytecode --json
+```
+
+With MCP, open that same file with `open_binary`, then call
+[`inspect_jvm_members`](../../reference/mcp-contracts.md#offline-jvm-field-and-method-declarations)
+with these arguments.
+
+```json
+{
+  "table": "methods",
+  "name": "read",
+  "descriptor": "(I)I",
+  "include_bytecode": true
+}
+```
+
+Check `subject.identity.sha256` and `normalized_result.internal_name`.
+Keep the declaration index and descriptor with the result. Follow
+`coverage.next_offset` for additional matches. When `filter_coverage.unresolved`
+is nonzero, inspect the unfiltered rows before concluding that a method is
+missing.
+
+## Generate a separate source view
+
+This optional example uses a local JDK 21 and
+[Vineflower 1.12.0](https://github.com/Vineflower/vineflower/releases/tag/1.12.0)
+outside REA. Ask before choosing tools or dependency files for someone else.
+REA does not install, launch or supervise this decompiler.
+
+Use a trusted copy of the tool, an empty output directory and one selected
+class file. Only the decompiler belongs after `java -jar`. Never launch the
+target archive or load its classes. Vineflower's [`--only` option](https://vineflower.org/usage/)
+matches a prefix, so selecting `sample/Example` in an archive can also emit
+`sample/ExampleHelper`.
+
+```sh
+java -Xmx384m -XX:ActiveProcessorCount=2 -jar ./tools/vineflower-1.12.0.jar --folder --include-runtime=current --include-classpath=0 --decompile-inner=0 --remove-synthetic=0 --skip-extra-files=1 ./input/Example.class ./inferred
+```
+
+This uses the selected JDK's runtime. If you have a required library, add
+`--add-external=./deps/library.jar` before `./input/Example.class`. Repeat for each
+explicit dependency. Record the tool and JDK versions, options, dependency
+digests, diagnostics and output digest alongside the class digest. Keep each
+attempt in a separate directory.
+
+## Check what was recovered
+
+Treat the generated Java as an inference. Check each requested overload for
+a body and for diagnostic comments, even when the command succeeds. A class
+compiled from Kotlin or Scala can look very different in Java. A source line
+or a reconstructed local name alone cannot establish a bytecode location.
+
+| What REA reports               | What to keep                                                                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bytecode.status` is `present` | The class-file offset, length, hex and SHA-256 of the original code array. The code digest excludes exception handlers and other attributes. |
+| `absent`                       | The declaration and flags. An abstract or native method can legitimately lack a `Code` attribute.                                            |
+| `unavailable`                  | The declaration, reported reason and any other readable rows.                                                                                |
+
+If the decompiler fails or omits a method, keep the original Evidence and
+report exactly which output is missing. Leave the cause unknown unless the
+diagnostics or the class establish it. A Java 8 class version alone does
+not explain an incomplete decompilation.
