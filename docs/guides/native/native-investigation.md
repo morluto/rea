@@ -913,9 +913,12 @@ represent in bytes retains `alignment_exponent` instead.
 
 With `detail` omitted, `inspect_macho` returns the complete inspection inline
 when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and otherwise retains it and returns the summary. `detail: "complete"` requests
-the complete inspection inline. `detail: "summary"` retains the complete
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+On MCP, an over-budget summary requires a session that retains Evidence and
+offers `inspect_analysis_view`. Other sessions receive the complete inspection,
+within the transport limit. The CLI can summarize larger results and normally
+keeps complete Evidence in its cache. `detail: "complete"` requests the complete
+inspection inline. `detail: "summary"` retains the complete
 Evidence and returns its `inspect_analysis_view` summary; use
 `normalized_result.parent_evidence_id` to page the retained facts. On the CLI,
 `--detail summary --evidence_output /absolute/path/macho.json` saves the

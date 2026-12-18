@@ -184,5 +184,8 @@ it("describes inspect_macho's omitted detail as budgeted delivery", () => {
     | undefined;
   const description = properties?.detail?.description ?? "";
   expect(description).toContain("within the agent result budget");
+  expect(description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
+  );
   expect(description).not.toContain("Omitted or complete returns");
 });
