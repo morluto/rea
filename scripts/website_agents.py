@@ -115,6 +115,12 @@ def index_guide(site, path, soup, main, indexes):
         [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
         for heading in main.select("section[id] > h2") if heading.parent["id"]
     ]
+    if parts in {("get-started",), ("faq",)}:
+        for summary in main.select("details[id] > summary"):
+            identifier = summary.parent["id"]
+            label = summary.get_text(" ", strip=True)
+            if identifier and label:
+                sections.append([label, quote(identifier, safe="")])
     indexes.setdefault(edition, []).append({
         "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
     })
