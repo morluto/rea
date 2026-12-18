@@ -166,8 +166,9 @@ class HtmlReferences(PageMetadata):
         self.empty_sources = []
 
     def handle_starttag(self, tag, attrs):
-        if self.template_depth:
-            super().handle_starttag(tag, attrs)
+        inside_template = self.template_depth > 0
+        super().handle_starttag(tag, attrs)
+        if inside_template:
             return
         attributes = dict(attrs)
         if tag == "html":
@@ -182,7 +183,6 @@ class HtmlReferences(PageMetadata):
         if uses_src and "src" in attributes and not (attributes["src"] or "").strip(" \t\n\r\f"):
             self.empty_sources.append(tag)
             del attributes["src"]
-        super().handle_starttag(tag, attrs)
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")

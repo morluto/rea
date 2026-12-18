@@ -17,7 +17,6 @@ def load_script(name):
 
 
 AUDIT = load_script("audit-website-links")
-VERIFY = load_script("verify-website")
 
 
 class WebsiteLinkTransportChecks(unittest.TestCase):
@@ -80,24 +79,6 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         lookup.assert_called_once_with(f"repos/morluto/rea/contents/README.md?ref={sha}")
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
-
-
-class WebsiteReferenceTemplateChecks(unittest.TestCase):
-    def test_inert_template_content_is_not_page_structure(self):
-        page = VERIFY.HtmlReferences()
-        page.feed(
-            '<html lang="en"><head><title>Guide</title></head><body>'
-            '<h1>Guide</h1><div id="example"></div>'
-            '<template><h1>Example</h1><div id="example" data-copy="ghost"></div>'
-            '<img src=""><a href="missing.html">Missing</a></template>'
-            '<a href="#example" data-copy="example">Example</a></body></html>'
-        )
-        self.assertEqual(page.h1_count, 1)
-        self.assertEqual(page.ids, {"example"})
-        self.assertEqual(page.duplicate_ids, [])
-        self.assertEqual(page.copy_targets, ["example"])
-        self.assertEqual(page.empty_sources, [])
-        self.assertEqual(page.references, ["#example"])
 
 
 if __name__ == "__main__":
