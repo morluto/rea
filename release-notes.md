@@ -1016,6 +1016,7 @@
 * **desktop:** reuse member pairings within one draft pass ([#20666](https://github.com/morluto/rea/issues/20666)) ([05ac8d3](https://github.com/morluto/rea/commit/05ac8d3619fd0307f5174ea1d2e3155af3645c38))
 * **desktop:** reuse numbered attribute checks across renamed members ([#20445](https://github.com/morluto/rea/issues/20445)) ([af0a998](https://github.com/morluto/rea/commit/af0a998358ecd9ad31373c510d53b52220406d0f))
 * **desktop:** reuse placed sibling indexes and text sets in draft checks ([#20951](https://github.com/morluto/rea/issues/20951)) ([e16e776](https://github.com/morluto/rea/commit/e16e77668c220252e7eb589f490a2715d20385f7))
+* **desktop:** reuse record field text across mirrored changes ([#21002](https://github.com/morluto/rea/issues/21002)) ([bdc54dd](https://github.com/morluto/rea/commit/bdc54ddbbd4392aea8ccc81853a420ffb6f56cb0))
 * **desktop:** reuse selector matches within one pointer cache scope ([#20603](https://github.com/morluto/rea/issues/20603)) ([5ba3456](https://github.com/morluto/rea/commit/5ba345624ff34149435a0125685b0a2af1bc113f))
 * **desktop:** reuse task names during export validation ([#20091](https://github.com/morluto/rea/issues/20091)) ([2647538](https://github.com/morluto/rea/commit/2647538048131ae462bfeeb8415df9a7fab1b8d9))
 * **desktop:** scan text once for multi-line presence checks ([#19888](https://github.com/morluto/rea/issues/19888)) ([0554f4d](https://github.com/morluto/rea/commit/0554f4d2eeda1a8b11d51635d1fc00466f90fe7e))
