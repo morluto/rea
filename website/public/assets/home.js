@@ -232,20 +232,17 @@ function initializeHeroArt() {
   if (art === null) return;
   const video = art.querySelector("video");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const play = () => {
+  const syncPlayback = () => {
     if (reduced.matches || getComputedStyle(art).display === "none") {
-      video.pause();
+      if (!video.paused) video.pause();
       return;
     }
     if (video.ended || !video.paused) return;
     video.play().catch(() => {});
   };
-  play();
-  reduced.addEventListener("change", () => {
-    if (reduced.matches) video.pause();
-    else play();
-  });
-  window.addEventListener("website-theme-change", play);
+  syncPlayback();
+  reduced.addEventListener("change", syncPlayback);
+  window.addEventListener("website-theme-change", syncPlayback);
 }
 
 initializeHeroArt();

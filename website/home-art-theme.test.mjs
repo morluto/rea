@@ -20,7 +20,7 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   const art = {
     querySelector: (selector) => (selector === "video" ? video : null),
   };
-  const documentElement = { dataset: { theme: "dark" } };
+  const documentElement = { dataset: { theme: "light" } };
   const windowListeners = new Map();
   const browserWindow = {
     matchMedia(query) {
@@ -52,6 +52,10 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   });
 
   await import("./public/assets/home.js");
+  assert.deepEqual(calls, [], "an idle hidden video is left alone");
+
+  documentElement.dataset.theme = "dark";
+  windowListeners.get("website-theme-change")();
   assert.deepEqual(calls, ["play"], "the dark theme starts the scene");
 
   documentElement.dataset.theme = "light";

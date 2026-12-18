@@ -160,11 +160,15 @@ await test("hero video follows reduced motion changes after loading", async (t) 
   await page.evaluate(() => {
     window.heroCalls = [];
     const video = document.querySelector(".home-art video");
+    let paused = true;
+    Object.defineProperty(video, "paused", { get: () => paused });
     video.play = () => {
+      paused = false;
       window.heroCalls.push("play");
       return Promise.resolve();
     };
     video.pause = () => {
+      paused = true;
       window.heroCalls.push("pause");
     };
   });
