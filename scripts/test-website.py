@@ -1486,14 +1486,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             catalog = polib.POFile()
             catalog.metadata = {"Language": "fr"}
             catalog.append(entry)
-            catalog.save(path)
-            with self.assertRaisesRegex(ValueError, "placeholder"):
-                checked_catalog(root, {"code": "fr"}, [entry])
+            for invalid in (entry.msgstr, "Total ({count:}) / {{count}}", "{{count}} {count:}", "Total {{count}}"):
+                with self.subTest(invalid=invalid):
+                    entry.msgstr = invalid
+                    catalog.save(path)
+                    with self.assertRaisesRegex(ValueError, "placeholder"):
+                        checked_catalog(root, {"code": "fr"}, [entry])
             entry.msgstr = "Total ({count})"
             catalog.save(path)
             messages, missing = checked_catalog(root, {"code": "fr"}, [entry])
             self.assertEqual(missing, [])
             self.assertEqual(messages[("runtime", entry.msgid)], entry.msgstr)
+
+    def test_translation_fields_preserve_escaped_braces_and_repeated_names(self):
+        self.assertEqual(website_i18n.fields("{{}} {{{count}}} {count}"), {"count": 2})
+        self.assertEqual(website_i18n.fields("{{count:}}"), {})
 
     def test_catalog_missing_order_and_duplicate_message_keys(self):
         with tempfile.TemporaryDirectory() as directory:
