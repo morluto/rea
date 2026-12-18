@@ -116,9 +116,27 @@ disagree keeps the records read before the conflict, marks that table
 `unreadable`, and reports partial coverage. `$ORIGIN`, `$LIB`, and `$PLATFORM` remain unexpanded.
 Derived version maxima do not establish ABI compatibility.
 
-Omitted or `complete` detail returns the inventory inline. `detail: "summary"`
-retains the complete Evidence and returns identity, counts, and source
-coverage. Query `inspect_analysis_view` with `kind: "elf-dependencies"` and
+With `detail` omitted, the CLI and MCP return the complete inventory inline
+when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger result is delivered as
+the retained summary instead. The summary keeps the identity, counts, and
+source coverage, and the complete inventory remains available for
+`inspect_analysis_view`. `detail: "complete"` always returns the complete
+inventory inline.
+
+`detail: "summary"` requests the summary explicitly. The CLI requires
+`--evidence_output` so the complete Evidence bundle is saved. The budget is
+the `delivery.agent_result_budget_bytes` setting, not an analysis admission
+limit:
+
+```sh
+rea inspect-elf-dependencies /absolute/path/to/program --json
+rea inspect-elf-dependencies /absolute/path/to/program --detail summary \
+  --evidence_output /absolute/path/to/dependencies.bundle.json --json
+```
+
+Query `inspect_analysis_view` with `kind: "elf-dependencies"` and
 collection `needed`, `versions`, `definitions`, `maxima`, or `imports`, using
 exact names (namespaces for `maxima`), `name_prefixes` such as `["Py"]`, or
 original indices, selected fields, and matching-row pagination. With both
