@@ -2327,8 +2327,9 @@ canonical `integrity_contradictions` records and marks application graph
 coverage partial when any mismatch is continued. Contradicted nested ASARs
 remain opaque.
 
-`extract_artifact` accepts optional `output_root` and `occurrence_ids` inputs.
-The CLI equivalents are `--output-root` and repeatable `--occurrence-id`.
+`extract_artifact` accepts an optional `output_root` and one optional selector,
+`occurrence_ids` or `jar_class`. CLI uses `--output-root`, repeatable
+`--occurrence-id` and `--jar-class`, respectively.
 `output_root` is an absolute path on the REA host: its parent must exist and the
 root must not exist, even as an empty directory or a symbolic link. Omitting it
 keeps the fresh `rea-extracted-<uuid>` directory under Node's temporary directory
@@ -2337,7 +2338,18 @@ the caller owns its later removal. A failed extraction rolls back only its own
 output and reports any cleanup failure.
 An output root inside the source directory, including a symlink alias, is refused.
 
-Obtain exact IDs from the active artifact's inventory. Omitting `occurrence_ids`
+For one class in a complete JAR inventory, use
+`{"jar_class":{"internal_name":"app/Main","java_release":17}}`.
+Supply the case-sensitive slash-separated name without a `.class` suffix.
+Java 8 selects the base entry. With a multi-release manifest, later releases
+select the highest eligible stored version, falling back to the base entry
+when no version applies. An unresolved manifest decision, an ambiguous
+winning entry or a non-file winner prevents extraction. For WAR, EAR or
+embedded JAR files, select the exact occurrence and open the extracted
+archive before selecting a class. A selected path identifies stored bytes.
+Inspect the extracted file to establish its actual class identity.
+
+Obtain exact IDs from the active artifact's inventory. Omitting both selectors
 extracts all regular entries exposed by the active reader. An explicit selection
 must be nonempty and unique; unknown IDs, directories, links, the root and nested
 archive members are rejected before output creation. Open the containing archive

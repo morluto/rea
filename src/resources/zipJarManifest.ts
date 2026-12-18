@@ -1,5 +1,5 @@
 import type { Entry } from "@zip.js/zip.js";
-import type { JarManifestMetadata } from "../domain/artifactFormatMetadata.js";
+import type { JarManifestMetadata } from "../domain/formatMetadata/jarMetadata.js";
 import {
   JDK_DEFAULT_MAX_MANIFEST_BYTES,
   parseJarMultiRelease,
