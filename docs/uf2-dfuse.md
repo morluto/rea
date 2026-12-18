@@ -214,12 +214,14 @@ reader's region streams, cancellation and close behavior.
 
 ## Analyzing a region
 
-Inventory does not establish the CPU, byte order or memory map, or an entry
-point. To disassemble a region, extract it and open the region file with
-`open_binary` using format `raw-binary`, an architecture you choose, and
-`entry_point` set to the region start address; raw-binary maps file offset 0 at
-`entry_point`. Each region is opened separately, so references between regions
-are not resolved.
+Select the UF2 family or DfuSe target and use `extract_artifact` with the
+desired `occurrence_ids`. Two targets can share an address. A region may
+hold only data, such as DfuSe option bytes.
+
+For suspected code, follow the [region analysis steps](hex-records.md#analyzing-a-region).
+Confirm the CPU, mapping and entry independently. The default raw loader
+starts analysis at file offset zero. For a [Cortex-M image](providers/raw-binary.md#arm-m-profile-images)
+with a header, give the vector table address separately to derive Reset.
 
 ## Verification
 
