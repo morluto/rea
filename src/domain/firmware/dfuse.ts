@@ -56,8 +56,11 @@ const startsWith = (
   signature: readonly number[],
 ): boolean => signature.every((byte, index) => bytes[offset + index] === byte);
 
+const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
+  startsWith(bytes, 0, SIGNATURE);
+
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, 0, SIGNATURE) && prefix[5] === DFUSE_VERSION;
+  hasDfuSeSignature(prefix) && prefix[5] === DFUSE_VERSION;
 
 const hasDfuSeSuffix = (suffix: Uint8Array): boolean =>
   suffix.length === DFUSE_SUFFIX_BYTES &&
@@ -99,8 +102,19 @@ const parseDfuSe = (
   bytes: Uint8Array,
 ): Result<DfuSeImage, RegionDecodeFailure> => {
   const suffixStart = bytes.length - DFUSE_SUFFIX_BYTES;
+  const minimumBytes = PREFIX_BYTES + DFUSE_SUFFIX_BYTES;
   if (
-    bytes.length < PREFIX_BYTES + DFUSE_SUFFIX_BYTES ||
+    bytes.length < minimumBytes &&
+    hasDfuSeSignature(bytes) &&
+    (bytes.length === SIGNATURE.length || bytes[5] === DFUSE_VERSION)
+  )
+    return err({
+      kind: "truncated",
+      message: `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(minimumBytes)}-byte prefix and suffix`,
+      extent: { availableBytes: bytes.length, requiredBytes: minimumBytes },
+    });
+  if (
+    bytes.length < minimumBytes ||
     !hasDfuSePrefix(bytes) ||
     !hasDfuSeSuffix(bytes.subarray(suffixStart))
   )
