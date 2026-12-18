@@ -20,7 +20,7 @@ function prefersMarkdown(accept) {
     }
     return 0;
   };
-  const markdown = quality(["text/markdown"]);
+  const markdown = quality(["text/markdown", "text/*", "*/*"]);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 
@@ -87,7 +87,15 @@ export default {
         ? new Request(markdown, request)
         : new Request(markdown, { method: "HEAD" }),
     );
-    if (!candidate.ok && ![304, 412, 416].includes(candidate.status)) {
+    const sidecarType = candidate.headers
+      .get("Content-Type")
+      ?.split(";", 1)[0]
+      .trim()
+      .toLowerCase();
+    if (
+      (candidate.ok && sidecarType === "text/html") ||
+      (!candidate.ok && ![304, 412, 416].includes(candidate.status))
+    ) {
       await candidate.body?.cancel();
       return htmlFallback(original, request, probeChanged, env);
     }

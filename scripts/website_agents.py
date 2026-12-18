@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_route, page_url, write_download_member
 
 
 def write_json(path, value):
@@ -33,11 +33,12 @@ def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
     converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
+    for hidden in main.select("[hidden]"):
+        if hidden.parent is not None:
+            hidden.decompose()
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
-        for hidden in section.select("[hidden]"):
-            hidden.decompose()
         source = canonical + "#" + quote(section["id"], safe="")
         sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
     if not sections:
@@ -119,7 +120,7 @@ def index_guide(site, path, soup, main, indexes):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
 
-    route = "/".join(quote(part, safe="") for part in parts) + "/"
+    route = page_route(edition, path)
     sections = [
         [heading_text(heading), quote(heading.parent["id"], safe="")]
         for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
@@ -143,6 +144,9 @@ def prepare_markdown(site):
         for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
+        sidecar = path.with_suffix(".md")
+        if sidecar.exists():
+            raise ValueError(f"Generated Markdown would overwrite {sidecar.relative_to(site)}")
         index = index_guide(site, path, soup, main, indexes)
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
@@ -155,11 +159,11 @@ def prepare_markdown(site):
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
-        path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]
-        alternate = page_url(site, path.with_suffix(".md"))
+        alternate = page_url(site, sidecar)
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
             f'<link rel="ard" type="application/json" href="{SITE_ORIGIN}/.well-known/ard.json" />\n'
@@ -169,11 +173,12 @@ def prepare_markdown(site):
         if index:
             links += f'<meta name="guide-search" content="{index}" />\n'
         head_end = metadata.head_end_offset(source)
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            body_end = metadata.body_end_offset(source)
+            if body_end is not None:
+                source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
-        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
-            payload = section_payload(main, canonical)
-            source = source.replace("</body>", payload + "</body>", 1)
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():

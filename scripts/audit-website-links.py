@@ -118,15 +118,21 @@ class AuthoredReference(NamedTuple):
     url: str
 
 
-def audit_url(item):
-    """Classify confirmed missing links separately from blocked or unsupported probes."""
-    value, references = item
+def link_report(value, references, outcome):
+    if outcome is None:
+        return None
     result = {"url": value, "sources": sorted({reference.source for reference in references})}
     if any(reference.url != value for reference in references):
         result["authored_references"] = [
             {"source": reference.source, "url": reference.url}
             for reference in sorted(references)
         ]
+    return {**result, **outcome}
+
+
+def probe_url(value):
+    """Classify confirmed missing links separately from blocked or unsupported probes."""
+    result = {}
     try:
         url = split_reference(value)
         if url.scheme not in ("http", "https"):
@@ -161,7 +167,19 @@ def audit_url(item):
                         return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
                     return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
-        request = Request(value.split("#", 1)[0], headers={
+        if not url.path.isascii() or not url.query.isascii():
+            def encode_match(match):
+                return quote(match[0], safe="")
+
+            empty_query = not url.query and value.partition("#")[0].endswith("?")
+            value = url._replace(
+                path=re.sub(r"[^\x00-\x7f]+", encode_match, url.path),
+                query=re.sub(r"[^\x00-\x7f]+", encode_match, url.query),
+                fragment="",
+            ).geturl()
+            if empty_query:
+                value += "?"
+        request = Request(value, headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
         })
         with urlopen(request, timeout=15) as response:
@@ -198,14 +216,25 @@ def external_links(root):
     return references
 
 
+def audit_links(links):
+    """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    requests = {value: value.partition("#")[0] for value in links}
+    targets = list(dict.fromkeys(requests.values()))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        outcomes = dict(zip(targets, pool.map(probe_url, targets), strict=True))
+    return [
+        report for value, references in links.items()
+        if (report := link_report(value, references, outcomes[requests[value]])) is not None
+    ]
+
+
 def main():
     """Run an explicit network audit without making PR checks depend on third-party uptime."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = [item for item in pool.map(audit_url, external_links(root).items()) if item is not None]
+    results = audit_links(external_links(root))
     if args.report:
         if args.report.resolve().is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")

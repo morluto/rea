@@ -112,6 +112,8 @@
 
 ### Fixes
 
+- Report exact changes in one-line pseudocode and assembly comparisons even when a busy system delays processing.
+
 - Name the containing directory and `source_paths` selection when `analyze_javascript_application` receives a single JavaScript or TypeScript source file, in the refusal text, `details.diagnostics.suggested_arguments` and the CLI and MCP remediation. The selection names the resolved file as directory inventory spells it. The error code stays `unsupported_target`.
 
 - Explain a `trace_javascript_semantics` result without seed matches: name the semantic node retention control that stopped the analyzed graph early, and the numeric value to pass when a literal seed is numeric text such as `"30000"`.
@@ -147,6 +149,8 @@
 - Report incomplete zlib streams in compressed Flash SWF files as truncated. [#20870](https://github.com/morluto/rea/pull/20870). Thanks @2SinceJuly.
 
 - Report truncated bFLT headers with their available and required byte counts once the format is recognized. [#20926](https://github.com/morluto/rea/pull/20926). Thanks @2SinceJuly.
+
+- Report incomplete V8 code cache headers as truncated with their available and required byte counts. [#20968](https://github.com/morluto/rea/pull/20968). Thanks @2SinceJuly.
 
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
@@ -189,6 +193,8 @@
 - Inspect OCI images with a null runtime config without marking the image malformed. [#20339](https://github.com/morluto/rea/pull/20339). Thanks @mvanhorn.
 
 - Report unreached tail objects in truncated systemd journals and preserve overflow diagnostics for oversized offsets. [#20231](https://github.com/morluto/rea/pull/20231). Thanks @751836594.
+
+- Report a truncated PyInstaller PYZ header when the archive signature is present. [#21015](https://github.com/morluto/rea/pull/21015). Thanks @XiaoBinGan.
 
 - Include PyTorch tensors used as dictionary keys and preserve a tensor's unique value path when it also appears as a key. [#20464](https://github.com/morluto/rea/pull/20464). Thanks @mvanhorn.
 
@@ -324,6 +330,8 @@
 
 - Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
 
+- Avoid starting CodeQL analyses for ordinary prose in hidden directories. [#20976](https://github.com/morluto/rea/pull/20976). Thanks @XiaoBinGan.
+
 - Start all three CodeQL analyses on main pushes, schedules and manual runs without a separate language selection job.
 
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
@@ -375,6 +383,10 @@
 - Report unknown coverage for UBI images containing corrupt physical eraseblocks, preserving complete volumes and existing diagnostics. [#20060](https://github.com/morluto/rea/pull/20060) Thanks @Plastic-time.
 
 - Report a UBI erase-counter header cut off after its magic as truncated and include the available and required bytes. [#20964](https://github.com/morluto/rea/pull/20964). Thanks @XiaoBinGan.
+
+- Report LabVIEW RSRC headers cut off after the complete magic as truncated and include the available and required byte counts. [#20977](https://github.com/morluto/rea/pull/20977). Thanks @XiaoBinGan.
+
+- Report incomplete MSBAML headers as truncated and show the available and required byte counts. [#20995](https://github.com/morluto/rea/pull/20995). Thanks @XiaoBinGan.
 
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
 
@@ -598,6 +610,8 @@
 - Speed up MCP resource reads for retained Evidence with long plain text fields.
 
 - Show MCP agents how to retrieve complete retained Evidence in one resource read.
+
+- When a completed MCP result exceeds the response budget and its Evidence is retained without an owner view, return `inspect_analysis_view` continuation arguments that page the exact Evidence JSON (`evidence-json`), instead of directing agents to export the whole investigation.
 
 - Measure both MCP Evidence resource response limits with one bounded JSON escape per chunk.
 
@@ -954,7 +968,7 @@
 
 - Reuse sorted endpoint positions when building ELF unwind interval indexes.
 
-- Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
+- Verify Windows-only modules against Windows results even when other selected modules pass on Linux. Schedule affected Windows tests when the package lane is absent.
 
 - Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
 

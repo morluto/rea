@@ -83,7 +83,7 @@ function setupLanguageTest(t, preferences) {
     querySelectorAll: (selector) =>
       selector === "[data-language]"
         ? links
-        : editions.map((code) => ({ hreflang: code })),
+        : editions.map((code) => ({ rel: "alternate", hreflang: code })),
     addEventListener() {},
     createElement: () => ({
       ...fixtureElement(),
@@ -116,6 +116,21 @@ for (const [name, preferences, expected] of cases) {
     assert.equal(notices[0]?.children[0].dataset.language, expected);
   });
 }
+
+await test("language offers honor alternate tokens and tag casing", async (t) => {
+  const { notices } = setupLanguageTest(t, ["zh-HK", "hi"]);
+  const select = document.querySelectorAll;
+  document.querySelectorAll = (selector) => {
+    if (selector === "[data-language]") return select(selector);
+    if (selector !== "link[hreflang]") return [];
+    return [
+      { rel: "canonical", hreflang: "zh-TW" },
+      { rel: "external AlterNate", hreflang: "HI" },
+    ];
+  };
+  await import("./public/assets/i18n.js?alternate-tokens");
+  assert.equal(notices[0]?.children[0].dataset.language, "hi");
+});
 
 for (const detail of [0, 1]) {
   await test(`dismissing the language suggestion with click detail ${detail}`, async (t) => {

@@ -434,6 +434,31 @@ describe("parseLabviewRsrc", () => {
     expect(parsed.value.versionCoverage).toBe("absent");
   });
 
+  it("reports a header cut short after its RSRC magic as truncated", () => {
+    for (const size of [6, 15, 31]) {
+      const bytes = Buffer.concat([
+        Buffer.from("RSRC\r\n"),
+        Buffer.alloc(size - "RSRC\r\n".length),
+      ]);
+      expect(parseLabviewRsrc(bytes)).toMatchObject({
+        ok: false,
+        failure: {
+          failure: {
+            kind: "truncated",
+            format: "labview-rsrc",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes: size, requiredBytes: 32 },
+          },
+        },
+      });
+    }
+    expect(parseLabviewRsrc(Buffer.from("RSRC\r"))).toMatchObject({
+      ok: false,
+      failure: { failure: { kind: "malformed" } },
+    });
+  });
+
   it("fails a truncated or non-RSRC container instead of returning a partial inventory", () => {
     expect(parseLabviewRsrc(Buffer.from("not a container"))).toMatchObject({
       ok: false,
@@ -688,12 +713,22 @@ describe("LabviewArtifactProvider", () => {
     const provider = new LabviewArtifactProvider();
     const result = await provider.inspect({ path });
     expect(result.ok).toBe(false);
-    if (!result.ok)
+    if (!result.ok) {
+      expect(result.error).toMatchObject({
+        failure: {
+          kind: "truncated",
+          format: "labview-rsrc",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes: 32 },
+        },
+      });
       expect(result.error.partialObservation).toMatchObject({
         kind: "file-snapshot-hash",
         path,
         bytes: bytes.length,
       });
+    }
     await provider.close();
   });
 

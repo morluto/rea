@@ -43,7 +43,8 @@ AUDIT = load_script("audit-website-links")
 
 
 def audit_fixture_url(url):
-    return AUDIT.audit_url((url, {AUDIT.AuthoredReference("fixture.html", url)}))
+    report, = AUDIT.audit_links({url: {AUDIT.AuthoredReference("fixture.html", url)}})
+    return report
 
 
 @contextlib.contextmanager
@@ -233,13 +234,43 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         urls = ["https://example.org/" + name for name in ("bad", "long", "missing")]
         failures = [BadStatusLine("invalid"), LineTooLong("header"),
                     HTTPError(urls[-1], 404, "Not Found", {}, None)]
-        with patch.object(AUDIT, "urlopen", side_effect=failures):
-            reports = [
-                AUDIT.audit_url((url, [AUDIT.AuthoredReference("guide.md", url)]))
-                for url in urls
-            ]
+        errors_by_url = dict(zip(urls, failures, strict=True))
+
+        def fail(request, **_options):
+            raise errors_by_url[request.full_url]
+
+        links = {url: {AUDIT.AuthoredReference("guide.md", url)} for url in urls}
+        with patch.object(AUDIT, "urlopen", side_effect=fail):
+            reports = AUDIT.audit_links(links)
         self.assertEqual([report["status"] for report in reports], ["unknown", "unknown", "broken"])
         self.assertEqual([report["url"] for report in reports], urls)
+
+    def test_fragments_share_one_probe_and_keep_distinct_provenance(self):
+        base = "https://example.org/guide"
+        links = {
+            base + "#first": {AUDIT.AuthoredReference("one.md", "//example.org/guide#first")},
+            base + "?v=2": {AUDIT.AuthoredReference("two.md", base + "?v=2")},
+            base + "#last": {AUDIT.AuthoredReference("three.md", base + "#last")},
+        }
+        def missing(request, **options):
+            raise HTTPError(request.full_url, 404, "Missing", {}, None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            with (
+                patch.object(AUDIT, "urlopen", side_effect=missing) as probe,
+                patch.object(AUDIT, "external_links", return_value=links),
+                patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(AUDIT.main(), 1)
+            reports = json.loads(path.read_text())
+        self.assertCountEqual([call.args[0].full_url for call in probe.call_args_list], [base, base + "?v=2"])
+        self.assertEqual([report["url"] for report in reports], list(links))
+        self.assertEqual([report["sources"] for report in reports], [["one.md"], ["two.md"], ["three.md"]])
+        self.assertEqual([report["status"] for report in reports], ["broken"] * 3)
+        self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
+        self.assertNotIn("authored_references", reports[-1])
 
     def test_malformed_external_links_do_not_hide_other_audit_results(self):
         invalid = (
@@ -263,11 +294,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 patch.object(AUDIT, "github_api", return_value={"name": "project"}) as probe,
                 patch.object(AUDIT, "urlopen", opener.open),
             ):
-                reports = {
-                    report["url"]: report
-                    for item in AUDIT.external_links(root).items()
-                    if (report := AUDIT.audit_url(item)) is not None
-                }
+                reports = {report["url"]: report for report in AUDIT.audit_links(AUDIT.external_links(root))}
 
         probe.assert_called_once_with("repos/example/project")
         self.assertEqual(set(reports), {*invalid, valid})
@@ -277,6 +304,19 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 self.assertEqual(reports[url]["status"], "broken")
                 self.assertEqual(reports[url]["sources"], sorted([html, markdown] if index == 0 else [html]))
                 self.assertIn("Invalid URL", reports[url]["reason"])
+
+    def test_international_paths_are_encoded_only_for_transport(self):
+        for query, encoded in (("?q=café&v=1", "?q=caf%C3%A9&v=1"), ("?", "?")):
+            with self.subTest(query=query):
+                value = f"https://example.org/指南/a%20b{query}#章节"
+                with patch.object(AUDIT, "urlopen") as probe:
+                    reply = probe.return_value.__enter__.return_value
+                    reply.status = 200
+                    reply.url = "https://example.org/final"
+                    reports = AUDIT.audit_links({value: {AUDIT.AuthoredReference("guide.md", value)}})
+                self.assertEqual(probe.call_args.args[0].selector, f"/%E6%8C%87%E5%8D%97/a%20b{encoded}")
+                self.assertEqual(reports[0]["url"], value)
+                self.assertEqual(reports[0]["status"], "ok")
 
     def test_network_paths_use_the_published_site_scheme(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -295,7 +335,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 response = request.return_value.__enter__.return_value
                 response.status = 200
                 response.url = target
-                report, = map(AUDIT.audit_url, links.items())
+                report, = AUDIT.audit_links(links)
             self.assertEqual(request.call_count, 1)
             self.assertEqual(request.call_args.args[0].full_url, target)
             self.assertEqual(report["url"], target)
@@ -367,6 +407,26 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
+
+    def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
+        from bs4 import BeautifulSoup
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route in ("showcase", "guides/rl-environments"):
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text(f'<html lang="en"><head><meta property="OG:Image" content="card.png">'
+                                f'<meta property="og:URL" content="https://rea.tools/{route}/">'
+                                '<meta property="OG:TITLE" content="Guide"><meta property="og:type" content="website">'
+                                '<meta name="Twitter:Card" content="summary"></head></html>')
+            PREPARE.prepare_search_images(site)
+            PREPARE.prepare_redirects(site)
+            data = BeautifulSoup(page.read_text(), "html.parser").find(type="application/ld+json")
+            self.assertEqual(json.loads(data.string)["primaryImageOfPage"], "card.png")
+            alias = BeautifulSoup((site / "environments/index.html").read_text(), "html.parser")
+            self.assertEqual(alias.find(property="OG:TITLE")["content"], "Guide")
+            self.assertEqual(alias.find("meta", attrs={"name": "Twitter:Card"})["content"], "summary")
 
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
@@ -502,6 +562,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual([node.tag for node in menus], ["details"])
         self.assertNotIn("open", menus[0].attrs)
         self.assertIn("data-home-nav", menus[0].attrs)
+
+    def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"original" * 30)
+            PREPARE.prepare_notes_example(site)
+            path = site / "examples/notes-example.zip"
+            with ZipFile(path) as archive:
+                member = archive.getinfo("notes-example/package.json")
+                offset = member.header_offset + 30 + len(member.filename.encode()) + len(member.extra)
+            payload = bytearray(path.read_bytes())
+            payload[offset] |= 0b110
+            path.write_bytes(payload)
+            (source / "main.js").unlink()
+            errors = VERIFY.check_example_archive(site)
+            self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
+            self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
     def test_archive_check_reports_missing_and_stale_sources_together(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -675,6 +757,57 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs one header region"):
                 WEBSITE.sync_pages(root)
 
+    def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
+        for flags in (["--language", "fr"], ["--strict"]):
+            with (
+                self.subTest(flags=flags),
+                patch.object(sys, "argv", ["website.py", "translations", "extract", *flags]),
+                patch.object(website_i18n, "extract_catalogs") as extract,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as failure:
+                    WEBSITE.main()
+                self.assertEqual(failure.exception.code, 2)
+                extract.assert_not_called()
+
+    def test_publisher_check_distinguishes_steps_from_run_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            publisher = workflows / "website-pages.yml"
+            publisher.write_text("jobs:\n  publish:\n    steps:\n      - uses: actions/deploy-pages@v4\n")
+            other = workflows / "examples.yaml"
+            other.write_text("jobs:\n  show:\n    steps:\n      - run: |\n          uses: actions/deploy-pages@v4\n")
+            self.assertEqual(VERIFY.check_publisher(root), [])
+            other.write_text('jobs: {ship: {steps: [{"uses": "actions/deploy-pages@v4"}]}}')
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+            other.write_text("jobs: [")
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+
+    def test_sync_reuses_templates_and_reloads_edits_on_the_next_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            templates = root / "website/templates"
+            site.mkdir(parents=True)
+            templates.mkdir()
+            regions = ("sharing", "theme", "header", "footer")
+            for name in regions:
+                (templates / f"{name}.html.tmpl").write_text("$title\n")
+            for name in ("First", "Second"):
+                source = f'<head><title>{name}</title><meta name="description" content="Example"></head>\n'
+                for region in regions:
+                    source += f"    <!-- website:{region}:start -->\n    <!-- website:{region}:end -->\n"
+                (site / f"{name}.html").write_text(source)
+            with patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
+                WEBSITE.sync_pages(root)
+                self.assertEqual(sum(call.args[0].parent == templates for call in read.call_args_list), 4)
+            (templates / "header.html.tmpl").write_text("Updated $title\n")
+            WEBSITE.sync_pages(root)
+            for name in ("First", "Second"):
+                self.assertIn(f"Updated {name}", (site / f"{name}.html").read_text())
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
@@ -737,6 +870,40 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 with self.subTest(message=message):
                     self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
+    def test_unknown_xml_encodings_do_not_hide_other_artifact_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<a href="missing.png">Missing</a>')
+            for encoding in ("unknown-rea-encoding", "shift_jis"):
+                with self.subTest(encoding=encoding):
+                    declaration = f'<?xml version="1.0" encoding="{encoding}"?>'
+                    (site / "figure.svg").write_text(declaration + "<svg/>", encoding="ascii")
+                    (site / "sitemap.xml").write_text(declaration + "<urlset/>", encoding="ascii")
+                    errors = VERIFY.check_site(site)[3]
+                    for expected in ("figure.svg: invalid SVG XML", "sitemap.xml: cannot read sitemap",
+                                     "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
+                        self.assertTrue(any(expected in error for error in errors), errors)
+
+    def test_unreadable_svg_does_not_hide_other_artifact_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "index.html").write_text('<a href="missing.png">Missing</a>', encoding="ascii")
+            figure = site / "figure.svg"
+            figure.write_text("<svg/>", encoding="ascii")
+            (site / "sitemap.xml").write_text("<urlset/>", encoding="ascii")
+            parse_xml = VERIFY.ET.parse
+
+            def parse(path, *args, **kwargs):
+                if path == figure:
+                    raise PermissionError("fixture SVG is unreadable")
+                return parse_xml(path, *args, **kwargs)
+
+            with patch.object(VERIFY.ET, "parse", side_effect=parse):
+                errors = VERIFY.check_site(site)[3]
+            for expected in ("figure.svg: invalid SVG XML: fixture SVG is unreadable",
+                             "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
+                self.assertTrue(any(expected in error for error in errors), errors)
+
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -761,6 +928,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 ```
                 # Example heading
                 <span id="example-id"></span>
+                <a name="fenced-name"></a>
                 ```
                 ````
 
@@ -783,6 +951,10 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
+
+                <a name="block name"></a>
+
+                An <a name="inline-name"></a>inline named anchor.
             """), encoding="utf-8")
             (root / "docs/rule.md").write_text("---\nOrdinary heading\n---\n", encoding="utf-8")
             page = root / "website/README.md"
@@ -800,6 +972,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
+                [Block name](../docs/guide.md#block%20name)
+                [Inline name](../docs/guide.md#inline-name)
+                [Fenced name](../docs/guide.md#fenced-name)
                 [Metadata title](../docs/guide.md#title-guide)
                 [Fenced heading](../docs/guide.md#example-heading)
                 [Fenced ID](../docs/guide.md#example-id)
@@ -807,6 +982,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
             source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
+                f"{source}: missing Markdown fragment: ../docs/guide.md#fenced-name",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-id",
@@ -825,6 +1001,56 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             target.write_text("# A\n")
             error, = VERIFY.check_repository_links(root)
             self.assertIn("missing Markdown fragment: ../doc.md#b", error)
+
+    def test_markdown_discovery_and_fragments_accept_mixed_case_file_extensions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            (site / "guide.MD").write_text("# Start\n\n[Missing](lost.png)")
+            (site / "index.md").write_text("[Bad](guide.MD#gone) [Good](guide.MD#start)")
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                "website/guide.MD: missing repository target: lost.png",
+                "website/index.md: missing Markdown fragment: guide.MD#gone",
+            ])
+            (site / "folder.md").mkdir()
+            (site / "folder.md/more.Md").write_text("[Next](next.md)")
+            self.assertEqual(len(VERIFY.check_repository_links(root)), 3)
+
+    def test_raw_main_downloads_require_repository_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/read me.md").write_text("# Read")
+            base = "https://raw.githubusercontent.com/morluto/rea/"
+            accepted = ["main/docs/read%20me.md?raw=true#example", "release/docs/other.txt"]
+            rejected = [
+                "refs/heads/main/docs/gone.txt", "main/docs", "main/../outside.txt",
+                "main/docs/read%20me.md/", "refs/heads/main/", "main",
+            ]
+            (root / "website/guide.md").write_text(
+                "\n".join(f"[file]({base}{link})" for link in accepted + rejected)
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository file: {base}{link}" for link in rejected
+            ])
+
+    def test_repository_root_links_preserve_fragments_and_containment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            (root / "website").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/start here.md").write_text("# Install")
+            (root.parent / "outside.md").write_text("Outside")
+            (root / "website/guide.md").write_text(
+                "[Good](/docs/start%20here.md#install) [Missing](/docs/start%20here.md#gone) "
+                "[Outside](/../outside.md) [CDN](//example.org/image)"
+            )
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                "website/guide.md: missing Markdown fragment: /docs/start%20here.md#gone",
+                "website/guide.md: missing repository target: /../outside.md",
+            ])
 
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -889,6 +1115,44 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing local target: app.js/",
                 "index.html: missing local target: https://rea.tools/app.js/?v=2",
             ])
+
+    def test_text_fragments_keep_element_and_file_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="guide.html#:~:text=hello">Text</a>'
+                '<a href="guide.html#intro:~:text=hello">Intro</a>'
+                '<a href="guide.html#gone:~:text=hello">Gone</a>'
+                '<a href="guide.html#literal%3A~%3Atext=hello">Literal</a>'
+                '<a href="missing.html#:~:text=hello">Missing</a>'
+            )
+            (site / "guide.html").write_text('<p id="intro">hello</p><p id="literal:~:text=hello">Literal</p>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e or "missing local target" in e], [
+                "index.html: missing HTML fragment: guide.html#gone:~:text=hello",
+                "index.html: missing local target: missing.html#:~:text=hello",
+            ])
+
+    def test_named_anchors_are_link_targets_but_not_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="#old%20link">Jump</a><a name="old link"></a>'
+                '<button data-copy="old link">Copy</button><input name="other"><a href="#other">Bad</a>'
+                '<svg><a name="svg-name" id="svg-id"></a><foreignObject>'
+                '<a name="html-name"></a><svg><a name="nested-svg"></a></svg>'
+                '</foreignObject></svg><a name="after-svg"></a>'
+                '<a href="#svg-name">Bad</a><a href="#nested-svg">Bad</a><a href="#svg-id">Good</a>'
+                '<a href="#html-name">Good</a><a href="#after-svg">Good</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertNotIn("index.html: missing HTML fragment: #old%20link", errors)
+            self.assertIn("index.html: missing HTML fragment: #other", errors)
+            self.assertIn("index.html: missing HTML fragment: #svg-name", errors)
+            self.assertIn("index.html: missing HTML fragment: #nested-svg", errors)
+            for target in ("svg-id", "html-name", "after-svg"):
+                self.assertNotIn(f"index.html: missing HTML fragment: #{target}", errors)
+            self.assertIn("index.html: missing copy target: old link", errors)
 
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1014,6 +1278,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             parse.assert_called_once_with(source, track_attribute_spans=True)
         self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
 
+    def test_standalone_text_uses_document_line_offsets(self):
+        class Source(str):
+            scans = 0
+
+            def count(self, value, *args):
+                if value == "\n" and args:
+                    self.scans += 1
+                return super().count(value, *args)
+
+        source = Source("<div>First</div>\n<div>\nSecond</div>\n<aside>Third</aside>")
+        units = prose_units(source, "guide")
+        self.assertEqual([(text, line) for _, text, _, _, _, line in units],
+                         [("First", 1), ("Second", 2), ("Third", 4)])
+        self.assertEqual(source.scans, 0)
+
     def test_entity_spans_stop_before_the_next_source_character(self):
         source = "<p>Go &#65! &copy, &#x42<b>now</b> &amp; wait</p>"
         context, text, slots, *_ = prose_units(source, "guide")[0]
@@ -1050,6 +1329,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 for link in bad_links:
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
+
+    def test_rtl_edition_has_one_effective_root_direction(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        for attr in (' dir="ltr"', " DIR='auto'", " dir=ltr", ""):
+            with self.subTest(attr=attr):
+                source = f'<html lang="en"{attr}><head></head><body dir="ltr"></body></html>'
+                output = website_i18n.rewrite_edition_tags(
+                    root, page, source, {"code": "ar", "dir": "rtl"}, metadata=WEBSITE.PageMetadata(),
+                )
+                self.assertEqual(output.split(">")[0].lower(), '<html lang="ar" dir="rtl"')
+                self.assertIn('<body dir="ltr">', output)
 
     def test_edition_metadata_matches_head_tokens_case_insensitively(self):
         root = Path("project")
@@ -1095,6 +1386,40 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
 
+    def test_edition_reuses_the_resolved_root_without_reusing_link_destinations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            page = site / "index.html"
+            source = '<a href="guide/?v=1#top">Read</a><img src="assets/cover.png">'
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                output = website_i18n.rewrite_edition_tags(
+                    root, page, source, {"code": "fr"}, available={"guide/index.html"},
+                )
+                self.assertEqual(sum(call.args == (site,) for call in resolve.call_args_list), 1)
+            self.assertEqual(output, '<a href="guide/?v=1#top">Read</a><img src="../assets/cover.png">')
+            with self.assertRaisesRegex(ValueError, "leaves the website"):
+                website_i18n.rewrite_edition_tags(root, page, '<a href="../outside">Bad</a>', {"code": "fr"})
+
+    def test_attribute_catalog_is_reproducible_across_hash_seeds(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as directory:
+            page = Path(directory) / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<img title="Details" alt="Preview" aria-label="Label" aria-description="Summary">')
+            program = (
+                "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                "from website_i18n import source_catalog; print(source_catalog(Path.cwd()))"
+            )
+            outputs = [
+                subprocess.check_output([sys.executable, "-c", program, str(ROOT / "scripts")],
+                                        cwd=directory, env={**os.environ, "PYTHONHASHSEED": seed}, timeout=15)
+                for seed in ("1", "2", "3")
+            ]
+            self.assertEqual(len(set(outputs)), 1)
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
@@ -1132,6 +1457,40 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 with self.subTest(prefix=prefix):
                     base = "https://example.com" + prefix
                     self.assertEqual(urljoin(base + encoded, picker.attrs["href"]), base + "zh-CN/" + encoded)
+
+    def test_picker_lookup_handles_extra_classes_and_reports_ambiguous_pages(self):
+        picker = '<details class="compact language-picker wide"></details>'
+        other = ('<details class="language-picker-example"></details>'
+                 '<details class="compact&nbsp;language-picker"></details>')
+        with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
+            def render(source):
+                return website_i18n.replace_language_markup(source, Path("."), "faq/index.html", "en", {"en"})
+
+            self.assertEqual(render(other + picker), other + "SELECTOR")
+            for invalid in (other, picker + picker):
+                with self.assertRaisesRegex(ValueError, "faq/index.html"):
+                    render(invalid)
+
+    def test_language_blocks_only_replace_real_head_comments(self):
+        start, end = "<!-- website:languages:start -->", "<!-- website:languages:end -->"
+        example = f'<script>const sample = "{start}keep{end}";</script>'
+        picker = '<details class="language-picker"></details>'
+        source = f"<head>{example}{start}old{end}</head><body>{picker}</body>"
+        with patch.object(website_i18n, "language_markup", return_value=(picker, "alternate")):
+            result = website_i18n.replace_language_markup(source, Path("."), "index.html", "en", {"en"})
+            self.assertIn(example, result)
+            self.assertIn(start + "\nalternate\n" + end, result)
+            self.assertEqual(result.count("alternate"), 1)
+            recovered = start.replace("-->", "--!>")
+            declaration = "<!website:languages:start>"
+            for opener, prefix in ((recovered, ""), (start, declaration)):
+                with self.subTest(opener=opener, prefix=prefix):
+                    input_html = source.replace(start + "old", prefix + opener + "old")
+                    result = website_i18n.replace_language_markup(input_html, Path("."), "index.html", "en", {"en"})
+                    self.assertIn(prefix + opener + "\nalternate\n" + end, result)
+                    self.assertIn(example, result)
+            with self.assertRaisesRegex(ValueError, "index.html"):
+                website_i18n.replace_language_markup(source.replace("old" + end, ""), Path("."), "index.html", "en", {"en"})
 
     def test_language_offer_labels_decorate_only_complete_editions(self):
         site = ROOT / "website/public"
@@ -1227,6 +1586,44 @@ class WebsiteTranslationChecks(unittest.TestCase):
             extract_catalogs(root)
             yield root
 
+    def test_source_catalog_extracts_text_and_attributes_from_one_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<p>Read this</p>\n<img alt="Overview">')
+            with patch.object(website_i18n, "Document", wraps=Document) as parse:
+                catalog = website_i18n.source_catalog(root)
+            self.assertEqual(parse.call_count, 1)
+            for label, line in (("Read this", "1"), ("Overview", "2")):
+                entry = catalog.find(label, msgctxt="page:index.html")
+                self.assertEqual(entry.occurrences, [("website/public/index.html", line)])
+
+    def test_catalog_rejects_empty_format_specs_that_leave_raw_placeholders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            entry = polib.POEntry(msgctxt="runtime", msgid="Results ({count})", msgstr="Total ({count:})")
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            catalog.append(entry)
+            for invalid in (entry.msgstr, "Total ({count:}) / {{count}}", "{{count}} {count:}", "Total {{count}}"):
+                with self.subTest(invalid=invalid):
+                    entry.msgstr = invalid
+                    catalog.save(path)
+                    with self.assertRaisesRegex(ValueError, "placeholder"):
+                        checked_catalog(root, {"code": "fr"}, [entry])
+            entry.msgstr = "Total ({count})"
+            catalog.save(path)
+            messages, missing = checked_catalog(root, {"code": "fr"}, [entry])
+            self.assertEqual(missing, [])
+            self.assertEqual(messages[("runtime", entry.msgid)], entry.msgstr)
+
+    def test_translation_fields_preserve_escaped_braces_and_repeated_names(self):
+        self.assertEqual(website_i18n.fields("{{}} {{{count}}} {count}"), {"count": 2})
+        self.assertEqual(website_i18n.fields("{{count:}}"), {})
+
     def test_catalog_missing_order_and_duplicate_message_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1246,6 +1643,36 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
+
+    def test_extraction_prepares_every_catalog_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "website/locales"
+            locales.mkdir(parents=True)
+            inventory = [{"code": code} for code in ("en", "fr", "de")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="Read"))
+            target = locales / "messages.pot"
+            target.write_text("Previous template")
+            first, last = [locales / code / "messages.po" for code in ("fr", "de")]
+            for path in (first, last):
+                path.parent.mkdir()
+            first.write_text('msgctxt "page"\nmsgid "Read"\nmsgstr "Lire"\n')
+            last.write_text("invalid gettext syntax")
+            before = {path: path.read_bytes() for path in (target, first, last)}
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+            ):
+                with self.assertRaises(OSError):
+                    extract_catalogs(root)
+                for path, content in before.items():
+                    self.assertEqual(path.read_bytes(), content)
+                last.unlink()
+                extract_catalogs(root)
+                extract_catalogs(root, check=True)
+            self.assertEqual(polib.pofile(first).find("Read").msgstr, "Lire")
+            self.assertEqual(polib.pofile(last).metadata["Language"], "de")
 
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1325,6 +1752,39 @@ class WebsiteTranslationChecks(unittest.TestCase):
                                     ("figure:chart.svg", "Step"), ("runtime", "Close")})
             self.assertEqual(parse.call_count, 1)
 
+    def test_runtime_discovery_reuses_the_readiness_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/assets"
+            assets.mkdir(parents=True)
+            (assets / "used.js").write_text('t("Next"); t("Previous");')
+            (assets / "other.js").write_text('t("Other");')
+            page = assets.parent / "index.html"
+            page.write_text('<p>Guide</p><script src="assets/used.js?v=2"></script>')
+            with patch.object(website_i18n, "Document", wraps=Document) as parse:
+                keys = required_messages(root, page, [])
+            self.assertEqual(keys, {("page:index.html", "Guide"), ("runtime", "Next"), ("runtime", "Previous")})
+            self.assertEqual(parse.call_count, 1)
+
+    def test_video_posters_share_asset_resolution_and_translation_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "index.html"
+            site.mkdir(parents=True)
+            source = ('<video poster="assets/figures/start.svg?v=2#frame" src="clip.mp4"></video>'
+                      '<video poster="https://example.org/cover.png"></video>')
+            page.write_text(source)
+            entry = polib.POEntry(msgctxt="figure:start.svg", msgid="Start")
+            self.assertIn(("figure:start.svg", "Start"), required_messages(root, page, [entry], runtime_labels=[]))
+            output = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/start.svg"},
+            )
+            self.assertIn('poster="../assets/localized/fr/figures/start.svg?v=2#frame"', output)
+            self.assertIn('src="../clip.mp4"', output)
+            self.assertIn("https://example.org/cover.png", AUDIT.external_links(root))
+            self.assertIn("index.html: missing local target: assets/figures/start.svg?v=2#frame", VERIFY.check_site(site)[3])
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1402,6 +1862,42 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 result = (site / "ar/faq/index.html").read_text()
                 self.assertIn(f'<aside class="container translation-notice" {attributes}>', result)
 
+    def test_localized_route_collision_preserves_previous_site(self):
+        for route in ("fr/index.html", "assets/localized/fr/figures/guide.svg"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                public = root / "website/public"
+                figures = public / "assets/figures"
+                figures.mkdir(parents=True)
+                (public / "index.html").write_text("<main>Home</main>")
+                (figures / "guide.svg").write_text("<svg><text>Guide</text></svg>")
+                authored = public / route
+                authored.parent.mkdir(parents=True, exist_ok=True)
+                original = (
+                    '<head><meta name="robots" content="noindex"></head><main>Reserved</main>'
+                    if authored.suffix == ".html"
+                    else "<svg><text>Reserved</text></svg>"
+                )
+                authored.write_text(original)
+                reading = website_i18n.reading_pages(public)
+                self.assertIn(public / "index.html", reading)
+                self.assertNotIn(authored, reading)
+                destination = root / "website/_site"
+                destination.mkdir()
+                (destination / "index.html").write_text("Previous")
+                with (
+                    patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                    patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                    patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
+                    patch.object(website_i18n, "replace_language_markup", return_value="Home"),
+                    patch.object(website_i18n, "render_fallback", return_value="Fallback"),
+                    self.assertRaises(ValueError) as failure,
+                ):
+                    build_translations(root, destination)
+                self.assertIn(f"website/public/{route}", str(failure.exception))
+                self.assertEqual((destination / "index.html").read_text(), "Previous")
+                self.assertEqual(authored.read_text(), original)
+
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1446,6 +1942,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(site.is_symlink(), use_symlink)
                 self.assertEqual(content.read_text(), "previous")
 
+    def test_mixed_case_exclusions_protect_entire_inline_subtrees(self):
+        protected = '<span translate="No" title="Keep title">Keep <b>this</b></span>'
+        source = '<div translate="NO"><p>Original</p></div><p>Read ' + protected + '</p>'
+        units = prose_units(source, "guide")
+        self.assertEqual([(context, text) for context, text, *_ in units], [("page:guide", "Read {ph0}")])
+        self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
+        output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
+        self.assertEqual(output, source.replace("Read ", "Lire "))
+
     def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
         from website_i18n import render_prose
 
@@ -1485,6 +1990,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing languages.json"):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
+
+    def test_spaced_runtime_calls_are_extracted_and_validated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/buttons.js"
+            script.parent.mkdir(parents=True)
+            script.write_text('t ("Pause");\nt\n  ("Resume");\nreset ("Other");')
+            labels = read_runtime(root)
+            self.assertIn("Pause", labels)
+            self.assertIn("Resume", labels)
+            self.assertNotIn("Other", labels)
+            script.write_text('t  ("Pause " + label)')
+            with self.assertRaisesRegex(ValueError, "one literal message"):
+                read_runtime(root)
 
     def test_runtime_labels_require_a_complete_literal_argument(self):
         with tempfile.TemporaryDirectory() as directory:
