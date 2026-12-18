@@ -226,6 +226,7 @@
 * **ci:** give mutation TypeScript checkers more heap ([#20113](https://github.com/morluto/rea/issues/20113)) ([ab5043c](https://github.com/morluto/rea/commit/ab5043c888e6eb55c123617094e64bc3e60fd50f))
 * **ci:** honor exhausted REST quotas on successful responses ([#20716](https://github.com/morluto/rea/issues/20716)) ([981f5a9](https://github.com/morluto/rea/commit/981f5a95303723f759ce9b41197151f92989fdda))
 * **ci:** honor GraphQL rate limits returned with partial data ([#20600](https://github.com/morluto/rea/issues/20600)) ([7c69314](https://github.com/morluto/rea/commit/7c69314421feaa7592f6fc33e28a3122fc15b251))
+* **ci:** keep macOS coverage for named Vitest case tables ([#20857](https://github.com/morluto/rea/issues/20857)) ([a8cab26](https://github.com/morluto/rea/commit/a8cab26f88b2a4716531ca3fd77764b6ecd66523))
 * **ci:** keep malformed PR associations uncertain ([#20626](https://github.com/morluto/rea/issues/20626)) ([2e705bb](https://github.com/morluto/rea/commit/2e705bbc3e3a0b4d61c6840ceffbf9a91af51727))
 * **ci:** keep PR health reports available when run timestamps are malformed ([#19685](https://github.com/morluto/rea/issues/19685)) ([4cde3f3](https://github.com/morluto/rea/commit/4cde3f337a5c3762c0aa9dd3f578ef40edb8f39b))
 * **ci:** keep PR health uncertain for malformed workflow identities ([#20601](https://github.com/morluto/rea/issues/20601)) ([e1d2f6e](https://github.com/morluto/rea/commit/e1d2f6e80ffa261e24e9649b3a5a708ccc15d06b))
