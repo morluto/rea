@@ -16,6 +16,7 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifactFor,
+  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -288,6 +289,20 @@ const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
       return new ArtifactReaderFailure("unavailable", failure.message, {
         cause: failure,
       });
+    case "truncated": {
+      const { offset, field, extent } = failure.failure;
+      return truncatedArtifact(FORMAT, failure.message, {
+        cause: failure,
+        ...(offset === undefined ? {} : { offset }),
+        ...(field === undefined ? {} : { field }),
+        ...(extent === undefined
+          ? {}
+          : {
+              availableBytes: extent.availableBytes,
+              requiredBytes: extent.requiredBytes,
+            }),
+      });
+    }
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
