@@ -95,13 +95,18 @@ export const observePyInstallerCookie = async (
   handle: FileHandle,
   fileSize: number,
   signal?: AbortSignal,
+  tailBytes?: number,
 ): Promise<Result<PyInstallerCookieObservation, PyInstallerFailure>> => {
   if (
     !Number.isSafeInteger(fileSize) ||
     fileSize < PYINSTALLER_COOKIE_MAGIC.length
   )
     return ok({ state: "absent" });
-  const tailSize = Math.min(fileSize, PYINSTALLER_COOKIE_SEARCH_BYTES);
+  const tailSize = Math.min(
+    fileSize,
+    PYINSTALLER_COOKIE_SEARCH_BYTES,
+    tailBytes ?? PYINSTALLER_COOKIE_SEARCH_BYTES,
+  );
   const read = await readPyInstallerBytes(handle, {
     measuredEnd: fileSize,
     position: fileSize - tailSize,
@@ -138,7 +143,10 @@ export const observePyInstallerCookie = async (
   if (selected !== undefined) {
     const unsearchedEnd = Math.min(selected.archiveStart, fileSize - tailSize);
     if (unsearchedEnd === 0) return ok({ state: "located", cookie: selected });
-    if (unsearchedEnd > PYINSTALLER_COOKIE_SEARCH_BYTES)
+    if (
+      tailBytes !== undefined ||
+      unsearchedEnd > PYINSTALLER_COOKIE_SEARCH_BYTES
+    )
       return ok({
         state: "located",
         cookie: { ...selected, unsearchedPrecedingBytes: unsearchedEnd },

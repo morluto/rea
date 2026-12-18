@@ -5,6 +5,7 @@ import {
   type ArtifactFormatId,
 } from "../domain/artifactGraph.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
 import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPayload.js";
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
@@ -42,6 +43,11 @@ import {
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
+import {
+  isNuitkaAdmission,
+  type NuitkaAdmission,
+} from "./nuitka/NuitkaAdmission.js";
+import { NuitkaArtifactReader } from "./nuitka/NuitkaArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
@@ -192,6 +198,10 @@ function admittedAs(
   kind: "esp-flash-image",
   options: ArtifactReaderConstruction,
 ): EspFlashAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "nuitka",
+  options: ArtifactReaderConstruction,
+): NuitkaAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: string,
   options: ArtifactReaderConstruction,
@@ -878,6 +888,28 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.node_sea,
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  nuitka: container("nuitka", {
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Nuitka inventory requires a classifier admission carrying validated structure facts. The admitted reader lists only the members declared by the confirmed KAX/KAY payload; traversal coverage stays unknown beyond those declarations, and nothing is executed.",
+    createReader: (path, options) => {
+      const admission = admittedAs("nuitka", options);
+      if (!isNuitkaAdmission(admission))
+        throw new ArtifactReaderFailure(
+          "integrity",
+          "Nuitka inventory requires its classifier admission carrying validated structure facts",
+          { integrityCheck: "inventory-node" },
+        );
+      return new NuitkaArtifactReader(
+        path,
+        admission,
+        options.readerLimits?.nuitka ?? resolveArtifactReaderLimits().nuitka,
+        options.integrity,
+      );
+    },
   }),
   "intel-hex": container("intel-hex", {
     ...EXTRACTABLE_ROLE_CONTAINER,
