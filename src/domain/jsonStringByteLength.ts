@@ -58,11 +58,11 @@ export const jsonStringByteLength = (
     const remaining = budget - bytes;
     if (!(end - index <= remaining)) break;
     const part = value.slice(index, end);
-    if (/[\u0000-\u001f]/.test(part)) break;
     const escaped = Buffer.byteLength(JSON.stringify(part), "utf8") - 2;
     if (escaped > remaining) break;
     bytes += escaped;
     index = end;
+    if (escaped >= 2 * part.length && /[\u0000-\u001f]/.test(part)) break;
   }
   for (; index < value.length && bytes <= budget; index++) {
     const charBytes = jsonStringCharacterByteLength(value, index);

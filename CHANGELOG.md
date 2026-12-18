@@ -602,6 +602,8 @@
 
 - Keep all equally shallow launch candidates when inspecting releases with many executables. [#19780](https://github.com/morluto/rea/pull/19780). Thanks @ShuaixinHuang01.
 
+- Speed up page sizing for multiline Evidence and tab-separated text.
+
 - Size long escaped JSON strings faster while preserving bounded budget checks and exact UTF-8 lengths.
 
 - Speed up JSON size estimation for Evidence with longer strings.
