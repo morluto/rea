@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import time
+from functools import cached_property
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -132,6 +133,25 @@ def send_reply(writer: ProtocolWriter, frame: Dict[str, Any], maximum: int) -> N
             "error": {"code": failure.code, "message": str(failure), "details": failure.details},
         }
     writer.send(frame)
+
+
+class FunctionCallSites:
+    def __init__(self, view: Any, function: Any):
+        self.view = view
+        self.function = function
+
+    @cached_property
+    def sites(self) -> Dict[int, Optional[Sequence[int]]]:
+        return dict.fromkeys(site.address for site in self.function.call_sites)
+
+    def targets(self, source: int) -> Sequence[int]:
+        if source not in self.sites:
+            return ()
+        targets = self.sites[source]
+        if targets is None:
+            targets = self.view.get_callees(source, self.function)
+            self.sites[source] = targets
+        return targets
 
 
 class Session:
@@ -341,8 +361,9 @@ class Session:
             result["callers"] = self._callers(
                 (site.address, site.function) for site in function.caller_sites
             )
+        calls = FunctionCallSites(self.require_view(), function)
         if "callees" in wanted:
-            result["callees"] = self._callees(function)
+            result["callees"] = self._callees(calls)
         if "blocks" in wanted:
             result["basic_blocks"] = self._blocks(function)
         if "locals" in wanted:
@@ -350,7 +371,7 @@ class Session:
         if "comments" in wanted:
             result["comments"] = self._comments(function)
         if "references" in wanted or "strings_names" in wanted:
-            incoming, outgoing, owners = self._references(function)
+            incoming, outgoing, owners = self._references(function, calls)
             if "references" in wanted:
                 result["reference_functions"] = owners
                 result["incoming_references"] = incoming
@@ -549,14 +570,13 @@ class Session:
             for _, (identity, sources) in sorted(callers.items())
         ]
 
-    def _callees(self, function: Any) -> Dict[str, Any]:
-        view = self.require_view()
+    def _callees(self, calls: FunctionCallSites) -> Dict[str, Any]:
         resolved = {}
         unresolved = []
-        for site in function.call_sites:
-            targets = view.get_callees(site.address, function)
+        for source in calls.sites:
+            targets = calls.targets(source)
             if not targets:
-                self.budget.append(unresolved, hex_address(site.address))
+                self.budget.append(unresolved, hex_address(source))
                 continue
             for target in targets:
                 entry = resolved.get(target)
@@ -564,7 +584,7 @@ class Session:
                     entry = {"target": self._callee_target(target), "sites": []}
                     self.budget.take(entry["target"])
                     resolved[target] = entry
-                self.budget.append(entry["sites"], hex_address(site.address))
+                self.budget.append(entry["sites"], hex_address(source))
         return {
             "resolved": [resolved[target] for target in sorted(resolved)],
             "unresolved_sites": sorted(unresolved, key=lambda a: int(a, 16)),
@@ -633,7 +653,7 @@ class Session:
         return comments
 
     def _references(
-        self, function: Any
+        self, function: Any, calls: FunctionCallSites
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         view = self.require_view()
         ranges = merge_ranges((r.start, r.end) for r in function.address_ranges)
@@ -689,26 +709,24 @@ class Session:
             edges[key] = edge
 
         this_identity = owner_id(function)
-        call_sites = {site.address for site in function.call_sites}
-        recursive_sites: Dict[int, bool] = {}
-
-        def is_recursive_call(source: int, target: int) -> bool:
-            if target != function.start or source not in call_sites:
-                return False
-            if source not in recursive_sites:
-                recursive_sites[source] = target in view.get_callees(source, function)
-            return recursive_sites[source]
 
         incoming = {}
         targets = {function.start}
         targets.update(block.start for block in function.basic_blocks)
         for target in sorted(targets):
             for reference in view.get_code_refs(target):
-                recursive_call = reference.function == function and is_recursive_call(
-                    reference.address, target
-                )
-                if inside(reference.address) and not recursive_call:
-                    continue
+                if inside(reference.address):
+                    if (
+                        reference.function != function
+                        or target != function.start
+                        or target not in calls.targets(reference.address)
+                    ):
+                        continue
+                    is_call = True
+                else:
+                    is_call = reference.function is not None and target in view.get_callees(
+                        reference.address, reference.function
+                    )
                 source_id = (
                     owner_id(reference.function)
                     if reference.function is not None
@@ -718,7 +736,7 @@ class Session:
                     incoming,
                     reference.address,
                     target,
-                    "call" if recursive_call else "code",
+                    "call" if is_call else "code",
                     source_id,
                     this_identity,
                 )
@@ -728,9 +746,9 @@ class Session:
                 record(incoming, source, target, "data", containing(source), this_identity)
         outgoing = {}
         for _tokens, address in function.instructions:
-            is_call = address in call_sites
             for target in view.get_code_refs_from(address, function):
-                if inside(target) and not is_recursive_call(address, target):
+                is_call = target in calls.targets(address)
+                if inside(target) and not (target == function.start and is_call):
                     continue
                 target_id = this_identity if target == function.start else containing(target)
                 record(

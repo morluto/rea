@@ -621,17 +621,79 @@ class ServeTest(unittest.TestCase):
         self.assertLess(len(json.dumps(data)), 6000)
         self.assertEqual(frames[3]["error"]["code"], "reply_limit")
 
+    def test_call_edges_require_the_resolved_target_in_both_directions(self):
+        view = FakeView()
+        helper, main = view.functions
+        main.instructions = [([], 0x1004), ([], 0x1008)]
+        view.get_code_refs_from = lambda address, function: (
+            [0x2000, 0x2004] if address == 0x1004 else [0x2000]
+        )
+        view._code_refs[0x1000] = [Site(0x2000, helper), Site(0x2004, helper), Site(0x7000)]
+        lookups = []
+
+        def targets(address, function):
+            lookups.append((address, function.start))
+            if function == helper and address == 0x2000:
+                return [0x1000]
+            return view._callees.get(address, [])
+
+        view.get_callees = targets
+        query = {
+            "op": "function",
+            "id": 2,
+            "params": {"procedure": "main", "facets": ["callees", "references"]},
+        }
+        _, frames, _ = run([OPEN, query, {**query, "id": 3}], lambda _: view)
+        result = frames[2]["result"]
+        self.assertEqual(frames[3]["result"], result)
+        for direction, expected in (
+            (
+                "outgoing",
+                [
+                    ("0x1004", "0x2000", "call"),
+                    ("0x1004", "0x2004", "code"),
+                    ("0x1008", "0x2000", "code"),
+                ],
+            ),
+            (
+                "incoming",
+                [
+                    ("0x2000", "0x1000", "call"),
+                    ("0x2004", "0x1000", "code"),
+                    ("0x7000", "0x1000", "code"),
+                ],
+            ),
+        ):
+            self.assertEqual(
+                [
+                    (e["source"], e["target"], e["category"])
+                    for e in result[direction + "_references"]
+                    if e["category"] != "data"
+                ],
+                expected,
+            )
+        self.assertCountEqual(
+            lookups,
+            [(0x1004, 0x1000), (0x1008, 0x1000), (0x2000, 0x2000), (0x2004, 0x2000)] * 2,
+        )
+
     def test_function_references_keep_recursive_calls_but_skip_internal_branches(self):
         class RecursiveView(FakeView):
             def __init__(self):
                 super().__init__()
                 main = self.get_function_at(0x1000)
                 self._callees[0x1004] = [0x1000]
+                self.queries = []
                 self._code_refs[0x1000] = [Site(0x1004, main), Site(0x1000, main)]
 
             def get_code_refs_from(self, address, function=None):
                 return [0x1000] if address in (0x1000, 0x1004) else []
 
+            def get_callees(self, address, function=None):
+                self.queries.append(address)
+                return super().get_callees(address, function)
+
+        view = RecursiveView()
         _code, frames, _bn = run(
             [
                 OPEN,
@@ -641,8 +703,9 @@ class ServeTest(unittest.TestCase):
                     "params": {"procedure": "main", "facets": ["callees", "references"]},
                 },
             ],
-            lambda path: RecursiveView(),
+            lambda path: view,
         )
+        self.assertEqual(sorted(view.queries), [0x1004, 0x1008])
         main = frames[2]["result"]
         self.assertEqual(main["callees"]["resolved"][0]["sites"], ["0x1004"])
         for key in ("incoming_references", "outgoing_references"):
