@@ -135,7 +135,7 @@ class HtmlReferences(HeadTitleParser):
         super().__init__()
         self.ids = set()
         self.named_anchors = set()
-        self.svg_scopes = []
+        self.foreign_scopes = []
         self.references = []
         self.duplicate_ids = []
         self.meta = {}
@@ -151,9 +151,20 @@ class HtmlReferences(HeadTitleParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        inside_svg = self.svg_scopes and self.svg_scopes[-1] == "svg"
-        if tag == "svg" or (inside_svg and tag in ("desc", "foreignobject", "title")):
-            self.svg_scopes.append(tag)
+        parent, namespace = self.foreign_scopes[-1] if self.foreign_scopes else (None, "html")
+        if tag in ("svg", "math") and namespace in ("html", tag):
+            self.foreign_scopes.append((tag, tag))
+        elif namespace == "svg" and tag in ("desc", "foreignobject", "title"):
+            self.foreign_scopes.append((tag, "html"))
+        elif namespace == "math":
+            if tag in ("mi", "mo", "mn", "ms", "mtext"):
+                self.foreign_scopes.append((tag, "html"))
+            elif tag == "annotation-xml":
+                encoding = (attributes.get("encoding") or "").lower()
+                content = "html" if encoding in ("text/html", "application/xhtml+xml") else "math"
+                self.foreign_scopes.append((tag, content))
+            elif parent == "annotation-xml" and tag == "svg":
+                self.foreign_scopes.append((tag, "svg"))
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
@@ -177,7 +188,7 @@ class HtmlReferences(HeadTitleParser):
                         collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
-        if tag == "a" and not inside_svg and attributes.get("name"):
+        if tag == "a" and namespace == "html" and attributes.get("name"):
             self.named_anchors.add(attributes["name"])
         identifier = attributes.get("id")
         if identifier is not None:
@@ -192,8 +203,8 @@ class HtmlReferences(HeadTitleParser):
             self.copy_targets.append(attributes["data-copy"])
 
     def handle_endtag(self, tag):
-        if self.svg_scopes and self.svg_scopes[-1] == tag:
-            self.svg_scopes.pop()
+        if self.foreign_scopes and self.foreign_scopes[-1][0] == tag:
+            self.foreign_scopes.pop()
         super().handle_endtag(tag)
 
     def handle_data(self, data):
