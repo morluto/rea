@@ -34,9 +34,58 @@ const regexAllowedAfter = (token) =>
     token.nonNullAssertion !== true &&
     !/^(?:[)\]}]|\+\+|--)$/u.test(token.text));
 
-const opensBlock = (previous) =>
+const typeReferenceStart = (tokens, end) => {
+  let index = end;
+  if (tokens[index]?.kind === "punct" && tokens[index].text === ">") {
+    let depth = 0;
+    for (; index >= 0; index -= 1) {
+      const token = tokens[index];
+      if (token.kind !== "punct") continue;
+      if (token.text === ">") depth += 1;
+      else if (token.text === "<") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    if (depth !== 0) return undefined;
+    index -= 1;
+  }
+  if (tokens[index]?.kind !== "id") return undefined;
+  while (
+    tokens[index - 1]?.kind === "punct" &&
+    tokens[index - 1].text === "." &&
+    tokens[index - 2]?.kind === "id"
+  )
+    index -= 2;
+  return index;
+};
+
+const closesDeclarationHeritage = (tokens, end) => {
+  let index = typeReferenceStart(tokens, end);
+  for (;;) {
+    if (index === undefined) return false;
+    const previous = tokens[index - 1];
+    if (
+      previous?.kind === "id" &&
+      (previous.text === "class" || previous.text === "interface")
+    )
+      return true;
+    if (!(
+      (previous?.kind === "id" &&
+        (previous.text === "extends" || previous.text === "implements")) ||
+      (previous?.kind === "punct" && previous.text === ",")
+    ))
+      return false;
+    index = typeReferenceStart(tokens, index - 2);
+  }
+};
+
+const opensBlock = (previous, tokens) =>
   previous === undefined ||
   (previous.kind === "punct" && /^(?:[);{}]|=>)$/u.test(previous.text)) ||
+  (previous.kind === "punct" &&
+    previous.text === ">" &&
+    closesDeclarationHeritage(tokens, tokens.length - 1)) ||
   (previous.kind === "id" &&
     (previous.keyword !== true ||
       previous.text === "do" ||
@@ -163,7 +212,7 @@ const markToken = (token, tokens, parens, braces) => {
   else if (token.text === "!" && !regexAllowedAfter(previous))
     token.nonNullAssertion = true;
   if (token.text === "{")
-    braces.push(opensBlock(previous) ? "block" : "object");
+    braces.push(opensBlock(previous, tokens) ? "block" : "object");
   else if (token.text === "}" && braces.pop() === "block")
     token.closesBlock = true;
 };
