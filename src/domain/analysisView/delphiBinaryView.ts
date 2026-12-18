@@ -121,29 +121,17 @@ const packageSummary = (
 ): z.output<typeof delphiBinarySummarySchema>["package_info"] =>
   info === null
     ? null
-    : info.status !== "malformed"
-      ? {
-          status: info.status,
-          offset: info.offset,
-          bytes: info.bytes,
-          module_type: info.module_type,
-          producer: info.producer,
-          requires: byteBoundedList(info.requires, REQUIRES_BYTES),
-          unit_count: info.units.length,
-          stop_reason: info.status === "stopped" ? info.stop_reason : null,
-          reason: null,
-        }
-      : {
-          status: "malformed",
-          offset: info.offset,
-          bytes: info.bytes,
-          module_type: null,
-          producer: null,
-          requires: { items: [], omitted: 0 },
-          unit_count: 0,
-          stop_reason: null,
-          reason: info.reason,
-        };
+    : {
+        status: info.status,
+        offset: info.offset,
+        bytes: info.bytes,
+        module_type: info.module_type,
+        producer: info.producer,
+        requires: byteBoundedList(info.requires, REQUIRES_BYTES),
+        unit_count: info.units.length,
+        stop_reason: info.status === "stopped" ? info.stop_reason : null,
+        reason: info.status === "malformed" ? info.reason : null,
+      };
 
 const unitCounts = (classes: DelphiBinaryReport["vmt"]["classes"]) => {
   const counts = new Map<string, number>();

@@ -151,6 +151,11 @@ const packageInfoSchema = z.discriminatedUnion("status", [
     status: z.literal("malformed"),
     offset: uint,
     bytes: uint,
+    flags: uint.nullable(),
+    module_type: z.enum(PACKAGE_MODULE_TYPES).nullable(),
+    producer: z.enum(PACKAGE_PRODUCERS).nullable(),
+    requires: z.array(z.string()),
+    units: z.array(z.strictObject({ name: z.string(), flags: uint })),
     reason: z.string().min(1),
   }),
 ]);
@@ -339,11 +344,6 @@ export const decodePackageInfo = (
 ): DelphiPackageInfo => {
   let at = 0;
   let remaining = maxEntries;
-  const fail = (reason: string): DelphiPackageInfo => ({
-    status: "malformed",
-    ...range,
-    reason,
-  });
   const count = (label: string): number | string => {
     if (at + 4 > bytes.length) return `${label} count is truncated.`;
     const value = new BinaryReader(bytes, true, "pe").i32(at);
@@ -359,7 +359,17 @@ export const decodePackageInfo = (
     at = end + 1;
     return text === null || text.length === 0 ? undefined : text;
   };
-  if (bytes.length < 4) return fail("Flags are truncated.");
+  if (bytes.length < 4)
+    return {
+      status: "malformed",
+      ...range,
+      flags: null,
+      module_type: null,
+      producer: null,
+      requires: [],
+      units: [],
+      reason: "Flags are truncated.",
+    };
   const flags = new BinaryReader(bytes, true, "pe").u32(0);
   const header = {
     ...range,
@@ -372,6 +382,13 @@ export const decodePackageInfo = (
   } as const;
   const requires: string[] = [];
   const units: { name: string; flags: number }[] = [];
+  const fail = (reason: string): DelphiPackageInfo => ({
+    status: "malformed",
+    ...header,
+    requires,
+    units,
+    reason,
+  });
   const stopped = (): DelphiPackageInfo => ({
     status: "stopped",
     ...header,

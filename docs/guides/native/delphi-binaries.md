@@ -51,7 +51,11 @@ in `requires`, every unit compiled into the module in `units`, and a
 package's `dcp_name`. Module flags 0 and 3 identify executables, 1 a package,
 and 2 a library. The 3 encoding also occurs in compiler-emitted executables;
 the original flags remain in the report. A resource that does not decode is reported with
-`status` `malformed` and its `reason`. `max_package_entries` (default 65536)
+`status` `malformed` and its `reason`, keeping the flags and the `requires`
+and `units` entries read before the damage; `flags`, `module_type` and
+`producer` are null only when the flags themselves are truncated. A malformed
+resource still does not count as the `packageinfo` marker or name the
+producer in the verdict. `max_package_entries` (default 65536)
 bounds the `requires` and `units` entries together; when it runs out,
 `status` is `stopped` with `stop_reason` `max_package_entries`, the flags are
 complete, and the entries read before the stop are kept.

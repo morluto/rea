@@ -161,3 +161,71 @@ it("bounds form resource names in the summary apart from the form rows", () => {
   expect(forms.items.items[1]?.resource_index).toBe(1);
   expect(forms.items.items.length + forms.items.omitted).toBe(200);
 });
+
+it("keeps the facts read before a malformed PACKAGEINFO name in the summary", () => {
+  const facts = {
+    package_info: {
+      status: "malformed" as const,
+      offset: 0x2000,
+      bytes: 0x40,
+      flags: 0x48000000,
+      module_type: "package" as const,
+      producer: "c++builder" as const,
+      requires: ["rtl"],
+      units: [
+        { name: "System", flags: 0 },
+        { name: "Unit1", flags: 0 },
+      ],
+      reason: "DCP name is unreadable.",
+    },
+    dvclal: null,
+    vmt: {
+      layouts: [],
+      classes: [],
+      coverage: {
+        status: "complete" as const,
+        stop_reason: null,
+        sections: [],
+        candidates: 0,
+        rejected: 0,
+      },
+    },
+    forms: {
+      resources: [],
+      items: [],
+      coverage: {
+        status: "complete" as const,
+        located: 0,
+        decoded: 0,
+        objects: 0,
+        properties: 0,
+      },
+    },
+    packer_sections: [],
+  };
+  const report = delphiBinarySchema.parse({
+    artifact: { path: "/artifacts/app.bpl", sha256: "a".repeat(64), bytes: 1 },
+    format: "pe32",
+    architecture: "x86",
+    image_base: "0x400000",
+    verdict: classifyDelphiBinary(facts),
+    ...facts,
+    limitations: ["Static reader"],
+  });
+  expect(report.verdict.producer).toBeNull();
+  const view = projectAnalysisView(parent(report), { kind: "summary" });
+  if (!view.ok) throw view.error;
+  expect(
+    delphiBinarySummaryViewResultSchema.parse(view.value).summary.package_info,
+  ).toEqual({
+    status: "malformed",
+    offset: 0x2000,
+    bytes: 0x40,
+    module_type: "package",
+    producer: "c++builder",
+    requires: { items: ["rtl"], omitted: 0 },
+    unit_count: 2,
+    stop_reason: null,
+    reason: "DCP name is unreadable.",
+  });
+});

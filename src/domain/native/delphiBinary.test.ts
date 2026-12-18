@@ -352,11 +352,32 @@ describe("PACKAGEINFO", () => {
       packageInfoPayload(0x48000000, [], ["Unit1"]),
       Buffer.from("\0pkg.bpi"),
     ]);
-    expect(
-      decodePackageInfo(payload, { offset: 0, bytes: 1 }, 1000),
-    ).toMatchObject({
+    expect(decodePackageInfo(payload, { offset: 0, bytes: 1 }, 1000)).toEqual({
       status: "malformed",
+      offset: 0,
+      bytes: 1,
+      flags: 0x48000000,
+      module_type: "package",
+      producer: "c++builder",
+      requires: [],
+      units: [{ name: "Unit1", flags: 0 }],
       reason: "DCP name is unreadable.",
+    });
+  });
+
+  it("reports truncated flags as malformed without header facts", () => {
+    expect(
+      decodePackageInfo(Buffer.alloc(3), { offset: 0, bytes: 3 }, 1000),
+    ).toEqual({
+      status: "malformed",
+      offset: 0,
+      bytes: 3,
+      flags: null,
+      module_type: null,
+      producer: null,
+      requires: [],
+      units: [],
+      reason: "Flags are truncated.",
     });
   });
 
@@ -378,6 +399,8 @@ describe("PACKAGEINFO", () => {
       ),
     ).toMatchObject({
       status: "malformed",
+      producer: "delphi",
+      units: [],
       reason: "Unit 0 name is unreadable.",
     });
   });
