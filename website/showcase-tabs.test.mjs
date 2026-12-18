@@ -175,5 +175,8 @@ await test("hero video follows reduced motion changes after loading", async (t) 
   );
   assert.deepEqual(await page.evaluate(() => window.heroCalls), ["play"]);
   await setMotion(page, "reduce");
-  assert.deepEqual(await page.evaluate(() => window.heroCalls), ["play", "pause"]);
+  assert.deepEqual(await page.evaluate(() => window.heroCalls), [
+    "play",
+    "pause",
+  ]);
 });
