@@ -61,37 +61,49 @@ function findTimingRuns({
     }
   };
   const { artifactName, events, limit } = profile;
-  const { artifacts } = api(
-    `repos/${repository}/actions/artifacts`,
-    "-f",
-    `name=${artifactName}`,
-    "-F",
-    "per_page=100",
-  );
-  if (!Array.isArray(artifacts))
-    throw new Error("Missing timing artifact inventory");
-  const candidates = artifacts
-    .filter((artifact) => {
-      const lineage = artifact?.workflow_run;
-      const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
-      return (
-        artifact?.name === artifactName &&
-        artifact?.expired === false &&
-        recent &&
-        isGitHubId(lineage?.id) &&
-        isGitHubId(lineage?.repository_id) &&
-        isGitHubId(lineage?.head_repository_id) &&
-        lineage.repository_id === lineage.head_repository_id &&
-        lineage.repository_id === Number(repositoryId) &&
-        typeof lineage.head_sha === "string" &&
-        COMMIT_SHA.test(lineage.head_sha) &&
-        lineage.head_branch === branch
-      );
-    })
-    .sort(
-      (left, right) =>
-        Date.parse(right.created_at) - Date.parse(left.created_at),
+  const candidates = [];
+  let listed = 0;
+  for (let page = 1; ; page += 1) {
+    const { artifacts, total_count } = api(
+      `repos/${repository}/actions/artifacts`,
+      "-f",
+      `name=${artifactName}`,
+      "-F",
+      "per_page=100",
+      "-F",
+      `page=${page}`,
     );
+    if (!Array.isArray(artifacts))
+      throw new Error("Missing timing artifact inventory");
+    listed += artifacts.length;
+    candidates.push(
+      ...artifacts.filter((artifact) => {
+        const lineage = artifact?.workflow_run;
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
+        return (
+          artifact?.name === artifactName &&
+          artifact?.expired === false &&
+          recent &&
+          isGitHubId(lineage?.id) &&
+          isGitHubId(lineage?.repository_id) &&
+          isGitHubId(lineage?.head_repository_id) &&
+          lineage.repository_id === lineage.head_repository_id &&
+          lineage.repository_id === Number(repositoryId) &&
+          typeof lineage.head_sha === "string" &&
+          COMMIT_SHA.test(lineage.head_sha) &&
+          lineage.head_branch === branch
+        );
+      }),
+    );
+    if (
+      artifacts.length < 100 ||
+      (Number.isSafeInteger(total_count) && listed === total_count)
+    )
+      break;
+  }
+  candidates.sort(
+    (left, right) => Date.parse(right.created_at) - Date.parse(left.created_at),
+  );
 
   const runIds = verifyTimingRuns({
     api,
