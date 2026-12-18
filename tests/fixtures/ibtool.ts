@@ -47,6 +47,10 @@ export const compileIbtoolFixture = async (
     for (;;) {
       try {
         await commands.exec("/usr/bin/xcrun", arguments_, { timeout });
+        if (firstExit !== undefined)
+          console.warn(
+            "Interface Builder fixture compilation recovered after ibtool exited with code 255 without diagnostics.",
+          );
         return;
       } catch (cause: unknown) {
         if (!isCompilerExit(cause)) {
