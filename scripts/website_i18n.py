@@ -628,7 +628,7 @@ def replace_language_markup(source, root, relative, code, available, suggestions
     document = LanguageDocument(source)
     pickers = [
         node for node in document.nodes
-        if node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+        if not node.in_template and node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
     ]
     if len(pickers) != 1:
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
@@ -656,6 +656,8 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     resolved_site = site.resolve()
     replacements = []
     for node in Document(source, track_attribute_spans=True).nodes:
+        if node.in_template:
+            continue
         if "data-language" in node.attrs:
             continue
         if node.tag == "html":
@@ -745,6 +747,8 @@ def page_requirements(root, path, template, *, runtime_labels=None, units=None):
     figures = set()
     figure_root = (site / "assets/figures").resolve()
     for node in document.nodes:
+        if node.in_template:
+            continue
         for attribute in reference_attributes(node.tag):
             reference = local_reference(node.attrs.get(attribute) or "")
             if reference is not None:
@@ -769,7 +773,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
     notice_lang, notice_dir = (code, language["dir"]) if translated else ("en", "ltr")
-    main = next(node for node in Document(source).nodes if node.tag == "main")
+    main = next(node for node in Document(source).nodes if node.tag == "main" and not node.in_template)
     source = source[:main.open_end] + f'<aside class="container translation-notice" lang="{notice_lang}" dir="{notice_dir}">{escape(notice)}</aside>' + source[main.open_end:]
     return source
 

@@ -1877,6 +1877,64 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "faq/index.html"):
                     render(invalid)
 
+    def test_inert_template_content_stays_out_of_language_editions(self):
+        picker = '<details class="language-picker"></details>'
+        inert_picker = '<template><details class="language-picker"></details></template>'
+        with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
+            self.assertEqual(
+                website_i18n.replace_language_markup(
+                    picker + inert_picker, Path("."), "faq/index.html", "en", {"en"}
+                ),
+                "SELECTOR" + inert_picker,
+            )
+            with self.assertRaisesRegex(ValueError, "faq/index.html"):
+                website_i18n.replace_language_markup(
+                    inert_picker, Path("."), "faq/index.html", "en", {"en"}
+                )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            (site / "assets/figures").mkdir(parents=True)
+            (site / "assets/figures/start.svg").write_text("<svg/>")
+            page = site / "guide/index.html"
+            source = (
+                '<html lang="en"><head></head><body>'
+                '<template><video poster="../assets/figures/start.svg"></video></template>'
+                '<video poster="../assets/figures/start.svg"></video>'
+                "</body></html>"
+            )
+            output = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/start.svg"}
+            )
+            self.assertEqual(
+                output,
+                '<html lang="en" data-translation-fallback="true"><head></head><body>'
+                '<template><video poster="../assets/figures/start.svg"></video></template>'
+                '<video poster="../../assets/localized/fr/figures/start.svg"></video>'
+                "</body></html>",
+            )
+            page.write_text(
+                '<template><img src="../assets/figures/start.svg" alt=""></template>'
+            )
+            figure = polib.POEntry(msgctxt="figure:start.svg", msgid="Start")
+            self.assertNotIn(
+                ("figure:start.svg", "Start"),
+                required_messages(root, page, [figure], runtime_labels=[]),
+            )
+            page.write_text(
+                '<html lang="en"><head></head><body>'
+                '<template><main></main></template>'
+                '<details class="language-picker"></details><main>Live</main>'
+                "</body></html>"
+            )
+            with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
+                fallback = website_i18n.render_fallback(
+                    root, page, {"code": "fr", "dir": "ltr"}, {"en"}, {},
+                )
+            self.assertIn("<template><main></main></template>", fallback)
+            self.assertIn('<main><aside class="container translation-notice"', fallback)
+
     def test_language_blocks_only_replace_real_head_comments(self):
         start, end = "<!-- website:languages:start -->", "<!-- website:languages:end -->"
         example = f'<script>const sample = "{start}keep{end}";</script>'
