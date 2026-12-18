@@ -33,7 +33,6 @@ for (name, bytes) in representations {
     try bytes.write(to: output.appendingPathComponent("\(name).nib"))
 }
 
-// Foundation materializes opaque UID objects. Read original XML markers separately.
 final class PlistElement {
     let kind: String
     var text = ""
@@ -80,7 +79,6 @@ guard xmlParser.parse(), let plist = xmlReader.document.children.first else {
 }
 let originalXMLTable = readPlist(plist)
 
-// Extract actual UID/class/identifier/parent facts, without REA or unarchiving.
 guard let archive = originalXMLTable as? [String: Any],
       let table = archive["$objects"] as? [Any],
       let top = archive["$top"] as? [String: Any] else {
@@ -120,7 +118,6 @@ let oracle: [String: Any] = ["rootUID": rootUID, "childUIDs": childUIDs, "views"
 try JSONSerialization.data(withJSONObject: oracle, options: [.sortedKeys])
     .write(to: output.appendingPathComponent("oracle.json"))
 
-// Deliberately invalid controls are separate from the native-validated representations.
 try Data([0xff, 0xfe, 0x3c]).write(to: output.appendingPathComponent("incomplete-utf16.nib"))
 try Data(utf16Text.utf8).write(to: output.appendingPathComponent("utf8-declared-utf16.nib"))
 try (Data([0xff, 0xfe]) + text.data(using: .utf16LittleEndian)!).write(to: output.appendingPathComponent("utf16-declared-utf8.nib"))

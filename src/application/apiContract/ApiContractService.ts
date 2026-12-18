@@ -1,12 +1,13 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { jsonValueValidationSteps } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   API_CONTRACT_OPERATION as operation,
   apiContractSchema,
+  type ApiContract,
   type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import {
@@ -18,18 +19,15 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 import { parseUtf8Json } from "../Utf8JsonInput.js";
 import { apiContractEvidence } from "./ApiContractEvidence.js";
 import {
+  apiContractFormatFailure,
   apiContractParseMemoryFailure,
   readApiContract,
 } from "./ApiContractRead.js";
+import { decodeOpenApiYaml } from "./OpenApiYamlDocument.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
-const inputFailure = (message: string, cause?: unknown) =>
-  new AnalysisInputError(operation, { cause }, [
-    { path: ["path"], reason: "invalid_format", message },
-  ]);
-
-const decodeDocument = (
+const decodeJsonDocument = (
   bytes: Buffer,
   path: string,
 ): Result<unknown, AnalysisError> => {
@@ -43,22 +41,29 @@ const decodeDocument = (
     const parsed = parseUtf8Json(bytes, operation, path);
     return parsed.ok
       ? ok(parsed.value)
-      : err(inputFailure(parsed.error, parsed.cause));
+      : err(apiContractFormatFailure(parsed.error, { cause: parsed.cause }));
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }
 };
 
-function* documentSteps(document: unknown, artifact: ApiContractArtifact) {
-  const issue = yield* jsonValueValidationSteps(document);
-  if (issue !== undefined) return err(inputFailure(issue));
-  return yield* parseApiContractSteps(document, artifact);
+function* documentSteps(
+  document: unknown,
+  artifact: ApiContractArtifact,
+  format: ApiContract["format"],
+  aliasedCollections?: WeakSet<object>,
+) {
+  const issue = yield* jsonValueValidationSteps(document, {
+    sharedContainers: aliasedCollections,
+  });
+  if (issue !== undefined) return err(apiContractFormatFailure(issue));
+  return yield* parseApiContractSteps(document, artifact, format);
 }
 
 type OpenApiInput = Extract<
   InspectApiContractInput,
-  { format: "openapi-json" }
+  { format: "openapi-json" | "openapi-yaml" }
 >;
 
 const importDocument = async (
@@ -67,10 +72,20 @@ const importDocument = async (
   artifact: ApiContractArtifact,
   signal?: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const document = decodeDocument(bytes, input.path);
+  const aliasedCollections =
+    input.format === "openapi-yaml" ? new WeakSet<object>() : undefined;
+  const document =
+    input.format === "openapi-yaml"
+      ? decodeOpenApiYaml(
+          bytes,
+          input.path,
+          input.max_alias_expansions,
+          aliasedCollections,
+        )
+      : decodeJsonDocument(bytes, input.path);
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
-    documentSteps(document.value, artifact),
+    documentSteps(document.value, artifact, input.format, aliasedCollections),
     signal,
   );
   if (!parsed.ok) {
@@ -90,7 +105,6 @@ const importDocument = async (
   );
 };
 
-/** Shared CLI/MCP entrypoint; format owners read selected files without network or execution. */
 export const inspectApiContractEvidence = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,
@@ -121,6 +135,6 @@ export const inspectApiContractEvidence = async (
     result.error.retainPartialObservation({
       kind: "file-snapshot-hash",
       ...source.value.artifact,
-    });
+    } satisfies FileSnapshotPartialObservation);
   return result;
 };

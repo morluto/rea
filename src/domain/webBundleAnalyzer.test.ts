@@ -799,6 +799,8 @@ describe("web bundle API classification parity", () => {
         response.headers.get("content-type");
         request?.headers.delete("cookie");
         new URL(location.href).searchParams.get("page");
+        const params = new URLSearchParams(location.search); params.get("code");
+        const query = new URLSearchParams(location.search); query.has("code"); query.get("state");
         api.headers.post("/v1/headers");
         api.searchParams.request("/search");
         new Headers().get("/users");
@@ -817,7 +819,6 @@ describe("web bundle API classification parity", () => {
     ).toEqual([
       "../search",
       "/search",
-      "/users",
       "/v1/headers",
       "cache-key",
       "https://api.example.test/headers",
@@ -1013,7 +1014,6 @@ describe("web bundle endpoint candidate classification", () => {
   });
 
   it("names minified receiverless import calls by their final callee in both analyzers", () => {
-    // Webpack and Next.js emit `(0, module.export)(...)` for imported calls.
     const source =
       `(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[7],{4821:(e,t,n)=>{"use strict";var r=n(9113),o=n(2201);` +
       `(0,r.fetch)("/api/a");(0,o.get)("/api/b");(0,0,(0,o.post))("/api/c");(0,navigator.sendBeacon)("/api/beacon");` +
@@ -1028,7 +1028,6 @@ describe("web bundle endpoint candidate classification", () => {
       ["/api/a", "call:r.fetch:unverified-network-receiver"],
       ["/api/b", "call:o.get:unverified-network-receiver"],
       ["/api/c", "call:o.post:unverified-network-receiver"],
-      // The comma drops the Navigator receiver, so the spelling proves nothing.
       ["/api/beacon", "call:navigator.sendBeacon:unverified-network-receiver"],
     ]);
     expect(
@@ -1206,16 +1205,13 @@ describe("web bundle method-first request candidates", () => {
       request("https://example.test/health", "GET");
     `;
     const expectedCandidates = [
-      // An exact string after a standard method token, in any case.
       "/api/v1/profile",
       "/api/v1/items",
       "/api/v1/items/1",
       "https://api.example.test/items/1",
       "users",
-      // A computed target leaves the method token as the candidate.
       "delete",
       "POST",
-      // Any other first argument is still the candidate.
       "initialize",
       "GET /repos/{owner}/{repo}",
       "https://example.test/health",
@@ -1998,6 +1994,16 @@ describe("web metadata key semantics", () => {
   });
 
   it("projects only exact input schema property names", () => {
+    const expectedSchemaFields = (
+      name: string,
+      propertyNames: readonly string[],
+      coverage: "partial" | "not_present" | "unknown",
+    ) => ({
+      name,
+      schema_property_names: propertyNames,
+      schema_property_names_coverage: coverage,
+    });
+
     const result = analyzeWebBundleFixture(
       inspection(`
       document.modelContext.registerTool({
@@ -2030,51 +2036,15 @@ describe("web metadata key semantics", () => {
         }),
       ),
     ).toEqual([
-      {
-        name: "literal",
-        schema_property_names: ["", "properties", "type"],
-        schema_property_names_coverage: "partial",
-      },
-      {
-        name: "missing properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "missing schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "spread schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "computed literal keys",
-        schema_property_names: ["", "literal"],
-        schema_property_names_coverage: "partial",
-      },
+      expectedSchemaFields("literal", ["", "properties", "type"], "partial"),
+      expectedSchemaFields("missing properties", [], "not_present"),
+      expectedSchemaFields("dynamic properties", [], "unknown"),
+      expectedSchemaFields("null properties", [], "unknown"),
+      expectedSchemaFields("missing schema", [], "not_present"),
+      expectedSchemaFields("dynamic schema", [], "unknown"),
+      expectedSchemaFields("null schema", [], "not_present"),
+      expectedSchemaFields("spread schema", [], "unknown"),
+      expectedSchemaFields("computed literal keys", ["", "literal"], "partial"),
     ]);
   });
 });
@@ -2507,8 +2477,6 @@ it.each([
   ["XMLHttpRequest.prototype.open = replacement;", false],
   ["const alias = xhr; alias.open = replacement;", false],
   ["mutate(xhr);", false],
-  // Global code between construction and the call may patch the prototype,
-  // so the call, not the constructor reference, bounds its timing.
   ['eval("XMLHttpRequest.prototype.open = replacement");', false],
   ['Function("XMLHttpRequest.prototype.open = replacement")();', false],
 ])(
@@ -2532,3 +2500,16 @@ it.each([
     );
   },
 );
+
+it("keeps a request unresolved when credentials cannot be removed from its recorded spelling", () => {
+  const raw = "/\t/fixture:placeholder@api.example.test:443/items";
+  const source = "fetch(" + JSON.stringify(raw) + ");";
+  const result = analyzeWebBundleFixture(inspection(source));
+  expect(result.observations.endpoints).toEqual([]);
+  expect(result.unknowns).toContainEqual(
+    expect.objectContaining({
+      dimension: "endpoints",
+      call_sites: [expect.objectContaining({ mechanism: "call:fetch" })],
+    }),
+  );
+});

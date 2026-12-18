@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   DEFAULT_BUN_READER_LIMITS,
   type BunReaderLimits,
@@ -15,6 +16,7 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   type ArtifactEntry,
+  type ArtifactReaderTraversal,
   normalizeArtifactPath,
   ArtifactPathRegistry,
   artifactReaderLimitFailure,
@@ -32,8 +34,13 @@ import {
 } from "./bun/BunModuleGraphLayout.js";
 import {
   decodeBunModuleGraph,
+  type BunByteRange,
+  type BunDecodedGraph,
   type BunDecodedModule,
 } from "./bun/BunModuleGraphMembers.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
+
+const BUN_LINKED_BYTECODE_PAYLOAD = 1 << 13;
 
 const REGIONS = [
   { field: "contents", region: "contents", suffix: "" },
@@ -48,7 +55,6 @@ interface BunModuleDestination {
   readonly limitations?: readonly string[];
 }
 
-/** One descriptor and bounded reads of an embedded Bun standalone module graph. */
 export class BunStandaloneArtifactReader extends PositionalArtifactReader<
   BunStandaloneMetadata,
   ArtifactEntry
@@ -62,16 +68,9 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     private readonly limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const descriptor =
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted;
-    super(path, "Bun standalone", descriptor, { verifySelectedPath: true });
-    if (admitted !== undefined && "kind" in admitted) {
-      this.#admission = admitted;
-    }
-  }
-
-  formatMetadata(): BunStandaloneMetadata | undefined {
-    return this.snapshotMetadata((header) => ({ ...header }));
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Bun standalone", source, { verifySelectedPath: true });
+    this.#admission = format;
   }
 
   override async close(): Promise<void> {
@@ -93,21 +92,21 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<BunStandaloneMetadata, ArtifactEntry>> {
     const source = await this.verifyCarrier(signal);
+    const input = artifactFileByteSource(
+      source.handle,
+      source.initial.size,
+      signal,
+    );
     const probe =
       this.#admission?.probe ??
-      (await probeBunStandaloneGraph(
-        source.handle,
-        source.initial.size,
-        signal,
-        this.limits,
-      ));
+      (await probeBunStandaloneGraph(input, signal, this.limits));
     if (probe.status === "absent")
       throw bunFormatFailure("no Bun section or trailer");
     if (probe.failure !== undefined) throw probe.failure;
     if (probe.claim === undefined)
       throw bunFormatFailure("graph claim was not admitted");
     const located = await loadBunStandaloneGraph(
-      source.handle,
+      input,
       probe.claim,
       signal,
       this.limits,
@@ -149,6 +148,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
       this.expandedBytes ??
         artifactExpansionBudgetBytes(located.graph.payloadLength),
     );
+    const linkedBytecode = linkedBytecodeRanges(decoded.modules, decoded.flags);
     const paths = new ArtifactPathRegistry({
       group: "bun",
       maxParts: this.limits.path_parts,
@@ -161,7 +161,11 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
           ? entryDestination
           : logicalModulePath(module, this.limits.path_parts);
       for (const region of REGIONS) {
-        const range = module[region.field];
+        const linked =
+          region.field === "bytecode"
+            ? linkedBytecode?.get(module.index)
+            : undefined;
+        const range = linked?.range ?? module[region.field];
         if (range === null) continue;
         declaredPlaintext += BigInt(range.length);
         if (declaredPlaintext > expansionBudget)
@@ -176,7 +180,15 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
           module,
           region,
           range,
-          destination,
+          linked === undefined
+            ? destination
+            : {
+                ...destination,
+                limitations: [
+                  ...(destination.limitations ?? []),
+                  linked.limitation,
+                ],
+              },
         );
         paths.reservePath(entry.path);
         retainedBytes += jsonValueByteLength(
@@ -191,12 +203,26 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     this.#admission = undefined;
     return {
       entries: [...entries.values()],
-      // Every present module region is listed; absent regions are not members.
-      coverage: { status: "complete", limitations: [] },
+      coverage: bunGraphCoverage(located.graph, decoded),
       formatMetadata: header,
     };
   }
 }
+
+const bunGraphCoverage = (
+  graph: LocatedBunGraph,
+  decoded: BunDecodedGraph,
+): ArtifactReaderTraversal => {
+  const { unaccounted } = decoded;
+  return unaccounted.firstOffset === null
+    ? { status: "complete", limitations: [] }
+    : {
+        status: "unknown",
+        limitations: [
+          `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(graph.payloadOffset + unaccounted.firstOffset)}, lie inside the declared Bun module graph outside every module, the module table, and compile_exec_argv and were not exposed as entries.`,
+        ],
+      };
+};
 
 const moduleEntry = (
   graph: LocatedBunGraph,
@@ -245,12 +271,47 @@ const moduleEntry = (
   };
 };
 
-/**
- * Bun virtual names keep a leading slash (`/$bunfs/...`). Strip one slash
- * when the remainder is a safe relative path, and keep the raw spelling on
- * `sourcePath`. Unsafe, drive, and invalid UTF-8 names fall back to
- * `bun-modules/<index>` so inventory can still retain the module.
- */
+interface LinkedBytecodeRegion {
+  readonly range: BunByteRange;
+  readonly limitation: string;
+}
+
+const linkedBytecodeRanges = (
+  modules: readonly BunDecodedModule[],
+  flags: number,
+): ReadonlyMap<number, LinkedBytecodeRegion> | null => {
+  if ((flags & BUN_LINKED_BYTECODE_PAYLOAD) === 0) return null;
+  const linked = modules.flatMap(({ index, bytecode }) =>
+    bytecode === null ? [] : [{ index, bytecode }],
+  );
+  const first = linked[0]?.bytecode;
+  if (first === undefined) return null;
+  const payloadEnd = first.offset + first.length;
+  if (
+    linked.some(
+      ({ bytecode }) => bytecode.offset + bytecode.length !== payloadEnd,
+    )
+  )
+    return null;
+  const starts = [...new Set(linked.map(({ bytecode }) => bytecode.offset))];
+  starts.sort((left, right) => left - right);
+  const ends = new Map(
+    starts.map((start, index) => [start, starts[index + 1] ?? payloadEnd]),
+  );
+  return new Map(
+    linked.map(({ index, bytecode }) => [
+      index,
+      {
+        range: {
+          offset: bytecode.offset,
+          length: (ends.get(bytecode.offset) ?? payloadEnd) - bytecode.offset,
+        },
+        limitation: `Bun declares this bytecode to run to the end of its linked bytecode payload (${String(bytecode.length)} bytes). This region ends at the next module's cache entry; the entry refers to other bytes of that payload, so it is not decodable alone.`,
+      },
+    ]),
+  );
+};
+
 const logicalModulePath = (
   module: BunDecodedModule,
   maximumParts: number,
@@ -262,7 +323,6 @@ const logicalModulePath = (
   const text = module.nameText.text;
   if (text === null || text.length === 0) return { path: fallback };
   const candidate = text.startsWith("/") ? text.slice(1) : text;
-  // Preserve virtual source facts without admitting an unbounded logical path tree.
   let parts = 1;
   for (let index = 0; index < candidate.length; index++)
     if (candidate.charCodeAt(index) === 47 && ++parts > maximumParts)

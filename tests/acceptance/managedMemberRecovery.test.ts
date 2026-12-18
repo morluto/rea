@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
@@ -12,10 +13,8 @@ import { expect } from "vitest";
 
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { managedMemberInspectionSchema } from "../../src/domain/managed/managedArtifact.js";
-import {
-  analysisViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { managedMemberSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { buildManagedMemberCapacityFixture } from "../fixtures/managedMemberCapacity.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -168,10 +167,7 @@ cliTest(
             view: { kind: "managed-members", collection, offset: 0, limit: 10 },
           },
         });
-        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-        const page = analysisViewResultSchema.parse(
-          parseEvidence(reply.structuredContent).normalized_result,
-        );
+        const page = evidenceResult(reply, analysisViewResultSchema);
         if (page.kind !== "managed-members")
           throw new Error("Expected managed member page");
         expect(page.source_coverage.state).toBe("partial");

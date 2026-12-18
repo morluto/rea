@@ -1,12 +1,13 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import type { z } from "zod";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
   apkSignaturePageViewResultSchema,
   apkSignatureSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+} from "../../src/domain/analysisView/summarySchemas/apkSignatureSummarySchema.js";
 import {
   apkDigestRowSchema,
   type apkSignatureViewRequestSchema,
@@ -44,8 +45,7 @@ const readPage = async (
     source: { kind: "retained-evidence", evidence_id: parent },
     view,
   });
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  return pageFrom(reply.structuredContent);
+  return evidenceResult(reply, apkSignaturePageViewResultSchema);
 };
 const signedFixture = async (root: string) => {
   const path = join(root, "selected.apk");
@@ -110,10 +110,7 @@ cliTest(
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_apk_signature", { path });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const summary = apkSignatureSummaryViewResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const summary = evidenceResult(reply, apkSignatureSummaryViewResultSchema);
     expect(summary.summary.posture.v1_signers_match_block_signers).toBeNull();
     expect(summary.summary.source_coverage.signer_identity).toBe("partial");
     await rm(path);
@@ -149,8 +146,7 @@ cliTest(
       path,
       view: selection,
     });
-    expect(selected.isError, JSON.stringify(selected)).not.toBe(true);
-    const first = pageFrom(selected.structuredContent);
+    const first = evidenceResult(selected, apkSignaturePageViewResultSchema);
     expect(first.parent_evidence_id).toBe(complete.evidence_id);
     expect(first.coverage).toMatchObject({
       total: 2,
@@ -204,6 +200,60 @@ cliTest(
   },
 );
 
+it("documents the budgeted default delivery for APK signature inspection", async () => {
+  const guide = await readFile(
+    new URL("../../docs/apk-signature.md", import.meta.url),
+    "utf8",
+  );
+  expect(guide).toContain(
+    "With `detail` omitted, the CLI returns complete Evidence inline when it fits the",
+  );
+  expect(guide).toContain("Pass `--detail complete` to require complete");
+  expect(guide).not.toContain("CLI defaults to complete delivery");
+});
+
+cliTest(
+  "retains omitted-detail APK signature Evidence when it exceeds the CLI budget",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-apk-budget-");
+    const path = await signedFixture(root);
+    const result = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+      arguments: ["inspect-apk-signature", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const reply = result.json as Record<string, unknown>;
+    expect(reply).not.toHaveProperty("normalized_result");
+    expect(reply).not.toHaveProperty("summary");
+    expect(reply).toMatchObject({
+      evidence_bundle: { path: expect.any(String) },
+      delivery: {
+        kind: "agent-budget-summary",
+        retained: "cache-file",
+        budget_bytes: 4096,
+        next: { operation: "inspect_analysis_view" },
+      },
+    });
+    const complete = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+      arguments: [
+        "inspect-apk-signature",
+        path,
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(complete.exitCode, complete.stderr).toBe(0);
+    expect(parseEvidence(complete.json).normalized_result).toHaveProperty(
+      "schemes",
+    );
+    await rm(path);
+  },
+);
+
 cliTest(
   "composes signer, digest and lineage pages after source deletion without implying verification",
   async ({ cli }) => {
@@ -212,10 +262,7 @@ cliTest(
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_apk_signature", { path });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const summary = apkSignatureSummaryViewResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const summary = evidenceResult(reply, apkSignatureSummaryViewResultSchema);
     const parent = summary.parent_evidence_id;
     expect(summary.summary.counts).toEqual({
       signers: 2,
@@ -315,10 +362,7 @@ cliTest(
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_apk_signature", { path });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const summary = apkSignatureSummaryViewResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const summary = evidenceResult(reply, apkSignatureSummaryViewResultSchema);
     expect(summary.summary.counts.signers).toBe(1);
     expect(summary.summary.signers[0]!.certificate_sha256).toBeNull();
     expect(summary.summary.source_coverage.signer_identity).toBe("partial");
@@ -338,9 +382,9 @@ cliTest(
       ),
     );
     const broken = await call("inspect_apk_signature", { path: brokenPath });
-    expect(broken.isError, JSON.stringify(broken)).not.toBe(true);
-    const brokenSummary = apkSignatureSummaryViewResultSchema.parse(
-      parseEvidence(broken.structuredContent).normalized_result,
+    const brokenSummary = evidenceResult(
+      broken,
+      apkSignatureSummaryViewResultSchema,
     );
     expect(brokenSummary.summary.posture.rotation_present).toBe(true);
     expect(brokenSummary.summary.source_coverage.lineage_decoding).toBe(

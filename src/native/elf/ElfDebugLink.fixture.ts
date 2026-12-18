@@ -1,23 +1,18 @@
-import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
+import {
+  elfSectionTableFixture,
+  type ElfFixtureSection,
+} from "./ElfSectionTable.fixture.js";
 import { gnuBuildIdNote } from "./ElfNotes.fixture.js";
 
-const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
-
-/** 20-byte GNU build-id used by the synthetic debug-link images. */
 export const FIXTURE_BUILD_ID_HEX = "0123456789abcdef0123456789abcdef01234567";
 
-/** Debuglink file name used when a fixture does not supply one. */
 export const FIXTURE_DEBUG_NAME = "prog.debug";
 
-/** xz magic plus two payload bytes. The payload is not a decoded stream. */
 export const XZ_DEBUGDATA_STUB = Buffer.from([
   0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x01, 0x02,
 ]);
 
-/**
- * `.gnu_debuglink` payload: NUL-terminated name, pad to 4, CRC32 in the
- * requested endianness.
- */
 export const debuglinkSection = (
   name: string,
   crc: number,
@@ -32,7 +27,6 @@ export const debuglinkSection = (
   return bytes;
 };
 
-/** `.gnu_debugaltlink` payload: NUL-terminated name, then raw build-id bytes. */
 export const debugaltlinkSection = (name: string, buildId: Buffer): Buffer =>
   concat(Buffer.from(`${name}\0`, "latin1"), buildId);
 
@@ -41,33 +35,19 @@ export interface ElfDebugLinkFixtureOptions {
   readonly little?: boolean;
   readonly type?: number;
   readonly machine?: number;
-  /** Null omits the section. Undefined uses the synthetic default. */
   readonly debuglink?: Buffer | null;
   readonly debugaltlink?: Buffer | null;
   readonly debugdata?: Buffer | null;
-  /** Null omits the note section. Undefined uses one GNU build-id note. */
   readonly notes?: Buffer | null;
   readonly debugInfo?: Buffer | null;
-  /** When true, name the debug-info body `.zdebug_info`. */
   readonly zdebugInfo?: boolean;
   readonly symtab?: Buffer | null;
-  /** When false, e_shstrndx is 0 and section names stay unreadable. */
   readonly sectionNames?: boolean;
   readonly debuglinkFlags?: number;
   readonly debuglinkType?: number;
-  /** Declare a second `.gnu_debuglink` section with the same bytes. */
   readonly repeatDebuglink?: boolean;
 }
 
-interface SectionBody {
-  readonly name: string;
-  readonly type: number;
-  readonly body: Buffer;
-  readonly flags: number;
-  readonly align: number;
-}
-
-/** Synthetic ELF32/ELF64 image with separate-debug sections and an optional note. */
 export const elfDebugLinkFixture = (
   options: ElfDebugLinkFixtureOptions = {},
 ): Buffer => {
@@ -78,7 +58,7 @@ export const elfDebugLinkFixture = (
     fallback: () => Buffer,
   ): Buffer | null =>
     value === null ? null : value === undefined ? fallback() : value;
-  const bodies: SectionBody[] = [];
+  const bodies: ElfFixtureSection[] = [];
   const add = (
     name: string,
     type: number,
@@ -117,94 +97,23 @@ export const elfDebugLinkFixture = (
     options.debugInfo ?? null,
   );
   add(".symtab", 1, options.symtab ?? null);
-  const labels = [
-    ...new Set([...bodies.map((section) => section.name), ".shstrtab"]),
-  ];
-  const nameOffsets = new Map<string, number>();
-  const nameParts: Buffer[] = [Buffer.from([0])];
-  for (const label of labels) {
-    nameOffsets.set(
-      label,
-      nameParts.reduce((sum, part) => sum + part.length, 0),
-    );
-    nameParts.push(Buffer.from(`${label}\0`, "latin1"));
-  }
-  const names = concat(...nameParts);
-  const headerSize = bits === 64 ? 64 : 52;
-  const shentsize = bits === 64 ? 64 : 40;
-  const shnum = bodies.length + 2;
-  const shoff = headerSize;
-  let cursor = shoff + shnum * shentsize;
-  const placed = bodies.map((section) => {
-    const offset = cursor;
-    cursor += section.body.length;
-    return { ...section, offset };
-  });
-  const namesOffset = cursor;
-  const bytes = Buffer.alloc(cursor + names.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, options.type ?? 3, little);
-  write16(bytes, 18, options.machine ?? (bits === 64 ? 62 : 20), little);
-  write32(bytes, 20, 1, little);
-  write16(bytes, bits === 64 ? 52 : 40, headerSize, little);
-  write16(bytes, bits === 64 ? 54 : 42, bits === 64 ? 56 : 32, little);
-  writeWord(bytes, bits === 64 ? 40 : 32, shoff, bits, little);
-  write16(bytes, bits === 64 ? 58 : 46, shentsize, little);
-  write16(bytes, bits === 64 ? 60 : 48, shnum, little);
-  write16(
-    bytes,
-    bits === 64 ? 62 : 50,
-    options.sectionNames === false ? 0 : shnum - 1,
+  return elfSectionTableFixture(bodies, {
+    bits,
     little,
-  );
-  const writeSection = (
-    index: number,
-    name: string,
-    type: number,
-    offset: number,
-    size: number,
-    flags: number,
-    align: number,
-  ): void => {
-    const at = shoff + index * shentsize;
-    write32(bytes, at, nameOffsets.get(name) ?? 0, little);
-    write32(bytes, at + 4, type, little);
-    writeWord(bytes, at + 8, flags, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 24 : 16), offset, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 32 : 20), size, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 48 : 32), align, bits, little);
-  };
-  placed.forEach((section, index) => {
-    writeSection(
-      index + 1,
-      section.name,
-      section.type,
-      section.offset,
-      section.body.length,
-      section.flags,
-      section.align,
-    );
-    section.body.copy(bytes, section.offset);
+    type: options.type ?? 3,
+    machine: options.machine ?? (bits === 64 ? 62 : 20),
+    sectionNames: options.sectionNames !== false,
   });
-  writeSection(shnum - 1, ".shstrtab", 3, namesOffset, names.length, 0, 1);
-  names.copy(bytes, namesOffset);
-  return bytes;
 };
 
-/** Separate debug file: optional GNU build-id, `.debug_info`, and `.symtab`. */
 export const elfDebugCandidateFixture = (
   options: {
     readonly bits?: 32 | 64;
     readonly little?: boolean;
     readonly machine?: number;
     readonly type?: number;
-    /** Null omits the build-id note. Undefined uses the fixture build-id. */
     readonly buildIdHex?: string | null;
     readonly debugInfo?: Buffer | null;
-    /** When true, name debug info `.zdebug_info` instead of `.debug_info`. */
     readonly zdebugInfo?: boolean;
     readonly symtab?: Buffer | null;
   } = {},

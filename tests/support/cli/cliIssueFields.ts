@@ -1,8 +1,3 @@
-/**
- * A CLI error output with each input issue's leading CLI key spelled as its
- * contract field, so one expectation can cover the CLI and MCP adapters.
- * An issue that names the contract field instead of its CLI key throws.
- */
 export const issuesByContractField = (
   output: unknown,
   contractFieldByCliKey: Readonly<Record<string, string>>,

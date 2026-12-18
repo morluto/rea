@@ -17,6 +17,7 @@ import { createReleaseExposureService } from "../../../src/composition/releaseEx
 import { createRustBinaryService } from "../../../src/composition/rust.js";
 import { DEFAULT_ASAR_MAX_HEADER_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { releaseExposureReportSchema } from "../../../src/domain/releaseExposure.js";
 import { prependAsarJsonWhitespace } from "../../fixtures/asarHeader.js";
 import { thinFuseImage } from "../../fixtures/electron/fuseImage.js";
@@ -288,7 +289,6 @@ describe("release exposure ASAR header admission", () => {
     prefix.writeUInt32LE(headerBytes - 4, 8);
     prefix.writeUInt32LE(json.length, 12);
     await writeFile(archive, Buffer.concat([prefix, json]));
-    // Declare the extent without allocating a header-sized buffer.
     await truncate(archive, headerBytes + 8);
     const service = createReleaseExposureService({});
     try {
@@ -306,7 +306,9 @@ describe("release exposure ASAR header admission", () => {
       });
       expect(error.reason).toContain("ASAR header/index");
       expect(error.fixedAllowance).toBeUndefined();
-      expect(error.remediationAction).toContain("asar.max_header_bytes");
+      expect(projectAnalysisError(error).remediation.action).toContain(
+        "asar.max_header_bytes",
+      );
       expect(error.limit).toMatchObject({
         setting: "asar.max_header_bytes",
         effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,

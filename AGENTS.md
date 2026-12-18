@@ -12,6 +12,8 @@ Ghidra uses ephemeral databases without modifying executable bytes or controllin
 
 REA is for everyone, not only developers. Text that people read while getting REA working (README quick starts, setup, update and doctor output, and update notices) must be understandable to someone who is not a developer. Name the one command to run next, and say when people can ask their agent to do it instead. Error remediation in tool results is for agents and stays precise; keep technical detail in reference docs and JSON fields.
 
+Agents are REA's primary users, so design tools and results for agent use first. Behind each agent is a person who may be new to reverse engineering and may not know what is missing, for example that no Ghidra is set up for the `.exe` they asked about. When a result depends on something only the person can know or decide, such as which tool to install, give the agent enough to explain it in plain words and say to ask first. See [recovery design](docs/development/tool-design.md#design-recovery-around-the-failure).
+
 Configuration changes must be additive and idempotent, with backups. Installers must not install or upgrade unrelated software, including Homebrew, Node.js, npm, Java, or Ghidra; Ghidra and IDA are bring-your-own. `rea setup` must show its planned changes and require approval before writing files or installing Hopper.
 
 Preserve caller-selected inputs and local evidence, including output, URLs, paths, digests, and metadata. Redact transport authentication credentials and explicitly marked sensitive values; do not infer secrecy from names or text patterns. Do not persist the ambient environment merely because a child inherits it.
@@ -37,6 +39,16 @@ Check sibling paths for the same failure, verify suspected matches with working 
 Parse unknown boundary values and model expected failures with the tagged error algebra and `Result`. Preserve partial facts and meaningful failure reasons. Keep identity and lookup values separate from display formatting; preserve source values and explicit unknowns when normalization loses information. Absolute paths, file URLs, and HTTP paths have different semantics.
 
 Validate advertised JSON Schemas after SDK conversion against their declared dialect and actual clients. Bind handlers to named contracts with exact types; catalog ordering must never select an operation or schema.
+
+### Source comments
+
+Use names, types, checks and tests to explain behavior. Do not add prose comments, including trailing notes, block comments or descriptive JSDoc. Keep task history in the PR. Preserve legal notices, generated provenance, machine-read directives, required JavaScript types and guard markers with their reasons. Treat comments inside fixtures or caller data as data.
+
+When removing a note, check its claim against the owner and callers. If it describes a required rule the code misses, demonstrate the gap with a failing regression and fix the owner. Drop stale claims. Preserve the evidence and flag unresolved claims for review before deleting them.
+
+Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaScript, TypeScript, YAML, Python, C, C++, Objective-C, C#, Java and Swift. Keep version tags on pinned GitHub Actions, Ghidra script category headers and tool directives such as `# noqa`. Text inside strings and YAML block scalars is data.
+
+`npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent.
 
 ## Performance
 

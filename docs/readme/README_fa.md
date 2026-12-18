@@ -47,6 +47,8 @@ REA ایجنت شما را به ابزارهایی برای بررسی باین�
 اختیارتان می‌گذارد که می‌توانید آن را بچسبانید تا ایجنت خودش REA را برایتان
 راه‌اندازی کند.
 
+تا حالا از دستیار هوش مصنوعی استفاده نکرده‌اید؟ از [راهنمای مبتدیان](https://rea.tools/fa/guides/new-to-ai-agents/) شروع کنید. این اصطلاح برایتان تازه است؟ بخوانید [مهندسی معکوس چیست](https://rea.tools/fa/guides/what-is-reverse-engineering/).
+
 اگر [Node.js](https://rea.tools/fa/get-started/#install-node) نصب است، این دستور
 را از پوشه‌ای قابل اعتماد، بیرون از پروژه‌ای که می‌خواهید تحلیل کنید، اجرا کنید:
 
@@ -125,6 +127,8 @@ npx rea-agents setup
 [مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/th04/) ·
 [مخزن بازسازی](https://github.com/N0zoM1z0/th04)
 
+[دیدن همهٔ نمونه‌ها](https://rea.tools/fa/showcase/)
+
 با REA چیز جالبی را بررسی کرده‌اید؟ آن را در یک
 [issue](https://github.com/morluto/rea/issues) یا
 [pull request](https://github.com/morluto/rea/pulls) با ما در میان بگذارید و
@@ -157,7 +161,7 @@ REA باینری‌های بومی، برنامه‌های JavaScript و Electro
 
 برای دیکامپایل بومی، ابزاری را انتخاب کنید که از قالب هدف و سیستم‌عامل شما
 پشتیبانی کند. [انتخاب ابزار تحلیل عمیق](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
-را ببینید.
+را ببینید. از قبل با Ghidra یا IDA کار می‌کنید؟ [استفاده از Ghidra یا IDA با دستیار هوش مصنوعی](https://rea.tools/fa/guides/ghidra-ida-ai-agent/) را ببینید.
 
 ## امکانات دیگر
 

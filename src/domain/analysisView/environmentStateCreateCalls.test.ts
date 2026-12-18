@@ -122,6 +122,21 @@ describe("merging a later create into a plan", () => {
     ...overrides,
   });
 
+  it("preserves earlier defaults and member order across a wide repeated create", () => {
+    const names = Array.from({ length: 2048 }, (_, i) => "field" + i);
+    const defaults = names.map((member) => ({ member, value: "initial" }));
+    const fields = Object.fromEntries(names.map((name) => [name, "initial"]));
+    const rules = names.map((field) => ({ field, rule: "echo" as const }));
+    const contract = { ...body(names, []), defaults };
+    const result = mergedCreatePlan({ rules, body: contract }, fields, {
+      entity: fields,
+      body: fields,
+      rules,
+      contract,
+    });
+    expect(result?.body.accepted).toEqual(names);
+    expect(result?.body.defaults).toEqual(defaults);
+  });
   it("refuses a field neither call rules that holds another value, or a member one fixes and the other accepts", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later({ rules: plan.rules })),
@@ -162,34 +177,25 @@ describe("merging a later create into a plan", () => {
   const unshelvedExemplar = { id: 3, name: "Third" };
 
   it("adds an optional reference and keeps it through later omission and return", () => {
-    const added = mergedCreatePlan(
-      plan,
-      unshelvedExemplar,
-      shelved(4, "Fourth"),
-    )!;
+    const merge = (
+      prior: Parameters<typeof mergedCreatePlan>[0],
+      call: ReturnType<typeof later>,
+    ) => mergedCreatePlan(prior, unshelvedExemplar, call);
+    const added = merge(plan, shelved(4, "Fourth"))!;
     expect(added).toMatchObject({
       rules: expect.arrayContaining([reference]),
       body: { accepted: ["name", "shelf_id"], required: ["name"] },
     });
-    const omitted = mergedCreatePlan(
-      added,
-      unshelvedExemplar,
-      unshelved(5, "Fifth"),
-    );
+    const omitted = merge(added, unshelved(5, "Fifth"));
     expect(omitted).toMatchObject({
       rules: expect.arrayContaining([reference]),
       body: { accepted: ["name", "shelf_id"], required: ["name"] },
     });
+    expect(merge(omitted!, shelved(6, "Sixth"))).toMatchObject({
+      rules: expect.arrayContaining([reference]),
+    });
     expect(
-      mergedCreatePlan(omitted!, unshelvedExemplar, shelved(6, "Sixth")),
-    ).toMatchObject({ rules: expect.arrayContaining([reference]) });
-    // A call that sends the member yet stores no shelf contradicts the reference.
-    expect(
-      mergedCreatePlan(
-        added,
-        unshelvedExemplar,
-        unshelved(7, "Seventh", { shelf_id: 1 }),
-      ),
+      merge(added, unshelved(7, "Seventh", { shelf_id: 1 })),
     ).toBeUndefined();
   });
 });
@@ -231,14 +237,65 @@ describe("merging a later create's made object", () => {
     createCollections: Array.from({ length: accepted }, () => "/api/tasks"),
   });
 
+  it("merges wide blank contracts in order with structural equality per member", () => {
+    const held = Array.from({ length: 4096 }, (_, i) => ({
+      member: "key" + i,
+      sent: [],
+    }));
+    const extra = { member: "key0", sent: null };
+    const added = [
+      ...held.map(({ member }) => ({ member, sent: [] })),
+      extra,
+      extra,
+    ];
+    const merged = mergedCreatePlan(
+      { ...plan, body: { ...body, blank: held } },
+      exemplar,
+      { ...later, contract: { ...body, blank: added } },
+      earlier(1),
+    );
+    expect(merged?.body.blank).toEqual([...held, extra]);
+  });
   it("counts a member only the later create shows while the exemplar is the one create accepted", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later, earlier(1))?.rules,
     ).toContainEqual(made([{ member: "id", start: 31 }]));
   });
 
+  it("uses the first prior count and keeps the later member order", () => {
+    const held = made([
+      { member: "id", start: 31 },
+      { member: "serial", start: 4 },
+      { member: "id", start: 99 },
+    ]);
+    const incoming = made([
+      { member: "serial", start: 5 },
+      { member: "id", start: 32 },
+      { member: "id", start: 51 },
+    ]);
+    expect(
+      mergedCreatePlan(
+        { ...plan, rules: [title, held] },
+        { ...exemplar, subscription: { ...exemplar.subscription, serial: 4 } },
+        {
+          ...later,
+          entity: {
+            ...later.entity,
+            subscription: { ...later.entity.subscription, serial: 5 },
+          },
+          rules: [title, incoming],
+        },
+      )?.rules,
+    ).toContainEqual(
+      made([
+        { member: "serial", start: 4 },
+        { member: "id", start: 31 },
+        { member: "id", start: 31 },
+      ]),
+    );
+  });
+
   it("makes no count of a member creates past the exemplar held alike", () => {
-    // Creates of 31 and 31 then 32 are no count: serving would make 31, 32, 33.
     expect(mergedCreatePlan(plan, exemplar, later, earlier(2))).toBeUndefined();
   });
 });

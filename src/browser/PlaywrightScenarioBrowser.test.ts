@@ -1,3 +1,4 @@
+import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
@@ -6,7 +7,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdir, writeFile, rm, access, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import type {
   Browser,
   BrowserContext,
@@ -21,7 +25,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   attachedScenarioLeaseKey,
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   openPlaywrightScenarioBrowser,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
@@ -31,14 +35,22 @@ afterEach(() => {
 });
 
 it("locks one attached browser for spellings that discover the same endpoint", () => {
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9222/", "page-1"),
+  const key = (endpoint: string, targetId: string) =>
+    attachedScenarioLeaseKey(
+      browserObservationEndpointSchema.parse(endpoint),
+      targetId,
+    );
+  expect(key("http://127.0.0.1:9222", "page-1")).toBe(
+    key("http://127.0.0.1:9222/", "page-1"),
   );
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).not.toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-2"),
+  expect(key("http://127.0.0.1:9222", "page-1")).toBe(
+    key("ws://127.0.0.1:9222/devtools/browser/abc", "page-1"),
   );
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).not.toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9223", "page-1"),
+  expect(key("http://127.0.0.1:9222", "page-1")).not.toBe(
+    key("http://127.0.0.1:9222", "page-2"),
+  );
+  expect(key("http://127.0.0.1:9222", "page-1")).not.toBe(
+    key("http://127.0.0.1:9223", "page-1"),
   );
 });
 
@@ -376,7 +388,7 @@ it.each([false, true])(
     let profile = "";
     const close = vi.fn(async () => undefined);
     const newPage = vi.fn(async () => ({}) as Page);
-    const opening = openPlaywrightScenarioBrowser(
+    const launching = openPlaywrightScenarioBrowser(
       launchScenario,
       {},
       {
@@ -391,10 +403,8 @@ it.each([false, true])(
           },
         },
       },
-    ).then(
-      (value) => ({ ok: true as const, value }),
-      (cause: unknown) => ({ ok: false as const, cause }),
     );
+    const opening = observeOutcome(launching);
     const context = {
       close,
       browser: () => ({}) as Browser,
@@ -448,7 +458,6 @@ it.each([
     });
     expect(failure).toMatchObject({
       diagnostics: { startup_error: "launch boundary reached" },
-      // Chromium's startup log, not REA, says whether the sandbox caused it.
       remediationAction: sandbox
         ? expect.stringContaining("REA_BROWSER_NO_SANDBOX=true")
         : "Review the selected executable and startup diagnostics, then correct the launch configuration before retrying.",
@@ -623,7 +632,6 @@ const attachedBrowserFixture = (
     detach: vi.fn(async () => undefined),
   } as unknown as CDPSession;
   const environmentSession = {
-    // Chromium acknowledges an Emulation command with an empty result object.
     send: vi.fn(
       async (method: string, parameters?: unknown) =>
         (await callbacks.send?.(method, parameters)) ?? {},
@@ -1044,6 +1052,9 @@ it("cancels same-target queued connection before acquiring a browser", async () 
     expect(connectOverCDP).toHaveBeenCalledTimes(1);
 
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const removeAbort = vi.spyOn(controller.signal, "removeEventListener");
     const queued = openPlaywrightScenarioBrowser(
       makeScenario("page-1"),
@@ -1302,7 +1313,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
     cause: new Error("cancelled opening"),
   });
   const settled = vi.fn<(cause: unknown) => void>();
-  const opening = failBrowserScenarioOperation(lease, primary).catch(settled);
+  const retain = vi.fn<(lease: AnalysisCleanupLease) => void>();
+  const opening = failBrowserOpen(lease, primary, retain).catch(settled);
   try {
     await late.reached(opening, "opening failure cleanup");
     await vi.advanceTimersByTimeAsync(29_999);
@@ -1318,6 +1330,7 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: ["browser_profile"],
     });
     expect(lease.released).toBe(false);
+    expect(retain.mock.calls).toEqual([[lease]]);
     late.release();
     await lease.release();
     expect(failure).toMatchObject({
@@ -1325,6 +1338,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: [],
     });
     expect(projectAnalysisError(failure).code).toBe("cancelled");
+    await expect(failBrowserOpen(lease, primary, retain)).rejects.toBe(primary);
+    expect(retain).toHaveBeenCalledOnce();
   } finally {
     late.release();
     try {
@@ -1422,6 +1437,7 @@ it("applies command_timeout_ms to primary target lookup when service workers are
           phase: "command",
           command_timeout_ms: 50,
           method: "Target.getTargetInfo",
+          elapsed_ms: expect.any(Number),
         },
       }),
     );
@@ -1471,11 +1487,23 @@ it("closes a context that launches after its deadline before removing the profil
       userMessage: expect.stringContaining(
         "Browser launch and persistent-context startup",
       ),
-      diagnostics: { phase: "launch", command_timeout_ms: 40 },
+      diagnostics: {
+        phase: "launch",
+        command_timeout_ms: 40,
+        profile_preparation_elapsed_ms: expect.any(Number),
+        elapsed_ms: expect.any(Number),
+        operation_settled_elapsed_ms: expect.any(Number),
+        operation_settled: "resolved",
+      },
     });
     expect(
       (failure as { remediationAction?: string }).remediationAction,
     ).not.toContain("--command-timeout-ms");
+    const diagnostics = (failure as { diagnostics: Record<string, unknown> })
+      .diagnostics;
+    expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
+      diagnostics.elapsed_ms as number,
+    );
     await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     launch.release(lateContext);
@@ -1487,6 +1515,51 @@ it("closes a context that launches after its deadline before removing the profil
       vi.useRealTimers();
     }
   }
+});
+
+it("records a late launch rejection after reporting its deadline", async () => {
+  let profilePath = "";
+  const scenario = browserScenarioSchema.parse({
+    browser: { mode: "launch", executable_path: process.execPath },
+    start_url: { url: "https://example.test" },
+    command_timeout_ms: 40,
+    actions: scenarioActions,
+  });
+  const failure = await openPlaywrightScenarioBrowser(
+    scenario,
+    {},
+    {
+      launcher: {
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connection");
+        },
+        launchPersistentContext: async (profile) => {
+          profilePath = profile;
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          throw new Error("late Chromium launch failure");
+        },
+      },
+    },
+  ).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  expect(failure).toMatchObject({
+    reason: "timeout",
+    diagnostics: {
+      phase: "launch",
+      command_timeout_ms: 40,
+      elapsed_ms: expect.any(Number),
+      operation_settled_elapsed_ms: expect.any(Number),
+      operation_settled: "rejected",
+    },
+  });
+  const diagnostics = (failure as { diagnostics: Record<string, unknown> })
+    .diagnostics;
+  expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
+    diagnostics.elapsed_ms as number,
+  );
+  await expect(access(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("closes a browser that connects after its deadline without waiting to report the timeout", async () => {
@@ -1778,8 +1851,6 @@ it("normalizes a genuine Playwright launch timeout and releases its profile", as
 
 it("keeps discovered transport credentials out of projected handshake timeouts", async () => {
   const { errors } = await import("playwright-core");
-  // A credential-free HTTP endpoint may discover an authenticated WebSocket.
-  // Native Playwright timeout logs include the discovered transport spelling.
   const native = new errors.TimeoutError(
     "WebSocket timeout: ws://fixture-user:fixture-password@127.0.0.1:9222/devtools/browser/discovered",
   );

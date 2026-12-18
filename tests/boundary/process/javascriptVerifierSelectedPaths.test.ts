@@ -26,7 +26,6 @@ const selectedFixture = async () => {
   return { physical, root, selected: relative(process.cwd(), alias) };
 };
 
-// Run the real script helper against the same built owner used by the verifiers.
 const analysisIdentity = async (path: string) => {
   const helper = new URL(
     "../../../scripts/lib/javascript-application-analysis.mjs",

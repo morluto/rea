@@ -43,6 +43,8 @@ JavaScript وElectron، وتجميعات .NET، والمواقع. يمكنك أ�
 الدليل خطوة بخطوة بحسب جهازك ووكيلك، ويعطيك نصًا جاهزًا تلصقه ليتولى وكيلك
 إعداد REA نيابةً عنك.
 
+لم تستخدم وكيل ذكاء اصطناعي من قبل؟ ابدأ بـ[دليل المبتدئين](https://rea.tools/ar/guides/new-to-ai-agents/). هل المصطلح جديد عليك؟ اقرأ [ما الهندسة العكسية](https://rea.tools/ar/guides/what-is-reverse-engineering/).
+
 بعد تثبيت [Node.js](https://rea.tools/ar/get-started/#install-node)، شغّل هذا
 الأمر من مجلد موثوق خارج المشروع الذي تريد تحليله:
 
@@ -116,6 +118,8 @@ npx rea-agents setup
 [اقرأ دراسة الحالة](https://rea.tools/ar/showcase/th04/) ·
 [مستودع إعادة البناء](https://github.com/N0zoM1z0/th04)
 
+[اطّلع على جميع دراسات الحالة](https://rea.tools/ar/showcase/)
+
 هل استخدمت REA في شيء مثير للاهتمام؟ شاركه في
 [issue](https://github.com/morluto/rea/issues) أو
 [pull request](https://github.com/morluto/rea/pulls)، واذكر الهدف وسؤالك وما
@@ -146,7 +150,7 @@ npx rea-agents setup
 <a id="choosing-a-deep-analysis-provider"></a>
 
 لفك تجميع الشيفرة الأصلية، اختر موفّرًا يدعم تنسيق هدفك ونظام تشغيل جهازك.
-راجع [اختيار موفّر التحليل المتعمق](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+راجع [اختيار موفّر التحليل المتعمق](../reference/supported-targets.md#choosing-a-deep-analysis-provider). هل تستخدم Ghidra أو IDA بالفعل؟ راجع [استخدام Ghidra أو IDA مع وكيل ذكاء اصطناعي](https://rea.tools/ar/guides/ghidra-ida-ai-agent/).
 
 ## ماذا يتضمن أيضًا
 

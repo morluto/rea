@@ -1,3 +1,5 @@
+import { stringOrNull } from "../domain/stringOrNull.js";
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { readCudaTarget } from "./CudaTarget.js";
 import {
   type AmdGpuAbi,
@@ -55,7 +57,6 @@ import {
   AmdMetadataValueBudget,
   amdCount,
   amdRecord,
-  amdString,
   readAmdMetadata,
 } from "./AmdGpuMetadata.js";
 const sectionBytes = (
@@ -107,7 +108,6 @@ const blankKernel = (
   sources: { parameters: null, registers: null, shared: null, private: null },
   limitations: [],
 });
-/** CUDA symbol names are ELF bytes; keep valid UTF-8 and disclose a Latin-1 fallback. */
 const cudaSymbolKernel = (
   source: GpuSource,
   id: string,
@@ -197,16 +197,13 @@ const indexCudaMetadata = async (
           : undefined;
     const global = row.type === 0x70000000 && row.name === ".nv.info";
     if (map === undefined && !global) continue;
-    // The same scoped byte declaration may be aliased by many ELF headers.
     const key = `${row.type}:${row.flags}:${row.name}:${row.offset}:${row.size}:${row.link}:${row.info}`;
     if (seenMetadata.has(key)) continue;
     budget.retain(key);
     seenMetadata.add(key);
     if (map !== undefined) {
       budget.retain({ text: row.info, section: row.index });
-      const values = map.get(row.info) ?? [];
-      values.push(row);
-      map.set(row.info, values);
+      appendToMapList(map, row.info, row);
     }
     if (global) {
       const infoBytes = await sectionBytes(source, row, budget);
@@ -297,9 +294,6 @@ const attachCudaResources = (
       "Conflicting CUDA shared memory declarations; shared byte count remains unknown",
     );
   }
-  // With an unreadable section name a shared section cannot be ruled out, so the count is
-  // unknown for the same reason the inventory is partial: the kernel says which fact it
-  // could not establish instead of leaving a bare null.
   const sharedUnknown = shared.length === 0 && !index.allNamesKnown;
   if (sharedUnknown) {
     kernel.limitations.push(
@@ -348,7 +342,6 @@ const cudaKernels = async (
           parsedSymbol.error.message,
         );
       const symbol = parsedSymbol.value;
-      // STO_CUDA_ENTRY distinguishes launchable kernels from ordinary device functions.
       if (symbol.type !== 2 || (symbol.other & 0x10) === 0) continue;
       const sectionIndex = symbol.section_index;
       if (sectionIndex === ELF_SHN_XINDEX) {
@@ -432,9 +425,7 @@ export interface AmdElfMetadata {
   readonly targetIdentity: AmdGpuTargetIdentity | null;
   readonly targetMetadata: import("../domain/gpu/gpuCodeObjects.js").GpuObject["amd_target_metadata"];
   readonly limitations: string[];
-  /** PAL-ABI pipeline declarations; null unless the ELF declares the PAL ABI. */
   readonly pal: AmdPalNotes | null;
-  /** HSA-ABI kernel declaration arrays, retained for selected projection. */
   readonly notes: {
     section: NativeSection;
     noteOffset: number;
@@ -443,9 +434,8 @@ export interface AmdElfMetadata {
     kernels: unknown[];
   }[];
 }
-/** HSA notes declare an optional target and the kernel declaration array. */
 const readHsaNote = (metadata: Record<string, unknown>) => {
-  const target = amdString(metadata["amdhsa.target"]);
+  const target = stringOrNull(metadata["amdhsa.target"]);
   const kernels = metadata["amdhsa.kernels"];
   return {
     target,
@@ -457,17 +447,12 @@ const readHsaNote = (metadata: Record<string, unknown>) => {
     kernels: Array.isArray(kernels) ? (kernels as unknown[]) : null,
   };
 };
-/**
- * NT_AMD_HSA_METADATA/ISA_NAME (10/11) carry HSA YAML; NT_AMD_PAL_METADATA
- * (12) is PAL's legacy register-pair blob. Neither is MessagePack.
- */
 const legacyAmdNoteLimitation = (abi: AmdGpuAbi, type: number) =>
   abi === "amdhsa" && (type === 10 || type === 11)
     ? "Legacy AMDGPU YAML metadata is outside MessagePack coverage"
     : abi === "amdpal" && type === 12
       ? "Legacy AMDGPU PAL register metadata is outside MessagePack coverage"
       : null;
-/** One bounded parsed owner for target discovery and later selected kernel projection. */
 export const readAmdElfMetadata = async (
   source: GpuSource,
   directory: NativeSectionDirectory,
@@ -522,7 +507,6 @@ export const readAmdElfMetadata = async (
     if (limitation !== null && !limitations.includes(limitation))
       limitations.push(limitation);
     const target = conflict ? null : (noteTarget ?? processor);
-    // LLVM notes use both the empty and explicit `unknown` environment forms.
     const targetIdentity = conflict
       ? null
       : (noteIdentity ??
@@ -558,9 +542,6 @@ export const readAmdElfMetadata = async (
       note_coverage: "partial",
       notes: [],
     };
-    // Each ABI defines its own note schema. Mesa3D and unrecognized ABIs have
-    // none within coverage, so their notes stay unexamined rather than being
-    // read under another ABI's schema.
     if (abi === "mesa3d" || abi === "unknown")
       throw new BinaryFormatFailure(
         "unsupported",
@@ -584,7 +565,6 @@ export const readAmdElfMetadata = async (
       retainedBytes += sectionSize;
       const bytes = await sectionBytes(source, section);
       for (let p = 0; p < bytes.length;) {
-        // AMDGPU metadata uses four-byte note padding regardless of section alignment.
         const frame = readElfNoteFrame(
           bytes.subarray(p, p + ELF_NOTE_HEADER_BYTES),
           directory.little,
@@ -613,14 +593,12 @@ export const readAmdElfMetadata = async (
           const metadata = amdRecord(
             readAmdMetadata(
               bytes.subarray(desc, desc + size),
-              // PAL register maps are keyed by unsigned register offsets.
               pal === null ? "string" : "string-or-unsigned",
               valueBudget,
               budgets,
             ),
           );
           if (metadata === null) rejectGpu("AMDGPU metadata is not a map");
-          // The PAL schema declares no target; e_flags identify the processor.
           const hsa = pal === null ? readHsaNote(metadata!) : null;
           targetMetadata.notes.push({
             target: hsa?.target ?? null,
@@ -692,7 +670,7 @@ const amdKernels = (
   } of prepared.notes) {
     for (let index = 0; index < rows.length; index++) {
       const value = amdRecord(rows[index]);
-      const name = value === null ? null : amdString(value[".name"]);
+      const name = value === null ? null : stringOrNull(value[".name"]);
       if (value === null || name === null)
         rejectGpu("AMDGPU kernel metadata has no name");
       const kernel = blankKernel(
@@ -708,7 +686,7 @@ const amdKernels = (
         shared: kernel.location,
         private: kernel.location,
       };
-      kernel.symbol = amdString(value![".symbol"]);
+      kernel.symbol = stringOrNull(value![".symbol"]);
       kernel.parameter_bytes = amdCount(value![".kernarg_segment_size"]);
       kernel.shared_bytes = amdCount(value![".group_segment_fixed_size"]);
       kernel.private_bytes = amdCount(value![".private_segment_fixed_size"]);
@@ -721,13 +699,13 @@ const amdKernels = (
         kernel.parameters = args.map((argument, ordinal) => {
           const row = amdRecord(argument);
           if (row === null) rejectGpu("Malformed AMDGPU argument metadata");
-          const kind = amdString(row![".value_kind"]);
+          const kind = stringOrNull(row![".value_kind"]);
           return {
             ordinal,
-            name: amdString(row![".name"]),
+            name: stringOrNull(row![".name"]),
             offset: amdCount(row![".offset"]),
             size: amdCount(row![".size"]),
-            type: amdString(row![".type_name"]),
+            type: stringOrNull(row![".type_name"]),
             hidden: kind === null ? null : kind.startsWith("hidden_"),
           };
         });

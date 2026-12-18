@@ -7,7 +7,6 @@ import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.j
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-/** Run the public CLI with complete Evidence, whatever its exit status. */
 const inspectCapture = async (
   cli: TestCli,
   path: string,
@@ -27,7 +26,6 @@ const inspectCapture = async (
   return { ok: result.exitCode === 0, stdout: result.stdout };
 };
 
-/** The file's stdio MCP session; each test passes its own capture path. */
 const sharedMcp = async (cli: TestCli) => {
   const call = await cli.sharedMcpCall?.();
   if (call === undefined) throw new Error("Expected a stdio MCP session");
@@ -164,20 +162,40 @@ cliTest(
   },
 );
 
-cliTest(
-  "retains Playwright IPv6 spelling through public CLI and MCP workflows",
-  async ({ cli }) => {
+cliTest.for(["1.58.2", "1.64.1", "1.65.1"])(
+  "retains Playwright %s facts through public CLI and MCP workflows",
+  async (version, { cli }) => {
     const root = await createTestTempDirectory("rea-har-ipv6-");
     const path = join(root, "capture.har");
-    const original = JSON.stringify(historicalHar())
-      .replace(
-        '"name":"rea-source-owned-fixture","version":"1"',
-        '"name":"Playwright","version":"1.58.2"',
-      )
-      .replace(
-        '"startedDateTime":',
-        '"serverIPAddress":"[2001:db8::1]","startedDateTime":',
-      );
+    const fixture = historicalHar();
+    const first = fixture.log.entries[0]!;
+    const entries = [
+      { ...first, serverIPAddress: "[2001:db8::1]" },
+      ...(version === "1.58.2"
+        ? []
+        : [
+            {
+              ...first,
+              serverIPAddress: "[2001:db8::1]",
+              response: {
+                ...first.response,
+                status: -1,
+                statusText: "",
+                content: { size: -1, mimeType: "x-unknown" },
+                bodySize: -1,
+                _failureText: "net::ERR_EMPTY_RESPONSE",
+              },
+              timings: { send: -1, wait: -1, receive: -1 },
+            },
+          ]),
+    ];
+    const original = JSON.stringify({
+      log: {
+        ...fixture.log,
+        creator: { name: "Playwright", version },
+        entries,
+      },
+    });
     await writeFile(path, original);
     const { call } = await sharedMcp(cli);
     const fromCli = await inspectCapture(cli, path, "har");
@@ -196,16 +214,17 @@ cliTest(
     const capture = webNetworkCaptureSchema.parse(
       cliEvidence.normalized_result,
     );
-    expect(capture.records[0]).toMatchObject({
-      reported: {
-        serverIPAddress: "[2001:db8::1]",
-      },
-    });
+    expect(capture.records.map(({ reported }) => reported)).toEqual(entries);
     expect(
       capture.records[0]?.limitations.some((limitation) =>
         limitation.includes("bracketed IPv6 serverIPAddress"),
       ),
     ).toBe(true);
+    expect(
+      capture.records.some(({ limitations }) =>
+        limitations.some((line) => line.includes("unavailable timings")),
+      ),
+    ).toBe(version !== "1.58.2");
     expect(await readFile(path, "utf8")).toBe(original);
   },
 );
@@ -258,7 +277,6 @@ cliTest(
       sha256: digest,
     });
     for (const literal of ["12345", "2345"]) {
-      // Only the derived count matches, so this cannot pass via another exclusion.
       expect(content).not.toContain(literal);
       expect(digest).not.toContain(literal);
       const fromCli = await inspectCapture(cli, path, "har", [
@@ -507,7 +525,6 @@ cliTest(
             ];
       expect(limitation).toMatch(new RegExp(`^${String(expected.length)} `));
       for (const pointer of expected) expect(limitation).toContain(pointer);
-      // The decoder already excluded the standard credential and declared values.
       expect(limitation).not.toContain("Authorization");
       expect(limitation).not.toContain("Accept");
       if (sensitive.length > 0) {

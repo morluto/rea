@@ -70,7 +70,6 @@ function initializeHomeNavigation() {
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
-  // CSS decides when there is room for a sidebar.
   let sidebarLayout = window.getComputedStyle(menu).position === "fixed";
   menu.open = sidebarLayout;
 
@@ -130,7 +129,6 @@ function initializeHomeNavigation() {
       );
     });
   });
-  // The dropdown overlays the page, so let readers dismiss it directly.
   const summary = menu.querySelector("summary");
   const dismiss = () => {
     if (sidebarLayout || !menu.open) return false;
@@ -150,5 +148,109 @@ function initializeHomeNavigation() {
   updateLayout();
 }
 
+function initializeShowcaseTabs() {
+  const root = document.querySelector("[data-showcase-tabs]");
+  if (root === null) return;
+  const tablist = root.querySelector('[role="tablist"]');
+  if (tablist === null) return;
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+  const progress = root.querySelector(".showcase-progress");
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const duration = 7000;
+  let current = 0;
+  let animation = null;
+  let stoppedForInteraction = false;
+
+  const select = (index, focus) => {
+    current = (index + tabs.length) % tabs.length;
+    tabs.forEach((tab, position) => {
+      const selected = position === current;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden =
+        !selected;
+    });
+    if (focus) tabs[current].focus();
+  };
+
+  const stop = () => {
+    animation?.cancel();
+    animation = null;
+  };
+
+  const stopForInteraction = () => {
+    stoppedForInteraction = true;
+    stop();
+  };
+
+  const play = () => {
+    stop();
+    if (still.matches || stoppedForInteraction) return;
+    animation = progress.animate(
+      [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
+      { duration, easing: "linear" },
+    );
+    animation.onfinish = () => {
+      select(current + 1, false);
+      play();
+    };
+    if (root.matches(":hover")) animation.pause();
+  };
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => {
+      stopForInteraction();
+      select(index, false);
+    });
+    tab.addEventListener("keydown", (event) => {
+      const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
+      const target = {
+        ArrowRight: current + rightStep,
+        ArrowLeft: current - rightStep,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      stopForInteraction();
+      select(target, true);
+    });
+  });
+  root.addEventListener("pointerenter", () => animation?.pause());
+  root.addEventListener("pointerleave", () => animation?.play());
+  root.addEventListener("focusin", stopForInteraction);
+  still.addEventListener("change", () => {
+    if (still.matches) stop();
+    else play();
+  });
+  tablist.hidden = false;
+  play();
+}
+
+function initializeHeroArt() {
+  const art = document.querySelector(".home-art");
+  if (art === null) return;
+  const video = art.querySelector("video");
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const syncPlayback = () => {
+    if (
+      reduced.matches ||
+      document.hidden ||
+      getComputedStyle(art).display === "none"
+    ) {
+      if (!video.paused) video.pause();
+      return;
+    }
+    if (video.ended || !video.paused) return;
+    video.play().catch(() => {});
+  };
+  syncPlayback();
+  reduced.addEventListener("change", syncPlayback);
+  window.addEventListener("website-theme-change", syncPlayback);
+  document.addEventListener("visibilitychange", syncPlayback);
+}
+
+initializeHeroArt();
 initializePercentDemo();
 initializeHomeNavigation();
+initializeShowcaseTabs();

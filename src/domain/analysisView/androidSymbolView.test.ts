@@ -197,7 +197,6 @@ it.each(["inspect_android_class", "inspect_android_method"] as const)(
     if (operation === "inspect_android_method")
       expect(view.summary).toEqual(facts);
     else {
-      // A class summary counts members; their rows page separately.
       const report = facts as ReturnType<typeof classReport>;
       const { symbols, ...mapping } = report.mapping;
       expect(view.summary).toMatchObject({

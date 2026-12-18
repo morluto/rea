@@ -18,15 +18,22 @@ const progressLine = z.object({
     message: z.string(),
     sequence: z.number(),
     terminal: z.boolean().optional(),
+    stream: z.string().optional(),
   }),
 });
+
+const SOURCE_FILES = 30;
 
 for (const command of ["analyze-javascript-application", "analyze"]) {
   cliTest(
     `${command} reports real analysis phases on stderr and preserves stdout Evidence`,
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-js-cli-progress-");
-      await writeFile(join(root, "main.js"), "fetch('');\n");
+      await Promise.all(
+        Array.from({ length: SOURCE_FILES }, (_, index) =>
+          writeFile(join(root, `source${String(index)}.js`), "fetch('');\n"),
+        ),
+      );
       const direct = await analyzeJavaScriptApplication({ input_path: root });
       if (!direct.ok) throw direct.error;
 
@@ -40,20 +47,22 @@ for (const command of ["analyze-javascript-application", "analyze"]) {
         .split("\n")
         .map((line) => progressLine.parse(JSON.parse(line)).rea_progress);
       expect(updates[0]?.completed).toBe(0);
-      expect(
-        updates.some(({ phase }) => phase === "parse_javascript_sources"),
-      ).toBe(true);
-      expect(
-        updates
-          .filter(({ phase }) => phase.startsWith("javascript_worker_"))
-          .map(({ phase }) => phase),
-      ).toEqual([
-        "javascript_worker_parse",
-        "javascript_worker_static",
-        "javascript_worker_semantic",
-        "javascript_worker_projection",
-        "javascript_worker_transfer",
-      ]);
+      const streamed = updates.filter(
+        ({ stream }) => stream === "javascript_sources",
+      );
+      expect(streamed[0]).toMatchObject({
+        phase: "parse_javascript_source",
+        message: expect.stringContaining(`(1/${String(SOURCE_FILES)})`),
+      });
+      expect(streamed.length).toBeLessThan(SOURCE_FILES);
+      for (const phase of [
+        "parse_javascript_sources",
+        "build_javascript_application_graph",
+        "hash_javascript_application_evidence",
+      ])
+        expect(updates.filter((update) => update.phase === phase)).toHaveLength(
+          1,
+        );
       expect(updates.at(-1)).toMatchObject({ completed: 1, terminal: true });
       expect(
         updates.slice(0, -1).every(({ terminal }) => terminal !== true),

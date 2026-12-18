@@ -1,6 +1,5 @@
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
-/** A real writer's archive, with optional equivalent ZIP64 wire forms. */
 export const zip64LeadingBytes = async ({
   adjust = false,
   wideLocalOffset = false,
@@ -26,7 +25,6 @@ export const zip64LeadingBytes = async ({
   const extra = directory + 46 + zip.readUInt16LE(directory + 28);
 
   if (wideLocalOffset) {
-    // The writer defers both sizes, in APPNOTE order, in its first extra field.
     if (zip.readUInt16LE(extra) !== 1 || zip.readUInt16LE(extra + 2) !== 16)
       throw new Error("Writer's ZIP64 size fields changed");
     const offset = Buffer.alloc(8);

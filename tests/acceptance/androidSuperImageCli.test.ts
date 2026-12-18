@@ -14,6 +14,7 @@ import {
 } from "../fixtures/androidSuperImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks compiled-CLI raw super image inventory, record-limit retention, corrupted-table refusals and payload extent. MCP checks inline record-limit errors under a default MCP frame, backup geometry/provenance retention and typed slot copy failures.
 
 cliTest(
   "inventories a raw Android super image through the compiled CLI",
@@ -151,7 +152,6 @@ cliTest(
     );
     const path = join(root, "super.img");
     const bytes = androidSuperFixture("raw").subarray(0, 36864);
-    // Slot zero's alternate mapping and slot one's primary fit in the capture.
     for (const copy of [20480, 16384]) {
       bytes.writeBigUInt64LE(8n, copy + 128 + 104);
       rehashSuperMetadata(bytes, copy);

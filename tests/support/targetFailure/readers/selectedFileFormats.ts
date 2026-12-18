@@ -5,9 +5,11 @@ import {
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
+import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
+import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** An ELF magic with nothing after it: every ELF-reading owner refuses it. */
 const truncatedElfHeader: TargetFailureCase = {
   name: "elf-magic-only",
   kind: "malformed",
@@ -15,7 +17,35 @@ const truncatedElfHeader: TargetFailureCase = {
   identity: true,
 };
 
-/** A managed PE whose first section's raw data starts past the end of the file. */
+const truncatedMzHeader: TargetFailureCase = {
+  name: "mz-magic-only",
+  kind: "malformed",
+  bytes: () => Buffer.from("MZ"),
+  identity: true,
+};
+
+const foreignElfHeader: TargetFailureCase = {
+  ...truncatedElfHeader,
+  kind: "unrecognized",
+};
+
+const machoObject: TargetFailureCase = {
+  name: "arm64-macho-object",
+  kind: "unrecognized",
+  bytes: () =>
+    Buffer.from(
+      "z/rt/gwAAAEAAAAAAQAAAAQAAAAYAQAAAAAAAAAAAAAZAAAAmAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+        "AAAAAAAAAAgAAAAAAAAAOAEAAAAAAAAIAAAAAAAAAAcAAAAHAAAAAQAAAAAAAABfX3RleHQAAAAA" +
+        "AAAAAAAAX19URVhUAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAA4AQAAAAAAAAAAAAAAAAAAAAQA" +
+        "gAAAAAAAAAAAAAAAADIAAAAYAAAAAQAAAAAACwAAAAAAAAAAAAIAAAAYAAAAQAEAAAIAAABgAQAA" +
+        "EAAAAAsAAABQAAAAAAAAAAEAAAABAAAAAQAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAWAUsADX9YJAAAADgEAAAAAAAAAAAAAAQAAAA8B" +
+        "AAAAAAAAAAAAAABfYW5zd2VyAGx0bXAwAAA=",
+      "base64",
+    ),
+  identity: true,
+};
+
 const managedSectionPastEof = (): Buffer => {
   const bytes = buildManagedPeFixture();
   const pe = bytes.readUInt32LE(0x3c);
@@ -24,33 +54,25 @@ const managedSectionPastEof = (): Buffer => {
   return bytes;
 };
 
-/** A universal Mach-O whose first declared slice runs into the second. */
-const overlappingUniversalMacho = (): Buffer => {
+const universalMachoBytes = (): Buffer => {
   const slice = (type: number, subtype: number) => ({
     cpu: { type, subtype },
     bytes: machoImage({ cpu: { type, subtype }, wide: true }),
   });
-  const bytes = Buffer.from(
-    fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]),
-  );
+  return Buffer.from(fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]));
+};
+
+const overlappingUniversalMacho = (): Buffer => {
+  const bytes = universalMachoBytes();
   const first = bytes.readUInt32BE(8 + 8);
   const second = bytes.readUInt32BE(8 + 20 + 8);
   bytes.writeUInt32BE(second - first + 16, 8 + 12);
   return bytes;
 };
 
-/** A universal Mach-O cut off inside its FAT table: 20 of its 48 table bytes. */
-const truncatedUniversalMacho = (): Buffer => {
-  const slice = (type: number, subtype: number) => ({
-    cpu: { type, subtype },
-    bytes: machoImage({ cpu: { type, subtype }, wide: true }),
-  });
-  return Buffer.from(
-    fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]),
-  ).subarray(0, 20);
-};
+const truncatedUniversalMacho = (): Buffer =>
+  universalMachoBytes().subarray(0, 20);
 
-/** A PE image whose first WIN_CERTIFICATE declares less than its own header. */
 const shortCertificateHeader = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
@@ -85,25 +107,154 @@ const overlappingSlices: TargetFailureCase = {
   identity: true,
 };
 
-/**
- * Selected-file readers whose format owner raises its parse failure once.
- * The selected file's bytes are at fault, not the request.
- */
+const shortFdtHeader: TargetFailureCase = {
+  name: "fdt-header-cut-short",
+  kind: "truncated",
+  bytes: () => devicetreeFixture().subarray(0, 32),
+  facts: {
+    format: "devicetree",
+    field: "header",
+    available_bytes: 32,
+    required_bytes: 40,
+  },
+  identity: true,
+};
+
+const fdtTotalsizePastEof = (): Buffer => {
+  const bytes = devicetreeFixture();
+  return bytes.subarray(0, bytes.length - 16);
+};
+
 export default targetFailureReaders([
+  {
+    operation: "inspect_devicetree",
+    cases: [
+      truncatedElfHeader,
+      shortFdtHeader,
+      {
+        name: "fdt-totalsize-past-eof",
+        kind: "truncated",
+        bytes: fdtTotalsizePastEof,
+        facts: {
+          format: "devicetree",
+          field: "totalsize",
+          available_bytes: devicetreeFixture().length - 16,
+          required_bytes: devicetreeFixture().length,
+        },
+        identity: true,
+      },
+    ],
+  },
+  {
+    operation: "inspect_python_pyc",
+    cases: [
+      truncatedElfHeader,
+      {
+        name: "pyc-magic-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from([0xcb, 0x0d]),
+        facts: {
+          format: "python-pyc",
+          offset: 0,
+          field: "magic",
+          available_bytes: 2,
+          required_bytes: 4,
+        },
+        identity: true,
+      },
+      {
+        name: "pyc-invalid-carriage-return",
+        kind: "malformed",
+        bytes: () => Buffer.from([0xcb, 0x0d, 0x00]),
+        facts: { format: "python-pyc" },
+        identity: true,
+      },
+      {
+        name: "pyc-header-cut-short",
+        kind: "truncated",
+        bytes: () => pythonPycFixture("py311").subarray(0, 8),
+        facts: {
+          format: "python-pyc",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: true,
+      },
+    ],
+  },
+  ...["inspect_native_exports", "inspect_binary_hardening"].map(
+    (operation) => ({ operation, cases: [truncatedElfHeader] }),
+  ),
+  {
+    operation: "inspect_v8_code_cache",
+    cases: [
+      {
+        name: "v8-code-cache-short-foreign-magic",
+        kind: "unsupported",
+        bytes: () => Buffer.from([0xef, 0xbe, 0xad, 0xde, 0, 0, 0, 0]),
+        facts: { format: "v8-code-cache" },
+        identity: true,
+      },
+      {
+        name: "v8-code-cache-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from([0x06, 0x89, 0xde, 0xc0, 0x00, 0x00, 0x00, 0x00]),
+        facts: {
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 24,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
-    "inspect_python_pyc",
     "inspect_elf_notes",
     "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
-    "inspect_devicetree",
-    "inspect_pe_imports",
     "inspect_kernel_module",
+  ].map((operation) => ({
+    operation,
+    cases: [truncatedElfHeader, machoObject],
+  })),
+  {
+    operation: "inspect_elf_unwind_ranges",
+    cases: [
+      {
+        ...machoObject,
+        name: "mach-o-magic-only",
+        bytes: () => machoObject.bytes().subarray(0, 4),
+      },
+    ],
+  },
+  {
+    operation: "inspect_elf_dependencies",
+    cases: [
+      {
+        name: "pe32-plus",
+        kind: "unrecognized",
+        bytes: () => peImportImage({ bits: 64 }),
+        facts: { format: "native-binary" },
+        identity: true,
+      },
+    ],
+  },
+  ...[
+    "inspect_pe_imports",
     "inspect_pe_load_config",
     "inspect_pe_resources",
-    "inspect_native_exports",
-    "inspect_binary_hardening",
-  ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
+    "inspect_pe_overlay",
+    "inspect_pe_unwind_ranges",
+  ].map((operation) => ({
+    operation,
+    cases: [truncatedMzHeader, foreignElfHeader, machoObject],
+  })),
   ...[
     "inspect_go_binary",
     "inspect_rust_binary",
@@ -121,7 +272,6 @@ export default targetFailureReaders([
     cases: [
       truncatedElfHeader,
       {
-        // The JSON body ends inside its declared report object.
         name: "ips-truncated-body",
         kind: "malformed",
         bytes: () => appleIpsBytes({ truncateBody: true }),
@@ -145,7 +295,9 @@ export default targetFailureReaders([
   {
     operation: "inspect_pe_certificates",
     cases: [
-      truncatedElfHeader,
+      truncatedMzHeader,
+      foreignElfHeader,
+      machoObject,
       {
         name: "short-certificate-header",
         kind: "malformed",
@@ -160,4 +312,115 @@ export default targetFailureReaders([
     "inspect_managed_members",
     "inspect_managed_native_boundaries",
   ].map((operation) => ({ operation, cases: [managedCase] })),
+  {
+    operation: "inspect_model_artifact",
+    cases: [
+      {
+        name: "gguf-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([
+            Buffer.from("GGUF"),
+            Buffer.from([3, 0, 0, 0]),
+            Buffer.alloc(8),
+          ]),
+        facts: {
+          format: "model",
+          offset: 0,
+          field: "header",
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+        identity: false,
+      },
+      {
+        name: "safetensors-header-cut-short",
+        kind: "truncated",
+        bytes: () => {
+          const header = Buffer.from(
+            JSON.stringify({
+              weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+            }).padEnd(64, " "),
+          );
+          const length = Buffer.alloc(8);
+          length.writeBigUInt64LE(BigInt(header.length));
+          return Buffer.concat([length, header]).subarray(0, 20);
+        },
+        facts: {
+          format: "model",
+          offset: 0,
+          field: "header",
+          available_bytes: 20,
+          required_bytes: 72,
+        },
+        identity: false,
+      },
+    ],
+  },
+  {
+    operation: "inspect_windows_shortcut",
+    cases: [
+      {
+        name: "shell-link-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from(
+            "4c0000000114020000000000c0000000000000460000000000000000",
+            "hex",
+          ),
+        facts: {
+          format: "windows-shortcut",
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 76,
+        },
+        identity: true,
+      },
+    ],
+  },
+  {
+    operation: "inspect_gpu_code_objects",
+    cases: [
+      {
+        name: "ccob-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([Buffer.from("CCOB"), Buffer.from([3, 0, 1, 0])]),
+        facts: {
+          format: "hip-bundle",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 32,
+        },
+        identity: false,
+      },
+      {
+        name: "clang-bundle-header-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from("__CLANG_OFFLOAD_BUNDLE__\0\0\0\0"),
+        facts: {
+          format: "hip-bundle",
+          offset: 0,
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 32,
+        },
+        identity: false,
+      },
+      {
+        name: "cuda-fatbin-header-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from([0x50, 0xed, 0x55, 0xba, 1, 0, 16, 0]),
+        facts: {
+          format: "cuda-fatbin",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: false,
+      },
+    ],
+  },
 ]);

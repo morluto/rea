@@ -1,0 +1,398 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  swfBinaryData,
+  swfMovie,
+  swfTag,
+} from "../../tests/fixtures/swfMovie.js";
+import {
+  DEFAULT_SWF_READER_LIMITS,
+  type SwfReaderLimits,
+} from "./artifactReaderLimits.js";
+import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
+import type { Result } from "./result.js";
+import { createSwfDecoder } from "./swfMovie.js";
+
+const END = 0;
+const SHOW_FRAME = 1;
+const FILE_ATTRIBUTES = 69;
+const SYMBOL_CLASS = 76;
+const DEFINE_BINARY_DATA = 87;
+
+const FWS = swfMovie([]);
+const CWS = swfMovie([], "CWS");
+const TAGS_OFFSET = 8 + 4 + 2 + 2;
+
+const decode = (
+  bytes: Uint8Array,
+  fileBytes = bytes.length,
+  expandedBytes?: number,
+) => {
+  const decoder = createSwfDecoder(
+    fileBytes,
+    DEFAULT_SWF_READER_LIMITS,
+    expandedBytes,
+  );
+  if (!decoder.ok) return decoder;
+  const written = decoder.value.write(bytes);
+  if (!written.ok) return written;
+  return decoder.value.finish();
+};
+
+const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
+  if (result.ok) return { ok: true };
+  const { message, ...facts } = result.error;
+  expect(message).not.toBe("");
+  return { ok: false, error: facts };
+};
+
+const patched = (bytes: Buffer, edit: (copy: Buffer) => void): Buffer => {
+  const copy = Buffer.from(bytes);
+  edit(copy);
+  return copy;
+};
+
+const declaring = (bytes: Buffer, declaredBytes: number): Buffer =>
+  patched(bytes, (copy) => copy.writeUInt32LE(declaredBytes, 4));
+
+const unterminated = (tags: readonly Buffer[]): Buffer => {
+  const bytes = swfMovie(tags).subarray(0, -2);
+  return declaring(bytes, bytes.length);
+};
+
+const rect = (bits: number, twips: readonly number[]): Buffer => {
+  const stream = [
+    bits.toString(2).padStart(5, "0"),
+    ...twips.map((value) =>
+      bits === 0
+        ? ""
+        : (value < 0 ? 2 ** bits + value : value)
+            .toString(2)
+            .padStart(bits, "0"),
+    ),
+  ].join("");
+  const padded = stream.padEnd(Math.ceil(stream.length / 8) * 8, "0");
+  return Buffer.from(
+    Array.from({ length: padded.length / 8 }, (_, index) =>
+      Number.parseInt(padded.slice(index * 8, index * 8 + 8), 2),
+    ),
+  );
+};
+
+const withStage = (bits: number, twips: readonly number[]): Buffer => {
+  const bytes = Buffer.concat([
+    FWS.subarray(0, 8),
+    rect(bits, twips),
+    FWS.subarray(12),
+  ]);
+  return declaring(bytes, bytes.length);
+};
+
+const malformed = { kind: "malformed" } as const;
+const truncated = (availableBytes: number, requiredBytes: number) =>
+  ({ kind: "truncated", extent: { availableBytes, requiredBytes } }) as const;
+
+interface RefusalCase {
+  readonly name: string;
+  readonly bytes: Buffer;
+  readonly expected:
+    | typeof malformed
+    | ReturnType<typeof truncated>
+    | { readonly kind: "truncated" };
+}
+
+const FRAMING_REFUSALS: readonly RefusalCase[] = [
+  {
+    name: "an unknown signature",
+    bytes: patched(FWS, (copy) => copy.write("GWS")),
+    expected: malformed,
+  },
+  {
+    name: "version zero",
+    bytes: patched(FWS, (copy) => (copy[3] = 0)),
+    expected: malformed,
+  },
+  {
+    name: "a compressed movie below version 6",
+    bytes: patched(CWS, (copy) => (copy[3] = 5)),
+    expected: malformed,
+  },
+  {
+    name: "a declared length too small for the movie header",
+    bytes: Buffer.concat([declaring(FWS.subarray(0, 8), 14), Buffer.alloc(6)]),
+    expected: malformed,
+  },
+  {
+    name: "an uncompressed body shorter than its declared length",
+    bytes: declaring(FWS, FWS.length + 3),
+    expected: truncated(FWS.length, FWS.length + 3),
+  },
+  {
+    name: "an End tag past the declared length",
+    bytes: declaring(FWS, FWS.length - 2),
+    expected: malformed,
+  },
+  {
+    name: "a zlib stream shorter than the declared length",
+    bytes: declaring(CWS, FWS.length + 1),
+    expected: malformed,
+  },
+  {
+    name: "a compressed body cut before the zlib stream ends",
+    bytes: CWS.subarray(0, -1),
+    expected: { kind: "truncated" } as const,
+  },
+  {
+    name: "a zlib stream longer than the declared length",
+    bytes: declaring(CWS, FWS.length - 1),
+    expected: malformed,
+  },
+  {
+    name: "a corrupt zlib stream",
+    bytes: Buffer.concat([CWS.subarray(0, 8), Buffer.from("not zlib")]),
+    expected: malformed,
+  },
+  {
+    name: "a stage rectangle that runs past the body",
+    bytes: Buffer.concat([
+      declaring(FWS.subarray(0, 8), 15),
+      Buffer.of(0xf8, 0, 0, 0, 0, 0, 0),
+    ]),
+    expected: truncated(15, 8 + 17 + 4),
+  },
+];
+
+const TAG_REFUSALS: readonly RefusalCase[] = [
+  {
+    name: "a stream without an End tag",
+    bytes: unterminated([swfTag(SHOW_FRAME)]),
+    expected: malformed,
+  },
+  {
+    name: "an End tag with a payload",
+    bytes: unterminated([swfTag(END, Buffer.of(0))]),
+    expected: malformed,
+  },
+  {
+    name: "tags after End",
+    bytes: unterminated([swfTag(END), swfTag(SHOW_FRAME)]),
+    expected: malformed,
+  },
+  {
+    name: "a lone byte where a tag header belongs",
+    bytes: unterminated([swfTag(SHOW_FRAME), Buffer.of(0)]),
+    expected: truncated(TAGS_OFFSET + 3, TAGS_OFFSET + 4),
+  },
+  {
+    name: "a long tag header without its length",
+    bytes: unterminated([Buffer.of(0x3f, 0x00, 0x01, 0x00)]),
+    expected: truncated(TAGS_OFFSET + 4, TAGS_OFFSET + 6),
+  },
+  {
+    name: "a negative long tag length",
+    bytes: swfMovie([
+      Buffer.of(0x7f, 0x00, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0),
+    ]),
+    expected: malformed,
+  },
+  {
+    name: "a tag payload that runs past the movie",
+    bytes: unterminated([Buffer.of((SHOW_FRAME << 6) | 5, 0, 1, 2)]),
+    expected: truncated(TAGS_OFFSET + 4, TAGS_OFFSET + 7),
+  },
+  {
+    name: "a FileAttributes tag of the wrong size",
+    bytes: swfMovie([swfTag(FILE_ATTRIBUTES, Buffer.of(8, 0, 0))]),
+    expected: malformed,
+  },
+  {
+    name: "a repeated FileAttributes tag",
+    bytes: swfMovie([
+      swfTag(FILE_ATTRIBUTES, Buffer.of(8, 0, 0, 0)),
+      swfTag(FILE_ATTRIBUTES, Buffer.of(8, 0, 0, 0)),
+    ]),
+    expected: malformed,
+  },
+  {
+    name: "a DefineBinaryData header one byte short",
+    bytes: swfMovie([swfTag(DEFINE_BINARY_DATA, Buffer.of(1, 0, 0, 0, 0))]),
+    expected: malformed,
+  },
+  {
+    name: "DefineBinaryData with character ID 0",
+    bytes: swfMovie([swfBinaryData(0, Buffer.from("a"))]),
+    expected: malformed,
+  },
+  {
+    name: "a repeated DefineBinaryData character ID",
+    bytes: swfMovie([
+      swfBinaryData(2, Buffer.from("a")),
+      swfBinaryData(2, Buffer.from("b")),
+    ]),
+    expected: malformed,
+  },
+  {
+    name: "DefineBinaryData with a nonzero reserved field",
+    bytes: swfMovie([
+      swfTag(DEFINE_BINARY_DATA, Buffer.of(2, 0, 1, 0, 0, 0, 0x61)),
+    ]),
+    expected: malformed,
+  },
+  {
+    name: "a SymbolClass without a count",
+    bytes: swfMovie([swfTag(SYMBOL_CLASS, Buffer.of(1))]),
+    expected: malformed,
+  },
+  {
+    name: "a SymbolClass with fewer symbols than its count",
+    bytes: swfMovie([swfTag(SYMBOL_CLASS, Buffer.from("\x02\0\x01\0A\0"))]),
+    expected: malformed,
+  },
+  {
+    name: "a SymbolClass name without a terminator",
+    bytes: swfMovie([swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x01\0AB"))]),
+    expected: malformed,
+  },
+  {
+    name: "a SymbolClass name that is not UTF-8",
+    bytes: swfMovie([
+      swfTag(SYMBOL_CLASS, Buffer.of(1, 0, 1, 0, 0xc3, 0x28, 0)),
+    ]),
+    expected: malformed,
+  },
+  {
+    name: "bytes after the declared SymbolClass symbols",
+    bytes: swfMovie([swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x01\0A\0\0"))]),
+    expected: malformed,
+  },
+];
+
+describe("SWF framing", () => {
+  it.for(FRAMING_REFUSALS)("refuses $name", ({ bytes, expected }) => {
+    expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
+  });
+});
+
+describe("SWF tag stream", () => {
+  it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
+    expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
+  });
+});
+
+describe("SWF decoding at the edges", () => {
+  it.for([
+    { bits: 0, twips: [0, 0, 0, 0] },
+    { bits: 1, twips: [-1, 0, 0, -1] },
+    { bits: 16, twips: [-32_768, 32_767, -1, 1] },
+    { bits: 31, twips: [-(2 ** 30), 2 ** 30 - 1, -123_456_789, 987_654_321] },
+  ] as const)(
+    "decodes a $bits-bit signed stage rectangle",
+    ({ bits, twips }) => {
+      const result = decode(withStage(bits, twips));
+      if (!result.ok) throw new Error(result.error.message);
+      const [x_min, x_max, y_min, y_max] = twips;
+      expect(result.value.metadata).toMatchObject({
+        stage_twips: { x_min, x_max, y_min, y_max },
+        frame_rate: 24.5,
+        frame_count: 1,
+      });
+    },
+  );
+
+  it("merges a character's names across SymbolClass tags", () => {
+    const result = decode(
+      swfMovie([
+        swfBinaryData(9, Buffer.from("data")),
+        swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x09\0Example.Child\0")),
+        swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x09\0Example.Ω\0")),
+      ]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.binaryData[0]?.metadata.symbol_names).toEqual([
+      "Example.Child",
+      "Example.Ω",
+    ]);
+  });
+
+  it("admits a compressed body at exactly expanded_bytes and refuses one less", () => {
+    const body = FWS.length - 8;
+    expect(decode(CWS, CWS.length, body).ok).toBe(true);
+    expect(outcome(decode(CWS, CWS.length, body - 1))).toEqual({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: body - 1,
+          required: body,
+          unit: "bytes",
+        },
+        boundary: "memory",
+      },
+    });
+  });
+});
+
+describe("SWF streaming decoder", () => {
+  const limits = (movie_bytes: number): SwfReaderLimits => ({
+    ...DEFAULT_SWF_READER_LIMITS,
+    movie_bytes,
+  });
+
+  it("decodes the same movie wherever the input is split", () => {
+    const bytes = swfMovie([swfBinaryData(1, Buffer.from("chunked"))], "CWS");
+    const whole = decode(bytes);
+    if (!whole.ok) throw new Error(whole.error.message);
+    for (let split = 0; split <= bytes.length; split += 1) {
+      const decoder = createSwfDecoder(bytes.length, DEFAULT_SWF_READER_LIMITS);
+      if (!decoder.ok) throw new Error(decoder.error.message);
+      expect(decoder.value.write(bytes.subarray(0, split)).ok).toBe(true);
+      expect(decoder.value.write(bytes.subarray(split)).ok).toBe(true);
+      const parts = decoder.value.finish();
+      if (!parts.ok) throw new Error(parts.error.message);
+      expect(parts.value.metadata).toEqual(whole.value.metadata);
+      expect(parts.value.binaryData.map(({ metadata }) => metadata)).toEqual(
+        whole.value.binaryData.map(({ metadata }) => metadata),
+      );
+    }
+  });
+
+  it("decodes only the bytes received when finished early", () => {
+    expect(outcome(decode(FWS.subarray(0, 5), FWS.length))).toEqual({
+      ok: false,
+      error: truncated(5, 8),
+    });
+    expect(outcome(decode(FWS.subarray(0, -1), FWS.length))).toEqual({
+      ok: false,
+      error: truncated(FWS.length - 1, FWS.length),
+    });
+  });
+
+  it("refuses a write past the admitted size and keeps the earlier bytes", () => {
+    const decoder = createSwfDecoder(FWS.length, DEFAULT_SWF_READER_LIMITS);
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(FWS).ok).toBe(true);
+    expect(outcome(decoder.value.write(Buffer.of(0)))).toEqual({
+      ok: false,
+      error: { kind: "limit", boundary: "file-size" },
+    });
+    expect(decoder.value.finish().ok).toBe(true);
+  });
+
+  it("refuses a file above movie_bytes before buffering any of it", () => {
+    expect(outcome(createSwfDecoder(101, limits(100)))).toEqual({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.swf.movie_bytes",
+          effective: 100,
+          required: 101,
+          unit: "bytes",
+        },
+        boundary: "file-size",
+      },
+    });
+    expect(createSwfDecoder(100, limits(100)).ok).toBe(true);
+  });
+});

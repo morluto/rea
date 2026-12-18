@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 import { javaScriptMemberMutationRefusal } from "./javascript/javascriptSemanticWorkAllowance.js";
 import { parseReferenceSourceImports } from "./referenceSourceImportParsing.js";
 
-/** Conditional self-selections before one member write (#8294). */
 const SOURCE = [
   "function probe(input, env) { var m; if (env.first) m = env.first.info;",
   ...Array.from(
@@ -42,6 +42,33 @@ it.each([
   },
 );
 
+it("distinguishes relative imports from dot-prefixed bare specifiers", () => {
+  const parsed = parseReferenceSourceImports(
+    "main.mjs",
+    Buffer.from(`
+      import ".";
+      import "..";
+      import "./dep.mjs";
+      import "../shared.mjs";
+      import ".env";
+      import "..config";
+    `),
+    "JavaScript",
+    "module",
+  );
+  expect(parsed.parse_failures).toEqual([]);
+  expect(
+    parsed.relationships.map(({ to, resolution }) => [to, resolution]),
+  ).toEqual([
+    [".", "internal"],
+    ["..", "internal"],
+    ["./dep.mjs", "internal"],
+    ["../shared.mjs", "internal"],
+    [".env", "external"],
+    ["..config", "external"],
+  ]);
+});
+
 it("keeps declaration-level imports when the member-mutation phase is refused", () => {
   const admitted = parseReferenceSourceImports(
     "probe.js",
@@ -66,7 +93,6 @@ it("keeps declaration-level imports when the member-mutation phase is refused", 
     ["imports", "./lazy"],
   ]);
   expect(refused.parse_failures).toEqual([]);
-  // The limitation carries the owning formatter's recovery for this file.
   const owner = javaScriptMemberMutationRefusal(
     "analyze_javascript_semantics",
     {
@@ -74,11 +100,13 @@ it("keeps declaration-level imports when the member-mutation phase is refused", 
       source: "setting",
     },
   );
+  const recovery = analysisErrorRemediationAction(owner);
+  if (recovery === undefined)
+    throw new Error("expected typed member-mutation recovery");
   expect(
     refused.limitations.filter(
       (limitation) =>
-        limitation.includes("probe.js") &&
-        limitation.includes(owner.remediationAction ?? "<missing>"),
+        limitation.includes("probe.js") && limitation.includes(recovery),
     ),
   ).toHaveLength(1);
 });

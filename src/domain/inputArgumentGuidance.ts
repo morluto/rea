@@ -1,6 +1,5 @@
 import type { AnalysisInputIssue } from "./analysisErrorCore.js";
 
-/** Deterministic correction metadata for a known neighboring-tool argument name mistake. */
 export interface ArgumentMistakeGuidance {
   readonly expected: string;
   readonly message: string;
@@ -58,37 +57,52 @@ const QUERY_OPERATIONS: ReadonlySet<string> = new Set([
   "trace_feature",
 ]);
 
-const PROCEDURE_INSTEAD_OF_ADDRESS: ArgumentMistakeGuidance = {
-  expected: "procedure",
-  message: "Unrecognized argument 'address'; did you mean 'procedure'?",
+const argumentCorrection = (
+  given: string,
+  expected: string,
+  detail = "",
+): ArgumentMistakeGuidance => ({
+  expected,
+  message: `Unrecognized argument '${given}'; did you mean '${expected}'?`,
+  remediation: `Use '${expected}'${detail} instead of '${given}'.`,
+});
+
+const PROCEDURE_INSTEAD_OF_ADDRESS = argumentCorrection(
+  "address",
+  "procedure",
+  " (a procedure name or address)",
+);
+const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
+const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
+const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
+
+const INSTRUCTION_QUERY_ALIASES: ReadonlySet<string> = new Set([
+  "pattern",
+  "query",
+  "immediate",
+  "constant",
+  "value",
+]);
+
+const instructionQueryInstead = (
+  argumentName: string,
+): ArgumentMistakeGuidance => ({
+  expected: "scalar",
+  message: `Unrecognized argument '${argumentName}'; search_instructions takes mnemonic, operand, or scalar.`,
   remediation:
-    "Use 'procedure' (a procedure name or address) instead of 'address'.",
-};
+    "Use 'scalar' for an immediate value, 'mnemonic' for the instruction name, or 'operand' for operand text.",
+});
 
-const ADDRESS_INSTEAD_OF_PROCEDURE: ArgumentMistakeGuidance = {
-  expected: "address",
-  message: "Unrecognized argument 'procedure'; did you mean 'address'?",
-  remediation: "Use 'address' instead of 'procedure'.",
-};
-
-const PATTERN_INSTEAD_OF_QUERY: ArgumentMistakeGuidance = {
-  expected: "pattern",
-  message: "Unrecognized argument 'query'; did you mean 'pattern'?",
-  remediation: "Use 'pattern' instead of 'query'.",
-};
-
-const QUERY_INSTEAD_OF_PATTERN: ArgumentMistakeGuidance = {
-  expected: "query",
-  message: "Unrecognized argument 'pattern'; did you mean 'query'?",
-  remediation: "Use 'query' instead of 'pattern'.",
-};
-
-/** Lookup known neighboring-tool argument-name confusion for one top-level key. */
 export const knownArgumentMistakeGuidance = (
   operation: string | undefined,
   argumentName: string,
 ): ArgumentMistakeGuidance | undefined => {
   if (operation === undefined) return undefined;
+  if (
+    operation === "search_instructions" &&
+    INSTRUCTION_QUERY_ALIASES.has(argumentName)
+  )
+    return instructionQueryInstead(argumentName);
   if (argumentName === "address" && PROCEDURE_OPERATIONS.has(operation))
     return PROCEDURE_INSTEAD_OF_ADDRESS;
   if (argumentName === "procedure" && ADDRESS_OPERATIONS.has(operation))
@@ -100,7 +114,6 @@ export const knownArgumentMistakeGuidance = (
   return undefined;
 };
 
-/** Combine distinct argument-name replacement hints for an operation's rejected issues. */
 export const knownArgumentMistakeRemediation = (
   operation: string,
   issues: readonly AnalysisInputIssue[],
@@ -125,13 +138,11 @@ export const knownArgumentMistakeRemediation = (
   return hints.length === 0 ? undefined : hints.join(" ");
 };
 
-/** Deterministic correction metadata for a known cross-kind selector confusion in inspect_analysis_view. */
 export interface ViewMistakeGuidance {
   readonly message: string;
   readonly remediation?: string;
 }
 
-/** Deterministic guidance for common cross-kind selector confusion in inspect_analysis_view. */
 export const knownViewMistakeGuidance = (
   operation: string | undefined,
   input: unknown,

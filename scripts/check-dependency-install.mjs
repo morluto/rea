@@ -1,10 +1,39 @@
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const REMEDIATION = "Run `npm ci`, then retry.";
+const REMEDIATION = "Run `npm ci --include=dev`, then retry.";
+
+const LOCKFILE_REMEDIATION =
+  "If the dependency changes are intentional, run `npm install --include=dev` to update the lockfile. Otherwise restore a matching package.json and package-lock.json, then retry.";
 
 const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+const directDeclarationProblems = (manifest, lockedRoot) =>
+  ["dependencies", "devDependencies"].flatMap((kind) => {
+    const declared = manifest[kind] ?? {};
+    const locked = lockedRoot[kind] ?? {};
+    return [...new Set([...Object.keys(declared), ...Object.keys(locked)])]
+      .sort()
+      .flatMap((name) => {
+        const manifestSpec = Object.hasOwn(declared, name)
+          ? declared[name]
+          : undefined;
+        const lockSpec = Object.hasOwn(locked, name) ? locked[name] : undefined;
+        return manifestSpec === lockSpec
+          ? []
+          : [
+              `${kind}.${name}: package.json has ${JSON.stringify(manifestSpec) ?? "(missing)"}, package-lock.json has ${JSON.stringify(lockSpec) ?? "(missing)"}`,
+            ];
+      });
+  });
+
+const report = (header, problems, remediation) => {
+  process.stderr.write(
+    `${header}:\n${problems.map((problem) => `- ${problem}`).join("\n")}\n${remediation}\n`,
+  );
+  process.exitCode = 1;
+};
 
 const directDependencies = (rootPackage) => ({
   ...rootPackage.dependencies,
@@ -13,11 +42,12 @@ const directDependencies = (rootPackage) => ({
 
 const installedPackageKey = (name) => `node_modules/${name}`;
 
-/** Compare root direct dependencies with npm's hidden installed lockfile. */
-const dependencyInstallProblems = (rootLock, installedLock) => {
-  const rootPackage = rootLock.packages?.[""];
-  if (rootPackage === undefined)
-    return ["package-lock.json does not contain a root package entry"];
+const dependencyInstallProblems = (
+  root,
+  rootLock,
+  rootPackage,
+  installedLock,
+) => {
   const installedPackages = installedLock.packages ?? {};
   return Object.keys(directDependencies(rootPackage))
     .sort()
@@ -29,25 +59,76 @@ const dependencyInstallProblems = (rootLock, installedLock) => {
         return [`${name}: missing resolved version in package-lock.json`];
       if (actual === undefined)
         return [`${name}: missing from the installed dependency lockfile`];
-      return actual === expected
+      const lockedIntegrity = rootLock.packages[key].integrity;
+      const installedIntegrity = installedPackages[key].integrity;
+      if (
+        actual === expected &&
+        lockedIntegrity &&
+        installedIntegrity &&
+        lockedIntegrity !== installedIntegrity
+      )
+        return [
+          `${name}: installed archive integrity differs from package-lock.json`,
+        ];
+      if (actual !== expected)
+        return [`${name}: installed ${actual}, expected ${expected}`];
+      const manifestPath = resolve(root, key, "package.json");
+      const manifest = statSync(manifestPath, { throwIfNoEntry: false });
+      if (!manifest?.isFile())
+        return [`${name}: installed package.json is missing`];
+      const contents = readFileSync(manifestPath, "utf8");
+      let installedVersion;
+      try {
+        installedVersion = JSON.parse(contents)?.version;
+      } catch {
+        return [`${name}: installed package.json is not valid JSON`];
+      }
+      if (typeof installedVersion !== "string" || installedVersion.length === 0)
+        return [`${name}: installed package.json has no version`];
+      return installedVersion === expected
         ? []
-        : [`${name}: installed ${actual}, expected ${expected}`];
+        : [
+            `${name}: installed package.json version ${JSON.stringify(installedVersion)}, expected ${expected}`,
+          ];
     });
 };
 
 const main = async () => {
   const root = process.cwd();
   try {
-    const [rootLock, installedLock] = await Promise.all([
+    const [manifest, rootLock] = await Promise.all([
+      readJson(resolve(root, "package.json")),
       readJson(resolve(root, "package-lock.json")),
-      readJson(resolve(root, "node_modules/.package-lock.json")),
     ]);
-    const problems = dependencyInstallProblems(rootLock, installedLock);
-    if (problems.length === 0) return;
-    process.stderr.write(
-      `Direct dependency installation is stale:\n${problems.map((problem) => `- ${problem}`).join("\n")}\n${REMEDIATION}\n`,
+    const rootPackage = rootLock.packages?.[""];
+    if (rootPackage === undefined) {
+      report(
+        "Cannot verify direct dependencies",
+        ["package-lock.json does not contain a root package entry"],
+        LOCKFILE_REMEDIATION,
+      );
+      return;
+    }
+    const declarations = directDeclarationProblems(manifest, rootPackage);
+    if (declarations.length > 0) {
+      report(
+        "Direct dependency declarations differ between package.json and package-lock.json",
+        declarations,
+        LOCKFILE_REMEDIATION,
+      );
+      return;
+    }
+    const installedLock = await readJson(
+      resolve(root, "node_modules/.package-lock.json"),
     );
-    process.exitCode = 1;
+    const problems = dependencyInstallProblems(
+      root,
+      rootLock,
+      rootPackage,
+      installedLock,
+    );
+    if (problems.length > 0)
+      report("Direct dependency installation is stale", problems, REMEDIATION);
   } catch (error) {
     const reason =
       error instanceof Error ? error.message : "unreadable lockfile";
@@ -58,4 +139,4 @@ const main = async () => {
   }
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (import.meta.main) await main();

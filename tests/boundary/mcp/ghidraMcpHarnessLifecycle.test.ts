@@ -2,14 +2,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
+import { failureLeaves } from "../../support/lifecycleHarness.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-
-const failureLeaves = (reason: unknown): unknown[] =>
-  reason instanceof AggregateError
-    ? reason.errors.flatMap(failureLeaves)
-    : [reason];
 
 it("reports independent cleanup failures and retries only retained owners", async () => {
   const sdkFailure = new Error("controlled client close failure");

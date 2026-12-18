@@ -18,11 +18,6 @@ import type {
 } from "../../domain/targetFormats.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 
-/**
- * One admitted target per format. A format added to `BinaryTarget` fails
- * compilation here until it has a fixture, and the cases below then require
- * every vocabulary that persists or projects targets to accept it.
- */
 type TargetFixtures = {
   readonly [Format in TargetFormat]: BinaryTarget & {
     readonly format: Format;
@@ -70,7 +65,6 @@ const TARGETS: TargetFixtures = {
   },
   "dos-mz": singleArchitectureTarget("dos-mz", "x86"),
   "dos-com": singleArchitectureTarget("dos-com", "x86"),
-  // A raw-only family: detected formats must not admit it.
   "raw-binary": {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
@@ -108,6 +102,7 @@ const TARGETS: TargetFixtures = {
   "game-boy-rom": { ...archive, format: "game-boy-rom" },
   "gba-rom": { ...archive, format: "gba-rom" },
   nds: { ...archive, format: "nds" },
+  "lua-bytecode": { ...archive, format: "lua-bytecode" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
   "psx-exe": { ...archive, format: "psx-exe" },
@@ -116,6 +111,7 @@ const TARGETS: TargetFixtures = {
   wxapkg: { ...archive, format: "wxapkg" },
   tar: { ...archive, format: "tar" },
   ar: { ...archive, format: "ar" },
+  "dotnet-resources": { ...archive, format: "dotnet-resources" },
   dds: { ...archive, format: "dds" },
   glb: { ...archive, format: "glb" },
   ktx: { ...archive, format: "ktx" },
@@ -132,14 +128,17 @@ const TARGETS: TargetFixtures = {
   iso9660: { ...archive, format: "iso9660" },
   "qualcomm-mbn": { ...archive, format: "qualcomm-mbn" },
   "apple-img4": { ...archive, format: "apple-img4" },
+  "apple-pef": { ...archive, format: "apple-pef" },
   "mql-program": { ...archive, format: "mql-program" },
   "android-ota-payload": { ...archive, format: "android-ota-payload" },
   "android-vbmeta": { ...archive, format: "android-vbmeta" },
   "android-sparse-image": { ...archive, format: "android-sparse-image" },
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
+  romfs: { ...archive, format: "romfs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
+  "amiga-hunk": { ...archive, format: "amiga-hunk" },
   bflt: { ...archive, format: "bflt" },
   dmg: { ...archive, format: "dmg" },
   pkg: { ...archive, format: "pkg" },
@@ -153,6 +152,7 @@ const TARGETS: TargetFixtures = {
     espFlash: { selected: true, flashOffset: null, partitionTableOffset: null },
   },
   fit: { ...archive, format: "fit" },
+  "windows-prefetch": { ...archive, format: "windows-prefetch" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
@@ -167,10 +167,12 @@ const TARGETS: TargetFixtures = {
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
+  baml: { ...artifact, format: "baml" },
   devicetree: { ...artifact, format: "devicetree" },
   "esp-nvs": { ...artifact, format: "esp-nvs" },
   deb: { ...artifact, format: "deb" },
   "labview-rsrc": { ...artifact, format: "labview-rsrc" },
+  "hermes-bytecode": { ...artifact, format: "hermes-bytecode" },
 };
 
 const provider = { id: "fixture", name: "Fixture", version: "1" } as const;
@@ -222,8 +224,6 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // ESP flash dumps and ESP8266 images are the caller-selected formats
-      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
         kind:

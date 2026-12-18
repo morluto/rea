@@ -17,8 +17,9 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
 
 - `rom_bytes`: the file length.
 - `entry`: the stored word at `0x00` and `target_offset`, the file offset its
-  ARM `B` reaches, or null when the word is not a branch. A cartridge maps
-  file offset 0 at `0x08000000`.
+  ARM `B` reaches. The offset is null if the word is not a branch or if the
+  branch targets a location before the ROM. A cartridge maps file offset 0
+  at `0x08000000`.
 - `nintendo_logo`: `match` or `mismatch`.
 - `title_raw_hex` and `title` (12 bytes at `0xA0`), `game_code` (4 bytes at
   `0xAC`) and `maker_code` (2 bytes at `0xB0`). Non-printable bytes show as
@@ -52,7 +53,8 @@ toward `artifact_limits.expanded_bytes`.
 Coverage is `complete` only when nothing below applies. Otherwise coverage is
 `unknown` and a limitation names the cause:
 
-- The word at `0x00` is not an ARM branch, so the entry point is unknown.
+- The word at `0x00` is not an ARM branch, or the branch points before the
+  start of the ROM. The limitation distinguishes these cases.
 - The logo differs from the boot logo the BIOS compares.
 - The fixed value at `0xB2` is not `0x96`.
 - The declared complement check differs from the computed one.
@@ -68,7 +70,7 @@ reads the stored members, including `program.bin`, to hash them.
 ## CLI
 
 ```sh
-rea inspect-artifact ./game.gba --detail summary --json
+rea inspect-artifact ./game.gba --detail summary --evidence_output gba-evidence.json --json
 rea extract-artifact ./game.gba --json
 ```
 

@@ -47,11 +47,24 @@ rea inspect-esp-nvs esp32_flash.bin --partition-offset 36864 --partition-bytes 2
 rea inspect-esp-nvs partitions/nvs.bin --detail summary --evidence_output nvs.evidence.json
 ```
 
-In MCP sessions, `detail: "summary"` (or omitted `detail` when the complete
-report exceeds the agent result budget, or an explicit inline `max_entries` cap)
-retains the complete decoded NVS Evidence so later entries, pages, namespaces,
-and anomalies can be paged with `inspect_analysis_view` (`kind: "esp-nvs"` or
-`kind: "evidence-json"`).
+## Delivery and retained entries
+
+`max_entries` limits the inline entry array. With `detail` omitted, the CLI and
+MCP return complete decoded Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger source returns the producer summary, which counts every decoded entry
+and omits entry rows; the complete parent remains retained. The CLI publishes it
+to its private retained-Evidence cache and reports the path in `evidence_bundle`,
+with the budget, complete size and paging call in `delivery`. Pass
+`--evidence_output /absolute/path/nvs.evidence.json` with `--detail summary` to
+save the complete bundle at a chosen path instead. MCP returns the over-budget
+summary when the session retains Evidence and offers `inspect_analysis_view`.
+
+`detail: "complete"` requests the complete decoded Evidence inline even when it
+exceeds the agent result budget; the MCP transport limit still applies.
+`detail: "summary"` retains the complete Evidence and returns the producer
+summary. Read retained entries, pages, namespaces or anomalies through
+`inspect_analysis_view` with `kind: "esp-nvs"` or `kind: "evidence-json"`.
 
 ## Provenance and limitations
 

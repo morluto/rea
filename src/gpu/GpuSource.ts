@@ -23,12 +23,8 @@ import {
   GPU_OBJECT_BYTES_LIMIT,
   GPU_RETAINED_REPORT_BYTES_LIMIT,
 } from "../domain/gpu/gpuCodeObjectsBudgets.js";
-/** A retained-facts refusal aborts discovery; it is never downgraded to one opaque payload. */
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 export class GpuReportCapacityFailure extends BinaryResourceFailure {
-  /**
-   * Lower bound measured up to the stopped step. Kept out of `limit.required`
-   * because later facts may require more bytes to admit the complete request.
-   */
   readonly minimumReportBytes?: number;
 
   constructor(
@@ -48,6 +44,25 @@ export class GpuReportCapacityFailure extends BinaryResourceFailure {
 }
 export const rejectGpu = (message: string): never => {
   throw new BinaryFormatFailure("malformed", message);
+};
+export const rejectGpuTruncatedHeader = (
+  message: string,
+  facts: {
+    readonly format: string;
+    readonly offset: number;
+    readonly availableBytes: number;
+    readonly requiredBytes: number;
+  },
+): never => {
+  throw new BinaryFormatFailure("truncated", message, {
+    format: facts.format,
+    offset: facts.offset,
+    field: "header",
+    extent: {
+      availableBytes: facts.availableBytes,
+      requiredBytes: facts.requiredBytes,
+    },
+  });
 };
 export const gpuCount = (value: bigint): number => {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
@@ -74,10 +89,7 @@ export const checkGpuRange = (
   limitName: string = GPU_OBJECT_BYTES_LIMIT,
 ): void => {
   if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
+    !isSafeByteRange(offset, size) ||
     offset > length ||
     size > length - offset
   )
@@ -139,7 +151,6 @@ export class GpuFileSource implements GpuSource {
     return bytes;
   }
   async digest(): Promise<string> {
-    // Full-file SHA-256 streams in fixed 1 MiB chunks independent of per-object maxObjectBytes.
     const hash = createHash("sha256");
     const chunk = Buffer.allocUnsafe(Math.min(1024 * 1024, this.size));
     for (let position = 0; position < this.size;) {

@@ -30,6 +30,11 @@ import { nativeInstructionInputSchema } from "../domain/native/nativeInstruction
 import { functionInstructionInputSchema } from "./functionInstructionContract.js";
 import { HOPPER_MEMORY_TOOL_DEFINITIONS } from "./hopperMemoryContracts.js";
 import { nativeSearchInput } from "../domain/native/nativeSearch.js";
+import {
+  MAX_INSTRUCTION_SEARCH_MATCHES,
+  instructionQueryFields,
+  validateInstructionSearch,
+} from "../domain/native/nativeInstructionSearch.js";
 import { decompileAnalysisSchema } from "../domain/analysisView/procedurePseudocodeSchemas.js";
 
 export const decompileAnalysisSelection = decompileAnalysisSchema
@@ -38,7 +43,6 @@ export const decompileAnalysisSelection = decompileAnalysisSchema
     "Select standalone analysis. independent_fresh requires independent_decompile. call_destination requires call_destination_decompile and an exact address.",
   );
 
-/** The contracts below that the CLI exposes as commands. */
 const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "annotate_native_function",
   "define_native_data_types",
@@ -50,6 +54,7 @@ const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "procedure_references",
   "xrefs",
   "search_bytes",
+  "search_instructions",
   "read_bytes",
   "address_to_file_offset",
 ]);
@@ -79,7 +84,6 @@ const official = <
   } satisfies ToolContract<Name, typeof strictInputSchema>;
 };
 
-/** Bridge operations exposed without additional application composition. */
 export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "annotate_native_function",
@@ -95,7 +99,6 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   ),
   official(
     "define_native_data_types",
-    // Additive: an existing type is never replaced, so no data is discarded.
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
@@ -127,8 +130,37 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "resolve_native_call_targets",
     evidenceEffects,
-    "Resolve one explicit static call site using typed provider call references. Preserves ambiguous targets as candidates and unresolved computed calls as unknown; does not execute code or traverse a call graph.",
+    "Resolve one call site from typed provider references. A direct result describes the provider's classification. Check the opcode with inspect_native_instruction. Ambiguous targets stay candidates and unresolved computed calls stay unknown. No code execution or graph traversal.",
     nativeInstructionInputSchema,
+  ),
+  official(
+    "search_instructions",
+    evidenceEffects,
+    "Find analyzed instructions by mnemonic, operand text and decoded immediate value, e.g. every use of the constant 0x5a827999, every cpuid or rdtsc, every svc #0x80, or every mrs that reads TPIDR_EL0. Supplied criteria must all match; at least one of mnemonic, operand and scalar is required. Scope to one procedure or inclusive start/end bounds; otherwise loaded non-overlay memory. Each match has its address, containing function, mnemonic, operands, bytes and the operand and immediate that matched. scalar matches immediate (Scalar) operands only, including memory displacements, not branch or call targets or RIP/PC-relative addresses. Only disassembled instructions are searched and split or loaded constants are not reconstructed, so an empty result is not proof of absence; use search_bytes for encodings. Pages stop at limit matches or the ghidra.instruction_search_max_instructions budget (truncated true); reuse the same query with next_cursor to continue. Ghidra only; other providers report the capability unavailable.",
+    z
+      .strictObject({
+        ...instructionQueryFields,
+        procedure: procedure
+          .optional()
+          .describe(
+            "Search only this procedure's body, by name or address; excludes start and end.",
+          ),
+        start: address.optional().describe("Inclusive start address."),
+        end: address.optional().describe("Inclusive end address."),
+        limit: z
+          .int()
+          .min(1)
+          .max(MAX_INSTRUCTION_SEARCH_MATCHES)
+          .default(100)
+          .describe("Maximum matches on this page."),
+        cursor: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("next_cursor from the same query and scope."),
+        document,
+      })
+      .superRefine(validateInstructionSearch),
   ),
   official(
     "address_name",
@@ -247,14 +279,14 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "procedure_callees",
     providerNetworkEvidenceEffects,
-    "Return the provider's resolved direct callees for one procedure identified by symbol or address. Unresolved indirect calls may be absent; use analyze_function and typed references to preserve available edge uncertainty. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    "List observed callees by symbol or address. Even a complete list of recorded targets can miss other destinations. Check relationship_coverage.discovery.callees.status in full Evidence when present. Ghidra can include thunk targets and computed candidates. Use analyze_function and typed references for unresolved calls. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
   official(
     "procedure_callers",
     providerNetworkEvidenceEffects,
-    "Return the provider's resolved direct callers for one procedure identified by symbol or address. For a symbol or address outside every procedure, such as an import or its address-table slot, returns the procedures containing its recorded references. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Results reflect completed static analysis and may omit unresolved indirect references. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    "List observed callers by symbol or address. Ghidra includes calls through thunks and may miss computed callers. For a symbol or address outside every procedure, such as an import or its address-table slot, returns the procedures containing its recorded references. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Results reflect completed static analysis and may omit unresolved indirect references. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
@@ -270,9 +302,14 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     "Return every raw instruction for one analyzed procedure. Instruction text and body extent are provider-specific. Ghidra terminal-call assumptions that may cut the analyzed body are reported in limitations.",
     functionInstructionInputSchema,
   ),
-  ...HOPPER_MEMORY_TOOL_DEFINITIONS.map(
-    ({ name, effects, description, inputSchema }) =>
-      official(name, effects, description, inputSchema),
+  ...HOPPER_MEMORY_TOOL_DEFINITIONS.map((definition) =>
+    official(
+      definition.name,
+      definition.effects,
+      definition.description,
+      definition.inputSchema,
+      "retainedSummary" in definition ? definition.retainedSummary : undefined,
+    ),
   ),
   official(
     "procedure_references",
@@ -392,5 +429,4 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Closed provider operation names exposed by direct analysis adapters. */
 export type OfficialToolName = (typeof OFFICIAL_TOOL_CONTRACTS)[number]["name"];

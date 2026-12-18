@@ -44,6 +44,8 @@ Aynı araçları terminalden de kullanabilirsiniz. Analiz kendi bilgisayarınız
 Rehber, bilgisayarınıza ve ajanınıza göre her adımı anlatır; ayrıca ajanınızın
 REA'yı sizin yerinize kurması için yapıştırabileceğiniz bir istem de verir.
 
+Daha önce hiç yapay zekâ ajanı kullanmadınız mı? [Yeni başlayanlar rehberiyle](https://rea.tools/tr/guides/new-to-ai-agents/) başlayın. Bu terimi ilk kez mi duyuyorsunuz? [Tersine mühendislik nedir?](https://rea.tools/tr/guides/what-is-reverse-engineering/) yazısını okuyun.
+
 [Node.js](https://rea.tools/tr/get-started/#install-node) kuruluysa, bu komutu
 inceleyeceğiniz projenin dışında, güvendiğiniz bir klasörde çalıştırın:
 
@@ -122,6 +124,8 @@ nişan aldığını bulun.
 [Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/th04/) ·
 [Yeniden yapım deposu](https://github.com/N0zoM1z0/th04)
 
+[Tüm vaka çalışmalarını görün](https://rea.tools/tr/showcase/)
+
 REA'yı ilginç bir şey üzerinde mi kullandınız? Hedefi, sorunuzu ve bulduklarınızı
 bir [issue](https://github.com/morluto/rea/issues) veya
 [pull request](https://github.com/morluto/rea/pulls) ile paylaşın.
@@ -155,7 +159,7 @@ belgesine ve [rehberlere](https://rea.tools/tr/guides/) bakın.
 Yerel kodu kaynak koda çevirmek (decompile) için hedef biçiminizi ve işletim
 sisteminizi destekleyen bir sağlayıcı seçin.
 [Derin analiz sağlayıcısı seçimi](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
-belgesine bakın.
+belgesine bakın. Zaten Ghidra veya IDA kullanıyor musunuz? [Ghidra veya IDA'yı bir yapay zekâ ajanıyla kullanın](https://rea.tools/tr/guides/ghidra-ida-ai-agent/) rehberine bakın.
 
 ## Kutudan çıkanlar
 

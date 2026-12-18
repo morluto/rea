@@ -31,11 +31,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Future;
 
-/**
- * Replaces the bridge decompiler after real import and analysis so one procedure's
- * decompilation fails. Verifies that analyze_function still returns the listing-backed
- * facts. This injection does not establish which natural inputs make Ghidra fail.
- */
 public class ReaDecompilerFailureProbe extends GhidraScript {
     private static final String INJECTED = "Injected backend failure";
     private static final List<String> LISTING_FACETS = List.of(
@@ -68,8 +63,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             throw new IllegalStateException("Fixture resolved an unexpected script: " + name);
         GhidraScript instance = GhidraScriptUtil.getProvider(source).getScriptInstance(source, errorWriter);
         instance.set(getState(), getControls());
-        // Match HeadlessScript.runScript's nested-script setup before invoking
-        // the real request handler, which checks the current analysis status.
         Method headless = HeadlessScript.class.getDeclaredMethod("setHeadlessInstance", HeadlessAnalyzer.class);
         headless.setAccessible(true);
         headless.invoke(instance, HeadlessAnalyzer.getInstance());
@@ -79,7 +72,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
     private static DecompInterface failing(Function expected, DisposeState disposition) {
         return new DecompInterface() {
             {
-                // The bridge reports the effective payload allowance with a failure.
                 setOptions(new DecompileOptions());
             }
 
@@ -94,7 +86,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
     }
 
     private static String failureCode(Throwable failure) throws Exception {
-        // A failure other than the bridge's RequestFailure has no code to match.
         if (!failure.getClass().getSimpleName().equals("RequestFailure")) return failure.getClass().getName();
         Field code = failure.getClass().getDeclaredField("code");
         code.setAccessible(true);
@@ -114,14 +105,12 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         return "0x" + Long.toUnsignedString(function.getEntryPoint().getOffset(), 16);
     }
 
-    /** A decompiler that records what it is asked for and returns an injected timeout. */
     private static DecompInterface injectedWorker(List<String> pooled, List<String> disposed, long holdMillis) {
         return new DecompInterface() {
             @Override
             public DecompileResults decompileFunction(Function function, int timeout, TaskMonitor taskMonitor) {
                 pooled.add(function.getName());
                 long until = System.nanoTime() + holdMillis * 1_000_000L;
-                // Holds until its time passes or its task is cancelled.
                 while (System.nanoTime() < until && !taskMonitor.isCancelled()) {
                     try {
                         Thread.sleep(5);
@@ -152,10 +141,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         return condition.getAsBoolean();
     }
 
-    /**
-     * How many workers the bridge starts for {@code queued} functions. The
-     * cap is the bridge's own, so a one-CPU host expects one worker.
-     */
     private static int readAheadWorkers(Object bridge, int queued) throws Exception {
         Field cap = bridge.getClass().getDeclaredField("DECOMPILE_AHEAD_WORKERS");
         cap.setAccessible(true);
@@ -163,7 +148,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         return Math.min(limit, queued);
     }
 
-    /** True once every retained read-ahead task has published its outcome. */
     private static boolean decompileAheadSettled(Field tasks, Object bridge) {
         try {
             Map<?, ?> retained = (Map<?, ?>) tasks.get(bridge);
@@ -179,12 +163,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         }
     }
 
-    /**
-     * Read-ahead runs beside the carrying request: that request decompiles its
-     * own function on the session decompiler without waiting for workers to
-     * start. A later request takes a finished result, waits for a running one
-     * within the worker's own deadline, or decompiles a queued one itself.
-     */
     private void readAhead(GhidraScript bridge, Class<?> requestType, Constructor<?> requestConstructor,
         Object flowLimits, Method handleRequest, Field decompiler, Field limit, Function target,
         String procedure, JsonObject pseudocodeQuery) throws Exception {
@@ -232,16 +210,12 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             }
         };
         int queuedWorkers = readAheadWorkers(bridge, 2);
-        // Released in finally so a failed check cannot leave workers blocked
-        // in the opener while disposal waits out its stop bound.
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch opening = new java.util.concurrent.CountDownLatch(1);
         Thread opened = null;
         try {
             decompiler.set(bridge, recording);
 
-            // Startup never delays the carrying request, and queued work that
-            // no worker has started is decompiled by its own request at once.
             opener.set(bridge, (java.util.function.Function<Integer, DecompInterface>) payload -> {
                 try {
                     release.await();
@@ -265,7 +239,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             release.countDown();
             require("read_ahead_worker_takes_queued_function",
                 await(() -> pooled.contains(third.getName()), 5000));
-            // The worker's injected timeout is that function's outcome.
             try {
                 handleRequest.invoke(bridge, requestConstructor.newInstance(4, "procedure_pseudo_code",
                     pseudocodeFor(pseudocodeQuery, third), null, null, flowLimits, List.of()), null);
@@ -280,7 +253,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             require("read_ahead_idle_workers_disposed",
                 liveWorkers.getAsInt() == 0 && disposed.size() == queuedWorkers);
 
-            // A running read-ahead is waited for rather than started again.
             pooled.clear();
             foreground.clear();
             disposed.clear();
@@ -302,7 +274,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                     !foreground.contains(second.getName()) && waitedMillis < 1500);
             }
 
-            // Cancelling a request that waits for a running read-ahead cancels it.
             dispose.invoke(bridge);
             pooled.clear();
             foreground.clear();
@@ -337,9 +308,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                 requestMonitor.set(bridge, previousMonitor);
             }
 
-            // The handler is blocked on a task it already took. The reader
-            // cancels that task and returns; it does not wait out the stop
-            // bound, so the cancel frame behind it is still read.
             dispose.invoke(bridge);
             pooled.clear();
             foreground.clear();
@@ -385,8 +353,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                 requestMonitor.set(bridge, previousMonitor);
             }
 
-            // A changed decompile deadline reuses a completed result but not
-            // a timeout produced under the earlier deadline.
             dispose.invoke(bridge);
             pooled.clear();
             foreground.clear();
@@ -432,14 +398,12 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             require("read_ahead_timeout_not_reused_after_deadline_change", foreground.contains(second.getName()));
             limit.setInt(bridge, 0);
 
-            // A one-function remainder starts no worker.
             dispose.invoke(bridge);
             handleRequest.invoke(bridge, requestConstructor.newInstance(9, "procedure_pseudo_code",
                 pseudocodeFor(pseudocodeQuery, own), null, null, flowLimits,
                 List.of(selector(own), selector(second))), null);
             require("read_ahead_single_remainder_starts_no_worker", liveWorkers.getAsInt() == 0);
 
-            // Workers still opening when read-ahead is disposed close unused.
             dispose.invoke(bridge);
             pooled.clear();
             disposed.clear();
@@ -468,7 +432,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             require("read_ahead_opening_workers_disposed",
                 liveWorkers.getAsInt() == 0 && pooled.isEmpty() && disposed.size() == queuedWorkers);
 
-            // Real decompiler processes open the Program concurrently.
             opener.set(bridge, defaultOpener);
             Method open = bridge.getClass().getDeclaredMethod("openDecompileAheadDecompiler", Integer.class);
             open.setAccessible(true);
@@ -480,7 +443,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                     try {
                         opened4.add((DecompInterface) open.invoke(bridge, (Integer) null));
                     } catch (ReflectiveOperationException failed) {
-                        // Reported by the count below.
                     }
                 });
                 openers.add(thread);
@@ -514,7 +476,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             }
         }
 
-        // The hint is advisory: a longer one is clamped to one window, never refused.
         Method parse = bridge.getClass().getDeclaredMethod("parseRequest", String.class, String.class);
         parse.setAccessible(true);
         JsonArray selectors = new JsonArray();
@@ -534,7 +495,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         require("read_ahead_hint_clamped_to_window", kept.equals(expected));
     }
 
-    /** The probe's pseudocode query, selecting another function. */
     private static JsonObject pseudocodeFor(JsonObject query, Function function) {
         JsonObject selected = query.deepCopy();
         selected.addProperty("procedure", selector(function));
@@ -554,12 +514,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         return parse.invoke(null, line.toString(), "probe");
     }
 
-    /**
-     * A read that carries no decompiler options, as procedure_info and
-     * instruction reads do, keeps the configured payload limit and the
-     * decompiles completed under it. An explicit null still restores the
-     * installed default.
-     */
     private void readsKeepDecompiles(GhidraScript bridge, Class<?> requestType, Field completed,
         Method pseudocode, JsonObject pseudocodeQuery) throws Exception {
         Method apply = bridge.getClass().getDeclaredMethod("applyRequestDecompilerOptions", requestType);
@@ -580,12 +534,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         require("explicit_null_payload_restores_default", payload.get(bridge) == null && cache.isEmpty());
     }
 
-    /**
-     * Decompiling code outside every function widens the on-the-fly
-     * UndefinedFunction's body. A reused result keeps that widened function,
-     * so its boundary limitations cover the decompiled code rather than the
-     * entry-only body of a fresh lookup.
-     */
     private void reusedUndefinedFunctionBody(GhidraScript bridge, Field completed, Method pseudocode,
         Function defined) throws Exception {
         Method decompile = bridge.getClass().getDeclaredMethod("decompile", Function.class);
@@ -601,8 +549,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         query.addProperty("procedure", "0x" + Long.toUnsignedString(entry.getOffset(), 16));
         int transaction = currentProgram.startTransaction("Orphan the fixture function");
         try {
-            // Removing the function leaves its instructions disassembled, as
-            // Ghidra leaves code an analyzer never made a function.
             currentProgram.getFunctionManager().removeFunction(entry);
             inventory.set(bridge, null);
             ((Map<?, ?>) completed.get(bridge)).clear();
@@ -636,7 +582,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         initialize.setAccessible(true);
         initialize.invoke(bridge);
 
-        // Exercise the real production error factory, without claiming a natural regex overflow.
         Method regexFactory = bridge.getClass().getDeclaredMethod(
             "regexStackExhausted", String.class, String.class);
         regexFactory.setAccessible(true);
@@ -661,8 +606,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         Field decompiler = bridge.getClass().getDeclaredField("decompiler");
         decompiler.setAccessible(true);
         DecompInterface real = (DecompInterface) decompiler.get(bridge);
-        // Completed decompilations are reused, so each injected decompiler
-        // starts from an empty result cache to be called at all.
         Field completed = bridge.getClass().getDeclaredField("decompileResults");
         completed.setAccessible(true);
 
@@ -670,7 +613,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         String procedure = "0x" + Long.toUnsignedString(target.getEntryPoint().getOffset(), 16);
         JsonObject query = new JsonObject();
         query.addProperty("procedure", procedure);
-        // Exercise the actual wire response producer, including cache metadata.
         Object request = requestConstructor.newInstance(1, "analyze_function", query, null, null, flowLimits, List.of());
         JsonObject pseudocodeQuery = new JsonObject();
         pseudocodeQuery.add("document", JsonNull.INSTANCE);
@@ -695,7 +637,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
             degraded = (JsonObject) analyze.invoke(bridge, request, null);
             JsonObject dossier = degraded.getAsJsonObject("value");
             require("decompiler_failure_is_live", degraded.get("cache_policy").getAsString().equals("live"));
-            // The failure goes on to name the payload allowance and its recovery.
             String expected = "Ghidra decompilation failed: " + INJECTED + ". ";
             require("dossier_returned", dossier.getAsJsonObject("procedure").get("address").getAsString()
                 .equals(value.getAsJsonObject("procedure").get("address").getAsString()));
@@ -742,8 +683,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                     failureCode(failure.getCause()).equals("decompile_cancelled"));
             }
 
-            // A decompile that reaches REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS degrades the
-            // same way, names the setting, and stays out of snapshots.
             Field limit = bridge.getClass().getDeclaredField("decompileTimeoutSeconds");
             limit.setAccessible(true);
             limit.setInt(bridge, 5);

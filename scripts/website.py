@@ -3,7 +3,7 @@
 import argparse
 from datetime import date
 from functools import partial
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -15,23 +15,26 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
-# Inspection fixtures stay minimal; a fixture declares only the regions it shares.
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
+REDIRECT_ROUTES = {
+    "showcases": ("showcase", "REA showcases"),
+    "environments": ("guides/rl-environments", "Build RL environments"),
+}
 NAVIGATION = (
     ("Get started", "get-started/"),
     ("Showcases", "showcase/"),
     ("Blog", "blog/"),
     ("Guides", "guides/"),
+    ("Contributors", "contributors/"),
 )
 
 
-# Sources are shared with the figures on the corresponding reading pages.
 DEFAULT_IMAGE_ALT = "Blue REA lettering beside disassembly, hex data and an agent workflow."
 SOCIAL_FIGURES = {
     "showcase/": "docs/assets/rea-showcases.svg",
@@ -103,6 +106,14 @@ def ranked_contributors(data):
     return sorted(data["contributors"], key=lambda person: (-person["commits"], person["login"].casefold()))
 
 
+def sized_avatar(address, size):
+    """Ask GitHub for an avatar at display size instead of its full upload."""
+    url = urlsplit(address)
+    query = dict(parse_qsl(url.query))
+    query["s"] = str(size)
+    return urlunsplit(url._replace(query=urlencode(query)))
+
+
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
@@ -111,7 +122,7 @@ def contributor_block(root):
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
         profile = escape(person["html_url"], quote=True)
-        avatar = escape(person["avatar_url"], quote=True)
+        avatar = escape(sized_avatar(person["avatar_url"], 112), quote=True)
         cards.append(
             f'  <li data-contributor="{login}"><a class="contributor-card" href="{profile}">\n'
             f'    <img src="{avatar}" alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" />\n'
@@ -125,7 +136,7 @@ def contributor_block(root):
 
 
 def github_json(*arguments):
-    result = subprocess.run(["gh", "api", *arguments], capture_output=True, text=True, check=True)
+    result = subprocess.run(["gh", "api", *arguments], capture_output=True, encoding="utf-8", check=True)
     return json.loads(result.stdout)
 
 
@@ -135,7 +146,7 @@ def collect_contributors():
     commits = subprocess.run(
         ["gh", "api", "--paginate", f"repos/morluto/rea/commits?sha={revision}&per_page=100",
          "--jq", ".[] | {sha, author: (.author | if . then {id,login,type,html_url,avatar_url} else null end)} | @json"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, encoding="utf-8", check=True,
     )
     primary = {}
     for line in commits.stdout.splitlines():
@@ -158,7 +169,9 @@ def collect_contributors():
     }"""
     pages = github_json("graphql", "--paginate", "--slurp", "-F", f"revision={revision}", "-f", f"query={query}")
     people = {}
-    for page in pages:
+    for number, page in enumerate(pages, 1):
+        if page.get("errors"):
+            raise ValueError(f"Incomplete GitHub contributor attribution: GraphQL errors on page {number}")
         for commit in page["data"]["repository"]["object"]["history"]["nodes"]:
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
@@ -212,38 +225,100 @@ def authored_markdown(root):
     """Discover website documentation while excluding local environments and vendors."""
     site = root / "website"
     return [
-        path for path in sorted(site.rglob("*.md"))
-        if not any(part.startswith(".") or part in ("node_modules", "__pycache__")
+        path for path in sorted(site.rglob("*.[mM][dD]"))
+        if path.is_file() and not any(part.startswith(".") or part in ("node_modules", "__pycache__")
                    for part in path.relative_to(site).parts)
         and "_site" not in path.relative_to(site).parts
     ]
 
 
+def head_meta_keys(attributes):
+    """Read case-insensitive metadata keys while keeping names and properties distinct."""
+    return (attributes.get("name") or "").lower(), (attributes.get("property") or "").lower()
+
+
+def link_relations(attributes):
+    """Read the case-insensitive relation tokens of a parsed link."""
+    return (attributes.get("rel") or "").lower().split()
+
+
 class HeadTitleParser(HTMLParser):
-    """Track head scope and collect title text for authored pages."""
+    """Track active head scope and collect title text for authored pages."""
+
+    TEXT_WITH_ENTITIES = ("title", "textarea")
+    CDATA_CONTENT_ELEMENTS = (
+        *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
+        "xmp", "iframe", "noembed", "noframes",
+    )
 
     def __init__(self):
         super().__init__()
         self.in_head = False
+        self.template_depth = 0
         self.in_title = False
         self.titles = []
+        self.head_end_position = None
+        self.body_end_position = None
+        self.html_end_position = None
 
     def handle_starttag(self, tag, attrs):
+        if tag == "template":
+            self.template_depth += 1
+        if self.template_depth:
+            return
         if tag == "head":
             self.in_head = True
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
+        if self.in_head:
+            self.handle_head_tag(tag, attrs)
+
+    def handle_head_tag(self, tag, attrs):
+        pass
 
     def handle_endtag(self, tag):
+        if self.template_depth:
+            if tag == "template":
+                self.template_depth -= 1
+            return
+        if tag == "body" and self.body_end_position is None:
+            self.body_end_position = self.getpos()
+        if tag == "html" and self.html_end_position is None:
+            self.html_end_position = self.getpos()
         if tag == "head":
+            if self.in_head and self.head_end_position is None:
+                self.head_end_position = self.getpos()
             self.in_head = False
         if tag == "title":
             self.in_title = False
 
     def handle_data(self, data):
+        if self.cdata_elem in self.TEXT_WITH_ENTITIES:
+            data = unescape(data)
         if self.in_title:
             self.titles[-1] += data
+        self.handle_page_text(data)
+
+    def handle_page_text(self, data):
+        pass
+
+    def head_end_offset(self, source):
+        """Locate the first explicit head end tag in the same source."""
+        return self.end_offset(source, self.head_end_position)
+
+    def body_end_offset(self, source):
+        """HTML permits omitting both the body and document end tags."""
+        position = self.body_end_position or self.html_end_position
+        return self.end_offset(source, position) if position else len(source)
+
+    @staticmethod
+    def end_offset(source, position):
+        if position is None:
+            return None
+        line, column = position
+        preceding = source.split("\n", line - 1)[:-1]
+        return sum(len(part) + 1 for part in preceding) + column
 
 
 def indexable_pages(site, excluded=()):
@@ -254,7 +329,6 @@ def indexable_pages(site, excluded=()):
         source = path.read_text(encoding="utf-8")
         metadata = PageMetadata()
         metadata.feed(source)
-        # Drafts and English fallbacks keep their HTML indexing policy intact.
         if not metadata.noindex:
             yield path, source, metadata
 
@@ -264,23 +338,27 @@ class PageMetadata(HeadTitleParser):
 
     def __init__(self):
         super().__init__()
-        self.descriptions = []
+        self.meta = {}
+        self.properties = {}
         self.noindex = False
 
-    def handle_starttag(self, tag, attrs):
-        super().handle_starttag(tag, attrs)
-        if not self.in_head:
+    @property
+    def descriptions(self):
+        return self.meta.get("description", [])
+
+    def handle_head_tag(self, tag, attrs):
+        if tag != "meta":
             return
-        if tag == "meta":
-            attributes = dict(attrs)
-            name = (attributes.get("name") or "").lower()
-            content = attributes.get("content") or ""
-            if name == "description":
-                self.descriptions.append(content)
-            if name in ("robots", "googlebot"):
-                self.noindex |= bool(
-                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
-                )
+        attributes = dict(attrs)
+        name, property_key = head_meta_keys(attributes)
+        content = attributes.get("content") or ""
+        for key, collection in ((name, self.meta), (property_key, self.properties)):
+            if key:
+                collection.setdefault(key, []).append(content)
+        if name in ("robots", "googlebot"):
+            self.noindex |= bool(
+                set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
+            )
 
 
 def page_route(site, path):
@@ -296,7 +374,7 @@ def page_url(site, path):
     return f"{SITE_ORIGIN}/{page_route(site, path)}"
 
 
-def shared_blocks(root, path, source):
+def shared_blocks(root, path, source, *, templates=None, inventory=None):
     """Render shared regions while keeping the page's body and metadata authored."""
     site = root / "website/public"
     metadata = PageMetadata()
@@ -325,14 +403,17 @@ def shared_blocks(root, path, source):
         "description": escape(metadata.descriptions[0].strip(), quote=True),
     }
     from website_i18n import language_markup
-    selector, alternates = language_markup(root, path.relative_to(site).as_posix())
+    selector, alternates = language_markup(root, path.relative_to(site).as_posix(), inventory=inventory)
     values["language_picker"] = indent(selector, "      ") if not metadata.noindex else ""
     values["alternates"] = alternates if not metadata.noindex else ""
-    templates = root / "website/templates"
-    blocks = {
-        name: indent(Template((templates / f"{name}.html.tmpl").read_text(encoding="utf-8")).substitute(values), "    ")
-        for name in ("sharing", "theme", "header", "footer")
-    }
+    if templates is None:
+        templates = {}
+    blocks = {}
+    for name in ("sharing", "theme", "header", "footer"):
+        if name not in templates:
+            template_path = root / "website/templates" / f"{name}.html.tmpl"
+            templates[name] = Template(template_path.read_text(encoding="utf-8"))
+        blocks[name] = indent(templates[name].substitute(values), "    ")
     if route == "contributors/":
         blocks["contributors"] = contributor_block(root)
     return blocks
@@ -341,16 +422,20 @@ def shared_blocks(root, path, source):
 def sync_pages(root, check=False):
     """Update shared regions, or reject drift without changing any authored file."""
     site = root / "website/public"
+    from website_i18n import languages
+    inventory = languages(root)
     changes = []
+    templates = {}
     for path in sorted(site.rglob("*.html")):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
         original = path.read_text(encoding="utf-8")
         source = original
-        blocks = shared_blocks(root, path, source)
+        blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
+        regions = []
         for name, block in blocks.items():
             start = f"    <!-- website:{name}:start -->\n"
             end = f"    <!-- website:{name}:end -->"
@@ -360,7 +445,13 @@ def sync_pages(root, check=False):
             _, found, after = remaining.partition(end)
             if not found:
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
-            source = before + start + block + end + after
+            regions.append((len(before) + len(start), len(original) - len(after) - len(end), block))
+        boundary = len(original)
+        for left, right, block in sorted(regions, reverse=True):
+            if right > boundary:
+                raise ValueError(f"{relative}: shared regions overlap")
+            source = source[:left] + block + source[right:]
+            boundary = left
         if source != original:
             changes.append((path, source))
     if check and changes:
@@ -379,6 +470,10 @@ def new_page(root, route, title, description):
     if not route or parts.is_absolute() or ".." in parts.parts or "\\" in route or parts.suffix:
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
+    alias = parts.parts[0].casefold() if parts.parts else ""
+    if alias in REDIRECT_ROUTES:
+        target, _ = REDIRECT_ROUTES[alias]
+        raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
@@ -388,7 +483,6 @@ def new_page(root, route, title, description):
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
     )
-    # Render before writing, so invalid input cannot leave an incomplete page.
     blocks = shared_blocks(root, path, source)
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
@@ -407,13 +501,15 @@ def preview_handler(site, prefix):
     """Serve one static directory at root or a Pages prefix, preserving redirects."""
     class Handler(SimpleHTTPRequestHandler):
         def send_head(self):
-            if not urlsplit(self.path).path.startswith(prefix):
+            route = urlsplit(self.path).path
+            if route != prefix.rstrip("/") and not route.startswith(prefix):
                 self.send_error(404)
                 return None
             return super().send_head()
 
         def translate_path(self, path):
-            return super().translate_path("/" + path[len(prefix):])
+            route = urlsplit(path).path
+            return super().translate_path("/" + route[len(prefix):])
 
     return partial(Handler, directory=str(site))
 
@@ -443,17 +539,34 @@ def main():
     root = Path(__file__).resolve().parent.parent
     try:
         if args.command == "translations":
-            from website_i18n import checked_catalog, extract_catalogs, languages
-            template = extract_catalogs(root, check=args.action != "extract")
-            if args.action != "extract":
-                inventory = languages(root)[1:]
-                if args.language:
-                    inventory = [item for item in inventory if item["code"] == args.language]
-                    if not inventory:
-                        raise ValueError(f"Unknown translation language: {args.language}")
-                for language in inventory:
-                    messages, missing = checked_catalog(root, language, template, strict=args.strict)
-                    print(f"{language['code']}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
+            if args.action == "extract" and (args.language is not None or args.strict):
+                parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
+            from website_i18n import checked_catalog, extract_catalogs
+            if args.action == "extract":
+                extract_catalogs(root)
+                return 0
+            reports = []
+            validation_error = None
+
+            def inspect_catalog(language, template, catalog):
+                nonlocal validation_error
+                code = language["code"]
+                if validation_error is not None or (args.language and code != args.language):
+                    return
+                try:
+                    messages, missing = checked_catalog(root, language, template, strict=args.strict, catalog=catalog)
+                except ValueError as error:
+                    validation_error = str(error)
+                    return
+                reports.append(f"{code}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
+
+            extract_catalogs(root, check=True, inspect_catalog=inspect_catalog)
+            for report in reports:
+                print(report)
+            if validation_error is not None:
+                raise ValueError(validation_error)
+            if args.language and not reports:
+                raise ValueError(f"Unknown translation language: {args.language}")
         elif args.command == "new-page":
             new_page(root, args.route, args.title, args.description)
         elif args.command == "sync":
@@ -462,9 +575,20 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py"):
+            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-links.py"):
                 run_script(root, name)
-            subprocess.run(["node", "--test", "website/worker.test.mjs"], cwd=root, check=True)
+            subprocess.run(
+                [
+                    "node",
+                    "--test",
+                    "website/worker.test.mjs",
+                    "website/home-art-theme.test.mjs",
+                    "website/language-suggestion.test.mjs",
+                    "website/guide-search-casing.test.mjs",
+                ],
+                cwd=root,
+                check=True,
+            )
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:

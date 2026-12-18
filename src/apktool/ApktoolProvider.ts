@@ -1,3 +1,5 @@
+import { producerLimitControl } from "../domain/producerResourceLimits.js";
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import {
   deadlineParameterLimit,
   MAX_NODE_TIMER_DELAY_MS,
@@ -41,9 +43,8 @@ import {
   producerOutputBytesLimit,
   resolveProducerOutputBytes,
 } from "../config/producerOutputBytes.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import {
-  apktoolDecodeOutputLimit,
   apktoolStringTablesRequested,
   DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
   DEFAULT_APKTOOL_DECODE_TIMEOUT_MS,
@@ -55,6 +56,7 @@ import { projectApktoolStringTables } from "./ApktoolStringTables.js";
 import {
   AnalysisProtocolError,
   cancelledBy,
+  isAborted,
   OwnerCancellation,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
@@ -89,10 +91,10 @@ import {
   parseApktoolYml,
   parseManifestPackage,
 } from "./ApktoolDecodeOutput.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const MANIFEST_MAX_BYTES = 512 * 1024;
 const MAX_DECODED_ENTRIES_VISITED = 100_000;
-/** Apktool's decoder runs in the selected launcher's JVM, whose limits REA does not set. */
 const APKTOOL_JVM: ExternalJvm = {
   program: "Apktool's",
   role: "decoder",
@@ -124,7 +126,7 @@ const throwIfCancelled = (
   operation: string,
   signal: AbortSignal | undefined,
 ): void => {
-  if (signal?.aborted === true) throw cancelledBy(operation, signal);
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
 };
 
 const apktoolBatchConfigurationError = (
@@ -157,7 +159,7 @@ const runApktool = async (
   root: string,
   platform: NodeJS.Platform,
 ): Promise<Result<{ stdout: string; stderr: string }, AnalysisError>> => {
-  if (signal?.aborted === true) return err(cancelledBy(operation, signal));
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
   let invocation: ReturnType<typeof apktoolInvocation>;
   try {
     invocation = apktoolInvocation(
@@ -181,8 +183,6 @@ const runApktool = async (
         command: invocation.command,
         arguments: invocation.arguments,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        // Apktool launchers are commonly interpreter scripts, so ownership is
-        // proved by the run token rather than the launcher's argv prefix.
         expectedCommand: null,
         runId: randomUUID(),
         hostEnvironment: environment,
@@ -190,7 +190,6 @@ const runApktool = async (
       {
         timeoutMs: limits.timeoutMs,
         diagnosticBytes: limits.maxOutputBytes,
-        // Apktool is a Java program; its heap exhaustion is not a target refusal.
         runtime: "jvm",
       },
       signal === undefined ? {} : { signal },
@@ -240,7 +239,6 @@ const apktoolCommandFailure = (
     providerId: APKTOOL_PROVIDER_IDENTITY.id,
     operation,
     capturedOutput: capturedProviderOutput,
-    // Ownership preparation can retain output before any process exists.
     details: capturedOutput === undefined ? {} : { capturedOutput },
     timeout: {
       ms: limits.timeoutMs,
@@ -249,13 +247,10 @@ const apktoolCommandFailure = (
     outputLimit: {
       limits: { max_output_bytes: limits.maxOutputBytes },
       limit: limits.outputLimit,
-      // Capture stops at the budget, so the output it needs is unmeasured.
       recovery: { retryable: false },
     },
     runtimeExhaustion: ({ area }) => ({
       limits: null,
-      // Native threads are host capacity that frees when other work ends, as
-      // in the shared default; every other area is the JVM's own setting.
       recovery:
         area === "native-thread"
           ? {
@@ -271,8 +266,6 @@ const apktoolCommandFailure = (
             },
     }),
     dialect: (exit, details, unclassified) => {
-      // A physical launcher/capture failure does not establish target refusal.
-      // Only a fully collected ordinary nonzero decode exit carries that meaning.
       if (
         exit.kind !== "exited" ||
         !(failure instanceof OwnedCommandFailure) ||
@@ -302,7 +295,6 @@ const apktoolCommandFailure = (
 export interface ApktoolProviderOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly removeWorkspace?: (path: string) => Promise<void>;
-  /** The host apktool runs on; defaults to the running host. */
   readonly platform?: NodeJS.Platform;
 }
 
@@ -313,13 +305,6 @@ type DecodeFacts = Pick<ApktoolDecodeResult, "client" | "target" | "locale"> &
     metadata?: Partial<ApktoolDecodeResult["metadata"]>;
   };
 
-/**
- * Apktool resource decoding over a caller-selected launcher.
- *
- * Decoding happens in a provider-owned temporary workspace that is removed
- * once the requested facts are projected; smali production is skipped
- * (`--no-src`) because Java-source recovery belongs to the JADX family.
- */
 export class ApktoolProvider {
   private readonly platform: NodeJS.Platform;
   private readonly selectedEnvironment:
@@ -334,7 +319,7 @@ export class ApktoolProvider {
   readonly #shutdown = new AbortController();
   readonly #active = new Set<Promise<void>>();
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(options: ApktoolProviderOptions = {}) {
     this.platform = options.platform ?? HOST_PLATFORM.platform;
@@ -352,7 +337,6 @@ export class ApktoolProvider {
     );
   }
 
-  /** Probe the selected apktool launcher; decodes nothing. */
   inspectAvailability(signal?: AbortSignal): Promise<ProviderAvailability> {
     if (this.#closing)
       return Promise.reject(
@@ -416,15 +400,10 @@ export class ApktoolProvider {
     }
   }
 
-  /** Retain failed cleanup ownership and retry it on close. */
   async close(): Promise<void> {
     this.#closing = true;
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
-    this.#closePromise ??= this.#drainAndClean().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#drainAndClean());
   }
 
   execute(
@@ -461,8 +440,7 @@ export class ApktoolProvider {
     request: ApktoolRequest,
     signal: AbortSignal,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (signal?.aborted === true)
-      return err(cancelledBy(request.operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(request.operation, signal));
     const environment = this.operationEnvironment();
     let selection: ApktoolCommandSelection;
     let identity: ApktoolClientIdentity;
@@ -517,7 +495,7 @@ export class ApktoolProvider {
         ),
       );
     }
-    if (signal.aborted) return err(cancelledBy(request.operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(request.operation, signal));
     const client = {
       command: selection.command,
       command_source: selection.commandSource,
@@ -606,6 +584,7 @@ export class ApktoolProvider {
     const owner = { kind: "lease" as const, resource: root, lease };
     this.#artifacts.retain(owner);
     let result: Result<AnalysisExecution, AnalysisError>;
+    const retainObservation = observedExecutionEvidence(operation, input);
     let completedDecode: DecodeFacts | undefined;
     let stoppedAt = "metadata";
     const limitations: string[] = [
@@ -655,7 +634,12 @@ export class ApktoolProvider {
                   output.value,
                   MAX_APKTOOL_DECODE_OUTPUT_BYTES,
                 )
-              : apktoolDecodeOutputLimit(output.value.value),
+              : producerLimitControl(
+                  "output_bytes",
+                  output.value.value,
+                  DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+                  MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+                ),
         },
         signal,
         environment,
@@ -814,14 +798,7 @@ export class ApktoolProvider {
             limitations,
           },
         );
-        retained.retainPartialObservation(
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            partialExecution,
-            "observed",
-          ),
-        );
+        retained.retainPartialObservation(retainObservation(partialExecution));
       }
       if (
         resources.snapshot !== undefined &&
@@ -830,7 +807,7 @@ export class ApktoolProvider {
         retained.retainPartialObservation({
           kind: "file-snapshot-hash",
           ...resources.snapshot,
-        });
+        } satisfies FileSnapshotPartialObservation);
       result = err(retained);
     }
     const completed = result;
@@ -850,13 +827,7 @@ export class ApktoolProvider {
             );
         },
         cleanupLeases: [lease],
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
+        partial: retainObservation,
       }),
     );
   }

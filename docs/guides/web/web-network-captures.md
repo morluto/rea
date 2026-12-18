@@ -51,11 +51,14 @@ An exhausted page does not establish absence from unselected records.
 
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
-observe new bytes. The inspection tool's default `detail: "complete"` preserves
-existing inline delivery. For CLI use, save complete inspection JSON and pass
-it as inline Evidence to `inspect-analysis-view`; the same summary and capture
-page contracts apply. If a single complete record exceeds the page budget,
-export the retained Evidence to read that record in full.
+observe new bytes. With `detail` omitted, the inspection tool returns complete
+Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. For CLI use,
+request `--detail complete`, save the inspection JSON, and pass it as inline
+Evidence to `inspect-analysis-view`. Use `--detail summary --evidence_output FILE`
+to save a bundle and print a compact summary. If a single complete record
+exceeds the page budget, export the retained Evidence to read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record
@@ -100,7 +103,7 @@ The observed mitmproxy 12.2.3/12.3.1 `SaveHar` profile can emit `postData.text: 
 for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
-The observed Playwright 1.58.2 and 1.64.1 profiles can report a bracketed IPv6
+The observed Playwright 1.58.2, 1.64.1 and 1.65.1 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
 Chromium DevTools exports (declared as `WebInspector` `537.36`, the frozen
@@ -118,6 +121,10 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
+The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
+timings on failed requests. REA keeps those values and the failure, replacing
+`-1` with zero only in the disposable validation copy when `_failureText` is
+nonempty.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -616,8 +623,12 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. Complete detail is the CLI default. A summary requires a bundle so all
-facts and their source closure survive process exit:
+flags. With `detail` omitted, `compare_static_and_observed_endpoints` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+When the CLI summarizes a larger result, its `delivery` metadata explains how
+to recover the complete Evidence. An explicit `--detail summary` requires a
+bundle so all facts and their source closure survive process exit.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \

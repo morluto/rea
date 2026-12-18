@@ -1,3 +1,4 @@
+import { parseDotnetDepsJson } from "../domain/desktop/depsManifest.js";
 import { hasDosMzMagic, observeMzWindowsHeader } from "../domain/dosMz.js";
 import { hasElfMagic, BinaryReader } from "../domain/binaryContainer.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
@@ -6,6 +7,7 @@ import {
   readGodotPckHeaderFacts,
 } from "../domain/godotPckFormat.js";
 import { observeEmbeddedGodotPck } from "./GodotPckLocation.js";
+import { findUniffiExportConvention } from "./DesktopUniffiExports.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { DesktopFile, DesktopFact } from "../domain/desktopApplication.js";
@@ -47,20 +49,13 @@ export interface DesktopReadBudget {
   readonly maximumRetainedBytes: number;
 }
 
-/**
- * A retained string's larger representation: two-byte heap code units, or its
- * escaped UTF-8 JSON (up to six bytes for a control character).
- */
 export const retainedTextBytes = (text: string): number =>
   Math.max(2 * text.length, jsonStringByteLength(text));
 
-/** One retained fact besides its value and probes: kind, offset and keys. */
 export const RETAINED_FACT_BYTES = 512;
-/** One retained read range: offset, length and SHA-256. */
 const RETAINED_RANGE_BYTES = 256;
-/** One next probe besides its local_path: IDs, operation and rationale. */
 const RETAINED_PROBE_BYTES = 512;
-/** Charge the next probes that one fact can make repeat a row's local_path. */
+const CLI_RESOURCES_DIRECTORY_OFFSET = 24;
 export const retainedFactReferenceBytes = (localPath: string): number =>
   DESKTOP_PROBES_PER_FACT *
   (RETAINED_PROBE_BYTES + retainedTextBytes(localPath));
@@ -72,7 +67,6 @@ const retainedFactsLimit = () =>
     { boundary: "memory" },
   );
 
-/** A resource refusal is separate from malformed format declarations. */
 class DesktopProbeLimit extends ArtifactReaderFailure {
   constructor() {
     super("limit", "Directory probe byte budget exhausted", {
@@ -81,7 +75,6 @@ class DesktopProbeLimit extends ArtifactReaderFailure {
   }
 }
 
-/** Inspect and hash selected ranges on an already admitted descriptor. */
 export const inspectDesktopFile = async (
   file: FileHandle,
   row: DesktopFile,
@@ -112,7 +105,6 @@ export const inspectDesktopFile = async (
         Number.isSafeInteger(offset) && offset >= 0 ? { offset } : {},
       );
     if (bytes > budget.maximum - budget.bytes) throw new DesktopProbeLimit();
-    // Reserve the retained range before reading its bytes.
     if (
       RETAINED_RANGE_BYTES >
       budget.maximumRetainedBytes - budget.retainedBytes
@@ -173,8 +165,6 @@ export const inspectDesktopFile = async (
   if (hasUnityFsHeader(prefix)) {
     let unityfsHeader = readUnityFsHeaderFacts(prefix);
     const headerPrefixBytes = Math.min(size, UNITYFS_HEADER_PREFIX_BYTES);
-    // The generic probe can end inside a version string or the fixed tail.
-    // Continue only for UnityFS and charge the additional range to the same budget.
     if (unityfsHeader === undefined && prefix.length < headerPrefixBytes)
       unityfsHeader = readUnityFsHeaderFacts(
         Buffer.concat([
@@ -266,6 +256,73 @@ export const inspectDesktopFile = async (
     );
   if ((native || mz) && size >= 12)
     await observe(() => inspectPckTrailer(size, read, fact));
+  if (row.path.toLowerCase().endsWith(".deps.json") && size > 0)
+    await observe(() => inspectDepsJson(prefix, size, row, budget, read, fact));
+};
+
+const inspectDepsJson = async (
+  prefix: Buffer,
+  size: number,
+  row: DesktopFile,
+  budget: DesktopReadBudget,
+  read: DesktopByteRead,
+  fact: RecordDesktopFact,
+): Promise<void> => {
+  const factReservation =
+    RETAINED_FACT_BYTES + retainedFactReferenceBytes(row.local_path);
+  if (factReservation > budget.maximumRetainedBytes - budget.retainedBytes)
+    throw new ArtifactReaderFailure(
+      "limit",
+      `.deps.json manifest fact reservation exceeds the retained metadata budget (${budget.maximumRetainedBytes} bytes retained allowance); inspect a narrower directory with fewer entries.`,
+      { boundary: "memory" },
+    );
+  const full =
+    size <= prefix.length
+      ? prefix.subarray(0, size)
+      : Buffer.concat([
+          prefix,
+          await read(prefix.length, size - prefix.length),
+        ]);
+  const availableRetained = Math.max(
+    0,
+    budget.maximumRetainedBytes - budget.retainedBytes - factReservation,
+  );
+  const parsed = parseDotnetDepsJson(full, availableRetained);
+  if (!parsed.ok) {
+    if (parsed.error.kind === "limit")
+      throw new ArtifactReaderFailure("limit", parsed.error.message, {
+        boundary: "memory",
+      });
+    row.issues.push(parsed.error.message);
+    return;
+  }
+  if (
+    budget.retainedBytes + parsed.value.diagnosticsBytes + factReservation >
+    budget.maximumRetainedBytes
+  )
+    throw new ArtifactReaderFailure(
+      "limit",
+      `.deps.json manifest diagnostics exceed the retained metadata budget (${budget.maximumRetainedBytes} bytes retained allowance); inspect a narrower directory with fewer entries.`,
+      { boundary: "memory" },
+    );
+  budget.retainedBytes += parsed.value.diagnosticsBytes;
+  for (const diagnostic of parsed.value.diagnostics)
+    row.issues.push(diagnostic);
+  fact({
+    kind: "dotnet-deps-manifest",
+    offset: 0,
+    value: {
+      runtime_target: parsed.value.manifest.runtime_target,
+      targets: parsed.value.manifest.targets as string[],
+      assets: parsed.value.manifest.assets as {
+        target: string;
+        library: string;
+        asset_path: string;
+        file_name: string;
+        asset_kind: "runtime" | "native" | "resource";
+      }[],
+    },
+  });
 };
 
 type DesktopByteRead = (offset: number, bytes: number) => Promise<Buffer>;
@@ -288,8 +345,6 @@ const inspectPeFile = async (
   if (observed.state !== "signature-needed" && observed.state !== "declared")
     return;
   const peOffset = observed.offset;
-  // The MZ pointer requests signature evidence, not a PE/COFF extent. Preserve
-  // short NE/LE/LX signatures and let the COFF owner diagnose truncated PE.
   const coff = await read(peOffset, Math.min(24, size - peOffset));
   const confirmed = observeMzWindowsHeader(prefix, size, {
     offset: peOffset,
@@ -322,7 +377,41 @@ const inspectPeFile = async (
     offset: peOffset,
     value: { format: "pe", machine: header.value.machine },
   });
-  if (!parsed.value.metadata.managed) return;
+  const sectionCount = header.value.sectionCount;
+  let sectionTable: Buffer | undefined;
+  const mapped = async (rva: number, bytes: number) =>
+    peRvaToFileOffset(
+      rva,
+      (sectionTable ??= await read(
+        peOffset + 24 + optionalSize,
+        sectionCount * 40,
+      )),
+      sectionCount,
+      parsed.value.optionalHeader.sizeOfHeaders,
+      bytes,
+    );
+  if (!parsed.value.metadata.managed) {
+    const exports = parsed.value.optionalHeader.dataDirectories[0];
+    if (exports === undefined || exports.address === 0) return;
+    const exportOffset = await mapped(exports.address, 40);
+    if (exportOffset === undefined) return;
+    const uniffi = await findUniffiExportConvention(
+      read,
+      size,
+      row.path,
+      async () => {
+        await setImmediate();
+        abortIfNeeded(signal);
+      },
+    );
+    if (uniffi !== null)
+      fact({
+        kind: "uniffi-export-convention",
+        offset: exportOffset,
+        value: { namespace: uniffi.namespace },
+      });
+    return;
+  }
   const cliDirectory = parsed.value.optionalHeader.dataDirectories[14];
   if (cliDirectory === undefined) return;
   const { address: cliRva, size: cliSize } = cliDirectory;
@@ -331,18 +420,25 @@ const inspectPeFile = async (
     offset: peOffset + 24 + cliDirectory.offset,
     value: { rva: cliRva, bytes: cliSize },
   });
-  if (unityManagedDirectory === null) return;
-  const sectionCount = header.value.sectionCount;
-  const sections = await read(peOffset + 24 + optionalSize, sectionCount * 40);
-  const mapped = (rva: number, bytes: number) =>
-    peRvaToFileOffset(
-      rva,
-      sections,
-      sectionCount,
-      parsed.value.optionalHeader.sizeOfHeaders,
-      bytes,
+  const resourcesAt =
+    cliSize >= 72
+      ? await mapped(cliRva + CLI_RESOURCES_DIRECTORY_OFFSET, 8)
+      : undefined;
+  if (resourcesAt !== undefined) {
+    const directory = new BinaryReader(
+      await read(resourcesAt, 8),
+      true,
+      MANAGED_PE_CLI_FORMAT,
     );
-  const cliOffset = mapped(cliRva, 16);
+    if (directory.u32(4) > 0)
+      fact({
+        kind: "pe-cli-resources",
+        offset: resourcesAt,
+        value: { rva: directory.u32(0), bytes: directory.u32(4) },
+      });
+  }
+  if (unityManagedDirectory === null) return;
+  const cliOffset = await mapped(cliRva, 16);
   if (cliOffset === undefined || cliSize < 72)
     throw malformedArtifact(
       MANAGED_PE_CLI_FORMAT,
@@ -357,7 +453,7 @@ const inspectPeFile = async (
       { offset: cliOffset, field: "cli-header" },
     );
   const metadataBytes = cli.value.metadata.size;
-  const metadataOffset = mapped(cli.value.metadata.rva, metadataBytes);
+  const metadataOffset = await mapped(cli.value.metadata.rva, metadataBytes);
   if (metadataOffset === undefined)
     throw malformedArtifact(
       MANAGED_PE_CLI_FORMAT,
@@ -369,7 +465,6 @@ const inspectPeFile = async (
     const layout = readManagedMetadataLayout(bytes, 0, bytes.length);
     const refs = layout.table(35);
     for (let index = 1; index <= (refs?.rowCount ?? 0); index++) {
-      // Yield between bounded batches so metadata names cannot monopolize MCP.
       if ((index - 1) % 256 === 0) {
         await setImmediate();
         abortIfNeeded(signal);

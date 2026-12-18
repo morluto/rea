@@ -5,10 +5,10 @@ import { analyzeJavaScriptSemantics } from "../../src/domain/javascript/javascri
 
 const SHA256 = "a".repeat(64);
 
-/** Build a semantic graph from one source file for application-level tests. */
 export const graphForJavaScript = (
   source: string,
   ir: JavaScriptSemanticIr = analyzeJavaScriptSemantics(source),
+  limits: Parameters<typeof createJavaScriptSemanticGraphProjection>[0] = {},
 ) => {
   const file: JavaScriptArtifactFile = {
     path: "app.js",
@@ -20,7 +20,7 @@ export const graphForJavaScript = (
     unpacked: false,
     text: { included: true, value: source },
   };
-  const projection = createJavaScriptSemanticGraphProjection();
+  const projection = createJavaScriptSemanticGraphProjection(limits);
   projection.projectFile(file, ir);
   return projection.finish(SHA256, {
     graph_id: `jag_${"b".repeat(64)}`,

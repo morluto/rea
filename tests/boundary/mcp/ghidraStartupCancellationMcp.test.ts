@@ -2,30 +2,41 @@ import { access } from "node:fs/promises";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseArrival,
+  phaseGate,
+} from "../../support/lifecycleHarness.js";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
+import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
-import { ghidraProfileInstallationHost } from "../../../src/ghidra/GhidraInstallation.fixture.js";
+import { ghidraInstallationHost } from "./ghidraMcpHarness.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import type { GhidraProviderClientFactory } from "../../../src/ghidra/GhidraProviderClient.js";
+import { defaultGhidraTransport } from "../../../src/ghidra/GhidraTransport.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 
-import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
+import { launchOwnedGhidraFixture } from "../../fixtures/ghidraRuntime.js";
 import { waitFor } from "../../support/testWait.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 it.each([0, 1])(
   "releases cancelled MCP startup caller %s while its peer completes and stays warm",
   async (cancelledIndex) => {
+    const target = await createTestTempFile(
+      "rea-shared-startup-mcp-",
+      "target.exe",
+      pe(0x8664),
+    );
     const ghidraStartup = phaseGate();
     const admitted = [phaseArrival(), phaseArrival()];
-    const fixture = new GhidraFixtureLauncher();
-    const roots = fixture.runtimeRoots;
-    const children = fixture.processes;
+    const roots: string[] = [];
+    let startedChildren = 0;
     const startResults: (
       | Awaited<ReturnType<GhidraClient["start"]>>
       | undefined
@@ -36,16 +47,20 @@ it.each([0, 1])(
     const factory: GhidraProviderClientFactory = (options) => {
       const raw = new GhidraClient({
         ...options,
+        platform: process.platform,
+        transport: defaultGhidraTransport(process.platform),
         launcher: {
           async launch(launch, launchOptions) {
             producerSignal = launchOptions?.signal;
             await ghidraStartup.hold();
-            return fixture.launch(launch);
+            roots.push(launch.runtimeRoot);
+            const child = await launchOwnedGhidraFixture(launch);
+            startedChildren += 1;
+            return child;
           },
         },
       });
       return {
-        // Every query waits here for the checked handshake before it can run.
         start: (signal, progress) => {
           const index = startCount++;
           const pending = raw.start(signal, progress);
@@ -63,7 +78,10 @@ it.each([0, 1])(
       };
     };
     const config = parseConfig({
-      GHIDRA_INSTALL_DIR: "/fixture/ghidra",
+      GHIDRA_INSTALL_DIR:
+        process.platform === "win32"
+          ? "C:\\fixture\\ghidra"
+          : "/fixture/ghidra",
       REA_GHIDRA_STARTUP_TIMEOUT_MS: "10000",
     });
     if (!config.ok) throw config.error;
@@ -71,7 +89,7 @@ it.each([0, 1])(
       config.value,
       silentLogger,
       {},
-      ghidraProfileInstallationHost,
+      ghidraInstallationHost(process.platform),
       factory,
     );
     const session = composeBinarySession(
@@ -97,21 +115,15 @@ it.each([0, 1])(
       await mcp.connect(clientTransport);
       const opened = await mcp.callTool({
         name: "open_binary",
-        arguments: { path: process.execPath, provider_id: "ghidra" },
+        arguments: { path: target, provider_id: "ghidra" },
       });
-      expect(opened.isError).not.toBe(true);
+      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
       for (const [index, controller] of controllers.entries()) {
-        calls.push(
-          mcp
-            .callTool(
-              { name: "list_strings", arguments: {} },
-              { signal: controller.signal },
-            )
-            .then(
-              (value) => ({ ok: true as const, value }),
-              (cause: unknown) => ({ ok: false as const, cause }),
-            ),
+        const call = mcp.callTool(
+          { name: "list_strings", arguments: {} },
+          { signal: controller.signal },
         );
+        calls.push(observeOutcome(call));
         await admitted[index]!.reached(calls[index]!, "MCP caller admission");
       }
       await ghidraStartup.reached(Promise.race(calls), "Ghidra startup");
@@ -124,7 +136,7 @@ it.each([0, 1])(
       );
       expect(await calls[cancelledIndex]).toMatchObject({ ok: false });
       expect(producerSignal?.aborted).toBe(false);
-      expect(children).toHaveLength(0);
+      expect(startedChildren).toBe(0);
       expect(queryCount).toBe(0);
       ghidraStartup.release();
       const staying = await calls[1 - cancelledIndex];
@@ -137,16 +149,32 @@ it.each([0, 1])(
       expect(warm.isError).not.toBe(true);
       expect(startCount).toBe(3);
       expect(queryCount).toBe(2);
-      expect(children).toHaveLength(1);
+      expect(startedChildren).toBe(1);
     } finally {
       for (const controller of controllers) controller.abort();
       ghidraStartup.release();
       await Promise.allSettled(calls);
       await mcp.close();
       await server.close();
-      await expect(session.close()).resolves.toMatchObject({ ok: true });
-      for (const root of roots)
-        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+      const closed = await session.close();
+      if (closed.ok) {
+        for (const root of roots)
+          await expect
+            .soft(access(root))
+            .rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        const { message, diagnostics } = closed.error;
+        expect
+          .soft(
+            closed.ok,
+            JSON.stringify({
+              message,
+              reason: diagnostics?.reason,
+              failures: diagnostics?.failures,
+            }),
+          )
+          .toBe(true);
+      }
     }
   },
 );

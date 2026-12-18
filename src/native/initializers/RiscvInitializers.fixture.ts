@@ -1,4 +1,5 @@
-/** Inert RV32/RV64 ELF with RELA constructors and a RELR finalizer. */
+import { integerWriter } from "../BinaryInteger.fixture.js";
+
 export const riscvInitializers = (
   bits: 32 | 64,
   {
@@ -8,10 +9,7 @@ export const riscvInitializers = (
   const bytes = Buffer.alloc(0xc00);
   const word = bits / 8;
   const wide = bits === 64;
-  const put = (at: number, value: number): void => {
-    if (wide) bytes.writeBigUInt64LE(BigInt(value), at);
-    else bytes.writeUInt32LE(value, at);
-  };
+  const { ptr: put } = integerWriter(bytes, bits, true);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, 1, 1]);
   bytes.writeUInt16LE(3, 16);
   bytes.writeUInt16LE(243, 18);
@@ -29,15 +27,15 @@ export const riscvInitializers = (
     bytes.writeUInt16LE(value, at);
   const tags = [
     [25, 0x200],
-    [27, 3 * word], // INIT_ARRAY/SZ
+    [27, 3 * word],
     [26, 0x200 + 3 * word],
-    [28, word], // FINI_ARRAY/SZ
+    [28, word],
     [7, 0x400],
     [8, 9 * word],
-    [9, 3 * word], // RELA/SZ/ENT
+    [9, 3 * word],
     [36, 0x500],
     [35, word],
-    [37, word], // RELR/SZ/ENT
+    [37, word],
     [6, 0x600],
     [11, wide ? 24 : 16],
     [5, 0x680],
@@ -62,7 +60,7 @@ export const riscvInitializers = (
     if (!wide) bytes.writeUInt32LE(index === 0 ? 7 : 6, at + 24);
     put(at + (wide ? 48 : 28), word);
   }
-  bytes.writeUInt32LE(0x8067, 0x100); // jalr zero, 0(ra); never executed.
+  bytes.writeUInt32LE(0x8067, 0x100);
   put(0x200 + 3 * word, 0x100);
   tags.forEach(([tag, value], index) => {
     put(0x300 + index * word * 2, tag!);
@@ -70,8 +68,8 @@ export const riscvInitializers = (
   });
   const relocations = [
     [0x200, 0, 3, 0x100], // RELATIVE
-    [0x200 + word, 1, wide ? 2 : 1, 0], // Defined absolute
-    [0x200 + 2 * word, 2, wide ? 2 : 1, 0], // Imported absolute
+    [0x200 + word, 1, wide ? 2 : 1, 0],
+    [0x200 + 2 * word, 2, wide ? 2 : 1, 0],
   ] as const;
   relocations.forEach(([offset, symbol, kind, addend], index) => {
     const at = 0x400 + index * 3 * word;

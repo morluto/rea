@@ -6,8 +6,6 @@ on:
     types: [completed]
     branches: [main]
 
-# Qualification calls ci.yml with actions: read. A nested workflow cannot raise
-# that token, so cache deletion stays in this workflow.
 permissions:
   contents: read
   actions: write
@@ -19,12 +17,6 @@ concurrency:
 jobs:
   retain:
     name: Retain Turbo snapshots and npm download caches
-    # Restrict the triggering-source checkout to same-repository default-branch
-    # CI events. The helper runs from this trusted workflow revision; triggering
-    # source is used only for cache identity and is never executed. Static and
-    # build save snapshots before later lanes finish, so failed or timed-out
-    # runs still retain those snapshots, while queue-superseded cancelled runs
-    # never published caches.
     if: >-
       (github.event.workflow_run.conclusion == 'success' ||
       github.event.workflow_run.conclusion == 'failure' ||
@@ -52,7 +44,6 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           path: triggering-source
           persist-credentials: false
-          # Materialize the hashFiles inputs from the triggering revision.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.npmrc
@@ -61,7 +52,7 @@ jobs:
             /package-lock.json
             /package.json
             /tsconfig.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: trusted-retention/.nvmrc
@@ -69,13 +60,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CI_REPOSITORY: ${{ github.repository }}
-          CACHE_PREFIX: rea-static-v1-${{ runner.os }}-${{ runner.arch }}-
-          CACHE_KEEP_KEY: rea-static-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+          CACHE_PREFIX: rea-static-v1-Linux-ARM64-
+          CACHE_KEEP_KEY: rea-static-v1-Linux-ARM64-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
           CACHE_DEEP_PREFIX: rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-
           CACHE_DEEP_KEEP_KEY: rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
-          CACHE_KNIP_PREFIX: knip-meta-v1-${{ runner.os }}-
-          CACHE_KNIP_KEEP_KEY: knip-meta-v1-${{ runner.os }}-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+          CACHE_KNIP_PREFIX: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-
+          CACHE_KNIP_KEEP_KEY: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
+          CACHE_KNIP_ARM64_PREFIX: knip-meta-v2-${{ runner.os }}-ARM64-
+          CACHE_KNIP_ARM64_KEEP_KEY: knip-meta-v2-${{ runner.os }}-ARM64-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
           CACHE_PORTABLE_PREFIX: rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-
+          CACHE_PORTABLE_ARM64_PREFIX: rea-portable-build-v2-${{ runner.os }}-ARM64-
           CACHE_WINDOWS_BUILD_PREFIX: rea-windows-build-v1-Windows-X64-
           DEDUPE_NPM_DOWNLOADS: "true"
+          CACHE_DEEP_ARM64_PREFIX: rea-static-deep-v1-Linux-ARM64-
+          CACHE_DEEP_ARM64_KEEP_KEY: rea-static-deep-v1-Linux-ARM64-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
         run: node trusted-retention/scripts/ci/cache-retention.mjs

@@ -34,7 +34,6 @@ const probeContract = <Schema extends z.ZodType>(inputSchema: Schema) => ({
   inputSchema,
 });
 
-/** Apply the same inline-option admission stage as registered commands. */
 const admitOptions = (
   description: ContractCliDescription,
   values: Readonly<Record<string, unknown>>,
@@ -55,7 +54,6 @@ const { commands: descriptions, documents: documentDescriptions } =
 const inputJsonSchema = (field: z.ZodType): Record<string, unknown> =>
   z.toJSONSchema(field, { io: "input", unrepresentable: "any" });
 
-/** Values at and around each advertised bound, plus spellings argv can carry. */
 const probes = (field: z.ZodType): readonly unknown[] => {
   const json = inputJsonSchema(field);
   const values: unknown[] = [
@@ -111,7 +109,6 @@ const probes = (field: z.ZodType): readonly unknown[] => {
   return values;
 };
 
-/** The field admits a number, possibly alongside null. */
 const isNumeric = (field: z.ZodType): boolean => {
   const json = inputJsonSchema(field);
   const branches = Array.isArray(json.anyOf)
@@ -120,25 +117,20 @@ const isNumeric = (field: z.ZodType): boolean => {
   return branches.some(({ type }) => type === "integer" || type === "number");
 };
 
-/** Argv omission is an absent key, never an explicit undefined. */
 const admits = (field: z.ZodType, value: unknown): boolean =>
   value === undefined
     ? z.object({ value: field }).safeParse({}).success
     : field.safeParse(value).success;
 
-/** What the contract admits for one value the caller typed on the CLI. */
 const expectedAdmission = (
   parameter: ContractCliParameter,
   contractField: z.ZodType,
   value: unknown,
 ): boolean => {
-  // The named option may supply a selector in place of the positional.
   if (parameter.selectorOption !== undefined && value === undefined)
     return true;
-  // An omitted option takes its CLI default, which the contract admits.
   if (parameter.cliDefault !== undefined && value === undefined) return true;
   if (parameter.jsonText) {
-    // JSON text is decoded once, then the contract field admits the value.
     if (typeof value !== "string")
       return admits(contractField, value) && value === undefined;
     let decoded: unknown;
@@ -149,12 +141,8 @@ const expectedAdmission = (
     }
     return admits(contractField, decoded) && decoded !== undefined;
   }
-  if (parameter.nullFlag !== undefined && value === null)
-    // Null is spelled by the bare flag, never by the limit option.
-    return false;
+  if (parameter.nullFlag !== undefined && value === null) return false;
   if (parameter.callerPath) {
-    // A caller path is validated as typed: an empty value never becomes the
-    // working directory. A nonempty value is resolved, then the contract rules.
     if (Array.isArray(value))
       return (
         value.every((path) => typeof path === "string" && path !== "") &&
@@ -185,10 +173,6 @@ const registeredField = (
 const contractShape = (description: ContractCliDescription) =>
   description.fields;
 
-/**
- * Contract fields the handler supplies: each Evidence target's from its
- * source, and each handler field from CLI-only values.
- */
 const handlerSuppliedFields = (
   description: ContractCliDescription,
 ): string[] => [
@@ -196,10 +180,6 @@ const handlerSuppliedFields = (
   ...description.handlerFields,
 ];
 
-/**
- * The contract schema one parameter supplies: a field, a flattened member,
- * or a field group's optional object of its fields.
- */
 const suppliedField = (
   description: ContractCliDescription,
   parameter: ContractCliParameter,
@@ -215,7 +195,6 @@ const suppliedField = (
       .optional();
   const field = shape[parameter.field]!;
   if (parameter.member === undefined) return field;
-  // A member is omittable when it or any enclosing object is.
   let supplied: z.ZodType = field;
   let omittable = false;
   for (const member of parameter.member) {
@@ -230,11 +209,6 @@ const suppliedField = (
   return omittable ? supplied.optional() : supplied;
 };
 
-/**
- * Argv takes a transformed field's inbound text, as tools/list advertises
- * it; the contract transforms it on admission. CLI help may word the field
- * differently, and the contract applies its own default.
- */
 const expectInboundView = (
   key: string,
   cliField: z.ZodType,
@@ -254,7 +228,6 @@ const expectInboundView = (
   );
 };
 
-/** Each positional caller path is resolved, and kept as typed in callerInputs. */
 const expectResolvedPositionalPaths = (
   description: ContractCliDescription,
   values: Readonly<Record<string, unknown>>,
@@ -262,7 +235,6 @@ const expectResolvedPositionalPaths = (
 ): void => {
   for (const parameter of description.parameters) {
     if (!parameter.callerPath || !parameter.positional) continue;
-    // A flattened member is resolved inside its object.
     const path = [parameter.field, ...(parameter.member ?? [])];
     const resolved = path.reduce<unknown>(
       (value, key) => (value as Record<string, unknown>)[key],
@@ -273,7 +245,6 @@ const expectResolvedPositionalPaths = (
   }
 };
 
-/** A caller-relative target, or the first probe the argument admits. */
 const requiredValue = (
   description: ContractCliDescription,
   parameter: ContractCliParameter,
@@ -288,7 +259,6 @@ const requiredValue = (
           admits(registeredField(description, parameter), value),
       );
 
-/** Parsed option values plus admitted positionals and required options. */
 const argvValues = (
   description: ContractCliDescription,
   options: Readonly<Record<string, unknown>>,
@@ -298,7 +268,6 @@ const argvValues = (
       .filter((parameter) => parameter.positional)
       .map(({ key }) => key),
   );
-  // A required selector is supplied positionally.
   const required = description.parameters.filter(
     (parameter) =>
       (parameter.selectorOption === undefined
@@ -348,11 +317,6 @@ const scenarioExample = captureDiff.examples[0]!.input as {
   readonly after_scenario: unknown;
 };
 
-/**
- * Argv for each input shape of a command routed by document content, keyed
- * by the shape its route projects; a passive capture and a scenario capture
- * cannot both satisfy one fixture.
- */
 const ROUTE_ARGV: ReadonlyMap<
   unknown,
   Readonly<Record<string, unknown>>
@@ -373,23 +337,19 @@ const ROUTE_ARGV: ReadonlyMap<
   ],
 ]);
 
-/**
- * Argv for commands whose contract rules need more than one value per
- * required field: a selector choice, a pattern grammar or a change to make.
- */
 const ARGV_SATISFYING_RULES: Readonly<
   Record<string, Readonly<Record<string, unknown>>>
 > = {
+  "cluster-artifacts": { member: ["left.json", "right.json"] },
   "annotate-native-function": { name: "renamed" },
   "search-bytes": { pattern: "41 ??" },
+  "search-instructions": { scalar: "0x2a" },
   "cutter-command": { sessionId: "00000000-0000-4000-8000-000000000001" },
   "inspect-native-data-type": { type: "/struct" },
   "capture-native-ui-scenario": {
     steps: '[{"kind":"wait","milliseconds":0}]',
   },
-  // The handler selects the local device when the caller selects none.
   "list-frida-processes": { deviceId: "local" },
-  // The contract transforms the endpoint text it admits.
   "list-browser-targets": { endpoint: "http://127.0.0.1:9222" },
   "observe-web-session": { endpoint: "http://127.0.0.1:9222" },
   "inspect-web-page": { endpoint: "http://127.0.0.1:9222" },
@@ -402,15 +362,11 @@ const ARGV_SATISFYING_RULES: Readonly<
   "analyze-web-bundle": { endpoint: "http://127.0.0.1:9222" },
   "list-javascript-runtime-targets": { endpoint: "http://127.0.0.1:9229" },
   "observe-javascript-runtime": { endpoint: "http://127.0.0.1:9229" },
-  // Each side must be a self-verifying screenshot artifact.
   "compare-web-screenshots": {
     beforeJson: JSON.stringify(screenshotExample.before),
     afterJson: JSON.stringify(screenshotExample.after),
   },
-  // The export takes exactly one capture source, a file or capture Evidence,
-  // so neither is required alone; select the positional file.
   "export-web-scripts": { capturePath: "rel/target" },
-  // Each side must be process capture Evidence.
   "compare-process-captures": {
     left: JSON.stringify(processComparisonExample.left),
     right: JSON.stringify(processComparisonExample.right),
@@ -421,12 +377,10 @@ const each = descriptions.map(
   (description) => [description.command, description] as const,
 );
 
-/** Every command the contract builders registered, from their registry. */
 const contractBuilt: ReadonlySet<string> = new Set(
   [...descriptions, ...documentDescriptions].map(({ command }) => command),
 );
 
-/** Contract-built commands whose name differs from their contract's. */
 const RENAMED_CONTRACT_COMMANDS = [
   "analyze",
   "decompile",
@@ -441,8 +395,6 @@ const RENAMED_CONTRACT_COMMANDS = [
 
 const commandName = (contract: string): string => contract.replaceAll("_", "-");
 
-// Derived from the registries, so a command that stops registering through a
-// contract builder fails here rather than silently leaving the parity cases.
 it("builds every contract-named command from its contract", () => {
   const named = new Set(TOOL_CONTRACTS.map(({ name }) => commandName(name)));
   expect(
@@ -455,8 +407,6 @@ it("builds every contract-named command from its contract", () => {
   ).toEqual(RENAMED_CONTRACT_COMMANDS);
 });
 
-// The CLI resolves a relative caller path against the working directory, so
-// its help must not inherit an MCP description that requires an absolute one.
 it("describes every caller path without requiring an absolute path", () => {
   expect(
     descriptions.flatMap(({ command, parameters }) =>
@@ -470,7 +420,6 @@ it("describes every caller path without requiring an absolute path", () => {
   ).toEqual([]);
 });
 
-// An argv fixture names a contract-built command, so it cannot outlive its registration.
 it("keeps every argv fixture on a contract-built command", () => {
   expect(
     Object.keys(ARGV_SATISFYING_RULES).filter(
@@ -517,7 +466,6 @@ describe("CLI commands projected from tool contracts", () => {
           .map(({ key }) => key),
         ...description.cliPositionals.map(({ key }) => key),
       ]);
-      // A routed command takes the union of its routes' options.
       const routes = descriptions.filter(
         ({ command: name }) => name === description.command,
       );
@@ -551,7 +499,6 @@ describe("CLI commands projected from tool contracts", () => {
         const cliField = registeredField(description, parameter);
         const contractField = suppliedField(description, parameter);
         if (parameter.callerPath) {
-          // Only the absolute-path rule is relaxed, and only by resolution.
           const spelled = (path: string) =>
             parameter.repeatable ? [path] : path;
           expect(admits(contractField, spelled("rel/x")), parameter.field).toBe(
@@ -566,14 +513,11 @@ describe("CLI commands projected from tool contracts", () => {
           continue;
         }
         if (parameter.runtimeJson !== undefined) {
-          // JSON text decoded when the command runs; see below. Argv
-          // requires the text of a required field.
           expect(admits(cliField, undefined), parameter.key).toBe(
             admits(contractField, undefined),
           );
           for (const value of ["{", "{}"])
             expect(admits(cliField, value), parameter.key).toBe(true);
-          // Empty text is neither JSON nor a JSON input's file path.
           expect(admits(cliField, ""), parameter.key).toBe(
             !parameter.jsonInput,
           );
@@ -617,7 +561,6 @@ describe("CLI commands projected from tool contracts", () => {
           ARGV_SATISFYING_RULES[command] ??
           {},
       );
-      // Runtime JSON text is decoded as admission does.
       for (const { key, runtimeJson } of description.parameters)
         if (runtimeJson !== undefined && typeof values[key] === "string")
           values[key] = JSON.parse(values[key]) as unknown;
@@ -688,7 +631,6 @@ describe("Registration refusals of contract commands", () => {
   });
 });
 
-// Commands without CLI-only options have nothing to keep out of the input.
 const commandsWithCliOnlyOptions = each.filter(
   ([, { cliOnlyOptions }]) => cliOnlyOptions.length > 0,
 );
@@ -809,8 +751,6 @@ describe("JSON decoded when contract commands run", () => {
     "%s refuses text that is not JSON before analysis",
     (_command, description) => {
       for (const parameter of description.parameters) {
-        // The command reads a JSON input before admission and refuses it
-        // there; the CLI tests cover that refusal.
         if (parameter.runtimeJson === undefined || parameter.jsonInput)
           continue;
         const malformed = admitOptions(
@@ -851,13 +791,10 @@ describe("JSON decoded when contract commands run", () => {
                 : { detail, evidence_output: "out.json" }),
               [parameter.key]: text,
             });
-            // The command hands admission a JSON input already decoded.
             if (parameter.jsonInput)
               values[parameter.key] = JSON.parse(text) as unknown;
             const decoded = JSON.parse(text) as unknown;
             const { group } = parameter;
-            // A field group supplies the members of a JSON object, each one
-            // of its fields; other JSON is refused before the contract.
             const supplied =
               group === undefined
                 ? { [parameter.field]: decoded }
@@ -878,9 +815,6 @@ describe("JSON decoded when contract commands run", () => {
                 ...supplied,
               }).success;
             const admitted = admitOptions(description, values).ok;
-            // A checked JSON input is admitted by its check, which the
-            // command runs as soon as the input is read, and may be
-            // stricter than the contract; the contract admits the rest.
             const check = parameter.checkJsonInput?.(decoded);
             const refusedByCheck = check !== undefined && !check.ok;
             if (expected ? !admitted : admitted && !refusedByCheck)
@@ -943,7 +877,6 @@ describe("Flattened object fields of contract commands", () => {
   it.each(flattening)(
     "%s supplies the object with only the given members",
     (_command, description) => {
-      // A required object is always supplied, so only optional ones apply.
       const fields = new Set(
         description.parameters.flatMap(({ field, member }) =>
           member === undefined ||
@@ -965,8 +898,6 @@ describe("Flattened object fields of contract commands", () => {
           const input = description.toContractInput(
             argvValues(description, { [given.key]: value }),
           );
-          // An omitted member stays omitted, never an explicit undefined;
-          // a nested member supplies each enclosing object with only itself.
           let object = input[field] as Record<string, unknown>;
           for (const member of given.member!.slice(0, -1)) {
             expect(Object.keys(object)).toEqual([member]);
@@ -1057,7 +988,6 @@ describe("Flattened object fields of contract commands", () => {
         },
       ),
     ).toThrow("probe.position.line is an optional positional");
-    // Omitting every member would drop a required object argv cannot spell.
     expect(() =>
       describeContractCommand(
         probeContract(
@@ -1110,8 +1040,6 @@ describe("Session targets of contract commands", () => {
       expect(description.inputBinding.operation).toBe(
         description.contract.name,
       );
-      // A selector field is named by its own option, which selection
-      // issues already use; its positional may share another key.
       for (const {
         field,
         key,
@@ -1134,14 +1062,10 @@ describe("Session targets of contract commands", () => {
       "mode",
     );
     expect(() =>
-      describeContractCommand(
-        // A root union of objects, as delivery-discriminated contracts are.
-        probeContract(inputSchema) as never,
-        {
-          command: "probe",
-          description: "Probe",
-        },
-      ),
+      describeContractCommand(probeContract(inputSchema) as never, {
+        command: "probe",
+        description: "Probe",
+      }),
     ).toThrow("probe root discriminator mode has no CLI projection");
   });
 
@@ -1199,7 +1123,6 @@ describe("Opening options of session-targeted contract commands", () => {
       expect(Object.values(description.toContractInput(values))).not.toContain(
         "0x100",
       );
-      // The snapshot is admitted resolved and passed on as typed.
       expect(target.admitOpening(description.contract.name, values)).toEqual({
         ok: true,
         value: {
@@ -1210,7 +1133,6 @@ describe("Opening options of session-targeted contract commands", () => {
           ...(snapshot ? { snapshot_path: "rel/snapshot.json" } : {}),
         },
       });
-      // The pairing rule refuses before the target opens and names CLI keys.
       const unpaired = target.admitOpening(description.contract.name, {
         [target.key]: "rel/app",
         "target-format": "raw-binary",
@@ -1257,7 +1179,6 @@ describe("Opening options of session-targeted contract commands", () => {
         ok: true,
         value: {},
       });
-      // The opening contract's pairing rule names the CLI key.
       const unpaired = target.admitOpening(description.contract.name, {
         [target.key]: "rel/app",
         flashOffset: "0x1000",
@@ -1270,7 +1191,6 @@ describe("Opening options of session-targeted contract commands", () => {
             message: expect.stringMatching(/only with format=esp-flash-image/u),
           }),
         ]);
-      // Only the projected values of an opening field are admitted.
       const format = target.options.find(({ key }) => key === "targetFormat")!;
       expect(admits(format.schema, "esp-flash-image")).toBe(true);
       expect(admits(format.schema, "raw-binary")).toBe(false);
@@ -1317,7 +1237,6 @@ describe("Opening fields a session target projects", () => {
   });
 });
 
-/** Summary selections for contracts whose summary requires a view. */
 const SUMMARY_SELECTIONS: Readonly<
   Record<string, Readonly<Record<string, unknown>>>
 > = {
@@ -1458,12 +1377,10 @@ const documents = documentDescriptions.map(
   (description) => [description.command, description] as const,
 );
 
-/** The JSON Schemas a property path can reach, through unions. */
 const reachable = (
   schema: Record<string, unknown>,
   path: readonly string[],
 ): Record<string, unknown>[] => {
-  // A typed schema keeps its own type; `allOf` there only adds constraints.
   const branches =
     schema.type !== undefined
       ? []
@@ -1499,8 +1416,6 @@ describe("JSON-document contract commands", () => {
       expect(advertised?.contentMediaType).toBe("application/json");
       const content = advertised?.contentSchema as Record<string, unknown>;
       expect(content).toEqual(jsonInputContentSchema(description.content));
-      // Every contract field reaches the document unless omitted with a
-      // reason or taken as an option beside it.
       const input = inputJsonSchema(description.contract.inputSchema);
       const fields = new Set(
         reachable(input, []).flatMap((branch) =>
@@ -1676,7 +1591,6 @@ describe("JSON-document delivery options", () => {
     ).toEqual(["required", "optional"]);
     expect(flagged.admitDelivery({ detail: "complete" })).toEqual({
       ok: true,
-      // A contract that declares no effects is assumed rerunnable.
       value: {
         detail: "complete",
         evidenceOutput: undefined,
@@ -1764,8 +1678,6 @@ describe("Positional selectors with a named option", () => {
       const named = (command.options as z.ZodObject).shape[option.key];
       expect(admits(named as z.ZodType, undefined)).toBe(true);
       expect(admits(named as z.ZodType, "-dash")).toBe(true);
-      // A required selector is refused when neither spelling is given,
-      // including where only the CLI requires it.
       expect(option.required).toBe(
         option.required ||
           !admits(description.fields[parameter.field]!, undefined),
@@ -1803,7 +1715,6 @@ describe("Positional selectors with a named option", () => {
           }),
         ]);
       if (option.kind === "native")
-        // The named spelling is kept when both name one native address.
         expect(
           selected({ [parameter.key]: "0x1a", [option.valueKey]: "0x1A" }),
         ).toBe("0x1A");

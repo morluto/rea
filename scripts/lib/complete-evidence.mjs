@@ -1,14 +1,5 @@
 import { resolve } from "node:path";
 
-/**
- * Verifier helpers that read complete Evidence from the compiled CLI or MCP
- * request it explicitly, so the shipped budgeted default stays the default.
- * A CLI command whose `--detail` accepts `"complete"`, given neither `--detail`
- * nor `--view` (and selecting a route that accepts `--detail` when routed,
- * such as `analyze` on a JavaScript target), gets `--detail complete` after
- * the command word. An MCP tool whose omitted detail is budgeted, called with
- * neither `detail` nor `view`, gets `detail: "complete"`.
- */
 let cliMetadata;
 let budgetedOperations;
 
@@ -56,7 +47,6 @@ const loadCliMetadata = async () => {
   return cliMetadata;
 };
 
-/** Whether an `analyze` invocation selects the JavaScript route (which takes `--detail`). */
 const selectsAnalyzeJavaScriptRoute = async (metadata, commandArgs, cwd) => {
   if (metadata.analyzeEntry === undefined) return false;
   const parsed = metadata.parseCliArgv(
@@ -76,7 +66,6 @@ const selectsAnalyzeJavaScriptRoute = async (metadata, commandArgs, cwd) => {
   );
 };
 
-/** The argv for one CLI invocation that reads complete Evidence. */
 export const completeEvidenceCliArguments = async (arguments_, cwd) => {
   const [command, ...rest] = arguments_;
   if (
@@ -110,10 +99,9 @@ export const completeEvidenceCliArguments = async (arguments_, cwd) => {
   return [command, "--detail", "complete", ...rest];
 };
 
-/** The arguments for one MCP tool call that reads complete Evidence. */
 export const completeEvidenceToolArguments = async (name, arguments_) => {
   budgetedOperations ??= new Set(
-    (await import("../../dist/domain/agentBudgetOperations.js"))
+    (await import("../../dist/domain/analysisView/retainedViewOperations.js"))
       .AGENT_BUDGET_OPERATIONS,
   );
   if (!budgetedOperations.has(name)) return arguments_;
@@ -123,16 +111,14 @@ export const completeEvidenceToolArguments = async (name, arguments_) => {
     : { ...selected, detail: "complete" };
 };
 
+export const completeEvidenceToolInput = async (contract, arguments_) =>
+  contract.inputSchema.parse(
+    await completeEvidenceToolArguments(contract.name, arguments_),
+  );
+
 const wrapped = new WeakSet();
 
-/**
- * Apply the complete-Evidence request to every `callTool` on a verifier's
- * SDK client. Calls to tools that are not budgeted, including other servers'
- * tools, are sent as written.
- */
 export const completeEvidenceClient = (client) => {
-  // A client without callTool, such as a cleanup test's connection double,
-  // has no tool call to request complete Evidence for.
   if (wrapped.has(client) || typeof client.callTool !== "function")
     return client;
   wrapped.add(client);

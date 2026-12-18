@@ -5,7 +5,7 @@ import {
   requireMcpOperationResult,
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import {
   copyFile,
   mkdir,
@@ -36,12 +36,12 @@ import {
 } from "./lib/verifier-run.mjs";
 import { verifySwitchEvidenceControls } from "./verify-real-ghidra-switch-controls.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-// Narrow compiler-shape lane; no cross compiler or game artifact prerequisites.
 const { values } = parseArgs({
   options: {
     "compiler-oracle-only": { type: "boolean", default: false },
@@ -57,8 +57,6 @@ assert.ok(
   process.platform === "linux" && process.arch === "x64",
   "Ghidra switch compiler lane requires Linux x64; macOS/Windows and cross targets use their separate provider lanes.",
 );
-// Compiler, reader and CLI launches share one command owner, including the
-// pre-workspace version probes. A timeout stops that process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -124,7 +122,6 @@ try {
   throw cause;
 }
 const run = createVerifierRun();
-// Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-switch-proof-",
   private: false,
@@ -137,7 +134,6 @@ await writeFile(source, buildSwitchSource());
 const flags = ["-O2", "-g", "-fno-pie", "-no-pie"];
 const results = [];
 let productionControls = null;
-// The workspace is removed only once no owned runtime or process survives.
 let lifecycle;
 workspaceFixture.releaseAfter(async () => {
   assert.deepEqual(
@@ -189,7 +185,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       const stripped = join(workspace, `${compiler}-stripped`);
       await copyFile(original, stripped);
       await execOwned(toolchain.strip, ["--strip-all", stripped]);
-      // Byte/physical target oracle survives removal of the names that REA could use.
       assertCompiledSwitchOracle(
         await readFile(stripped),
         fixtures,
@@ -237,44 +232,19 @@ await withVerifierFixture(workspaceFixture, async () => {
   } catch (cause) {
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await workspaceFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw workspaceFixture.retainedError(
-      `Switch verification failed; retained diagnostic workspace: ${workspace}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Switch verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw workspaceFixture.retainedError(
-      `Switch verification interrupted; retained diagnostic workspace: ${workspace}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Switch",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
 process.stdout.write(
   `${JSON.stringify({ lane: "linux-x64-compiler-switch", compiler_only: compilerOnly, entrypoint, versions, compiler_flags: flags, verifier_run: lifecycle, production_controls: productionControls, results, limitations: ["Exact compiler oracle admits absolute 8-byte native x86-64 ELF tables and fails explicitly when a compiler changes lowering.", "Compiled binaries are analyzed read-only; target programs are never executed.", "Comparison-only control proves absence of a fabricated table and preservation of provider limitations, not recovery of C source.", "Detached Ghidra object controls exercise actual bridge methods through reflection; they do not claim naturally compiled ambiguous dispatches.", "CLI/MCP comparison covers switch observations, excluding process-specific Evidence IDs."], cleanup: "complete" })}\n`,
 );
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 async function verifyTarget(path, sha256, fixtures, variant) {
   const env = {
     PATH: process.env.PATH ?? "/usr/bin:/bin",

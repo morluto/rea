@@ -1,5 +1,5 @@
+import { createArtifactProducerFaults } from "../../support/process/artifactProducerFaults.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { spawnFailure } from "../../support/process/spawnFailure.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -7,22 +7,17 @@ import {
 import { signalDecodersSchema } from "../../../src/domain/signals/signalDecoders.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
-import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { it, expect, onTestFinished } from "vitest";
 import { writeFile, readFile, readdir, chmod, symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
-import { readStableArtifact } from "../../../src/resources/readStableArtifact.js";
 import { SigrokRecordingProvider } from "../../../src/signals/SigrokRecordingProvider.js";
 import { SignalRecordingService } from "../../../src/application/signals/SignalRecordingService.js";
 import {
   decodeSignalRecordingInputSchema,
   signalRecordingSchema,
 } from "../../../src/domain/signals/signalRecording.js";
-import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -34,7 +29,8 @@ const producerSource = (mode: string, snapshotName: string): string =>
 const inputFileArgument = process.argv.find((argument) => argument.startsWith('--input-file='));
 const snapshotName = inputFileArgument?.slice('--input-file='.length);
 if (${JSON.stringify(mode)} !== 'input-operand' && inputFileArgument !== undefined && inputFileArgument !== ${JSON.stringify(`--input-file=./${snapshotName}`)}) throw Error('wrong snapshot name');
-if (process.argv.includes('--version')) {
+if (!process.argv.includes('--')) console.log(process.argv.includes('--help') ? ' --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]' : ${JSON.stringify(mode)} === 'foreign-limiter' ? 'prlimit (fixture) 1.0' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3');
+else if (process.argv.includes('--version')) {
   if (${JSON.stringify(mode)} === 'invalid-version-stdout') process.stdout.write(Buffer.concat([Buffer.from('sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3\\n'), Buffer.from([0xff])]));
   else console.log(${JSON.stringify(mode)} === 'bad-version' ? 'sigrok-cli 0.7.1' : 'sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3');
   if (${JSON.stringify(mode)} === 'nonzero-version') process.exitCode = 1;
@@ -74,7 +70,6 @@ else if (${JSON.stringify(mode)} === 'long-basename') { if (!process.argv.includ
 else { if(readFileSync(snapshotName, 'utf8') !== 'recording bytes') throw Error('wrong copy'); console.log('10-20 uart-1: 42'); console.error('producer warning'); }
 `;
 
-// A command-boundary simulator: real process ownership/filesystem, not real sigrok coverage.
 const fixture = async (
   mode = "ok",
   failCleanup = false,
@@ -98,21 +93,25 @@ const fixture = async (
   const configuredCommand =
     mode === "symlink" ? join(directory, "configured-tool") : script;
   if (mode === "symlink") await symlink(script, configuredCommand);
-  // A separate limiter that refuses to start the wrapped tool.
   const limiter = join(directory, "limiter.mjs");
   if (mode === "limiter-refused") {
     await writeFile(
       limiter,
-      "console.error('prlimit: failed to execute sigrok-cli'); process.exitCode = 1;\n",
+      "if (!process.argv.includes('--')) console.log(process.argv.includes('--help') ? ' --as --fsize --cpu --core' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3'); else { console.error('prlimit: failed to execute sigrok-cli'); process.exitCode = 1; }\n",
     );
     await chmod(limiter, 0o700);
   }
-  const controller = new AbortController();
-  let calls = 0;
-  let mayClean = !failCleanup;
-  let mayStopDecoder = mode !== "process-cleanup";
-  const acquired = createDeferred<void>();
-  const release = createDeferred<void>();
+  const faults = createArtifactProducerFaults({
+    mode,
+    failCleanup,
+    directory,
+    script,
+    launchScript: mode === "limiter-refused" ? limiter : script,
+    snapshot: { name: snapshotName, contents: "already exists" },
+    diskFullMessage: "fixture disk full",
+    limiterProbes: true,
+    oversizedAtCall: 4,
+  });
   const provider = new SigrokRecordingProvider(
     {
       ...process.env,
@@ -121,84 +120,15 @@ const fixture = async (
       REA_SIGROK_PRLIMIT_COMMAND:
         mode === "limiter-refused" ? limiter : configuredCommand,
     },
-    async (input) => {
-      calls++;
-      if (mode === "launch-failure" && !input.arguments.includes("--version"))
-        throw spawnFailure("E2BIG", input.command);
-      if (mode === "file-limit" && !input.arguments.includes("--version")) {
-        const stdout = { text: "", bytes: 0, observedBytes: 0 };
-        const stderr = {
-          text: "before file limit\n",
-          bytes: 18,
-          observedBytes: 18,
-        };
-        throw new OwnedCommandFailure("process", "Synthetic SIGXFSZ snapshot", {
-          stdout,
-          stderr,
-          exitCode: null,
-          signal: "SIGXFSZ",
-        });
-      }
-      const spawned = await spawnOwnedProviderProcess({
-        ...input,
-        command: process.execPath,
-        arguments: [
-          mode === "limiter-refused" ? limiter : script,
-          ...input.arguments,
-        ],
-        expectedCommand: process.execPath,
-      });
-      if (mode === "wait" && !input.arguments.includes("--version"))
-        spawned.process.stdout?.once("data", () => controller.abort());
-      if (mode === "process-cleanup" && !input.arguments.includes("--version"))
-        return {
-          ...spawned,
-          // The decoder exits by itself; only the cleanup proof is withheld.
-          cleanup: async () =>
-            mayStopDecoder
-              ? { cleaned: true, signaled: false }
-              : { cleaned: false, reason: "decoder owner remains unverified" },
-        };
-      return spawned;
-    },
-    async () => {
-      if (mode === "workspace-full")
-        throw Object.assign(new Error("fixture disk full"), { code: "ENOSPC" });
-      const root = await PrivateRuntimeRoot.create({
-        parent: directory,
-        prefix: "decoder-",
-      });
-      if (mode === "gated") {
-        acquired.resolve();
-        await release.promise;
-      }
-      if (mode === "snapshot-write-failure")
-        await writeFile(join(root.path, snapshotName), "already exists");
-      return {
-        path: root.path,
-        close: async () => {
-          if (mode === "close-abort")
-            controller.abort({ request: "cancel during workspace close" });
-          if (!mayClean) throw new Error("cleanup fixture failure");
-          await root.close();
-        },
-      };
-    },
+    faults.launcher,
+    faults.createRuntime,
     "linux",
-    async (...args) => {
-      if (mode === "oversized-tool" && calls === 2 && args[0] === script) {
-        const { truncate } = await import("node:fs/promises");
-        await truncate(script, 64 * 1024 * 1024 + 1);
-      }
-      if (mode === "post-run-abort" && calls === 2) controller.abort();
-      return readStableArtifact(...args);
-    },
+    faults.readArtifact,
     async (limits) => ({ ...limits, file_bytes: 1048576 }),
   );
   onTestFinished(async () => {
-    release.resolve();
-    mayClean = true;
-    mayStopDecoder = true;
+    faults.controls.release();
+    faults.controls.allowCleanup();
     await provider.close();
   });
   const service = new SignalRecordingService(provider);
@@ -206,14 +136,7 @@ const fixture = async (
     service,
     directory,
     path,
-    controller,
-    calls: () => calls,
-    acquired: acquired.promise,
-    release: () => release.resolve(),
-    allowCleanup: () => {
-      mayClean = true;
-      mayStopDecoder = true;
-    },
+    ...faults.controls,
   };
 };
 
@@ -311,7 +234,7 @@ it("bounds admission without queuing additional snapshots or delaying cancellati
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
   });
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(4);
   expect(await f.service.decode(input)).toMatchObject({ ok: true });
 });
 
@@ -380,7 +303,7 @@ it("stages a long source basename without expanding it before decoding", async (
   expect(report.selection.input_format).toBe("vcd");
   expect(report.annotations_text).toBe("10-20 uart-1: 42\n");
   expect(report.tool.arguments).toContain(`--input-file=./${recordingName}`);
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(4);
   expect(
     (await readdir(f.directory)).filter((name) => name.startsWith("decoder-")),
   ).toEqual([]);
@@ -394,7 +317,6 @@ it.each([
 ] as const)(
   "opens the complete private recording for %s rather than stdin with input_format=%s",
   async (recordingName, inputFormat) => {
-    // Model only the tagged sigrok input operand rule, not protocol decoding.
     const f = await fixture("input-operand", false, recordingName);
     const source = await readFile(f.path);
     const result = await f.service.decode({
@@ -635,7 +557,7 @@ it.each([
     expect(stdout).not.toContain(
       "fixture: selected input format was not forwarded",
     );
-    expect(f.calls()).toBe(4);
+    expect(f.calls()).toBe(8);
     expect(
       (await readdir(f.directory)).filter((name) =>
         name.startsWith("decoder-"),
@@ -993,10 +915,8 @@ it("reports an unknown decoder help selection as CLI invalid input", async () =>
 });
 
 it.each([
-  // An installed decoder whose own dependency is missing is an installation fault.
   ["broken-decoder", { decoders: "uart" }],
   ["broken-decoder", { decoder: "uart" }],
-  // Refusals naming selectors the caller did not supply stay unclassified.
   ["unknown-decoder", { decoders: "uart" }],
   ["unknown-decoder", { decoder: "uart" }],
   ["unknown-decoder", {}],
@@ -1025,9 +945,7 @@ it.each(["decode", "discovery"] as const)(
         ? await f.service.decode({ path: f.path, decoders: "uart" })
         : await f.service.inspectDecoders({});
     if (result.ok) throw new Error("Expected launch failure");
-    expect(f.calls()).toBe(2);
-    // A launch failure is not tool output: the shared owner reports the
-    // oversized argument list as a resource constraint.
+    expect(f.calls()).toBe(4);
     expect(result.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       resource: "transport",
@@ -1047,7 +965,7 @@ it("retains a completed observation and cleanup ownership for retry", async () =
   });
   const retry = await f.service.decode({ path: f.path, decoders: "uart" });
   expect(retry.ok).toBe(false);
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(4);
   f.allowCleanup();
   await f.service.close();
   expect(
@@ -1147,7 +1065,7 @@ it.each([
           system_code: "ENOSPC",
         },
       });
-    expect(f.calls()).toBe(mode === "workspace-full" ? 0 : 1);
+    expect(f.calls()).toBe(mode === "workspace-full" ? 0 : 3);
     expect(
       (await readdir(f.directory)).filter((name) =>
         name.startsWith("decoder-"),
@@ -1176,8 +1094,6 @@ it("refuses unsupported hosts before launching or allocating a workspace", async
     _tag: "AnalysisCapabilityUnavailableError",
     reason: expect.stringContaining("Linux"),
   });
-  // The host is the limit: recovery must not ask for a sigrok command that this
-  // host cannot use, which is what the tool-path branch is for.
   const unavailable = result.error as { remediationAction?: string };
   expect(unavailable.remediationAction).toBeDefined();
   expect(unavailable.remediationAction).toContain("Linux");
@@ -1393,7 +1309,6 @@ it.each(["bad-version", "nonzero", "overflow", "wait", "oversized-tool"])(
         reportedLimits: { output_bytes: 4194304 },
         retryable: false,
       });
-      // The per-call field is backed by the session setting.
       expect(projectAnalysisError(result.error).details?.limit).toMatchObject({
         setting: "producer.output_bytes",
         parameter: "producer_limits.output_bytes",
@@ -1422,7 +1337,6 @@ it("applies a runtime producer.output_bytes override below the per-call field", 
     revision: 1,
     overrides: { "producer.output_bytes": value },
   });
-  // A lower session value refuses the 5 MiB output and reports its source.
   const lowered = await runWithAnalysisOperationSnapshot(snapshot(1024), () =>
     f.service.inspectDecoders({}),
   );
@@ -1432,16 +1346,13 @@ it("applies a runtime producer.output_bytes override below the per-call field", 
     effective_value: 1024,
     source: "runtime",
   });
-  // A higher session value admits the output; it then fails only on grammar.
   const raised = await runWithAnalysisOperationSnapshot(
     snapshot(8 * 1024 * 1024),
     () => f.service.inspectDecoders({}),
   );
   if (raised.ok) throw new Error("Expected the malformed catalog");
-  // The whole output was admitted; only the catalog grammar refused it.
   expect(raised.error).toBeInstanceOf(AnalysisOutputError);
   expect(raised.error.capturedOutput?.stdout).toHaveLength(5 * 1024 * 1024);
-  // An explicit per-call field still wins over the session value.
   const request = await runWithAnalysisOperationSnapshot(
     snapshot(8 * 1024 * 1024),
     () =>
@@ -1476,7 +1387,6 @@ it("seeds producer.output_bytes from REA_PRODUCER_OUTPUT_BYTES and refuses an in
   const rejected = await invalid.service.inspectDecoders({});
   if (rejected.ok) throw new Error("Expected the invalid seed refusal");
   expect(rejected.error).toMatchObject({ _tag: "ConfigurationError" });
-  // A runtime value repairs the session without editing the seed.
   const repaired = await runWithAnalysisOperationSnapshot(
     { revision: 1, overrides: { "producer.output_bytes": 2048 } },
     () => invalid.service.inspectDecoders({}),
@@ -1486,7 +1396,6 @@ it("seeds producer.output_bytes from REA_PRODUCER_OUTPUT_BYTES and refuses an in
     effective_value: 2048,
     source: "runtime",
   });
-  // Resetting the override exposes the invalid seed again.
   const reset = await invalid.service.inspectDecoders({});
   if (reset.ok) throw new Error("Expected the invalid seed refusal again");
   expect(reset.error).toMatchObject({ _tag: "ConfigurationError" });
@@ -1539,7 +1448,7 @@ it("retains completed discovery when cleanup fails, then retries before acceptin
   expect(first.error.cleanupIncomplete).toBe(true);
   await f.service.inspectDecoders({});
   await f.service.decode({ path: f.path, decoders: "uart" });
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(4);
   for (let attempt = 0; attempt < 2; attempt++)
     await expect(f.service.close()).rejects.toMatchObject({
       operation: "inspect_signal_decoders",
@@ -1642,7 +1551,7 @@ it("classifies completed nonzero version probes as configuration failures for bo
       },
     });
   }
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(6);
 });
 
 it("does not blame sigrok-cli alone when the limiter fails the version probe", async () => {
@@ -1666,7 +1575,6 @@ it("does not blame sigrok-cli alone when the limiter fails the version probe", a
       details: {
         provider_id: "sigrok-recording",
         operation,
-        // Absent when the probe is reported as a sigrok-cli failure alone.
         diagnostics: { version_probe_status_owner: "limiter-or-tool" },
         captured_output: {
           exit_code: 1,
@@ -1675,6 +1583,28 @@ it("does not blame sigrok-cli alone when the limiter fails the version probe", a
         },
       },
     });
+  }
+  expect(f.calls()).toBe(6);
+});
+
+it("refuses a limiter that is not util-linux prlimit before running sigrok-cli", async () => {
+  const f = await fixture("foreign-limiter");
+  for (const result of [
+    await f.service.decode({ path: f.path, decoders: "uart" }),
+    await f.service.inspectDecoders({}),
+  ]) {
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        diagnostics: { configuration_key: "REA_SIGROK_PRLIMIT_COMMAND" },
+        capturedOutput: { stdout: "prlimit (fixture) 1.0\n" },
+      },
+    });
+    if (result.ok) throw new Error("Expected limiter refusal");
+    expect(result.error.message).toContain(
+      "Cannot establish the selected Linux resource limiter before running sigrok-cli.",
+    );
   }
   expect(f.calls()).toBe(2);
 });

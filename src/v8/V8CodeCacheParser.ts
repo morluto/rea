@@ -19,9 +19,11 @@ import { readAdmittedRange } from "../resources/index.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
+import { isPrintableAsciiOrTab } from "../domain/printableAscii.js";
 
 const unsupported = (message: string): never => {
   throw unsupportedInput(V8_CODE_CACHE_FORMAT, message);
@@ -29,12 +31,21 @@ const unsupported = (message: string): never => {
 const malformed = (message: string): never => {
   throw malformedInput(V8_CODE_CACHE_FORMAT, message);
 };
+const truncatedHeader = (availableBytes: number): never => {
+  throw truncatedInput(
+    V8_CODE_CACHE_FORMAT,
+    `Selected file is shorter than the ${String(V8_CODE_CACHE_MIN_HEADER_BYTES)}-byte V8 code cache header.`,
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes,
+        requiredBytes: V8_CODE_CACHE_MIN_HEADER_BYTES,
+      },
+    },
+  );
+};
 
-/**
- * Header word roles. Reproduced from observation against the producing V8, not from an
- * assumed ABI: the container is version-dependent and only the magic high half and the
- * payload-length relation are relied on as admission conditions.
- */
 const HEADER_ROLES: ReadonlyArray<{
   role: string;
   status: "confirmed" | "inferred" | "unconfirmed";
@@ -49,11 +60,6 @@ const HEADER_ROLES: ReadonlyArray<{
   { role: "reserved", status: "unconfirmed" },
 ];
 
-/**
- * Word roles of the six-word header that `code-serializer.h` defines in V8 8.8 through
- * 11.7, which has no read-only snapshot checksum word. No producer of those releases was
- * measured, so only the two facts admission checks on the container itself are confirmed.
- */
 const LEGACY_HEADER_ROLES: typeof HEADER_ROLES = [
   { role: "magic", status: "confirmed" },
   { role: "version_hash", status: "inferred" },
@@ -74,12 +80,7 @@ const LIMITATIONS = [
   "An unflagged producer word is reported as unknown: whether V8 marks a vm.compileFunction cache at all is a build detail, so the container cannot separate a vm.Script from an unmarked function cache on its own.",
 ];
 
-/** Bit 30 (V8 13.4+) or bit 31 (earlier V8, including Node 22) marks a module cache. */
 const MODULE_BITS = V8_CODE_CACHE_MODULE_BIT | V8_CODE_CACHE_LEGACY_MODULE_BIT;
-
-/** Printable ASCII and horizontal tab, the run alphabet of one observation. */
-const isPrintable = (byte: number): boolean =>
-  (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
 
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 
@@ -94,10 +95,7 @@ const parseV8CodeCacheHeader = (
   headerBytes: Buffer,
   totalBytes: number,
 ): ParsedV8Header => {
-  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES)
-    malformed(
-      `Selected file is shorter than the ${String(V8_CODE_CACHE_MIN_HEADER_BYTES)}-byte V8 code cache header.`,
-    );
+  if (totalBytes < Uint32Array.BYTES_PER_ELEMENT) truncatedHeader(totalBytes);
 
   const headerReader = new BinaryReader(
     headerBytes.subarray(
@@ -114,10 +112,8 @@ const parseV8CodeCacheHeader = (
       `Container magic 0x${magic.toString(16).padStart(8, "0")} does not carry the V8 code cache high half 0x${V8_CODE_CACHE_MAGIC_HIGH.toString(16)}; this file is not a V8 code cache.`,
     );
 
-  // Each pinned layout declares the payload length in its own word, and that
-  // length must reach the end of the file from one of the layout's header
-  // extents. Seven words pad to 28 or 32 bytes; six words are 24 bytes on
-  // both pointer widths.
+  if (totalBytes < V8_CODE_CACHE_MIN_HEADER_BYTES) truncatedHeader(totalBytes);
+
   const declaredPayload = headerReader.u32(0x14);
   const alignedOffset = totalBytes - declaredPayload;
   const sevenWords =
@@ -126,9 +122,6 @@ const parseV8CodeCacheHeader = (
   const legacyPayload = headerReader.u32(0x10);
   const legacyOffset = totalBytes - legacyPayload;
   const sixWords = legacyOffset === V8_CODE_CACHE_LEGACY_HEADER_BYTES;
-  // The word at 0x10 is a build constant in one layout and the payload length
-  // in the other, so a container fits both only by coincidence, and nothing
-  // in the header says which reading its producer meant.
   if (sevenWords && sixWords)
     malformed(
       `Both admitted layouts fit this container, so its header is ambiguous: ${String(declaredPayload)} payload bytes after ${String(alignedOffset)} header bytes, or ${String(legacyPayload)} after ${String(legacyOffset)}.`,
@@ -138,9 +131,6 @@ const parseV8CodeCacheHeader = (
       `Header declares a ${String(declaredPayload)}-byte payload at 0x14, leaving ${String(alignedOffset)} header bytes where the seven-word layout has ${String(V8_CODE_CACHE_NARROW_HEADER_BYTES)} or ${String(V8_CODE_CACHE_HEADER_BYTES)}, and a ${String(legacyPayload)}-byte payload at 0x10, leaving ${String(legacyOffset)} where the six-word layout has ${String(V8_CODE_CACHE_LEGACY_HEADER_BYTES)}; the container is truncated, corrupt, or written with a header this reader does not admit.`,
     );
   const payloadOffset = sixWords ? legacyOffset : alignedOffset;
-  // Node v24.22.1's SerializedCodeData writer in code-serializer.cc zeroes
-  // the alignment bytes after its words. A missing final wide payload word
-  // and a narrow payload beginning with a zero word are indistinguishable here.
   if (
     payloadOffset === V8_CODE_CACHE_NARROW_HEADER_BYTES &&
     totalBytes >= V8_CODE_CACHE_HEADER_BYTES &&
@@ -150,7 +140,6 @@ const parseV8CodeCacheHeader = (
       "A 28-byte header extent followed by a zero word is ambiguous: the file may have a zero-leading narrow payload or a truncated 32-byte layout.",
     );
 
-  // The word table covers exactly the header extent this container carries.
   const roles = sixWords ? LEGACY_HEADER_ROLES : HEADER_ROLES;
   const fields = roles.slice(0, payloadOffset / 4).map((entry, index) => {
     const offset = index * 4;
@@ -159,17 +148,6 @@ const parseV8CodeCacheHeader = (
 
   const sourceWord = fields[2]!.value;
   const sourceLength = sourceWord & V8_CODE_CACHE_SOURCE_LENGTH_MASK;
-  // Bit 30 marks a `vm.SourceTextModule` cache and bit 29 a `vm.compileFunction` one.
-  // Measured on Node 24.22.1, a 19-unit module source reads `0x40000013` while a script of
-  // the same length reads `0x00000013`, so the function bit alone reports a module cache as
-  // a script. Both bits sit outside the source-length mask.
-  //
-  // The unflagged case is `unknown`, not `script`: whether V8 marks a function cache is a
-  // build detail. A `vm.compileFunction` cache reads `0x20000004` on Node 24.22.1 and
-  // `0x00000004` on Node 22.23.4 for a 4-unit source, so an unflagged word is either
-  // `vm.Script` or an unmarked function cache, and the container carries nothing that
-  // separates them. `fields` keeps the observed word so a caller can resolve it against a
-  // build fingerprint it trusts.
   const producer =
     (sourceWord & MODULE_BITS) !== 0
       ? ("module" as const)
@@ -203,7 +181,6 @@ class V8CodeCachePayloadScanner {
   readonly #maxStrings: number;
   #cursor = 0;
   #runStart = -1;
-  #runLength = 0;
   // not-an-allowance: fixed scratch buffer write length capped at MAX_INSPECT_V8_CODE_CACHE_STRING_BYTES
   #retainedLength = 0;
 
@@ -215,11 +192,9 @@ class V8CodeCachePayloadScanner {
 
   #flush(): void {
     if (this.#runStart < 0) return;
-    const runBytes = this.#runLength;
+    const runBytes = this.#cursor - this.#runStart;
     if (runBytes >= this.#minStringBytes) {
       if (this.#observations.length >= this.#maxStrings)
-        // The message states the fact. Recovery advice belongs to the provider, which
-        // can see whether either budget still has headroom before recommending a retry.
         throw decodeLimit(
           V8_CODE_CACHE_FORMAT,
           `Payload contains more than ${String(this.#maxStrings)} printable runs of at least ${String(this.#minStringBytes)} bytes, so the max_strings observation budget was exhausted before the scan finished.`,
@@ -235,7 +210,6 @@ class V8CodeCachePayloadScanner {
       });
     }
     this.#runStart = -1;
-    this.#runLength = 0;
     this.#retainedLength = 0;
   }
 
@@ -245,13 +219,12 @@ class V8CodeCachePayloadScanner {
     const length = chunk.length;
     for (let index = 0; index < length; index += 1) {
       const byte = chunk[index]!;
-      if (isPrintable(byte)) {
+      if (isPrintableAsciiOrTab(byte)) {
         if (this.#runStart < 0) this.#runStart = this.#cursor;
         if (this.#retainedLength < MAX_INSPECT_V8_CODE_CACHE_STRING_BYTES) {
           this.#runBuffer[this.#retainedLength] = byte;
           this.#retainedLength += 1;
         }
-        this.#runLength += 1;
       } else {
         this.#flush();
       }
@@ -297,7 +270,6 @@ const buildV8CodeCacheReport = (
     : LIMITATIONS,
 });
 
-/** Stream one V8 code cache container over a bounded file handle in fixed chunks. */
 export const parseV8CodeCacheFromHandle = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },

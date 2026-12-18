@@ -39,13 +39,10 @@ import { awaitAcknowledgement } from "./lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 import { waitFor } from "../support/testWait.js";
 
-/** A 2x1 PNG of a black and a white pixel, the fake driver's drawn desktop. */
 export const FAKE_FRAME_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR42mNgYGD4//8/AAYBAv67yYXpAAAAAElFTkSuQmCC";
-/** A 2x1 PNG of two black pixels, a display the desktop has not drawn on yet. */
 const FAKE_BLANK_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAC0lEQVR42mNgAAMAAAcAASEi2xMAAAAASUVORK5CYII=";
-/** The fake recording's segments, in order, as the driver keeps them under `rec-000000000001/`. */
 export const FAKE_SEGMENTS = [
   Buffer.from("not really an mp4 segment"),
   Buffer.from("nor is this second one"),
@@ -53,33 +50,21 @@ export const FAKE_SEGMENTS = [
 const segmentPath = (index: number) =>
   `rec-000000000001/${String(index).padStart(4, "0")}.mp4`;
 
-/** How the fake driver misbehaves, when a test asks it to. */
 export interface FakeComputerOptions {
-  /** Polls answered not ready before readiness passes. */
   readonly notReadyPolls?: number;
-  /** Readiness reports a final failed check instead. */
   readonly readinessFails?: boolean;
-  /** Base64 characters in each screenshot's image, in place of a drawn PNG. */
   readonly frameCharacters?: number;
-  /** Screenshots answered with one black frame before the desktop is drawn. */
   readonly blankFrames?: number;
-  /** How long each screenshot, in order, waits before its reply, unless its request is cancelled. */
   readonly screenshotDelaysMs?: readonly number[];
-  /** Encoded image data in response to JPEG screenshot requests, in order. */
   readonly jpegScreenshotData?: readonly string[];
-  /** Bytes data/get appends to each segment beyond its manifest size. */
   readonly segmentPadding?: number;
-  /** Recording starts, in order, whose recording begins but whose reply is lost. */
   readonly lostRecordingStarts?: number;
-  /** Run computer-exec commands on this host in `home`, with `bin` first on PATH and `env` added. */
   readonly exec?: {
     readonly home: string;
     readonly bin: string;
     readonly env?: Readonly<Record<string, string>>;
-    /** Controller commands, in order, whose command runs but whose reply is lost. */
     readonly dropReplies?: string[];
   };
-  /** The one app the card lists. */
   readonly app?: FakeApp;
 }
 
@@ -93,41 +78,25 @@ const COMPUTER_TOOLS = [
   "computer_wait",
 ] as const;
 
-/** The one app a fake computer lists, serving data/get with its state views and data/reset to its seed. */
 export interface FakeApp {
   readonly name: string;
-  /** The views data/get answers now; a test sets them as the app's state changes. */
   state: Record<string, unknown>;
   readonly seed: Record<string, unknown>;
-  /** The data methods the app was asked, in order. */
   readonly methods: string[];
-  /** data/get calls still to answer with an error, as a busy app would. */
   failGets?: number;
-  /**
-   * Called as each data/get arrives, before its answer, as an app saving on
-   * its own timer changes its files; the answer waits for a promise it returns.
-   */
   onGet?: () => void | Promise<void>;
-  /** Readiness polls answered not ready after each data/reset, as a slow relaunch would. */
   readonly unreadyAfterReset?: number;
-  /** Readiness polls left before the relaunched app is ready. */
   unready?: number;
 }
 
-/** A local stand-in for an agentenv computer's driver: readiness, `computer_*` MCP tools, recording and data/get. */
 export interface FakeComputer {
   readonly url: string;
   readonly token: string;
-  /** Every `computer_*` call the driver received, with its arguments as sent. */
   readonly calls: { name: string; arguments: Record<string, unknown> }[];
-  /** Paths of framework-only routes called without the control token. */
   readonly unauthorized: string[];
   readonly recordingRequests: { path: string; body: unknown }[];
-  /** The paths each data/get asked for, one entry per request. */
   readonly dataRequests: unknown[];
-  /** Refuse the next call of a tool as the driver refuses one, with its message. */
   refuseNext(name: string, message: string): void;
-  /** Run the next call of a tool but lose its reply, as a dropped connection would. */
   loseNext(name: string): void;
   close(): Promise<void>;
 }
@@ -143,7 +112,6 @@ const sendJson = (response: ServerResponse, status: number, value: unknown) => {
   response.end(JSON.stringify(value));
 };
 
-/** The driver's `computer_*` tools over streamable HTTP, recording each call and refusing on request. */
 const startFakeDriver = async (
   calls: FakeComputer["calls"],
   refusals: Map<string, string>,
@@ -211,7 +179,6 @@ const startFakeDriver = async (
   return { mcp, transport };
 };
 
-/** Every file under home-relative paths, as the driver's data plane answers data/get. */
 const homeFileParts = async (home: string, paths: readonly string[]) => {
   const parts: unknown[] = [];
   const visit = async (path: string): Promise<void> => {
@@ -232,17 +199,13 @@ const homeFileParts = async (home: string, paths: readonly string[]) => {
   return parts;
 };
 
-/** The most of a command's stdout the computer's computer-exec answers with. */
 const EXEC_STDOUT_BYTES = 1024 * 1024;
 
-/** Process groups a computer's commands started, so closing the computer can stop them. */
 interface ExecSessions {
   readonly running: Set<ChildProcess>;
-  /** Start identity recorded while the process was still the one this computer launched. */
   readonly owned: Map<number, string>;
 }
 
-/** Remember a live PID only with the start identity that proves it is still that process. */
 const rememberOwned = async (
   sessions: ExecSessions,
   pid: number | undefined,
@@ -253,7 +216,6 @@ const rememberOwned = async (
     sessions.owned.set(pid, observed.identity);
 };
 
-/** Child processes of `pid`, which a new session keeps after the parent exits. */
 const noteChildren = async (
   sessions: ExecSessions,
   pid: number | undefined,
@@ -274,7 +236,6 @@ const noteChildren = async (
   }
 };
 
-/** Stop commands this computer started, including captures detached into their own session. */
 const stopExecSessions = async (sessions: ExecSessions) => {
   for (const child of sessions.running) await noteChildren(sessions, child.pid);
   for (const child of sessions.running) child.kill("SIGTERM");
@@ -290,7 +251,6 @@ const stopExecSessions = async (sessions: ExecSessions) => {
     });
 };
 
-/** Run one computer-exec command on this host as the computer would: in the home, its stdin closed, its stdout cut at the cap. */
 const runExec = (
   exec: NonNullable<FakeComputerOptions["exec"]>,
   token: string,
@@ -339,15 +299,12 @@ const runExec = (
     });
   });
 
-/** A reply the fake loses after doing the work, as a dropped connection would. */
 const LOST = Symbol("lost reply");
-/** A JSON-RPC request calling one of the driver's tools. */
 const toolCall = z.object({
   method: z.literal("tools/call"),
   params: z.object({ name: z.string() }),
 });
 
-/** One of the app's data methods. */
 const appRoute = async (
   app: FakeApp,
   request: { id?: number; method?: string },
@@ -374,7 +331,6 @@ const appRoute = async (
       method === "data/get"
         ? {
             parts: [
-              // Each file's bytes follow its view, so they change when the state does.
               ...Object.entries(app.state).map(([path, view]) => ({
                 kind: "file",
                 file: {
@@ -390,14 +346,12 @@ const appRoute = async (
   };
 };
 
-/** Not ready while the app relaunches after a reset; undefined once it is, for the usual readiness. */
 const relaunching = (app: FakeApp | undefined) => {
   if (app === undefined || (app.unready ?? 0) === 0) return undefined;
   app.unready = (app.unready ?? 0) - 1;
   return { ready: false, checks: [{ name: app.name, ok: false }] };
 };
 
-/** One command run as the computer would, its reply lost when the test asks. */
 const execRoute = async (
   exec: NonNullable<FakeComputerOptions["exec"]>,
   token: string,
@@ -418,7 +372,6 @@ const execRoute = async (
   return LOST;
 };
 
-/** The card, the app's data methods, exec and home files, when the fake serves them; undefined for other routes. */
 const buildRoute = async (
   options: FakeComputerOptions,
   token: string,
@@ -453,7 +406,6 @@ const buildRoute = async (
   if (exec === undefined) return undefined;
   if (path === "/agentenv/ext/computer-exec/run")
     return execRoute(exec, token, request.argv ?? [], sessions);
-  // data/add writes each file part under the home, at the path its marker names.
   if (path === "/agentenv" && request.method === "data/add") {
     for (const part of request.params?.parts ?? []) {
       const [marker] = Object.values(part.metadata);
@@ -467,7 +419,6 @@ const buildRoute = async (
     return { jsonrpc: "2.0", id: request.id, result: {} };
   }
   const paths = request.params?.paths ?? [];
-  // Recordings keep the canned segment; other paths are the home's files.
   if (
     path !== "/agentenv" ||
     (paths[0] ?? ".agentenv-recordings/").startsWith(".agentenv-recordings/")
@@ -495,7 +446,6 @@ const segments = FAKE_SEGMENTS.map((bytes, index) => ({
   sha256: createHash("sha256").update(bytes).digest("hex"),
 }));
 
-/** The framework-only routes the token guards: readiness, recording and the driver's data/get. */
 const frameworkRoute = (
   state: FakeState,
   path: string,
@@ -567,7 +517,6 @@ const frameworkRoute = (
   };
 };
 
-/** Start the fake driver, with the misbehaviour a test asks for. */
 export const startFakeComputer = async (
   options: FakeComputerOptions = {},
 ): Promise<FakeComputer> => {
@@ -589,7 +538,6 @@ export const startFakeComputer = async (
     void (async () => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       const body = await readBody(request);
-      // REA's client needs no server-initiated stream; a 405 says so.
       if (url.pathname === "/mcp" && request.method === "GET") {
         sendJson(response, 405, {});
         return;
@@ -651,14 +599,6 @@ export const startFakeComputer = async (
   };
 };
 
-/**
- * A stand-in `agent_env.bundle.run_bundle`, which REA's real helper imports:
- * it notes each call, loads each of the bundle's Python files in a child
- * Python as agentenv's `_declare` does, which compiles it and caches its
- * bytecode beside it unless Python is told not to, copies the bundle and
- * writes to stdout as a build would, then hands out the fake computer, or
- * the one the bundle's `fake-computer-url` names.
- */
 const FAKE_BUNDLE_MODULE = String.raw`
 import glob
 import hashlib
@@ -735,15 +675,12 @@ def run_bundle(root, *, tasks=(), keep=False, emulate=True, sandbox=None, on_pro
     return _Result(run)
 `;
 
-/** A fake runner: an `agent-env` script naming the host's python3 and a fake `agent_env` package on PYTHONPATH. */
 export interface FakeAgentEnvRunner {
   readonly state: string;
   readonly environment: Readonly<Record<string, string>>;
-  /** Lines one JSON-lines note file holds. */
   notes(name: string): Promise<unknown[]>;
 }
 
-/** Observe the exact helper waiting at the cancellable deployment phase. */
 export const awaitFakeDeployWait = async (
   runner: FakeAgentEnvRunner,
   operation: Promise<unknown>,
@@ -768,11 +705,6 @@ export const awaitFakeDeployWait = async (
   }
 };
 
-/**
- * JSONL notes from the fake build computer. A trailing fragment without a
- * newline is still being appended. Every newline-terminated line is a record
- * and must parse.
- */
 export const parseAgentEnvNotes = (text: string): unknown[] => {
   if (text.length === 0) return [];
   const terminated = text.endsWith("\n");
@@ -792,7 +724,6 @@ export const parseAgentEnvNotes = (text: string): unknown[] => {
 
 let cachedPython3Executable: string | undefined;
 
-/** Resolve the host's python3 interpreter once per test worker. */
 export const resolvePython3Executable = (): string => {
   cachedPython3Executable ??= execFileSync(
     "python3",
@@ -840,11 +771,6 @@ export const fakeAgentEnvRunner = async (
   };
 };
 
-/**
- * A build computer owner over REA's real helper, a fake runner and a fake
- * driver, and a bundle-folder start; the test closes what it starts.
- */
-/** Build-setting defaults that find nothing: an empty archive folder and PATH, never the host's own. */
 export const isolatedBuildDefaults =
   async (): Promise<BuildComputerDefaults> => {
     const empty = await createTestTempDirectory("build-defaults-");

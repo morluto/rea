@@ -1,3 +1,4 @@
+import { completeSteps as complete } from "../../../tests/support/completeSteps.js";
 import { describe, expect, it } from "vitest";
 
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascript/javascriptRuntimeReconciliationExample.js";
@@ -9,12 +10,6 @@ import {
 import { createImmutableJavaScriptApplicationGraphSteps } from "../../domain/javascript/javascriptApplicationGraph.js";
 import { sealTransferredJavaScriptSemanticGraphSteps } from "../../domain/javascript/javascriptSemanticGraph.js";
 import { createOwnedJavaScriptApplicationEvidenceCooperatively } from "./JavaScriptApplicationEvidence.js";
-
-const complete = <Value>(steps: Iterator<void, Value>): Value => {
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};
 
 const ownedResult = () => {
   const example = javascriptApplicationAnalysisResultSchema.parse(

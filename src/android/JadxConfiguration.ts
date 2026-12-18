@@ -1,4 +1,5 @@
 import type { HostPlatform } from "../platform/HostPlatform.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   DEFAULT_JADX_OPERATION_TIMEOUT_MS,
@@ -58,11 +59,8 @@ import {
 } from "./JadxRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-// Bound ZIP metadata allocation during discovery. The audited release JAR's
-// central directory occupies about 2.3 MB; class bodies are not read here.
 const JAR_METADATA_READ_MAX_BYTES = 8 * 1024 * 1024;
 
-/** Caller-supplied tools, resolved only when an Android operation is selected. */
 export interface JadxConfiguration {
   readonly jar: string;
   readonly java: string;
@@ -79,12 +77,6 @@ type ConfigurationFailureCode =
   | "version_unresolved"
   | "open_options_invalid";
 
-/**
- * Failure kinds tagged at the JADX configuration boundary. Availability
- * carries the boundary's remediation for a kind and the doctor adapter
- * projects its classification; neither reinterprets the phase/setting
- * evidence to derive them.
- */
 export type JadxFailureKind =
   | "windows_native_artifact"
   | "windows_native_runtime"
@@ -96,7 +88,6 @@ export type JadxFailureKind =
   | "java_probe"
   | "unsupported_host";
 
-/** Runtime mirror of JadxFailureKind for validating the loose diagnostics tag. */
 export const JADX_FAILURE_KINDS: readonly JadxFailureKind[] = [
   "windows_native_artifact",
   "windows_native_runtime",
@@ -109,7 +100,6 @@ export const JADX_FAILURE_KINDS: readonly JadxFailureKind[] = [
   "unsupported_host",
 ];
 
-/** The boundary-owned repair instruction for one tagged failure kind. */
 const jadxFailureRemediation = (kind: JadxFailureKind): string => {
   switch (kind) {
     case "windows_native_artifact":
@@ -123,7 +113,7 @@ const jadxFailureRemediation = (kind: JadxFailureKind): string => {
     case "operation_timeout":
       return JADX_OPERATION_TIMEOUT_REMEDIATION;
     case "jar":
-      return JADX_JAR_CONFIGURATION_REMEDIATION;
+      return toolSetupRemediation("jadx", JADX_JAR_CONFIGURATION_REMEDIATION);
     case "java_probe":
       return JADX_JAVA_PROBE_REMEDIATION;
     case "unsupported_host":
@@ -131,10 +121,6 @@ const jadxFailureRemediation = (kind: JadxFailureKind): string => {
   }
 };
 
-/**
- * Project the doctor classification for a failure kind. A null kind (an
- * untagged readiness failure) is classified as configuration drift.
- */
 export const jadxFailureClassification = (
   kind: JadxFailureKind | null,
   configured: boolean,
@@ -170,13 +156,10 @@ class JadxConfigurationFailure extends Error {
   }
 }
 
-/** Inspect the same JAR and Java prerequisites that gate actual execution. */
 export const inspectJadxAvailability = async (
   environment: Readonly<Record<string, string | undefined>>,
   options: JadxJavaProbeOptions & {
-    /** The host whose process-ownership controls and Java layout apply. */
     readonly host: HostPlatform;
-    /** Admitted runtime override; omission retains launch configuration. */
     readonly operationTimeoutMs?: number | undefined;
   },
 ): Promise<ProviderAvailability> => {
@@ -227,10 +210,6 @@ export const inspectJadxAvailability = async (
   }
 };
 
-/**
- * Resolve the whole-operation deadline before any admission work starts, so
- * one value bounds the provider operation and each upstream call.
- */
 export const resolveJadxOperationTimeout = (
   environment: Readonly<Record<string, string | undefined>>,
   operation: AndroidOperation,
@@ -244,7 +223,6 @@ export const resolveJadxOperationTimeout = (
   }
 };
 
-/** Resolve caller-selected paths and JVM options without probing their contents. */
 export const resolveJadxConfigurationInputs = async (
   environment: Readonly<Record<string, string | undefined>>,
   operation: AndroidOperation,
@@ -259,7 +237,6 @@ export const resolveJadxConfigurationInputs = async (
   }
 };
 
-/** Probe Java and archive prerequisites before starting a new engine session. */
 export const validateJadxConfiguration = async (
   configuration: JadxConfiguration,
   environment: Readonly<Record<string, string | undefined>>,
@@ -314,7 +291,6 @@ const projectConfigurationFailure = (
     {
       cause,
       userMessage: cause.message,
-      // The configuration boundary owns the repair for each failure kind.
       remediationAction: jadxFailureRemediation(cause.kind),
       diagnostics: {
         ...facts,
@@ -355,8 +331,6 @@ const requireEngineArchive = async (
         options.signal,
         async ({ handle, initial }) => {
           try {
-            // Metadata enumeration borrows this descriptor. The file workflow
-            // alone owns admission, final close, cancellation and failed retry.
             const reader = new ZipArtifactReader(
               jar,
               "zip",
@@ -562,8 +536,6 @@ const resolveJar = async (
       { jar_configured: false },
       "jar",
     );
-  // A supplied selection stays configured even when rejected, so callers can
-  // tell it from an omitted setting and see the exact value REA refused.
   if (!isAbsolute(jar))
     throw configurationFailure(
       "open_options_invalid",
@@ -601,10 +573,6 @@ const resolveJava = async (
   const windows = platform === "win32";
   const executable = windows ? "java.exe" : "java";
   if (environment.JAVA_HOME === undefined) {
-    // Resolve in the caller's directory once. The module probe and the engine
-    // run in different directories, and the selected executable also owns the
-    // retained session's cache identity. Empty POSIX PATH components select
-    // cwd. `java.exe` names its extension, so PATHEXT never fails the search.
     const windowsSearch = windows
       ? windowsPathCandidates(executable, environment)
       : undefined;
@@ -651,7 +619,6 @@ const resolveJava = async (
       "java_runtime",
     );
   }
-  // JAVA_HOME follows the same host path rules as the PATH search above.
   if ((windows ? win32 : posix).isAbsolute(environment.JAVA_HOME))
     return appendCallerPath(
       environment.JAVA_HOME,
@@ -692,19 +659,12 @@ const requireJavaHomeExecutable = async (
   }
 };
 
-/** Smallest heap MiB or processor count. Zero is neither a heap size nor a count. */
 export const JADX_JVM_NUMERIC_MINIMUM = 1;
 
-/**
- * Omitted `REA_JADX_HEAP_MIB` and `REA_JADX_ACTIVE_PROCESSOR_COUNT` pass no
- * flag, so the JVM keeps its own default.
- */
 export const JADX_JVM_DEFAULT = null;
 
-/** Heap MiB must be an exact safe integer. A larger flag cannot round-trip. */
 export const JADX_HEAP_MIB_MAXIMUM = Number.MAX_SAFE_INTEGER;
 
-/** `-XX:ActiveProcessorCount` is a Java `int`; this is a count, not a duration. */
 export const JADX_ACTIVE_PROCESSOR_COUNT_MAXIMUM = 2_147_483_647;
 
 const jadxJvmBounds = (

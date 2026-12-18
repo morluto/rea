@@ -7,11 +7,7 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 import { createInspectionResources } from "../../../fixtures/inspectionResources.js";
 
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
-import {
-  ARM_ELF_HEADER,
-  fat,
-  thinMach,
-} from "../../../../src/domain/binaryTarget.fixture.js";
+import { fat, thinMach } from "../../../../src/domain/binaryTarget.fixture.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import {
   hopperLoaderArgsForTarget,
@@ -199,7 +195,6 @@ it.each(["thin", "fat32"] as const)(
       hostArchitecture: "arm64",
     });
     if (!selected.ok) throw selected.error;
-    // Remove the target file after admission to prove override resolution does not re-open it.
     await rm(path);
     const options = {
       launcherPath,
@@ -230,41 +225,24 @@ it.each(["thin", "fat32"] as const)(
 
 const target = (
   format: "mach-o" | "elf" | "pe" | "dos-mz",
-  architecture: "x86" | "x86_64" | "arm" | "arm64",
-): BinaryTarget => {
-  const identity = {
-    path: "/tmp/fixture",
-    sha256: "a".repeat(64),
-    kind: "executable",
-  } as const;
-  if (format === "pe")
-    return {
-      ...identity,
-      format,
-      architecture,
-      availableArchitectures: [architecture],
-      executableRole: "application",
-      managed: false,
-    };
-  if (format !== "elf")
-    return {
-      ...identity,
-      format,
-      architecture,
-      availableArchitectures: [architecture],
-    };
-  return architecture === "arm"
+  architecture: "x86" | "x86_64" | "arm64",
+): BinaryTarget =>
+  format === "pe"
     ? {
-        ...identity,
+        path: "/tmp/fixture",
+        sha256: "a".repeat(64),
+        kind: "executable",
         format,
         architecture,
         availableArchitectures: [architecture],
-        arm: ARM_ELF_HEADER,
+        executableRole: "application",
+        managed: false,
       }
     : {
-        ...identity,
+        path: "/tmp/fixture",
+        sha256: "a".repeat(64),
+        kind: "executable",
         format,
         architecture,
         availableArchitectures: [architecture],
       };
-};

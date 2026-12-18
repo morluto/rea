@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
+import { parseEvidence } from "../../src/domain/evidence.js";
 import {
   LINK_FLAG,
   powershellHiddenIconSpoofShortcut,
@@ -12,8 +13,11 @@ import {
   windowsShortcutBytes,
   wrongClsidShortcut,
 } from "../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { advertisedMcpToolSchemas } from "../fixtures/advertisedMcpTool.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { fileInspectionTest } from "../support/mcp/fileInspection.js";
 
 const shortcutContract = (() => {
   const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
@@ -225,28 +229,37 @@ cliTest(
       arguments: ["inspect-windows-shortcut", path, "--json"],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = shortcutContract.outputSchema.parse(result.json);
-    expect(evidence.normalized_result.header.show_command.decoded).toBe(
-      "minimized",
-    );
-    expect(evidence.normalized_result.string_data.arguments?.value).toContain(
-      "-WindowStyle Hidden",
-    );
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const call = await cli.sharedMcpCall!();
     const mcp = await call("inspect_windows_shortcut", { path });
     expect(mcp.isError, JSON.stringify(mcp.content)).not.toBe(true);
-    const mcpEvidence = shortcutContract.outputSchema.parse(
-      mcp.structuredContent,
+    for (const value of [result.json, mcp.structuredContent]) {
+      const evidence = shortcutContract.outputSchema.parse(value);
+      const report = evidence.normalized_result;
+      expect(report.header.clsid).toBe("00021401-0000-0000-C000-000000000046");
+      expect(report.coverage.status).toBe("complete");
+      expect(report.header.show_command.decoded).toBe("minimized");
+      expect(report.string_data.arguments?.value).toContain(
+        "-WindowStyle Hidden",
+      );
+      expect(report.observations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "icon_location_differs_from_target",
+            value: true,
+          }),
+        ]),
+      );
+    }
+    expect(parseEvidence(result.json).normalized_result).toEqual(
+      parseEvidence(mcp.structuredContent).normalized_result,
     );
-    expect(mcpEvidence.normalized_result.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: "icon_location_differs_from_target",
-          value: true,
-        }),
-      ]),
-    );
+    const relative = await call("inspect_windows_shortcut", {
+      path: "shortcut.lnk",
+    });
+    expect(parseMcpToolError(relative).error).toMatchObject({
+      code: "invalid_request",
+      details: { operation: "inspect_windows_shortcut" },
+    });
   },
 );
 
@@ -285,6 +298,50 @@ cliTest("reports a wrong CLSID as a malformed target", async ({ cli }) => {
     },
   });
 });
+
+cliTest(
+  "reports a ShellLinkHeader cut short after a valid HeaderSize and CLSID as truncated",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-windows-shortcut-cli-short-header-",
+    );
+    const path = join(root, "short.lnk");
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, 40);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-windows-shortcut", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_windows_shortcut",
+        path,
+        failure_kind: "truncated",
+        format: "windows-shortcut",
+        field: "header",
+        available_bytes: 40,
+        required_bytes: 76,
+      },
+    });
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_windows_shortcut", { path });
+    expect(response.isError).toBe(true);
+    const { error } = parseMcpToolError(response);
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_windows_shortcut",
+        path,
+        failure_kind: "truncated",
+        format: "windows-shortcut",
+        available_bytes: 40,
+        required_bytes: 76,
+      },
+    });
+  },
+);
 
 cliTest(
   "keeps truncated StringData as a partial inventory",
@@ -389,5 +446,120 @@ cliTest(
         });
       }
     }
+  },
+);
+
+cliTest(
+  "preserves LinkInfo namespace semantics through CLI and stdio MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-shortcut-namespace-cli-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const unicode of [false, true]) {
+      for (const [base, expected] of [
+        ["C:\\café", ".exe"],
+        ["\\\\?\\C:\\café", null],
+      ] as const) {
+        const path = join(
+          root,
+          `${unicode}-${expected === null ? "verbatim" : "win32"}.lnk`,
+        );
+        const bytes = windowsShortcutBytes({
+          unicode,
+          idList: null,
+          relativePath: "",
+          iconLocation: "",
+          extraData: [],
+          linkInfo: {
+            unicode,
+            localBasePath: base,
+            commonPathSuffix: "app.exe.",
+          },
+        });
+        await writeFile(path, bytes);
+        const result = await cli.run({
+          arguments: ["inspect-windows-shortcut", path, "--json"],
+        });
+        expect(result.exitCode, result.stderr).toBe(0);
+        const response = await call("inspect_windows_shortcut", { path });
+        expect(response.isError, JSON.stringify(response.content)).not.toBe(
+          true,
+        );
+        for (const value of [result.json, response.structuredContent]) {
+          const { normalized_result: report } =
+            shortcutContract.outputSchema.parse(value);
+          expect(report.artifact.sha256).toBe(
+            createHash("sha256").update(bytes).digest("hex"),
+          );
+          expect(
+            report.link_info?.local_base_path_unicode ??
+              report.link_info?.local_base_path,
+          ).toBe(base);
+          expect(
+            report.link_info?.common_path_suffix_unicode ??
+              report.link_info?.common_path_suffix,
+          ).toBe("app.exe.");
+          expect(report.observations).toContainEqual({
+            kind: "target_extension",
+            evidence_kind: "derived",
+            extension: expected,
+          });
+        }
+        expect((await readFile(path)).equals(bytes)).toBe(true);
+      }
+    }
+  },
+);
+
+cliTest(
+  "keeps ambiguous drive-prefixed target extensions unknown through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-shortcut-ambiguous-cli-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const [index, relativePath] of [
+      "C:Tools\\app.exe ",
+      "C:/Tools/app.exe ",
+    ].entries()) {
+      const path = join(root, `drive-${index}.lnk`);
+      const bytes = windowsShortcutBytes({
+        idList: null,
+        linkInfo: null,
+        relativePath,
+        iconLocation: "",
+        extraData: [],
+      });
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: ["inspect-windows-shortcut", path, "--json"],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const response = await call("inspect_windows_shortcut", { path });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      for (const value of [result.json, response.structuredContent]) {
+        const { normalized_result: report } =
+          shortcutContract.outputSchema.parse(value);
+        expect(report.string_data.relative_path?.value).toBe(relativePath);
+        expect(report.observations).toContainEqual({
+          kind: "target_extension",
+          evidence_kind: "derived",
+          extension: null,
+        });
+      }
+    }
+  },
+);
+
+fileInspectionTest(
+  "advertises inspect_windows_shortcut with idempotent inspection hints",
+  async ({ client }) => {
+    const { toolDefinition: advertised } = await advertisedMcpToolSchemas(
+      client,
+      "inspect_windows_shortcut",
+    );
+    expect(advertised.annotations).toMatchObject({
+      readOnlyHint: false,
+      idempotentHint: true,
+    });
   },
 );

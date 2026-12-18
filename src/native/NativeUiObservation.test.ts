@@ -11,6 +11,7 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
+import { PackagedDarwinHelperError } from "../process/packagedDarwinHelper.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
@@ -58,7 +59,6 @@ const validPng = Buffer.from(
   "base64",
 );
 
-/** Screenshot payload as the native helper reports one PNG buffer. */
 const screenshotOf = (bytes: Buffer) => ({
   mime_type: "image/png",
   base64: bytes.toString("base64"),
@@ -67,7 +67,6 @@ const screenshotOf = (bytes: Buffer) => ({
   height: bytes.readUInt32BE(20),
 });
 
-/** Observe the fixture snapshot carrying one screenshot payload. */
 const observeWithScreenshot = (screenshot: Record<string, unknown>) =>
   observeNativeUi(
     target,
@@ -79,7 +78,6 @@ const observeWithScreenshot = (screenshot: Record<string, unknown>) =>
     },
   );
 
-/** The helper's screenshot failed validation for exactly these reasons. */
 const expectScreenshotRefusal = (
   result: Awaited<ReturnType<typeof observeWithScreenshot>>,
   ...messages: readonly string[]
@@ -617,6 +615,30 @@ describe("native UI interruption provenance", () => {
     expect(result.error.cause).toBe(failure);
   });
 
+  it("reports the packaged executable and its launch error", async () => {
+    const executable = "/fixture/bridge/native/rea-native-ui";
+    const failure = new PackagedDarwinHelperError(
+      executable,
+      new Error("exec format error"),
+    );
+    const result = await observeNativeUi(target, "observe_native_ui", scope, {
+      environment: {},
+      invoke: async () => {
+        throw failure;
+      },
+    });
+    if (result.ok) throw new Error("Expected packaged helper failure");
+    expect(result.error).toMatchObject({
+      _tag: "ProviderAdapterError",
+      cause: failure,
+      diagnostics: {
+        helper_path: executable,
+        reason: "exec format error",
+        remediation: expect.stringContaining("Reinstall REA"),
+      },
+    });
+  });
+
   it("preserves schema failure even if the owned deadline fires", async () => {
     const deadline = new AbortController();
     const result = await observeNativeUi(target, "observe_native_ui", scope, {
@@ -672,7 +694,6 @@ describe("native UI target and cancellation failures", () => {
     const result = await observeNativeUi(target, "observe_native_ui", scope, {
       environment: {},
       invoke: async () => {
-        // The helper runtime's own report of output that is not JSON.
         throw malformedInput(
           "native-ui-helper-output",
           "Native helper returned invalid JSON: Unexpected token",
@@ -767,5 +788,205 @@ describe("native UI target and cancellation failures", () => {
       }),
     });
     expect(replaced.ok).toBe(false);
+  });
+
+  it("supports Windows PE targets with UI Automation node metadata and platform gating", async () => {
+    const peTarget: BinaryTarget = {
+      path: "C:\\Apps\\Fixture.exe",
+      sha256: "b".repeat(64),
+      kind: "executable",
+      format: "pe",
+      architecture: "x86_64",
+      availableArchitectures: ["x86_64"],
+      executableRole: "application",
+      managed: false,
+    };
+    const windowsSnapshot = {
+      window: {
+        pid: 123,
+        window_id: 456,
+        executable: peTarget.path,
+        launch_time: 1700000000,
+        title: "Fixture Window",
+        class_name: "#32770",
+      },
+      nodes: [
+        {
+          path: [],
+          role: "Window",
+          title: "Fixture Window",
+          value: null,
+          actions: [],
+          children_count: 1,
+          automation_id: null,
+          class_name: "#32770",
+          control_id: null,
+          is_enabled: true,
+          bounds: { x: 0, y: 0, width: 400, height: 300 },
+        },
+        {
+          path: [0],
+          role: "Edit",
+          title: "Query",
+          value: "hello",
+          actions: ["SetValue"],
+          children_count: 0,
+          automation_id: "SearchBox",
+          class_name: "Edit",
+          control_id: 1001,
+          is_enabled: true,
+          bounds: { x: 10, y: 10, width: 200, height: 24 },
+        },
+      ],
+      screenshot: null,
+      gaps: [],
+      truncated: false,
+    };
+
+    const okResult = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({ ok: true, result: windowsSnapshot }),
+      },
+    );
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.value.initial.window.class_name).toBe("#32770");
+      expect(okResult.value.initial.nodes[1]?.control_id).toBe(1001);
+      expect(
+        okResult.value.limitations.some((line) => line.includes("PrintWindow")),
+      ).toBe(true);
+    }
+
+    const accessDenied = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({
+          ok: false,
+          code: "process-access-denied",
+          message: "Access denied for elevated PID",
+        }),
+      },
+    );
+    expect(accessDenied).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
+    });
+
+    const wrongFormatOnWindows = await observeNativeUi(
+      target,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({ ok: true, result: snapshot }),
+      },
+    );
+    expect(wrongFormatOnWindows).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
+    });
+
+    const unsupportedPlatform = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "linux",
+        invoke: async () => ({ ok: true, result: windowsSnapshot }),
+      },
+    );
+    expect(unsupportedPlatform).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
+    });
+
+    const partialInitialFailure = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({
+          ok: false,
+          code: "capture-failed",
+          message: "PrintWindow failed for the selected window",
+          partial: {
+            ...windowsSnapshot,
+            truncated: true,
+            gaps: ["PrintWindow failed for the selected window"],
+          },
+        }),
+      },
+    );
+    expect(partialInitialFailure.ok).toBe(false);
+    if (!partialInitialFailure.ok) {
+      expect(partialInitialFailure.error.partialObservation).toMatchObject({
+        target_sha256: peTarget.sha256,
+        initial: {
+          window: { class_name: "#32770" },
+          nodes: windowsSnapshot.nodes,
+          truncated: true,
+        },
+        steps: [],
+      });
+    }
+
+    let stepCalls = 0;
+    const partialScenarioFailure = await observeNativeUi(
+      peTarget,
+      "capture_native_ui_scenario",
+      {
+        ...scope,
+        steps: [{ kind: "click", path: [0] }],
+      },
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => {
+          stepCalls += 1;
+          if (stepCalls === 1) return { ok: true, result: windowsSnapshot };
+          return {
+            ok: false,
+            code: "capture-failed",
+            message: "PrintWindow failed after click",
+            partial: {
+              ...windowsSnapshot,
+              window: { ...windowsSnapshot.window, title: "Clicked Dialog" },
+              truncated: true,
+              gaps: ["PrintWindow failed after click"],
+            },
+          };
+        },
+      },
+    );
+    expect(partialScenarioFailure.ok).toBe(false);
+    if (!partialScenarioFailure.ok) {
+      expect(partialScenarioFailure.error.partialObservation).toMatchObject({
+        initial: windowsSnapshot,
+        steps: [
+          {
+            index: 0,
+            kind: "click",
+            outcome: "failed",
+            after: {
+              window: { title: "Clicked Dialog" },
+              truncated: true,
+            },
+          },
+        ],
+      });
+    }
   });
 });

@@ -1,7 +1,9 @@
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Resolve local import spellings without assigning local meaning to bare or HTTP imports. */
+export const scriptSourceKey = (path) =>
+  path?.replace(/\.(?:[cm]?[jt]s)$/u, "");
+
 export const resolveImportSource = (filename, specifier) => {
   if (typeof specifier !== "string") return undefined;
   if (isAbsolute(specifier)) return resolve(specifier);

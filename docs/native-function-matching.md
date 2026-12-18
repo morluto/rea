@@ -3,14 +3,17 @@
 `match_native_functions` pairs two existing `list_procedures` Evidence inventories. Select `list_procedures` `detail: "summary"` to retain
 complete source rows without transferring the entire inventory. Its
 `parent_evidence_id` is the reference matching consumes.
-Targets may be opened sequentially; matching never opens a target, rereads its
-file, executes it or starts a provider. Preserve each inventory before closing its
-target, or import its Evidence bundle later. `close_binary` clears session
-records. Export each bundle before closing; after collecting both sides and
-closing the last target, import both bundles, then use their references. Keeping
-only an Evidence ID across close is insufficient. Complete inline Evidence and
-CLI `source_bundle` inputs are portable alternatives. Pass Evidence or exact
-session references as `left` and `right`:
+
+Open the two targets in sequence on one MCP connection. Keep the first
+inventory's parent ID when you call `close_binary`. It remains usable after
+you open the second target. Matching uses the inventories without opening,
+reading or executing either target or starting a provider.
+
+To [reuse the records](reference/mcp-contracts.md#retained-application-evidence-inputs)
+after a successful `reset_investigation` or on a new connection, save a bundle
+containing both inventories beforehand and import it there.
+Complete inline Evidence and CLI `source_bundle` inputs are portable alternatives.
+For retained records, replace the placeholders below with the two parent IDs.
 
 ```json
 {
@@ -38,7 +41,9 @@ For unmatched candidates, optionally supply `left_observations` and
 give exact inclusive body ranges; `read_bytes` supplies memory bytes. An MCP
 `analyze_function` summary reply is not a dossier: pass its
 `parent_evidence_id` as a `retained-evidence` reference instead. Observations
-must belong to the side's exact target/provider/profile and document context.
+must match the target identity, provider, analysis profile and document context
+of the inventory on that side. Observations from a renamed or relocated copy
+can still match when the file digest and target selection agree.
 Adjacent, consistent overlapping and partially returned reads compose by their
 observed extent; conflicting intervals remain gaps. A byte match requires every
 body byte, equal total size, equal ordered range lengths, a unique SHA-256
@@ -105,7 +110,10 @@ counts. Large member lists are omitted by default; select `left`/`right` columns
 explicitly or page individual `functions`. Batch `match_ids`/`function_ids`, exact function `names`, state
 and side filters intersect. Mandatory identities and provenance survive column
 selection. Default function rows include member limitations; an explicit `fields`
-selection can omit them. Page coverage covers selected retained facts. Function identity binds
+selection can omit them. `matches` and `functions` pages fit the
+analysis-view page byte budget: a page may end before `limit` and continue via
+`coverage.next_offset`, while a single row larger than the budget returns on its
+own for transport delivery. Page coverage covers selected retained facts. Function identity binds
 inventory Evidence and the owning inventory’s `source_index`, preserving same-address alternatives.
 One validation, lazy member index and bounded recent filter are retained per
 immutable parent; no live target state is cached.
@@ -136,7 +144,7 @@ rea list-procedures right.exe --provider ghidra \
 # request.json: {"left": {"kind": "retained-evidence", "evidence_id": "<left parent_evidence_id>"},
 #                "right": {"kind": "retained-evidence", "evidence_id": "<right parent_evidence_id>"}}
 rea match-native-functions request.json \
-  --source_bundle left-bundle.json --source_bundle right-bundle.json \
+  --source-bundle left-bundle.json --source-bundle right-bundle.json \
   --evidence_output matching-bundle.json --json
 ```
 

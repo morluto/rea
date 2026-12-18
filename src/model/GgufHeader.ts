@@ -9,7 +9,7 @@ import type {
   ModelArtifactPartialTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
-import { unsupportedInput } from "../domain/parseFailure.js";
+import { truncatedInput, unsupportedInput } from "../domain/parseFailure.js";
 import {
   MODEL_ARRAY_PREVIEW,
   MODEL_METADATA_NESTING,
@@ -17,6 +17,7 @@ import {
   modelCapacityFailure,
   ModelReportBudget,
   rejectModel,
+  scalarMetadata,
 } from "./ModelFormat.js";
 import { ggmlType } from "./ModelTensorTypes.js";
 
@@ -35,6 +36,8 @@ const NAMES = [
   "INT64",
   "FLOAT64",
 ] as const;
+const GGUF_HEADER_BYTES = 24;
+const VERSION_FIELD_END = 8;
 const STRING_LENGTH_BYTES = 8;
 const WIDTHS = [1, 1, 2, 2, 4, 4, 4, 1, STRING_LENGTH_BYTES, 12, 8, 8, 8];
 const MIN_METADATA_ROW_BYTES = STRING_LENGTH_BYTES + 4 + 1;
@@ -56,7 +59,6 @@ interface GgufProgress {
   onLimitation(message: string): void;
 }
 
-/** Explicit-endian GGUF v2/v3 metadata and tensor-directory parser. */
 export class GgufHeader {
   #little = true;
   readonly #budget = new ModelReportBudget();
@@ -72,8 +74,6 @@ export class GgufHeader {
   }
 
   async #decodeTextBytes(length: number, retain: boolean): Promise<string> {
-    // Omitted preview entries still need validation, but not decoded strings.
-    // Keep the streaming decoder for values spanning multiple read chunks.
     if (!retain && length <= 65536) {
       const slice =
         this.reader.takeSync(length) ?? (await this.reader.take(length));
@@ -132,15 +132,8 @@ export class GgufHeader {
       rejectModel(`Unknown GGUF metadata type ${String(type)}`);
     this.reader.guarantee(width + requiredAfter);
     if (type === 8)
-      return {
-        value: await this.#text(retain, requiredAfter),
-        element_type: null,
-        element_count: null,
-        complete: true,
-      };
+      return scalarMetadata(await this.#text(retain, requiredAfter));
     if (type === 9) {
-      // The frame is the counted unit and an empty innermost array still
-      // occupies one, so charge it on entry instead of on a child visit.
       const frames = enclosingFrames + 1;
       if (frames > MODEL_METADATA_NESTING)
         throw modelCapacityFailure(
@@ -278,12 +271,7 @@ export class GgufHeader {
         : value > 0
           ? "+Infinity"
           : "-Infinity";
-    return {
-      value: retain ? value : null,
-      element_type: null,
-      element_count: null,
-      complete: true,
-    };
+    return scalarMetadata(retain ? value : null);
   }
 
   async read(progress?: GgufProgress): Promise<{
@@ -294,7 +282,23 @@ export class GgufHeader {
     metadata: ModelMetadata[];
     tensors: LocatedModelTensor[];
     limitations: string[];
+    unindexed_trailing_bytes: number | null;
   }> {
+    const truncatedHeader = (): never => {
+      throw truncatedInput(
+        MODEL_FORMAT,
+        `GGUF header needs ${String(GGUF_HEADER_BYTES)} bytes; the file holds ${String(this.reader.size)}`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: this.reader.size,
+            requiredBytes: GGUF_HEADER_BYTES,
+          },
+        },
+      );
+    };
+    if (this.reader.size < VERSION_FIELD_END) truncatedHeader();
     const versionBytes = await this.reader.take(4);
     const littleVersion = new BinaryReader(versionBytes, true, "gguf").u32(0);
     const bigVersion = new BinaryReader(versionBytes, false, "gguf").u32(0);
@@ -313,6 +317,7 @@ export class GgufHeader {
     }
     if (!this.#little && version !== 3)
       rejectModel("Big-endian GGUF requires version 3");
+    if (this.reader.size < GGUF_HEADER_BYTES) truncatedHeader();
     const rawTensorCount = await this.#unsigned(8);
     const rawMetadataCount = await this.#unsigned(8);
     const minimumDirectoryBytes =
@@ -342,7 +347,6 @@ export class GgufHeader {
         remainingDirectoryBytes + MIN_METADATA_ROW_BYTES - STRING_LENGTH_BYTES,
         65535,
       );
-      // Numeric hierarchy components occur in standardized base_model.{id} keys.
       if (
         !/^[a-z0-9]+(?:[_-][a-z0-9]+)*(?:\.[a-z0-9]+(?:[_-][a-z0-9]+)*)*$/u.test(
           key,
@@ -502,6 +506,15 @@ export class GgufHeader {
         rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
       end = Math.max(end, row.file_offset + (row.byte_length ?? 0));
     }
+    const measured = completeTensors.every((row) => row.byte_length !== null);
+    const tail = this.reader.size - end;
+    const padding =
+      (alignment - ((end - tensor_data_offset) % alignment)) % alignment;
+    const unindexed = tail === padding ? 0 : tail;
+    if (measured && unindexed > 0)
+      note(
+        `${String(unindexed)} unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(end)}, were not decoded.`,
+      );
     return {
       version,
       byte_order: this.#little ? "little" : "big",
@@ -510,6 +523,7 @@ export class GgufHeader {
       metadata,
       tensors: completeTensors,
       limitations: [...limitations],
+      unindexed_trailing_bytes: measured ? unindexed : null,
     };
   }
 }

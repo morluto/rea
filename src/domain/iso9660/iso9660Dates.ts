@@ -43,35 +43,24 @@ const signedByte = (bytes: Uint8Array, at: number): number => {
   return value > 0x7f ? value - 0x100 : value;
 };
 
-/**
- * A 7-byte directory record date. All-zero dates are unrecorded; an
- * out-of-range field leaves the date unknown rather than invalidating the
- * record.
- */
 export const decodeIso9660RecordDate = (
   bytes: Uint8Array,
   at: number,
 ): string | null => {
-  const fields = Array.from(bytes.subarray(at, at + 6));
-  if (fields.every((value) => value === 0)) return null;
   const [years = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] =
-    fields;
+    bytes.subarray(at, at + 6);
   return formatDate(
     { year: 1900 + years, month, day, hour, minute, second },
     signedByte(bytes, at + 6),
   );
 };
 
-/**
- * A 17-byte volume descriptor date: sixteen ASCII digits and a signed
- * offset in 15-minute units. All-zero digits are unrecorded.
- */
 export const decodeIso9660VolumeDate = (
   bytes: Uint8Array,
   at: number,
 ): string | null => {
   const digits = Buffer.from(bytes.subarray(at, at + 16)).toString("latin1");
-  if (!/^\d{16}$/u.test(digits) || /^0{16}$/u.test(digits)) return null;
+  if (!/^\d{16}$/u.test(digits)) return null;
   const field = (start: number): string => digits.slice(start, start + 2);
   const clock = {
     year: Number(digits.slice(0, 4)),

@@ -18,6 +18,16 @@ import {
 import { drafts, validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "./javascript/javascriptRuntimeReconciliationExample.js";
 
+const closedObjectSchema = (
+  properties: Record<string, unknown>,
+  required: string[],
+) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+
 const contractFrom = (family: readonly ToolContract[], name: string) => {
   const contract = family.find((entry) => entry.name === name);
   if (contract === undefined)
@@ -25,7 +35,6 @@ const contractFrom = (family: readonly ToolContract[], name: string) => {
   return contract;
 };
 
-/** The input schema a client receives: presentation, then the portable dialect. */
 const advertise = (canonical: Record<string, unknown>) =>
   advertiseToolInput(
     undefined,
@@ -127,8 +136,6 @@ it.each(drafts)(
       }
       expect(validate({ ...input, symbol: "a\u0000b" })).toBe(false);
     }
-    // Scalar Unicode engines cannot express unpaired UTF-16 surrogates. The
-    // registered canonical validator owns that runtime constraint.
     for (const symbol of [
       "\ud800",
       "\udc00",
@@ -159,8 +166,6 @@ describe("advertised object dependencies", () => {
         },
         () => undefined,
       );
-      // The registered schema keeps the canonical keyword; the listed schema
-      // states it in the tool guidance instead.
       expect(canonical).toHaveProperty([dependencyKeyword, "body"], ["url"]);
       const { schema, guidance } = presentAdvertisedInput(canonical, {
         budgetBytes: ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
@@ -259,7 +264,6 @@ describe("advertised schema metadata and validation", () => {
           metadata: { default: literal, examples: [literal] },
         },
       });
-      // Inherited object keys never supply a description.
       expect(inline).not.toHaveProperty([
         "properties",
         "constructor",
@@ -301,12 +305,7 @@ describe("root input presentation", () => {
       ["__proto__", { type: "string" }],
       ["constructor", { type: "number" }],
     ]);
-    const branch = {
-      type: "object",
-      properties: fields,
-      required: ["__proto__"],
-      additionalProperties: false,
-    };
+    const branch = closedObjectSchema(fields, ["__proto__"]);
     const presented = presentInputJsonSchema(
       { anyOf: [branch, branch] },
       (property) => `Parameter ${property}`,
@@ -340,7 +339,6 @@ describe("root input presentation", () => {
         canonical,
         (property) => property,
       );
-      // Anthropic tool input schemas reject anyOf, oneOf, and allOf at the root.
       for (const combinator of ["anyOf", "oneOf", "allOf"])
         expect(advertised).not.toHaveProperty(combinator);
       expect(advertised.description).toBe(
@@ -365,8 +363,6 @@ describe("root input presentation", () => {
         expect(schema.safeParse(input).success).toBe(false);
         expect(validate(input)).toBe(false);
       }
-      // The vendor-safe advertisement uses group guidance instead of
-      // dependentRequired; the canonical runtime parser keeps exact unions.
       expect(
         schema.safeParse({ before_scenario: 1, normalization: true }).success,
       ).toBe(false);
@@ -375,7 +371,6 @@ describe("root input presentation", () => {
         schema.safeParse({ after_scenario: 2, normalization: true }).success,
       ).toBe(false);
       expect(validate({ after_scenario: 2, normalization: true })).toBe(true);
-      // Cross-group exclusion is enforced only by the canonical runtime parser.
       const mixed = {
         before: "first",
         after: "second",
@@ -543,7 +538,6 @@ describe("advertised Boolean schema composition", () => {
     expect(canonicalValidate({ flag: true })).toBe(true);
     expect(canonicalValidate({ flag: false })).toBe(false);
     expect(advertisedValidate({ flag: true })).toBe(true);
-    // A union with an any-value branch accepts every value.
     expect(advertised).toHaveProperty(["properties", "flag"], {});
   });
 
@@ -553,24 +547,20 @@ describe("advertised Boolean schema composition", () => {
       properties: {
         selection: {
           oneOf: [
-            {
-              type: "object",
-              properties: {
+            closedObjectSchema(
+              {
                 source: { type: "string" },
                 mode: { type: "boolean", const: false },
               },
-              required: ["source", "mode"],
-              additionalProperties: false,
-            },
-            {
-              type: "object",
-              properties: {
+              ["source", "mode"],
+            ),
+            closedObjectSchema(
+              {
                 target: { type: "string" },
                 mode: { type: "boolean", const: true },
               },
-              required: ["target", "mode"],
-              additionalProperties: false,
-            },
+              ["target", "mode"],
+            ),
           ],
         },
       },
@@ -692,18 +682,8 @@ it.each(["$ref", "$dynamicRef"])(
   (keyword) => {
     const source = {
       anyOf: [
-        {
-          type: "object",
-          properties: { end: { const: "done" } },
-          required: ["end"],
-          additionalProperties: false,
-        },
-        {
-          type: "object",
-          properties: { next: { [keyword]: "#" } },
-          required: ["next"],
-          additionalProperties: false,
-        },
+        closedObjectSchema({ end: { const: "done" } }, ["end"]),
+        closedObjectSchema({ next: { [keyword]: "#" } }, ["next"]),
       ],
     };
     const presented = presentInputJsonSchema(source, () => undefined);
@@ -724,32 +704,22 @@ describe("root union default presentation", () => {
   it("preserves a required prototype-named field in a group-only object", () => {
     const canonical = {
       anyOf: [
-        {
-          type: "object",
-          properties: { text: { type: "string" } },
-          required: ["text"],
-          additionalProperties: false,
-        },
-        {
-          type: "object",
-          properties: {
-            config: {
-              type: "object",
-              properties: { ["__proto__"]: { type: "string", default: "" } },
-              required: ["__proto__"],
-              additionalProperties: false,
-            },
+        closedObjectSchema({ text: { type: "string" } }, ["text"]),
+        closedObjectSchema(
+          {
+            config: closedObjectSchema(
+              { ["__proto__"]: { type: "string", default: "" } },
+              ["__proto__"],
+            ),
           },
-          required: ["config"],
-          additionalProperties: false,
-        },
+          ["config"],
+        ),
       ],
     };
     const advertised = presentInputJsonSchema(canonical, () => undefined);
 
     expect(advertised).not.toHaveProperty("anyOf");
     const config = (advertised.properties as Record<string, unknown>)["config"];
-    // Client-facing JSON must carry the field as an own property.
     expect(JSON.parse(JSON.stringify(config))).toEqual({
       type: "object",
       properties: { ["__proto__"]: { type: "string" } },
@@ -816,15 +786,9 @@ describe("root union default presentation", () => {
             ? "http://json-schema.org/draft-07/schema#"
             : "https://json-schema.org/draft/2020-12/schema",
         anyOf: [
-          {
-            type: "object",
-            properties: { text: { type: "string" } },
-            required: ["text"],
-            additionalProperties: false,
-          },
-          {
-            type: "object",
-            properties: {
+          closedObjectSchema({ text: { type: "string" } }, ["text"]),
+          closedObjectSchema(
+            {
               normalization: {
                 $id: "https://example.test/normalization",
                 type: "object",
@@ -835,9 +799,8 @@ describe("root union default presentation", () => {
                 default: { rules: { type: "string" } },
               },
             },
-            required: ["normalization"],
-            additionalProperties: false,
-          },
+            ["normalization"],
+          ),
         ],
       };
       const advertised = presentInputJsonSchema(canonical, () => undefined);

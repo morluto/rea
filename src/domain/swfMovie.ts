@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type {
   SwfBinaryDataMetadata,
@@ -54,6 +55,9 @@ const truncated = (
     message,
     extent: { availableBytes, requiredBytes },
   } as const);
+
+const shortBody = (message: string, body: Buffer, required: number) =>
+  truncated(message, body.length + HEADER_BYTES, required + HEADER_BYTES);
 
 const limit = (
   parameter: ArtifactReaderLimitParameter,
@@ -119,25 +123,31 @@ const decodeBody = (
       { effective: expandedBytes, required: expected },
       "memory",
     );
+  let decoded: { readonly buffer: Buffer; readonly consumedBytes: number };
   try {
-    const { buffer, consumedBytes } = nodeCodecResult(
+    decoded = nodeCodecResult(
       inflateSync(input, { info: true, maxOutputLength: expected }),
     );
-    if (consumedBytes !== input.length)
-      return malformed("CWS has bytes after its zlib stream.");
-    if (buffer.length !== expected)
-      return malformed(
-        "CWS decoded body does not match the declared file length.",
-      );
-    return ok(buffer);
-  } catch {
+  } catch (cause) {
+    if (systemCodeFromError(cause) === "Z_BUF_ERROR")
+      return err({
+        kind: "truncated",
+        message: "CWS zlib stream is truncated.",
+      } as const);
     return malformed(
       "CWS zlib stream is invalid or expands past the declared file length.",
     );
   }
+  const { buffer, consumedBytes } = decoded;
+  if (consumedBytes !== input.length)
+    return malformed("CWS has bytes after its zlib stream.");
+  if (buffer.length !== expected)
+    return malformed(
+      "CWS decoded body does not match the declared file length.",
+    );
+  return ok(buffer);
 };
 
-/** RECT packs four signed, most-significant-bit-first coordinates after its bit width. */
 const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
   let bit = 5;
   const coordinate = (): number => {
@@ -280,22 +290,14 @@ const readTags = (
       );
     const tagOffset = offset;
     if (body.length - offset < 2)
-      return truncated(
-        "SWF tag header ends early.",
-        body.length + HEADER_BYTES,
-        offset + HEADER_BYTES + 2,
-      );
+      return shortBody("SWF tag header ends early.", body, offset + 2);
     const header = reader.u16(offset);
     offset += 2;
     const code = header >> 6;
     let length = header & 0x3f;
     if (length === 0x3f) {
       if (body.length - offset < 4)
-        return truncated(
-          "SWF long tag header ends early.",
-          body.length + HEADER_BYTES,
-          offset + HEADER_BYTES + 4,
-        );
+        return shortBody("SWF long tag header ends early.", body, offset + 4);
       length = reader.i32(offset);
       offset += 4;
       if (length < 0)
@@ -303,11 +305,7 @@ const readTags = (
     }
     const end = offset + length;
     if (end > body.length)
-      return truncated(
-        "SWF tag payload ends early.",
-        body.length + HEADER_BYTES,
-        end + HEADER_BYTES,
-      );
+      return shortBody("SWF tag payload ends early.", body, end);
     const read = tags.read(code, tagOffset, offset, body.subarray(offset, end));
     if (!read.ok) return read;
     if (code === END)
@@ -356,11 +354,7 @@ const parseMovie = (
   const stageBytes = Math.ceil((5 + 4 * width) / 8);
   const firstTag = stageBytes + 4;
   if (firstTag > body.length)
-    return truncated(
-      "SWF stage or frame header ends early.",
-      size,
-      firstTag + HEADER_BYTES,
-    );
+    return shortBody("SWF stage or frame header ends early.", body, firstTag);
   const reader = new BinaryReader(body, true, "swf");
   const tags = readTags(reader, firstTag, limits);
   if (!tags.ok) return tags;
