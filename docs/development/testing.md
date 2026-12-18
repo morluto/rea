@@ -1479,9 +1479,11 @@ the preceding twelve hours using full ISO 8601 timestamps within a ten-page
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
-attempt. Each batch examines at most 100 completed runs per workflow created in
-the preceding 24 hours, with a four-minute API collection budget. It collects the
-latest attempt of each selected run and does not claim an exhaustive archive.
+attempt. Each batch examines at most 100 recent completed mixed-event runs per
+workflow plus up to 24 completed scheduled CI runs from the same 24-hour
+window. Scheduled runs have a separate listing so recent pull request and push
+activity cannot fill their page. The collector selects the latest observed
+attempt for each run and applies a shared four-minute API collection budget.
 It runs the reporter from the trusted default branch with read-only permissions,
 treating workflow runs as API data. It does not allocate a new reporter job for
 every completed, cancelled, or skipped workflow. Reports separate queue
