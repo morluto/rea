@@ -47,8 +47,9 @@ export const ESP8266_REGION_REFUSAL = `The region begins with an ESP8266 image h
 export type EspImageRecognition = "esp-image" | "esp8266";
 
 export interface EspImageFailure {
-  readonly kind: "malformed" | "unsupported";
+  readonly kind: "malformed" | "truncated" | "unsupported";
   readonly message: string;
+  readonly extent?: { availableBytes: number; requiredBytes: number };
 }
 
 export interface EspImageDecoder<
@@ -106,16 +107,27 @@ export const recognizeEspImage = (
   return u32(prefix, 28) % 4 === 0 ? "esp-image" : undefined;
 };
 
+const truncatedHeader = (
+  message: string,
+  availableBytes: number,
+  requiredBytes: number,
+): EspImageFailure => ({
+  kind: "truncated",
+  message,
+  extent: { availableBytes, requiredBytes },
+});
+
 export const admitEsp8266ImageHeader = (
   header: Uint8Array,
   fileSize: number,
 ): Result<null, EspImageFailure> => {
   const held = Math.min(header.length, fileSize);
-  if (held < ESP8266_IMAGE_HEADER_BYTES)
-    return err({
-      kind: "malformed",
-      message: `ESP8266 image header needs ${String(ESP8266_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(held)}`,
-    });
+  if (held < ESP8266_IMAGE_HEADER_BYTES) {
+    const message = `ESP8266 image header needs ${String(ESP8266_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(held)}`;
+    if (header[0] === ESP_IMAGE_MAGIC)
+      return err(truncatedHeader(message, held, ESP8266_IMAGE_HEADER_BYTES));
+    return err({ kind: "malformed", message });
+  }
   if (header[0] === ESP8266_V2_MAGIC)
     return err({
       kind: "unsupported",
@@ -278,11 +290,14 @@ class StreamingEspImageDecoder<
         kind: "malformed",
         message: `${label} input ended at offset ${offsetText(this.#position)}, before the admitted size ${offsetText(this.#fileSize)}`,
       });
-    if (this.#stage === "header")
-      return err({
-        kind: "malformed",
-        message: `${label} header needs ${String(this.#layout.headerBytes)} bytes; the file holds ${String(this.#position)}`,
-      });
+    if (this.#stage === "header") {
+      const message = `${label} header needs ${String(this.#layout.headerBytes)} bytes; the file holds ${String(this.#position)}`;
+      if (this.#header[0] === ESP_IMAGE_MAGIC)
+        return err(
+          truncatedHeader(message, this.#position, this.#layout.headerBytes),
+        );
+      return err({ kind: "malformed", message });
+    }
     return ok(
       this.#layout.derive({
         fileSize: this.#fileSize,
