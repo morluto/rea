@@ -6,6 +6,7 @@ import {
   succeeded,
   at,
   changesState,
+  collectionPathOf,
   isObject,
   isStateWrite,
   listItems,
@@ -183,6 +184,10 @@ export class EnvironmentStateWriteSimulation {
   >();
   readonly #entitiesByType = new Map<string, StateEntity[]>();
   readonly #laterFieldsByType = new Map<string, ReadonlySet<string>>();
+  readonly #checkedCollectionsCache = new Map<
+    string,
+    readonly [number, number, readonly string[]]
+  >();
 
   constructor(input: WriteSimulationInput) {
     this.#input = input;
@@ -394,6 +399,7 @@ export class EnvironmentStateWriteSimulation {
         );
         return view === undefined ? undefined : this.#viewOf(view);
       },
+      checkedCollections: (type) => this.#checkedCollections(type),
       idField: (type) => this.#types.get(type)!.id_field,
       volatileOf: this.#input.volatileOf,
       observed: (ordinal) =>
@@ -650,6 +656,38 @@ export class EnvironmentStateWriteSimulation {
 
   #viewOf(view: StateView): StateView {
     return this.#sorted.view(this.omitted.view(view));
+  }
+
+  #checkedCollections(type: string): readonly string[] {
+    const omitted = this.omitted.version;
+    const sorted = this.#sorted.version;
+    const cached = this.#checkedCollectionsCache.get(type);
+    if (cached !== undefined && cached[0] === omitted && cached[1] === sorted)
+      return cached[2];
+    const collections: string[] = [];
+    const seen = new Set<string>();
+    const checked = new Map<readonly number[], Set<number>>();
+    for (const record of this.#input.records) {
+      const view = this.#input.views.get(
+        this.#toolOf.get(record.ordinal)?.name ?? "",
+      );
+      if (view === undefined) continue;
+      const projected = this.#viewOf(view);
+      if (projected.shape !== "list" || projected.type !== type) continue;
+      const ordinals = projected.checked_record_ordinals;
+      let members = checked.get(ordinals);
+      if (members === undefined) {
+        members = new Set(ordinals);
+        checked.set(ordinals, members);
+      }
+      if (!members.has(record.ordinal)) continue;
+      const collection = collectionPathOf(record, false);
+      if (seen.has(collection)) continue;
+      seen.add(collection);
+      collections.push(collection);
+    }
+    this.#checkedCollectionsCache.set(type, [omitted, sorted, collections]);
+    return collections;
   }
 
   views(views: readonly StateView[]): StateView[] {

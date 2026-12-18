@@ -758,6 +758,10 @@ const createCandidates = (context: EffectContext, type: string): string[] => {
   for (const entity of context.state.ofType(type)) add(entity.collection);
   for (const collection of context.state.knownCollections(type))
     add(collection);
+  if (context.checkedCollections !== undefined) {
+    for (const collection of context.checkedCollections(type)) add(collection);
+    return candidates;
+  }
   const checked = new Map<readonly number[], Set<number>>();
   for (const record of context.records) {
     const view = context.viewOf(record.ordinal);

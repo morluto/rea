@@ -117,6 +117,51 @@ it.each([16, 128])(
   },
 );
 
+it("takes checked collections from the context without scanning every record", () => {
+  const type = "/api/projects/{id}/notes";
+  const collection = "/api/projects/11/notes";
+  const record = { ...publish(128, 11), path: collection };
+  const values = [
+    ...Array.from({ length: 128 }, (_, ordinal) => ({
+      ...publish(ordinal, 11),
+      path: collection,
+    })),
+    record,
+  ];
+  const records: StateRecordFacts[] = [...values];
+  const context: EffectContext = {
+    ...replayContext(records, new Set()),
+    checkedCollections: (requested) => (requested === type ? [collection] : []),
+  };
+  let scanned = 0;
+  for (let index = 0; index < records.length; index += 1)
+    Object.defineProperty(records, index, {
+      configurable: true,
+      get() {
+        if (index < 128) scanned += 1;
+        return values[index]!;
+      },
+    });
+  const result = applyCreate(
+    context,
+    { plan: { target: type, collection, exemplar_ordinal: 128 } } as WriteDraft,
+    {
+      record,
+      index: 128,
+      pinned: false,
+      observeOnly: false,
+      tool: {
+        name: "post_projects_notes_by_id",
+        method: "POST",
+        path_template: type,
+        record_ordinals: [128],
+      },
+    },
+  );
+  expect(result.kind).toBe("unknown");
+  expect(scanned).toBe(0);
+});
+
 const replay = (
   records: StateRecordFacts[],
   exemplar: number | null,

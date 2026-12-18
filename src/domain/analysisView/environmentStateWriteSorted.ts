@@ -95,6 +95,11 @@ export class SortedArrays {
   readonly #adopted = new Map<string, string[]>();
   readonly #retired = new Map<string, string[]>();
   readonly #existing = new Map<string, Set<string>>();
+  #version = 0;
+
+  get version(): number {
+    return this.#version;
+  }
 
   constructor(
     views: Iterable<StateView>,
@@ -245,6 +250,7 @@ export class SortedArrays {
     this.#retired.set(tool, adopted);
     this.#adopted.delete(tool);
     this.#candidates.delete(tool);
+    this.#version += 1;
     return true;
   }
 
@@ -286,6 +292,7 @@ export class SortedArrays {
         (adopting.has(field) ? taken : left).push(field);
       if (taken.length === 0) continue;
       this.#adopted.set(tool, [...(this.#adopted.get(tool) ?? []), ...taken]);
+      this.#version += 1;
       if (left.length === 0) this.#candidates.delete(tool);
       else this.#candidates.set(tool, { ...entry, fields: left });
     }
