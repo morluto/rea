@@ -123,11 +123,6 @@ def link_report(value, references, outcome):
     return {**result, **outcome}
 
 
-def audit_url(item):
-    value, references = item
-    return link_report(value, references, probe_url(value))
-
-
 def probe_url(value):
     """Classify confirmed missing links separately from blocked or unsupported probes."""
     result = {}
@@ -165,7 +160,7 @@ def probe_url(value):
                         return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
                     return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
-        request = Request(value.split("#", 1)[0], headers={
+        request = Request(value, headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
         })
         with urlopen(request, timeout=15) as response:

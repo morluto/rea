@@ -43,7 +43,8 @@ AUDIT = load_script("audit-website-links")
 
 
 def audit_fixture_url(url):
-    return AUDIT.audit_url((url, {AUDIT.AuthoredReference("fixture.html", url)}))
+    report, = AUDIT.audit_links({url: {AUDIT.AuthoredReference("fixture.html", url)}})
+    return report
 
 
 @contextlib.contextmanager
@@ -225,11 +226,14 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         urls = ["https://example.org/" + name for name in ("bad", "long", "missing")]
         failures = [BadStatusLine("invalid"), LineTooLong("header"),
                     HTTPError(urls[-1], 404, "Not Found", {}, None)]
-        with patch.object(AUDIT, "urlopen", side_effect=failures):
-            reports = [
-                AUDIT.audit_url((url, [AUDIT.AuthoredReference("guide.md", url)]))
-                for url in urls
-            ]
+        errors_by_url = dict(zip(urls, failures, strict=True))
+
+        def fail(request, **_options):
+            raise errors_by_url[request.full_url]
+
+        links = {url: {AUDIT.AuthoredReference("guide.md", url)} for url in urls}
+        with patch.object(AUDIT, "urlopen", side_effect=fail):
+            reports = AUDIT.audit_links(links)
         self.assertEqual([report["status"] for report in reports], ["unknown", "unknown", "broken"])
         self.assertEqual([report["url"] for report in reports], urls)
 
@@ -282,11 +286,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 patch.object(AUDIT, "github_api", return_value={"name": "project"}) as probe,
                 patch.object(AUDIT, "urlopen", opener.open),
             ):
-                reports = {
-                    report["url"]: report
-                    for item in AUDIT.external_links(root).items()
-                    if (report := AUDIT.audit_url(item)) is not None
-                }
+                reports = {report["url"]: report for report in AUDIT.audit_links(AUDIT.external_links(root))}
 
         probe.assert_called_once_with("repos/example/project")
         self.assertEqual(set(reports), {*invalid, valid})
@@ -314,7 +314,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 response = request.return_value.__enter__.return_value
                 response.status = 200
                 response.url = target
-                report, = map(AUDIT.audit_url, links.items())
+                report, = AUDIT.audit_links(links)
             self.assertEqual(request.call_count, 1)
             self.assertEqual(request.call_args.args[0].full_url, target)
             self.assertEqual(report["url"], target)
