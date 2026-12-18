@@ -798,6 +798,7 @@
 * **website:** include linked SVG labels in translation readiness ([#20922](https://github.com/morluto/rea/issues/20922)) ([5b8b16f](https://github.com/morluto/rea/commit/5b8b16ff28170671769ad511eb9a3b9f0bc51d64))
 * **website:** include scheme-relative CDN links in external audits ([#20873](https://github.com/morluto/rea/issues/20873)) ([ef9daff](https://github.com/morluto/rea/commit/ef9daff3d90784f69db10306bda45429f1ad94d4))
 * **website:** insert runtime labels and fallback robots rules only in the real page head ([#20958](https://github.com/morluto/rea/issues/20958)) ([7d23a9c](https://github.com/morluto/rea/commit/7d23a9ce0265572df36d4b93b094d6e3e21b6e43))
+* **website:** keep bracketed link labels navigable in Markdown exports ([#21070](https://github.com/morluto/rea/issues/21070)) ([7bbced7](https://github.com/morluto/rea/commit/7bbced7f60b322eb9235fac94215b73d82efe645))
 * **website:** keep checking download members after a deflate failure ([#21013](https://github.com/morluto/rea/issues/21013)) ([9d4b7ba](https://github.com/morluto/rea/commit/9d4b7bafb52ce1de356476e151536aea632be3de))
 * **website:** keep checking links after an encoded null in a path ([#20876](https://github.com/morluto/rea/issues/20876)) ([4b1e38b](https://github.com/morluto/rea/commit/4b1e38bf3b6946ddb1797c088e453ebc33811fab))
 * **website:** keep checking repository links after Markdown read errors ([#21033](https://github.com/morluto/rea/issues/21033)) ([f34fd29](https://github.com/morluto/rea/commit/f34fd29988d9c090cc312b8e8d2007d8f72abe33))
