@@ -21,13 +21,15 @@ For state and capture-coverage checks, pass `{"session_id":"SESSION_ID","detail"
 The `detail` choice controls delivery only, not how much state is observed:
 
 - `summary` retains the complete observation and returns the summary above.
-- `complete` always returns the complete observation inline, including its
-  message payloads. It can exceed the client's result budget.
+- `complete` requests the full observation inline, including its message
+  payloads, even when it exceeds the agent result budget. The MCP transport
+  limit still applies.
 - Omitted returns the complete observation inline when it fits the
   [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
-  and the retained summary otherwise. Over budget, the reply is
-  `{"summary": ..., "delivery": ...}` when the retained summary fits the budget
-  and can be retained; `summary` is the same summary view, `delivery.next` is
+  Larger observations can use a retained summary when the session offers
+  Evidence retention and paging. The reply is `{"summary": ..., "delivery": ...}`
+  when that summary fits the budget and can be retained. `summary` is the same
+  summary view. `delivery.next` is
   the `inspect_analysis_view` call that pages the complete observation, and
   `delivery` also reports `evidence_id`, `budget_bytes` and `complete_bytes`.
   If the summary itself exceeds the budget or cannot be retained, MCP returns
