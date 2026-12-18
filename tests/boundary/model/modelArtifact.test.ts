@@ -1075,7 +1075,6 @@ it("refuses an oversized declared header before reading or expanding it", async 
 });
 
 const malformed = [
-  ["truncated GGUF", () => ggufFixture().bytes.subarray(0, 21)],
   [
     "GGUF string whose declared bytes exceed the file and report budget",
     () => {
@@ -1267,6 +1266,49 @@ it.each(malformed)("rejects %s as a malformed target", async (_name, make) => {
   if (result.ok) throw new Error("Malformed model was accepted");
   expect(result.error).toMatchObject({
     ...MALFORMED_TARGET,
+  });
+});
+
+it.each([4, 5, 7, 8, 12, 16, 23])(
+  "reports a GGUF file cut to %i bytes as a truncated header",
+  async (length) => {
+    const bytes = ggufFixture().bytes.subarray(0, length);
+    const result = await inspectFixtureHeader(bytes);
+    if (result.ok) throw new Error("Truncated GGUF was accepted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 24 },
+      },
+    });
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: length,
+        required_bytes: 24,
+      },
+    });
+  },
+);
+
+it("keeps a short GGUF version field unsupported before header truncation", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.from("47475546ffffffff", "hex"),
+  );
+  if (result.ok) throw new Error("Unknown version admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: { kind: "unsupported", format: "model" },
   });
 });
 

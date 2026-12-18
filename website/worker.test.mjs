@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker from "./worker.mjs";
 
-function assets({ markdownStatus = 200 } = {}) {
+function assets({ markdownStatus = 200, htmlType = "text/html" } = {}) {
   return {
     ASSETS: {
       async fetch(request) {
@@ -13,7 +13,7 @@ function assets({ markdownStatus = 200 } = {}) {
         if (url.pathname === "/guide")
           return Response.redirect(`${url.origin}/guide/`, 307);
         const headers = {
-          "Content-Type": markdown ? "text/plain" : "text/html",
+          "Content-Type": markdown ? "text/plain" : htmlType,
           ETag: markdown ? '"markdown"' : '"html"',
           Link: '<https://rea.tools/.well-known/ard.json>; rel="ard"',
         };
@@ -79,6 +79,49 @@ await test("HTML is the default and explicit Accept preferences select Markdown"
   }
 });
 
+await test("HTML media types match regardless of casing and parameters", async () => {
+  const response = await fetchAsset(
+    "/guide/",
+    { headers: { Accept: "text/markdown" } },
+    { htmlType: "Text/HTML; charset=utf-8" },
+  );
+  assert.equal(
+    response.headers.get("Content-Type"),
+    "text/markdown; charset=utf-8",
+  );
+  assert.equal(await response.text(), "# Guide");
+  assert.match(response.headers.get("Vary"), /Accept/);
+  assert.match(
+    response.headers.get("Link"),
+    /<\/guide\/index\.md>; rel="alternate"/,
+  );
+});
+
+await test("wildcard Accept ranges participate in Markdown selection", async () => {
+  for (const [accept, markdown] of [
+    ["text/*,text/html;q=0", true],
+    ["*/*;q=1,text/html;q=0", true],
+    ["text/*;q=0.8,text/html;q=0.5", true],
+    ["text/*", false],
+    ["*/*", false],
+    ["text/markdown;q=0,text/*;q=1", false],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
+});
+
 await test("HEAD and validators use the selected representation", async () => {
   for (const method of ["GET", "HEAD"]) {
     const response = await fetchAsset("/guide/", {
@@ -122,6 +165,26 @@ await test("missing Markdown keeps HTML, and asset redirects and missing routes 
       headers: { Accept: "text/markdown" },
     });
     assert.equal(response.status, status);
+  }
+});
+
+await test("an HTML fallback for the sidecar is not Markdown", async () => {
+  for (const accept of ["text/markdown", "text/html"]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) =>
+      request.url.endsWith(".md")
+        ? new Response(request.method === "HEAD" ? null : "Fallback", {
+            headers: { "Content-Type": "Text/HTML; charset=utf-8" },
+          })
+        : fetch(request);
+    const response = await worker.fetch(
+      new Request("https://rea.tools/guide/", { headers: { Accept: accept } }),
+      env,
+    );
+    assert.equal(await response.text(), "<h1>Guide</h1>");
+    assert.equal(response.headers.get("Content-Type"), "text/html");
+    assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
   }
 });
 
@@ -194,4 +257,27 @@ await test("a Markdown preference keeps validators on responses without a Markdo
   });
   assert.equal(fresh.status, 200);
   assert.equal(await fresh.text(), "<h1>Guide</h1>");
+});
+
+await test("quoted Accept parameters do not split media ranges", async () => {
+  for (const [accept, markdown] of [
+    ['text/html; note="a,b"; q=0.1, text/markdown; q=0.5', true],
+    ['text/markdown; note="a,b"; q=0.1, text/html; q=0.5', false],
+    ['text/html; note="a;q=0.9"; q=0.6, text/markdown; q=0.5', false],
+    ['text/html; note="a\\"b,c"; q=0.1, text/markdown; q=0.5', true],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
 });

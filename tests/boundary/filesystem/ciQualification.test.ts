@@ -93,10 +93,12 @@ async function admissionFixture(
     gh,
     [
       "#!/bin/sh",
+      'echo "$4" >> requests.log',
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
       'case "$*" in',
       '  *actions/artifacts*) cat "$GH_FIXTURE_RESPONSE" ;;',
       "  *actions/runs/7*) node -e 'const x=require(process.env.GH_FIXTURE_RESPONSE); process.stdout.write(JSON.stringify(x.run))' ;;",
+      '  *actions/runs/8*) echo "$GH_FIRST_RUN_ERROR" >&2; exit 1 ;;',
       "  *) exit 2 ;;",
       "esac",
       "",
@@ -173,6 +175,42 @@ it("reuses the next verified qualification after a run disappears", async () => 
   });
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
 });
+
+it.each([
+  "gh: API rate limit exceeded for fixture (HTTP 403)",
+  "gh: Too Many Requests (HTTP 429)",
+])(
+  "runs fresh validation when the receipt lookup is throttled: %s",
+  async (error) => {
+    const fixture = await admissionFixture(undefined, undefined, {
+      missingFirstRun: true,
+    });
+    const result = await executeWorkflowFixture(
+      process.execPath,
+      [qualificationScript],
+      {
+        cwd: fixture.directory,
+        env: {
+          ...fixture.env,
+          GH_FIRST_RUN_ERROR: error,
+          CI_QUALIFICATION_TIER: "fast",
+        },
+      },
+    );
+    expect(
+      (await readFile(join(fixture.directory, "requests.log"), "utf8"))
+        .trim()
+        .split("\n"),
+    ).toEqual([
+      "repos/example/rea/actions/artifacts",
+      "repos/example/rea/actions/runs/8",
+    ]);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      run_full: true,
+      reason: "Qualification lookup unavailable; running full validation",
+    });
+  },
+);
 
 const rejectedCandidates: Array<
   [string, () => Record<string, unknown>, () => Record<string, unknown>]

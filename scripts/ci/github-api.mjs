@@ -81,9 +81,12 @@ export function isGhRateLimitError(cause) {
 }
 
 function cooldownUntil(response, now) {
-  if (!response || ![403, 429].includes(response.status)) return undefined;
+  if (!response) return undefined;
   const { headers, body, status } = response;
   const exhausted = headers.get("x-ratelimit-remaining") === "0";
+  const success = status >= 200 && status < 300;
+  if (!success && status !== 403 && status !== 429) return undefined;
+  if (success && !exhausted) return undefined;
   const retryAfter = headers.get("retry-after");
   if (
     status === 403 &&
@@ -100,6 +103,7 @@ function cooldownUntil(response, now) {
   const reset = exhausted
     ? milliseconds(headers.get("x-ratelimit-reset"))
     : undefined;
+  if (success) return reset !== undefined && reset > now ? reset : undefined;
   const retryMs = milliseconds(retryAfter);
   if (retryMs !== undefined) return Math.max(reset ?? 0, now + retryMs);
   if (retryAfter !== undefined) {
@@ -115,12 +119,15 @@ export function createGhReportingClient({
   now = Date.now,
 } = {}) {
   let blockedUntil = -Infinity;
+  let restReset = -Infinity;
 
   async function requestJson(args, budget) {
     const started = now();
     const remaining = budget.limitMs - (started - budget.startedAt);
     if (remaining <= 0) throw new Error("lookup_time_budget_exhausted");
-    if (started < blockedUntil) throw new Error("github_api_rate_limited");
+    const rest = args.includes("--include");
+    if (started < blockedUntil || (rest && started < restReset))
+      throw new Error("github_api_rate_limited");
     let stdout;
     try {
       ({ stdout } = await execFileAsync("gh", ["api", ...args], {
@@ -141,13 +148,15 @@ export function createGhReportingClient({
       blockedUntil = Math.max(blockedUntil, until);
       throw new Error("github_api_rate_limited", { cause });
     }
+    const response = rest ? readGhResponse(stdout) : undefined;
+    if (response)
+      restReset = Math.max(
+        restReset,
+        cooldownUntil(response, now()) ?? -Infinity,
+      );
     let payload;
     try {
-      payload = JSON.parse(
-        args.includes("--include")
-          ? (readGhResponse(stdout)?.body ?? "")
-          : stdout,
-      );
+      payload = JSON.parse(rest ? (response?.body ?? "") : stdout);
     } catch (cause) {
       throw new Error("github_api_malformed_json", { cause });
     }
@@ -177,7 +186,7 @@ export function createGhReportingClient({
         head${index}: pullRequests(headRefName: $head${index}, states: [OPEN], first: 12) {
           totalCount
           pageInfo { hasNextPage }
-          nodes { number state isDraft headRefName headRefOid headRepository { databaseId } baseRefName }
+          nodes { number state isDraft mergeable headRefName headRefOid headRepository { databaseId } baseRefName }
         }`,
     );
     const query = `query($owner:String!, $name:String!, ${variables.join(", ")}) {

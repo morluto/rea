@@ -395,7 +395,7 @@ describe("retention orchestration", () => {
     },
   );
 
-  it("accepts a zero count on an empty final page after listing the full inventory", async () => {
+  it("stops at a full page containing the entire cache inventory", async () => {
     const page = Array.from({ length: 100 }, (_, index) =>
       cache(index + 1, prefix + String(index + 1), "2026-10-20T01:00:00Z"),
     );
@@ -410,7 +410,7 @@ describe("retention orchestration", () => {
       repository,
       prefix,
     );
-    expect(requests).toBe(2);
+    expect(requests).toBe(1);
     expect(listed).toEqual(page);
   });
 
@@ -449,6 +449,33 @@ describe("retention orchestration", () => {
 describe("cache listing and retention", () => {
   const repository = "morluto/rea";
   const prefix = "rea-static-v1-Linux-X64-";
+
+  it("can plan retention for exactly ten full pages without exceeding the cap", async () => {
+    let requests = 0;
+    const result = await retainCaches({
+      repository,
+      request: async () => {
+        const offset = requests++ * 100;
+        return {
+          total_count: 1_000,
+          actions_caches: Array.from({ length: 100 }, (_, i) =>
+            cache(
+              offset + i + 1,
+              prefix + String(offset + i + 1),
+              "2026-10-20T01:00:00Z",
+            ),
+          ),
+        };
+      },
+      deleteCache: async () => {
+        throw new Error("unexpected delete");
+      },
+      families: [{ prefix, keepKey: prefix + "1" }],
+      dryRun: true,
+    });
+    expect(requests).toBe(10);
+    expect(result.plan[0]?.deletions).toHaveLength(997);
+  });
 
   it("deletes nothing when the cache listing reaches the page cap", async () => {
     const deleted: number[] = [];

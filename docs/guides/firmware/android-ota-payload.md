@@ -61,9 +61,12 @@ facts, not a cryptographic check. `payload_properties.txt` and
 that already lists `payload.bin` still classifies that member by `CrAU`
 magic; zip inventory does not recurse into its partitions.
 
-Bytes beyond all declared operation data and any payload signature leave the
-inventory coverage `unknown`. REA reports their file offset and length while
-retaining the declared partition entries.
+Bytes outside all declared operation data and the payload signature leave
+inventory coverage `unknown`, including gaps before or between those ranges.
+When the declared blob fits in the file, REA reports their byte count and
+first file offset while retaining the declared partition entries. Truncated
+blobs keep their truncation limitations. Metadata and payload signature bytes, including
+their internal padding, remain within their declared ranges.
 
 ## Extraction
 

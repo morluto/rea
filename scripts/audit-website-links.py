@@ -3,7 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from http.client import InvalidURL
+from http.client import HTTPException, InvalidURL
 import json
 from pathlib import Path
 import re
@@ -13,6 +13,8 @@ from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
+
+import idna
 
 from website import authored_markdown
 from website_references import html_references, markdown_references, split_reference
@@ -53,8 +55,15 @@ def github_contents(repo, parts, raw_file=False):
         scopes = (namespace,) if namespace else ("heads", "tags")
         matches = []
         for scope in scopes:
-            for item in github_api(f"{repo}/git/matching-refs/{scope}/{quote(ref, safe='')}"):
-                name = item["ref"].removeprefix(f"refs/{scope}/")
+            inventory = github_api(f"{repo}/git/matching-refs/{scope}/{quote(ref, safe='')}")
+            if not isinstance(inventory, list):
+                raise ValueError("Unexpected GitHub matching refs response")
+            prefix = f"refs/{scope}/"
+            for item in inventory:
+                full_name = item.get("ref") if isinstance(item, dict) else None
+                if not isinstance(full_name, str) or not full_name.startswith(prefix) or full_name == prefix:
+                    raise ValueError("Incomplete GitHub matching refs response")
+                name = full_name.removeprefix(prefix)
                 if suffix == name or suffix.startswith(name + "/"):
                     matches.append(name)
         if matches:
@@ -106,15 +115,37 @@ def github_target(url):
     return None
 
 
-def audit_url(item):
+class AuthoredReference(NamedTuple):
+    source: str
+    url: str
+
+
+def link_report(value, references, outcome):
+    if outcome is None:
+        return None
+    result = {"url": value, "sources": sorted({reference.source for reference in references})}
+    if any(reference.url != value for reference in references):
+        result["authored_references"] = [
+            {"source": reference.source, "url": reference.url}
+            for reference in sorted(references)
+        ]
+    return {**result, **outcome}
+
+
+def probe_url(value):
     """Classify confirmed missing links separately from blocked or unsupported probes."""
-    value, sources = item
-    result = {"url": value, "sources": sorted(set(sources))}
+    result = {}
     try:
         url = split_reference(value)
         if url.scheme not in ("http", "https"):
             return None
         host, port = url.hostname, url.port
+        authored_netloc = url.netloc
+        if not host.isascii():
+            host = idna.encode(host, uts46=True).decode("ascii")
+            userinfo, at, _ = authored_netloc.rpartition("@")
+            hostport = host if port is None else f"{host}:{port}"
+            url = url._replace(netloc=f"{userinfo}{at}{hostport}")
     except ValueError as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     if host in ("rea.tools", "localhost", "127.0.0.1", "::1"):
@@ -134,23 +165,45 @@ def audit_url(item):
                     return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
                 if data.get("type") == "submodule" or data.get("submodule_git_url"):
                     return dict(result, status="broken", reason="Raw GitHub URL points to a submodule")
-            if target.release_asset is not None and not any(
-                asset["name"] == target.release_asset for asset in data.get("assets", [])
-            ):
-                return dict(result, status="broken", reason="Release asset is missing")
+            if target.release_asset is not None:
+                assets = data.get("assets") if isinstance(data, dict) else None
+                if not isinstance(assets, list):
+                    return dict(result, status="unknown", reason="Missing GitHub release asset inventory")
+                names = [asset.get("name") if isinstance(asset, dict) else None for asset in assets]
+                if target.release_asset not in names:
+                    if not all(isinstance(name, str) and name for name in names):
+                        return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
+                    return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
-        request = Request(value.split("#", 1)[0], headers={
+        if url.netloc != authored_netloc or not url.path.isascii() or not url.query.isascii():
+            def encode_match(match):
+                return quote(match[0], safe="")
+
+            empty_query = not url.query and value.partition("#")[0].endswith("?")
+            value = url._replace(
+                path=re.sub(r"[^\x00-\x7f]+", encode_match, url.path),
+                query=re.sub(r"[^\x00-\x7f]+", encode_match, url.query),
+                fragment="",
+            ).geturl()
+            if empty_query:
+                value += "?"
+        request = Request(value, headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
         })
         with urlopen(request, timeout=15) as response:
             return dict(result, status="ok", http_status=response.status, final_url=response.url)
     except HTTPError as error:
-        return dict(result, status="broken" if error.code in (404, 410) else "unknown", reason=str(error))
+        reason = str(error)
+        try:
+            error.close()
+        except (HTTPException, OSError) as failure:
+            reason += f"; cannot close response: {failure}"
+        return dict(result, status="broken" if error.code in (404, 410) else "unknown", reason=reason)
     except (InvalidURL, InvalidLink) as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
         return dict(result, status="broken" if "HTTP 404" in str(error) else "unknown", reason=str(error))
-    except (OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
+    except (HTTPException, OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
         return dict(result, status="unknown", reason=str(error))
 
 
@@ -159,8 +212,13 @@ def external_links(root):
     references = {}
 
     def add(value, source):
+        authored = value
+        trimmed = value.strip()
+        if trimmed.startswith("//") and not trimmed.startswith("///"):
+            value = "https:" + trimmed
         if re.match(r"\s*https?:", value, re.IGNORECASE):
-            references.setdefault(value, []).append(source.relative_to(root).as_posix())
+            source_path = source.relative_to(root).as_posix()
+            references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
     for path in sorted((root / "website/public").rglob("*.html")):
         for value in html_references(path.read_text(encoding="utf-8")):
@@ -171,14 +229,25 @@ def external_links(root):
     return references
 
 
+def audit_links(links):
+    """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    requests = {value: value.partition("#")[0] for value in links}
+    targets = list(dict.fromkeys(requests.values()))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        outcomes = dict(zip(targets, pool.map(probe_url, targets), strict=True))
+    return [
+        report for value, references in links.items()
+        if (report := link_report(value, references, outcomes[requests[value]])) is not None
+    ]
+
+
 def main():
     """Run an explicit network audit without making PR checks depend on third-party uptime."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = [item for item in pool.map(audit_url, external_links(root).items()) if item is not None]
+    results = audit_links(external_links(root))
     if args.report:
         if args.report.resolve().is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")

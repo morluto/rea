@@ -132,7 +132,7 @@ def contributor_block(root):
 
 
 def github_json(*arguments):
-    result = subprocess.run(["gh", "api", *arguments], capture_output=True, text=True, check=True)
+    result = subprocess.run(["gh", "api", *arguments], capture_output=True, encoding="utf-8", check=True)
     return json.loads(result.stdout)
 
 
@@ -142,7 +142,7 @@ def collect_contributors():
     commits = subprocess.run(
         ["gh", "api", "--paginate", f"repos/morluto/rea/commits?sha={revision}&per_page=100",
          "--jq", ".[] | {sha, author: (.author | if . then {id,login,type,html_url,avatar_url} else null end)} | @json"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, encoding="utf-8", check=True,
     )
     primary = {}
     for line in commits.stdout.splitlines():
@@ -219,11 +219,21 @@ def authored_markdown(root):
     """Discover website documentation while excluding local environments and vendors."""
     site = root / "website"
     return [
-        path for path in sorted(site.rglob("*.md"))
-        if not any(part.startswith(".") or part in ("node_modules", "__pycache__")
+        path for path in sorted(site.rglob("*.[mM][dD]"))
+        if path.is_file() and not any(part.startswith(".") or part in ("node_modules", "__pycache__")
                    for part in path.relative_to(site).parts)
         and "_site" not in path.relative_to(site).parts
     ]
+
+
+def head_meta_keys(attributes):
+    """Read case-insensitive metadata keys while keeping names and properties distinct."""
+    return (attributes.get("name") or "").lower(), (attributes.get("property") or "").lower()
+
+
+def link_relations(attributes):
+    """Read the case-insensitive relation tokens of a parsed link."""
+    return (attributes.get("rel") or "").lower().split()
 
 
 class HeadTitleParser(HTMLParser):
@@ -234,6 +244,8 @@ class HeadTitleParser(HTMLParser):
         self.in_head = False
         self.in_title = False
         self.titles = []
+        self.head_end_position = None
+        self.body_end_position = None
 
     def handle_starttag(self, tag, attrs):
         if tag == "head":
@@ -243,7 +255,11 @@ class HeadTitleParser(HTMLParser):
             self.titles.append("")
 
     def handle_endtag(self, tag):
+        if tag == "body" and self.body_end_position is None:
+            self.body_end_position = self.getpos()
         if tag == "head":
+            if self.in_head and self.head_end_position is None:
+                self.head_end_position = self.getpos()
             self.in_head = False
         if tag == "title":
             self.in_title = False
@@ -251,6 +267,21 @@ class HeadTitleParser(HTMLParser):
     def handle_data(self, data):
         if self.in_title:
             self.titles[-1] += data
+
+    def head_end_offset(self, source):
+        """Locate the first explicit head end tag in the same source."""
+        return self.end_offset(source, self.head_end_position)
+
+    def body_end_offset(self, source):
+        return self.end_offset(source, self.body_end_position)
+
+    @staticmethod
+    def end_offset(source, position):
+        if position is None:
+            return None
+        line, column = position
+        preceding = source.split("\n", line - 1)[:-1]
+        return sum(len(part) + 1 for part in preceding) + column
 
 
 def indexable_pages(site, excluded=()):
@@ -279,7 +310,7 @@ class PageMetadata(HeadTitleParser):
             return
         if tag == "meta":
             attributes = dict(attrs)
-            name = (attributes.get("name") or "").lower()
+            name, _ = head_meta_keys(attributes)
             content = attributes.get("content") or ""
             if name == "description":
                 self.descriptions.append(content)
@@ -302,7 +333,7 @@ def page_url(site, path):
     return f"{SITE_ORIGIN}/{page_route(site, path)}"
 
 
-def shared_blocks(root, path, source):
+def shared_blocks(root, path, source, *, templates=None):
     """Render shared regions while keeping the page's body and metadata authored."""
     site = root / "website/public"
     metadata = PageMetadata()
@@ -334,11 +365,14 @@ def shared_blocks(root, path, source):
     selector, alternates = language_markup(root, path.relative_to(site).as_posix())
     values["language_picker"] = indent(selector, "      ") if not metadata.noindex else ""
     values["alternates"] = alternates if not metadata.noindex else ""
-    templates = root / "website/templates"
-    blocks = {
-        name: indent(Template((templates / f"{name}.html.tmpl").read_text(encoding="utf-8")).substitute(values), "    ")
-        for name in ("sharing", "theme", "header", "footer")
-    }
+    if templates is None:
+        templates = {}
+    blocks = {}
+    for name in ("sharing", "theme", "header", "footer"):
+        if name not in templates:
+            template_path = root / "website/templates" / f"{name}.html.tmpl"
+            templates[name] = Template(template_path.read_text(encoding="utf-8"))
+        blocks[name] = indent(templates[name].substitute(values), "    ")
     if route == "contributors/":
         blocks["contributors"] = contributor_block(root)
     return blocks
@@ -348,13 +382,14 @@ def sync_pages(root, check=False):
     """Update shared regions, or reject drift without changing any authored file."""
     site = root / "website/public"
     changes = []
+    templates = {}
     for path in sorted(site.rglob("*.html")):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
         original = path.read_text(encoding="utf-8")
         source = original
-        blocks = shared_blocks(root, path, source)
+        blocks = shared_blocks(root, path, source, templates=templates)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         for name, block in blocks.items():
@@ -450,6 +485,8 @@ def main():
     root = Path(__file__).resolve().parent.parent
     try:
         if args.command == "translations":
+            if args.action == "extract" and (args.language is not None or args.strict):
+                parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
             from website_i18n import checked_catalog, extract_catalogs, languages
             template = extract_catalogs(root, check=args.action != "extract")
             if args.action != "extract":
@@ -469,13 +506,14 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py"):
+            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [
                     "node",
                     "--test",
                     "website/worker.test.mjs",
+                    "website/home-art-theme.test.mjs",
                     "website/language-suggestion.test.mjs",
                     "website/guide-search-casing.test.mjs",
                 ],

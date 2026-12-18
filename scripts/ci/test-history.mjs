@@ -2,8 +2,13 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateAttemptJobPages } from "./job-timings.mjs";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { parseGitHubTimestamp, sameGitHubRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  sameGitHubRepository,
+} from "./github-api.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -35,18 +40,25 @@ function findTimingRuns({
     : null;
   if (!profile) return EMPTY_SELECTION;
   const deadline = Date.now() + 20_000;
+  let rateLimited = false;
   const api = (...arguments_) => {
+    if (rateLimited) throw new Error("github_api_rate_limited");
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       throw new Error("Timing history lookup budget exhausted");
-    return JSON.parse(
-      execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
-        encoding: "utf8",
-        timeout: Math.min(10_000, remaining),
-        maxBuffer: 4 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
-    );
+    try {
+      return JSON.parse(
+        execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
+          encoding: "utf8",
+          timeout: Math.min(10_000, remaining),
+          maxBuffer: 4 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      );
+    } catch (cause) {
+      rateLimited = isGhRateLimitError(cause);
+      throw cause;
+    }
   };
   const { artifactName, events, limit } = profile;
   const { artifacts } = api(
@@ -95,25 +107,28 @@ function findTimingRuns({
 
 function publishedInAttempt(api, repository, run, artifact) {
   if (!isGitHubId(run.run_attempt)) return false;
-  let response;
+  let jobs;
   try {
-    response = api(
+    const pages = api(
       `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`,
       "-F",
       "per_page=100",
+      "--paginate",
+      "--slurp",
+    );
+    jobs = validateAttemptJobPages(
+      pages,
+      { runId: run.id, runAttempt: run.run_attempt },
+      { requireTotalCount: true, requireJobIds: true },
     );
   } catch {
     return false;
   }
-  const { jobs, total_count: count } = response ?? {};
-  if (!Array.isArray(jobs) || jobs.length !== count) return false;
 
   const producers = jobs.filter((job) => job?.name === "Portable tests");
   if (producers.length !== 1) return false;
   const [producer] = producers;
   if (
-    producer.run_id !== run.id ||
-    producer.run_attempt !== run.run_attempt ||
     producer.head_sha !== run.head_sha ||
     producer.status !== "completed" ||
     producer.conclusion !== "success" ||

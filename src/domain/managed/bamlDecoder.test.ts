@@ -434,6 +434,21 @@ it("refuses input that is not a complete BAML 0.96 stream", () => {
   });
 });
 
+it("reports a short MSBAML header as truncated", () => {
+  expect(failure(bamlHeader().subarray(0, 20))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 20, requiredBytes: 28 },
+  });
+  expect(failure(bamlHeader().subarray(0, 12))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 12, requiredBytes: 16 },
+  });
+});
+
 it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
     kind: "limit",

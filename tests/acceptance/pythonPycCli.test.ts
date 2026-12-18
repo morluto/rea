@@ -560,7 +560,12 @@ cliTest(
       code: "unsupported_target",
       details: {
         operation: "inspect_python_pyc",
-        failure_kind: "malformed",
+        failure_kind: "truncated",
+        format: "python-pyc",
+        offset: 0,
+        field: "header",
+        available_bytes: 8,
+        required_bytes: 16,
         reason: expect.stringContaining("shorter than a 16-byte CPython"),
       },
     });

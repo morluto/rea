@@ -5,7 +5,7 @@ import {
   ArtifactReaderFailure,
   malformedArtifact,
   malformedArtifactFor,
-  truncatedArtifact,
+  truncatedArtifactFor,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -15,8 +15,10 @@ import { setImmediate } from "node:timers/promises";
 import {
   admitWxapkgMemberExtents,
   hasWxapkgEncryptedMagic,
+  hasWxapkgMagic,
   readWxapkgHeaderFacts,
   resolveWxapkgIndexLayouts,
+  WXAPKG_HEADER_BYTES,
   WXAPKG_MIN_ROW_BYTES,
   type WxapkgIndexLayout,
   type WxapkgIndexLayoutFailure,
@@ -28,8 +30,7 @@ const HEADER_PREFIX_BYTES = 64;
 
 export const wxapkgFormatFailure = malformedArtifactFor("wxapkg", "wxapkg");
 
-const wxapkgTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("wxapkg", `wxapkg is truncated: ${detail}`);
+const wxapkgTruncatedFailure = truncatedArtifactFor("wxapkg", "wxapkg");
 
 const directoryLimit = (limits: WxapkgReaderLimits) => (): Error =>
   artifactReaderLimitFailure(
@@ -84,6 +85,16 @@ export const readWxapkgHeader = async (
       fileCount: 0,
       layout: { status: "encrypted" },
     };
+  if (prefix.length < WXAPKG_HEADER_BYTES && hasWxapkgMagic(prefix))
+    throw wxapkgTruncatedFailure(
+      `header is cut short after its magic: ${String(prefix.length)} bytes available, ${String(WXAPKG_HEADER_BYTES)} required`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: prefix.length,
+        requiredBytes: WXAPKG_HEADER_BYTES,
+      },
+    );
   const facts = readWxapkgHeaderFacts(prefix);
   if (facts === undefined) return undefined;
   const indexes = resolveWxapkgIndexLayouts(facts, size);

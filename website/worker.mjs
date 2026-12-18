@@ -1,9 +1,34 @@
+function mediaType(response) {
+  return response.headers
+    .get("Content-Type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+}
+
+function splitOutsideQuotes(value, separator) {
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (quoted && char === "\\") {
+      index += 1;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (char === separator && !quoted) {
+      parts.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
 function prefersMarkdown(accept) {
-  const ranges = (accept ?? "")
-    .toLowerCase()
-    .split(",")
-    .map((range) => {
-      const [type, ...parameters] = range.trim().split(";");
+  const ranges = splitOutsideQuotes((accept ?? "").toLowerCase(), ",").map(
+    (range) => {
+      const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
       const quality = parameters
         .map((value) => value.trim())
         .find((value) => value.startsWith("q="));
@@ -12,7 +37,8 @@ function prefersMarkdown(accept) {
         type: type.trim(),
         q: q >= 0 && q <= 1 ? q : 0,
       };
-    });
+    },
+  );
   const quality = (types) => {
     for (const match of types) {
       const matches = ranges.filter((range) => range.type === match);
@@ -20,7 +46,7 @@ function prefersMarkdown(accept) {
     }
     return 0;
   };
-  const markdown = quality(["text/markdown"]);
+  const markdown = quality(["text/markdown", "text/*", "*/*"]);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 
@@ -69,9 +95,10 @@ export default {
     }
     const original = await env.ASSETS.fetch(probe);
     const url = new URL(request.url);
+    const originalType = mediaType(original);
     const isHtml =
-      original.headers.get("Content-Type")?.startsWith("text/html") ??
-      original.status === 304;
+      originalType === "text/html" ||
+      (originalType === undefined && original.status === 304);
     if (
       ![200, 206, 304].includes(original.status) ||
       !isHtml ||
@@ -87,7 +114,11 @@ export default {
         ? new Request(markdown, request)
         : new Request(markdown, { method: "HEAD" }),
     );
-    if (!candidate.ok && ![304, 412, 416].includes(candidate.status)) {
+    const sidecarType = mediaType(candidate);
+    if (
+      (candidate.ok && sidecarType === "text/html") ||
+      (!candidate.ok && ![304, 412, 416].includes(candidate.status))
+    ) {
       await candidate.body?.cancel();
       return htmlFallback(original, request, probeChanged, env);
     }

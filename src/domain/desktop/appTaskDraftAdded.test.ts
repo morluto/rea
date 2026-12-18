@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
-import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  passing,
+  statePath,
+  xml,
+  xmlDraft,
+} from "./appTaskDraft.fixture.js";
 
 const FILE = "Documents/doc.xml";
 
@@ -1231,4 +1238,28 @@ describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
       "view_state_only",
     ]);
   });
+});
+
+it("reads a sibling list once for many elements added to it", () => {
+  const rows = (prefix: string, count: number) =>
+    Array.from(
+      { length: count },
+      (_, index) =>
+        `<row id="${prefix}-${String(index)}" name="${prefix} ${String(index)}"><title>${prefix} ${String(index)}</title></row>`,
+    ).join("");
+  const before = `<doc>${rows("seed", 512)}</doc>`;
+  const after = `<doc>${rows("seed", 512)}${rows("new", 32)}</doc>`;
+  const final = xml(after) as { root: { children: JsonValue[] } };
+  let reads = 0;
+  final.root.children = new Proxy(final.root.children, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  const [draft] = draftOf({
+    [FILE]: statePath("document", "xml", xml(before), final),
+  });
+  expect(draft?.suggested.length).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(4.5 * (512 + 32) * 32);
 });

@@ -2064,6 +2064,9 @@ main:has(.home-art) {
   transform: scaleX(0);
   transform-origin: left;
 }
+html[dir="rtl"] .showcase-progress {
+  transform-origin: right;
+}
 .showcase-tabs [role="tabpanel"] {
   width: 100%;
 }
