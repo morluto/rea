@@ -18,6 +18,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+// distinct-adapter: CLI checks raw bundle comparison without unexplained display-only changes and portable reader snapshot identity across stdio MCP and CLI. MCP boundary checks absolute bundle path requirements without changing server-cwd semantics and source retention for caller-selected bundles.
 
 cliTest(
   "compares Evidence bundles without unexplained display-only changes",
