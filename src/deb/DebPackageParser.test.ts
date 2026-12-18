@@ -37,6 +37,9 @@ import {
   XZ_DICTIONARY_MAX_BYTES,
 } from "./xzDecoder.js";
 import { zstandardWindowFrameFixture } from "../../tests/fixtures/zipZstandard.js";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { ArArtifactReader } from "../artifacts/ArArtifactReader.js";
 
 const artifact = (bytes: Uint8Array) => ({
   path: "/artifacts/hello.deb",
@@ -486,6 +489,36 @@ it("keeps debian-binary when a later ar member is truncated", async () => {
     "debian-binary",
   ]);
 });
+
+it.each([
+  ["an invalid header", Buffer.from("not an ar header".padEnd(60))],
+  ["a BSD name past the end", arMemberHeader("#1/40", 40, true)],
+])(
+  "stops both ar walks at the same member before %s",
+  async (_label, trailer) => {
+    const bytes = Buffer.concat([debPackageFixture(), trailer]);
+    const error = await expectFailure(
+      () => parse(bytes),
+      DebPackageFormatFailure,
+    );
+    const debNames = error.partial?.ar.members.map((member) => member.name);
+    expect(debNames).toEqual([
+      "debian-binary",
+      "control.tar.gz",
+      "data.tar.gz",
+    ]);
+
+    const path = await createTestTempFile("rea-deb-ar-", "hello.deb", bytes);
+    const reader = new ArArtifactReader(path);
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual(debNames);
+      expect(coverage[0]?.status).toBe("unknown");
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("refuses a truncated first member without inventing ar facts", async () => {
   const error = await expectFailure(
