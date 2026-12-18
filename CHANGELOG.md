@@ -132,6 +132,8 @@
 
 - Report incomplete zlib streams in compressed Flash SWF files as truncated. [#20870](https://github.com/morluto/rea/pull/20870). Thanks @2SinceJuly.
 
+- Report truncated bFLT headers with their available and required byte counts once the format is recognized. [#20926](https://github.com/morluto/rea/pull/20926). Thanks @2SinceJuly.
+
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
 - In model checkpoints, report the surviving value when equal numeric dictionary keys are written more than once. [#20522](https://github.com/morluto/rea/pull/20522). Thanks @mvanhorn.
