@@ -649,6 +649,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-id",
             ])
 
+    def test_fragment_check_parses_each_target_once_per_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text("[A](../doc.md#a) [B](../doc.md#b)")
+            target = root / "doc.md"
+            target.write_text("# A\n# B\n")
+            with patch.object(VERIFY, "markdown_ids", wraps=VERIFY.markdown_ids) as parse:
+                self.assertEqual(VERIFY.check_repository_links(root), [])
+                parse.assert_called_once_with(target.resolve())
+            target.write_text("# A\n")
+            error, = VERIFY.check_repository_links(root)
+            self.assertIn("missing Markdown fragment: ../doc.md#b", error)
+
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
