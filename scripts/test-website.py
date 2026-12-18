@@ -1142,12 +1142,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 '<annotation-xml encoding="TEXT/HTML"><a name="note"></a></annotation-xml>'
                 '<annotation-xml encoding="application/xml"><a name="xml"></a></annotation-xml>'
                 '</math><a name="after"></a>'
-                '<a href="#math">Bad</a><a href="#nested">Bad</a><a href="#xml">Bad</a>'
-                '<a href="#equation">OK</a><a href="#text">OK</a><a href="#note">OK</a><a href="#after">OK</a>'
+                '<math><mtext><mglyph><a name="glyph"></a></mglyph></mtext></math>'
+                '<math><p><a name="breakout"></a></p></math>'
+                '<a href="#math">Bad</a><a href="#nested">Bad</a><a href="#xml">Bad</a><a href="#glyph">Bad</a>'
+                '<a href="#equation">OK</a><a href="#text">OK</a><a href="#note">OK</a>'
+                '<a href="#after">OK</a><a href="#breakout">OK</a>'
             )
             errors = VERIFY.check_site(site)[3]
             self.assertCountEqual([error for error in errors if "missing HTML fragment" in error], [
-                f"index.html: missing HTML fragment: #{name}" for name in ("math", "nested", "xml")
+                f"index.html: missing HTML fragment: #{name}" for name in ("math", "nested", "xml", "glyph")
             ])
 
     def test_named_anchors_are_link_targets_but_not_element_ids(self):

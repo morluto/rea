@@ -14,6 +14,7 @@ from zlib import error as DeflateError
 
 import yaml
 
+from website_references import html_named_anchors, render_markdown
 from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
@@ -58,7 +59,8 @@ def markdown_ids(path):
             next_suffix[slug] += 1
         next_suffix[identifier] = 1
     parser.close()
-    return parser.ids.union(parser.named_anchors, next_suffix)
+    named_anchors = html_named_anchors(render_markdown(tokens)) if parser.has_named_anchors else ()
+    return parser.ids.union(named_anchors, next_suffix)
 
 
 def read_utf8(path, label, errors):
@@ -134,8 +136,7 @@ class HtmlReferences(HeadTitleParser):
     def __init__(self):
         super().__init__()
         self.ids = set()
-        self.named_anchors = set()
-        self.foreign_scopes = []
+        self.has_named_anchors = False
         self.references = []
         self.duplicate_ids = []
         self.meta = {}
@@ -151,20 +152,6 @@ class HtmlReferences(HeadTitleParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        parent, namespace = self.foreign_scopes[-1] if self.foreign_scopes else (None, "html")
-        if tag in ("svg", "math") and namespace in ("html", tag):
-            self.foreign_scopes.append((tag, tag))
-        elif namespace == "svg" and tag in ("desc", "foreignobject", "title"):
-            self.foreign_scopes.append((tag, "html"))
-        elif namespace == "math":
-            if tag in ("mi", "mo", "mn", "ms", "mtext"):
-                self.foreign_scopes.append((tag, "html"))
-            elif tag == "annotation-xml":
-                encoding = (attributes.get("encoding") or "").lower()
-                content = "html" if encoding in ("text/html", "application/xhtml+xml") else "math"
-                self.foreign_scopes.append((tag, content))
-            elif parent == "annotation-xml" and tag == "svg":
-                self.foreign_scopes.append((tag, "svg"))
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
@@ -188,8 +175,8 @@ class HtmlReferences(HeadTitleParser):
                         collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
-        if tag == "a" and namespace == "html" and attributes.get("name"):
-            self.named_anchors.add(attributes["name"])
+        if tag == "a" and attributes.get("name"):
+            self.has_named_anchors = True
         identifier = attributes.get("id")
         if identifier is not None:
             if identifier in self.ids:
@@ -201,11 +188,6 @@ class HtmlReferences(HeadTitleParser):
                 self.references.append(reference)
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
-
-    def handle_endtag(self, tag):
-        if self.foreign_scopes and self.foreign_scopes[-1][0] == tag:
-            self.foreign_scopes.pop()
-        super().handle_endtag(tag)
 
     def handle_data(self, data):
         self.text.append(data)
@@ -399,6 +381,7 @@ def check_site(site):
     site = site.resolve()
     resolve_absolute = cache(Path.resolve)
     pages = {}
+    named_anchors = {}
     unreadable = set()
     errors = []
     references = 0
@@ -411,6 +394,8 @@ def check_site(site):
         parser = HtmlReferences()
         parser.feed(source)
         pages[path] = parser
+        if parser.has_named_anchors:
+            named_anchors[path] = html_named_anchors(source)
     index = site / "index.html"
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
@@ -451,7 +436,7 @@ def check_site(site):
             elif target in pages:
                 anchor = url.fragment.partition(":~:")[0]
                 identifier = unquote(anchor)
-                if identifier and identifier not in pages[target].ids and identifier not in pages[target].named_anchors:
+                if identifier and identifier not in pages[target].ids and identifier not in named_anchors.get(target, ()):
                     errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
