@@ -174,6 +174,12 @@ it("reports an ASAR header cut inside its declared extent as truncated through i
       parseFailure: { kind: "truncated", format: "asar" },
     });
   }
+  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES + 4);
+  await truncate(archive, 18);
+  await expect(inventoryArtifact(archive)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", format: "asar" },
+  });
 });
 
 it("names the default header admission budget and its setting when source selection cannot bypass it", async () => {

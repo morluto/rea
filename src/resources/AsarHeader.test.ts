@@ -52,13 +52,14 @@ it("recognizes JSON whitespace before the object token and finalizes file extent
   });
 });
 
-it("keeps a matched signature when its declared header exceeds the observed archive", () => {
+it("reports a matched signature with an incomplete header as truncated", () => {
   const archive = makeArchive();
+  const bytes = archive.subarray(0, archive.length - 1);
   const probe = createAsarHeaderSignatureProbe();
-  probe.write(archive);
-  expect(probe.finish(archive.length - 1)).toMatchObject({
-    state: "matched",
-    extents: { archiveBytes: archive.length - 1 },
+  expect(probe.write(bytes)).toMatchObject({ state: "matched" });
+  expect(probe.finish(bytes.length)).toMatchObject({
+    state: "truncated",
+    extents: { archiveBytes: bytes.length },
   });
 });
 
