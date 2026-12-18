@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { parseEvidence } from "#dist/domain/evidence.js";
 import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
 import { requireMcpOutput } from "../../lib/mcp-verifier-results.mjs";
-import { createVerifierCommands } from "../../lib/verify-commands.mjs";
+import { createCli, closeCliResources } from "#dist/cli-runtime/cli.js";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
@@ -13,7 +13,7 @@ const root = resolve(process.argv[2]);
 const entrypoint = resolve("scripts/rea.mjs");
 const descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const commands = await createVerifierCommands();
+const inProcessCli = createCli();
 await withVerifierCleanup(
   () =>
     withLoggedVerifierMcpClient(
@@ -39,11 +39,14 @@ await withVerifierCleanup(
             descriptor,
             "--include-bytecode",
           ]);
-          const { stdout } = await commands.exec(
-            process.execPath,
-            [entrypoint, ...argv, "--json"],
-            { cwd: root, timeout: 60_000 },
-          );
+          let stdout = "";
+          await inProcessCli.serve([...argv, "--json"], {
+            stdout: (chunk) => {
+              stdout += chunk;
+            },
+            exit: (code) => assert.equal(code, 0, stdout),
+          });
+          assert.equal(process.exitCode ?? 0, 0, stdout);
           const cli = parseEvidence(JSON.parse(stdout));
           await call("open_binary", { path });
           const mcp = parseEvidence(
@@ -85,11 +88,13 @@ await withVerifierCleanup(
               arch: process.arch,
               class_sha256: digest(original),
               code_sha256: body.sha256,
+              cli: "in-process",
+              mcp: "stdio",
               cli_mcp_match: true,
             }),
           );
         }
       },
     ),
-  [() => commands.close()],
+  [closeCliResources],
 );

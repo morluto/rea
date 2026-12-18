@@ -1081,9 +1081,14 @@ To check JVM inspection on Android, select `verify_jvm` in the same
 manual workflow. The host compiles the repository's `Probe.java` for Java 8 and
 21 without annotation processing. Termux checks the class digests, then asks
 the compiled CLI and stdio MCP for the same method. The verifier compares
-the original byte range and its SHA-256 with both answers. These classes
-are data only. This mode skips Chromium and uses no Android JDK or JADX.
-It covers the x86_64 emulator only. It does not exercise DEX or a physical phone.
+the original byte range and its SHA-256 with both answers. Android lacks the
+process baseline required to supervise a CLI child, so this check runs the
+compiled CLI registry in the verifier process. The separate CLI launcher
+remains untested here.
+
+These classes are data only. This mode skips Chromium and uses no Android
+JDK or JADX. It covers the x86_64 emulator only. DEX and physical phones
+require separate checks.
 
 In the default browser mode, the verifier leaves Playwright's cache environment
 overrides unset and runs MCP doctor and the Chromium capture independently.
