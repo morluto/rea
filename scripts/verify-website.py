@@ -372,6 +372,9 @@ def check_site(site):
                 continue
             if target.is_dir():
                 target /= "index.html"
+            elif url.path.endswith("/"):
+                errors.append(f"{label}: missing local target: {reference}")
+                continue
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
             elif (
