@@ -67,9 +67,13 @@ it("preserves advertised schemas and handler meaning when presentation order cha
   const ordinary = await createApplicationMcpHarness({
     serverOptions: { environment: {} },
   });
-  const { tools: expected } = await ordinary.client
+  const { tools } = await ordinary.client
     .listTools()
     .finally(() => ordinary.close());
+  // Compare the JSON catalog that the child process emits.
+  const expected = resultSchema.shape.catalog.parse(
+    JSON.parse(JSON.stringify(tools)),
+  );
   const cancellation = new AbortController();
   const command = runOwnedCommand(
     {
