@@ -81,7 +81,10 @@ class ReplyBudget:
             raise BridgeError(
                 "reply_limit",
                 "Binary Ninja reply exceeds the selected byte budget",
-                {"maximum_bytes": self.maximum, "bytes_at_least": self.maximum - self.remaining + size},
+                {
+                    "maximum_bytes": self.maximum,
+                    "bytes_at_least": self.maximum - self.remaining + size,
+                },
             )
         self.remaining -= size
 
@@ -89,7 +92,7 @@ class ReplyBudget:
         if isinstance(value, str):
             self.charge(2 + len(value))
             for start in range(0, len(value), 4096):
-                part = value[start:start + 4096]
+                part = value[start : start + 4096]
                 self.charge(len(json.encoder.encode_basestring_ascii(part)) - 2 - len(part))
         elif isinstance(value, dict):
             self.charge(2 + max(0, 2 * len(value) - 1))
@@ -110,9 +113,7 @@ class ReplyBudget:
 
 class ProtocolWriter:
     def __init__(self) -> None:
-        self._stream = os.fdopen(
-            os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n"
-        )
+        self._stream = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
         sys.stdout = sys.stderr
 
     def send(self, frame: Dict[str, Any]) -> None:
@@ -258,9 +259,7 @@ class Session:
             "core_version": self.bn.core_version(),
         }
         if self.view is not None:
-            result["analysis_state"] = _analysis_state_name(
-                self.bn, self.view.analysis_info.state
-            )
+            result["analysis_state"] = _analysis_state_name(self.bn, self.view.analysis_info.state)
             result["path"] = self.path
         return result
 
@@ -289,13 +288,14 @@ class Session:
         address = parse_address(params.get("address"))
         code = []
         for reference in view.get_code_refs(address):
-            self.budget.append(code,
+            self.budget.append(
+                code,
                 {
                     "address": hex_address(reference.address),
                     "function": None
                     if reference.function is None
                     else hex_address(reference.function.start),
-                }
+                },
             )
         data = []
         for source in view.get_data_refs(address):
@@ -436,7 +436,12 @@ class Session:
             "auto": auto,
             "source": source,
             "external": symbol_type
-            in ("ImportedFunctionSymbol", "ImportAddressSymbol", "ImportedDataSymbol", "ExternalSymbol"),
+            in (
+                "ImportedFunctionSymbol",
+                "ImportAddressSymbol",
+                "ImportedDataSymbol",
+                "ExternalSymbol",
+            ),
             "short_name": symbol.short_name,
             "full_name": symbol.full_name,
             "raw_name": symbol.raw_name,
@@ -478,11 +483,12 @@ class Session:
     def _assembly(self, function: Any) -> List[Dict[str, Any]]:
         instructions = []
         for tokens, address in function.instructions:
-            self.budget.append(instructions,
+            self.budget.append(
+                instructions,
                 {
                     "address": hex_address(address),
                     "text": "".join(str(token) for token in tokens).rstrip(),
-                }
+                },
             )
         instructions.sort(key=lambda item: int(item["address"], 16))
         return instructions
@@ -537,15 +543,22 @@ class Session:
     def _blocks(self, function: Any) -> List[Dict[str, Any]]:
         blocks = []
         for block in function.basic_blocks:
-            self.budget.append(blocks,
+            self.budget.append(
+                blocks,
                 {
                     "start": hex_address(block.start),
-                    "end": hex_address(block.end - 1) if block.end > block.start else hex_address(block.start),
+                    "end": hex_address(block.end - 1)
+                    if block.end > block.start
+                    else hex_address(block.start),
                     "successors": sorted(
-                        {hex_address(edge.target.start) for edge in block.outgoing_edges if edge.target is not None},
+                        {
+                            hex_address(edge.target.start)
+                            for edge in block.outgoing_edges
+                            if edge.target is not None
+                        },
                         key=lambda a: int(a, 16),
                     ),
-                }
+                },
             )
         blocks.sort(key=lambda item: int(item["start"], 16))
         return blocks
@@ -554,26 +567,31 @@ class Session:
         variables = []
         for variable in function.vars:
             source = _enum_name(variable.source_type)
-            self.budget.append(variables,
+            self.budget.append(
+                variables,
                 {
                     "name": variable.name,
                     "type": str(variable.type),
                     "source_type": source,
                     "storage": int(variable.storage),
-                }
+                },
             )
         return variables
 
     def _comments(self, function: Any) -> List[Dict[str, Any]]:
         comments = []
         if function.comment:
-            self.budget.append(comments, {"address": hex_address(function.start), "text": function.comment})
+            self.budget.append(
+                comments, {"address": hex_address(function.start), "text": function.comment}
+            )
         for address, text in function.comments.items():
             self.budget.append(comments, {"address": hex_address(address), "text": text})
         comments.sort(key=lambda item: int(item["address"], 16))
         return comments
 
-    def _references(self, function: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    def _references(
+        self, function: Any
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         view = self.require_view()
         ranges = merge_ranges((r.start, r.end) for r in function.address_ranges)
 
@@ -597,11 +615,20 @@ class Session:
 
         def containing(address: int) -> Optional[int]:
             if address not in containing_ids:
-                owner = min(view.get_functions_containing(address), key=lambda f: f.start, default=None)
+                owner = min(
+                    view.get_functions_containing(address), key=lambda f: f.start, default=None
+                )
                 containing_ids[address] = owner_id(owner) if owner is not None else None
             return containing_ids[address]
 
-        def record(edges: dict, source: int, target: int, category: str, src: Optional[int], dst: Optional[int]) -> None:
+        def record(
+            edges: dict,
+            source: int,
+            target: int,
+            category: str,
+            src: Optional[int],
+            dst: Optional[int],
+        ) -> None:
             key = (source, target, category)
             if key in edges:
                 return
@@ -634,14 +661,24 @@ class Session:
         targets.update(block.start for block in function.basic_blocks)
         for target in sorted(targets):
             for reference in view.get_code_refs(target):
-                recursive_call = (
-                    reference.function == function
-                    and is_recursive_call(reference.address, target)
+                recursive_call = reference.function == function and is_recursive_call(
+                    reference.address, target
                 )
                 if inside(reference.address) and not recursive_call:
                     continue
-                source_id = owner_id(reference.function) if reference.function is not None else containing(reference.address)
-                record(incoming, reference.address, target, "call" if recursive_call else "code", source_id, this_identity)
+                source_id = (
+                    owner_id(reference.function)
+                    if reference.function is not None
+                    else containing(reference.address)
+                )
+                record(
+                    incoming,
+                    reference.address,
+                    target,
+                    "call" if recursive_call else "code",
+                    source_id,
+                    this_identity,
+                )
             for source in view.get_data_refs(target):
                 if inside(source):
                     continue
@@ -653,7 +690,14 @@ class Session:
                 if inside(target) and not is_recursive_call(address, target):
                     continue
                 target_id = this_identity if target == function.start else containing(target)
-                record(outgoing, address, target, "call" if is_call else "code", this_identity, target_id)
+                record(
+                    outgoing,
+                    address,
+                    target,
+                    "call" if is_call else "code",
+                    this_identity,
+                    target_id,
+                )
             for target in view.get_data_refs_from(address):
                 if inside(target):
                     continue
@@ -682,12 +726,13 @@ class Session:
                 continue
             symbol = view.get_symbol_at(target)
             if symbol is not None:
-                self.budget.append(names,
+                self.budget.append(
+                    names,
                     {
                         "address": hex_address(target),
                         "value": symbol.short_name,
                         "source_address": edge["source"],
-                    }
+                    },
                 )
         return strings, names
 
@@ -798,7 +843,10 @@ def read_requests(session: Session, stdin: Any, writer: ProtocolWriter) -> int:
                 {
                     "id": None,
                     "ok": False,
-                    "error": {"code": "invalid_request", "message": "request exceeds %d bytes" % MAX_REQUEST_BYTES},
+                    "error": {
+                        "code": "invalid_request",
+                        "message": "request exceeds %d bytes" % MAX_REQUEST_BYTES,
+                    },
                 }
             )
             continue
@@ -821,17 +869,25 @@ def read_requests(session: Session, stdin: Any, writer: ProtocolWriter) -> int:
                 {
                     "id": request_id,
                     "ok": False,
-                    "error": {"code": "invalid_request", "message": "request needs an op string and params object"},
+                    "error": {
+                        "code": "invalid_request",
+                        "message": "request needs an op string and params object",
+                    },
                 }
             )
             continue
         maximum = request.get("max_reply_bytes")
         if type(maximum) is not int or maximum <= 0:
-            writer.send({
-                "id": request_id,
-                "ok": False,
-                "error": {"code": "invalid_request", "message": "missing positive max_reply_bytes"},
-            })
+            writer.send(
+                {
+                    "id": request_id,
+                    "ok": False,
+                    "error": {
+                        "code": "invalid_request",
+                        "message": "missing positive max_reply_bytes",
+                    },
+                }
+            )
             continue
         session.budget = ReplyBudget(maximum)
         try:
@@ -840,7 +896,11 @@ def read_requests(session: Session, stdin: Any, writer: ProtocolWriter) -> int:
             frame = {
                 "id": request_id,
                 "ok": False,
-                "error": {"code": failure.code, "message": str(failure), "details": failure.details},
+                "error": {
+                    "code": failure.code,
+                    "message": str(failure),
+                    "details": failure.details,
+                },
             }
         except Exception as cause:
             frame = {
@@ -861,7 +921,9 @@ def read_requests(session: Session, stdin: Any, writer: ProtocolWriter) -> int:
 
 def main(argv: Sequence[str]) -> int:
     if len(argv) != 3 or argv[1] != "--api-dir":
-        sys.stderr.write("usage: rea_binaryninja_bridge.py --api-dir <binaryninja python directory>\n")
+        sys.stderr.write(
+            "usage: rea_binaryninja_bridge.py --api-dir <binaryninja python directory>\n"
+        )
         return 2
     api_dir = argv[2]
     writer = ProtocolWriter()

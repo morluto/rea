@@ -52,7 +52,9 @@ class Block:
     def __init__(self, start, end, successors=()):
         self.start = start
         self.end = end
-        self.outgoing_edges = [types.SimpleNamespace(target=types.SimpleNamespace(start=s)) for s in successors]
+        self.outgoing_edges = [
+            types.SimpleNamespace(target=types.SimpleNamespace(start=s)) for s in successors
+        ]
 
 
 class Variable:
@@ -142,7 +144,9 @@ class FakeView:
         return next((f for f in self.functions if f.start == address), None)
 
     def get_functions_containing(self, address):
-        return [f for f in self.functions if any(r.start <= address < r.end for r in f.address_ranges)]
+        return [
+            f for f in self.functions if any(r.start <= address < r.end for r in f.address_ranges)
+        ]
 
     def get_segment_at(self, address):
         return object() if address < 0x4000 else None
@@ -226,7 +230,9 @@ def make_fake_binaryninja(view_factory):
         single_function_language_representation=lambda function, settings: types.SimpleNamespace(
             lines=[
                 FakeLine("", "FunctionHeaderStartLineType", function.start),
-                FakeLine("  int32_t %s()" % function.name, "FunctionHeaderLineType", function.start),
+                FakeLine(
+                    "  int32_t %s()" % function.name, "FunctionHeaderLineType", function.start
+                ),
                 FakeLine("{", "BasicLineType", function.start),
                 FakeLine("    return 0;", "BasicLineType", function.start + 4),
                 FakeLine("}", "FunctionEndLineType", function.start),
@@ -255,13 +261,17 @@ def run(requests, view_factory=lambda path: FakeView()):
     return code, writer.frames, bn
 
 
-OPEN = {"id": 1, "op": "open", "params": {"path": "/tmp/t.exe", "sha256": RAW_DIGEST, "format": "pe"}}
+OPEN = {
+    "id": 1,
+    "op": "open",
+    "params": {"path": "/tmp/t.exe", "sha256": RAW_DIGEST, "format": "pe"},
+}
 
 
 class HelpersTest(unittest.TestCase):
     def test_merge_ranges_orders_and_joins_adjacent_ranges(self):
         self.assertEqual(
-            bridge.merge_ranges([(0x20, 0x30), (0x10, 0x20), (0x40, 0x50), (0x48, 0x4c), (5, 5)]),
+            bridge.merge_ranges([(0x20, 0x30), (0x10, 0x20), (0x40, 0x50), (0x48, 0x4C), (5, 5)]),
             [(0x10, 0x30), (0x40, 0x50)],
         )
 
@@ -276,7 +286,14 @@ class HelpersTest(unittest.TestCase):
 
 class ReplyBudgetTest(unittest.TestCase):
     def test_exact_ascii_json_size_and_envelope_expansion(self):
-        for value in ([], {}, 0, None, True, {"field": ["a", "é", "👋", "\n", "\\", '"', "x" * 4097]}):
+        for value in (
+            [],
+            {},
+            0,
+            None,
+            True,
+            {"field": ["a", "é", "👋", "\n", "\\", '"', "x" * 4097]},
+        ):
             frame = {"ok": True, "id": 1, "result": value}
             encoded = json.dumps(frame, ensure_ascii=True, separators=(",", ":"))
             writer = Writer()
@@ -284,7 +301,9 @@ class ReplyBudgetTest(unittest.TestCase):
             self.assertEqual(writer.frames, [frame])
             bridge.send_reply(writer, frame, len(encoded) - 1)
             self.assertEqual(writer.frames[1]["error"]["code"], "reply_limit")
-            self.assertGreaterEqual(writer.frames[1]["error"]["details"]["bytes_at_least"], len(encoded))
+            self.assertGreaterEqual(
+                writer.frames[1]["error"]["details"]["bytes_at_least"], len(encoded)
+            )
 
     def test_collection_stops_before_materializing_every_function_and_allows_retry(self):
         class Inventory:
@@ -303,8 +322,12 @@ class ReplyBudgetTest(unittest.TestCase):
         view = FakeView()
         view.functions = Inventory()
         _, frames, _ = run(
-            [OPEN, {"op": "functions", "id": 2, "max_reply_bytes": 1024},
-             {"op": "health", "id": 3}, {"op": "close", "id": 4}],
+            [
+                OPEN,
+                {"op": "functions", "id": 2, "max_reply_bytes": 1024},
+                {"op": "health", "id": 3},
+                {"op": "close", "id": 4},
+            ],
             lambda _: view,
         )
         self.assertEqual(frames[2]["error"]["code"], "reply_limit")
@@ -317,8 +340,11 @@ class ReplyBudgetTest(unittest.TestCase):
         view = FakeView()
         view.strings = [StringRef(0x3000, "👋" * 500)]
         _, frames, _ = run(
-            [OPEN, {"op": "strings", "id": 2, "max_reply_bytes": 1024},
-             {"op": "strings", "id": 3, "max_reply_bytes": 8192}],
+            [
+                OPEN,
+                {"op": "strings", "id": 2, "max_reply_bytes": 1024},
+                {"op": "strings", "id": 3, "max_reply_bytes": 8192},
+            ],
             lambda _: view,
         )
         self.assertEqual(frames[2]["error"]["details"]["maximum_bytes"], 1024)
@@ -327,7 +353,9 @@ class ReplyBudgetTest(unittest.TestCase):
     def test_oversize_request_drain_does_not_execute_a_suffix(self):
         writer = Writer()
         stream = io.StringIO("x" * (bridge.MAX_REQUEST_BYTES + 16) + json.dumps(OPEN) + "\n")
-        bridge.serve(make_fake_binaryninja(lambda path: FakeView()), "/opt/bn/python", stream, writer)
+        bridge.serve(
+            make_fake_binaryninja(lambda path: FakeView()), "/opt/bn/python", stream, writer
+        )
         self.assertEqual(len(writer.frames), 2)
         self.assertEqual(writer.frames[1]["error"]["code"], "invalid_request")
 
@@ -343,7 +371,9 @@ class ServeTest(unittest.TestCase):
         view = FakeView()
         stream = io.StringIO(json.dumps({**OPEN, "max_reply_bytes": 4096}) + "\n")
         with self.assertRaises(BrokenPipeError):
-            bridge.serve(make_fake_binaryninja(lambda _: view), "/opt/bn/python", stream, LostConnection())
+            bridge.serve(
+                make_fake_binaryninja(lambda _: view), "/opt/bn/python", stream, LostConnection()
+            )
         self.assertTrue(view.closed)
 
     def test_ready_frame_reports_engine_and_isolation_facts(self):
@@ -384,7 +414,9 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(frames[1]["error"]["code"], "view_type_mismatch")
 
     def test_requests_before_open_and_unknown_operations_fail_closed(self):
-        _code, frames, _bn = run([{"id": 1, "op": "functions"}, {"id": 2, "op": "bogus"}, "not an object", {"id": 4}])
+        _code, frames, _bn = run(
+            [{"id": 1, "op": "functions"}, {"id": 2, "op": "bogus"}, "not an object", {"id": 4}]
+        )
         self.assertEqual(frames[1]["error"]["code"], "not_open")
         self.assertEqual(frames[2]["error"]["code"], "unknown_operation")
         self.assertEqual(frames[3]["error"]["code"], "invalid_request")
@@ -395,14 +427,26 @@ class ServeTest(unittest.TestCase):
         functions = frames[2]["result"]
         self.assertEqual([f["address"] for f in functions], ["0x1000", "0x2000"])
         main = functions[0]
-        self.assertEqual(main["body"]["ranges"], [{"start": "0x1000", "end": "0x101f"}, {"start": "0x1030", "end": "0x103f"}])
+        self.assertEqual(
+            main["body"]["ranges"],
+            [{"start": "0x1000", "end": "0x101f"}, {"start": "0x1030", "end": "0x103f"}],
+        )
         self.assertEqual(main["body"]["total_bytes"], 48)
         self.assertEqual(main["body"]["span_bytes"], 64)
         self.assertEqual(main["symbol"]["source"], "user_defined")
         self.assertEqual(functions[1]["symbol"]["source"], "default")
 
     def test_function_facets_are_served_only_when_requested(self):
-        facets = ["pseudocode", "assembly", "callers", "callees", "blocks", "locals", "references", "strings_names"]
+        facets = [
+            "pseudocode",
+            "assembly",
+            "callers",
+            "callees",
+            "blocks",
+            "locals",
+            "references",
+            "strings_names",
+        ]
         _code, frames, _bn = run(
             [
                 OPEN,
@@ -418,7 +462,17 @@ class ServeTest(unittest.TestCase):
         self.assertEqual([i["address"] for i in main["assembly"]], ["0x1000", "0x1004"])
         self.assertEqual(main["callees"]["resolved"][0]["target"]["procedure"]["address"], "0x2000")
         self.assertEqual(main["callees"]["unresolved_sites"], ["0x1008"])
-        self.assertEqual(main["locals"], [{"name": "var_8", "type": "int32_t", "source_type": "StackVariableSourceType", "storage": -8}])
+        self.assertEqual(
+            main["locals"],
+            [
+                {
+                    "name": "var_8",
+                    "type": "int32_t",
+                    "source_type": "StackVariableSourceType",
+                    "storage": -8,
+                }
+            ],
+        )
         self.assertEqual(
             [(e["category"], e["target"]) for e in main["outgoing_references"]],
             [("call", "0x2000"), ("data", "0x3000")],
@@ -443,10 +497,30 @@ class ServeTest(unittest.TestCase):
                 {"id": 6, "op": "xrefs", "params": {"address": "2000"}},
             ]
         )
-        self.assertEqual(frames[2]["result"], [{"address": "0x3010", "type": "Utf16String", "encoding": "utf-16", "byte_length": 4, "value": "wide"}])
-        self.assertEqual(frames[3]["result"], {"address": "0x2000", "code": [{"address": "0x1004", "function": "0x1000"}], "data": []})
+        self.assertEqual(
+            frames[2]["result"],
+            [
+                {
+                    "address": "0x3010",
+                    "type": "Utf16String",
+                    "encoding": "utf-16",
+                    "byte_length": 4,
+                    "value": "wide",
+                }
+            ],
+        )
+        self.assertEqual(
+            frames[3]["result"],
+            {
+                "address": "0x2000",
+                "code": [{"address": "0x1004", "function": "0x1000"}],
+                "data": [],
+            },
+        )
         self.assertEqual(frames[4]["result"]["functions"][0]["address"], "0x1000")
-        self.assertEqual(frames[5]["result"], {"address": "0x5000", "in_segment": False, "functions": []})
+        self.assertEqual(
+            frames[5]["result"], {"address": "0x5000", "in_segment": False, "functions": []}
+        )
         self.assertEqual(frames[6]["error"]["code"], "invalid_address")
 
     def test_callees_are_scoped_to_the_selected_function(self):
@@ -465,8 +539,14 @@ class ServeTest(unittest.TestCase):
         main.instructions = [([], 0x1000 + i) for i in range(16)]
         view.get_code_refs_from = lambda address, function: [0x2000]
         view.get_data_refs_from = lambda address: []
-        query = {"op": "function", "id": 2, "params": {"procedure": "main", "facets": ["references"]}}
-        _, frames, _ = run([OPEN, query, {**query, "id": 3, "max_reply_bytes": 6000}], lambda _: view)
+        query = {
+            "op": "function",
+            "id": 2,
+            "params": {"procedure": "main", "facets": ["references"]},
+        }
+        _, frames, _ = run(
+            [OPEN, query, {**query, "id": 3, "max_reply_bytes": 6000}], lambda _: view
+        )
         data = frames[2]["result"]
         self.assertEqual(len(data["reference_functions"]), 2)
         self.assertEqual(len(data["outgoing_references"]), 16)
