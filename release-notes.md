@@ -220,6 +220,7 @@
 * **ci:** exclude cancelled jobs with null runner IDs from elapsed metrics ([#20856](https://github.com/morluto/rea/issues/20856)) ([62b8ad8](https://github.com/morluto/rea/commit/62b8ad877dc0a6ea2e910c1c148b9f2280d36714))
 * **ci:** exclude older branch runs from replacement PR health ([#20807](https://github.com/morluto/rea/issues/20807)) ([97987e8](https://github.com/morluto/rea/commit/97987e89f7580046da0352da715a7b4a1df10827))
 * **ci:** exclude rolled calendar dates from job timing aggregates ([#19429](https://github.com/morluto/rea/issues/19429)) ([feac1d8](https://github.com/morluto/rea/commit/feac1d8dc9ddd68440bdcf6ae5ff5eb090b206a6))
+* **ci:** exclude unassigned cancelled shards from unknown runner cost ([#20935](https://github.com/morluto/rea/issues/20935)) ([594330a](https://github.com/morluto/rea/commit/594330a681e8e68dd4ecfbb7e3d5685191059cb6))
 * **ci:** exclude unassigned jobs from elapsed timing metrics ([#20175](https://github.com/morluto/rea/issues/20175)) ([c9dbba8](https://github.com/morluto/rea/commit/c9dbba823b0857a7ff552e847f5d44724cfb16d8))
 * **ci:** exclude unfinished step timestamps from measured costs ([#19809](https://github.com/morluto/rea/issues/19809)) ([0a7fa91](https://github.com/morluto/rea/commit/0a7fa91ca3fb44a70d20ed4419be12bf00c2748a))
 * **ci:** find failed attempts outside the timing sample ([#20240](https://github.com/morluto/rea/issues/20240)) ([e342065](https://github.com/morluto/rea/commit/e342065b7ccfff90e9f46118dc1689d6cbe5a928))
