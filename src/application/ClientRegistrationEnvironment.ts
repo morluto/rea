@@ -16,6 +16,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import { launchAnalysisSetting } from "../config/analysisSettings.js";
 import {
+  DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
 } from "../domain/analysisResourceLimits.js";
@@ -65,6 +66,14 @@ const TIMEOUT_INPUT_SETTINGS: ReadonlySet<string> = new Set([
   "REA_HOPPER_STARTUP_TIMEOUT_MS",
   "REA_JEB_MCP_TIMEOUT_MS",
 ]);
+
+const isTimeoutInput = (
+  setting: string,
+  environment: Readonly<Record<string, string>>,
+): boolean =>
+  TIMEOUT_INPUT_SETTINGS.has(setting) ||
+  (environment.REA_ANALYSIS_PROVIDER === "binary-ninja-headless" &&
+    setting === "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS");
 
 const environmentSchema = clientConfigurationRecordSchema.transform(
   (values, context) => {
@@ -335,7 +344,7 @@ export const clientRegistrationEnvironmentDetailsWithBudget = async (
         );
   const unresolved = [...details.value.unresolvedSettings].filter(
     (setting) =>
-      TIMEOUT_INPUT_SETTINGS.has(setting) ||
+      isTimeoutInput(setting, runtimeEnvironment) ||
       (timeoutInputs !== undefined &&
         resolveProviderRequestBudget !== undefined &&
         (budgetSettings === undefined || budgetSettings.has(setting))),
@@ -390,6 +399,7 @@ const registrationTimeoutInputs = (
   environment: Readonly<Record<string, string>>,
 ): Pick<
   McpToolTimeoutInputs,
+  | "binaryNinjaStartupTimeoutMs"
   | "ghidraStartupTimeoutMs"
   | "hopperStartupTimeoutMs"
   | "ghidraDecompileTimeoutMs"
@@ -401,6 +411,15 @@ const registrationTimeoutInputs = (
   );
   const jeb = launchAnalysisSetting("jeb.mcp_timeout_ms", environment);
   return {
+    ...(environment.REA_ANALYSIS_PROVIDER === "binary-ninja-headless"
+      ? {
+          binaryNinjaStartupTimeoutMs: admittedTimeout(
+            "binary-ninja-headless.startup_timeout_ms",
+            environment,
+            DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+          ),
+        }
+      : {}),
     ghidraStartupTimeoutMs: admittedTimeout(
       "ghidra.startup_timeout_ms",
       environment,
@@ -441,7 +460,7 @@ const environmentDetails = (
   runtimeEnvironment,
   unresolvedSettings,
   timeoutInputs: [...unresolvedSettings].some((setting) =>
-    TIMEOUT_INPUT_SETTINGS.has(setting),
+    isTimeoutInput(setting, runtimeEnvironment),
   )
     ? undefined
     : {

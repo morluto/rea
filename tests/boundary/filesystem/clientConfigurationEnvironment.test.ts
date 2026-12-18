@@ -39,6 +39,22 @@ it.each([
   {
     platform: "win32",
     env: {
+      rea_analysis_provider: "binary-ninja-headless",
+      rea_binary_ninja_startup_timeout_ms: "810000",
+    },
+    deadline: 930_000,
+  },
+  {
+    platform: "linux",
+    env: {
+      REA_ANALYSIS_PROVIDER: "auto",
+      REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: "810000",
+    },
+    deadline: 450_000,
+  },
+  {
+    platform: "win32",
+    env: {
       rea_analysis_provider: "ghidra",
       rea_ghidra_startup_timeout_ms: "17000",
       rea_ghidra_decompile_timeout_seconds: "420",
@@ -103,6 +119,80 @@ it.each([
     );
     expect(current.servers.rea).toMatchObject({ toolTimeoutMs: deadline });
     expect(current.servers.rea).toHaveProperty("env", env);
+  },
+);
+
+it("writes the selected headless startup budget on first setup and preserves a longer deadline", async () => {
+  const root = await createTestTempDirectory("rea-registration-headless-");
+  const configPath = join(root, "mcp.json");
+  const client = {
+    name: "kimi",
+    registrationProfile: supportedClientRegistrationProfile("kimi"),
+    format: "kimi",
+    configPath,
+  } as const;
+  const environment = {
+    REA_ANALYSIS_PROVIDER: "binary-ninja-headless",
+    REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: "810000",
+  };
+  const configure = () =>
+    configureClientConfiguration(
+      client,
+      environment,
+      staleOwnedCommand,
+      undefined,
+      "linux",
+      {},
+    );
+  expect(await configure()).toMatchObject({ status: "configured" });
+  const read = async () =>
+    JSON.parse(await readFile(configPath, "utf8")) as {
+      mcpServers: { rea: { toolTimeoutMs: number } };
+    };
+  const current = await read();
+  expect(current.mcpServers.rea).toMatchObject({
+    env: environment,
+    startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
+    toolTimeoutMs: 930_000,
+  });
+  current.mcpServers.rea.toolTimeoutMs = 1_000_000;
+  await writeFile(configPath, JSON.stringify(current));
+  await configure();
+  expect((await read()).mcpServers.rea.toolTimeoutMs).toBe(1_000_000);
+});
+
+it.each(["binary-ninja-headless", "auto"])(
+  "derives deadlines for %s only from relevant expressions",
+  async (provider) => {
+    const parsed = expectResultValue(
+      parseClientConfiguration(
+        `- insert:
+    - id: rea-mcp
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        env:
+          REA_ANALYSIS_PROVIDER: ${provider}
+          REA_BINARY_NINJA_STARTUP_TIMEOUT_MS: !!js caller.timeout
+`,
+        "dsh",
+      ),
+    );
+    const details = await clientRegistrationEnvironmentDetailsWithBudget(
+      parsed,
+      undefined,
+      {},
+      "effective",
+      undefined,
+      "linux",
+    );
+    if (provider === "auto") expect(details.ok).toBe(true);
+    else
+      expect(details).toMatchObject({
+        ok: false,
+        error: {
+          settings: [{ setting: "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS" }],
+        },
+      });
   },
 );
 
