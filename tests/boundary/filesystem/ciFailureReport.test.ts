@@ -790,6 +790,130 @@ it.each([
   },
 );
 
+it("keeps all twenty PR comparisons within budget across five main commits", async () => {
+  const outputDirectory = await createTestTempDirectory("rea-ci-proof-budget-");
+  const repository = "owner/rea";
+  const commit = (id: number) => id.toString(16).padStart(40, "0");
+  const calls: string[] = [];
+  const client = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      calls.push(endpoint);
+      if (endpoint.includes("/commits/"))
+        return { sha: endpoint.split("/").at(-1) };
+      if (endpoint.includes("/compare/")) {
+        const ancestor = endpoint.split("/").at(-1)?.split("...")[0];
+        return { status: "ahead", merge_base_commit: { sha: ancestor } };
+      }
+      if (endpoint.includes("/contents/"))
+        return {
+          type: "file",
+          sha:
+            endpoint.includes(sha("b")) || endpoint.includes(commit(5))
+              ? sha("e")
+              : sha("f"),
+        };
+      throw new Error("Unexpected endpoint");
+    },
+  });
+  const report = await reportCiFailures({
+    repository,
+    defaultBranch: "main",
+    outputDirectory,
+    batchManifest: {
+      repository,
+      runs: Array.from({ length: 25 }, (_, i) => ({
+        id: i + 1,
+        runAttempt: 1,
+        workflow: "CI",
+        status: "collected",
+        conclusion: "failure",
+        event: i < 5 ? "push" : "pull_request",
+        headBranch: i < 5 ? "main" : "feature",
+      })),
+    },
+    api: {
+      ...client,
+      async getRun(_repository, id) {
+        return run({
+          id,
+          head_sha: commit(Number(id)),
+          ...(Number(id) <= 5
+            ? { event: "push", head_branch: "main", pull_requests: [] }
+            : {}),
+        });
+      },
+      async getJobs(_repository, id) {
+        return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+      },
+      async getStaticEvidence(_repository, selected) {
+        const source = commit(Number(selected.id));
+        return {
+          context: context(
+            source,
+            undefined,
+            selected.event === "pull_request" ? source : undefined,
+          ),
+          diagnostics: [diagnostic],
+        };
+      },
+    },
+  });
+  expect(report.counts["matching-main-diagnostics"]).toBe(20);
+  expect(calls.filter((path) => path.includes("/compare/"))).toHaveLength(5);
+  expect(calls.filter((path) => path.includes("/commits/"))).toHaveLength(25);
+  expect(calls.filter((path) => path.includes("/contents/"))).toHaveLength(6);
+});
+
+it("retries failed comparisons and separates repositories and ancestry direction", async () => {
+  const calls: string[] = [];
+  const client = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      calls.push(endpoint);
+      if (calls.length === 1) throw new Error("temporary failure");
+      return { status: "ahead", merge_base_commit: { sha: sha("a") } };
+    },
+  });
+  const a = sha("a"),
+    b = sha("b");
+  await expect(client.getAncestry("owner/rea", a, b)).rejects.toThrow(
+    "temporary failure",
+  );
+  await client.getAncestry("owner/rea", a, b);
+  await client.getAncestry("owner/rea", a, b);
+  await client.getAncestry("other/rea", a, b);
+  await client.getAncestry("owner/rea", b, a);
+  expect(calls).toHaveLength(4);
+});
+
+it("retries failed commit reads and isolates the same SHA by repository", async () => {
+  const calls: string[] = [];
+  const client = createGitHubApi({
+    token: "fixture",
+    async apiRequest(_method, endpoint) {
+      calls.push(endpoint);
+      if (calls.length === 1) throw new Error("temporary failure");
+      return { sha: endpoint.startsWith("repos/owner/") ? sha("a") : sha("b") };
+    },
+  });
+  const verify = (repository: string) =>
+    client.verifyExecutionSource(
+      repository,
+      run({ event: "push", repository: { full_name: repository } }),
+      context(sha("a")),
+    );
+  await expect(verify("owner/rea")).rejects.toThrow("temporary failure");
+  await expect(verify("owner/rea")).resolves.toBe(true);
+  await expect(verify("owner/rea")).resolves.toBe(true);
+  await expect(verify("other/rea")).resolves.toBe(false);
+  expect(calls).toEqual(
+    ["owner", "owner", "other"].map(
+      (owner) => `repos/${owner}/rea/commits/${sha("a")}`,
+    ),
+  );
+});
+
 it("proves checkout merge parents in base-then-PR-head order and rejects false identities", async () => {
   const baseSha = sha("b");
   const headSha = sha("a");
@@ -799,15 +923,18 @@ it("proves checkout merge parents in base-then-PR-head order and rejects false i
     repository: { id: 42, full_name: "owner/rea" },
     pull_requests: [{ base: { sha: baseSha, repo: { id: 42 } } }],
   });
-  let parents = [baseSha, headSha];
+  const reversed = sha("d");
   const calls: string[] = [];
   const api = createGitHubApi({
     token: "fixture-token",
     apiRequest: async (_method, endpoint) => {
       calls.push(endpoint);
       return {
-        sha: mergeSha,
-        parents: parents.map((parentSha) => ({ sha: parentSha })),
+        sha: endpoint.endsWith(reversed) ? reversed : mergeSha,
+        parents: (endpoint.endsWith(reversed)
+          ? [headSha, baseSha]
+          : [baseSha, headSha]
+        ).map((parentSha) => ({ sha: parentSha })),
       };
     },
   });
@@ -815,11 +942,22 @@ it("proves checkout merge parents in base-then-PR-head order and rejects false i
   expect(
     await api.verifyExecutionSource("owner/rea", prRun, mergeContext),
   ).toBe(true);
+  const otherBase = run({
+    head_sha: headSha,
+    pull_requests: [
+      { base: { sha: sha("f"), repo: { full_name: "owner/rea" } } },
+    ],
+  });
+  expect(
+    await api.verifyExecutionSource("owner/rea", otherBase, mergeContext),
+  ).toBe(false);
   expect(calls).toEqual([`repos/owner/rea/commits/${mergeSha}`]);
 
-  parents = [headSha, baseSha];
   expect(
-    await api.verifyExecutionSource("owner/rea", prRun, mergeContext),
+    await api.verifyExecutionSource("owner/rea", prRun, {
+      ...mergeContext,
+      sourceSha: reversed,
+    }),
   ).toBe(false);
   expect(
     await api.verifyExecutionSource("owner/rea", prRun, {

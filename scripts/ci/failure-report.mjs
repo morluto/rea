@@ -392,6 +392,8 @@ export function createGitHubApi({
     budget.requests += 1;
     return await apiRequest("GET", endpoint, budget);
   };
+  const comparisons = new Map();
+  const commits = new Map();
   const blobs = new Map();
   const blobAt = (repository, ref, path) => {
     if (safeSha(ref) === null)
@@ -551,13 +553,23 @@ export function createGitHubApi({
       });
     },
     async getAncestry(repository, ancestor, descendant) {
-      const comparison = await request(
-        `repos/${repository}/compare/${safeSha(ancestor)}...${safeSha(descendant)}`,
-      );
-      return {
+      const from = safeSha(ancestor);
+      const to = safeSha(descendant);
+      const endpoint = `repos/${repository}/compare/${from}...${to}`;
+      if (comparisons.has(endpoint)) return { ...comparisons.get(endpoint) };
+      const comparison = await request(endpoint);
+      const result = {
         status: comparison.status,
         mergeBaseSha: safeSha(comparison.merge_base_commit?.sha),
       };
+      if (
+        from &&
+        to &&
+        result.mergeBaseSha &&
+        typeof result.status === "string"
+      )
+        comparisons.set(endpoint, { ...result });
+      return result;
     },
     async verifyExecutionSource(repository, run, context) {
       const sourceSha = safeSha(context.sourceSha);
@@ -571,19 +583,24 @@ export function createGitHubApi({
         (pr === null || context.prHeadSha !== run.head_sha)
       )
         return false;
-      const commit = await request(`repos/${repository}/commits/${sourceSha}`);
-      if (safeSha(commit.sha) !== sourceSha) return false;
+      const endpoint = `repos/${repository}/commits/${sourceSha}`;
+      if (!commits.has(endpoint)) {
+        const commit = await request(endpoint);
+        if (safeSha(commit.sha) !== sourceSha) return false;
+        const parents =
+          Array.isArray(commit.parents) && commit.parents.length === 2
+            ? commit.parents.map((parent) => safeSha(parent?.sha))
+            : [];
+        if (
+          sourceSha !== run.head_sha &&
+          (parents.length !== 2 || parents.includes(null))
+        )
+          return false;
+        commits.set(endpoint, parents);
+      }
       if (sourceSha === run.head_sha) return true;
-      if (
-        pr === null ||
-        !Array.isArray(commit.parents) ||
-        commit.parents.length !== 2
-      )
-        return false;
-      return (
-        safeSha(commit.parents[0]?.sha) === pr &&
-        safeSha(commit.parents[1]?.sha) === run.head_sha
-      );
+      const parents = commits.get(endpoint);
+      return pr !== null && parents[0] === pr && parents[1] === run.head_sha;
     },
     async getBlobIdentity(repository, ancestor, descendant, paths) {
       const result = {};
