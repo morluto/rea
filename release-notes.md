@@ -956,6 +956,7 @@
 * **evidence:** reuse encoded keys during bundle authentication ([#20229](https://github.com/morluto/rea/issues/20229)) ([fb7a366](https://github.com/morluto/rea/commit/fb7a36629126d44db7c078d3f77269e6dacbbabe))
 * **evidence:** reuse encoded property prefixes in canonical JSON ([#20019](https://github.com/morluto/rea/issues/20019)) ([9cb3309](https://github.com/morluto/rea/commit/9cb3309c6ae03bd9ee525cb2e228f79ade8b5bbd))
 * **evidence:** reuse filtered Unknown heads across pages ([#20410](https://github.com/morluto/rea/issues/20410)) ([28fc4ec](https://github.com/morluto/rea/commit/28fc4ec2498a2e79494768b1226e5e08d7a557f6))
+* **evidence:** reuse key order in cooperative JSON digests ([#20744](https://github.com/morluto/rea/issues/20744)) ([6c31a12](https://github.com/morluto/rea/commit/6c31a12abd4ec8c7f4e475e913718941ddce5926))
 * **evidence:** reuse link totals across summary pages ([#20148](https://github.com/morluto/rea/issues/20148)) ([bd98860](https://github.com/morluto/rea/commit/bd988600cf96378b212415f947c70dcc245b4da6))
 * **evidence:** reuse matching key order in canonical JSON streams ([#20738](https://github.com/morluto/rea/issues/20738)) ([16940f7](https://github.com/morluto/rea/commit/16940f7935aab85bf96068ee985e76b885e6666f))
 * **evidence:** reuse property encodings in authentication estimates ([#20447](https://github.com/morluto/rea/issues/20447)) ([6525846](https://github.com/morluto/rea/commit/6525846e119de9500cf61fd3bb0b869cbfb8ec09))
