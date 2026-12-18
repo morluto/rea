@@ -331,5 +331,39 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
         self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
 
 
+class WebsiteUrlWhitespaceChecks(unittest.TestCase):
+    def test_surrounding_url_whitespace_does_not_change_a_site_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "guide.html").write_text('<h1 id="start">Guide</h1>', encoding="utf-8")
+            (site / "index.html").write_text(
+                '<a href=" guide.html ">Guide</a>'
+                '<a href="guide.html#start ">Start</a>'
+                '<a href="missing.html ">Missing</a>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "missing local target" in error or "missing HTML fragment" in error
+            ]
+        self.assertEqual(errors, ["index.html: missing local target: missing.html "])
+
+    def test_surrounding_url_whitespace_does_not_change_a_repository_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Start\n", encoding="utf-8")
+            (root / "website/index.md").write_text(
+                '<a href=" ../docs/guide.md#start ">Guide</a>'
+                '<a href=" ../docs/missing.md ">Missing</a>\n',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/index.md: missing repository target:  ../docs/missing.md ",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
