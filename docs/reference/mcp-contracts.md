@@ -474,9 +474,9 @@ session. Its exact reference is reported in
 supported parent operations, and otherwise an `evidence-json` page of the exact
 record with `retain_page: false`. Follow `coverage.next_offset`; the
 `evidence-json` pages joined in offset order are the complete record. Without a
-continuation, or to keep the complete session, export the session with
-`export_evidence_bundle` to a destination path. Complete bundle exports stream
-canonical JSON into an atomically published file.
+continuation, the response names `export_evidence_bundle` when the session
+tool family is available. Pass a destination path to export the full session.
+Complete bundle exports stream canonical JSON into an atomically published file.
 
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.

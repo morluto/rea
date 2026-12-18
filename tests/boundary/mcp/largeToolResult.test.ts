@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
@@ -46,6 +48,7 @@ import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -404,6 +407,59 @@ describe("oversized Evidence MCP retention", () => {
 });
 
 describe("oversized retained Evidence without an owner view", () => {
+  it.each([
+    ["session,native", "export_evidence_bundle"],
+    ["native", undefined],
+  ] as const)(
+    "offers retained Evidence recovery available to %s",
+    async (families, next) => {
+      const root = await createTestTempDirectory(
+        "rea-scoped-evidence-recovery-",
+      );
+      const path = join(root, "strings.bin");
+      const strings = Array.from(
+        { length: 256 },
+        (_, index) =>
+          "row " + String(index) + ": " + "readable-text ".repeat(32) + "\0",
+      );
+      await writeFile(path, strings.join(""));
+      const { client, session } = await createApplicationMcpHarness({
+        testDelivery: "budgeted",
+        serverOptions: {
+          environment: { REA_MCP_TOOL_FAMILIES: families },
+          delivery: createToolResultDelivery(64 * 1024),
+        },
+      });
+      const refusal = await client.callTool({
+        name: "inspect_file_strings",
+        arguments: { path, encodings: ["utf-8"], detail: "complete" },
+      });
+      const { error } = parseMcpToolError(refusal);
+      expect(error).toMatchObject({ code: "resource_constraint" });
+      const limits = z
+        .object({
+          evidence_reference: z.object({
+            kind: z.literal("retained-evidence"),
+            evidence_id: z.string(),
+          }),
+          next_operation: z.string().optional(),
+          continuation: z.unknown().optional(),
+        })
+        .parse(error.details?.reported_limits);
+      expect(
+        session.evidenceById(limits.evidence_reference.evidence_id),
+      ).toBeDefined();
+      expect(limits.next_operation).toBe(next);
+      expect(limits.continuation).toBeUndefined();
+      if (next !== undefined) {
+        const exported = await client.callTool({
+          name: next,
+          arguments: { path: join(root, "bundle.json") },
+        });
+        expect(exported.isError).not.toBe(true);
+      }
+    },
+  );
   it("pages the parent record when a selected view has no smaller page", () => {
     const parent = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "analyze_javascript_application",
