@@ -2215,7 +2215,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             (assets / "used.js").write_text('t("Next"); t("Previous");')
             (assets / "other.js").write_text('t("Other");')
             page = assets.parent / "index.html"
-            page.write_text('<p>Guide</p><script src="assets/used.js?v=2"></script>')
+            page.write_text('<p>Guide</p><script src="assets/used.js?v=2"></script>'
+                            '<template><template><script src="assets/other.js"></script>'
+                            '</template></template>')
             with patch.object(website_i18n, "Document", wraps=Document) as parse:
                 keys = required_messages(root, page, [])
             self.assertEqual(keys, {("page:index.html", "Guide"), ("runtime", "Next"), ("runtime", "Previous")})
