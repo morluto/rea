@@ -89,8 +89,12 @@ code units, not lines or tokens. Pages reuse the same observation without
 repeating decompilation. Null and empty text remain distinct. With `detail`
 omitted, `procedure_pseudo_code` returns complete Evidence inline when it fits
 the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. Summary delivery requires a retaining
-session and does not reduce the work or memory of decompilation.
+and a summary for larger results when it fits with the delivery facts and
+can be retained. If MCP reports `resource_constraint` with
+`details.reported_limits.agent_budget.next`, pass its `arguments` to
+`inspect_analysis_view` to page the retained record without decompiling
+again. This automatic summary requires a retaining session that offers
+`inspect_analysis_view`. It does not reduce the work or memory of decompilation.
 
 ## Exact CLI selectors
 
@@ -161,7 +165,10 @@ retrieve or export the complete parent Evidence. This allowance has no runtime
 override. With `detail` omitted, `procedure_references` returns complete Evidence
 inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise.
+and can return a retained summary for larger results. If MCP withholds
+that summary, follow `details.reported_limits.agent_budget.next` to page
+the complete record. Reducing the row count of a references view addresses
+the separate projection allowance, not the initial tool reply.
 
 For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
