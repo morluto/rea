@@ -6,8 +6,6 @@ on:
     types: [completed]
     branches: [main]
 
-# Qualification calls ci.yml with actions: read. A nested workflow cannot raise
-# that token, so cache deletion stays in this workflow.
 permissions:
   contents: read
   actions: write
@@ -19,12 +17,6 @@ concurrency:
 jobs:
   retain:
     name: Retain Turbo snapshots and npm download caches
-    # Restrict the triggering-source checkout to same-repository default-branch
-    # CI events. The helper runs from this trusted workflow revision; triggering
-    # source is used only for cache identity and is never executed. Static and
-    # build save snapshots before later lanes finish, so failed or timed-out
-    # runs still retain those snapshots, while queue-superseded cancelled runs
-    # never published caches.
     if: >-
       (github.event.workflow_run.conclusion == 'success' ||
       github.event.workflow_run.conclusion == 'failure' ||
@@ -52,7 +44,6 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           path: triggering-source
           persist-credentials: false
-          # Materialize the hashFiles inputs from the triggering revision.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.npmrc

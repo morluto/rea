@@ -86,7 +86,6 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), {"title": "Release \u2603"})
 
     def test_raw_and_browser_links_resolve_the_same_ref_and_encoded_path(self):
-        # Prefix lookalikes must not win, and tags use the same ref/path split.
         references = {
             "repos/example/project/git/matching-refs/heads/topic": [
                 {"ref": "refs/heads/topic"},
@@ -863,7 +862,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     self.assertEqual(urljoin(base + encoded, picker.attrs["href"]), base + "zh-CN/" + encoded)
 
     def test_language_offer_labels_decorate_only_complete_editions(self):
-        # A missing offer label must never turn a translated page into a fallback.
         site = ROOT / "website/public"
         template = extract_catalogs(ROOT, check=True)
         offer_keys = {("runtime", SUGGESTION_OFFER), ("runtime", SUGGESTION_DISMISS)}

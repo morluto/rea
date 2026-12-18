@@ -1,5 +1,3 @@
-# Only classification labels belong here. Priorities, CI controls and evidence
-# judgments such as "needs fixture" and "false completeness" are maintainer-owned.
 issue_areas:
   "Setup, packaging, or upgrade": "area: setup"
   "Provider or capability discovery": "area: providers"
@@ -42,9 +40,6 @@ pr_scopes:
   server: "area: server"
   setup: "area: setup"
 
-# A trailing slash matches a directory and its descendants. File globs match
-# within one directory level. Generic tests and changelog entries do not
-# identify a product area.
 paths:
   "area: build":
     - ".github/actions/"
@@ -76,8 +71,6 @@ paths:
     - "src/hopperPaths/"
   dependencies: ["package-lock.json"]
 
-# Exact provider scopes or directory names under src/, bridge/ and
-# tests/boundary/{,providers/}. Keep aligned with the repository's label catalog.
 providers:
   - apktool
   - binwalk

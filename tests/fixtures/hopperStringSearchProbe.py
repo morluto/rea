@@ -11,7 +11,7 @@ class Segment:
 
     def __init__(self, start, length, strings):
         self.start, self.length = start, length
-        self.strings = strings  # address -> (display, raw bytes, type, reported length)
+        self.strings = strings
 
     def getStringsList(self):
         return [(display, address) for address, (display, _, _, _) in self.strings.items()]
@@ -59,7 +59,6 @@ def main():
         def require_analysis_complete(self, document, method):
             pass
 
-    # Later segment listed first so ascending order must come from the bridge.
     high = Segment(0x3000, 0x100, {
         0x3040: ascii_entry("needle high"),
         0x3000: ascii_entry("Other"),
@@ -100,7 +99,6 @@ def main():
 
     cases = [("needle", False), ("needle", True), ("Needle", True), ("NEEDLE", False), ("zzz-absent", False), ("Broken", True), ("e", False)]
     results = []
-    # Run the sequence twice: the second pass reuses the document caches.
     for _ in range(2):
         for pattern, case_sensitive in cases:
             actual = bridge["_dispatch"]("search_strings", {"pattern": pattern, "case_sensitive": case_sensitive})
