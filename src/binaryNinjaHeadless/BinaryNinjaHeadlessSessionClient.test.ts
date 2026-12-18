@@ -300,6 +300,9 @@ describe("Binary Ninja headless inventories", () => {
         expect.objectContaining({ value: "main" }),
       ]);
       expect(literal.result).not.toHaveProperty("[0].matched_aliases");
+      expect(literal.limitations).toContainEqual(
+        expect.stringMatching(/search.*short.*full.*raw/iu),
+      );
     } finally {
       expect(await client.close()).toMatchObject({ ok: true });
     }
@@ -419,6 +422,9 @@ describe("Binary Ninja headless function observations", () => {
       );
       const parsed = functionDossierSchema.parse(dossier.result);
       expect(parsed.procedure.signature).toBe("int32_t main()");
+      expect(parsed.limitations).toEqual(
+        expect.arrayContaining([...dossier.limitations]),
+      );
       expect(parsed.procedure.locals).toEqual([
         {
           description: "int32_t var_18",
