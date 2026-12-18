@@ -7,7 +7,10 @@ const pullRequest = z.object({
   body: z.string().nullable(),
   merged_at: z.iso.datetime({ offset: true }).nullable(),
   merge_commit_sha: sha.nullable(),
-  base: z.object({ ref: z.string() }),
+  base: z.object({
+    ref: z.string(),
+    repo: z.object({ full_name: repository }).optional(),
+  }),
   head: z.object({
     ref: z.string(),
     repo: z.object({ full_name: z.string() }).nullable(),
@@ -55,6 +58,8 @@ export async function readMergedReleasePullRequest(run, options) {
     (pr) =>
       pr.merged_at !== null &&
       pr.merge_commit_sha === source &&
+      (pr.base.repo === undefined ||
+        pr.base.repo.full_name.toLowerCase() === repo.toLowerCase()) &&
       pr.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
       pr.head.ref.startsWith("release-please--branches--") &&
       (options.targetBranch === undefined ||

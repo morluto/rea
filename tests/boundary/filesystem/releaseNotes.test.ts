@@ -683,6 +683,18 @@ it("checks the live merged PR and exact Git snapshot before either publication r
     ),
   });
   for (const selector of [[], branchArgs]) {
+    await writeFile(
+      prFile,
+      JSON.stringify({
+        ...pr,
+        base: { ...pr.base, repo: { full_name: "other/rea" } },
+      }),
+    );
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Expected exactly one merged Release Please PR",
+      ),
+    });
     await writeFile(prFile, JSON.stringify({ ...pr, merged_at: "" }));
     await expect(publication(source, ...selector)).rejects.toMatchObject({
       stderr: expect.stringContaining("merged_at"),
