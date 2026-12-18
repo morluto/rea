@@ -220,6 +220,33 @@ describe("parseLuaBytecode refusals", () => {
     });
   });
 
+  it.each(["5.1", "5.2"] as const)(
+    "refuses a %s chunk truncated before its endianness byte as truncated",
+    (version) => {
+      expect(refusal(chunk(version).subarray(0, 6)).failure).toMatchObject({
+        kind: "truncated",
+        format: "lua-bytecode",
+        field: "endianness",
+        offset: 6,
+        extent: { availableBytes: 6, requiredBytes: 7 },
+      });
+    },
+  );
+
+  it.each(["5.1", "5.2"] as const)(
+    "refuses a %s chunk whose endianness byte is neither 0 nor 1 as malformed",
+    (version) => {
+      const bytes = chunk(version);
+      bytes[6] = 2;
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "malformed",
+        format: "lua-bytecode",
+        field: "endianness",
+        offset: 6,
+      });
+    },
+  );
+
   it("records trailing bytes as a limitation", () => {
     const layout = parseLuaBytecode(
       luaBytecodeChunk({
