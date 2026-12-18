@@ -8,6 +8,7 @@ import unittest
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
+from markdown_it import MarkdownIt
 
 from website_agents import prepare_discovery, prepare_markdown
 
@@ -128,6 +129,27 @@ class AgentPublishingChecks(unittest.TestCase):
             for excluded in ("Copy", "Variant", "Menu", "Fin"):
                 self.assertNotIn(excluded, first)
             self.assertIn("Variant", page.with_suffix(".md").read_text())
+
+    def test_markdown_tables_keep_pipes_inside_evidence_cells(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/example/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main>'
+                            '<section class="article-section" id="check"><h2>Check</h2>'
+                            '<table><tr><th>Command</th><th>Result</th></tr>'
+                            '<tr><td><code>ls | sort</code></td><td>Sorted files</td></tr></table>'
+                            '<table><tr><th>Read | write</th></tr><tr><td>Both</td></tr></table>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            soup = BeautifulSoup(page.read_text(), "html.parser")
+            section = json.loads(soup.find(id="section-markdown").string)["check"]
+            parser = MarkdownIt().enable("table")
+            for markdown in (page.with_suffix(".md").read_text(), section):
+                rendered = BeautifulSoup(parser.render(markdown), "html.parser")
+                self.assertEqual([cell.text for cell in rendered.select("th, td")],
+                                 ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
+                self.assertEqual(rendered.select_one("td code").text, "ls | sort")
 
     def test_reference_changes_invalidate_digest_and_yaml_scalars_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
