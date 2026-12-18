@@ -6,6 +6,7 @@ import {
 import {
   jvmMemberInputSchema,
   JvmMemberPage,
+  JvmReferencePage,
 } from "../domain/java/jvmMembers.js";
 import {
   ArtifactReaderFailure,
@@ -23,7 +24,7 @@ export const readJvmMemberPage = (
   signal?: AbortSignal,
 ) =>
   resources.run(async () => {
-    const selection = jvmMemberInputSchema.parse(parameters);
+    const { table, ...selection } = jvmMemberInputSchema.parse(parameters);
     assertArtifactReadActive(signal);
     await assertArtifactSelectedSource(
       target.path,
@@ -47,7 +48,10 @@ export const readJvmMemberPage = (
         target.sha256,
         snapshot.sha256,
       );
-    const page = new JvmMemberPage(selection, target.jvmClass);
+    const page =
+      table === "references"
+        ? new JvmReferencePage({ table, ...selection }, target.jvmClass)
+        : new JvmMemberPage({ table, ...selection }, target.jvmClass);
     if (parseJvmClassMetadata(snapshot.bytes, page) === null)
       throw new ArtifactReaderFailure(
         "unavailable",

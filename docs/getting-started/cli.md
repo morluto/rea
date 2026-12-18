@@ -333,21 +333,27 @@ source-file handling and row-value semantics.
 ## Inspect JVM members
 
 Use a standalone class file, including one extracted from a JAR. These commands
-read the declarations without loading the class or installing a JDK.
+read declarations and symbolic references without loading the class or installing a JDK.
 
 ```bash
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --name read --json
 rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
 ```
 
 Use `--name` alone to find all overloads, or add `--descriptor` to narrow
 the page to an exact signature. Both filters are case-sensitive. Offsets
-count matching declarations. If `filter_coverage.unresolved` is nonzero,
+count matching rows. If `filter_coverage.unresolved` is nonzero,
 omit the filters to examine rows with undecodable text. Each
-row identifies the original declaration by its zero-based index, byte offset
+row identifies the original entry by its zero-based table index, byte offset
 and length in the class file. A null name or descriptor means its modified
 UTF-8 could not be decoded. The constant-pool index remains available.
+
+Select `references` to see which fields, methods and interface methods
+appear in the constant pool. The owner is the class or interface named in
+the reference. REA does not load dependencies or establish whether code
+uses the entry. Duplicate references keep their original pool indexes.
 
 For methods, add `--include-bytecode` to inspect the original code array as
 hex with its file offset, length and SHA-256. A native or abstract method
