@@ -338,7 +338,7 @@ read declarations and symbolic references without loading the class or installin
 ```bash
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
-rea inspect-jvm-members /absolute/path/Example.class --table references --name read --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
 rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
 ```
 
@@ -352,7 +352,9 @@ UTF-8 could not be decoded. The constant-pool index remains available.
 
 Select `references` to see which fields, methods and interface methods
 appear in the constant pool. The owner is the class or interface named in
-the reference. REA does not load dependencies or establish whether code
+the reference. Use `--owner` with its exact internal name to select that
+class or interface alone. Combine it with `--name` or `--descriptor` when
+needed. REA does not load dependencies or establish whether code
 uses the entry. Duplicate references keep their original pool indexes.
 
 For methods, add `--include-bytecode` to inspect the original code array as

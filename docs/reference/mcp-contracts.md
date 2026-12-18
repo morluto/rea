@@ -993,6 +993,12 @@ values. The `owner` is the class or interface the entry names. A reference
 can be unused or repeated. This table does not resolve a dependency or
 identify instructions, call sites or dynamic targets.
 
+On the references table, `owner` filters by the exact symbolic name.
+For example, `{"table":"references","owner":"java/lang/StringBuilder"}`
+selects references to that class. Combine it with `name` and `descriptor`
+for one member. The query compares decoded names exactly. It does not
+search supertypes, convert dotted names or load dependencies.
+
 ## Offline Windows event log records
 
 `inspect_evtx_archive` lists the records of one local Windows Event Log
