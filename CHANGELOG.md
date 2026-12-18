@@ -104,6 +104,10 @@
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
+- Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
+
+- Generate shell completion scripts and show `rea completions --help` without loading unrelated CLI commands.
+
 ### Fixes
 
 - Explain a `trace_javascript_semantics` result without seed matches: name the semantic node retention control that stopped the analyzed graph early, and the numeric value to pass when a literal seed is numeric text such as `"30000"`.
@@ -118,11 +122,19 @@
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
 
+- Report truncated devicetree headers and blobs with their available and required byte counts. [#20929](https://github.com/morluto/rea/pull/20929). Thanks @2SinceJuly.
+
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
+
+- Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
 
 - Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
 
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
+
+- Report incomplete zlib streams in compressed Flash SWF files as truncated. [#20870](https://github.com/morluto/rea/pull/20870). Thanks @2SinceJuly.
+
+- Report truncated bFLT headers with their available and required byte counts once the format is recognized. [#20926](https://github.com/morluto/rea/pull/20926). Thanks @2SinceJuly.
 
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
@@ -189,6 +201,8 @@
 - Keep malformed header lines and their continuations out of the preceding Python wheel metadata field. [#20480](https://github.com/morluto/rea/pull/20480). Thanks @2SinceJuly.
 
 - Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
+
+- Report short U-Boot uImage headers as truncated with the available and required byte counts. [#20892](https://github.com/morluto/rea/pull/20892). Thanks @2SinceJuly.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
@@ -308,6 +322,8 @@
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
 
+- Keep files in desktop state snapshots when a directory path follows a symlink before `..`. [#20889](https://github.com/morluto/rea/pull/20889). Thanks @mvanhorn.
+
 - Speed up inventory and extraction views that filter paths with a single `*` in a segment.
 
 - Speed up desktop task drafts by reusing selector matches when multiple pointers name the same member. [#20603](https://github.com/morluto/rea/pull/20603). Thanks @2SinceJuly.
@@ -387,7 +403,7 @@
 
 - Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
 
-- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
+- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs, filtering them as you type and using native string sorting for the matches.
 
 - Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
 
@@ -475,6 +491,12 @@
 - Build the Windows OpenCode test package once through npm's packaging hook.
 
 - Run installed-package and portable Windows CI checks in parallel.
+
+- Run the Windows compiler and the native capability checks on separate CI runners.
+
+- Overlap independent PowerShell launcher probes during portable Windows verification.
+
+- Reduce file hashing overhead when preparing and verifying the portable Windows bundle.
 
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
 
@@ -577,6 +599,8 @@
 - Reject installed direct packages whose manifest version differs from the lockfile before a source build or cache restore. [#19916](https://github.com/morluto/rea/pull/19916). Thanks @Zarl-prog.
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
+
+- Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
 
@@ -1242,6 +1266,8 @@
 
 - Return focus to the language picker after keyboard dismissal of the website language suggestion. [#20697](https://github.com/morluto/rea/pull/20697). Thanks @Zarl-prog.
 
+- Preserve inline words and explicit line breaks when indexing website guide headings. [#20872](https://github.com/morluto/rea/pull/20872). Thanks @ShuaixinHuang.
+
 - Save the parent Evidence when a source-location page exceeds its CLI byte limit so the page can be retried from the bundle. [#20764](https://github.com/morluto/rea/issues/20764). Thanks @2SinceJuly.
 
 - Preserve `Vary: Accept` on conditional HTML responses for pages with a Markdown sidecar. [#19676](https://github.com/morluto/rea/pull/19676). Thanks @Zarl-prog.
@@ -1331,6 +1357,13 @@
 
 - List modules in PyInstaller archives built with Python 3.15 using bytecode magic 3666. [#20440](https://github.com/morluto/rea/pull/20440).
 - Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
+- Report truncated payloads and trailing bytes in DDS textures using DXGI A4B4G4R4_UNORM. Thanks @mvanhorn.
+
+- Report invalid granule positions on unfinished Ogg OpusTags pages while preserving the vendor and audio data. Thanks @mvanhorn.
+
+- Read binary property lists with the `bplist01` header that CoreFoundation accepts, so such an Info.plist decodes as binary instead of failing as XML. Thanks @mvanhorn.
+
+- Count the printed output, including the `--full-output` envelope, when `--token-count` reports an argument error. Thanks @mvanhorn.
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 

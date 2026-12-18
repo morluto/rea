@@ -1564,8 +1564,6 @@ def _dispatch(method, params):
             _invalidate_pseudocode(document)
         return bool(result) and _name_matches(document, address, name)
     if method == "set_addresses_names":
-        # Validate all destinations before applying any annotation. A malformed
-        # later address must not discard the result of an earlier mutation.
         names = [(key, _address(document, key), _symbol_name(value, "Name for %s" % key)) for key, value in params["names"].items()]
         _validate_name_targets(document, names)
         try:

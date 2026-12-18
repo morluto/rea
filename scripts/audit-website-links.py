@@ -144,10 +144,15 @@ def audit_url(item):
                     return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
                 if data.get("type") == "submodule" or data.get("submodule_git_url"):
                     return dict(result, status="broken", reason="Raw GitHub URL points to a submodule")
-            if target.release_asset is not None and not any(
-                asset["name"] == target.release_asset for asset in data.get("assets", [])
-            ):
-                return dict(result, status="broken", reason="Release asset is missing")
+            if target.release_asset is not None:
+                assets = data.get("assets") if isinstance(data, dict) else None
+                if not isinstance(assets, list):
+                    return dict(result, status="unknown", reason="Missing GitHub release asset inventory")
+                names = [asset.get("name") if isinstance(asset, dict) else None for asset in assets]
+                if target.release_asset not in names:
+                    if not all(isinstance(name, str) and name for name in names):
+                        return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
+                    return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
         request = Request(value.split("#", 1)[0], headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",

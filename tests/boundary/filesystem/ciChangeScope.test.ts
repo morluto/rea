@@ -1453,13 +1453,14 @@ it("retains native Inspector verification on every documented package host", asy
     (step) => step.run === "npm run build:cached",
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
-  expect(windowsSteps[windowsBuild]?.if).toBeUndefined();
-  for (const verifier of [
-    inspector,
-    "node scripts/verify-windows-package.mjs",
+  expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
+  for (const [verifier, suite] of [
+    [inspector, "capabilities"],
+    ["node scripts/verify-windows-package.mjs", "package"],
   ]) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
     expect(step).toBeGreaterThan(windowsBuild);
+    expect(windowsSteps[step]?.if).toBe(`matrix.suite == '${suite}'`);
   }
 });
 

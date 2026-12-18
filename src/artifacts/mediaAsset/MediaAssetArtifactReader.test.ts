@@ -353,6 +353,46 @@ describe("Ogg Opus headers", () => {
     },
   );
 
+  it.each([
+    [-1n, -1n, undefined],
+    [42n, 0n, 47],
+    [-1n, 0n, 330],
+  ] as const)(
+    "checks granules %s and %s on unfinished OpusTags pages",
+    async (first, middle, invalidOffset) => {
+      const tags = opusTagsPacket(Buffer.alloc(280, 0x41), [
+        Buffer.alloc(260, 0x42),
+      ]);
+      const audio = oggPage(4, 960n, Buffer.from([0xfc, 1, 2]), 4);
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          oggPage(0, 0n, opusHeadPacket(), 2),
+          oggPage(1, first, tags.subarray(0, 255), 0),
+          oggPage(2, middle, tags.subarray(255, 510), 1),
+          oggPage(3, 0n, tags.subarray(510), 1),
+          audio,
+        ]),
+      );
+      if (invalidOffset === undefined)
+        expect(result.coverage[0]?.limitations).toEqual([]);
+      else {
+        expectCoverageLimitation(
+          result,
+          "OpusTags granule position must be -1",
+        );
+        expect(result.coverage[0]?.limitations).toEqual([
+          expect.stringContaining(`offset ${String(invalidOffset)}.`),
+        ]);
+      }
+      expect(result.metadata).toMatchObject({
+        vendor: "A".repeat(280),
+        pages_read: 4,
+      });
+      expect(result.contents.get("audio.bin")).toEqual(audio);
+    },
+  );
+
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
     const result = await read("ogg-opus", bytes);

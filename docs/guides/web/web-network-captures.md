@@ -623,8 +623,12 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. Complete detail is the CLI default. A summary requires a bundle so all
-facts and their source closure survive process exit:
+flags. With `detail` omitted, `compare_static_and_observed_endpoints` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+When the CLI summarizes a larger result, its `delivery` metadata explains how
+to recover the complete Evidence. An explicit `--detail summary` requires a
+bundle so all facts and their source closure survive process exit.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \

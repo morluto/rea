@@ -19,7 +19,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, architecture: x64, jdk: JAVA_HOME_21_X64 }
-          # Ubuntu's arm64 image also names its native JDK JAVA_HOME_21_X64.
           - { os: ubuntu-24.04-arm, architecture: arm64, jdk: JAVA_HOME_21_X64 }
           - { os: macos-15, architecture: arm64, jdk: JAVA_HOME_21_arm64 }
           - { os: windows-2025, architecture: x64, jdk: JAVA_HOME_21_X64 }
@@ -114,8 +113,6 @@ jobs:
         run: npm run verify:android
       - name: Verify built-in APK inspection on Windows arm64
         if: inputs.verify_arm && matrix.os == 'windows-11-arm'
-        # The isolated runner has one build writer. test:focused would first
-        # require the x64-only Job Object helper to lock shared build output.
         run: |
           npm run compile
           node scripts/run-exact-tests.mjs run tests/acceptance/apkSignatureViewsCliMcp.test.ts
