@@ -1303,6 +1303,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertNotIn(f"index.html: missing HTML fragment: #{target}", errors)
             self.assertIn("index.html: missing copy target: old link", errors)
 
+    def test_top_navigation_does_not_require_an_explicit_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="#top">Top</a><a href="guide.html#TOP">Guide</a>'
+                '<a href="guide.html#%74op">Encoded</a><a href="guide.html#topic">Topic</a>'
+                '<a href="missing.html#top">Missing</a>'
+            )
+            (site / "guide.html").write_text("<h1>Guide</h1>")
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e or "missing local target" in e], [
+                "index.html: missing HTML fragment: guide.html#topic",
+                "index.html: missing local target: missing.html#top",
+            ])
+
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
