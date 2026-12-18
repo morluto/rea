@@ -1,10 +1,10 @@
 """Check website references, search metadata and the sole production publisher."""
 
 from functools import cache
+from os import SEEK_END
 from pathlib import Path
 import json
 import re
-import struct
 import sys
 import unicodedata
 from urllib.parse import unquote
@@ -16,6 +16,7 @@ from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
 
 LEGACY_ORIGIN = "morluto.github.io"
+PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 SITE_TEXT_URL = re.compile(
     r"https?://(?:rea\.tools|morluto\.github\.io)/[^\s<>\"'`]+", re.IGNORECASE
 )
@@ -317,13 +318,23 @@ def check_search_metadata(site, pages):
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    preview_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1200, 630)
+    from PIL import Image
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
-        elif not image.read_bytes().startswith(preview_header):
-            errors.append("Social preview must be a 1200 × 630 PNG")
+            continue
+        try:
+            with image.open("rb") as stream, Image.open(stream, formats=["PNG"]) as card:
+                if card.size != (1200, 630):
+                    errors.append(f"Social preview must be a 1200 × 630 PNG: {preview}")
+                    continue
+                card.verify()
+                stream.seek(-len(PNG_END_CHUNK), SEEK_END)
+                if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
+                    errors.append(f"Social preview PNG has an invalid end chunk: {preview}")
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+            errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
 
 
