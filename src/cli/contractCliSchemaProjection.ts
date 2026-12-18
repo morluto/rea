@@ -102,7 +102,7 @@ export const jsonTextField = (declared: z.ZodType, flag: string): z.ZodType => {
       : declared;
   const expected =
     core(value) instanceof z.ZodObject ? "a JSON object" : "valid JSON";
-  const decoded = cliJsonText(`${flag} must be ${expected}`).pipe(value);
+  const decoded = cliJsonText(`${flag} must be ${expected}`, value);
   const admitted = admitsOmission(declared) ? decoded.optional() : decoded;
   return declared.description === undefined
     ? admitted

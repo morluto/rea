@@ -112,6 +112,8 @@
 
 - Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
 
+- Report invalid nested JSON options as supplied in CLI field errors. For example, an invalid JAR class name now differs from an omitted name.
+
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
