@@ -180,3 +180,35 @@ await test("hero video follows reduced motion changes after loading", async (t) 
     "pause",
   ]);
 });
+
+await test("showcase progress grows from the reading edge in right-to-left editions", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  for (const [route, direction] of [
+    ["/", "ltr"],
+    ["/ar/", "rtl"],
+    ["/fa/", "rtl"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      const progress = await page.locator(".showcase-progress").evaluate((element) => {
+        const [originX] = getComputedStyle(element).transformOrigin.split(" ");
+        return {
+          direction: document.documentElement.dir || "ltr",
+          originX: parseFloat(originX),
+          width: element.offsetWidth,
+        };
+      });
+      assert.equal(progress.direction, direction);
+      assert.ok(progress.width > 0);
+      const expected = direction === "rtl" ? progress.width : 0;
+      assert.ok(
+        Math.abs(progress.originX - expected) < 1,
+        `${route} origin ${progress.originX} should be ${expected}`,
+      );
+    });
+  }
+});
