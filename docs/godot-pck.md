@@ -13,6 +13,10 @@ Format 1 uses an 84-byte header, no pack or member flags, and absolute member
 offsets in the complete source file, including an embedded executable carrier.
 Its reported flags and file base are zero because those fields are absent.
 Zero-offset removal records remain unsupported; REA does not apply patches.
+A `GDPC` file cut short inside its fixed header (84 bytes for format 1, 96 for
+format 2 and 104 for formats 3 and 4) is reported as a truncated target failure
+with `details.field: "header"`, `details.offset`, `details.available_bytes` and
+`details.required_bytes`, not as a malformed pack.
 
 Inspection retains the original header and directory facts, including engine
 version, flags, declared file count, source paths, offsets and declared MD5.

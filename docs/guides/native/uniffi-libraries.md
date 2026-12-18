@@ -55,5 +55,36 @@ The per-call budgets are:
   for `inspect_native_exports`.
 
 An exhausted budget fails without partial success and names the parameter
-to raise. Mach-O libraries are not supported; inspect their exports with
+to raise.
+
+## Delivery when detail is omitted
+
+`inspect_uniffi_library` uses the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+when you omit `detail`. The CLI returns complete Evidence inline when it fits.
+A larger result can return a summary with `delivery` facts about the budget
+and complete size. The summary keeps the artifact identity, format and
+architecture, coverage, per-namespace counts and namespace total, but omits
+the full objects, methods, functions, checksums and metadata. If the summary
+also exceeds the budget, the CLI returns the delivery facts without the
+summary.
+
+When the CLI retains the complete record, `evidence_bundle.path` gives the
+bundle path and `delivery.next` pages it with `rea inspect-analysis-view`
+without rerunning the analysis. With `--no-retain` or an unavailable cache,
+`delivery.retained` is `"not-retained"`. Follow `delivery.rerun` to request
+the full report inline or save it with a new `--evidence_output` path.
+
+An MCP server that retains Evidence and offers `inspect_analysis_view` can
+return the retained summary and page the complete record with kind
+`evidence-json`. A server without retention returns the complete report when
+`detail` is omitted and refuses explicit summary before scanning.
+
+`--detail complete` / `detail: "complete"` requests the full report inline.
+With `--detail summary`, the CLI requires
+`--evidence_output /absolute/path/engine.evidence.json` to save the complete
+report at a path you choose. MCP's transport limit still applies to complete
+inline delivery.
+
+Mach-O libraries are not supported; inspect their exports with
 `inspect_macho`.

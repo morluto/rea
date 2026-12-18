@@ -97,6 +97,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      apple_test_selection: ${{ steps.plan.outputs.apple_test_selection }}
       apple_suites: ${{ steps.plan.outputs.apple_suites }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -397,12 +398,13 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Run source tests without waiting for build
+        id: source
         timeout-minutes: 13
         run: npm run test:fast -- --reporter=default --reporter=blob
         env:
           VITEST_BLOB_LABEL: source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.source.outcome == 'failure') }}
         with:
           name: vitest-report-source
           overwrite: true
@@ -446,6 +448,7 @@ jobs:
           name: rea-test-runtime
           path: .
       - name: Run complete portable suite with coverage
+        id: full
         if: needs.changes.outputs.tier == 'full'
         run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
@@ -472,6 +475,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Run the tests this pull request affects
+        id: selected
         if: needs.changes.outputs.test_mode == 'selected'
         run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=blob
         env:
@@ -479,7 +483,9 @@ jobs:
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: >-
+          !cancelled() && (success() || steps.full.outcome == 'failure' ||
+          steps.built.outcome == 'failure' || steps.selected.outcome == 'failure')
         with:
           name: vitest-report-built-${{ strategy.job-index }}
           path: .vitest/blob/*
@@ -574,7 +580,7 @@ jobs:
         id: apple-tests
         if: needs.changes.outputs.confirm_apple_tests == 'true'
         env:
-          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.apple_test_selection }}
         run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
       - name: Confirm affected Windows x64 tests
         if: needs.changes.outputs.windows_test_candidates != ''
@@ -760,7 +766,8 @@ jobs:
       - if: needs.changes.outputs.code == 'true' && success()
         run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.inputs.outcome == 'success' && !cancelled()
+        id: report_blobs
+        if: success() && !cancelled()
         with:
           path: .vitest/blob
           pattern: vitest-report-*
@@ -768,7 +775,7 @@ jobs:
       - name: Merge coverage, JUnit, and timing reports
         id: merge
         if: >-
-          !cancelled() && steps.inputs.outcome == 'success' &&
+          success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
@@ -787,7 +794,7 @@ jobs:
       - name: Merge fast-suite JUnit and timing reports
         id: merge-fast
         if: >-
-          !cancelled() && steps.inputs.outcome == 'success' &&
+          success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
         run: >-
           npm exec -- vitest --merge-reports
@@ -808,7 +815,7 @@ jobs:
           merge-multiple: true
       - name: Summarize slowest test files
         id: test-report
-        if: steps.inputs.outcome == 'success' && !cancelled()
+        if: steps.report_blobs.outcome == 'success' && !cancelled()
         env:
           SOURCE_REQUIRED: ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}
           SOURCE_RESULT: ${{ needs.test-source.result }}

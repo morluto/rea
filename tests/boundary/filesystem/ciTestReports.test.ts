@@ -71,6 +71,8 @@ const workflow = async () =>
           steps: stepsSchema,
           env: z.object({ SHARD_RESULT: z.string() }),
         }),
+        "test-source": z.object({ steps: stepsSchema }),
+        "test-shard": z.object({ steps: stepsSchema }),
         build: z.object({ steps: stepsSchema }),
         docs: z.object({ steps: stepsSchema }),
         python: pythonProducerJob,
@@ -288,7 +290,6 @@ it("collects either fast test group while keeping full reports tied to full shar
           const reportContext = {
             ...context,
             success: () => hasReports,
-            steps: { inputs: { outcome: hasReports ? "success" : "failure" } },
           };
           expect(stepConditionValue(download?.if, reportContext)).toBe(
             expected.download,
@@ -301,6 +302,55 @@ it("collects either fast test group while keeping full reports tied to full shar
           );
         }
       }
+    }
+  }
+});
+
+it("skips report downloads and merges when portable report setup fails", async () => {
+  const steps = (await workflow()).test.steps;
+  const reports = steps.filter(
+    (step) =>
+      step.with?.pattern === "vitest-report-*" ||
+      step.run?.includes("--merge-reports") ||
+      step.run?.includes("test:ci:merge"),
+  );
+  expect(reports).toHaveLength(3);
+  for (const tier of ["fast", "full"]) {
+    for (const step of reports) {
+      expect(
+        stepConditionValue(step.if, {
+          needs: { changes: { outputs: { tier } } },
+          success: () => false,
+          cancelled: () => false,
+          steps: { inputs: { outcome: "success" } },
+        }),
+      ).toBe(false);
+    }
+  }
+});
+
+it("uploads reports from failed tests when the test command ran", async () => {
+  const jobs = await workflow();
+  for (const [job, names] of [
+    ["test-source", ["source"]],
+    ["test-shard", ["full", "built", "selected"]],
+  ] as const) {
+    const upload = jobs[job].steps.find((step) =>
+      String(step.with?.name).startsWith("vitest-report-"),
+    );
+    for (const failed of [undefined, ...names]) {
+      expect(
+        stepConditionValue(upload?.if, {
+          success: () => false,
+          cancelled: () => false,
+          steps: Object.fromEntries(
+            names.map((name) => [
+              name,
+              { outcome: name === failed ? "failure" : "skipped" },
+            ]),
+          ),
+        }),
+      ).toBe(failed !== undefined);
     }
   }
 });
@@ -332,7 +382,7 @@ it("requires portable report validation even when the timing report is missing",
         expect(
           stepConditionValue(summary?.if, {
             success: () => outcome === "success",
-            steps: { inputs: { outcome } },
+            steps: { report_blobs: { outcome } },
             cancelled: () => canceled,
             hashFiles: () => (timingReportExists ? "timing-report" : ""),
           }),

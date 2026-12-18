@@ -1877,6 +1877,64 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "faq/index.html"):
                     render(invalid)
 
+    def test_inert_template_content_stays_out_of_language_editions(self):
+        picker = '<details class="language-picker"></details>'
+        inert_picker = '<template><details class="language-picker"></details></template>'
+        with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
+            self.assertEqual(
+                website_i18n.replace_language_markup(
+                    picker + inert_picker, Path("."), "faq/index.html", "en", {"en"}
+                ),
+                "SELECTOR" + inert_picker,
+            )
+            with self.assertRaisesRegex(ValueError, "faq/index.html"):
+                website_i18n.replace_language_markup(
+                    inert_picker, Path("."), "faq/index.html", "en", {"en"}
+                )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            (site / "assets/figures").mkdir(parents=True)
+            (site / "assets/figures/start.svg").write_text("<svg/>")
+            page = site / "guide/index.html"
+            source = (
+                '<html lang="en"><head></head><body>'
+                '<template><video poster="../assets/figures/start.svg"></video></template>'
+                '<video poster="../assets/figures/start.svg"></video>'
+                "</body></html>"
+            )
+            output = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/start.svg"}
+            )
+            self.assertEqual(
+                output,
+                '<html lang="en" data-translation-fallback="true"><head></head><body>'
+                '<template><video poster="../assets/figures/start.svg"></video></template>'
+                '<video poster="../../assets/localized/fr/figures/start.svg"></video>'
+                "</body></html>",
+            )
+            page.write_text(
+                '<template><img src="../assets/figures/start.svg" alt=""></template>'
+            )
+            figure = polib.POEntry(msgctxt="figure:start.svg", msgid="Start")
+            self.assertNotIn(
+                ("figure:start.svg", "Start"),
+                required_messages(root, page, [figure], runtime_labels=[]),
+            )
+            page.write_text(
+                '<html lang="en"><head></head><body>'
+                '<template><main></main></template>'
+                '<details class="language-picker"></details><main>Live</main>'
+                "</body></html>"
+            )
+            with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
+                fallback = website_i18n.render_fallback(
+                    root, page, {"code": "fr", "dir": "ltr"}, {"en"}, {},
+                )
+            self.assertIn("<template><main></main></template>", fallback)
+            self.assertIn('<main><aside class="container translation-notice"', fallback)
+
     def test_language_blocks_only_replace_real_head_comments(self):
         start, end = "<!-- website:languages:start -->", "<!-- website:languages:end -->"
         example = f'<script>const sample = "{start}keep{end}";</script>'
@@ -2412,6 +2470,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
         source = ('<p>Live text</p><template><p>Draft template</p>'
                   '<img alt="Template label" title="Template title">'
                   '<template><p>Nested draft</p></template></template>')
+        self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], ["Live text"])
+        self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
+        messages = {("page:guide", "Live text"): "Texte visible"}
+        self.assertEqual(website_i18n.render_prose(source, "guide", messages),
+                         source.replace("Live text", "Texte visible"))
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory) / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<html><head><title>Guide</title></head><body>' + source + '</body></html>')
+            entries = {entry.msgid for entry in website_i18n.source_catalog(Path(directory))}
+            self.assertIn("Live text", entries)
+            self.assertNotIn("Draft template", entries)
+            self.assertNotIn("Template label", entries)
+
+    def test_self_closing_template_keeps_following_content_inert_for_translation(self):
+        source = ('<p>Live text</p><template/><p>Draft template</p>'
+                  '<img alt="Template label" title="Template title"></template>')
         self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], ["Live text"])
         self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
         messages = {("page:guide", "Live text"): "Texte visible"}

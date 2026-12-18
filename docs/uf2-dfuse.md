@@ -22,11 +22,17 @@ returns a fresh `output_root` containing one raw file per region.
 
 A file is UF2 only when its first 512 bytes are a complete block with all three
 magic numbers: `0x0A324655` and `0x9E5D5157` at the start and `0x0AB16F30` at
-the end. A file is DfuSe only when it begins with `DfuSe` and format version 1
-and ends with a 16-byte DFU 1.1a suffix: `bcdDFU` `0x011A`, the `UFD` signature
-and `bLength` 16. The suffix CRC is not part of recognition. The file name does
-not matter, and a file with only one of the DfuSe markers stays unrecognized.
-The container formats are `uf2` and `dfuse`.
+the end.
+
+A DfuSe file of at least 27 bytes must begin with `DfuSe` and format version 1.
+It must end with a 16-byte DFU 1.1a suffix with `bcdDFU` `0x011A`, the `UFD`
+signature, and `bLength` 16. CRC verification happens during decoding.
+REA also recognizes a file shorter than 27 bytes if it ends immediately after
+the `DfuSe` signature or has version 1 after that signature. Inspection and
+extraction report it as truncated, with the available byte count and the
+27-byte minimum.
+
+Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
 
 ## UF2 regions and metadata
 
