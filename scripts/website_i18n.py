@@ -198,10 +198,17 @@ class Document(HTMLParser):
         self.stack[-1].children.append((self.position(), self.position() + len(data)))
 
     def handle_entityref(self, name):
-        self.handle_data("&" + name + ";")
+        self.record_reference(len(name) + 1)
 
     def handle_charref(self, name):
-        self.handle_data("&#" + name + ";")
+        self.record_reference(len(name) + 2)
+
+    def record_reference(self, length):
+        start = self.position()
+        end = start + length
+        if self.source.startswith(";", end):
+            end += 1
+        self.stack[-1].children.append((start, end))
 
 
 def skipped(node):

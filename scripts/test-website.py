@@ -896,6 +896,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
             parse.assert_called_once_with(source, track_attribute_spans=True)
         self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
 
+    def test_entity_spans_stop_before_the_next_source_character(self):
+        source = "<p>Go &#65! &copy, &#x42<b>now</b> &amp; wait</p>"
+        context, text, slots, *_ = prose_units(source, "guide")[0]
+        self.assertEqual(text, "Go A! ©, B{ph0}now{ph1} & wait")
+        self.assertEqual(slots, {"ph0": "<b>", "ph1": "</b>"})
+        rendered = website_i18n.render_prose(source, "guide", {(context, text): text})
+        self.assertEqual(rendered, "<p>Go A! ©, B<b>now</b> &amp; wait</p>")
+
     def test_translation_keeps_malformed_references_for_the_verifier(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
