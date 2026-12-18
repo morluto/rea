@@ -16,11 +16,15 @@ if [[ "${1:-}" != --verify ]]; then
   pkg_options=(-y -o Dpkg::Options::=--force-confnew)
   pkg update -y
   pkg upgrade "${pkg_options[@]}"
-  pkg install "${pkg_options[@]}" nodejs-lts npm git x11-repo termux-exec
-  pkg install "${pkg_options[@]}" chromium
+  if [[ "${1:-browser}" == jvm ]]; then
+    pkg install "${pkg_options[@]}" nodejs-lts npm git termux-exec
+  else
+    pkg install "${pkg_options[@]}" nodejs-lts npm git x11-repo termux-exec
+    pkg install "${pkg_options[@]}" chromium
+  fi
   # RUN_COMMAND does not start through Termux's login launcher. Re-enter through
   # it after installation so it loads interpreter translation for npm scripts.
-  "$PREFIX/bin/login" "$0" --verify
+  "$PREFIX/bin/login" "$0" --verify "${1:-browser}"
   exit
 fi
 
@@ -42,8 +46,16 @@ npm install --prefix "$report/toolchain" --no-package-lock --ignore-scripts \
 export PATH="$report/toolchain/node_modules/.bin:$PATH"
 node --version
 npm --version
-dpkg-query -W nodejs-lts chromium termux-exec
+dpkg-query -W nodejs-lts termux-exec
 npm ci
 npm run build:termux
+if [[ "${2:-browser}" == jvm ]]; then
+  (cd "$report/jvm" && sha256sum --check SHA256SUMS)
+  node -e 'require("node:assert/strict").equal(process.arch, "x64")'
+  node scripts/verify/termux/jvm.mjs "$report/jvm"
+  echo "PASS Termux JVM class inspection"
+  exit
+fi
+dpkg-query -W chromium
 unset PLAYWRIGHT_BROWSERS_PATH npm_config_playwright_browsers_path npm_package_config_playwright_browsers_path
 node scripts/verify/termux/browser.mjs

@@ -2,6 +2,11 @@ name: Real Termux browser verification
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_jvm:
+        description: Check offline JVM class bytes through CLI and MCP instead of browser capture
+        type: boolean
+        default: false
 
 concurrency:
   group: real-termux-${{ github.ref }}
@@ -42,7 +47,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build and capture a page inside Termux
+      - name: Build and verify the selected workflow inside Termux
+        env:
+          VERIFY_JVM: ${{ inputs.verify_jvm }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 30

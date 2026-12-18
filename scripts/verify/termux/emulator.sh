@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host-side orchestration. Root is used only to stage/read files and send the
-# intent; TermuxService launches all package/build/browser work as the app UID.
+# intent; TermuxService launches all package, build and verification steps as the app UID.
 set -euo pipefail
 
 staging="${RUNNER_TEMP:?}/rea-termux"
@@ -39,6 +39,20 @@ adb shell mkdir -p "$app_home/rea-ci" "$app_home/.termux"
 adb shell "echo allow-external-apps=true > $app_home/.termux/termux.properties"
 adb shell cp /data/local/tmp/rea-in-app.sh "$app_home/rea-ci/in-app.sh"
 adb shell cp /data/local/tmp/rea-source.tar "$app_home/rea-ci/source.tar"
+mode=browser
+if [[ "${VERIFY_JVM:-false}" == true ]]; then
+  mode=jvm
+  mkdir -p "$staging/jvm"
+  for release in 8 21; do
+    mkdir -p "$staging/jvm/$release"
+    "${JAVA_HOME_21_X64:?missing JDK 21}/bin/javac" -proc:none --release "$release" \
+      -d "$staging/jvm/$release" tests/fixtures/jvm/Probe.java
+  done
+  (cd "$staging/jvm" && sha256sum {8,21}/fixtures/Probe.class > SHA256SUMS)
+  adb push "$staging/jvm" /data/local/tmp/rea-jvm
+  adb shell cp -R /data/local/tmp/rea-jvm "$app_home/rea-ci/jvm"
+  adb shell test -f "$app_home/rea-ci/jvm/SHA256SUMS"
+fi
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
 # Reload the external-command policy and wait for Termux to finish launching.
@@ -55,7 +69,7 @@ adb shell am startservice \
   -n com.termux/.app.RunCommandService \
   -a com.termux.RUN_COMMAND \
   --es com.termux.RUN_COMMAND_PATH "$prefix/bin/bash" \
-  --esa com.termux.RUN_COMMAND_ARGUMENTS "-l,$app_home/rea-ci/in-app.sh" \
+  --esa com.termux.RUN_COMMAND_ARGUMENTS "-l,$app_home/rea-ci/in-app.sh,$mode" \
   --es com.termux.RUN_COMMAND_WORKDIR "$app_home" \
   --ez com.termux.RUN_COMMAND_BACKGROUND true
 
@@ -67,6 +81,9 @@ until adb shell test -f "$app_home/rea-ci/status"; do
   fi
   sleep 5
 done
-adb exec-out cat "$app_home/rea-ci/run.log"
+adb exec-out cat "$app_home/rea-ci/run.log" | tee "$staging/diagnostics/termux.log"
 status=$(adb shell cat "$app_home/rea-ci/status" | tr -d '\r')
 [[ "$status" == 0 ]]
+if [[ "$mode" == jvm ]]; then
+  grep -Fx "PASS Termux JVM class inspection" "$staging/diagnostics/termux.log"
+fi
