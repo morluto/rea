@@ -1405,6 +1405,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     base = "https://example.com" + prefix
                     self.assertEqual(urljoin(base + encoded, picker.attrs["href"]), base + "zh-CN/" + encoded)
 
+    def test_picker_lookup_handles_extra_classes_and_reports_ambiguous_pages(self):
+        picker = '<details class="compact language-picker wide"></details>'
+        other = ('<details class="language-picker-example"></details>'
+                 '<details class="compact&nbsp;language-picker"></details>')
+        with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
+            def render(source):
+                return website_i18n.replace_language_markup(source, Path("."), "faq/index.html", "en", {"en"})
+
+            self.assertEqual(render(other + picker), other + "SELECTOR")
+            for invalid in (other, picker + picker):
+                with self.assertRaisesRegex(ValueError, "faq/index.html"):
+                    render(invalid)
+
     def test_language_blocks_only_replace_real_head_comments(self):
         start, end = "<!-- website:languages:start -->", "<!-- website:languages:end -->"
         example = f'<script>const sample = "{start}keep{end}";</script>'
