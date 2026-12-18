@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
+
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Use portable CI for Lua bytecode changes and select macOS when affected tests need it.
