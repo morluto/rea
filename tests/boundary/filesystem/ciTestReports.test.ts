@@ -780,9 +780,11 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
   const shortCircuit = "tests/windows-short-circuit.test.ts";
   const windowsEach = "tests/windows-each.test.ts";
   const windowsFor = "tests/windows-for.test.ts";
+  const windowsNamed = "tests/windows-named-table.test.ts";
   const optionalTables = [
     "tests/windows-empty-table.test.ts",
     "tests/windows-unknown-table.test.ts",
+    "tests/windows-emptied-table.test.ts",
   ] as const;
   const windowsFiles = [
     windows,
@@ -791,6 +793,7 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
     shortCircuit,
     windowsEach,
     windowsFor,
+    windowsNamed,
   ];
   const optional = "tests/optional-suite.test.ts";
   const conditional = "tests/conditional-registration.test.ts";
@@ -833,6 +836,14 @@ it("requires Windows coverage for Windows-only modules inside an unconditional s
       'describe.each(process.platform === "win32" ? [] : ["optional"])',
     ],
     [optionalTables[1], 'suite.for(process.env.OPTIONAL ? ["attached"] : [])'],
+    [
+      windowsNamed,
+      'const cases = ["attached"] as const; const alias = cases; describe.each(alias)',
+    ],
+    [
+      optionalTables[2],
+      'const cases = ["attached"]; cases.length = 0; describe.each(cases)',
+    ],
   ] as const)
     await writeFile(
       join(root, file),

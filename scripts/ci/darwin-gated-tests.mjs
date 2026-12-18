@@ -58,6 +58,15 @@ const directMemberName = (node) =>
     ? node.property.name
     : undefined;
 
+const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
+const unconditionalSuiteModifiers = new Set(["each", "for"]);
+
+const isParameterizedSuite = (callee) =>
+  callee.type === "MemberExpression" &&
+  callee.object.type === "Identifier" &&
+  unconditionalSuiteCallbacks.has(callee.object.name) &&
+  unconditionalSuiteModifiers.has(directMemberName(callee));
+
 const hasReadOnlyArrayReferences = (binding, checked) => {
   if (checked.has(binding)) return true;
   checked.add(binding);
@@ -74,10 +83,14 @@ const hasReadOnlyArrayReferences = (binding, checked) => {
       );
     }
     return (
-      reference.key === "object" &&
-      directMemberName(parent.node) === "includes" &&
-      parent.key === "callee" &&
-      parent.parentPath.isCallExpression()
+      (reference.key === "object" &&
+        directMemberName(parent.node) === "includes" &&
+        parent.key === "callee" &&
+        parent.parentPath.isCallExpression()) ||
+      (reference.listKey === "arguments" &&
+        reference.key === 0 &&
+        parent.isCallExpression() &&
+        isParameterizedSuite(parent.node.callee))
     );
   });
 };
@@ -216,17 +229,23 @@ const hasExplicitCases = (path, aliases) =>
 const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
-const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
-const unconditionalSuiteModifiers = new Set(["each", "for"]);
-
-const hasWindowsSuiteCases = (path) => {
+const hasWindowsSuiteCases = (path, resolving = new Set()) => {
   if (isExpressionWrapper(path))
-    return hasWindowsSuiteCases(path.get("expression"));
+    return hasWindowsSuiteCases(path.get("expression"), resolving);
+  if (path.isIdentifier()) {
+    const init = readOnlyArrayInitializer(path);
+    if (init === undefined || resolving.has(init.node)) return false;
+    resolving.add(init.node);
+    return hasWindowsSuiteCases(init, resolving);
+  }
   if (path.isConditionalExpression()) {
     const condition = evaluate(path.get("test"), "win32");
     return (
       typeof condition === "boolean" &&
-      hasWindowsSuiteCases(path.get(condition ? "consequent" : "alternate"))
+      hasWindowsSuiteCases(
+        path.get(condition ? "consequent" : "alternate"),
+        resolving,
+      )
     );
   }
   return hasExplicitCases(path);
@@ -236,14 +255,7 @@ const isUnconditionalSuiteCallee = (callee) => {
   if (callee.isIdentifier())
     return unconditionalSuiteCallbacks.has(callee.node.name);
   if (!callee.isCallExpression()) return false;
-  const modifier = callee.node.callee;
-  if (
-    modifier.type !== "MemberExpression" ||
-    modifier.object.type !== "Identifier" ||
-    !unconditionalSuiteCallbacks.has(modifier.object.name) ||
-    !unconditionalSuiteModifiers.has(directMemberName(modifier))
-  )
-    return false;
+  if (!isParameterizedSuite(callee.node.callee)) return false;
   const [cases] = callee.get("arguments");
   return cases !== undefined && hasWindowsSuiteCases(cases);
 };
