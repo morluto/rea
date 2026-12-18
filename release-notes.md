@@ -1761,6 +1761,7 @@
 * **browser:** remove an unused worker-test import ([#19627](https://github.com/morluto/rea/issues/19627)) ([3b846cd](https://github.com/morluto/rea/commit/3b846cddfb7ba02906520b9c82f8713639c4331f))
 * **browser:** retain source map cancellation cases across CLI and MCP ([#20121](https://github.com/morluto/rea/issues/20121)) ([22f1f93](https://github.com/morluto/rea/commit/22f1f934a7a83e983a3f24f8399831bb1e163e4e))
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
+* **bundle:** compare relative and absolute path evidence across adapters ([#20733](https://github.com/morluto/rea/issues/20733)) ([e51aa7b](https://github.com/morluto/rea/commit/e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6))
 * **capabilities:** derive the native session tool list from its contract groups ([#10608](https://github.com/morluto/rea/issues/10608)) ([aa975f2](https://github.com/morluto/rea/commit/aa975f2a5a547ebbacefdf0452402834dd66852e))
 * **ci:** align native profile download fixtures with ARM64 ([#20469](https://github.com/morluto/rea/issues/20469)) ([e6f387b](https://github.com/morluto/rea/commit/e6f387bb6b0487b6be59a1e7a6a0b885347600a7))
 * **ci:** check APT provisioning against the job budget ([#19221](https://github.com/morluto/rea/issues/19221)) ([9251b6b](https://github.com/morluto/rea/commit/9251b6bfdc69f4827142e9bcddb2a8ad917644e4))
