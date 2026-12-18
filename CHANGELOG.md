@@ -533,6 +533,8 @@
 
 - Settle pending MCP sends when an owned child exits and preserve pipe errors during explicit close. [#19941](https://github.com/morluto/rea/pull/19941). Thanks @ShuaixinHuang01.
 
+- Speed up MCP resource reads for retained Evidence with long plain text fields.
+
 - Show MCP agents how to retrieve complete retained Evidence in one resource read.
 
 - Measure both MCP Evidence resource response limits with one bounded JSON escape per chunk.
