@@ -3,8 +3,12 @@ import importlib.util
 import io
 import json
 import os
+import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 
 def load_bridge():
@@ -359,6 +363,53 @@ class ReplyBudgetTest(unittest.TestCase):
         )
         self.assertEqual(len(writer.frames), 2)
         self.assertEqual(writer.frames[1]["error"]["code"], "invalid_request")
+
+
+class ApiSelectionTest(unittest.TestCase):
+    def test_import_uses_the_selected_package_even_with_another_installation(self):
+        for selection in ("installed", "missing", "preloaded"):
+            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as root:
+                selected = Path(root, "selected", "python")
+                other = Path(root, "other", "python")
+                other_package = other / "binaryninja"
+                other_package.mkdir(parents=True)
+                marker = other / "imported"
+                (other_package / "__init__.py").write_text(
+                    "from pathlib import Path\nPath(%r).touch()\n" % str(marker),
+                    encoding="utf-8",
+                )
+                if selection != "missing":
+                    package = selected / "binaryninja"
+                    package.mkdir(parents=True)
+                    (package / "__init__.py").write_text(
+                        "class LogLevel: WarningLog = 1\n"
+                        "def disable_default_log(): pass\n"
+                        "def log_to_stderr(level): pass\n",
+                        encoding="utf-8",
+                    )
+                writer = Writer()
+                with (
+                    patch.object(sys, "path", [str(other), *sys.path]),
+                    patch.dict(sys.modules),
+                    patch.object(bridge, "ProtocolWriter", return_value=writer),
+                    patch.object(bridge, "serve", return_value=0) as serve,
+                ):
+                    sys.modules.pop("binaryninja", None)
+                    if selection == "preloaded":
+                        importlib.import_module("binaryninja")
+                        marker.unlink()
+                    code = bridge.main(["bridge.py", "--api-dir", str(selected)])
+                    self.assertFalse(marker.exists(), "an unselected package ran")
+                    if selection == "installed":
+                        self.assertEqual(code, 0, writer.frames)
+                        loaded = serve.call_args.args[0]
+                        self.assertTrue(Path(loaded.__file__).samefile(package / "__init__.py"))
+                    else:
+                        self.assertEqual(code, 3)
+                        serve.assert_not_called()
+                        self.assertEqual(writer.frames[0]["event"], "fatal")
+                        self.assertEqual(writer.frames[0]["code"], "import_failed")
+                        self.assertEqual(writer.frames[0]["api_dir"], str(selected))
 
 
 class ServeTest(unittest.TestCase):

@@ -6,7 +6,7 @@ Choose `binary-ninja-headless` to analyze a local executable from the CLI or REA
 
 - **Binary Ninja with its local Python API** installed locally. REA does not install, update or license it. The adapter was developed against 6.0.10905; the bridge uses the public Python API (`binaryninja.load`, `LinearViewObject.single_function_language_representation`, references, strings and function APIs), which earlier releases may not provide identically.
 - **A license that permits headless use.** Check [Vector 35’s headless requirements](https://docs.binary.ninja/dev/cookbook.html) for your installation. Commercial, Ultimate and Headless licenses support unattended analysis. Free and Personal editions cannot run this provider. Having a GUI MCP server or a Python package on disk does not establish headless access. REA leaves license handling to Binary Ninja.
-- **A Python 3 interpreter** that can load the installed API. On Windows, REA uses the interpreter bundled with Binary Ninja (`plugins\python\python.exe`) when `REA_BINARY_NINJA_PYTHON` is unset. Other hosts must name an interpreter. Vector35's `install_api.py` step is not required: REA passes the installation's `python` directory to the bridge, which adds it to `sys.path`.
+- **A Python 3 interpreter** that can load the installed API. On Windows, REA uses the interpreter bundled with Binary Ninja (`plugins\python\python.exe`) when `REA_BINARY_NINJA_PYTHON` is unset. Other hosts must name an interpreter. Vector35's `install_api.py` step is not required: REA passes the installation's `python` directory to the bridge, which checks the package origin before import. If the package disappears or Python selects a different installation, startup fails before REA opens a target.
 
 ## Configuration
 
