@@ -810,6 +810,7 @@
 * **ci:** overlap independent macOS bundle checks ([#20790](https://github.com/morluto/rea/issues/20790)) ([06cb8ed](https://github.com/morluto/rea/commit/06cb8edfa9226bcf1db20d2d3930b4e77ed9dd0a))
 * **ci:** overlap independent PowerShell input probes ([#20173](https://github.com/morluto/rea/issues/20173)) ([4e0c717](https://github.com/morluto/rea/commit/4e0c717b54b1d6e054b994df4db2521f6b287928))
 * **ci:** read changed paths with pull request labels ([#20520](https://github.com/morluto/rea/issues/20520)) ([55d05be](https://github.com/morluto/rea/commit/55d05be462467c12826925623c4ebd322dafb2f9))
+* **ci:** read packed Python bridges in one archive pass ([#20800](https://github.com/morluto/rea/issues/20800)) ([d7d1811](https://github.com/morluto/rea/commit/d7d1811f0ddb6aebcc700dee5e56360ed59cf24c))
 * **ci:** reduce fast test shard fanout ([#20259](https://github.com/morluto/rea/issues/20259)) ([7b82afc](https://github.com/morluto/rea/commit/7b82afc6c778e334cf6e07d8ccaff4d083f6f578))
 * **ci:** reduce garbage collection during full coverage merges ([#20662](https://github.com/morluto/rea/issues/20662)) ([84f5488](https://github.com/morluto/rea/commit/84f548873248493eb5a3f10054a90f7a013ec951))
 * **ci:** reuse cache when verifying omitted npm dependencies ([#20149](https://github.com/morluto/rea/issues/20149)) ([4ef9423](https://github.com/morluto/rea/commit/4ef942335b823c46a448cbb5e0de2d892a1c7648))
