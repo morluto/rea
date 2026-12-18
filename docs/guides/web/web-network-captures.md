@@ -1202,6 +1202,13 @@ whole-capture admission. A refusal names the exhausted control; increase that
 control and retry the same unchanged capture after cleanup. No completed capture
 Evidence exists for a refused decode.
 
+The decoder has a separate 30,000 ms deadline from process start through
+exit. If `inspect_web_network_capture` reports `deadlineExpired` for
+`capture_timeout_ms`, it returns no partial capture. To allow more time,
+increase `capture_timeout_ms` (CLI `--capture-timeout-ms`) on the next
+inspection. This leaves the byte and nesting limits and the MCP client's
+own deadline unchanged.
+
 Observed decoder memory exhaustion returns `resource_constraint`, with the
 selected capture, applicable limits and retained process diagnostics. Raising
 host memory or `NODE_OPTIONS` does not raise the old-generation heap. Update
