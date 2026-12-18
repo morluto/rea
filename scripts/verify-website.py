@@ -185,11 +185,12 @@ class HtmlReferences(HeadTitleParser):
         return bool(set(re.split(r"[\s,]+", directives)) & {"noindex", "none"})
 
 
-def check_search_metadata(site, pages):
+def check_search_metadata(site, pages, unreadable=()):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
     resolve_target = cache(Path.resolve)
     indexable = set()
+    unreadable_urls = {page_url(site, path) for path in unreadable}
     titles = set()
     previews = {"assets/rea-social-card.png"}
     for path, page in pages.items():
@@ -280,6 +281,8 @@ def check_search_metadata(site, pages):
                 target_path = resolve_target(site / unquote(parsed.path).lstrip("/"))
                 if target_path.is_dir():
                     target_path /= "index.html"
+                if target_path in unreadable:
+                    continue
                 other = pages.get(target_path)
                 if other is None or other.noindex() or other.alternates != page.alternates:
                     errors.append(f"{label}: nonreciprocal or nonindexable hreflang: {target}")
@@ -300,7 +303,8 @@ def check_search_metadata(site, pages):
             entry.tag != f"{namespace}url" for entry in sitemap
         ):
             errors.append("sitemap.xml: needs a sitemap-protocol urlset")
-        if len(urls) != len(set(urls)) or set(urls) != indexable:
+        listed = set(urls)
+        if len(urls) != len(listed) or not indexable <= listed <= (indexable | unreadable_urls):
             errors.append(
                 "sitemap.xml: must contain each indexable page once, using its rea.tools URL"
             )
@@ -361,18 +365,20 @@ def check_site(site):
     site = site.resolve()
     resolve_absolute = cache(Path.resolve)
     pages = {}
+    unreadable = set()
     errors = []
     references = 0
-    html_paths = sorted(site.rglob("*.html"))
-    for path in html_paths:
+    for path in sorted(site.rglob("*.html")):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is None:
+            unreadable.add(path)
             continue
         parser = HtmlReferences()
         parser.feed(source)
         pages[path] = parser
-    if site / "index.html" not in html_paths:
+    index = site / "index.html"
+    if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
     for path, page in pages.items():
@@ -420,7 +426,7 @@ def check_site(site):
             ET.parse(path)
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
-    indexable, metadata_errors = check_search_metadata(site, pages)
+    indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 

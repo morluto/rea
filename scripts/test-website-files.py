@@ -56,5 +56,39 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
         self.assertIn("website/public/guide.html: missing repository target", errors[1])
 
 
+    def test_unreadable_pages_leave_indexing_and_reciprocity_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "fr").mkdir()
+            (site / "fr/index.html").write_bytes(b"<p>\xff</p>")
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<link rel="alternate" hreflang="en" href="https://rea.tools/">'
+                '<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/">'
+                '<link rel="alternate" hreflang="de" href="https://rea.tools/de/">'
+                '</head><body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            sitemap = site / "sitemap.xml"
+
+            def check(routes):
+                sitemap.write_text(
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                    + "".join(f"<url><loc>https://rea.tools/{route}</loc></url>" for route in routes)
+                    + "</urlset>",
+                    encoding="utf-8",
+                )
+                errors = VERIFY.check_site(site)[3]
+                self.assertTrue(any("fr/index.html: cannot read file" in error for error in errors), errors)
+                self.assertFalse(any("nonreciprocal" in error and "/fr/" in error for error in errors), errors)
+                self.assertTrue(any("nonreciprocal" in error and "/de/" in error for error in errors), errors)
+                return any("sitemap.xml: must contain each indexable page" in error for error in errors)
+
+            for routes, invalid in ((["", "fr/"], False), ([""], False),
+                                    (["fr/"], True), (["", "fr/", "fr/"], True), (["", "de/"], True)):
+                with self.subTest(routes=routes):
+                    self.assertEqual(check(routes), invalid)
+
+
 if __name__ == "__main__":
     unittest.main()
