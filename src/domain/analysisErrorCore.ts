@@ -223,7 +223,7 @@ export const fixedCeilingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   ceiling: FixedAllowance,
-  options?: AnalysisErrorOptions,
+  options?: AnalysisErrorOptions & { readonly requestSent?: boolean },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(operation, resource, reason, null, {
     ...options,

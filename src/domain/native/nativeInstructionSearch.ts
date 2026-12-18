@@ -180,7 +180,9 @@ export const instructionSearchResultSchema = z
         .int()
         .nonnegative()
         .max(Number.MAX_SAFE_INTEGER)
-        .describe("Analyzed instructions examined on this page."),
+        .describe(
+          "Analyzed instructions examined on this page, including rows that did not match.",
+        ),
       first: z
         .string()
         .nullable()
@@ -191,13 +193,24 @@ export const instructionSearchResultSchema = z
         .describe("Last instruction examined on this page."),
     }),
     budget: z.strictObject({
-      setting: z.literal(INSTRUCTION_SEARCH_BUDGET_SETTING),
-      max_instructions: z.int().positive().max(Number.MAX_SAFE_INTEGER),
+      setting: z
+        .string()
+        .min(1)
+        .describe(
+          "Provider-owned instruction-search budget setting; Ghidra reports ghidra.instruction_search_max_instructions.",
+        ),
+      max_instructions: z
+        .int()
+        .positive()
+        .max(Number.MAX_SAFE_INTEGER)
+        .describe(
+          "The match limit a page enforces; the scan may examine more rows than it returns (prefix matches and the lookahead past the limit are examined but not returned).",
+        ),
     }),
     truncated: z
       .boolean()
       .describe(
-        "The page stopped because it examined max_instructions instructions; continue with next_cursor or raise the setting.",
+        "The page stopped at its budget before the scope was exhausted; continue with next_cursor or raise the setting.",
       ),
     complete: z
       .boolean()
@@ -217,16 +230,16 @@ export const instructionSearchResultSchema = z
         code: "custom",
         message: "A truncated instruction search cannot be complete",
       });
-    if (value.searched.instructions > value.budget.max_instructions)
-      context.addIssue({
-        code: "custom",
-        message: "Instruction search examined more than its budget",
-      });
     if (value.matches.length > value.searched.instructions)
       context.addIssue({
         code: "custom",
         message:
           "Instruction search reported more matches than examined instructions",
+      });
+    if (value.matches.length > value.budget.max_instructions)
+      context.addIssue({
+        code: "custom",
+        message: "Instruction search reported more matches than the page limit",
       });
     if (
       (value.searched.first === null) !== (value.searched.instructions === 0) ||

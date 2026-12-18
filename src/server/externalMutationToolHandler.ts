@@ -59,6 +59,9 @@ export type ExternalMutation<Input = unknown> =
         signal: AbortSignal,
       ) => Promise<Result<MutationValue, AnalysisError>>;
       readonly retryCleanup: () => Promise<Result<null, AnalysisError>>;
+      readonly onCancelledRetained?: (
+        retained: Readonly<Record<string, string>>,
+      ) => Promise<AnalysisError | undefined>;
     }
   | {
       readonly kind: "owned-cleanup";
@@ -105,6 +108,7 @@ export const createExternalMutationToolHandler =
         undefined,
         mutation.retryCleanup,
         (value) => value.retained ?? {},
+        mutation.onCancelledRetained,
       );
       return changed.ok
         ? server.delivery.toCallToolResult(ok(changed.value.value), contract)

@@ -343,6 +343,8 @@ const ARGV_SATISFYING_RULES: Readonly<
   "cluster-artifacts": { member: ["left.json", "right.json"] },
   "annotate-native-function": { name: "renamed" },
   "search-bytes": { pattern: "41 ??" },
+  "inspect-with-rafind2": { pattern: "41 ??" },
+  "execute-rahash2": { path: "/tmp/program" },
   "search-instructions": { scalar: "0x2a" },
   "cutter-command": { sessionId: "00000000-0000-4000-8000-000000000001" },
   "inspect-native-data-type": { type: "/struct" },
