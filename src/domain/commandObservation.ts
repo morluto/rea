@@ -10,9 +10,11 @@ export const commandRefusalSchema = z
         "wrong_argument_count",
         "invalid_statement",
         "parse_failure",
+        "open_failure",
+        "invalid_pattern",
       ])
       .describe(
-        "unknown_command: the named command does not exist. wrong_argument_count: the named command received the wrong number of arguments. invalid_statement: the provider could not execute a statement. parse_failure: the provider could not parse the input.",
+        "unknown_command: the named command does not exist. wrong_argument_count: the named command received the wrong number of arguments. invalid_statement: the provider could not execute a statement. parse_failure: the provider could not parse the input. open_failure: the provider could not open its target and searched nothing. invalid_pattern: the provider could not compile the requested pattern and searched nothing.",
       ),
     command: z
       .string()
@@ -53,6 +55,26 @@ export const commandObservationSchema = z.strictObject({
     .regex(/^[a-f0-9]{64}$/u)
     .nullable(),
   artifact_changed: z.boolean().nullable(),
+  path_b_sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .exactOptional()
+    .describe(
+      "The pre-run SHA-256 of the second comparison operand (path_b); present only when the request selected one.",
+    ),
+  path_b_sha256_after: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .nullable()
+    .exactOptional()
+    .describe(
+      "The post-run SHA-256 of path_b; null when the recheck did not run or failed, which leaves path_b_changed unknown.",
+    ),
+  path_b_changed: z
+    .boolean()
+    .nullable()
+    .exactOptional()
+    .describe("Whether path_b changed across the call; null when unknown."),
 });
 
 export const gdbOutputLimitSchema = z.strictObject({
