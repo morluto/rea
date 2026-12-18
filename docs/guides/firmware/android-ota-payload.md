@@ -87,8 +87,11 @@ and signature size limits apply only when those regions fit in the file. A
 payload cut inside the 24-byte header or before the declared manifest ends
 returns `unsupported_target` with `details.failure_kind` `truncated`,
 `details.offset` and `details.field` (`header` at 0, or `manifest` at 24),
-and `details.available_bytes` and `details.required_bytes`; an operation
-blob cut short names `data` at the operation's data offset.
+and `details.available_bytes` and `details.required_bytes`. If the manifest
+shows that operation bytes end beyond the payload, inventory reports unknown
+coverage and marks the affected partition unavailable for extraction. A short
+operation read during domain reconstruction carries a `data` extent relative
+to the payload blob.
 
 ## Bounded work
 
