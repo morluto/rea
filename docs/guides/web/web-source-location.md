@@ -122,10 +122,30 @@ are made.
 Summary delivery is useful for large point answers. Complete output can answer
 a small-map task with fewer calls.
 
-With `detail` omitted, `trace_web_source_location` returns complete Evidence
-inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Complete delivery includes raw map text and embedded source content. Select
+`trace_web_source_location` is an agent-budget operation. With `detail`
+omitted, the CLI and MCP return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and retain the complete Evidence and return its summary otherwise. Complete
+delivery includes raw map text and embedded source content.
+
+On the CLI, an over-budget omitted-detail call saves the complete record in the
+private retained-evidence cache and exits successfully with top-level `summary`,
+`evidence_bundle` and `delivery` fields. `delivery.budget_bytes`,
+`delivery.complete_bytes` and `delivery.retained` explain the substitution.
+When `delivery.next` is present, pass its arguments to
+`rea inspect-analysis-view` to page the saved record. `--detail complete`
+requests the complete inline record, while `--no-retain` prevents the automatic
+cache write. `--detail summary --evidence_output PATH` saves the complete
+bundle at an explicit path, as described below.
+
+On MCP, an omitted-detail call that exceeds the agent result budget can return
+the retained summary with `delivery` metadata instead of the complete result.
+When the summary is withheld, the `resource_constraint` error reports the
+recovery at `details.reported_limits.agent_budget.next`. Explicit
+`detail: "complete"` requests complete inline delivery, and explicit
+`detail: "summary"` keeps the complete Evidence and returns the summary.
+
+Select
 `detail: "summary"` in MCP, or `--detail summary` with
 `--evidence_output /analysis/source-point.json` in CLI, to retain the same complete
 Evidence and return body-free point metadata. Summary includes source/map/manifest
