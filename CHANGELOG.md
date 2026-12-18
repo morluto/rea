@@ -142,6 +142,8 @@
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
+- Keep published pages in the sitemap when a template contains draft metadata, and share the active head indexing policy with verification. [#21073](https://github.com/morluto/rea/pull/21073). Thanks @ShuaixinHuang.
+
 - Report OpenJDK 8 native thread creation failures as retryable capacity errors. [#20885](https://github.com/morluto/rea/pull/20885). Thanks @mvanhorn.
 
 - Preserve links when a website label contains an HTML attribute example. [#20919](https://github.com/morluto/rea/pull/20919). Thanks @ShuaixinHuang.

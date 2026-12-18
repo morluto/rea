@@ -485,6 +485,45 @@ class WebsiteSearchChecks(unittest.TestCase):
                 errors = VERIFY.check_search_metadata(site, {})[1]
                 self.assertTrue(any("rea-social-card.png" in e for e in errors))
 
+    def test_sitemap_and_verifier_use_active_head_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            guide = site / "guide.html"
+            draft = site / "draft.html"
+            template_draft = site / "template-draft.html"
+            path_data = {
+                guide: '<template><template><title>Sample</title></template>'
+                       '<meta name="robots" content="noindex"><link rel="canonical" href="/sample">'
+                       '</template><title>Guide &amp; Help</title>'
+                       '<link rel="canonical" href="https://rea.tools/guide.html">',
+                draft: '<title>Using <br/> <MARK>HTML</MARK> <template> &amp; examples</title>'
+                       '<meta name="robots" content="noindex">',
+                template_draft: '<template><textarea><template> &amp; text</textarea>'
+                                '<iframe><template></iframe></template>'
+                                '<title>Template draft</title><meta name="robots" content="noindex">',
+            }
+            pages = {}
+            for path, head in path_data.items():
+                source = f'<html lang="en"><head>{head}</head><body><h1>Page</h1></body></html>'
+                path.write_text(source)
+                parser = VERIFY.HtmlReferences()
+                parser.feed(source)
+                pages[path] = parser
+            self.assertEqual(pages[guide].titles, ["Guide & Help"])
+            self.assertEqual(pages[guide].canonicals, ["https://rea.tools/guide.html"])
+            self.assertEqual(pages[draft].titles, ["Using <br/> <MARK>HTML</MARK> <template> & examples"])
+            self.assertTrue(pages[draft].noindex)
+            self.assertTrue(pages[template_draft].noindex)
+            self.assertIn("<template> & text", pages[template_draft].text)
+
+            PREPARE.prepare_sitemap(site)
+            sitemap = ET.parse(site / "sitemap.xml")
+            urls = {node.text for node in sitemap.findall(".//{*}loc")}
+            indexable, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertEqual(indexable, 1)
+            self.assertEqual(urls, {"https://rea.tools/guide.html"})
+            self.assertFalse(any("sitemap.xml:" in error for error in errors))
+
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1896,7 +1935,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 page = VERIFY.HtmlReferences()
                 page.feed(source)
                 self.assertFalse(page.translation_fallback)
-                self.assertFalse(page.noindex())
+                self.assertFalse(page.noindex)
                 pages[path] = page
             PREPARE.prepare_sitemap(site)
             self.assertEqual(VERIFY.check_search_metadata(site, pages), (2, []))
@@ -2072,7 +2111,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             fallback = VERIFY.HtmlReferences()
             fallback.feed((site / "zh-CN/faq/index.html").read_text())
             self.assertTrue(fallback.translation_fallback)
-            self.assertTrue(fallback.noindex())
+            self.assertTrue(fallback.noindex)
             self.assertEqual(fallback.lang, "en")
             self.assertNotIn("https://rea.tools/zh-CN/faq/", (site / "sitemap.xml").read_text())
             self.assertNotIn('hreflang="zh-CN"', (site / "faq/index.html").read_text())
@@ -2426,7 +2465,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     if code != "en" and not parser.translation_fallback:
                         self.assertEqual(parser.direction, language["dir"])
                     if parser.translation_fallback:
-                        self.assertTrue(parser.noindex())
+                        self.assertTrue(parser.noindex)
                         self.assertNotIn(code, parser.alternates)
                     else:
                         self.assertEqual(parser.alternates[code], WEBSITE.page_url(site, path))
