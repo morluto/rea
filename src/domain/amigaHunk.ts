@@ -226,6 +226,7 @@ const loadHeaderDecision = (
   let at = 4;
   let used = 0;
   for (;;) {
+    if (at + 4 > fileSize) return { state: "recognized" };
     const count = spanPastPrefix(prefix, fileSize, at + 4);
     if (count?.state !== "recognized") return count;
     const nlongs = readWord(prefix, at);
@@ -235,10 +236,12 @@ const loadHeaderDecision = (
     const nameBytes = admittedNameBytes(nlongs, used);
     if (nameBytes === undefined) return undefined;
     used += nameBytes;
+    if (at + nameBytes > fileSize) return { state: "recognized" };
     const name = spanPastPrefix(prefix, fileSize, at + nameBytes);
     if (name?.state !== "recognized") return name;
     at += nameBytes;
   }
+  if (at + 12 > fileSize) return { state: "recognized" };
   const table = spanPastPrefix(prefix, fileSize, at + 12);
   if (table?.state !== "recognized") return table;
   const tableSize = readWord(prefix, at);
@@ -255,6 +258,7 @@ const objectUnitDecision = (
   prefix: Uint8Array,
   fileSize: number,
 ): AmigaHunkPrefixDecision | undefined => {
+  if (8 > fileSize) return { state: "recognized" };
   const count = spanPastPrefix(prefix, fileSize, 8);
   if (count?.state !== "recognized") return count;
   const nlongs = readWord(prefix, 4);
@@ -263,6 +267,8 @@ const objectUnitDecision = (
   if (nameBytes === undefined) return undefined;
   const nameEnd = 8 + nameBytes;
   if (nameEnd === fileSize) return spanPastPrefix(prefix, fileSize, nameEnd);
+  if (nameEnd > fileSize) return { state: "recognized" };
+  if (nameEnd + 4 > fileSize) return { state: "recognized" };
   const named = spanPastPrefix(prefix, fileSize, nameEnd + 4);
   if (named?.state !== "recognized") return named;
   const block = readWord(prefix, nameEnd);

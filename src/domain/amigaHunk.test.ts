@@ -110,7 +110,8 @@ it("recognizes load and object files from header structure", () => {
   expect(hasAmigaHunkMagic(load)).toBe(true);
   const object = amigaObjectFile([{ name: "obj.o", hunks: [] }]);
   expect(hasAmigaHunkMagic(object, object.length)).toBe(true);
-  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf3]))).toBe(false);
+  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf3]))).toBe(true);
+  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xe7]))).toBe(true);
   expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf2]))).toBe(false);
   expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03]))).toBe(false);
 });
