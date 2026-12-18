@@ -6,6 +6,7 @@ import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.
 import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
 const truncatedElfHeader: TargetFailureCase = {
@@ -105,10 +106,46 @@ const overlappingSlices: TargetFailureCase = {
   identity: true,
 };
 
+const shortFdtHeader: TargetFailureCase = {
+  name: "fdt-header-cut-short",
+  kind: "truncated",
+  bytes: () => devicetreeFixture().subarray(0, 32),
+  facts: {
+    format: "devicetree",
+    field: "header",
+    available_bytes: 32,
+    required_bytes: 40,
+  },
+  identity: true,
+};
+
+const fdtTotalsizePastEof = (): Buffer => {
+  const bytes = devicetreeFixture();
+  return bytes.subarray(0, bytes.length - 16);
+};
+
 export default targetFailureReaders([
+  {
+    operation: "inspect_devicetree",
+    cases: [
+      { ...truncatedElfHeader, kind: "truncated" },
+      shortFdtHeader,
+      {
+        name: "fdt-totalsize-past-eof",
+        kind: "truncated",
+        bytes: fdtTotalsizePastEof,
+        facts: {
+          format: "devicetree",
+          field: "totalsize",
+          available_bytes: devicetreeFixture().length - 16,
+          required_bytes: devicetreeFixture().length,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
     "inspect_python_pyc",
-    "inspect_devicetree",
     "inspect_native_exports",
     "inspect_binary_hardening",
   ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
