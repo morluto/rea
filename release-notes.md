@@ -1706,6 +1706,7 @@
 
 ### Tests
 
+* **adapters:** mark the remaining CLI and MCP suites as distinct adapters ([#20767](https://github.com/morluto/rea/issues/20767)) ([afd8303](https://github.com/morluto/rea/commit/afd830313d96aece02f28491072532cf2d82ea0f))
 * **adb:** bind snapshot cleanup fixtures to runtime ownership ([#4741](https://github.com/morluto/rea/issues/4741)) ([0c4d3bc](https://github.com/morluto/rea/commit/0c4d3bc2301e895ee925084d7cf1af752a929312))
 * **analysis-view:** reuse artifact inventory fixture manifests ([#18817](https://github.com/morluto/rea/issues/18817)) ([267626b](https://github.com/morluto/rea/commit/267626be70e0773ca1e66bca4f401a39c7711a3b))
 * **analysis-view:** reuse the Android component page helper ([#18795](https://github.com/morluto/rea/issues/18795)) ([dc26281](https://github.com/morluto/rea/commit/dc262813a7ce33e5b94a5932f5afae3ee3344c8c))
