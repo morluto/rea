@@ -462,7 +462,11 @@ def check_site(site):
             elif target in pages:
                 anchor = url.fragment.partition(":~:")[0]
                 identifier = unquote(anchor)
-                if identifier and identifier not in pages[target].ids and identifier not in pages[target].named_anchors:
+                if (
+                    identifier and identifier.lower() != "top"
+                    and identifier not in pages[target].ids
+                    and identifier not in pages[target].named_anchors
+                ):
                     errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
