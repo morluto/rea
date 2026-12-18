@@ -955,13 +955,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (root / "docs").mkdir()
             (root / "docs/read me.md").write_text("# Read")
             base = "https://raw.githubusercontent.com/morluto/rea/"
-            links = ["main/docs/read%20me.md?raw=true#example", "refs/heads/main/docs/gone.txt",
-                     "main/docs", "release/docs/other.txt", "main/../outside.txt"]
-            (root / "website/guide.md").write_text("\n".join(f"[file]({base}{link})" for link in links))
-            errors = VERIFY.check_repository_links(root)
-            self.assertEqual(len(errors), 3)
-            for index in (1, 2, 4):
-                self.assertTrue(any(base + links[index] in error for error in errors))
+            accepted = ["main/docs/read%20me.md?raw=true#example", "release/docs/other.txt"]
+            rejected = [
+                "refs/heads/main/docs/gone.txt", "main/docs", "main/../outside.txt",
+                "main/docs/read%20me.md/", "refs/heads/main/", "main",
+            ]
+            (root / "website/guide.md").write_text(
+                "\n".join(f"[file]({base}{link})" for link in accepted + rejected)
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository file: {base}{link}" for link in rejected
+            ])
 
     def test_repository_root_links_preserve_fragments_and_containment(self):
         with tempfile.TemporaryDirectory() as directory:
