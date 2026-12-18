@@ -33,6 +33,32 @@ Use the occurrence IDs from inventory to select individual files. Symbol and
 name tables remain archive metadata. A thin archive can be inventoried, and
 extraction refuses it because its members refer to files outside the archive.
 
+## Delivery
+
+`inspect_artifact` and `extract_artifact` are agent-budget operations. With
+`detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). Larger results include `delivery` information and
+a summary when the summary fits. The summary leaves out occurrence IDs and
+the list of written files. Check `delivery.retained` to see whether the
+complete Evidence was saved. When `delivery.next` is present, use it to page
+the saved result with `rea inspect-analysis-view`. To save the complete
+result in a bundle, pass `--detail summary --evidence_output PATH`. To
+return it all inline, pass `--detail complete`. Extraction writes the
+selected files before returning. If the CLI cannot save enough Evidence to
+recover an over-budget extraction result, it returns the complete record
+inline so the written files remain accounted for.
+
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+returns a summary above the budget; other sessions receive complete Evidence
+within the transport limit. If the summary is withheld, the
+`resource_constraint` error carries the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
+complete Evidence and returns its summary. `detail: "complete"` requests
+inline Evidence. Page retained inventory with `inspect_analysis_view` kind
+`inventory`, selecting exact paths or IDs, path globs, fields and size order;
+page the written-file list with kind `artifact-extraction`.
+
 A malformed or truncated member leaves earlier observations available with
 unknown coverage. Blank or malformed permissions remain unknown, including
 whether a member is executable.
