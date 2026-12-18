@@ -1,4 +1,4 @@
-import { matchesMagic, readUint16At, readUint32At } from "./binaryContainer.js";
+import { matchesMagic, readUint32At } from "./binaryContainer.js";
 
 /**
  * Leading signatures of media and GPU-cache containers with public headers:
@@ -12,10 +12,24 @@ export const OGG_CAPTURE = Buffer.from("OggS", "latin1");
 export const OPUS_HEAD = Buffer.from("OpusHead", "latin1");
 export const RIFF_MAGIC = Buffer.from("RIFF", "latin1");
 export const WAVE_MAGIC = Buffer.from("WAVE", "latin1");
+const RIFF_FMT_MAGIC = Buffer.from("fmt ", "latin1");
 export const BINK2_MAGIC = Buffer.from("KB2", "latin1");
 export const WAVE_FORMAT_XMA2 = 0x166;
+const XMA2_TAG_BYTES = Uint8Array.of(
+  WAVE_FORMAT_XMA2 & 0xff,
+  WAVE_FORMAT_XMA2 >>> 8,
+);
 export const VK_PIPELINE_CACHE_HEADER_VERSION_ONE = 1;
 export const VK_PIPELINE_CACHE_HEADER_SIZE = 32;
+
+const matchesAvailable = (
+  bytes: Uint8Array,
+  offset: number,
+  expected: Uint8Array,
+): boolean =>
+  bytes
+    .subarray(offset, offset + expected.length)
+    .every((byte, index) => byte === expected[index]);
 
 export const hasOggOpusHeader = (
   prefix: Uint8Array,
@@ -46,20 +60,19 @@ export const hasOggOpusHeader = (
   );
 };
 
-const RIFF_XMA2_SIGNATURE_BYTES = 22;
-export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
+export const hasRiffXma2Header = (
+  prefix: Uint8Array,
+  fileSize: number = prefix.length,
+): boolean => {
   if (!matchesMagic(prefix, RIFF_MAGIC)) return false;
-  if (prefix.length < RIFF_XMA2_SIGNATURE_BYTES) return false;
-  if (!matchesMagic(prefix.subarray(8), WAVE_MAGIC)) return false;
-  if (
-    prefix[12] !== 0x66 ||
-    prefix[13] !== 0x6d ||
-    prefix[14] !== 0x74 ||
-    prefix[15] !== 0x20
-  )
-    return false;
+  const atFileEnd = prefix.length >= fileSize;
+  if (!matchesAvailable(prefix, 8, WAVE_MAGIC)) return false;
+  if (prefix.length < 12) return atFileEnd;
+  if (!matchesAvailable(prefix, 12, RIFF_FMT_MAGIC)) return false;
+  if (prefix.length < 20) return atFileEnd;
   if (readUint32At(prefix, 16, true) < 16) return false;
-  return readUint16At(prefix, 20, true) === WAVE_FORMAT_XMA2;
+  if (!matchesAvailable(prefix, 20, XMA2_TAG_BYTES)) return false;
+  return prefix.length >= 22 || atFileEnd;
 };
 
 export const hasBink2Header = (prefix: Uint8Array): boolean => {

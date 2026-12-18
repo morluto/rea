@@ -153,6 +153,31 @@ describe("media asset recognition", () => {
     );
   });
 
+  it("claims a RIFF magic-only header and resolves the file as riff-xma2", async () => {
+    const bytes = Buffer.from("RIFF", "latin1");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format: "riff-xma2",
+    });
+    const path = await write("magic-only.riff", bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "riff-xma2" },
+    });
+  });
+
+  it("reports a RIFF magic-only header as truncated", async () => {
+    const bytes = Buffer.from("RIFF", "latin1");
+    await expect(read("riff-xma2", bytes)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "riff-xma2",
+        offset: 0,
+        extent: { availableBytes: 4, requiredBytes: 12 },
+      },
+    });
+  });
+
   it("does not claim a plain PCM WAVE as XMA2", () => {
     const bytes = riffXma2Fixture();
     bytes.writeUInt16LE(1, 20);
