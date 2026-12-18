@@ -153,6 +153,7 @@ const TARGETS: TargetFixtures = {
   },
   fit: { ...archive, format: "fit" },
   "windows-prefetch": { ...archive, format: "windows-prefetch" },
+  flatbuffer: { ...archive, format: "flatbuffer" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },

@@ -63,6 +63,7 @@ import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
+import { flatBufferFixture } from "./flatbuffer/flatbuffer.fixture.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
 
@@ -182,6 +183,16 @@ it("recognizes a Prefetch header and its MAM container by signature", () => {
     expect(recognize(bytes)).toMatchObject(
       recognizedFormat("windows-prefetch"),
     );
+});
+
+it("recognizes a FlatBuffer container from its root table structure", () => {
+  expect(recognize(flatBufferFixture({ identifier: "TFL3" }))).toMatchObject(
+    recognizedFormat("flatbuffer"),
+  );
+  expect(recognize(flatBufferFixture())).toMatchObject(
+    recognizedFormat("flatbuffer"),
+  );
+  expect(recognize(Buffer.from("not a flat buffer at all"))).toBeUndefined();
 });
 
 it("refuses an odd or implausible Nintendo 64 image and still names an oversized one", () => {
