@@ -98,6 +98,8 @@
 
 ### Changes
 
+- Reduce work when suggesting corrections for unknown CLI commands and client names.
+
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
@@ -385,7 +387,7 @@
 
 - Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
 
-- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
+- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs, filtering them as you type and using native string sorting for the matches.
 
 - Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
 
@@ -458,7 +460,7 @@
 
 - Run native provenance and dyld environment verification concurrently in the macOS bundle check.
 
-- Verify both packaged Python bridges in one archive pass.
+- Verify both packaged Python bridges in one process without decompressing the archive again for each file.
 - Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
