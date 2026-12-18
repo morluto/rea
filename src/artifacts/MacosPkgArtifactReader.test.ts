@@ -79,6 +79,7 @@ import {
 import {
   CPIO_ODC_HEADER_BYTES,
   detectPayloadCompression,
+  inventoryCompressedArchive,
   parseCpioOdcPrefix,
 } from "./macosPkg/CpioOdc.js";
 
@@ -303,6 +304,57 @@ it("preserves a completed group before an ambiguous empty ._ file on a reused in
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
   expect(contents.get("._a2")).toBeNull();
   expect(contents.get("b1")?.toString()).toBe("B");
+});
+
+it.each([
+  ["a gzip header cut after its magic", Buffer.from([0x1f, 0x8b])],
+  [
+    "a gzip stream cut before its trailer",
+    gzipCpio([
+      { name: "file", mode: 0o100644, data: Buffer.from("x") },
+    ]).subarray(0, 20),
+  ],
+] as const)("reports %s as a truncated gzip payload", (_name, bytes) => {
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a corrupt gzip payload malformed", () => {
+  const bytes = Buffer.from(gzipCpio([{ name: "file", mode: 0o100644 }]));
+  bytes[2] = 0;
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("reports a Payload cut inside its gzip header as a gzip-inflate refusal", async () => {
+  const { reader, coverage } = await entriesOf(
+    buildXar({
+      files: [{ path: "Payload", bytes: Buffer.from([0x1f, 0x8b]) }],
+    }),
+    "short-gzip-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "gzip-inflate",
+        path: "Payload",
+        message: expect.stringContaining("truncated"),
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  } finally {
+    await reader.close();
+  }
 });
 
 it("recognizes only the exact odc magic at the start of a raw payload", () => {

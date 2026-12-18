@@ -233,6 +233,7 @@ const refusalFromParse = (
     if (field === "header") code = "truncated-header";
     else if (field === "toc" || field === "toc_length_compressed")
       code = "toc-past-eof";
+    else if (field === "gzip") code = "gzip-inflate";
     else if (cpioField) code = "cpio-malformed";
     else code = "heap-out-of-bounds";
   } else if (field === "extracted-size") code = "extracted-size-mismatch";
