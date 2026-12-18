@@ -1227,6 +1227,33 @@ it.each([
   },
 );
 
+it("keeps PR CI health uncertain when the only PR association is malformed", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    return {
+      total_count: 1,
+      workflow_runs: [
+        run({
+          id: 77,
+          run_attempt: 1,
+          head_branch: "feature-62",
+          head_sha: headSha,
+          status: "completed",
+          conclusion: "failure",
+          created_at: "2026-10-13T22:00:00Z",
+          pull_requests: [null as unknown as { number?: number }],
+        }),
+      ],
+    };
+  });
+  expect(report.scan.workflowRunInventoryComplete).toBe(true);
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_identity_ambiguous",
+    runs: [{ id: 77, identityBasis: "ambiguous_head_identity" }],
+  });
+});
+
 it.each([
   [100, 1, true, false],
   [100, 1, false, true],

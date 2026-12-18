@@ -316,10 +316,10 @@ function classifyPullRequests(snapshot) {
   };
   for (const [index, run] of runs.items.entries()) {
     if (run.event !== "pull_request") continue;
-    const links = run.pull_requests;
-    if (Array.isArray(links) && links.length > 0) {
-      for (const number of new Set(links.map((link) => link?.number)))
-        append(byNumber, number, index);
+    const links = Array.isArray(run.pull_requests) ? run.pull_requests : [];
+    const numbers = usableAssociationNumbers(links);
+    if (numbers.length > 0) {
+      for (const number of numbers) append(byNumber, number, index);
     } else if (
       typeof run.head_branch === "string" &&
       typeof run.head_repository?.id === "number"
@@ -540,6 +540,21 @@ export function matchRunToPullRequest({
   return { kind: "none" };
 }
 
+const associationNumber = (item) =>
+  typeof item === "object" &&
+  item !== null &&
+  !Array.isArray(item) &&
+  Number.isSafeInteger(item.number) &&
+  item.number > 0
+    ? item.number
+    : null;
+
+const usableAssociationNumbers = (associations) => [
+  ...new Set(
+    associations.map(associationNumber).filter((number) => number !== null),
+  ),
+];
+
 function matchExplicitPullAssociation(run, pull) {
   const associations = Array.isArray(run.pull_requests)
     ? run.pull_requests
@@ -553,8 +568,17 @@ function matchExplicitPullAssociation(run, pull) {
       return "other";
     return "absent";
   }
+  if (usableAssociationNumbers(associations).length === 0) {
+    if (!sameHeadRepositoryAndRef(run, pull)) return "other";
+    if (
+      parseGitHubTimestamp(run.created_at) <
+      parseGitHubTimestamp(pull.createdAt)
+    )
+      return "other";
+    return "ambiguous";
+  }
   const matchingNumber = associations.filter(
-    (item) => item?.number === pull.number,
+    (item) => associationNumber(item) === pull.number,
   );
   if (matchingNumber.length === 0) return "other";
   if (matchingNumber.length > 1) return "ambiguous";
