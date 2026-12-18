@@ -1,5 +1,9 @@
 import { stripTypeScriptTypes } from "node:module";
-import { callOpenAfterTypeArguments, tokenize } from "./source-tokens.mjs";
+import {
+  afterTypeArguments,
+  callOpenAfterTypeArguments,
+  tokenize,
+} from "./source-tokens.mjs";
 import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
 
 // Skips files that never name Client. Comments between `new`, `Client` and
@@ -106,28 +110,18 @@ const callNamesValidator = (source, tokens, open) => {
   return false;
 };
 
-const parenthesizedClientOpen = (tokens, index) => {
-  if (
-    !isPunct(tokens[index + 1], "(") ||
-    tokens[index + 2]?.kind !== "id" ||
-    tokens[index + 2].text !== "Client"
-  )
+const clientCallOpen = (tokens, start) => {
+  let identifier = start;
+  while (isPunct(tokens[identifier], "(")) identifier += 1;
+  if (tokens[identifier]?.kind !== "id" || tokens[identifier].text !== "Client")
     return undefined;
-  let at = index + 3;
-  if (isPunct(tokens[at], "<")) {
-    let depth = 1;
+  let at = identifier + 1;
+  for (let opening = start; opening < identifier; opening += 1) {
+    at = afterTypeArguments(tokens, at);
+    if (!isPunct(tokens[at], ")")) return undefined;
     at += 1;
-    while (at < tokens.length && depth > 0) {
-      const token = tokens[at];
-      if (token.kind === "punct") {
-        if (token.text === "<") depth += 1;
-        if (token.text === ">") depth -= 1;
-      }
-      at += 1;
-    }
   }
-  if (!isPunct(tokens[at], ")")) return undefined;
-  return callOpenAfterTypeArguments(tokens, at + 1);
+  return callOpenAfterTypeArguments(tokens, at);
 };
 
 export const countDefaultValidationClients = (content) => {
@@ -136,11 +130,7 @@ export const countDefaultValidationClients = (content) => {
   let count = 0;
   for (let index = 0; index + 2 < tokens.length; index += 1) {
     if (tokens[index].kind !== "id" || tokens[index].text !== "new") continue;
-    const directOpen =
-      tokens[index + 1].kind === "id" && tokens[index + 1].text === "Client"
-        ? callOpenAfterTypeArguments(tokens, index + 2)
-        : undefined;
-    const open = directOpen ?? parenthesizedClientOpen(tokens, index);
+    const open = clientCallOpen(tokens, index + 1);
     if (open !== undefined && !callNamesValidator(content, tokens, open))
       count += 1;
   }

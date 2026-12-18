@@ -13,6 +13,10 @@ export interface SourceComment {
   readonly end: number;
 }
 export function isMemberAccess(token: SourceToken | undefined): boolean;
+export function afterTypeArguments(
+  tokens: readonly SourceToken[],
+  start: number,
+): number;
 export function callOpenAfterTypeArguments(
   tokens: readonly SourceToken[],
   start: number,
