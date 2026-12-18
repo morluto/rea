@@ -116,6 +116,8 @@
 
 ### Changes
 
+- Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
+
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
