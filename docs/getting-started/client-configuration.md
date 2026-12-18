@@ -1153,6 +1153,14 @@ Git repository. A same-named server there overrides the user entry, and doctor
 reports the workspace file. Run `rea uninstall --project DIR` to remove REA's
 row from the workspace file in `DIR`.
 
+REA can inspect and remove an existing Amp workspace entry, but
+`rea mcp add --agent amp --no-global` cannot create one. Including Amp in a
+project-only request rejects the entire selection with
+`AMP_PROJECT_SCOPE_UNSUPPORTED` before any client settings change. Keep
+`--no-global` and omit `--agent amp` to register the other project clients.
+If you want a user-wide Amp registration, run `rea mcp add --agent amp`
+separately.
+
 Amp's managed settings, `amp.mcpPermissions` and workspace-server approval can
 block a server. Doctor reports workspace approval as unknown. Run
 `amp mcp doctor rea` from the project to check approval and startup. When a
