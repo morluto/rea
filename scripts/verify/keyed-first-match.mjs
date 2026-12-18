@@ -1,8 +1,11 @@
 import { tokenize } from "./source-tokens.mjs";
 
 const KEY = String.raw`(?:name|type|cmd|command|tag)`;
-const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*=>\s*(?:\1\??\.${KEY}\s*===|[\w$?.]+\s*===\s*\1\??\.${KEY}(?![\w$?.]))`;
-const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*=>\s*(?:\1\s*===|[\w$?.]+\s*===\s*\1(?![\w$?.]))`;
+const RIGHT_KEY_BOUNDARY = String.raw`(?![\w$]|\s*(?:\?\.|[.([+*/%<>-]|(?:in|instanceof)\b))`;
+const compareKey = (key) =>
+  String.raw`(?:${key}\s*===|[\w$?.]+\s*===\s*${key}${RIGHT_KEY_BOUNDARY})`;
+const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*=>\s*${compareKey(String.raw`\1\??\.${KEY}`)}`;
+const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*=>\s*${compareKey(String.raw`\1`)}`;
 const FIND = String.raw`\.find(?:Last)?\(\s*`;
 const FILTER = String.raw`\.filter\(\s*`;
 
