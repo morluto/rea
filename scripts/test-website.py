@@ -414,6 +414,109 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 class WebsiteSearchChecks(unittest.TestCase):
     """Use authored pages and temporary fixtures to check the publishing boundary."""
 
+    def test_head_start_is_implied_by_metadata_before_body(self):
+        head = (
+            '<title>Guide</title>'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = (
+                '<!doctype html><html lang="en">' + head
+                + '<body><main><h1>Guide</h1></main></body></html>'
+            )
+            page.write_text(source, encoding="utf-8")
+            metadata = WEBSITE.PageMetadata()
+            metadata.feed(source)
+            self.assertEqual(metadata.titles, ["Guide"])
+            self.assertEqual(metadata.head_end_offset(source), source.index("<body>"))
+
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            before_body, marker, script = result.partition("<body>")
+            self.assertTrue(marker)
+            _, marker, script = before_body.partition('<script type="application/ld+json">')
+            self.assertTrue(marker)
+            payload = json.loads(script.split("</script>", 1)[0])
+            self.assertEqual(payload["@type"], "WebPage")
+            self.assertEqual(payload["inLanguage"], "en")
+            self.assertEqual(payload["name"], "Guide")
+
+            body_only = '<!doctype html><html lang="en"><body><meta property="og:title" content="Body"></body></html>'
+            metadata = WEBSITE.PageMetadata()
+            metadata.feed(body_only)
+            self.assertIsNone(metadata.head_end_offset(body_only))
+
+    def test_body_text_closes_an_implied_head(self):
+        head = (
+            '<title>Guide</title><style>body{margin:0}</style>'
+            '<script>window.guide = true;</script>'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+        )
+        source = (
+            '<html lang="en">' + head + 'Visible body'
+            '<meta property="og:title" content="Body title">'
+            '<meta name="robots" content="noindex">'
+            '<main><h1>Guide</h1></main></html>'
+        )
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.head_end_offset(source), source.index('Visible body'))
+        self.assertEqual(metadata.properties['og:title'], ['Guide'])
+        self.assertFalse(metadata.noindex)
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(source, encoding="utf-8")
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            before_body, marker, _ = result.partition("Visible body")
+            self.assertTrue(marker)
+            _, marker, script = before_body.partition('<script type="application/ld+json">')
+            self.assertTrue(marker)
+            payload = json.loads(script.split("</script>", 1)[0])
+            self.assertEqual(payload["name"], "Guide")
+
+    def test_leading_utf8_mark_preserves_explicit_and_implied_head_offsets(self):
+        for opening, boundary in (("<head>", "</head>"), ("", "<body>")):
+            with self.subTest(opening=opening):
+                closing = "</head>" if opening else ""
+                source = (
+                    "\ufeff<!doctype html><html>" + opening + "<title>Guide</title>"
+                    + closing + "<body><p>Visible body</p></body></html>"
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(source)
+                self.assertEqual(metadata.titles, ["Guide"])
+                self.assertEqual(metadata.head_end_offset(source), source.index(boundary))
+
+    def test_template_can_imply_head_while_its_metadata_stays_inert(self):
+        for opening in ("<template>", "<template/>"):
+            with self.subTest(opening=opening), tempfile.TemporaryDirectory() as directory:
+                source = (
+                    '<html lang="en">' + opening + '<meta property="og:image" content="draft.png">'
+                    '</template><body><main><h1>Guide</h1></main></body></html>'
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(source)
+                self.assertEqual(metadata.head_end_offset(source), source.index('<body>'))
+                self.assertNotIn('og:image', metadata.properties)
+                site = Path(directory)
+                page = site / "index.html"
+                page.write_text(source, encoding="utf-8")
+                PREPARE.prepare_search_images(site)
+                self.assertEqual(page.read_text(encoding="utf-8"), source)
+
     def test_breadcrumb_uses_visible_trail_instead_of_hidden_variant(self):
         url = "https://rea.tools/guide/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
@@ -516,15 +619,20 @@ class WebsiteSearchChecks(unittest.TestCase):
                 page.parent.mkdir(parents=True)
                 page.write_text(f'<html lang="en"><head><meta property="OG:Image" content="card.png">'
                                 f'<meta property="og:URL" content="https://rea.tools/{route}/">'
-                                '<meta property="OG:TITLE" content="Guide"><meta property="og:type" content="website">'
-                                '<meta name="Twitter:Card" content="summary"></head></html>')
+                                '<meta property="OG:TITLE" content="Guide &amp; reference">'
+                                '<meta property="og:type" content="website">'
+                                '<meta name="Twitter:Card" content="summary">'
+                                '<template/><meta property="og:image" content="draft.png">'
+                                '<meta name="twitter:card" content="draft"></template></head></html>')
             PREPARE.prepare_search_images(site)
             PREPARE.prepare_redirects(site)
             data = BeautifulSoup(page.read_text(), "html.parser").find(type="application/ld+json")
             self.assertEqual(json.loads(data.string)["primaryImageOfPage"], "card.png")
             alias = BeautifulSoup((site / "environments/index.html").read_text(), "html.parser")
-            self.assertEqual(alias.find(property="OG:TITLE")["content"], "Guide")
+            self.assertEqual(alias.find(property="OG:TITLE")["content"], "Guide & reference")
             self.assertEqual(alias.find("meta", attrs={"name": "Twitter:Card"})["content"], "summary")
+            self.assertEqual([tag["content"] for tag in alias.select('meta[property="og:image" i]')], ["card.png"])
+            self.assertEqual([tag["content"] for tag in alias.select('meta[name="twitter:card" i]')], ["summary"])
 
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):

@@ -10,7 +10,10 @@ from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from website import HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import (
+    HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
+    head_meta_keys, indexable_pages, page_url, write_download_member,
+)
 from website_agents import prepare_discovery, prepare_markdown
 
 
@@ -194,30 +197,46 @@ def breadcrumb_list(source, url):
     }
 
 
-def parsed_page_head(source):
-    from bs4 import BeautifulSoup
+class SharingHeadParser(HeadTitleParser):
+    """Collect the active metadata used by search images and redirect pages."""
 
-    parser = HeadTitleParser()
-    parser.feed(source)
-    end = parser.head_end_offset(source)
-    return end, BeautifulSoup(source[:end], "html.parser")
+    def __init__(self, source):
+        super().__init__()
+        self.lang = None
+        self.meta_tags = []
+        self.feed(source)
+
+    def handle_starttag(self, tag, attrs):
+        if (
+            tag == "html" and self.lang is None and self.head_end_position is None
+            and not self.body_started and not self.template_depth
+        ):
+            self.lang = dict(attrs).get("lang") or ""
+        super().handle_starttag(tag, attrs)
+
+    def handle_head_tag(self, tag, attrs):
+        if tag == "meta":
+            attributes = {name: value or "" for name, value in attrs}
+            name, property_key = head_meta_keys(attributes)
+            if property_key.startswith("og:") or name.startswith("twitter:"):
+                self.meta_tags.append((property_key, attributes))
 
 
 def prepare_search_images(site):
     for path in site.rglob("*.html"):
         source = path.read_text(encoding="utf-8")
-        end, head = parsed_page_head(source)
+        head = SharingHeadParser(source)
+        end = head.head_end_offset(source)
         if end is None:
             continue
-        fields = {tag["property"].lower(): tag["content"] for tag in head.select("meta[property][content]")}
+        fields = {key: attrs["content"] for key, attrs in head.meta_tags if "content" in attrs}
         if "og:image" not in fields:
             continue
         missing = [
             key for key in ("og:image", "og:url", "og:title", "og:type")
             if not fields.get(key, "").strip()
         ]
-        html = head.html
-        lang = html.get("lang") if html is not None else None
+        lang = head.lang
         if not lang or not lang.strip():
             missing.append("<html lang>")
         needs_description = fields.get("og:type") == "article" or fields.get("og:url") == f"{SITE_ORIGIN}/"
@@ -251,18 +270,21 @@ def prepare_search_images(site):
 
 def prepare_redirects(site):
     """Publish permanent Cloudflare redirects and equivalent static Pages links."""
+    from bs4 import BeautifulSoup
+
     redirects = site / "_redirects"
     if redirects.exists() or redirects.is_symlink():
         raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
     rules = []
     pages = {}
+    serializer = BeautifulSoup("", "html.parser")
     for alias, (target, title) in REDIRECT_ROUTES.items():
         rules.extend(f"/{alias}{suffix} /{target}/ 301" for suffix in ("", "/"))
         directory = site / alias
         if directory.exists() or directory.is_symlink():
             raise FileExistsError(f"Cannot replace existing redirect directory: {directory}")
-        _, destination = parsed_page_head((site / target / "index.html").read_text(encoding="utf-8"))
-        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:" i], meta[name^="twitter:" i]'))
+        destination = SharingHeadParser((site / target / "index.html").read_text(encoding="utf-8"))
+        sharing = "\n".join(str(serializer.new_tag("meta", attrs=attrs)) for _, attrs in destination.meta_tags)
         pages[directory] = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
             f'<title>{title}</title><meta name="robots" content="noindex">\n'

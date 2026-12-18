@@ -245,6 +245,7 @@ def link_relations(attributes):
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
+    HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "script", "style", "template"}
     TEXT_WITH_ENTITIES = ("title", "textarea")
     CDATA_CONTENT_ELEMENTS = (
         *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
@@ -254,6 +255,7 @@ class HeadTitleParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.in_head = False
+        self.body_started = False
         self.template_depth = 0
         self.in_title = False
         self.titles = []
@@ -262,14 +264,16 @@ class HeadTitleParser(HTMLParser):
         self.html_end_position = None
 
     def handle_starttag(self, tag, attrs):
+        if not self.template_depth:
+            if tag == "head" or tag in self.HEAD_CONTENT:
+                if not self.body_started and self.head_end_position is None:
+                    self.in_head = True
+            elif tag != "html" and not self.body_started:
+                self._start_body()
         if tag == "template":
             self.template_depth += 1
         if self.template_depth:
             return
-        if tag == "head":
-            self.in_head = True
-        if tag in ("body", "frameset"):
-            self._close_head()
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
@@ -284,6 +288,10 @@ class HeadTitleParser(HTMLParser):
 
     def handle_head_tag(self, tag, attrs):
         pass
+
+    def _start_body(self):
+        self._close_head()
+        self.body_started = True
 
     def _close_head(self):
         if self.in_head and self.head_end_position is None:
@@ -307,10 +315,14 @@ class HeadTitleParser(HTMLParser):
     def handle_data(self, data):
         if self.template_depth:
             return
+        if data.startswith("\ufeff") and self.getpos() == (1, 0):
+            data = data[1:]
         if self.cdata_elem in self.TEXT_WITH_ENTITIES:
             data = unescape(data)
         if self.in_title:
             self.titles[-1] += data
+        elif not self.body_started and self.cdata_elem is None and data.strip(" \t\r\n\f"):
+            self._start_body()
         self.handle_page_text(data)
 
     def handle_page_text(self, data):
