@@ -811,6 +811,121 @@ cliTest(
 );
 
 cliTest(
+  "retries a refused source-location page from the saved bundle or inline parent",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-source-map-refused-view-");
+    const fixture = webSourceLocationFixture(
+      JSON.stringify({
+        version: 3,
+        sources: ["original.ts"],
+        sourcesContent: ["a".repeat(65_536)],
+        names: [],
+        mappings: "AAAA",
+      }),
+    );
+    await mkdir(join(root, "files", "modules"), { recursive: true });
+    await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
+    const manifest = join(root, "manifest.json");
+    const map = join(root, "app.js.map");
+    await writeFile(manifest, JSON.stringify(fixture.manifest));
+    await writeFile(map, fixture.sourceMap.text);
+    const view = {
+      kind: "source-location",
+      collection: "matches",
+      max_bytes: 1024,
+    };
+    const trace = (bundlePath: string) =>
+      cli.run({
+        arguments: [
+          ...traceCliArgs(manifest, map, fixture.sourceMap.url),
+          "--detail",
+          "summary",
+          "--view",
+          JSON.stringify(view),
+          "--evidence_output",
+          bundlePath,
+        ],
+        environment: silentCliEnv,
+      });
+
+    const bundlePath = join(root, "parent.json");
+    const refused = await trace(bundlePath);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        diagnostics: { evidence_bundle: { path: bundlePath } },
+        reported_limits: {
+          max_bytes: 1024,
+          evidence_reference: { kind: "evidence-file", path: bundlePath },
+        },
+      },
+      remediation: { action: expect.stringContaining("evidence_reference") },
+    });
+    expect(refused.json).not.toHaveProperty("details.partial_observation");
+    const saved = refused.json as {
+      details: {
+        reported_limits: {
+          evidence_reference: {
+            kind: "evidence-file";
+            path: string;
+            evidence_id: string;
+          };
+        };
+      };
+    };
+    const reference = saved.details.reported_limits.evidence_reference;
+    await expectRetainedSourceMap(
+      bundlePath,
+      reference.evidence_id,
+      fixture.sourceMap.file.sha256,
+    );
+
+    const occupied = join(root, "occupied.json");
+    await writeFile(occupied, "existing contents");
+    const blocked = await trace(occupied);
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        diagnostics: { evidence_bundle_error: { code: expect.any(String) } },
+        partial_observation: { evidence_id: reference.evidence_id },
+      },
+      remediation: {
+        action: expect.stringContaining("details.partial_observation"),
+      },
+    });
+    expect(blocked.json).not.toHaveProperty(
+      "details.reported_limits.evidence_reference",
+    );
+    expect(await readFile(occupied, "utf8")).toBe("existing contents");
+
+    await unlink(map);
+    const inline = blocked.json as {
+      details: { partial_observation: unknown };
+    };
+    const requestPath = join(root, "retry.json");
+    for (const source of [
+      reference,
+      { kind: "inline", evidence: inline.details.partial_observation },
+    ]) {
+      await writeFile(
+        requestPath,
+        JSON.stringify({ source, view: { ...view, max_bytes: 65_536 } }),
+      );
+      const replay = await cli.run({
+        arguments: ["inspect-analysis-view", requestPath, "--json"],
+        environment: silentCliEnv,
+      });
+      expect(replay.exitCode, replay.stderr).toBe(0);
+      expect(replay.json).toMatchObject({
+        normalized_result: { parent_evidence_id: reference.evidence_id },
+      });
+    }
+  },
+);
+
+cliTest(
   "admits a complete map above 4 MiB by default while honoring a smaller caller budget",
   { tags: ["long-running"] },
   async ({ cli }) => {
