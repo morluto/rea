@@ -70,7 +70,7 @@ export function isEligibleMainRun(
   repository: string,
 ): boolean;
 export function pullRequestBaseSha(
-  run: Record<string, unknown>,
+  run: unknown,
   repository: string,
 ): string | null;
 export function safeSha(value: unknown): string | null;
