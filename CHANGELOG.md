@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skip portable test report processing after CI setup fails and keep reports from tests that ran.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.
