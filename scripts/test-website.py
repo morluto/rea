@@ -359,32 +359,6 @@ class WebsiteSearchChecks(unittest.TestCase):
                 _, errors = VERIFY.check_search_metadata(site, {site / "index.html": page})
                 self.assertIn("index.html: nonreciprocal or nonindexable hreflang: https://rea.tools/fr/", errors)
 
-    def test_publishing_uses_the_real_head_after_inline_script_text(self):
-        from website_agents import prepare_markdown
-
-        script = '<script>const sample = "</head>";</script>'
-        for ending in ("</head>", "</HEAD>"):
-            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
-                site = Path(directory)
-                path = site / "guides/demo/index.html"
-                path.parent.mkdir(parents=True)
-                path.write_text(
-                    '<html lang="en"><head>\n<title>Guide</title>' + script +
-                    '<meta property="og:image" content="https://rea.tools/preview.png">'
-                    '<meta property="og:url" content="https://rea.tools/guides/demo/">'
-                    '<meta property="og:title" content="Guide"><meta property="og:type" content="website">' +
-                    ending + '<body><main><h1>Guide</h1></main></body></html>',
-                    encoding="utf-8",
-                )
-                PREPARE.prepare_search_images(site)
-                prepare_markdown(site)
-                published = path.read_text(encoding="utf-8")
-                self.assertIn(script, published)
-                close = published.rindex(ending)
-                self.assertLess(published.index('type="application/ld+json"'), close)
-                self.assertLess(published.index('type="text/markdown"'), close)
-                self.assertTrue(path.with_suffix(".md").is_file())
-
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1235,6 +1209,32 @@ class WebsiteTranslationChecks(unittest.TestCase):
             keys = required_messages(root, page, template, runtime_labels=[])
             self.assertIn(("figure:flow chart.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
+
+    def test_publishing_uses_the_real_head_after_inline_script_text(self):
+        from website_agents import prepare_markdown
+
+        script = '<script>const sample = "</head>";</script>'
+        for ending in ("</head>", "</HEAD>"):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                path = site / "guides/demo/index.html"
+                path.parent.mkdir(parents=True)
+                path.write_text(
+                    '<html lang="en"><head>\n<title>Guide</title>' + script +
+                    '<meta property="og:image" content="https://rea.tools/preview.png">'
+                    '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+                    '<meta property="og:title" content="Guide"><meta property="og:type" content="website">' +
+                    ending + '<body><main><h1>Guide</h1></main></body></html>',
+                    encoding="utf-8",
+                )
+                PREPARE.prepare_search_images(site)
+                prepare_markdown(site)
+                published = path.read_text(encoding="utf-8")
+                self.assertIn(script, published)
+                close = published.rindex(ending)
+                self.assertLess(published.index('type="application/ld+json"'), close)
+                self.assertLess(published.index('type="text/markdown"'), close)
+                self.assertTrue(path.with_suffix(".md").is_file())
 
     def test_edition_head_insertions_leave_script_text_intact(self):
         with tempfile.TemporaryDirectory() as directory:
