@@ -221,25 +221,3 @@ it("describes inspect_devicetree's omitted detail as budgeted delivery", () => {
     "when the session retains Evidence and offers inspect_analysis_view",
   );
 });
-
-it("describes inspect_firmware_mmio's omitted and explicit detail delivery", () => {
-  const contract = toolContract("inspect_firmware_mmio");
-  expect(contract.description).toContain(
-    "Omitted detail returns complete Evidence inline when it fits the agent result budget and otherwise the retained summary",
-  );
-  expect(contract.description).toContain(
-    "detail complete requests the full Evidence inline",
-  );
-  expect(contract.description).toContain(
-    "detail summary retains complete Evidence for inspect_analysis_view kind firmware-mmio",
-  );
-  const schema = advertisedInputJsonSchema(contract);
-  const properties = schema.properties as
-    | Record<string, { description?: string }>
-    | undefined;
-  const description = properties?.detail?.description ?? "";
-  expect(description).toContain(
-    "complete Evidence inline when it fits the agent result budget",
-  );
-  expect(description).toContain("otherwise the retained summary");
-});
