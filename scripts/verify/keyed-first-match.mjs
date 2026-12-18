@@ -25,9 +25,6 @@ const parenthesisPairs = (content) => {
   return pairs;
 };
 
-export const closingParen = (content, open) =>
-  parenthesisPairs(content).get(open) ?? -1;
-
 const skipSpace = (content, index) => {
   while (index < content.length && /\s/u.test(content[index])) index += 1;
   return index;
