@@ -128,6 +128,30 @@ const isEmptyArray = (node) =>
 const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
+function* caseLists(argument, constants) {
+  const pending = new Set([argument]);
+  for (const node of pending) {
+    if (node.type === "Identifier") {
+      const init = constants.get(node.name);
+      if (init) pending.add(init);
+    } else if (
+      [
+        "TSAsExpression",
+        "TSSatisfiesExpression",
+        "TSNonNullExpression",
+        "ParenthesizedExpression",
+      ].includes(node.type)
+    ) {
+      pending.add(node.expression);
+    } else {
+      if (node.type === "ArrayExpression")
+        for (const item of node.elements)
+          if (item?.type === "SpreadElement") pending.add(item.argument);
+      yield node;
+    }
+  }
+}
+
 export const isDarwinGatedTestSource = (source) => {
   if (!mayGateTestToDarwin(source)) return false;
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
@@ -143,17 +167,21 @@ export const isDarwinGatedTestSource = (source) => {
         !skipsOn(gate, "darwin", constants);
       return;
     }
-    if ((method === "for" || method === "each") && node.arguments[0])
-      traverseFast(node.arguments[0], (child) => {
-        if (gated || child.type !== "ConditionalExpression") return;
-        const linux = evaluate(child.test, "linux", constants);
-        const darwin = evaluate(child.test, "darwin", constants);
-        if (typeof linux !== "boolean" || typeof darwin !== "boolean") return;
-        if (linux === darwin) return;
-        const onLinux = linux ? child.consequent : child.alternate;
-        const onDarwin = darwin ? child.consequent : child.alternate;
-        gated = isEmptyArray(onLinux) && !isEmptyArray(onDarwin);
-      });
+    if ((method === "for" || method === "each") && node.arguments[0]) {
+      for (const expression of caseLists(node.arguments[0], constants)) {
+        traverseFast(expression, (child) => {
+          if (gated || child.type !== "ConditionalExpression") return;
+          const linux = evaluate(child.test, "linux", constants);
+          const darwin = evaluate(child.test, "darwin", constants);
+          if (typeof linux !== "boolean" || typeof darwin !== "boolean") return;
+          if (linux === darwin) return;
+          const onLinux = linux ? child.consequent : child.alternate;
+          const onDarwin = darwin ? child.consequent : child.alternate;
+          gated = isEmptyArray(onLinux) && !isEmptyArray(onDarwin);
+        });
+        if (gated) break;
+      }
+    }
   });
   return gated;
 };
