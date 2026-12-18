@@ -192,6 +192,8 @@
 
 - Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
 
+- Report short U-Boot uImage headers as truncated with the available and required byte counts. [#20892](https://github.com/morluto/rea/pull/20892). Thanks @2SinceJuly.
+
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
 - Speed up package verification by fetching locked platform archives in one npm command and checking every digest before extraction.
