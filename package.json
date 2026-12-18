@@ -461,6 +461,7 @@
     }
   },
   "devDependencies": {
+    "@babel/traverse": "8.0.10",
     "@electron/asar": "4.3.4",
     "@fast-check/vitest": "0.6.1",
     "@stryker-mutator/core": "10.1.1",
