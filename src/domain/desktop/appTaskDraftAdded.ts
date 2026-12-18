@@ -202,8 +202,16 @@ export const attributeChecks = (
   }
   const nested = element.children.some(isXmlElement);
   const likes = likeMembers(ends.final, pointer, element.name, element);
-  const everywhere = (key: string, value: string) =>
-    likes.every((item) => item.attributes[key] === value);
+  const shared = new Map<string, boolean>();
+  const everywhere = (key: string, value: string) => {
+    const id = JSON.stringify([key, value]);
+    let known = shared.get(id);
+    if (known === undefined) {
+      known = likes.every((item) => item.attributes[key] === value);
+      shared.set(id, known);
+    }
+    return known;
+  };
   const usual = (key: string, value: string) =>
     likes.length > 1 && everywhere(key, value) ? 1 : 0;
   const eligible = fields.filter(
