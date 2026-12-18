@@ -469,6 +469,7 @@
 * **ghidra:** thin the selected universal Mach-O slice into the private import ([#6392](https://github.com/morluto/rea/issues/6392)) ([a257d0e](https://github.com/morluto/rea/commit/a257d0e2ff6a49ca45391929904a1c885025bbfe))
 * **gpu-asset:** report cut-off DDS, KTX, KTX2 and GLB headers as truncated, not malformed ([#20519](https://github.com/morluto/rea/issues/20519)) ([8f90c6e](https://github.com/morluto/rea/commit/8f90c6ea4a560196393b96bfd98574325a263e3d))
 * **gpu:** keep oversized retained code object rows readable ([c9d70ff](https://github.com/morluto/rea/commit/c9d70ffc5e2675945af546bb1e1e50e2d9c2f983))
+* **gpu:** report short CUDA, Clang and CCOB headers as truncated ([#21084](https://github.com/morluto/rea/issues/21084)) ([5902a99](https://github.com/morluto/rea/commit/5902a9900492a6affeb70b7ee70795607007e29c))
 * **gradle:** bound rejected version entries in metadata reports ([#19457](https://github.com/morluto/rea/issues/19457)) ([912341f](https://github.com/morluto/rea/commit/912341f1e7dafce2bfa5562d894e0486f38811c7))
 * **gradle:** distinguish malformed variant text from missing fields ([#19355](https://github.com/morluto/rea/issues/19355)) ([965221b](https://github.com/morluto/rea/commit/965221b8ae3540ad8fa451e5f412c5f7d9212c03))
 * **gradle:** reject non-string module coordinates instead of silently dropping them ([#19264](https://github.com/morluto/rea/issues/19264)) ([9a01949](https://github.com/morluto/rea/commit/9a019491a4f483769e7878491d5551ecdfacd152))
@@ -1948,6 +1949,7 @@
 * **website:** correct the primary navigation list ([#20894](https://github.com/morluto/rea/issues/20894)) ([971cea2](https://github.com/morluto/rea/commit/971cea22afb1de1769e319ea725979c214d68034))
 * **website:** explain REA host prerequisites ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
 * **website:** reflect populated website catalogs for ml, ur-Latn, ro and bg ([#20554](https://github.com/morluto/rea/issues/20554)) ([e9353d4](https://github.com/morluto/rea/commit/e9353d494bfe17c6fa5886281557a50c401bcc40))
+* **web:** state budgeted delivery for source location contract ([#21077](https://github.com/morluto/rea/issues/21077)) ([140fc13](https://github.com/morluto/rea/commit/140fc132ddc6fd17816ba401313b847a8a07e99c))
 * **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
 
 
