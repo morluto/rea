@@ -1111,6 +1111,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
+    def test_runtime_labels_require_a_complete_literal_argument(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "website/public/assets/controls.js"
+            script.parent.mkdir(parents=True)
+            for expression in ('"Pause " + action', '"Play".toUpperCase()', '"Wait" || fallback'):
+                with self.subTest(expression=expression):
+                    script.write_text(f"t({expression})")
+                    with self.assertRaisesRegex(ValueError, "one literal message"):
+                        read_runtime(root)
+            script.write_text('t("Show \\"details\\"" )\nt("Page {number}"\n, { number })')
+            labels = read_runtime(root)
+            self.assertIn('Show "details"', labels)
+            self.assertIn("Page {number}", labels)
+
     def test_runtime_message_drift_and_page_specific_completeness(self):
         with self.translated_project() as root:
             script = root / "website/public/assets/dino-demo.js"
