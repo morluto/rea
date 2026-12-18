@@ -45,7 +45,7 @@ import {
   isPlistDecodeBudgetFailure,
   preflightPropertyListDecode,
 } from "../../domain/apple/propertyListDecodeBudget.js";
-import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
+import { hasBinaryPlistHeaderPrefix } from "../../domain/apple/appleArchiveFormat.js";
 import {
   decodeXmlPlistText,
   XmlPlistTextDecodeError,
@@ -341,7 +341,7 @@ export const parsePlistBinary = (
   | UnsupportedBinaryPlistUidError
 > => {
   try {
-    if (!hasBinaryPlistSignature(bytes))
+    if (!hasBinaryPlistHeaderPrefix(bytes))
       throw malformedInput(
         "plist",
         "selected file does not have a binary plist header",
