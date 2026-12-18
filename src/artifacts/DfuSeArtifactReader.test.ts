@@ -274,6 +274,7 @@ it.each([5, 6, 26])(
           inputFormat: "dfuse",
           outputRoot: join(directory, "out"),
           environment: process.env,
+          integrityPolicy: "record-and-continue",
           resourceScope,
         }),
       ).rejects.toMatchObject({
