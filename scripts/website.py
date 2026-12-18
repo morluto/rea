@@ -132,7 +132,7 @@ def contributor_block(root):
 
 
 def github_json(*arguments):
-    result = subprocess.run(["gh", "api", *arguments], capture_output=True, text=True, check=True)
+    result = subprocess.run(["gh", "api", *arguments], capture_output=True, encoding="utf-8", check=True)
     return json.loads(result.stdout)
 
 
@@ -142,7 +142,7 @@ def collect_contributors():
     commits = subprocess.run(
         ["gh", "api", "--paginate", f"repos/morluto/rea/commits?sha={revision}&per_page=100",
          "--jq", ".[] | {sha, author: (.author | if . then {id,login,type,html_url,avatar_url} else null end)} | @json"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, encoding="utf-8", check=True,
     )
     primary = {}
     for line in commits.stdout.splitlines():
