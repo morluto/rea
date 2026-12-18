@@ -91,6 +91,8 @@ def check_repository_links(root):
     root = root.resolve()
     errors = []
 
+    resolve_target = cache(Path.resolve)
+
     @cache
     def markdown_source(path):
         return read_utf8(path, path.relative_to(root).as_posix(), errors)
@@ -119,7 +121,7 @@ def check_repository_links(root):
                 match = re.fullmatch(r"/morluto/rea/(?:refs/heads/)?main(?:/(.*))?", url.path)
                 if match:
                     file_path = match[1] or ""
-                    target = (root / unquote(file_path)).resolve()
+                    target = resolve_target(root / unquote(file_path))
                     if not file_path or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
@@ -127,13 +129,13 @@ def check_repository_links(root):
                 match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
                 if not match:
                     continue
-                target = (root / unquote(match[1])).resolve()
+                target = resolve_target(root / unquote(match[1]))
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
             elif url.path.startswith("/"):
-                target = (root / unquote(url.path.lstrip("/"))).resolve()
+                target = resolve_target(root / unquote(url.path.lstrip("/")))
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                target = resolve_target(path.parent / unquote(url.path)) if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():

@@ -1299,6 +1299,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertIn("invalid URL '//cdn.example:bad/a'", errors[0])
             self.assertIn("invalid URL '//:443/b'", errors[1])
 
+    def test_repository_resolution_is_per_path_and_per_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "website").mkdir()
+            guide = root / "guide.md"
+            guide.write_text("# Start")
+            (root / "website/read.md").write_text(
+                "[Read](/guide.md#start) [Other](https://github.com/morluto/rea/blob/main/guide.md#end)"
+            )
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                errors = VERIFY.check_repository_links(root)
+                self.assertEqual(sum(call.args == (guide,) for call in resolve.call_args_list), 1)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("missing Markdown fragment", errors[0])
+                guide.unlink()
+                self.assertEqual(len(VERIFY.check_repository_links(root)), 2)
+                self.assertEqual(sum(call.args == (guide,) for call in resolve.call_args_list), 2)
+
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
