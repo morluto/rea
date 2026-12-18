@@ -43,6 +43,7 @@ import {
   type ToolResultEncoding,
 } from "./toolResultEncoding.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
+import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import {
   AGENT_RESULT_BUDGET_SETTING,
   agentBudgetDelivery,
@@ -54,7 +55,10 @@ import {
 } from "../domain/agentResultBudget.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
-import { retainedEvidenceLink } from "./retainedEvidenceResource.js";
+import {
+  retainedEvidenceLink,
+  retainedEvidencePagingCall,
+} from "./retainedEvidenceResource.js";
 import {
   boundedFailureSummary,
   failureEvidence,
@@ -171,20 +175,34 @@ const CONTINUATION_NEXT_CALL: OverflowNextCall = {
     "Call inspect_analysis_view with the supplied continuation arguments to read retained analysis. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed, or export the complete retained Evidence.",
 };
 
+const EVIDENCE_JSON_NEXT_CALL: OverflowNextCall = {
+  operation: "inspect_analysis_view",
+  guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order; set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages. export_evidence_bundle writes the complete investigation instead.`,
+};
+
 const retainedEvidenceOverflow = (
+  retainedEvidenceId: string,
   facts: Readonly<Record<string, JsonValue>>,
-): OverflowRecovery => ({
-  kind: "retained",
-  next:
-    facts.continuation === undefined
-      ? {
-          operation: "export_evidence_bundle",
-          guidance:
-            "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
-        }
-      : CONTINUATION_NEXT_CALL,
-  facts,
-});
+): OverflowRecovery => {
+  const located = {
+    ...facts,
+    evidence_reference: {
+      kind: "retained-evidence",
+      evidence_id: retainedEvidenceId,
+    },
+  };
+  if (facts.continuation !== undefined)
+    return { kind: "retained", next: CONTINUATION_NEXT_CALL, facts: located };
+  const paging = retainedEvidencePagingCall(retainedEvidenceId);
+  return {
+    kind: "retained",
+    next: EVIDENCE_JSON_NEXT_CALL,
+    facts: {
+      ...located,
+      continuation: { name: paging.operation, arguments: paging.arguments },
+    },
+  };
+};
 
 export type ProjectedErrorEncoding =
   | {
@@ -359,12 +377,8 @@ export class ToolResultDelivery {
           delivery: budgeted.delivery,
         } as unknown as JsonValue,
         contract,
-        retainedEvidenceOverflow({
+        retainedEvidenceOverflow(evidence.evidence_id, {
           evidence_id: budgeted.summary.evidence_id,
-          evidence_reference: {
-            kind: "retained-evidence",
-            evidence_id: evidence.evidence_id,
-          },
           agent_budget: budgeted.delivery as unknown as JsonValue,
         }),
         undefined,
@@ -384,13 +398,7 @@ export class ToolResultDelivery {
           : this.nativeContinuation(evidence, undefined, resolvedViewSource)),
       };
       if (recorded !== undefined)
-        return retainedEvidenceOverflow({
-          ...facts,
-          evidence_reference: {
-            kind: "retained-evidence",
-            evidence_id: evidence.evidence_id,
-          },
-        });
+        return retainedEvidenceOverflow(evidence.evidence_id, facts);
       return facts.continuation === undefined
         ? contractOverflow(contract, facts)
         : { kind: "stateless", next: CONTINUATION_NEXT_CALL, facts };
@@ -408,12 +416,8 @@ export class ToolResultDelivery {
       : this.successResult(
           view,
           contract,
-          retainedEvidenceOverflow({
+          retainedEvidenceOverflow(selection.parent.evidence_id, {
             evidence_id: view.evidence_id,
-            evidence_reference: {
-              kind: "retained-evidence",
-              evidence_id: selection.parent.evidence_id,
-            },
             ...this.nativeContinuation(selection.parent, selection.request),
           }),
         );
