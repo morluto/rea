@@ -93,6 +93,7 @@ const DETECTED_CLIENT_ORDER = [
   "kimi",
   "trae",
   "workbuddy",
+  "minimax_code",
   "lm_studio",
   "grok_build",
   "omp",
