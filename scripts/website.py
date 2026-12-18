@@ -405,7 +405,9 @@ class HeadTitleParser(HTMLParser):
             self.in_title = False
 
     def handle_data(self, data):
-        if self.template_depth:
+        if self.template_depth or any(
+            tag in ("script", "style") for tag, _, _ in self._elements.elements
+        ):
             return
         if data.startswith("\ufeff") and self.getpos() == (1, 0):
             data = data[1:]
