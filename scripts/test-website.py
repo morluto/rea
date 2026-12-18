@@ -1120,6 +1120,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(site.is_symlink(), use_symlink)
                 self.assertEqual(content.read_text(), "previous")
 
+    def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
+        from website_i18n import render_prose
+
+        source = "<p>Keep <code>{ph1}</code> and <code>value</code>.</p>"
+        messages = {("page:guide.html", "Keep {ph0} and {ph1}."): "Gardez {ph0} et {ph1}."}
+        self.assertEqual(render_prose(source, "guide.html", messages),
+                         "<p>Gardez <code>{ph1}</code> et <code>value</code>.</p>")
+
     def test_broken_placeholders_and_inline_markup_fail_before_replacing_preview(self):
         with self.translated_project() as root:
             page = root / "website/public/index.html"
