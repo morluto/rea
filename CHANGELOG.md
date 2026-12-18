@@ -138,6 +138,8 @@
 
 - Measure complete Evidence once when deciding whether it fits the agent result budget.
 
+- Preserve omitted options in MCP workflow Evidence and distinguish them from explicitly supplied defaults. [#20904](https://github.com/morluto/rea/pull/20904).
+
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
 
 - Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
