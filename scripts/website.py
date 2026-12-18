@@ -245,7 +245,11 @@ def link_relations(attributes):
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
-    CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "title")
+    TEXT_WITH_ENTITIES = ("title", "textarea")
+    CDATA_CONTENT_ELEMENTS = (
+        *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
+        "xmp", "iframe", "noembed", "noframes",
+    )
 
     def __init__(self):
         super().__init__()
@@ -290,8 +294,9 @@ class HeadTitleParser(HTMLParser):
             self.in_title = False
 
     def handle_data(self, data):
-        if self.in_title:
+        if self.cdata_elem in self.TEXT_WITH_ENTITIES:
             data = unescape(data)
+        if self.in_title:
             self.titles[-1] += data
         self.handle_page_text(data)
 

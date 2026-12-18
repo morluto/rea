@@ -490,6 +490,7 @@ class WebsiteSearchChecks(unittest.TestCase):
             site = Path(directory)
             guide = site / "guide.html"
             draft = site / "draft.html"
+            template_draft = site / "template-draft.html"
             path_data = {
                 guide: '<template><template><title>Sample</title></template>'
                        '<meta name="robots" content="noindex"><link rel="canonical" href="/sample">'
@@ -497,6 +498,9 @@ class WebsiteSearchChecks(unittest.TestCase):
                        '<link rel="canonical" href="https://rea.tools/guide.html">',
                 draft: '<title>Using <br/> <MARK>HTML</MARK> <template> &amp; examples</title>'
                        '<meta name="robots" content="noindex">',
+                template_draft: '<template><textarea><template> &amp; text</textarea>'
+                                '<iframe><template></iframe></template>'
+                                '<title>Template draft</title><meta name="robots" content="noindex">',
             }
             pages = {}
             for path, head in path_data.items():
@@ -509,6 +513,8 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual(pages[guide].canonicals, ["https://rea.tools/guide.html"])
             self.assertEqual(pages[draft].titles, ["Using <br/> <MARK>HTML</MARK> <template> & examples"])
             self.assertTrue(pages[draft].noindex)
+            self.assertTrue(pages[template_draft].noindex)
+            self.assertIn("<template> & text", pages[template_draft].text)
 
             PREPARE.prepare_sitemap(site)
             sitemap = ET.parse(site / "sitemap.xml")
