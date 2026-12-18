@@ -92,9 +92,9 @@ such as `org.opencontainers.image.ref.name`.
 layers (media type, compressed size, digest, whether the blob is present).
 
 `blobs` lists referenced and unreferenced blob files under `blobs/`. Present
-referenced blobs with a `sha256` or `sha512` digest are hashed with SHA-256
-always, and SHA-512 when the declared algorithm is SHA-512, streamed under
-`max_blob_bytes` (default 64 MiB, maximum 512 MiB). A referenced blob whose
+referenced blobs with a `sha256` or `sha512` digest are streamed through SHA-256
+and, for `sha512` references, SHA-512. Each blob has its own `max_blob_bytes`
+hash budget (default 64 MiB, maximum 512 MiB). A referenced blob whose
 digest uses any other algorithm (for example `sha1`) is not hashed at all: its
 row reports presence and observed size with `hashed: false` and `sha256` and
 `sha512` set to `null`, alongside an `unsupported_digest_algorithm` finding.
@@ -110,8 +110,15 @@ directory admission helpers.
 
 ## Limits and failures
 
-Each JSON document (`oci-layout`, `index.json`, manifests, configs) is limited
-to 1 MiB by default (16 MiB maximum). Directory enumeration is limited by
+`max_json_bytes` limits each JSON document (`oci-layout`, `index.json`,
+manifests and configs) to 1 MiB by default (16 MiB maximum). A config above
+this limit stops inspection. A config that fits this limit but exceeds
+`max_blob_bytes` can still supply image facts. Its blob row has `hashed: false`,
+the report includes a `blob_oversize` finding and coverage is partial. To
+verify its digest, retry with `--max-blob-bytes` at least as large as the
+observed blob size if it fits the maximum.
+
+Directory enumeration is limited by
 `max_entries` to 4096 entries by default (65536 maximum). Decoded index,
 manifest and layer descriptors are limited separately by `max_descriptors` to
 65536 by default (1048576 maximum); a layer shared by many manifests is one
