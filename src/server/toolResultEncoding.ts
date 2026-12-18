@@ -84,7 +84,6 @@ export const measureMcpResultWithinBudget = (
 };
 
 const escapableJsonCharacters = ['"', "\\"] as const;
-// A dense prefix makes one full scan cheaper than a search per escape.
 const ESCAPE_SAMPLE_CODE_UNITS = 256;
 const DENSE_ESCAPE_COUNT = 64;
 
