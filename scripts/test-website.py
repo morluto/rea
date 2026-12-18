@@ -1248,6 +1248,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "leaves the website"):
                 website_i18n.rewrite_edition_tags(root, page, '<a href="../outside">Bad</a>', {"code": "fr"})
 
+    def test_attribute_catalog_is_reproducible_across_hash_seeds(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as directory:
+            page = Path(directory) / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<img title="Details" alt="Preview" aria-label="Label" aria-description="Summary">')
+            program = (
+                "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                "from website_i18n import source_catalog; print(source_catalog(Path.cwd()))"
+            )
+            outputs = [
+                subprocess.check_output([sys.executable, "-c", program, str(ROOT / "scripts")],
+                                        cwd=directory, env={**os.environ, "PYTHONHASHSEED": seed}, timeout=15)
+                for seed in ("1", "2", "3")
+            ]
+            self.assertEqual(len(set(outputs)), 1)
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')

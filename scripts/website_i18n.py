@@ -334,7 +334,9 @@ def document_attribute_units(document, path):
             name, property_key = head_meta_keys(node.attrs)
             if name in {"description", "twitter:image:alt"} or property_key == "og:image:alt":
                 names.add("content")
-        for name in names:
+        for name in node.attrs:
+            if name not in names:
+                continue
             text = node.attrs.get(name)
             if text and translatable(text):
                 in_header = 0 <= header_start < node.start and (header_end < 0 or node.start < header_end)
