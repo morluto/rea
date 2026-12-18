@@ -822,6 +822,7 @@
 * **website:** update hreflang markers without rewriting script examples ([#20986](https://github.com/morluto/rea/issues/20986)) ([de162eb](https://github.com/morluto/rea/commit/de162eb2a897c813221cd07d0abdb07f298d7c57))
 * **website:** use portable source paths in link reports ([#15804](https://github.com/morluto/rea/issues/15804)) ([80695c2](https://github.com/morluto/rea/commit/80695c2913edb54f58de76211f0c0ae55149587e))
 * **website:** validate hreflang links with mixed-case relation tokens ([#20874](https://github.com/morluto/rea/issues/20874)) ([7cf8703](https://github.com/morluto/rea/commit/7cf8703b2d08997718a43b2e29ca7d50ef570573))
+* **website:** verify current-branch raw GitHub downloads offline ([#21006](https://github.com/morluto/rea/issues/21006)) ([fd512a4](https://github.com/morluto/rea/commit/fd512a42c9dc1e8d96ccb9538ac2a1517c75f130))
 * **windows-shortcut:** report a short ShellLinkHeader as truncated ([#20957](https://github.com/morluto/rea/issues/20957)) ([e05e3f2](https://github.com/morluto/rea/commit/e05e3f2c5ad314e2200d5759c3a6d9f861b8ce6d))
 * **windows:** forward snapshot cancellation to pending native copies ([#19790](https://github.com/morluto/rea/issues/19790)) ([10f6b08](https://github.com/morluto/rea/commit/10f6b0895f0e84c3fbb49b8fc5f65f639dd011e1))
 * **windows:** keep portable launcher preflight off the PowerShell pipeline ([#19416](https://github.com/morluto/rea/issues/19416)) ([768b87b](https://github.com/morluto/rea/commit/768b87baf7bcae9ac89c8f032af326f0ccd78c8d))
