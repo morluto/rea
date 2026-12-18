@@ -45,7 +45,11 @@ const selectCliRegistrations = (
     )
       return undefined;
   const name = command[0];
-  if (name === "mcp" && !flags.has("--llms") && !flags.has("--llms-full"))
+  if (
+    (name === "mcp" || name === "completions") &&
+    !flags.has("--llms") &&
+    !flags.has("--llms-full")
+  )
     return [];
   if (name === undefined || !Object.hasOwn(recorded, name)) return undefined;
   const id = recorded[name]!;

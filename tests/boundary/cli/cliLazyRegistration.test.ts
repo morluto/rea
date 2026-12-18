@@ -299,6 +299,20 @@ const assertRootIndex = (stdout: string): void => {
 
 const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   {
+    label: "builtin completions --help",
+    arguments: ["completions", "--help"],
+    assertOutput: (stdout) => {
+      expect(stdout).toContain("Usage: rea completions");
+    },
+  },
+  {
+    label: "Zsh completion script",
+    arguments: ["completions", "zsh"],
+    assertOutput: (stdout) => {
+      expect(stdout).toContain("#compdef rea");
+    },
+  },
+  {
     label: "MCP help",
     arguments: ["mcp", "--help"],
     assertOutput: (stdout) => {
@@ -371,11 +385,9 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     assertOutput: assertRootHelp,
   },
   {
-    label: "builtin completions --help",
-    arguments: ["completions", "--help"],
-    assertOutput: (stdout) => {
-      expect(stdout).toContain("Usage: rea completions");
-    },
+    label: "completions --llms",
+    arguments: ["completions", "--llms"],
+    assertOutput: assertRootIndex,
   },
 ];
 
