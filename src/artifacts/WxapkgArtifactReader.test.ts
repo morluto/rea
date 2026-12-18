@@ -508,6 +508,19 @@ describe("WxapkgArtifactReader damaged packages", () => {
         espFlashLayout: false,
       }),
     ).toMatchObject({ state: "recognized", format: "wxapkg" });
+    for (const prefix of [
+      bytes.subarray(0, 13),
+      Buffer.from(bytes).fill(0, 13),
+      Buffer.from(bytes).fill(0, 0, 1),
+    ]) {
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: prefix.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("wxapkg");
+    }
   });
 
   it.each([14, 17])(
