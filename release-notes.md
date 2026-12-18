@@ -437,6 +437,7 @@
 * **elf:** bound retained dependency pages by bytes ([#18553](https://github.com/morluto/rea/issues/18553)) ([981fe90](https://github.com/morluto/rea/commit/981fe90286afba8489014c88c210935c6aa0250b))
 * **elf:** preserve notes and dependencies with extended table numbering ([#14074](https://github.com/morluto/rea/issues/14074)) ([c0d22a3](https://github.com/morluto/rea/commit/c0d22a38aca4cb2cc7dccf406ee86ca0c41697ed))
 * **elf:** reject unordered GNU property records ([#19458](https://github.com/morluto/rea/issues/19458)) ([8068bf6](https://github.com/morluto/rea/commit/8068bf6528453bb5a3a61884467103ae39017b6f))
+* **elf:** report a magic-only ELF header as truncated ([#21159](https://github.com/morluto/rea/issues/21159)) ([e46fc19](https://github.com/morluto/rea/commit/e46fc19f84f2feaeac4bc724bbad4ae4922ce125))
 * **elf:** skip unrelocated FDE starts in relocatable objects ([#19542](https://github.com/morluto/rea/issues/19542)) ([19d2aa5](https://github.com/morluto/rea/commit/19d2aa5514c8c9e3a903aa7c6eb1fa61311b8448))
 * **enhanced:** verify Objective-C binding producer identity ([#7242](https://github.com/morluto/rea/issues/7242)) ([84ed987](https://github.com/morluto/rea/commit/84ed987062b27e62dbced972db67416cce5d8710))
 * **environment:** abstain from ambiguous list references ([#20246](https://github.com/morluto/rea/issues/20246)) ([c15cad4](https://github.com/morluto/rea/commit/c15cad43012e51d6f4603d06395eae44e2b7ae40))
