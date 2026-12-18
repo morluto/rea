@@ -588,6 +588,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
 
+    def test_contributor_collection_decodes_both_gh_feeds_as_utf8(self):
+        if sys.flags.utf8_mode:
+            result = subprocess.run(
+                [sys.executable, "-X", "utf8=0", __file__, f"{type(self).__name__}.{self._testMethodName}"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return
+        sha = "a" * 40
+        person = {"id": 1, "login": "author", "type": "User", "html_url": "https://github.com/author",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1?label=雪"}
+        history = {"nodes": [{"oid": sha, "authors": {"totalCount": 1, "nodes": [{"user": person}]}}]}
+        responses = iter([{"object": {"sha": sha}}, {"sha": sha, "author": person},
+                          [{"data": {"repository": {"object": {"history": history}}}}]])
+        run = subprocess.run
+
+        def gh(command, **options):
+            payload = json.dumps(next(responses), ensure_ascii=False).encode("utf-8")
+            return run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(" + repr(payload) + ")"], **options)
+
+        with patch("locale.getencoding", return_value="ascii"), patch.object(WEBSITE.subprocess, "run", side_effect=gh):
+            snapshot = WEBSITE.collect_contributors()
+        self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
+
     def test_contributor_snapshot_rejects_malformed_identity_and_unsafe_links(self):
         original = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         for field, value in (("commits", 0), ("id", True), ("id", 0), ("login", ""), ("type", "unknown"),
@@ -992,6 +1016,42 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 for link in bad_links:
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
+
+    def test_edition_metadata_matches_head_tokens_case_insensitively(self):
+        root = Path("project")
+        page = root / "website/public/guide/index.html"
+        source = ('<html lang="en"><head><link rel="external CANONICAL" href="https://rea.tools/guide/">'
+                  '<meta property="OG:URL" content="https://rea.tools/guide/">'
+                  '<meta name="Twitter:Title" content="Original"><title>Guide</title>'
+                  '<meta name="Description" content="Original description">'
+                  '<meta property="OG:Description" content="Original description">'
+                  '<meta name="Twitter:Description" content="Original description">'
+                  '<meta property="OG:Image:Alt" content="Cover image">'
+                  '<meta name="Twitter:Image:Alt" content="Cover image"></head></html>')
+        messages = {
+            ("page:guide/index.html", "Original description"): "Beschreibung",
+            ("page:guide/index.html", "Cover image"): "Titelbild",
+        }
+        translated = website_i18n.render_attributes(source, "guide/index.html", messages)
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(translated)
+        for edition, head in ((translated, metadata), (source, None)):
+            with self.subTest(fallback=head is None):
+                rendered = website_i18n.rewrite_edition_tags(
+                    root, page, edition, {"code": "de", "dir": "ltr"}, metadata=head,
+                )
+                parsed = VERIFY.HtmlReferences()
+                parsed.feed(rendered)
+                self.assertEqual(parsed.canonicals, ["https://rea.tools/de/guide/"])
+                self.assertEqual(parsed.properties["og:url"], parsed.canonicals)
+                self.assertEqual(parsed.meta["twitter:title"], ["Guide" if head else "Original"])
+                description = "Beschreibung" if head else "Original description"
+                image_alt = "Titelbild" if head else "Cover image"
+                self.assertEqual(parsed.meta["description"], [description])
+                self.assertEqual(parsed.meta["twitter:description"], [description])
+                self.assertEqual(parsed.properties["og:description"], [description])
+                self.assertEqual(parsed.meta["twitter:image:alt"], [image_alt])
+                self.assertEqual(parsed.properties["og:image:alt"], [image_alt])
 
     def test_span_edits_keep_original_offsets_and_reject_invalid_ranges(self):
         from website_i18n import apply_edits
