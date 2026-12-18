@@ -487,6 +487,84 @@ class WebsiteSearchChecks(unittest.TestCase):
             payload = json.loads(script.split("</script>", 1)[0])
             self.assertEqual(payload["name"], "Guide")
 
+    def test_self_closing_title_and_script_keep_their_browser_content(self):
+        head = (
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+            '<meta property="og:description" content="Demo guide">'
+            '<meta name="description" content="Demo guide">'
+        )
+        title = '<title/>Guide</title>'
+        script = '<script/>window.example = "</head>";</script>'
+        for opening in (title, script + title):
+            with self.subTest(opening=opening):
+                source = (
+                    '<!doctype html><html lang="en"><head>' + opening + head
+                    + '</head><body><main><h1>Guide</h1></main></body></html>'
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(source)
+                self.assertEqual(metadata.titles, ["Guide"])
+                self.assertEqual(metadata.descriptions, ["Demo guide"])
+                self.assertEqual(metadata.head_end_offset(source), source.rindex("</head>"))
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = (
+                '<!doctype html><html lang="en"><head>' + script + title + head
+                + '</head><body><main><h1>Guide</h1></main></body></html>'
+            )
+            page.write_text(source, encoding="utf-8")
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            marker = '<script type="application/ld+json">'
+            self.assertIn(script, result)
+            self.assertEqual(result.count(marker), 1)
+            self.assertLess(result.index(marker), result.rindex("</head>"))
+            payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
+            self.assertEqual(payload["name"], "Guide")
+            self.assertEqual(payload["inLanguage"], "en")
+
+    def test_a_self_closing_svg_title_in_a_template_keeps_head_metadata(self):
+        source = ('<head><template><svg><title/></svg></template>'
+                  '<title>Guide</title><meta name="description" content="Demo">'
+                  '</head><body>Page text</body>')
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.titles, ["Guide"])
+        self.assertEqual(metadata.descriptions, ["Demo"])
+        self.assertEqual(metadata.head_end_offset(source), source.index("</head>"))
+
+    def test_an_html_script_inside_a_template_keeps_head_metadata(self):
+        script = '<script/>const label = "</template>";</script>'
+        for body in (
+            script,
+            '<svg><foreignObject>' + script + '</foreignObject></svg>',
+            '<math><annotation-xml encoding="text/html">' + script + '</annotation-xml></math>',
+            '<svg><p>HTML resumes here</p>' + script,
+            '<svg><template/></svg>' + script,
+            '<template/>' + script + '</template>',
+        ):
+            with self.subTest(body=body):
+                source = ('<head><template>' + body + '</template>'
+                          '<title>Guide</title><meta name="description" content="Demo">'
+                          '</head><body>Page text</body>')
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(source)
+                self.assertEqual(metadata.titles, ["Guide"])
+                self.assertEqual(metadata.descriptions, ["Demo"])
+                self.assertEqual(metadata.head_end_offset(source), source.index("</head>"))
+
+    def test_an_svg_followed_by_html_keeps_the_body_end_offset(self):
+        source = ('<html><head><title>Guide</title></head><body>'
+                  '<svg><p>Visible body</p></body></html>')
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.body_end_offset(source), source.index("</body>"))
+
     def test_leading_utf8_mark_preserves_explicit_and_implied_head_offsets(self):
         for opening, boundary in (("<head>", "</head>"), ("", "<body>")):
             with self.subTest(opening=opening):
