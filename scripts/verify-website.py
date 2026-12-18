@@ -90,8 +90,11 @@ def check_repository_links(root):
     for path in authored_markdown(root):
         sources[path] = list(markdown_references(path.read_text(encoding="utf-8")))
     for path in sorted((root / "website/public").rglob("*.html")):
+        source = read_utf8(path, path.relative_to(root).as_posix(), errors)
+        if source is None:
+            continue
         parser = HtmlReferences()
-        parser.feed(path.read_text(encoding="utf-8"))
+        parser.feed(source)
         sources[path] = parser.references
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
@@ -360,7 +363,8 @@ def check_site(site):
     pages = {}
     errors = []
     references = 0
-    for path in sorted(site.rglob("*.html")):
+    html_paths = sorted(site.rglob("*.html"))
+    for path in html_paths:
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is None:
@@ -368,7 +372,7 @@ def check_site(site):
         parser = HtmlReferences()
         parser.feed(source)
         pages[path] = parser
-    if site / "index.html" not in pages:
+    if site / "index.html" not in html_paths:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
     for path, page in pages.items():
