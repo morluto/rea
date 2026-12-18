@@ -64,6 +64,23 @@ const iso9660ExtentCutOff = (): Buffer => {
 
 const containerCases: readonly TargetFailureCase[] = [
   {
+    name: "android-ota-payload-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      Buffer.concat([
+        Buffer.from("CrAU", "latin1"),
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 2]),
+      ]),
+    facts: {
+      format: "android-ota-payload",
+      offset: 0,
+      field: "header",
+      available_bytes: 12,
+      required_bytes: 24,
+    },
+    identity: false,
+  },
+  {
     name: "android-sparse-header-cut-short",
     kind: "truncated",
     bytes: () => buildAndroidSparseImage({ blockSize: 4 }).subarray(0, 20),
