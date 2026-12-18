@@ -498,9 +498,10 @@ crossed bound in its message and data instead.
 When complete Evidence fits, REA returns it inline. For larger results,
 the delivery facts describe how to recover the complete result:
 
-- MCP retains the complete Evidence in the session and returns
-  `{"summary": …, "delivery": …}`. `summary` is the
-  operation's summary view, the same record `detail: "summary"` returns, so
+- MCP retains the complete Evidence in the session. When the summary fits
+  and the session can retain it, MCP returns `{"summary": …, "delivery": …}`.
+  `summary` is the operation's summary view, the same record
+  `detail: "summary"` returns, so
   its identity holds wherever a summary is accepted. `delivery` carries
   `budget_bytes`, `budget_source`, the range, `complete_bytes`,
   `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
@@ -586,7 +587,7 @@ the delivery facts describe how to recover the complete result:
     a directory inside it, the CLI skips automatic retention so the read
     does not change the input. Use `--detail complete` or choose an
     `--evidence_output` path outside the input to keep the full result.
-  - **Fallback:** if a repeatable command could not save a copy, the CLI
+  - **Fallback:** if the CLI saves no copy for a repeatable command, it
     reports `delivery.retained: "not-retained"`. The summary appears when it
     fits. `delivery.retention_failure` can explain why a save failed. Add
     `delivery.rerun.complete` (`["--detail", "complete"]`) to the original
