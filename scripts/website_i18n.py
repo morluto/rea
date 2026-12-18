@@ -421,7 +421,6 @@ def fields(text):
 
 
 def restore_inline(text, slots):
-    """Substitute once so literal placeholders inside protected markup stay literal."""
     return PLACEHOLDER.sub(lambda match: slots.get(match[1], match[0]), escape(text, quote=False))
 
 
