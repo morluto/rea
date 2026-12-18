@@ -194,8 +194,34 @@ Closing REA's connection does not stop the caller-owned runtime.
 
 Pass the resulting observation Evidence and an
 `analyze_javascript_application` Evidence record to
-`reconcile_javascript_runtime`. The reconciliation accepts this provider
-alongside passive web and Electron page captures. Exact file or URL mappings
+`reconcile_javascript_runtime`. Both may be complete Evidence inline or
+`{ "kind": "retained-evidence", "evidence_id": "..." }` references resolved
+from the current session. For the static layer, a retained
+`inspect_analysis_view` summary of `analyze_javascript_application` also
+resolves to its complete parent.
+
+`analyze_javascript_application` is an agent-budget operation: with `detail`
+omitted, complete Evidence is returned inline only when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and a larger graph returns a retained summary. Request `detail: "complete"`
+when the graph must travel inline, or reference the complete parent named by
+the summary's `normalized_result.parent_evidence_id`. For example, a retained
+static and runtime pair can be sent as:
+
+```json
+{
+  "static_layers": [
+    {
+      "role": "application",
+      "analysis": { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    }
+  ],
+  "runtime_observations": ["OBSERVATION_EVIDENCE"]
+}
+```
+
+The reconciliation accepts this provider alongside passive web and Electron
+page captures. Exact file or URL mappings
 supplied with the request can correlate script presence with JavaScript Application Graph
 assets. Because this provider never reads source bytes, matches normally use a
 unique authorized location and remain weaker than captured-byte identity.
