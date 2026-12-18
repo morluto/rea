@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
+
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
