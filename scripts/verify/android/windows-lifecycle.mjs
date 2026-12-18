@@ -255,38 +255,56 @@ async function verifyCliOwnerExit(
 function startJavaObserver(WindowsOwnedProcess) {
   const source = `
     $ErrorActionPreference='Stop'
-    $null=Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $PID)
-    [Console]::Out.WriteLine('ready')
-    $ownerPid=[int][Console]::ReadLine()
-    $owner=Get-Process -Id $ownerPid
-    $null=$owner.Handle; $ownerStart=$owner.StartTime
-    $java=$null; $deadline=[DateTime]::UtcNow.AddSeconds(45)
+    # Like verify-windows-native, keep module autoloading out of the timed observer.
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $age=[int]([DateTime]::Now - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds
+    [Console]::Error.WriteLine('java-observer: process-uptime ' + $age + 'ms')
+    $query=[System.Management.ManagementObjectSearcher]::new('SELECT ProcessId FROM Win32_Process WHERE ProcessId = ' + $PID)
+    $owner=$null; $java=$null
     try {
+      $self=$query.Get()
+      try {
+        if ($self.Count -ne 1) { throw 'Cannot observe the verifier process' }
+      } finally { $self.Dispose() }
+      [Console]::Error.WriteLine('java-observer: self-query ' + $clock.ElapsedMilliseconds + 'ms')
+      [Console]::Out.WriteLine('ready')
+      $ownerPid=[int][Console]::ReadLine()
+      if ($ownerPid -le 0) { throw 'Missing REA owner' }
+      $owner=[Diagnostics.Process]::GetProcessById($ownerPid)
+      $null=$owner.Handle; $ownerStart=$owner.StartTime
+      $query.Query.QueryString='SELECT Name, CommandLine, ProcessId, CreationDate FROM Win32_Process WHERE ParentProcessId = ' + $ownerPid
+      $deadline=[DateTime]::UtcNow.AddSeconds(45)
       while ([DateTime]::UtcNow -lt $deadline) {
         if ($owner.HasExited) { throw 'REA owner exited before Java acquisition' }
-        $rows=Get-CimInstance Win32_Process -Filter ('ParentProcessId = ' + $ownerPid)
-        foreach ($row in $rows) {
-          if ($row.Name -eq 'java.exe' -and $row.CommandLine -like '*ReaJadxBridge.java*') {
-            $candidate=Get-Process -Id $row.ProcessId
-            $null=$candidate.Handle
-            $sameCreation=$candidate.StartTime.ToUniversalTime().ToString('yyyyMMddHHmmssffffff') -eq $row.CreationDate.ToUniversalTime().ToString('yyyyMMddHHmmssffffff')
-            if ($sameCreation -and $candidate.StartTime -ge $ownerStart -and !$candidate.HasExited) {
+        $rows=$query.Get()
+        try {
+          foreach ($row in $rows) {
+            if ($row.Name -ne 'java.exe' -or $row.CommandLine -notlike '*ReaJadxBridge.java*') { continue }
+            $candidate=[Diagnostics.Process]::GetProcessById($row.ProcessId)
+            try {
+              $null=$candidate.Handle
+              $created=[System.Management.ManagementDateTimeConverter]::ToDateTime($row.CreationDate)
+              $sameCreation=$candidate.StartTime.ToUniversalTime().ToString('yyyyMMddHHmmssffffff') -eq $created.ToUniversalTime().ToString('yyyyMMddHHmmssffffff')
+              if (!$sameCreation -or $candidate.StartTime -lt $ownerStart -or $candidate.HasExited) { continue }
               $java=$candidate
-              $resourceArgs=@([regex]::Matches($row.CommandLine,'-Xmx[0-9]+m|-XX:ActiveProcessorCount=[0-9]+') | ForEach-Object {$_.Value})
-              @{affinity=[int64]$java.ProcessorAffinity; priority=[string]$java.PriorityClass; jvm_arguments=$resourceArgs} | ConvertTo-Json -Compress
+              $resourceArgs=foreach ($arg in [regex]::Matches($row.CommandLine,'-Xmx[0-9]+m|-XX:ActiveProcessorCount=[0-9]+')) { '"' + $arg.Value + '"' }
+              [Console]::Out.WriteLine('{"affinity":' + [int64]$java.ProcessorAffinity + ',"priority":"' + $java.PriorityClass + '","jvm_arguments":[' + ($resourceArgs -join ',') + ']}')
               break
-            }
-            $candidate.Dispose()
+            } finally { if ($null -eq $java) { $candidate.Dispose() } }
           }
-        }
+        } finally { $rows.Dispose() }
         if ($null -ne $java) { break }
-        Start-Sleep -Milliseconds 100
+        [Threading.Thread]::Sleep(100)
       }
       if ($null -eq $java) { throw 'No real owned Java engine was acquired' }
       $null=[Console]::ReadLine()
-      if (!$java.WaitForExit(15000)) { throw 'Retained Java process did not exit' }
-      @{exited=$java.HasExited} | ConvertTo-Json -Compress
-    } finally { if ($null -ne $java) {$java.Dispose()}; $owner.Dispose() }
+      if (!$java.WaitForExit(15000) -or !$java.HasExited) { throw 'Retained Java process did not exit' }
+      [Console]::Out.WriteLine('{"exited":true}')
+    } finally {
+      if ($null -ne $java) { $java.Dispose() }
+      if ($null -ne $owner) { $owner.Dispose() }
+      $query.Dispose()
+    }
   `;
   return createWindowsOwnedCommand({
     WindowsOwnedProcess,
@@ -299,7 +317,11 @@ function startJavaObserver(WindowsOwnedProcess) {
     ),
     arguments: ["-NoProfile", "-NonInteractive", "-Command", source],
     cwd: process.cwd(),
-    environment: process.env,
+    environment: Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => key.toLowerCase() !== "psmodulepath",
+      ),
+    ),
     stdin: "pipe",
   });
 }
@@ -360,6 +382,10 @@ async function withJavaObserver(verify) {
     async () => {
       supervision.requestCleanup();
       await deadline(exited, 20000);
+      for (const timing of stderr.match(/java-observer: [a-z-]+ [0-9]+ms/g) ??
+        []) {
+        console.log(timing);
+      }
     },
   ]);
 }
