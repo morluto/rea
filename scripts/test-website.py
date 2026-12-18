@@ -164,10 +164,26 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         url = "https://github.com/example/project/releases/latest/download/pkg.zip"
         for data, status in [
             ({}, "unknown"), ({"assets": None}, "unknown"), ({"assets": [{}]}, "unknown"),
-            ({"assets": [None, {"name": "pkg.zip"}]}, "ok"), ({"assets": []}, "broken"),
+            ({"assets": [None, {"name": "pkg.zip", "state": "uploaded"}]}, "ok"),
+            ({"assets": []}, "broken"),
         ]:
             with self.subTest(data=data), patch.object(AUDIT, "github_api", return_value=data):
                 self.assertEqual(audit_fixture_url(url)["status"], status)
+
+    def test_release_download_requires_an_uploaded_match(self):
+        uploaded = {"name": "pkg.zip", "state": "uploaded"}
+        pending = {"name": "pkg.zip", "state": "starter"}
+        for route in ("latest/download", "download/v1"):
+            url = f"https://github.com/example/project/releases/{route}/pkg.zip"
+            for assets, status in [
+                ([pending, {"name": "other.zip", "state": "uploaded"}], "unknown"),
+                ([{"name": "pkg.zip"}], "unknown"),
+                ([pending, uploaded], "ok"),
+            ]:
+                with self.subTest(route=route, assets=assets), patch.object(
+                    AUDIT, "github_api", return_value={"assets": assets},
+                ):
+                    self.assertEqual(audit_fixture_url(url)["status"], status)
 
     def test_release_routes_check_the_requested_tag_and_asset(self):
         cases = (
@@ -181,8 +197,9 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             ('%64ownload/series/v1/absent.zip', 'tags/series%2Fv1', 'broken'),
             ('latest/%64ownload/tool%20kit.zip', 'latest', 'ok'),
         )
+        release = {"assets": [{"name": "tool kit.zip", "state": "uploaded"}]}
         for route, endpoint, status in cases:
-            with self.subTest(route=route), patch.object(AUDIT, 'github_api', return_value={'assets': [{'name': 'tool kit.zip'}]}) as request:
+            with self.subTest(route=route), patch.object(AUDIT, "github_api", return_value=release) as request:
                 url = 'https://github.com/example/project/releases/' + route
                 report = audit_fixture_url(url)
                 self.assertEqual(report['status'], status)
@@ -211,7 +228,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             "repos/example/project/git/matching-refs/heads/releases": [{"ref": "refs/heads/releases"}],
             "repos/example/project/git/matching-refs/tags/releases": [],
             "repos/example/project/contents/download/packages/tool.zip?ref=releases": {"type": "file"},
-            "repos/example/project/releases/tags/v1": {"assets": [{"name": "tool.zip"}]},
+            "repos/example/project/releases/tags/v1": {"assets": [{"name": "tool.zip", "state": "uploaded"}]},
         }
         cases = (
             (f"https://raw.githubusercontent.com/example/project/{ref}/scripts", "broken"),
