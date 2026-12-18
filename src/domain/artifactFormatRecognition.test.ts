@@ -489,6 +489,18 @@ it("leaves a native DOS MZ executable with interior super geometry alone", () =>
   expect(recognize(bytes)).toBeUndefined();
 });
 
+it("claims an Amiga Hunk header cut after its magic", () => {
+  for (const magic of [
+    [0x00, 0x00, 0x03, 0xf3],
+    [0x00, 0x00, 0x03, 0xe7],
+  ])
+    expect(recognize(Buffer.from(magic))).toMatchObject(
+      recognizedFormat("amiga-hunk"),
+    );
+  expect(recognize(Buffer.from([0x00, 0x00, 0x03]))).toBeUndefined();
+  expect(recognize(Buffer.from([0x00, 0x00, 0x03, 0xf2]))).toBeUndefined();
+});
+
 it.each([16, 17, 18])(
   "recognizes FIT from an FDT v%s structure in a bounded prefix",
   (version) => {
@@ -685,13 +697,17 @@ it("recognizes Amiga Hunk load and object files from header structure", () => {
   ).toMatchObject({ state: "recognized", format: "amiga-hunk" });
 });
 
-it("does not claim a bare Amiga Hunk magic without a plausible header", () => {
+it("does not claim Amiga Hunk words that fail header structure", () => {
   const words = (...values: number[]): Buffer => {
     const bytes = Buffer.alloc(values.length * 4);
     values.forEach((value, index) => bytes.writeUInt32BE(value, index * 4));
     return bytes;
   };
-  expect(recognize(words(0x3f3))).toBeUndefined();
+  expect(recognize(words(0x3f3, 0, 2, 0))).toMatchObject(
+    recognizedFormat("amiga-hunk"),
+  );
+  expect(recognize(words(0x3f3, 0, 0))).toBeUndefined();
+  expect(recognize(words(0x3f3, 0, 1, 1))).toBeUndefined();
   expect(recognize(words(0x3f3, 0, 1, 0, 1, 2, 2))).toBeUndefined();
   expect(recognize(words(0x3e7, 1, 0x41424344, 0xdeadbeef))).toBeUndefined();
 });
