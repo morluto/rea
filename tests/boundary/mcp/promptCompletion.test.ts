@@ -272,7 +272,9 @@ describe("guided prompt completion from investigation records", () => {
     ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
-    expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);
+    expect(retained).toEqual(
+      session.evidenceInspectionRecords().records.map((row) => row.evidence_id),
+    );
     expect((await session.close()).ok).toBe(true);
     expect(await completion.complete("evidence", "ev_")).toEqual(retained);
     expect(await completion.complete("manifest", "agm_")).toEqual([

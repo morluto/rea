@@ -307,7 +307,18 @@ const capabilityValue = (
   return { supported, description };
 };
 
-const contributeCount = (value: unknown): number => {
+const ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS: ReadonlySet<string> = new Set([
+  "commands",
+  "configuration",
+  "keybindings",
+]);
+
+const contributionEntries = (value: unknown): readonly unknown[] =>
+  Array.isArray(value) ? value : isRecord(value) ? [value] : [];
+
+const contributeCount = (name: string, value: unknown): number => {
+  if (ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS.has(name))
+    return contributionEntries(value).length;
   if (Array.isArray(value)) return value.length;
   if (isRecord(value)) return Object.keys(value).length;
   return 1;
@@ -624,18 +635,10 @@ const parsePackageJsonDocument = (
     contributesRaw === undefined ? [] : Object.entries(contributesRaw);
   if (entries.some(([name]) => name.length === 0))
     limitations.push(VSIX_LIMITATIONS.emptyContributesKey);
-  const commandsRaw = contributesRaw?.commands;
-  const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
-    ? commandsRaw
-    : isRecord(commandsRaw)
-      ? [commandsRaw]
-      : [];
+  const commandRows = contributionEntries(contributesRaw?.commands);
   const keys = entries
     .filter(([name]) => name.length > 0)
-    .map(([name, item]) => ({
-      name,
-      count: name === "commands" ? commandRows.length : contributeCount(item),
-    }));
+    .map(([name, item]) => ({ name, count: contributeCount(name, item) }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
   const commands = listedCommands.items.map((command) => {
     if (!isRecord(command)) return { command: null, title: null };

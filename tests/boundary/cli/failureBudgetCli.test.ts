@@ -16,6 +16,7 @@ import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisR
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+// distinct-adapter: CLI calls publishCliAnalysisEvidence directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
 
 const stopped = projectAnalysisError(
   new AnalysisResourceConstraintError(

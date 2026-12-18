@@ -329,6 +329,24 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
 });
 
+it("charges plain and escaped fragments at the exact retained read limits", () => {
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: contract.name,
+      parameters: {},
+      result: { text: "é😀".repeat(8192) + '"\\\n' },
+    },
+  );
+  const encoded = JSON.stringify(JSON.stringify(evidence));
+  const bytes = 1024 + Buffer.byteLength(encoded) - 2;
+  const units = 1024 + encoded.length - 2;
+  expect(retainedEvidenceReadFits(evidence, bytes, units)).toBe(true);
+  expect(retainedEvidenceReadFits(evidence, bytes - 1, units)).toBe(false);
+  expect(retainedEvidenceReadFits(evidence, bytes, units - 1)).toBe(false);
+});
+
 it("names the bound a refused retained read crossed: REA's string limit before the byte budget", async () => {
   const evidence = await largeEntropyEvidence();
   const ledger = new EvidenceLedger();
