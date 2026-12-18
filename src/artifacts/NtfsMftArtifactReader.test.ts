@@ -62,6 +62,29 @@ const recordBytes = (options: {
 const writeMft = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-ntfs-mft-", name, bytes);
 
+it.each([8, 32])(
+  "reports an MFT stream cut to %i header bytes as truncated",
+  async (availableBytes) => {
+    const bytes = recordBytes({}).subarray(0, availableBytes);
+    const reader = new NtfsMftArtifactReader(await writeMft("$MFT", bytes));
+    try {
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        message: `$MFT stream is truncated: file is ${availableBytes} bytes, shorter than one 42-byte record header`,
+        parseFailure: {
+          kind: "truncated",
+          format: "ntfs-mft",
+          extent: { availableBytes, requiredBytes: 42 },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("reports a $MFT stream's record headers as the root occurrence", async () => {
   const inventory = await scanCanonicalArtifactInventory(
     await writeMft(
