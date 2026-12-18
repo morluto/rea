@@ -108,8 +108,14 @@ A truncated chunk is refused with the field and offset that ran out. A
 constant tag the version does not write is refused as malformed, and a
 declared size the reader cannot honour is refused as unsupported. A
 `linedefined` or `lastlinedefined` that is negative, or above 4,294,967,295,
-is refused as malformed. So is a
-prototype tree that exceeds the prototype, nesting or path ceilings below.
+is refused as malformed.
+
+Exceeding the prototype count, nesting or path allowance returns
+`resource_constraint` with `details.refusal.kind` set to `fixed_ceiling`.
+The main prototype starts at depth 0. A chain reaching depth 64 fits the
+nesting allowance, while depth 65 exceeds it. Raising
+`artifact_limits.expanded_bytes` cannot change these ceilings. Select another
+complete chunk within the allowance if it can answer the same question.
 
 ## Limits
 
