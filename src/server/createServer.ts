@@ -43,8 +43,11 @@ import {
 } from "../composition/evm.js";
 import { registerEvmTools } from "./registerEvmTools.js";
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
+import type { ShellbagService } from "../application/shellbags/ShellbagService.js";
 import { createSqliteDatabaseService } from "../composition/sqlite.js";
 import { registerSqliteTools } from "./registerSqliteTools.js";
+import { createShellbagService } from "../composition/shellbags.js";
+import { registerShellbagsTools } from "./registerShellbagsTools.js";
 import { registerRecordedCrashTools } from "./registerRecordedCrashTools.js";
 import { createRecordedCrashService } from "../composition/binaryDiagnostics.js";
 import { createDesktopApplicationService } from "../composition/desktop.js";
@@ -217,6 +220,7 @@ export interface CreateServerOptions {
   readonly providerEnvironment?: Readonly<NodeJS.ProcessEnv>;
   readonly evmInterface?: EvmInterfaceService;
   readonly sqliteDatabase?: SqliteDatabaseService;
+  readonly shellbags?: ShellbagService;
   readonly logger?: Logger;
   readonly binaryLayout?: BinaryLayoutService;
   readonly goBinary?: GoBinaryService;
@@ -1015,6 +1019,13 @@ const registerConfiguredAnalysisTools = (
   registerSqliteTools(
     server,
     options.sqliteDatabase ?? createSqliteDatabaseService(environment),
+    toolLogger,
+    recordEvidence,
+    withAdmittedAnalysis,
+  );
+  registerShellbagsTools(
+    server,
+    options.shellbags ?? createShellbagService(),
     toolLogger,
     recordEvidence,
     withAdmittedAnalysis,

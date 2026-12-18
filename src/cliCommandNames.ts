@@ -1,6 +1,8 @@
 /** Canonical names used by every one-shot CLI command registration. */
 export const CLI_COMMANDS = Object.freeze({
+  inspectShellbags: "inspect-shellbags",
   inspectPacketFields: "inspect-packet-fields",
+    inspectRawRaster: "inspect-raw-raster",
   inspectPacketCapture: "inspect-packet-capture",
   inspectSignalDecoders: "inspect-signal-decoders",
   decodeSignalRecording: "decode-signal-recording",
