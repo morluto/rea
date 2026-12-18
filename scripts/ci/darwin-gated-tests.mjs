@@ -121,21 +121,19 @@ const skipsOn = (gate, platform) => {
   return gate.kind === "skipIf" ? value === true : value === false;
 };
 
-const isEmptyArray = (path, resolving = new Set()) => {
+const isEmptyArray = (path, aliases) => {
   if (
     path.isTSAsExpression() ||
     path.isTSSatisfiesExpression() ||
     path.isTSNonNullExpression() ||
     path.isParenthesizedExpression()
   )
-    return isEmptyArray(path.get("expression"), resolving);
-  if (path.isIdentifier()) {
+    return isEmptyArray(path.get("expression"), aliases);
+  if (aliases !== undefined && path.isIdentifier()) {
     const init = constantInitializer(path);
-    if (init === undefined || resolving.has(init.node)) return false;
-    resolving.add(init.node);
-    const empty = isEmptyArray(init, resolving);
-    resolving.delete(init.node);
-    return empty;
+    if (init === undefined || aliases.has(init.node)) return false;
+    aliases.add(init.node);
+    return isEmptyArray(init, aliases);
   }
   return path.isArrayExpression() && path.node.elements.length === 0;
 };
@@ -188,13 +186,9 @@ export const isDarwinGatedTestSource = (source) => {
           if (typeof linux !== "boolean" || typeof darwin !== "boolean")
             continue;
           if (linux === darwin) continue;
-          const onLinux = isEmptyArray(
-            condition.get(linux ? "consequent" : "alternate"),
-          );
-          const onDarwin = isEmptyArray(
-            condition.get(darwin ? "consequent" : "alternate"),
-          );
-          if (onLinux && !onDarwin) {
+          const onLinux = condition.get(linux ? "consequent" : "alternate");
+          const onDarwin = condition.get(darwin ? "consequent" : "alternate");
+          if (isEmptyArray(onLinux, new Set()) && !isEmptyArray(onDarwin)) {
             gated = true;
             break;
           }
