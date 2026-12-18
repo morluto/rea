@@ -8,6 +8,8 @@
 
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
+- Reuse verified scheduled qualification receipts from later artifact pages. [#21150](https://github.com/morluto/rea/pull/21150). Thanks @XiaoBinGan.
+
 - Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.
 
 - Skip native MCP registration runs for changes confined to the Vitest project inventory.

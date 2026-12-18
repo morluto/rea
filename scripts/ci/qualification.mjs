@@ -63,6 +63,30 @@ export function recordQualification(directory, tier = "full") {
     );
 }
 
+function* listQualificationArtifacts(api, repository, artifactName) {
+  let seen = 0;
+  for (let page = 1; ; page += 1) {
+    const listing = api(
+      `repos/${repository}/actions/artifacts`,
+      "-f",
+      `name=${artifactName}`,
+      "-F",
+      `per_page=${ARTIFACT_PAGE_SIZE}`,
+      "-F",
+      `page=${page}`,
+    );
+    if (!Array.isArray(listing?.artifacts))
+      throw new Error("Missing qualification artifact inventory");
+    yield* listing.artifacts;
+    seen += listing.artifacts.length;
+    if (
+      listing.artifacts.length < ARTIFACT_PAGE_SIZE ||
+      (Number.isSafeInteger(listing.total_count) && seen >= listing.total_count)
+    )
+      return;
+  }
+}
+
 function admit() {
   if (process.env.CI_FORCE_FULL === "true")
     return {
@@ -102,43 +126,28 @@ function admit() {
       : [ARTIFACT_NAME];
   try {
     for (const artifactName of acceptedArtifactNames) {
-      const artifacts = [];
-      for (let page = 1; ; page += 1) {
-        const listing = api(
-          `repos/${repository}/actions/artifacts`,
-          "-f",
-          `name=${artifactName}`,
-          "-F",
-          `per_page=${ARTIFACT_PAGE_SIZE}`,
-          "-F",
-          `page=${page}`,
-        );
-        if (!Array.isArray(listing?.artifacts))
-          throw new Error("Missing qualification artifact inventory");
-        artifacts.push(...listing.artifacts);
-        if (
-          listing.artifacts.length < ARTIFACT_PAGE_SIZE ||
-          (Number.isSafeInteger(listing.total_count) &&
-            artifacts.length >= listing.total_count)
-        )
-          break;
-      }
-      const candidates = artifacts.filter((artifact) => {
-        const lineage = artifact?.workflow_run;
-        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
-        return (
-          artifact?.name === artifactName &&
-          artifact?.expired === false &&
-          recent &&
-          isGitHubId(lineage?.id) &&
-          String(lineage.id) !== process.env.GITHUB_RUN_ID &&
-          lineage?.repository_id === repositoryId &&
-          lineage?.head_repository_id === repositoryId &&
-          lineage?.head_branch === branch &&
-          lineage?.head_sha === head
-        );
-      });
-      for (const artifact of candidates.slice(0, 3)) {
+      const candidates = listQualificationArtifacts(
+        api,
+        repository,
+        artifactName,
+      )
+        .filter((artifact) => {
+          const lineage = artifact?.workflow_run;
+          const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
+          return (
+            artifact?.name === artifactName &&
+            artifact?.expired === false &&
+            recent &&
+            isGitHubId(lineage?.id) &&
+            String(lineage.id) !== process.env.GITHUB_RUN_ID &&
+            lineage?.repository_id === repositoryId &&
+            lineage?.head_repository_id === repositoryId &&
+            lineage?.head_branch === branch &&
+            lineage?.head_sha === head
+          );
+        })
+        .take(3);
+      for (const artifact of candidates) {
         let run;
         try {
           run = normalizeWorkflowRun(

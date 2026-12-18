@@ -204,6 +204,27 @@ it("reuses a verified qualification beyond the first artifact page", async () =>
   ).toHaveLength(2);
 });
 
+it("reuses a trusted receipt before requesting a later page", async () => {
+  const expired = Array.from({ length: 99 }, (_, index) =>
+    artifact({ id: 1_000 + index, expired: true }),
+  );
+  const { decision, directory } = await decide(undefined, undefined, {
+    artifactPages: [
+      { total_count: 101, artifacts: [artifact(), ...expired] },
+      null,
+    ],
+  });
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+  expect(
+    (await readFile(join(directory, "requests.log"), "utf8"))
+      .trim()
+      .split("\n"),
+  ).toEqual([
+    "repos/example/rea/actions/artifacts",
+    "repos/example/rea/actions/runs/7",
+  ]);
+});
+
 it.each([
   "gh: API rate limit exceeded for fixture (HTTP 403)",
   "gh: Too Many Requests (HTTP 429)",
