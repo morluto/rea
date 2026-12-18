@@ -18,6 +18,7 @@ import {
   otaRecord,
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
+// distinct-adapter: CLI checks whole-flash dump inventory and extraction, caller-selected flash offsets, unknown coverage and missing partition tails. MCP checks populated vs erased app-slot summaries and retained evidence.
 
 const rootMetadata = (response: CliResult) => {
   const parsed = readArtifactInspection(response);
