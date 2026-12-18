@@ -151,8 +151,14 @@ export const jarManifestMetadataSchema = z.strictObject({
 
 export type JarManifestMetadata = z.infer<typeof jarManifestMetadataSchema>;
 
+const jarEntryMetadataSchema = z.strictObject({
+  kind: z.literal("jar-entry"),
+  stored_name: z.string().nullable(),
+});
+
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jarManifestMetadataSchema,
+  jarEntryMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -288,6 +294,7 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "jar-entry": declaredFields("stored_name"),
   "jar-manifest":
     "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "godot-pck":

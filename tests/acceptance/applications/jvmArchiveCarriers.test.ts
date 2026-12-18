@@ -9,10 +9,15 @@ import {
   type ArtifactInventoryResult,
 } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
-import { zipArchive } from "../../../src/domain/desktop/zipArchive.fixture.js";
+import {
+  unicodePathExtra,
+  zipArchive,
+} from "../../../src/domain/desktop/zipArchive.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const inventoryFromInspection = (
@@ -189,6 +194,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-jvm-effective-class-");
     const path = join(root, "releases.jar");
     const eligible = "META-INF/versions/11/app/Main.class";
+    const displayed = "other.class";
     await writeFile(
       path,
       zipArchive([
@@ -197,18 +203,42 @@ cliTest(
           data: "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n",
         },
         { name: "app/Main.class", data: "base" },
+        {
+          name: "META-INF/versions/17/app/Stored.class",
+          data: "stored",
+          centralExtra: unicodePathExtra(
+            "META-INF/versions/17/app/Stored.class",
+            displayed,
+          ),
+        },
         { name: eligible, data: "effective" },
         { name: "META-INF/versions/17/app/Main.class", data: "future" },
         { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
       ]),
     );
     const { call } = await connectLocalToolsMcp();
-    expect((await call("open_binary", { path })).isError).toBeFalsy();
-    for (const { release, entry, data } of [
-      { release: 8, entry: "app/Main.class", data: "base" },
-      { release: 16, entry: eligible, data: "effective" },
+    await callOk(call, "open_binary", { path });
+    for (const { internalName, release, entry, data } of [
+      {
+        internalName: "app/Main",
+        release: 8,
+        entry: "app/Main.class",
+        data: "base",
+      },
+      {
+        internalName: "app/Main",
+        release: 16,
+        entry: eligible,
+        data: "effective",
+      },
+      {
+        internalName: "app/Stored",
+        release: 17,
+        entry: displayed,
+        data: "stored",
+      },
     ]) {
-      const selection = { internal_name: "app/Main", java_release: release };
+      const selection = { internal_name: internalName, java_release: release };
       const output = join(root, `cli-${release}`);
       const result = await cli.run({
         arguments: [
@@ -250,38 +280,88 @@ cliTest(
   },
 );
 
-cliTest(
-  "refuses selection when case-distinct manifest names make release selection ambiguous",
-  async ({ cli }) => {
+const manifest = {
+  name: "META-INF/MANIFEST.MF",
+  data: "Multi-Release: true\n\n",
+};
+const base = { name: "app/Main.class", data: "base" };
+const override = {
+  name: "META-INF/versions/11/app/Main.class",
+  data: "versioned",
+};
+
+for (const { name, members, reason } of [
+  {
+    name: "ambiguous manifest",
+    members: [
+      manifest,
+      { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
+      base,
+      override,
+    ],
+    reason: "manifest decision is unresolved",
+  },
+  {
+    name: "display-only match",
+    members: [
+      {
+        name: "other.class",
+        data: "other",
+        centralExtra: unicodePathExtra("other.class", base.name),
+      },
+    ],
+    reason: "no effective JAR entry",
+  },
+  {
+    name: "symlink override",
+    members: [
+      manifest,
+      base,
+      { ...override, madeBy: 3 << 8, external: (0o120777 << 16) >>> 0 },
+    ],
+    reason: "not a regular file",
+  },
+  {
+    name: "duplicate override",
+    members: [manifest, base, override, { ...override, data: "duplicate" }],
+    reason: "duplicate occurrences",
+  },
+]) {
+  cliTest("refuses effective JAR selection for " + name, async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-jvm-unknown-effective-class-",
     );
-    const path = join(root, "ambiguous.jar");
+    const path = join(root, "selection.jar");
     const output = join(root, "output");
-    await writeFile(
-      path,
-      zipArchive([
-        { name: "META-INF/MANIFEST.MF", data: "Multi-Release: true\n\n" },
-        { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
-        { name: "app/Main.class", data: "base" },
-        { name: "META-INF/versions/11/app/Main.class", data: "versioned" },
-      ]),
-    );
+    const selection = { internal_name: "app/Main", java_release: 11 };
+    await writeFile(path, zipArchive(members));
     const result = await cli.run({
       arguments: [
         "extract-artifact",
         path,
         "--jar-class",
-        '{"internal_name":"app/Main","java_release":11}',
+        JSON.stringify(selection),
         "--output-root",
         output,
         "--json",
       ],
     });
-    expect(result.exitCode).toBe(1);
-    expect(result.stdout + result.stderr).toContain(
-      "manifest decision is unresolved",
-    );
+    expect(result.exitCode, name).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "artifact_operation_failed",
+      message: expect.stringContaining(reason),
+    });
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
-  },
-);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const mcp = await call("extract_artifact", {
+      jar_class: selection,
+      output_root: output,
+    });
+    expect(parseMcpToolError(mcp).error).toMatchObject({
+      code: "artifact_operation_failed",
+      message: expect.stringContaining(reason),
+    });
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+}

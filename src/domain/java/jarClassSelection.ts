@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { ArtifactInventorySnapshot } from "../artifactInventorySnapshot.js";
-import { artifactRootOccurrence } from "../artifactGraph.js";
+import {
+  artifactRootOccurrence,
+  type ArtifactOccurrence,
+} from "../artifactGraph.js";
 import { err, ok, type Result } from "../result.js";
 
 const versionsPrefix = "META-INF/versions/";
@@ -59,12 +62,16 @@ export const selectJarClassOccurrence = (
     return err("The JAR multi-release manifest decision is unresolved");
 
   const entryName = `${name}.class`;
-  let selectedId: string | undefined;
+  let selected: ArtifactOccurrence | undefined;
   let selectedRelease = 0;
   let ambiguous = false;
   for (const row of snapshot.occurrences) {
-    if (row.entry_kind !== "file") continue;
-    const path = row.source_path ?? row.logical_path;
+    if (row.parent_occurrence_id === null) continue;
+    const path =
+      row.format_metadata?.kind === "jar-entry"
+        ? row.format_metadata.stored_name
+        : (row.source_path ?? row.logical_path);
+    if (path === null) return err("A stored JAR entry name is not valid UTF-8");
     const versioned =
       declaration === true ? parseVersionedJarEntry(path) : undefined;
     const release =
@@ -78,15 +85,17 @@ export const selectJarClassOccurrence = (
       ambiguous = true;
       continue;
     }
-    selectedId = row.occurrence_id;
+    selected = row;
     selectedRelease = release;
     ambiguous = false;
   }
   if (ambiguous)
     return err("The effective JAR class path has duplicate occurrences");
-  return selectedId === undefined
-    ? err(
-        "The requested class has no effective JAR entry for the selected Java release",
-      )
-    : ok(selectedId);
+  if (selected === undefined)
+    return err(
+      "The requested class has no effective JAR entry for the selected Java release",
+    );
+  if (selected.entry_kind !== "file")
+    return err("The effective JAR class entry is not a regular file");
+  return ok(selected.occurrence_id);
 };
