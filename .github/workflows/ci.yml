@@ -105,6 +105,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      apple_suites: ${{ steps.plan.outputs.apple_suites }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
       workflows: ${{ steps.plan.outputs.workflows }}
@@ -1091,8 +1092,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Start the longer test row first when macOS runners are scarce.
-        suite: [tests, formats]
+        suite: ${{ fromJSON(needs.changes.outputs.apple_suites) }}
     runs-on: macos-15
     # Keep hangs bounded while allowing for slower hosted macOS runners.
     timeout-minutes: 35
@@ -1110,6 +1110,11 @@ jobs:
         with:
           name: rea-build-cache
           path: .turbo/cache/
+      - name: Run affected tests on macOS
+        if: matrix.suite == 'selected'
+        env:
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+        run: node scripts/ci/test-group.mjs focused-selected
       - name: Verify Apple artifact formats and metadata
         if: matrix.suite == 'formats'
         env:

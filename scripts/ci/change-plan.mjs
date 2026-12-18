@@ -523,6 +523,16 @@ export function planChanges(request, repository) {
         (path) =>
           !path.endsWith(".test.ts") || testSelection.files.includes(path),
       ),
+    appleSuites:
+      selected.apple &&
+      fastPullRequest &&
+      testSelection.mode === "selected" &&
+      files.every(
+        (path) =>
+          path.endsWith(".test.ts") && testSelection.files.includes(path),
+      )
+        ? ["selected"]
+        : ["tests", "formats"],
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };
