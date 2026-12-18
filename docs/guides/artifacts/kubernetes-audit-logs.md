@@ -102,8 +102,17 @@ event sample.
 ## Interpretation limits
 
 The reader interprets `audit.k8s.io/v1` and `audit.k8s.io/v1beta1` records.
-A missing `apiVersion` uses the same interpretation. Other declared versions
-retain their audit ID and stage, with a limitation and unknown request fields.
+A missing `apiVersion` uses the same interpretation. For other declared
+versions, REA counts the event and stage but ignores the verb, request fields
+and response code on that line.
+
+When versions differ across stages of one `auditID`, `unsupported_version: true`
+means at least one stage used an unsupported version. A later supported stage
+can still supply the request fields. For example, an unsupported
+`RequestReceived` on line 1 followed by a v1 `ResponseComplete` with code 403
+on line 2 produces one sampled request with `response_code: 403` and
+`response_code_line: 2`. The first stage's own response code remains `null`.
+
 After recognition, the reader continues past malformed records and inspects
 later valid records.
 
