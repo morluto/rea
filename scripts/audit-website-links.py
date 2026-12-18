@@ -171,10 +171,14 @@ def probe_url(value):
             def encode_match(match):
                 return quote(match[0], safe="")
 
+            empty_query = not url.query and value.partition("#")[0].endswith("?")
             value = url._replace(
                 path=re.sub(r"[^\x00-\x7f]+", encode_match, url.path),
                 query=re.sub(r"[^\x00-\x7f]+", encode_match, url.query),
+                fragment="",
             ).geturl()
+            if empty_query:
+                value += "?"
         request = Request(value, headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
         })
