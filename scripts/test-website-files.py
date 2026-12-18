@@ -158,6 +158,31 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                         )
 
 
+class WebsiteRepositoryFragmentChecks(unittest.TestCase):
+    def test_repository_links_accept_browser_top_and_text_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide\n", encoding="utf-8")
+            (root / "docs/no-anchor-index.md").write_bytes(b"\xff")
+            (root / "website/index.md").write_text(
+                "[Top](../docs/guide.md#top) [Encoded](../docs/guide.md#%74op) "
+                "[Selected](../docs/guide.md#:~:text=Guide) [Heading](../docs/guide.md#guide) "
+                "[Mixed](../docs/guide.md#guide:~:text=Guide) "
+                "[Top without an anchor index](../docs/no-anchor-index.md#top) "
+                "[Text without an anchor index](../docs/no-anchor-index.md#:~:text=Example) "
+                "[Missing](../docs/guide.md#gone) "
+                "[Missing document](../docs/missing.md#top) "
+                "[GitHub top](https://github.com/morluto/rea/blob/main/docs/guide.md#top) "
+                "[GitHub text](https://github.com/morluto/rea/blob/main/docs/guide.md#:~:text=Guide)\n"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
+                "website/index.md: missing repository target: ../docs/missing.md#top",
+            ])
+
+
 class WebsiteNamedAnchorChecks(unittest.TestCase):
     def test_named_anchors_inside_templates_are_inert(self):
         with tempfile.TemporaryDirectory() as directory:

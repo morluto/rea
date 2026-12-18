@@ -145,9 +145,11 @@ def check_repository_links(root):
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
-                ids = ids_for(target)
                 identifier = browser_fragment_id(url.fragment)
-                if ids is not None and identifier is not None and identifier not in ids:
+                if identifier is None:
+                    continue
+                ids = ids_for(target)
+                if ids is not None and identifier not in ids:
                     errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
