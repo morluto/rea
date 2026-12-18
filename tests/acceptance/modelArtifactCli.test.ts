@@ -617,6 +617,46 @@ cliTest(
   },
 );
 
+cliTest(
+  "reports a truncated safetensors header as truncated through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-short-safetensors-");
+    const path = join(root, "short.safetensors");
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+      }).padEnd(64, " "),
+      Buffer.alloc(4),
+    );
+    const bytes = fixture.bytes.subarray(0, 20);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const call = await modelMcp.session.call();
+    const { error } = parseMcpToolError(
+      await call("inspect_model_artifact", { path }),
+    );
+    expectAdapterErrorParity(error, result.json, "inspect_model_artifact");
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: 20,
+        required_bytes: 72,
+      },
+    });
+  },
+);
+
 it.each(["named", "default", "inventory-only"] as const)(
   "reports actual chat-template presence in summaries and page context (%s)",
   async (kind) => {

@@ -1269,6 +1269,107 @@ it.each(malformed)("rejects %s as a malformed target", async (_name, make) => {
   });
 });
 
+it.each([
+  ["just the length prefix", 8, 64, 8, 72],
+  ["the header opener only", 9, 64, 9, 72],
+  ["a partial JSON header", 20, 64, 20, 72],
+  ["a header that fits while its data does not", 65, 72, 65, 72],
+] as const)(
+  "reports a safetensors file cut at %s as a truncated header",
+  async (_name, cut, required, available, requiredBytes) => {
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+      }).padEnd(64, " "),
+      Buffer.alloc(4),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes.subarray(0, cut));
+    if (result.ok) throw new Error("Truncated safetensors was accepted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: available, requiredBytes },
+      },
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: available,
+        required_bytes: requiredBytes,
+      },
+    });
+  },
+);
+
+it.each([1n, 64n, 1000n])(
+  "reports a safetensors header that declares %s bytes before any JSON byte as truncated",
+  async (declared) => {
+    const prefix = Buffer.alloc(8);
+    prefix.writeBigUInt64LE(declared);
+    const result = await inspectFixtureHeader(prefix);
+    if (result.ok) throw new Error("Truncated safetensors was accepted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_model_artifact",
+      failure: {
+        kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: 8,
+          requiredBytes: 8 + Number(declared),
+        },
+      },
+    });
+  },
+);
+
+it("reports safetensors tensor data that ends before its declared extent as truncated", async () => {
+  const header = JSON.stringify({
+    weight: { dtype: "F32", shape: [2], data_offsets: [0, 8] },
+  }).padEnd(64, " ");
+  const fixture = safetensorsFixture(header, Buffer.alloc(8));
+  const result = await inspectFixtureHeader(fixture.bytes.subarray(0, 74));
+  if (result.ok) throw new Error("Truncated safetensors data was accepted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    operation: "inspect_model_artifact",
+    failure: {
+      kind: "truncated",
+      format: "model",
+      offset: 72,
+      field: "tensors.weight.data_offsets",
+      extent: { availableBytes: 2, requiredBytes: 8 },
+    },
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "unsupported_target",
+    retry_class: "never",
+    details: {
+      operation: "inspect_model_artifact",
+      failure_kind: "truncated",
+      format: "model",
+      offset: 72,
+      field: "tensors.weight.data_offsets",
+      available_bytes: 2,
+      required_bytes: 8,
+    },
+  });
+});
+
 it.each([4, 5, 7, 8, 12, 16, 23])(
   "reports a GGUF file cut to %i bytes as a truncated header",
   async (length) => {
@@ -1576,7 +1677,7 @@ it.each([
   },
 );
 
-it("reports a truncated safetensors header whose length resembles a pickle marker as malformed", async () => {
+it("reports a truncated safetensors header whose length resembles a pickle marker as truncated", async () => {
   const fixture = safetensorsFixture(
     JSON.stringify({
       weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
@@ -1586,7 +1687,15 @@ it("reports a truncated safetensors header whose length resembles a pickle marke
   const result = await inspectFixtureHeader(fixture.bytes.subarray(0, 500));
   if (result.ok) throw new Error("Truncated model was accepted");
   expect(result.error).toMatchObject({
-    ...MALFORMED_TARGET,
+    _tag: "AnalysisTargetFailureError",
+    operation: "inspect_model_artifact",
+    failure: {
+      kind: "truncated",
+      format: "model",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 500, requiredBytes: 904 },
+    },
   });
 });
 

@@ -264,13 +264,20 @@ export const readSafetensorsHeader = async (
   const length =
     new BinaryReader(first, true, "safetensors").word(0, 32) +
     (new BinaryReader(second, true, "safetensors").word(0, 32) << 32n);
-  const brace = length === 0n ? undefined : (await reader.take(1))[0];
+  if (length === 0n)
+    throw unrecognizedInput(
+      MODEL_FORMAT,
+      "File does not contain a GGUF or safetensors header",
+    );
+  const brace = reader.size < 9 ? undefined : (await reader.take(1))[0];
+  if (reader.size < 9)
+    reader.requireFileRange(8, length, { offset: 0, field: "header" });
   if (brace !== 0x7b)
     throw unrecognizedInput(
       MODEL_FORMAT,
       "File does not contain a GGUF or safetensors header",
     );
-  reader.requireFileExtent(8, length);
+  reader.requireFileRange(8, length, { offset: 0, field: "header" });
   const size = Number(length);
   reader.guarantee(size - 1);
   budget.charge(2 * size);
@@ -337,7 +344,10 @@ export const readSafetensorsHeader = async (
     const rawEnd = offsets[1] ?? 0n;
     if (rawStart < 0n || rawEnd < rawStart)
       rejectModel(`Safetensors tensor ${name} has an invalid data range`);
-    reader.requireFileExtent(tensor_data_offset, rawEnd);
+    reader.requireFileRange(tensor_data_offset, rawEnd, {
+      offset: tensor_data_offset,
+      field: `tensors.${name}.data_offsets`,
+    });
     const start = exactOffset(rawStart);
     const end = exactOffset(rawEnd);
     let parameters = 1n;

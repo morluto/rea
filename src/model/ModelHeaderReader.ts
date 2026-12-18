@@ -5,7 +5,9 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
 } from "../resources/index.js";
+import { truncatedInput } from "../domain/parseFailure.js";
 import {
+  MODEL_FORMAT,
   modelCapacityFailure,
   MODEL_HEADER_BYTES,
   rejectModel,
@@ -44,6 +46,36 @@ export class ModelHeaderReader {
       BigInt(offset) + length > BigInt(this.size)
     )
       rejectModel("Declared extent is outside the file");
+  }
+
+  requireFileRange(
+    start: number,
+    length: bigint,
+    site: { readonly offset: number; readonly field: string },
+  ): void {
+    if (length === 0n) return;
+    if (
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      length > BigInt(Number.MAX_SAFE_INTEGER)
+    )
+      rejectModel("Declared extent is outside the file");
+    if (length <= BigInt(this.size - start)) return;
+    const requiredEnd = BigInt(start) + length;
+    if (requiredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      rejectModel("Declared extent is outside the file");
+    throw truncatedInput(
+      MODEL_FORMAT,
+      `${site.field} needs ${String(requiredEnd)} bytes; the file holds ${String(this.size)}`,
+      {
+        offset: site.offset,
+        field: site.field,
+        extent: {
+          availableBytes: Math.max(0, this.size - site.offset),
+          requiredBytes: Number(requiredEnd) - site.offset,
+        },
+      },
+    );
   }
 
   guarantee(bytes: number | bigint): void {
