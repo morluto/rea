@@ -506,7 +506,7 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py"):
+            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [
