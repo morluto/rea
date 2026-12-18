@@ -3,7 +3,11 @@ import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { parseGitHubTimestamp, sameGitHubRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  sameGitHubRepository,
+} from "./github-api.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -35,18 +39,25 @@ function findTimingRuns({
     : null;
   if (!profile) return EMPTY_SELECTION;
   const deadline = Date.now() + 20_000;
+  let rateLimited = false;
   const api = (...arguments_) => {
+    if (rateLimited) throw new Error("github_api_rate_limited");
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       throw new Error("Timing history lookup budget exhausted");
-    return JSON.parse(
-      execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
-        encoding: "utf8",
-        timeout: Math.min(10_000, remaining),
-        maxBuffer: 4 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
-    );
+    try {
+      return JSON.parse(
+        execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
+          encoding: "utf8",
+          timeout: Math.min(10_000, remaining),
+          maxBuffer: 4 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      );
+    } catch (cause) {
+      rateLimited = isGhRateLimitError(cause);
+      throw cause;
+    }
   };
   const { artifactName, events, limit } = profile;
   const { artifacts } = api(

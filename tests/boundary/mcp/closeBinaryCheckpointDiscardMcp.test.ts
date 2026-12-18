@@ -158,6 +158,11 @@ it("does not offer a cleanup retry that would discard unsaved edits", async () =
     const { error } = parseMcpToolError(failed);
     expect(error.code).toBe("cleanup_incomplete");
     expect(error.recovery).toBeUndefined();
+    const status = await call("binary_session", {});
+    expect(status.structuredContent).toMatchObject({
+      result: { cleanup_pending: true },
+    });
+    expect(status.structuredContent).not.toHaveProperty("result.cleanup_retry");
     const released = await call("close_binary", {});
     expect(
       toolContract("close_binary").outputSchema.parse(

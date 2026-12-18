@@ -22,7 +22,9 @@ requires an absolute filesystem path and preserves that exact selection:
 
 ## Observations
 
-Complete delivery remains the default. For a dependency question, select the
+With `detail` omitted, `inspect_rust_binary` returns complete Evidence inline
+when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. For a dependency question, select the
 needed records on the first call instead of returning the complete graph:
 
 ```json

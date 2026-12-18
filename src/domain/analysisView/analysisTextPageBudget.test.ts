@@ -216,6 +216,18 @@ it("splits oversized pseudocode across byte-bounded pages for both analyze_funct
   }
 });
 
+it("keeps a pair whole when even the longest JSON escapes fit", () => {
+  const limit = 4096;
+  const prefix = "\u0001".repeat(limit - 1);
+  const pages = collectTextPages(
+    procedureParent(prefix + "😀\ud800"),
+    (offset) => ({ kind: "native", facet: "pseudocode", offset, limit }),
+    readNativePseudocode,
+  );
+  expect(pages.map((page) => page.text)).toEqual([prefix, "😀\ud800"]);
+  expect(pages[0]!.coverage.next_offset).toBe(prefix.length);
+});
+
 it("accounts for JSON escapes, surrogate pairs, and unpaired surrogates at the byte boundary", () => {
   const available = availableTextBudgetForEmptyProcedure(500_000);
   const escapedCount = Math.floor(available / 6);

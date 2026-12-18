@@ -27,7 +27,7 @@ const WINDOWS_PROCESS_INPUTS = [
 ];
 
 export const SHARED_BOUNDARY =
-  /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/)/;
+  /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",

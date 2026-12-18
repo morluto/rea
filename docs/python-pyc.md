@@ -22,7 +22,9 @@ requires an absolute filesystem path and preserves that exact selection:
 
 ## Selected code objects
 
-Complete output remains the default. To read selected code objects from a large
+With `detail` omitted, `inspect_python_pyc` returns complete Evidence inline
+when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. To read selected code objects from a large
 report, request MCP `detail: "summary"`. The summary contains artifact/header
 identity, source coverage and a limitation count; its
 `normalized_result.parent_evidence_id` identifies the complete retained report.

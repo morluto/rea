@@ -309,10 +309,20 @@ const parseHeader = (bytes: Uint8Array): HeaderFacts => {
     );
   const early = version === "5.1" || version === "5.2";
   const declared = early ? bytes[6] : undefined;
-  if (early && declared !== 0 && declared !== 1)
+  if (declared === undefined && early)
+    throw truncatedInput(
+      LUA_BYTECODE_FORMAT,
+      "Lua chunk endianness byte is missing",
+      {
+        offset: 6,
+        field: "endianness",
+        extent: { availableBytes: bytes.length, requiredBytes: 7 },
+      },
+    );
+  if (declared !== undefined && declared !== 0 && declared !== 1)
     throw malformedInput(
       LUA_BYTECODE_FORMAT,
-      `Lua chunk endianness byte ${declared === undefined ? "is missing" : hex(declared)} is not 0 or 1`,
+      `Lua chunk endianness byte ${hex(declared)} is not 0 or 1`,
       { offset: 6, field: "endianness" },
     );
   const cursor = new ChunkCursor(bytes, declared !== 0);
