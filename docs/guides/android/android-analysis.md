@@ -529,8 +529,11 @@ Collections also include `declarations`, `candidates` and `libraries`, with
 exact filters and batch lookup by declaration/candidate/library IDs. `row_index`
 is the original parent collection index; DEX and
 ZIP source ordinals stay separate. Complete detail returns the full report.
-CLI uses the same selection and delivery contracts. Its common one-shot
-default remains complete; summary delivery requires an explicit Evidence path:
+CLI uses the same selection and delivery contracts. One-shot CLI output returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and a summary with `delivery` metadata otherwise. Select `--detail complete` for
+the full report inline. Explicit `--detail summary` requires an Evidence path:
 
 ```sh
 rea inspect-android-jni-bindings /absolute/Example.apk \
