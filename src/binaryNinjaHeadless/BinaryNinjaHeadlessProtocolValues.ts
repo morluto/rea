@@ -17,14 +17,16 @@ export const bridgeReadyFrameSchema = z.object({
   core_version: z.string().min(1),
   build_id: z.number(),
   product: z.string(),
-  product_type: z.string(),
+  product_type: z.string().nullable(),
   license_count: z.number(),
   ui_enabled: z.boolean(),
   python_version: z.string(),
   api_dir: z.string(),
   user_plugins_disabled: z.boolean(),
+  repository_plugins_disabled: z.boolean(),
   user_settings_disabled: z.boolean(),
-  pid: z.number(),
+  pid: z.int().positive(),
+  max_request_bytes: z.int().positive(),
 });
 export type BinaryNinjaBridgeReadyFrame = z.infer<
   typeof bridgeReadyFrameSchema

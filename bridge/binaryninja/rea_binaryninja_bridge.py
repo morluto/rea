@@ -220,8 +220,8 @@ class Session:
         if self.view is None:
             return {"closed": False}
         view = self.view
-        self.view = None
         view.file.close()
+        self.view = None
         return {"closed": True}
 
     def require_view(self) -> Any:
@@ -747,6 +747,8 @@ def ready_frame(bn: Any, api_dir: str) -> Dict[str, Any]:
         "user_plugins_disabled": os.environ.get("BN_DISABLE_USER_PLUGINS") == "1",
         "user_settings_disabled": os.environ.get("BN_DISABLE_USER_SETTINGS") == "1",
         "pid": os.getpid(),
+        "max_request_bytes": MAX_REQUEST_BYTES,
+        "repository_plugins_disabled": os.environ.get("BN_DISABLE_REPOSITORY_PLUGINS") == "1",
     }
 
 
@@ -774,7 +776,14 @@ def dispatch(session: Session, op: str, params: Dict[str, Any]) -> Any:
 
 def serve(bn: Any, api_dir: str, stdin: Any, writer: ProtocolWriter) -> int:
     session = Session(bn)
-    writer.send(ready_frame(bn, api_dir))
+    try:
+        writer.send(ready_frame(bn, api_dir))
+        return read_requests(session, stdin, writer)
+    finally:
+        session.close()
+
+
+def read_requests(session: Session, stdin: Any, writer: ProtocolWriter) -> int:
     while True:
         raw_line = stdin.readline(MAX_REQUEST_BYTES + 2)
         if not raw_line:
@@ -847,7 +856,6 @@ def serve(bn: Any, api_dir: str, stdin: Any, writer: ProtocolWriter) -> int:
         del frame
         if op == "close":
             return 0
-    session.close()
     return 0
 
 

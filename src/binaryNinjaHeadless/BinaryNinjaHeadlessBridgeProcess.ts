@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES } from "../domain/analysisResourceLimits.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   Utf8NdjsonLineBuffer,
@@ -243,6 +246,33 @@ export class BinaryNinjaHeadlessBridgeProcess {
         this.#options.readMaxReplyBytes() ??
         DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES;
     const id = this.#nextId++;
+    const payload = { id, op, params, max_reply_bytes: this.#replyBytes };
+    const maximum = this.#ready.max_request_bytes;
+    const bytes = jsonValueByteLength(payload, maximum);
+    if (bytes > maximum) {
+      return Promise.reject(
+        parseLimitConstraint(
+          op,
+          "transport",
+          new Utf8NdjsonOversizeError(maximum, bytes),
+          {
+            requestSent: false,
+            retryable: false,
+            reportedLimitContext: { bytes_at_least: bytes },
+            ...fixedAllowanceOptions(
+              "The Binary Ninja bridge request line",
+              "bytes",
+              {
+                limit: maximum,
+                unit: "bytes",
+                narrowing:
+                  "Use a procedure entry address instead of a long name, or select the same target through a shorter path.",
+              },
+            ),
+          },
+        ),
+      );
+    }
     return new Promise<JsonValue>((resolve, reject) => {
       const onAbort = (): void => {
         this.#pending.delete(id);
@@ -261,21 +291,18 @@ export class BinaryNinjaHeadlessBridgeProcess {
         },
       });
       signal?.addEventListener("abort", onAbort, { once: true });
-      input.write(
-        `${JSON.stringify({ id, op, params, max_reply_bytes: this.#replyBytes })}\n`,
-        (cause) => {
-          if (cause === null || cause === undefined) return;
-          this.#fail(
-            new BinaryNinjaBridgeProcessError(
-              "transport",
-              `Binary Ninja bridge stdin write failed: ${cause.message}`,
-              undefined,
-              this.diagnostics(),
-              { cause },
-            ),
-          );
-        },
-      );
+      input.write(`${JSON.stringify(payload)}\n`, (cause) => {
+        if (cause === null || cause === undefined) return;
+        this.#fail(
+          new BinaryNinjaBridgeProcessError(
+            "transport",
+            `Binary Ninja bridge stdin write failed: ${cause.message}`,
+            undefined,
+            this.diagnostics(),
+            { cause },
+          ),
+        );
+      });
     });
   }
 

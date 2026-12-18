@@ -333,6 +333,19 @@ class ReplyBudgetTest(unittest.TestCase):
 
 
 class ServeTest(unittest.TestCase):
+    def test_transport_loss_after_open_closes_the_owned_view(self):
+        class LostConnection(Writer):
+            def send(self, frame):
+                if frame.get("id") == 1:
+                    raise BrokenPipeError()
+                super().send(frame)
+
+        view = FakeView()
+        stream = io.StringIO(json.dumps({**OPEN, "max_reply_bytes": 4096}) + "\n")
+        with self.assertRaises(BrokenPipeError):
+            bridge.serve(make_fake_binaryninja(lambda _: view), "/opt/bn/python", stream, LostConnection())
+        self.assertTrue(view.closed)
+
     def test_ready_frame_reports_engine_and_isolation_facts(self):
         _code, frames, _bn = run([])
         self.assertEqual(frames[0]["event"], "ready")

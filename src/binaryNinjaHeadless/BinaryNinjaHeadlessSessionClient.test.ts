@@ -16,6 +16,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisProtocolError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
   AnalysisTargetFailureError,
@@ -180,6 +181,7 @@ describe("Binary Ninja headless inventories", () => {
         engine: {
           core_version: "6.0.10905",
           user_plugins_disabled: true,
+          repository_plugins_disabled: true,
           user_settings_disabled: true,
         },
         function_count: 2,
@@ -554,6 +556,9 @@ describe("Binary Ninja headless caller mistakes", () => {
 
 describe("Binary Ninja headless startup failures", () => {
   it.each([
+    ["ui-enabled", AnalysisProtocolError, "isolated headless"],
+    ["repository-plugins", AnalysisProtocolError, "isolated headless"],
+    ["wrong-api", AnalysisProtocolError, "different API directory"],
     ["fatal", ProviderAdapterError, "could not be imported"],
     ["digest-mismatch", AnalysisArtifactChangedError, "do not match"],
     ["view-mismatch", AnalysisTargetFailureError, "Mapped"],
@@ -808,6 +813,32 @@ describe("Binary Ninja headless cancellation", () => {
 });
 
 describe("Binary Ninja headless protocol and close", () => {
+  it("checks encoded request bytes against the bridge handshake before writing", async () => {
+    const client = createClient(await createTarget(), "small-request");
+    try {
+      const failure = expectFailure(
+        await client.execute("procedure_address", {
+          procedure: "é".repeat(300),
+        }),
+        AnalysisResourceConstraintError,
+      );
+      expect(failure).toMatchObject({
+        resource: "transport",
+        requestSent: false,
+        recovery: {
+          retryable: false,
+          fixedAllowance: { limit: 256, unit: "bytes" },
+        },
+      });
+      expect(
+        unwrap(await client.execute("procedure_address", { procedure: "main" }))
+          .result,
+      ).toBe("0x140001000");
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  });
+
   it("fails a request whose bridge breaks the protocol and restarts afterwards", async () => {
     const target = await createTarget();
     const client = createClient(target, "invalid-line");

@@ -13,6 +13,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   cancelledBy,
   AnalysisCapabilityUnavailableError,
+  AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -221,6 +222,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       product_type: started.ready.product_type,
       python_version: started.ready.python_version,
       user_plugins_disabled: started.ready.user_plugins_disabled,
+      repository_plugins_disabled: started.ready.repository_plugins_disabled,
       user_settings_disabled: started.ready.user_settings_disabled,
       view_type: started.overview.view_type,
       architecture: started.overview.architecture,
@@ -290,6 +292,19 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     this.#owned = { bridge };
     try {
       const ready = await bridge.start(deadline.signal);
+      if (
+        ready.ui_enabled ||
+        !ready.user_plugins_disabled ||
+        !ready.repository_plugins_disabled ||
+        !ready.user_settings_disabled
+      )
+        throw new AnalysisProtocolError(
+          "Binary Ninja did not report an isolated headless interpreter. No target was opened.",
+        );
+      if (ready.api_dir !== installation.apiDir)
+        throw new AnalysisProtocolError(
+          "Binary Ninja reported a different API directory. No target was opened.",
+        );
       const overview = bridgeOverviewSchema.parse(
         await bridge.request(
           "open",

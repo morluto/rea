@@ -13,11 +13,18 @@ const ready = {
   product: "Binary Ninja",
   product_type: "Fixture",
   license_count: 1,
-  ui_enabled: false,
+  ui_enabled: mode === "ui-enabled",
+  max_request_bytes: mode === "small-request" ? 256 : 1024 * 1024,
+  repository_plugins_disabled:
+    mode !== "repository-plugins" &&
+    process.env.BN_DISABLE_REPOSITORY_PLUGINS === "1",
   python_version: "3.13.14",
-  api_dir: process.argv.includes("--api-dir")
-    ? process.argv[process.argv.indexOf("--api-dir") + 1]
-    : "fixture",
+  api_dir:
+    mode === "wrong-api"
+      ? "/other/api"
+      : process.argv.includes("--api-dir")
+        ? process.argv[process.argv.indexOf("--api-dir") + 1]
+        : "fixture",
   user_plugins_disabled: process.env.BN_DISABLE_USER_PLUGINS === "1",
   user_settings_disabled: process.env.BN_DISABLE_USER_SETTINGS === "1",
   pid: process.pid,
