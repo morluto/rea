@@ -481,6 +481,8 @@ def main():
     root = Path(__file__).resolve().parent.parent
     try:
         if args.command == "translations":
+            if args.action == "extract" and (args.language is not None or args.strict):
+                parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
             from website_i18n import checked_catalog, extract_catalogs, languages
             template = extract_catalogs(root, check=args.action != "extract")
             if args.action != "extract":
