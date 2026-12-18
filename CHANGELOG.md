@@ -966,6 +966,8 @@
 
 - Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
 
+- Preserve uncertainty in PR CI health when a workflow run lists malformed pull-request associations. [#21019](https://github.com/morluto/rea/pull/21019). Thanks @XiaoBinGan.
+
 - Reduce browser scenario comparison time by selecting applicable normalization rules once per artifact. [#20273](https://github.com/morluto/rea/pull/20273). Thanks @ShuaixinHuang01.
 
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
