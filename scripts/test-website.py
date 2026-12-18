@@ -2385,6 +2385,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
         output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
         self.assertEqual(output, source.replace("Read ", "Lire "))
 
+    def test_plain_translations_avoid_fragment_parses_but_inline_slots_are_checked(self):
+        source = "<p>Hello</p><p>Read <em>this</em></p>"
+        messages = {("page:demo", "Hello"): "A < B & C",
+                    ("page:demo", "Read {ph0}this{ph1}"): "Lire {ph0}ceci{ph1}"}
+        with patch.object(website_i18n, "Document", wraps=Document) as parse:
+            result = website_i18n.render_prose(source, "demo", messages)
+        self.assertEqual(result, "<p>A &lt; B &amp; C</p><p>Lire <em>ceci</em></p>")
+        self.assertEqual(parse.call_count, 2)
+        messages[("page:demo", "Read {ph0}this{ph1}")] = "Lire {ph1}ceci{ph0}"
+        with self.assertRaisesRegex(ValueError, "invalid translated markup"):
+            website_i18n.render_prose(source, "demo", messages)
+
     def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
         from website_i18n import render_prose
 
