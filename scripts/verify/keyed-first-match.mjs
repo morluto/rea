@@ -39,7 +39,7 @@ const indexesFirstResult = (content, open, pairs) => {
     if (end === undefined) return false;
     end = skipSpace(content, end);
   }
-  return content.startsWith("[0]", end);
+  return /^(?:\[0\]|\.at\(\s*0\s*\))/u.test(content.slice(end));
 };
 
 export const countKeyedFirstMatches = (content) => {
