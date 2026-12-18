@@ -1,5 +1,5 @@
 import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
-import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
+import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { CapturedWriteCompletion } from "./environmentStateWriteCompletion.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -664,6 +664,7 @@ export class EnvironmentStateWriteSimulation {
     const cached = this.#checkedCollectionsCache.get(type);
     if (cached !== undefined && cached[0] === omitted && cached[1] === sorted)
       return cached[2];
+    this.#input.io.retain(ENTRY_BYTES * 2);
     const collections: string[] = [];
     const seen = new Set<string>();
     const checked = new Map<readonly number[], Set<number>>();
@@ -683,6 +684,7 @@ export class EnvironmentStateWriteSimulation {
       if (!members.has(record.ordinal)) continue;
       const collection = collectionPathOf(record, false);
       if (seen.has(collection)) continue;
+      this.#input.io.retain(ENTRY_BYTES + textBytes(collection.length));
       seen.add(collection);
       collections.push(collection);
     }

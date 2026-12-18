@@ -1,4 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import type { JsonValue } from "../jsonValue.js";
+import { EnvironmentStateWriteSimulation } from "./EnvironmentStateWriteSimulation.js";
+import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import {
   StateRecordChronology,
   type StateRecordFacts,
@@ -117,49 +120,133 @@ it.each([16, 128])(
   },
 );
 
-it("takes checked collections from the context without scanning every record", () => {
-  const type = "/api/projects/{id}/notes";
-  const collection = "/api/projects/11/notes";
-  const record = { ...publish(128, 11), path: collection };
-  const values = [
-    ...Array.from({ length: 128 }, (_, ordinal) => ({
-      ...publish(ordinal, 11),
-      path: collection,
-    })),
-    record,
+const listed = (project: string) => `/api/projects/${project}/notes`;
+
+const simulateCreates = (retain: WriteIo["retain"]) => {
+  const type = listed("{id}");
+  const first = { id: 1, tags: ["alpha", "beta"] };
+  const changed = { id: 1, tags: ["zeta", "delta"] };
+  const rows: [string, string, JsonValue][] = [
+    ["GET", listed("%31%31"), []],
+    ["GET", listed("%31%32"), []],
+    ["GET", listed("%31%33"), []],
+    ["GET", listed("1"), [first]],
+    ["PATCH", listed("1") + "/1", changed],
+    ["GET", listed("1"), [{ id: 1, tags: ["delta", "zeta"] }]],
+    ["POST", listed("11"), { id: 11, tags: [] }],
+    ["POST", listed("12"), { id: 12, tags: [] }],
+    ["GET", listed("1"), [changed]],
+    ["POST", listed("13"), { id: 13, tags: [] }],
   ];
-  const records: StateRecordFacts[] = [...values];
-  const context: EffectContext = {
-    ...replayContext(records, new Set()),
-    checkedCollections: (requested) => (requested === type ? [collection] : []),
+  const records = rows.map(([method, path], ordinal) => ({
+    ...publish(ordinal, 1),
+    method,
+    path,
+    status: method === "POST" ? 201 : 200,
+  }));
+  const checked = [0, 1, 2, 3];
+  const view: StateListView = {
+    tool: "list",
+    type,
+    shape: "list",
+    pointer: "",
+    fields: ["id", "tags"],
+    required_fields: ["id", "tags"],
+    membership: "all",
+    counters: [],
+    checked_record_ordinals: checked,
   };
-  let scanned = 0;
-  for (let index = 0; index < records.length; index += 1)
-    Object.defineProperty(records, index, {
-      configurable: true,
-      get() {
-        if (index < 128) scanned += 1;
-        return values[index]!;
+  const context = replayContext(records, new Set());
+  const simulation = new EnvironmentStateWriteSimulation({
+    records,
+    chronology: context.chronology,
+    readOnly: new Set(),
+    documents: [],
+    views: new Map([[view.tool, view]]),
+    tools: [
+      {
+        name: "list",
+        method: "GET",
+        path_template: type,
+        record_ordinals: [...checked, 5, 8],
       },
-    });
-  const result = applyCreate(
-    context,
-    { plan: { target: type, collection, exemplar_ordinal: 128 } } as WriteDraft,
-    {
-      record,
-      index: 128,
-      pinned: false,
-      observeOnly: false,
-      tool: {
-        name: "post_projects_notes_by_id",
+      {
+        name: "edit",
+        method: "PATCH",
+        path_template: type + "/{id}",
+        record_ordinals: [4],
+      },
+      {
+        name: "create",
         method: "POST",
         path_template: type,
-        record_ordinals: [128],
+        record_ordinals: [6, 7, 9],
       },
+    ],
+    types: [
+      {
+        collection_template: type,
+        id_field: "id",
+        id_basis: "field-name",
+        init_before_ordinal: 4,
+        volatile_fields: [],
+      },
+    ],
+    entities: [
+      {
+        type,
+        collection: listed("1"),
+        id: "1",
+        fields: first,
+        view_fields: [],
+        record_ordinals: [3],
+      },
+    ],
+    volatileOf: context.volatileOf,
+    io: {
+      ...context.io,
+      retain,
+      emptyResponse: () => false,
+      withBody: (ordinal, use) => use(rows[ordinal]?.[2]),
+      withRequestBody: (ordinal, use) =>
+        use({
+          kind: "json",
+          value: { tags: ordinal === 4 ? changed.tags : [] },
+        }),
     },
-  );
-  expect(result.kind).toBe("unknown");
-  expect(scanned).toBe(0);
+  });
+  return { simulation, checked, view };
+};
+
+it("reuses checked paths across creates until the sorted list view retires", () => {
+  const { simulation, checked, view } = simulateCreates(() => undefined);
+  const scans = vi.spyOn(checked, Symbol.iterator);
+  const put = vi.spyOn(SimulatedState.prototype, "put");
+  try {
+    simulation.run();
+    expect(simulation.views([view])).toMatchObject([
+      { shape: "recorded", reason: "list-differs" },
+    ]);
+    expect(put.mock.calls.map(([entity]) => entity.collection)).toEqual([
+      listed("1"),
+      listed("%31%31"),
+      listed("%31%32"),
+      listed("13"),
+    ]);
+    expect(scans).toHaveBeenCalledTimes(1);
+  } finally {
+    put.mockRestore();
+    scans.mockRestore();
+  }
+});
+
+it("propagates a budget refusal while retaining a checked collection", () => {
+  const refusal = new Error("collection budget exceeded");
+  const { simulation } = simulateCreates((bytes) => {
+    if (bytes === ENTRY_BYTES + textBytes(listed("%31%31").length))
+      throw refusal;
+  });
+  expect(() => simulation.run()).toThrow(refusal);
 });
 
 const replay = (
