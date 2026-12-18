@@ -576,11 +576,16 @@ class LanguageDocument(Document):
         super().__init__(source)
 
     def handle_comment(self, data):
-        if self.stack[-1].tag != "head":
+        start = self.position()
+        if self.stack[-1].tag != "head" or not self.source.startswith("<!--", start):
             return
         marker = data.strip()
-        if marker in ("website:languages:start", "website:languages:end"):
-            self.markers.append((marker, self.position()))
+        if marker == "website:languages:start":
+            data_end = start + len("<!--") + len(data)
+            end = self.source.index(">", data_end) + 1
+            self.markers.append((marker, end))
+        elif marker == "website:languages:end":
+            self.markers.append((marker, start))
 
 
 def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content=""):
@@ -595,8 +600,8 @@ def replace_language_markup(source, root, relative, code, available, suggestions
     if document.markers:
         if [kind for kind, _ in document.markers] != ["website:languages:start", "website:languages:end"]:
             raise ValueError(f"{relative}: expected one ordered pair of language markers in the head")
-        start = source.index("-->", document.markers[0][1]) + 3
-        edits.append((start, document.markers[1][1], "\n" + alternates + "\n"))
+        (_, start), (_, end) = document.markers
+        edits.append((start, end, "\n" + alternates + "\n"))
     return apply_edits(source, edits)
 
 
