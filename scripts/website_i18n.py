@@ -182,7 +182,7 @@ class Document(HTMLParser):
                     node.attribute_spans[name] = None
                 else:
                     node.attribute_spans[name] = (
-                        start + match.start(3), start + match.end(3), value[0] in ("'", '"')
+                        start + match.start(3), start + match.end(3)
                     )
         node.parent = self.stack[-1]
         node.parent.children.append(node)
@@ -535,12 +535,11 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
     return messages, missing
 
 
-def attribute_edit(node, name, value, *, allow_unquoted=False):
+def attribute_edit(node, name, value):
     span = node.attribute_spans.get(name) if node.attribute_spans is not None else None
-    if span is None or not (span[2] or allow_unquoted):
-        expected = "explicit" if allow_unquoted else "quoted"
-        raise ValueError(f"Expected one {expected} {name} attribute on line {node.line}")
-    start, end, _ = span
+    if span is None:
+        raise ValueError(f"Expected one explicit {name} attribute on line {node.line}")
+    start, end = span
     return (start, end, '"' + escape(value, quote=True) + '"')
 
 
@@ -660,7 +659,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             else:
                 replacements.append(attribute_edit(node, "lang", code))
                 if "dir" in node.attrs:
-                    replacements.append(attribute_edit(node, "dir", language["dir"], allow_unquoted=True))
+                    replacements.append(attribute_edit(node, "dir", language["dir"]))
                 else:
                     replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
         if node.tag == "meta":
