@@ -528,6 +528,13 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual(payload["name"], "Guide")
             self.assertEqual(payload["inLanguage"], "en")
 
+    def test_an_svg_followed_by_html_keeps_the_body_end_offset(self):
+        source = ('<html><head><title>Guide</title></head><body>'
+                  '<svg><p>Visible body</p></body></html>')
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        self.assertEqual(metadata.body_end_offset(source), source.index("</body>"))
+
     def test_leading_utf8_mark_preserves_explicit_and_implied_head_offsets(self):
         for opening, boundary in (("<head>", "</head>"), ("", "<body>")):
             with self.subTest(opening=opening):
