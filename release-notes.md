@@ -1933,6 +1933,7 @@
 * **evtx:** save each event page in a separate Evidence bundle ([#20681](https://github.com/morluto/rea/issues/20681)) ([1816610](https://github.com/morluto/rea/commit/1816610f40983b9b25a1ad579de2c9c872df83d7))
 * explain host compatibility and prerequisites by OS and architecture ([#19548](https://github.com/morluto/rea/issues/19548)) ([35baeec](https://github.com/morluto/rea/commit/35baeec040dc7a0a175884efdc30076a369853b9))
 * explain REA Evidence and reconstruction ledgers ([#5197](https://github.com/morluto/rea/issues/5197)) ([91c76ae](https://github.com/morluto/rea/commit/91c76ae4cc87e59a28320edf879e29c7691f20ef))
+* **firmware:** state budgeted delivery for inspect_firmware_mmio ([#21156](https://github.com/morluto/rea/issues/21156)) ([dd89782](https://github.com/morluto/rea/commit/dd89782d71b65b4b3410506fa6c76b977a3b1964))
 * **firmware:** state CLI agent-budget delivery for ESP NVS ([#21066](https://github.com/morluto/rea/issues/21066)) ([132ad5a](https://github.com/morluto/rea/commit/132ad5ac0f15137723723fb0a522bf38d9931445))
 * **frida:** cite the pinned Frida Core 17.31.1 for the keepalive unit ([#20417](https://github.com/morluto/rea/issues/20417)) ([3dbd6fb](https://github.com/morluto/rea/commit/3dbd6fb0aad6b7a08428822c2bef7c13cca3b578))
 * **gdb:** state budgeted delivery for gdb_console results ([#21138](https://github.com/morluto/rea/issues/21138)) ([72c3b8d](https://github.com/morluto/rea/commit/72c3b8d0582b8d17438cdd7ef2831d15965a3353))
