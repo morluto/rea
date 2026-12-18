@@ -114,6 +114,8 @@
 
 ### Changes
 
+- Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
+
 - Confirm macOS test gates before starting Apple jobs when a pull request falls back to the full portable suite.
 
 - Reduce work when suggesting corrections for unknown CLI commands and client names.
