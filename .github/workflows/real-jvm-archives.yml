@@ -25,6 +25,7 @@ jobs:
           - { os: ubuntu-24.04, architecture: x64, jdk: JAVA_HOME_21_X64 }
           - { os: ubuntu-24.04-arm, architecture: arm64, jdk: JAVA_HOME_21_X64 }
           - { os: macos-15, architecture: arm64, jdk: JAVA_HOME_21_arm64 }
+          - { os: macos-15-intel, architecture: x64, jdk: JAVA_HOME_21_X64 }
           - { os: windows-2025, architecture: x64, jdk: JAVA_HOME_21_X64 }
           - {
               os: windows-11-arm,
