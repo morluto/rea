@@ -14,6 +14,7 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { aps2InitializerImage } from "../fixtures/nativeAps2Initializers.js";
+// distinct-adapter: CLI checks APS2 RELA alongside RELR, LLVM indirect-symbol string indexes not naming initializers, unrelocated ELF alias identity, Mach-O initializer/finalizer listing and paged relocatable-object constructors. MCP boundary checks two independently relocated ELF aliases, inspect_native_initializers advertisement and paging, universal Mach-O architecture slice selection.
 
 const contract = toolContract("inspect_native_initializers");
 
