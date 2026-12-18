@@ -95,3 +95,41 @@ cliTest(
     }
   },
 );
+
+cliTest(
+  "revalidates an admitted JVM class after the original bytes change",
+  async () => {
+    const root = await createTestTempDirectory("rea-jvm-revalidation-");
+    const path = join(root, "Probe.class");
+    const original = javaClassFile(9000, true);
+    await writeFile(path, original);
+    const { call } = await connectLocalToolsMcp();
+    expect((await call("open_binary", { path })).isError).toBeFalsy();
+
+    const before = inspectedInventory(
+      (await call("inspect_artifact", {})).structuredContent,
+    );
+    expect(before.manifest.root_format).toBe("jvm-class");
+    expect(before.manifest.root_sha256).toBe(
+      createHash("sha256").update(original).digest("hex"),
+    );
+    const changed = javaClassFile(9001, true);
+    await writeFile(path, changed);
+    const stale = await call("inspect_artifact", {});
+    expect(stale.isError).toBe(true);
+    expect(parseMcpToolError(stale).error).toMatchObject({
+      code: "artifact_operation_failed",
+      category: "integrity_mismatch",
+      details: { integrity_check: "admitted-identity" },
+    });
+
+    expect((await call("open_binary", { path })).isError).toBeFalsy();
+    const after = inspectedInventory(
+      (await call("inspect_artifact", {})).structuredContent,
+    );
+    expect(after.manifest.root_format).toBe("jvm-class");
+    expect(after.manifest.root_sha256).toBe(
+      createHash("sha256").update(changed).digest("hex"),
+    );
+  },
+);

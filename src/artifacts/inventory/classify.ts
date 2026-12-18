@@ -127,6 +127,7 @@ export const classifyAndHashRootForInventory = async (
     | "asarHeaderAdmission"
     | "selectedPath"
     | "expectedRootSha256"
+    | "admittedRootFormat"
     | "espFlashSelection"
     | "selectedRootFormat"
     | "readerLimits"
@@ -212,17 +213,23 @@ export const classifyAndHashRootForInventory = async (
         options.expectedRootSha256,
         admittedDigest.sha256,
       );
-    const { admission: classified, rootNativeFacts } = await classifyRootFormat(
-      path,
-      source,
-      probes,
-      options.signal,
-      options.asarHeaderAdmission,
-      options.selectedPath,
-      options.espFlashSelection,
-      options.selectedRootFormat,
-      options.readerLimits,
-    );
+    const { admission: classified, rootNativeFacts } =
+      admittedDigest !== undefined && options.admittedRootFormat === "jvm-class"
+        ? {
+            admission: options.admittedRootFormat,
+            rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+          }
+        : await classifyRootFormat(
+            path,
+            source,
+            probes,
+            options.signal,
+            options.asarHeaderAdmission,
+            options.selectedPath,
+            options.espFlashSelection,
+            options.selectedRootFormat,
+            options.readerLimits,
+          );
     const format =
       typeof classified === "string" ? classified : classified.kind;
     const digest =
