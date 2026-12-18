@@ -802,6 +802,7 @@
 * **website:** align reasoning captions with the reading edge in RTL editions ([#21085](https://github.com/morluto/rea/issues/21085)) ([a93f799](https://github.com/morluto/rea/commit/a93f799226456b322f8054cc31dfbb58198e6fdf))
 * **website:** attach section Markdown at the parsed body boundary ([#20978](https://github.com/morluto/rea/issues/20978)) ([75b56e1](https://github.com/morluto/rea/commit/75b56e1b5ba6972c0f0a7d4afee68a6fddb78207))
 * **website:** attach sharing metadata when the head end tag is omitted ([#21139](https://github.com/morluto/rea/issues/21139)) ([b08b4ff](https://github.com/morluto/rea/commit/b08b4ffbeba5edf48c7a832ac9bc29ae48278f7b))
+* **website:** attach sharing metadata when the head start tag is omitted ([#21151](https://github.com/morluto/rea/issues/21151)) ([ae7548c](https://github.com/morluto/rea/commit/ae7548c4526431e6c8d043b5796590522ce57c7e))
 * **website:** avoid serving an HTML fallback as Markdown ([#21005](https://github.com/morluto/rea/issues/21005)) ([f87b9da](https://github.com/morluto/rea/commit/f87b9daf0cadf7c138fb97aa34e259b23a45b327))
 * **website:** check external links with international host names ([#21045](https://github.com/morluto/rea/issues/21045)) ([a682844](https://github.com/morluto/rea/commit/a6828444f7dfc9834c2b906e4dde09ec4d5c04bf))
 * **website:** check mixed-case Markdown files and their fragment targets ([#20972](https://github.com/morluto/rea/issues/20972)) ([bc28132](https://github.com/morluto/rea/commit/bc281320732911c82c1fbeb48a9d7d1e99a3cd4a))
