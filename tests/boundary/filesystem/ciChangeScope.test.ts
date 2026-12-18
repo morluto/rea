@@ -648,16 +648,86 @@ it.for([
   },
 );
 
-it("keeps explicit Apple coverage when a changed test also looks gated", async () => {
+it("selects only affected Windows candidates from a mixed test plan", async () => {
+  const { directory } = await fixture();
+  const source = "src/example/WindowsProbe.ts";
+  const portable = "tests/boundary/filesystem/probe.test.ts";
+  const windows = "tests/boundary/filesystem/probeWindows.test.ts";
+  const sourceImport = 'import "../../../src/example/WindowsProbe.js";\n';
+  await change(
+    directory,
+    [portable],
+    sourceImport +
+      'export const example = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
+  );
+  await change(
+    directory,
+    [windows],
+    sourceImport +
+      'it.runIf(process.platform === "win32")("runs on Windows", () => {});\n',
+  );
+  const base = await change(directory, [source]);
+  const head = await change(directory, [source], "changed\n");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    testSelection: { mode: "selected", files: [portable, windows] },
+    windowsTestFiles: [portable, windows],
+  });
+  const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  const candidates = /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1];
+  expect(JSON.parse(candidates ?? "")).toMatchObject({
+    mode: "selected",
+    files: [portable, windows],
+    shards: 1,
+  });
+  const confirmed = await execFileAsync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
+      ),
+      "--confirm-selected-windows",
+    ],
+    {
+      cwd: directory,
+      env: {
+        ...workflowFixtureEnvironment(),
+        CI_TEST_SELECTION: candidates ?? "",
+      },
+    },
+  );
+  expect(
+    JSON.parse(confirmed.stdout.trim().slice("selection=".length)),
+  ).toMatchObject({
+    files: [windows],
+    shards: 1,
+  });
+});
+
+it("uses selected Apple tests only for fast test-only pull requests", async () => {
   const { directory, base } = await fixture();
+  const test = "tests/boundary/filesystem/inesArtifact.test.ts";
+  const source = "src/domain/inesContainer.ts";
   const head = await change(
     directory,
-    ["tests/boundary/filesystem/inesArtifact.test.ts"],
-    'it.skipIf(process.platform === "linux")("runs", () => {});\n',
+    [test],
+    'import "../../../src/domain/inesContainer.js";\nit.skipIf(process.platform === "linux")("runs", () => {});\n',
   );
   expect(await classify(directory, base, head)).toMatchObject({
     apple: true,
     confirmAppleTests: false,
+    appleSuites: ["selected"],
+  });
+  const runtimeHead = await change(directory, [source]);
+  expect(await classify(directory, base, runtimeHead)).toMatchObject({
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected", files: [test] },
+  });
+  expect(
+    await runPlanScript(directory, base, head, { full: true }),
+  ).toMatchObject({
+    appleSuites: ["tests", "formats"],
   });
 });
 
@@ -761,6 +831,26 @@ it("traces an exact template import alongside an unrelated changed test", async 
     testSelection: { mode: "selected", files: [test, unrelated] },
   });
 });
+
+it.for([
+  "src/domain/jsonStringByteLength.ts",
+  "src/domain/jsonValueByteLength.ts",
+  "src/domain/jsonSerialization.ts",
+])(
+  "runs the full portable suite for shared JSON sizing changes in %s",
+  async (path) => {
+    const { directory } = await fixture();
+    const owner = path.replace(/\.ts$/u, ".test.ts");
+    const module = posix.basename(path, ".ts");
+    await change(directory, [owner], 'import "./' + module + '.js";\n');
+    const base = await change(directory, [path], "export const value = 1;\n");
+    const head = await change(directory, [path], "export const value = 2;\n");
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      testSelection: { mode: "full", reason: "Shared boundary: " + path },
+      testShards: expect.arrayContaining(["10/10"]),
+    });
+  },
+);
 
 it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
   const { directory } = await fixture();
@@ -1419,13 +1509,17 @@ it("retains native Inspector verification on every documented package host", asy
     (step) => step.run === "npm run build:cached",
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
-  expect(windowsSteps[windowsBuild]?.if).toBeUndefined();
-  for (const verifier of [
-    inspector,
-    "node scripts/verify-windows-package.mjs",
+  expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
+  for (const [verifier, condition] of [
+    [
+      inspector,
+      "matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'",
+    ],
+    ["node scripts/verify-windows-package.mjs", "matrix.suite == 'package'"],
   ]) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
     expect(step).toBeGreaterThan(windowsBuild);
+    expect(windowsSteps[step]?.if).toBe(condition);
   }
 });
 

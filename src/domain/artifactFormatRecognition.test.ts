@@ -211,7 +211,9 @@ it("refuses an odd or implausible Nintendo 64 image and still names an oversized
     format: "n64-rom",
     reason: expect.stringContaining("Boot address"),
   });
-  expect(recognize(encoded.subarray(0, 32))).toBeUndefined();
+  expect(recognize(encoded.subarray(0, 32))).toMatchObject(
+    recognizedFormat("n64-rom"),
+  );
   expect(
     recognizeArtifactFormat({
       prefix: encoded,
@@ -792,7 +794,13 @@ it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
   expect(recognizesArtifactPrefix(romfs.subarray(0, 16), romfs.length)).toBe(
     true,
   );
-  expect(recognize(romfs.subarray(0, 15))).toBeUndefined();
+  expect(recognize(romfs.subarray(0, 15))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
+  expect(recognize(romfs.subarray(0, 8))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
+  expect(recognize(romfs.subarray(0, 7))).toBeUndefined();
 });
 
 it("recognizes EVTX by its complete signature, independently of structural validity", () => {

@@ -1714,6 +1714,19 @@ it("bounds repeated view messages even when fewer than 64 source strings are hug
   expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(256 * 1024);
 });
 
+it("prioritizes required messages before sorting the retained view", () => {
+  const required = "z".repeat(3_000);
+  const oversized = "x".repeat(5_000);
+  const projected = boundedViewMessages(
+    ["a".repeat(2_000), "b", required, oversized, "b"],
+    `ev_${"a".repeat(64)}`,
+    "unknowns",
+    [oversized, required, required],
+  );
+  expect(projected.slice(0, -1)).toEqual(["b", required]);
+  expect(projected.at(-1)).toContain("2 additional unknowns omitted");
+});
+
 it("preserves selected native facet unavailability instead of an exhausted empty page", () => {
   const parent = nativeParent({
     ...functionDossierSchema.parse(ghidraFunctionDossier()),

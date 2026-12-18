@@ -468,11 +468,15 @@ restart or recreate the server to apply changes. If a result cannot fit, REA ret
 `resource_constraint` with `details.resource: "transport"` before constructing
 a document-sized string. Analysis Evidence remains complete in the current
 session. Its exact reference is reported in
-`details.reported_limits.evidence_reference`; for supported parent operations,
-call `inspect_analysis_view` with that reference and a compatible view. To recover
-any retained record, export the complete session with `export_evidence_bundle`
-to a destination path. Complete bundle exports stream canonical JSON into an
-atomically published file.
+`details.reported_limits.evidence_reference`. When
+`details.reported_limits.continuation` is present, it is a ready-to-call
+`inspect_analysis_view` request for that record: a page of a compatible view for
+supported parent operations, and otherwise an `evidence-json` page of the exact
+record with `retain_page: false`. Follow `coverage.next_offset`; the
+`evidence-json` pages joined in offset order are the complete record. Without a
+continuation, the response names `export_evidence_bundle` when the session
+tool family is available. Pass a destination path to export the full session.
+Complete bundle exports stream canonical JSON into an atomically published file.
 
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
@@ -974,9 +978,13 @@ identities, paging and resource bounds.
 `analyze_function` accept `detail`:
 `complete` returns the complete analysis Evidence; `summary` records
 that complete Evidence in the session and returns the derived
-`inspect_analysis_view` summary Evidence instead. `complete` is the default
-except for `analyze_function`, whose dossier can reach several megabytes of
-value flow and references, so it defaults to `summary`. Its
+`inspect_analysis_view` summary Evidence instead. With `detail` omitted,
+`analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
+`inspect_wasm_artifact`, `inspect_macho` and `decode_interface_builder` return
+complete Evidence inline when it fits the
+[agent result budget](limits-and-recovery.md#agent-result-budget), and the
+retained summary otherwise. `analyze_function` defaults to `summary` because
+its dossier can reach several megabytes of value flow and references. Its
 `normalized_result.parent_evidence_id` and `evidence_links` name the retained
 analysis, so later views and application workflows read it without repeating
 analysis or moving the complete record through the response. A server without
@@ -2902,6 +2910,11 @@ rule classifies `EntryPoint` or a `FUN_` prefix as generated. A name observed at
 multiple procedure entries retains its label constraint but cannot establish equal
 endpoints. Same-container records without a common coordinate context likewise
 cannot establish equality from matching labels.
+
+A call or reference can therefore remain `unchanged` when a procedure moves
+between builds. Check the endpoint addresses in both linked `analyze_function`
+records. To compare the bytes, use `read_bytes` on the corresponding range in
+each file.
 
 Pairing preserves duplicate counts and considers alternative compatible
 pairings; array order never identifies an edge. Compatible records with unknown

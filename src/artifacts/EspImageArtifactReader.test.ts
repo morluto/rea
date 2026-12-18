@@ -371,6 +371,25 @@ it("refuses a named ESP8266 image whose header does not admit one", async () => 
   ).rejects.toMatchObject({ reason: "unavailable" });
 });
 
+it("reports a named ESP8266 image cut inside its header as truncated", async () => {
+  const header = Buffer.alloc(7);
+  header[0] = 0xe9;
+  await expect(
+    scanCanonicalArtifactInventory(await writeImage(header), {
+      selectedRootFormat: "esp8266-image",
+    }),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "esp8266-image",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 7, requiredBytes: 8 },
+    },
+  });
+});
+
 it("extracts byte-exact ESP8266 segments", async () => {
   const directory = await createTestTempDirectory("rea-esp8266-extract-");
   const path = join(directory, "esp8266.bin");

@@ -41,7 +41,7 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 | `npm run test:boundary`           | Boundary, CLI boundary, MCP boundary, process boundary, and process-global projects                                     |
 | `npm run test:mcp`                | MCP boundary project                                                                                                    |
 | `npm run test:acceptance`         | Complete compiled CLI and MCP acceptance workflows                                                                      |
-| `npm run test:python`             | LLDB and mitmproxy producer contracts plus analysis-efficiency checks; no real debugger or proxy required               |
+| `npm run test:python`             | Python bridge and analysis-efficiency tests. Run `npm run build:cached` first to prepare the runtime.                   |
 | `npm run test:watch`              | Dirty source tests in watch mode, without build                                                                         |
 | `npm run test:watch:all`          | Changed tests from every project; builds at startup, so rebuild after production edits before relying on compiled tests |
 | `npm run check:fast`              | Cached typecheck and lint, then the architecture guards and their counted baselines                                     |
@@ -68,6 +68,11 @@ checks. Name tool results with the
 type. `tests/support/analysis-efficiency/android-mapping-retention.mjs` stays
 outside the check: it imports `dist` modules by path from a caller-selected
 checkout at run time, so no import in this tree names their types.
+
+The analysis-efficiency tests load compiled modules from `dist/process/`.
+Rebuild after changing those modules. To run only the Python bridge tests
+without a build, use `npm run test:python -- --bridge`. Neither phase needs
+a real debugger or proxy.
 
 The general source suite above runs on Linux in CI, and Windows CI runs a
 curated lane ([Native platform baseline in CI](#native-platform-baseline-in-ci)).
@@ -1474,9 +1479,11 @@ the preceding twelve hours using full ISO 8601 timestamps within a ten-page
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
-attempt. Each batch examines at most 100 completed runs per workflow created in
-the preceding 24 hours, with a four-minute API collection budget. It collects the
-latest attempt of each selected run and does not claim an exhaustive archive.
+attempt. Each batch examines at most 100 recent completed mixed-event runs per
+workflow plus up to 24 completed scheduled CI runs from the same 24-hour
+window. Scheduled runs have a separate listing so recent pull request and push
+activity cannot fill their page. The collector selects the latest observed
+attempt for each run and applies a shared four-minute API collection budget.
 It runs the reporter from the trusted default branch with read-only permissions,
 treating workflow runs as API data. It does not allocate a new reporter job for
 every completed, cancelled, or skipped workflow. Reports separate queue

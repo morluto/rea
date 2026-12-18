@@ -395,7 +395,7 @@ describe("retention orchestration", () => {
     },
   );
 
-  it("accepts a zero count on an empty final page after listing the full inventory", async () => {
+  it("stops at a full page containing the entire cache inventory", async () => {
     const page = Array.from({ length: 100 }, (_, index) =>
       cache(index + 1, prefix + String(index + 1), "2026-10-20T01:00:00Z"),
     );
@@ -410,8 +410,29 @@ describe("retention orchestration", () => {
       repository,
       prefix,
     );
-    expect(requests).toBe(2);
+    expect(requests).toBe(1);
     expect(listed).toEqual(page);
+  });
+
+  it("refuses an oversized cache page without deleting beyond the page cap", async () => {
+    const page = Array.from({ length: 1_001 }, (_, index) =>
+      cache(index + 1, `${prefix}${index + 1}`, "2026-10-20T01:00:00Z"),
+    );
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository,
+        families: [{ prefix }],
+        request: async () => ({
+          total_count: page.length,
+          actions_caches: page,
+        }),
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow(/page exceeds the requested page size/u);
+    expect(deleted).toEqual([]);
   });
 
   it("deletes nothing when a later list is incomplete", async () => {
@@ -449,6 +470,33 @@ describe("retention orchestration", () => {
 describe("cache listing and retention", () => {
   const repository = "morluto/rea";
   const prefix = "rea-static-v1-Linux-X64-";
+
+  it("can plan retention for exactly ten full pages without exceeding the cap", async () => {
+    let requests = 0;
+    const result = await retainCaches({
+      repository,
+      request: async () => {
+        const offset = requests++ * 100;
+        return {
+          total_count: 1_000,
+          actions_caches: Array.from({ length: 100 }, (_, i) =>
+            cache(
+              offset + i + 1,
+              prefix + String(offset + i + 1),
+              "2026-10-20T01:00:00Z",
+            ),
+          ),
+        };
+      },
+      deleteCache: async () => {
+        throw new Error("unexpected delete");
+      },
+      families: [{ prefix, keepKey: prefix + "1" }],
+      dryRun: true,
+    });
+    expect(requests).toBe(10);
+    expect(result.plan[0]?.deletions).toHaveLength(997);
+  });
 
   it("deletes nothing when the cache listing reaches the page cap", async () => {
     const deleted: number[] = [];
@@ -775,3 +823,45 @@ it.each([
     expect(deleted).toEqual([]);
   },
 );
+
+it("distinguishes a cache ID containing 404 from an HTTP 404 on deletion", async () => {
+  const root = await createTestTempDirectory("rea-cache-delete-");
+  const gh = join(root, "gh");
+  const prefix = "rea-static-v1-Linux-X64-";
+  const entries = [14041, 2, 3].map((id, index) =>
+    cache(
+      id,
+      prefix + String(id),
+      new Date(Date.UTC(2026, 9, 20, index)).toISOString(),
+    ),
+  );
+  await writeFile(
+    gh,
+    `#!/bin/sh
+if [ "$3" = "GET" ]; then
+  echo '${JSON.stringify({ total_count: entries.length, actions_caches: entries })}'
+  exit 0
+fi
+echo "$GH_FAILURE" >&2
+exit 1
+`,
+  );
+  await chmod(gh, 0o755);
+  const invoke = (failure: string) =>
+    execFileSync("node", ["scripts/ci/cache-retention.mjs"], {
+      env: {
+        PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
+        CI_REPOSITORY: "owner/rea",
+        CACHE_PREFIX: prefix,
+        CACHE_KEEP_KEY: prefix + "3",
+        GH_FAILURE: failure,
+      },
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  expect(() => invoke("gh: Forbidden (HTTP 403)")).toThrow(/Forbidden/u);
+  expect(() => invoke("gh: Host not found")).toThrow(/Host not found/u);
+  expect(JSON.parse(invoke("gh: Not Found (HTTP 404)"))).toMatchObject({
+    families: [{ deleteCount: 1 }],
+  });
+});

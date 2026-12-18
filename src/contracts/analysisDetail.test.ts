@@ -12,7 +12,10 @@ import {
   environmentStateCaptureFixture,
 } from "../../tests/fixtures/analysisView.js";
 import { toolContract } from "./toolContracts.js";
-import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
+import {
+  advertisedInputJsonSchema,
+  advertisedOutputJsonSchema,
+} from "./toolSchemaMetadata.js";
 
 const projectSummary = (parent: {
   readonly evidence_id: string;
@@ -172,4 +175,38 @@ it("registers the agent result budget for every contract whose omitted detail is
     return usesBudget ? [contract.name] : [];
   });
   expect([...AGENT_BUDGET_OPERATIONS].sort()).toEqual(budgeted.sort());
+});
+
+it("describes inspect_macho's omitted detail as budgeted delivery", () => {
+  const schema = advertisedInputJsonSchema(toolContract("inspect_macho"));
+  const properties = schema.properties as
+    | Record<string, { description?: string }>
+    | undefined;
+  const description = properties?.detail?.description ?? "";
+  expect(description).toContain("within the agent result budget");
+  expect(description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
+  );
+  expect(description).not.toContain("Omitted or complete returns");
+});
+
+it("describes artifact inspection omitted detail as budgeted delivery", () => {
+  expect(toolContract("inspect_artifact").description).toContain(
+    "Omitted detail follows the agent result budget",
+  );
+  for (const name of [
+    "inspect_artifact",
+    "decode_interface_builder",
+  ] as const) {
+    const schema = advertisedInputJsonSchema(toolContract(name));
+    const properties = schema.properties as
+      | Record<string, { description?: string }>
+      | undefined;
+    const description = properties?.detail?.description ?? "";
+    expect(description, name).toContain("within the agent result budget");
+    expect(description, name).toContain(
+      "when the session retains Evidence and offers inspect_analysis_view",
+    );
+    expect(description, name).not.toContain("Omitted or complete returns");
+  }
 });

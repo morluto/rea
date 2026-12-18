@@ -275,6 +275,7 @@ export const oggOpusLayout = async (
   let at = 0;
   let cutOff: OggPageCutOff | undefined;
   let lastCommentPage: OggPageRecord | undefined;
+  let firstInvalidTagsGranuleOffset: number | undefined;
   let tagsComplete = false;
   let otherStreamPages = 0;
   let brokenHeader = false;
@@ -387,6 +388,8 @@ export const oggOpusLayout = async (
     }
     lastCommentPage = page;
     at = retainPage(page);
+    if (page.continues && page.granule !== -1n)
+      firstInvalidTagsGranuleOffset ??= page.offset;
     if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
       limitations.push(
         page.continues
@@ -414,6 +417,10 @@ export const oggOpusLayout = async (
   }
   let truncated = cutOff !== undefined;
   const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
+  if (firstInvalidTagsGranuleOffset !== undefined)
+    limitations.push(
+      `The OpusTags granule position must be -1 on pages where no packet ends. The first invalid page starts at offset ${String(firstInvalidTagsGranuleOffset)}.`,
+    );
   if (lastTagsPage?.startsAnotherPacket === true)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,

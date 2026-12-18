@@ -10,7 +10,7 @@ import {
   releaseRootArtifact,
   abortIfNeeded,
   assertArtifactSelectedSource,
-  malformedArtifact,
+  artifactFormatFailure,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -351,10 +351,7 @@ export const hasEmbeddedManagedResources = async (
   probes: ArtifactEmbeddedFormatProbes,
 ): Promise<boolean> => {
   const managed = await probes.managedImage();
-  if (managed.state === "malformed")
-    throw malformedArtifact("dotnet-assembly", managed.reason, {
-      field: "cli-header",
-    });
+  if (managed.state === "invalid") throw artifactFormatFailure(managed.failure);
   return managed.state === "located" && managed.location.resources !== null;
 };
 

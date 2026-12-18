@@ -193,6 +193,52 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     });
   });
 
+  it("applies the agent result budget to CLI omitted detail", async () => {
+    const dir = await createTestTempDirectory("rea-esp-nvs-cli-budget-");
+    const path = join(dir, "settings.bin");
+    await writeFile(
+      path,
+      buildActiveNvsPage(
+        "sys",
+        Array.from({ length: 125 }, (_, index) => ({
+          key: `key${index}`,
+          value: index,
+        })),
+      ),
+    );
+    let stdout = "";
+    let exitCode = 0;
+    await createCli({
+      REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+      HOME: dir,
+      USERPROFILE: dir,
+      XDG_CACHE_HOME: dir,
+    }).serve(
+      ["inspect-esp-nvs", path, "--max-entries", "100", "--format", "json"],
+      {
+        env: {},
+        exit: (code) => {
+          exitCode = code;
+        },
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+      },
+    );
+    expect(exitCode).toBe(0);
+    const output = JSON.parse(stdout) as Record<string, unknown>;
+    expect(output).toMatchObject({
+      summary: {
+        normalized_result: {
+          kind: "summary",
+          summary: { entry_count: 125 },
+        },
+      },
+      delivery: { kind: "agent-budget-summary", budget_bytes: 8192 },
+      evidence_bundle: { path: expect.any(String), bytes: expect.any(Number) },
+    });
+  });
+
   it("retains complete NVS entries for inspect_analysis_view and --evidence-output when max_entries or summary bounds inline output", async () => {
     const dir = await createTestTempDirectory("rea-esp-nvs-retained-");
     const nvsPath = join(dir, "settings.bin");

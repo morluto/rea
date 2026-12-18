@@ -828,17 +828,23 @@ async function assertProviderCacheCallers(
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
 
-it("requires both Apple verification rows and keeps their work independent", async () => {
+it("uses the planned Apple rows and keeps full verification steps independent", async () => {
   const { jobs } = await workflow();
   const apple = jobs["apple-artifacts"];
   expect(apple?.strategy).toEqual({
     "fail-fast": false,
-    matrix: { suite: ["tests", "formats"] },
+    matrix: { suite: "${{ fromJSON(needs.changes.outputs.apple_suites) }}" },
   });
   expect(jobs.required?.needs).toContain("apple-artifacts");
   const steps = stepsSchema.parse(apple?.steps);
   const condition = (name: string) =>
     steps.find((step) => step.name === name)?.if;
+  expect(
+    steps.find((step) => step.name === "Run affected tests on macOS"),
+  ).toMatchObject({
+    if: "matrix.suite == 'selected'",
+    run: "node scripts/ci/test-group.mjs focused-selected",
+  });
   expect(condition("Verify Apple artifact formats and metadata")).toBe(
     "matrix.suite == 'formats'",
   );
@@ -883,15 +889,22 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(appleCondition).toBe(
     "needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'",
   );
+  const windowsCondition = z.string().parse(jobs["windows-curated"]?.if);
+  expect(windowsCondition).toBe(
+    "needs.build.outputs.windows_curated == 'true'",
+  );
+  const windowsCacheCondition = "steps.windows-tests.outputs.selection != ''";
   expect(jobs.build?.outputs).toMatchObject({
     apple_test_gate: "${{ steps.apple-tests.outputs.apple }}",
+    windows_test_selection: "${{ steps.windows-tests.outputs.selection }}",
+    windows_curated: `\${{ needs.changes.outputs.package == 'true' || ${windowsCacheCondition} }}`,
   });
   const appleCacheCondition = appleCondition.replace(
     "needs.build.outputs.apple_test_gate",
     "steps.apple-tests.outputs.apple",
   );
   expect(buildSteps[stage]?.if).toBe(
-    `needs.changes.outputs.build_cache == 'true' || (${appleCacheCondition})`,
+    `needs.changes.outputs.build_cache == 'true' || (${appleCacheCondition}) || ${windowsCacheCondition}`,
   );
   expect(buildSteps[stage]?.shell).toBe("bash");
   expect(buildSteps[stage]?.["continue-on-error"]).not.toBe(true);
@@ -946,9 +959,14 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     );
   const cacheConditions = cacheConsumers.map((job) => z.string().parse(job.if));
   expect(cacheConditions).toContain(appleCondition);
+  expect(cacheConditions).toContain(windowsCondition);
   const earlyCacheConditions = cacheConditions
-    .filter((condition) => condition !== appleCondition)
+    .filter(
+      (condition) =>
+        condition !== appleCondition && condition !== windowsCondition,
+    )
     .map((condition) => condition.replace("needs.changes.", "steps.plan."));
+  earlyCacheConditions.push("steps.plan.outputs.package == 'true'");
   expect(cacheOutput.startsWith("${{ ") && cacheOutput.endsWith(" }}")).toBe(
     true,
   );
@@ -1575,13 +1593,17 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
   };
   const flags = Object.keys(expected);
   expect(Object.keys(CI_LANES).sort()).toEqual([...flags].sort());
-  const plan = (tier: "fast" | "full", selected: string[]) => ({
+  const plan = (
+    tier: "fast" | "full",
+    selected: string[],
+  ): Record<string, string> => ({
     ...Object.fromEntries(
       flags.map((flag) => [flag, String(selected.includes(flag))]),
     ),
     tier,
     test_mode: "full",
     test_shard_job: "test-shard",
+    windows_test_candidates: "",
   });
   const full = plan("full", flags);
   const empty = plan("fast", []);
@@ -1606,7 +1628,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
         const context = {
           needs: {
             changes: { result: "success", outputs },
-            build: { outputs: {} },
+            build: { outputs: { windows_curated: outputs.package } },
           },
           cancelled: () => false,
         };

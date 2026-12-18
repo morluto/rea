@@ -151,12 +151,49 @@ with a resource error before parsing starts, so it yields no inventory at all.
 [Page through the records](#page-through-the-records). Diagnostic growth is bounded separately, because one malformed
 chunk can contain many bad records.
 
+## Default delivery and the agent result budget
+
+With `detail` omitted, the CLI and MCP return the full inventory inline when
+it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. An over-budget summary includes
+the artifact identity, file version, page counts and source coverage. The CLI
+normally keeps the complete parent in the Evidence cache. Its `delivery`
+reports the byte count, budget and recovery options. MCP returns an
+over-budget summary when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other sessions get the complete inventory
+subject to the MCP transport limit.
+
+`detail: "complete"` requests the full inventory inline even when it exceeds
+the agent result budget. The MCP transport limit still applies.
+`detail: "summary"` requests the summary explicitly and retains the complete
+Evidence. On the CLI, pass `--evidence_output` to save the complete bundle:
+
+```sh
+rea inspect-evtx-archive /absolute/path/to/Application.evtx --json
+rea inspect-evtx-archive /absolute/path/to/Application.evtx --detail summary \
+  --evidence_output /absolute/path/to/page-0.json --json
+```
+
 ## Retain the complete inventory with a summary
 
-Use `--detail summary --evidence_output /absolute/new-evidence.bundle.json`
-for counts, the record `page`, artifact identity and source coverage in the
-reply. The bundle
-retains the complete parent Evidence, including the inventoried records and
-diagnostics. The summary names that parent and its digest. Complete summary
-projection does not imply complete source coverage; format limits, omissions
-and unsupported content remain explicit in `source_coverage`.
+Keep the same log available until you have saved every page. Start at
+offset 0 and write a **new bundle for each page**. For the 33,227-record
+log above, run this command to save the first page.
+
+```sh
+rea inspect-evtx-archive ./Application.evtx --offset 0 --max-records 20000 \
+  --detail summary --evidence_output "$PWD/page-0.json" --json
+```
+
+Read `summary.normalized_result.summary.page.next_offset` from the CLI reply.
+Here it is `20000`. Repeat with `--offset 20000` and
+`--evidence_output "$PWD/page-20000.json"`. Continue until `next_offset` is
+`null`. Reusing an existing output path is refused.
+
+The reply includes counts, artifact identity, source coverage and the ID and
+digest of the complete parent Evidence for that call. The bundle retains the
+parent with its diagnostics. Both parents report a `page.total` of 33,227.
+Their `events` arrays contain 20,000 and 13,227 records respectively.
+Check `source_coverage` separately for parse gaps. Even
+`complete-within-scope` does not mean a single bundle holds every record.

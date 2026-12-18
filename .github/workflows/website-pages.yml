@@ -81,7 +81,6 @@ jobs:
           PY
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      # upload-pages-artifact excludes dot directories, including .well-known.
       - name: Package the website including agent discovery
         run: |
           tar --dereference --hard-dereference --directory website/_site \

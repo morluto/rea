@@ -2064,6 +2064,9 @@ main:has(.home-art) {
   transform: scaleX(0);
   transform-origin: left;
 }
+html[dir="rtl"] .showcase-progress {
+  transform-origin: right;
+}
 .showcase-tabs [role="tabpanel"] {
   width: 100%;
 }
@@ -2768,6 +2771,14 @@ main:has(.home-art) {
     right: -30px;
     bottom: 36px;
   }
+  html[dir="rtl"] .expert-thought::before {
+    right: auto;
+    left: -18px;
+  }
+  html[dir="rtl"] .expert-thought::after {
+    right: auto;
+    left: -30px;
+  }
   .expert-illustration {
     width: 88px;
     height: 66px;
@@ -2775,7 +2786,7 @@ main:has(.home-art) {
   }
   .expert-caption {
     grid-column: 1 / -1;
-    text-align: left;
+    text-align: start;
   }
   .expert-step-selector button {
     font-size: 0.75rem;

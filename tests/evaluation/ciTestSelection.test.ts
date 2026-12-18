@@ -174,6 +174,8 @@ it("selects tests that start the built runtime beside a changed presentation own
     "src/server/recovery.ts": "",
     "src/domain/Value.ts": "",
     "tests/support/launch.ts": 'spawn("scripts/rea.mjs", ["mcp"]);',
+    "tests/fixtures/wrapper.ts": 'read("tests/fixtures/router.ts");',
+    "tests/fixtures/router.ts": 'read("tests/fixtures/client.ts");',
     "tests/fixtures/client.ts": 'import "../support/launch.js";',
     "tests/boundary/mcp/direct.test.ts":
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
@@ -181,6 +183,8 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "../../fixtures/client.js"; import "../../../src/server/recovery.js";',
     "tests/boundary/mcp/joined.test.ts":
       'import "../../../src/server/recovery.js"; join("scripts", "rea.mjs");',
+    "tests/boundary/mcp/named.test.ts":
+      'import "../../fixtures/wrapper.js"; import "../../../src/server/recovery.js";',
     "tests/boundary/mcp/unrelated.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/domain/Value.js";',
     "tests/boundary/mcp/inProcess.test.ts":
@@ -192,6 +196,7 @@ it("selects tests that start the built runtime beside a changed presentation own
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/helper.test.ts",
     "tests/boundary/mcp/joined.test.ts",
+    "tests/boundary/mcp/named.test.ts",
   ]);
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
     reason: "Affected tests: 1 imports",
@@ -471,6 +476,25 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
     expect(selectedFiles(plan([bridgeFile], sources)), bridgeFile).toEqual(
       [...expected].toSorted(),
     );
+
+  const combined = plan(
+    [
+      "src/ghidra/First.ts",
+      "src/ghidra/Second.ts",
+      "bridge/ghidra/ReaGhidraBridge.java",
+      "src/adb/Other.ts",
+    ],
+    sources,
+  );
+  expect(selectedFiles(combined)).toEqual(
+    [
+      ...packagedTests,
+      "src/ghidra/GhidraRawProfileDigest.test.ts",
+      "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
+      "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+      "tests/boundary/providers/adb/adbBugreport.test.ts",
+    ].toSorted(),
+  );
 
   const omit = (target: string) =>
     Object.fromEntries(

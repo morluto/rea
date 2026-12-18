@@ -48,16 +48,17 @@ export const suggestCommand = (
   let bestScore = Infinity;
   for (const candidate of candidates) {
     const name = candidate.toLowerCase();
-    const distance = editDistance(lower, name);
-    const score =
-      name.startsWith(lower) && name !== lower
-        ? distance
-        : name.includes(lower)
-          ? 100 + distance
-          : distance <= threshold
-            ? 200 + distance
-            : undefined;
-    if (score !== undefined && score < bestScore) {
+    const gap = Math.abs(name.length - lower.length);
+    let score: number;
+    if (name.includes(lower)) {
+      score = name !== lower && name.startsWith(lower) ? gap : 100 + gap;
+    } else {
+      if (gap > threshold || 200 + gap >= bestScore) continue;
+      const distance = editDistance(lower, name);
+      if (distance > threshold) continue;
+      score = 200 + distance;
+    }
+    if (score < bestScore) {
       bestScore = score;
       best = candidate;
     }

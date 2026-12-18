@@ -137,6 +137,84 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
   expect(failedReport.jobs[0].execution.seconds).toBe(55);
 });
 
+it("supplements a saturated CI list with scheduled runs and keeps one latest attempt", async () => {
+  const at = new Date();
+  const recent = at.toISOString();
+  const schedule = {
+    id: 41,
+    event: "schedule",
+    head_branch: "main",
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    created_at: new Date(at.getTime() - 4 * 60 * 60 * 1_000).toISOString(),
+  };
+  const overlap = { ...schedule, id: 42, created_at: recent };
+  const mixed = [
+    overlap,
+    ...Array.from({ length: 99 }, (_, index) => ({
+      ...overlap,
+      id: 100 + index,
+      event: "pull_request",
+    })),
+  ];
+  const fixture = await createFixture([
+    { total_count: 250, workflow_runs: mixed },
+    { total_count: 0, workflow_runs: [] },
+    [
+      "schedule",
+      {
+        total_count: 3,
+        workflow_runs: [
+          { ...overlap, run_attempt: 2 },
+          schedule,
+          { ...overlap, id: 999, event: "push" },
+        ],
+      },
+    ],
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  const collected: string[] = [];
+  const { manifest } = await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    collect: async ({
+      runId,
+      runAttempt,
+    }: {
+      runId: string;
+      runAttempt: string;
+    }) => {
+      collected.push(`${runId}-${runAttempt}`);
+      return { report: { jobs: [] }, rawPath: "raw", reportPath: "report" };
+    },
+  });
+  expect(manifest.coverage).toMatchObject({
+    scheduledCiQueried: true,
+    runsListed: 103,
+    selectedRuns: 101,
+    collectedRuns: 101,
+  });
+  expect(
+    manifest.runs.filter(
+      ({ event }: { event: string }) => event === "schedule",
+    ),
+  ).toMatchObject([
+    { id: 42, runAttempt: 2 },
+    { id: 41, runAttempt: 1 },
+  ]);
+  expect(collected).not.toContain("42-1");
+  expect(collected).not.toContain("999-1");
+  expect(manifest.errors).toMatchObject([
+    { scope: "workflow:CI:schedule", runId: 999 },
+  ]);
+  const calls = await readFile(fixture.calls, "utf8");
+  expect(calls).toContain("per_page=24&page=1&event=schedule");
+});
+
 it("counts only confirmed prediction attempts and assigned portable runner time", async () => {
   const at = new Date().toISOString();
   const run = {
@@ -163,6 +241,11 @@ it("counts only confirmed prediction attempts and assigned portable runner time"
     { ...job("Test shard (1/12)", 50), runner_id: 1 },
     { ...job("Source tests", 40), runner_id: 2 },
     { ...job("Test shard (2/12)", 10), runner_id: 0, conclusion: "cancelled" },
+    {
+      ...job("Test shard (4/12)", 10),
+      runner_id: null,
+      conclusion: "cancelled",
+    },
     { ...job("Test shard (3/12)", 10), runner_id: 3, completed_at: null },
     { ...job("Static checks", 100), runner_id: 4 },
   ];
@@ -481,12 +564,13 @@ async function createFixture([ci, release, ...attempts]: readonly [
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CI_GH_CALLS, JSON.stringify(args) + "\\n");
-const endpoint = args.at(-1).split("?")[0];
+const [endpoint, query] = args.at(-1).split("?");
 const workflow = /\\/workflows\\/(ci|release)\\.yml\\/runs$/u.exec(endpoint);
 const attempt = /\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs$/u.exec(endpoint);
-const key = workflow ? workflow[1] : attempt ? attempt[1] + "-" + attempt[2] : undefined;
+const scheduled = new URLSearchParams(query).get("event") === "schedule";
+const key = scheduled ? "schedule" : workflow ? workflow[1] : attempt ? attempt[1] + "-" + attempt[2] : undefined;
 const responses = JSON.parse(fs.readFileSync(process.env.CI_GH_RESPONSES, "utf8"));
-const response = responses[key];
+const response = key === "schedule" ? responses.schedule ?? { total_count: 0, workflow_runs: [] } : responses[key];
 if (response === undefined) throw new Error("Missing fixture response for " + endpoint);
 if (response && response.error) { process.stderr.write(typeof response.error === "string" ? response.error : "fixture API error"); process.exitCode = 1; }
 else process.stdout.write(JSON.stringify(response));
@@ -619,6 +703,25 @@ it("reports a short workflow inventory while still collecting valid observations
   expect(manifest.truncation).toEqual([
     expect.stringContaining("CI run listing returned 1 of 3"),
   ]);
+});
+
+it("keeps a complete 100-run workflow inventory complete at the first-page limit", async () => {
+  const recent = new Date().toISOString();
+  const workflowRuns = Array.from({ length: 100 }, (_, index) => ({
+    id: 52 + index,
+    run_attempt: 1,
+    status: "completed",
+    created_at: index === 0 ? recent : "2000-01-01T00:00:00.000Z",
+  }));
+  const fixture = await createFixture([
+    { total_count: 100, workflow_runs: workflowRuns },
+    { total_count: 0, workflow_runs: [] },
+    ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.runsListed).toBe(100);
+  expect(manifest.truncation).toEqual([]);
 });
 
 it.each([

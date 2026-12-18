@@ -592,6 +592,40 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
+it("keeps npm audits on the build and shards on other platforms", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
+  const jobs = ci?.jobs;
+  const build = jobs?.build;
+  const install = build?.steps?.find((step) => step.run === "npm ci");
+  expect(install).toBeDefined();
+  expect(install).not.toHaveProperty("env.npm_config_audit");
+  const outputs = z
+    .object({ npm_os: z.string(), npm_arch: z.string() })
+    .parse(build?.outputs);
+  const runner = { os: "Linux", arch: "ARM64" };
+  const platform = {
+    npm_os: evaluatePolicy(outputs.npm_os, { runner }),
+    npm_arch: evaluatePolicy(outputs.npm_arch, { runner }),
+  };
+  for (const name of ["test-shard", "test-shard-broad"]) {
+    const shard = jobs?.[name];
+    expect(shard?.needs).toContain("build");
+    const step = shard?.steps?.find((entry) => entry.run === "npm ci");
+    const { npm_config_audit: audit } = z
+      .object({ npm_config_audit: z.string() })
+      .parse(step?.env);
+    const enabled = (os: string, arch: string, buildOutputs = platform) =>
+      evaluatePolicy(audit, {
+        runner: { os, arch },
+        needs: { build: { outputs: buildOutputs } },
+      });
+    expect(enabled("Linux", "ARM64")).toBe(false);
+    expect(enabled("Linux", "X64")).toBe(true);
+    expect(enabled("Windows", "ARM64")).toBe(true);
+    expect(enabled("Linux", "ARM64", { npm_os: "", npm_arch: "" })).toBe(true);
+  }
+});
+
 const expectSnapshotPolicy = (
   job: string,
   id: string,
@@ -872,6 +906,28 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
 it("publishes verified Windows artifacts under unique names used by downstream jobs", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const jobs = ci?.workflow.jobs;
+  const portableCache = jobs?.build?.steps?.filter(
+    (step) =>
+      step.name === "Stage current portable build task cache" ||
+      step.with?.name === "rea-build-cache",
+  );
+  expect(portableCache).toHaveLength(2);
+  for (const [selection, expected] of [
+    ["", false],
+    ["selected test inventory", true],
+  ] as const) {
+    const context = {
+      needs: { changes: { outputs: { build_cache: "false", apple: "false" } } },
+      steps: {
+        "apple-tests": { outputs: { apple: "" } },
+        "windows-tests": { outputs: { selection } },
+      },
+    };
+    expect(
+      portableCache?.map((step) => evaluatePolicy(String(step.if), context)),
+    ).toEqual([expected, expected]);
+  }
+
   const producer = jobs?.["windows-native-build"]?.steps ?? [];
   const verifiedAt = producer.findIndex(
     (step) => step.name === "Verify cross-built Windows test fixtures",
@@ -899,20 +955,27 @@ it("publishes verified Windows artifacts under unique names used by downstream j
     ]),
   );
 
-  for (const [job, packageScope] of [
-    ["package-e2e", "false"],
-    ["windows-curated", "true"],
+  for (const [job, packageScope, candidates] of [
+    ["package-e2e", "false", ""],
+    ["windows-curated", "true", ""],
+    ["windows-curated", "false", "selected test inventory"],
   ] as const) {
     const context = {
       needs: {
-        changes: { outputs: { runtime: "true", package: packageScope } },
+        changes: {
+          outputs: {
+            runtime: "true",
+            package: packageScope,
+            windows_test_candidates: candidates,
+          },
+        },
       },
     };
     const published = uploads
       .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
       .map(({ step }) => step.with?.name);
     const expected =
-      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+      job === "windows-curated" ? [...fixtures] : ["windows-native-controls"];
     expect(published.sort()).toEqual(expected.sort());
     const downloads = jobs?.[job]?.steps?.flatMap((step) => {
       const name = step.with?.name;

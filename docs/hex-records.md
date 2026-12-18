@@ -105,18 +105,27 @@ the reader waits for active region streams to close.
 
 ## Analyzing a region
 
-Inventory does not establish the CPU, byte order or memory map, or that a
-declared start address is executable. To disassemble a region, extract it and
-open the region file with `open_binary` using format `raw-binary` and an
-architecture you choose. For the default raw-binary load, set `entry_point`
-to the region start address to map file offset 0 there. Each region is opened
-separately, so references between regions are not resolved.
+Use `extract_artifact` to write the selected region. The region address locates
+its first byte, which may be data. A start record declares an execution
+address for the file. Check whether it falls in the selected region and
+whether it points to code. For suspected code, run
+[`inspect_firmware_architecture_candidates`](guides/firmware/firmware-architecture-candidates.md)
+on the extracted file. The scan can leave the CPU unknown. Confirm the CPU,
+byte order and runtime address against the device or build information
+before using `open_binary`.
 
-For a Thumb-only Cortex-M region, use `architecture: "arm"`, an
-`architecture_variant` such as `armv7-m`, and `base_address` set to the region
-start. If the region starts with its vector table, omit `entry_point` to read
-Reset from it. For a code-only region, supply the even `entry_point` explicitly.
-See [ARM M-profile images](providers/raw-binary.md#arm-m-profile-images).
+The default [raw-binary mapping](providers/raw-binary.md) places file offset
+zero at `entry_point` and starts analysis there. Use it only when code starts
+at that offset and you know its entry address. Each region opens separately,
+so references between regions remain unresolved.
+
+For [Cortex-M](providers/raw-binary.md#arm-m-profile-images), set
+`architecture` to `arm`, choose the matching `architecture_variant` and set
+`base_address` to the runtime address of the first byte. Omit `entry_point`
+to derive Reset from the vector table. Supply `vector_table_address` if the
+table starts after a header. For a known code entry, supply its even address
+as `entry_point` instead.
+
 The proposal for a caller-selected Ghidra language and a separate load base
 outside ARM M-profile images remains open in
 [#4246](https://github.com/morluto/rea/issues/4246).

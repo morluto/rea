@@ -272,7 +272,9 @@ describe("guided prompt completion from investigation records", () => {
     ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
-    expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);
+    expect(retained).toEqual(
+      session.evidenceInspectionRecords().records.map((row) => row.evidence_id),
+    );
     expect((await session.close()).ok).toBe(true);
     expect(await completion.complete("evidence", "ev_")).toEqual(retained);
     expect(await completion.complete("manifest", "agm_")).toEqual([
@@ -358,21 +360,29 @@ describe("guided prompt completion from retained records", () => {
     },
   );
 
-  it("still completes a valid standalone inventory Evidence", async () => {
+  it("orders IDs across standalone inventories regardless of insertion order", async () => {
     const session = createTestBinarySession(() => client([]));
-    const inventoryEvidence = ARTIFACT_COMPARISON_EXAMPLE.left;
-    expect(session.recordEvidence(inventoryEvidence).ok).toBe(true);
+    const records = Object.values(ARTIFACT_COMPARISON_EXAMPLE);
     const completion = createPromptCompletionSource(session, session);
-    const inventory = artifactInventoryResultSchema.parse(
-      inventoryEvidence.normalized_result,
+    const inventories = records.map((record) =>
+      artifactInventoryResultSchema.parse(record.normalized_result),
+    );
+    const manifests = inventories.map(({ manifest }) => manifest.manifest_id);
+    const occurrences = inventories.flatMap((inventory) =>
+      inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
 
-    expect(await completion.complete("manifest", "agm_")).toEqual([
-      inventory.manifest.manifest_id,
-    ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
-      inventory.occurrences.map(({ occurrence_id }) => occurrence_id).sort(),
-    );
+    for (const order of [records, records.toReversed()]) {
+      for (const record of order)
+        expect(session.recordEvidence(record).ok).toBe(true);
+      expect(await completion.complete("manifest", "agm_")).toEqual(
+        manifests.toSorted(),
+      );
+      expect(await completion.complete("occurrence", "occ_")).toEqual(
+        occurrences.toSorted(),
+      );
+      expect((await session.resetInvestigation()).ok).toBe(true);
+    }
 
     await session.close();
   });

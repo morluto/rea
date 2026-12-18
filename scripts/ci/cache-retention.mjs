@@ -180,6 +180,8 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    if (body.actions_caches.length > PAGE_SIZE)
+      throw new Error("GitHub cache list page exceeds the requested page size");
     const count = body.total_count;
     if (!Number.isSafeInteger(count) || count < 0)
       throw new Error("GitHub cache list has a missing or invalid total_count");
@@ -187,7 +189,7 @@ export async function listAllCaches(request, repository, prefix) {
     if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
       throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) {
+    if (body.actions_caches.length < PAGE_SIZE || caches.length === expected) {
       if (new Set(caches.map((cache) => cache?.id)).size !== expected)
         throw new Error("GitHub cache list is incomplete");
       return caches;
@@ -289,14 +291,6 @@ function familiesFromEnv(env) {
   return families;
 }
 
-function failureText(error) {
-  if (typeof error !== "object" || error === null) return String(error);
-  const stderr =
-    "stderr" in error && error.stderr !== undefined ? String(error.stderr) : "";
-  const message = error instanceof Error ? error.message : "";
-  return `${message}\n${stderr}`;
-}
-
 async function githubRequest(method, endpoint, env) {
   const { stdout } = await execFileAsync(
     "gh",
@@ -330,7 +324,11 @@ async function main() {
           env,
         );
       } catch (error) {
-        if (/404|not found/iu.test(failureText(error))) return;
+        if (
+          typeof error?.stderr === "string" &&
+          /^gh: [^\r\n]*\(HTTP 404\)\r?$/mu.test(error.stderr)
+        )
+          return;
         throw error;
       }
     },

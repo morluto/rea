@@ -183,6 +183,34 @@ export function allocateByDuration<T>(
       durationOf(right, median) - durationOf(left, median) ||
       (left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
   );
+  return choosePacking(ordered, shardCount, median).map(({ items }) => items);
+}
+
+function choosePacking<T>(
+  ordered: readonly TimedItem<T>[],
+  shardCount: number,
+  median: number,
+) {
+  const baseline = packShards(ordered, shardCount, median);
+  const serial = ordered.filter((entry) => laneWidthOf(entry) === 1);
+  if (
+    serial.length === 0 ||
+    serial.length === ordered.length ||
+    shardCount === 1
+  )
+    return baseline;
+  const parallel = ordered.filter((entry) => laneWidthOf(entry) > 1);
+  const alternative = packShards([...serial, ...parallel], shardCount, median);
+  const slowest = (shards: typeof baseline) =>
+    shards.reduce((wall, shard) => Math.max(wall, wallOf(shard.phases)), 0);
+  return slowest(alternative) < slowest(baseline) ? alternative : baseline;
+}
+
+function packShards<T>(
+  ordered: readonly TimedItem<T>[],
+  shardCount: number,
+  median: number,
+) {
   const shards = Array.from({ length: shardCount }, () => ({
     phases: new Map<number, Phase>(),
     items: [] as T[],
@@ -207,7 +235,7 @@ export function allocateByDuration<T>(
     chosen.phases = chosenPhases;
     chosen.items.push(entry.item);
   }
-  return shards.map(({ items }) => items);
+  return shards;
 }
 
 export class CiTestSequencer extends BaseSequencer {

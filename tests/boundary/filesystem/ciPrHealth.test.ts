@@ -323,6 +323,31 @@ it("scans target-branch PRs through public gh GET requests and writes JSON and M
   expect(markdown).toContain("completed_failure");
 });
 
+it.each([
+  ["2026-10-13T17:59:59Z", "missing"],
+  ["2026-10-13T18:00:00Z", "completed_success"],
+  ["2026-10-13T18:00:01Z", "completed_success"],
+])(
+  "checks original run creation at %s before reusing a branch and commit",
+  async (created, expected) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        workflow_runs: [
+          run({
+            head_branch: "feature-62",
+            created_at: created,
+            run_attempt: 2,
+            run_started_at: "2026-10-13T19:00:00Z",
+          }),
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci.category).toBe(expected);
+  },
+);
+
 it("counts older open PRs when deciding whether a branch/ref fallback is unique", async () => {
   const olderPull = rawPull(63, {
     created_at: "2026-09-01T00:00:00Z",
@@ -341,6 +366,7 @@ it("counts older open PRs when deciding whether a branch/ref fallback is unique"
         workflow_runs: [
           run({
             head_branch: "shared-feature",
+            created_at: currentPull.created_at,
             pull_requests: [],
           }),
         ],
@@ -487,7 +513,14 @@ it.each([
       if (endpoint.includes("/pulls?")) return [rawPull(63)];
       if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
         return {
-          workflow_runs: hasRun ? [run({ head_branch: "feature-63" })] : [],
+          workflow_runs: hasRun
+            ? [
+                run({
+                  head_branch: "feature-63",
+                  created_at: rawPull(63).created_at,
+                }),
+              ]
+            : [],
         };
       return rawPull(63, { mergeable: true, ...change });
     });
@@ -624,6 +657,7 @@ child.execFile[util.promisify.custom] = async (command, args) => {
     error.stderr = fixture.diagnostic;
     throw error;
   }
+  if (fixture.success) return { stdout: fixture.success, stderr: "" };
   if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
   return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
@@ -683,6 +717,21 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      const quota = createGhReportingClient({ now: () => now });
+      const last = quota.apiRequest;
+      gh.requests.length = 0;
+      gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "", "[42]"].join("\\r\\n");
+      assert.deepEqual(await last("GET", endpoint, budget), [42]);
+      gh.success = null;
+      now = 104999;
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      assert.deepEqual(await quota.apiHeadLookup("owner/rea", ["topic"], budget), { data: {} });
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 2);
+      now = 105000;
+      assert.deepEqual(await last("GET", endpoint, budget), { ok: true });
+      now = start;
       const client = createGhReportingClient({ now: () => now });
       const heads = () => client.apiHeadLookup("owner/rea", ["topic"], budget);
       const pulls = () => client.apiRequest("GET", endpoint, budget);
@@ -1101,6 +1150,18 @@ it.each([
     { associatedSha: mergeSha, baseId: "0x47", excluded: true },
   ],
   [
+    "a stale head SHA and no usable PR number",
+    { associatedSha: mergeSha, number: 0, excluded: true },
+  ],
+  [
+    "the current head SHA and no usable PR number",
+    { associatedSha: headSha, number: 0 },
+  ],
+  [
+    "a foreign base and no usable PR number",
+    { baseId: 11, baseRef: "release", number: 0, excluded: true },
+  ],
+  [
     "a known foreign exact run repository",
     { associatedSha: headSha, baseId: "0x47", runHeadId: 999, excluded: true },
   ],
@@ -1114,6 +1175,8 @@ it.each([
     _,
     scenario: {
       associatedSha?: string;
+      number?: number;
+      baseRef?: string;
       baseId?: string | number;
       headId?: string | number;
       runHeadId?: number;
@@ -1122,6 +1185,8 @@ it.each([
   ) => {
     const {
       associatedSha,
+      number = 62,
+      baseRef = "main",
       baseId = 11,
       headId = 73,
       runHeadId = 73,
@@ -1153,9 +1218,9 @@ it.each([
       }),
       pull_requests: [
         {
-          number: 62,
+          number,
           head: { sha: associatedSha, repo: { id: headId } },
-          base: { ref: "main", repo: { id: baseId } },
+          base: { ref: baseRef, repo: { id: baseId } },
         },
       ],
     };
@@ -1175,6 +1240,73 @@ it.each([
           : [{ id: 77, identityBasis: "ambiguous_head_identity" }]),
       ],
     });
+  },
+);
+
+it.each([
+  ["the PR head", headSha],
+  ["the synthetic merge head", mergeSha],
+])(
+  "keeps a malformed PR association uncertain for a run on %s",
+  async (_, sha) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        total_count: 1,
+        workflow_runs: [
+          run({
+            id: 77,
+            run_attempt: 1,
+            head_branch: "feature-62",
+            head_sha: sha,
+            status: "completed",
+            conclusion: "failure",
+            created_at: "2026-10-13T22:00:00Z",
+            pull_requests: [null as unknown as { number?: number }],
+          }),
+        ],
+      };
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(true);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_identity_ambiguous",
+      runs: [{ id: 77, identityBasis: "ambiguous_head_identity" }],
+    });
+  },
+);
+
+it.each([
+  [100, 1, true, false],
+  [100, 1, false, true],
+  [1_000, 10, true, false],
+  [1_001, 10, false, false],
+] as const)(
+  "checks a full final page against %i advertised workflow runs (case %#)",
+  async (total, pages, complete, duplicate) => {
+    let requests = 0;
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      const offset = requests++ * 100;
+      if (offset >= total) return { total_count: total, workflow_runs: [] };
+      return {
+        total_count: total,
+        workflow_runs: Array.from({ length: 100 }, (_, index) =>
+          run({
+            id: duplicate && index === 99 ? 2 : offset + index + 1,
+            created_at: "2026-10-13T19:00:00Z",
+            head_branch: offset + index === 0 ? "feature-62" : "other",
+          }),
+        ),
+      };
+    });
+    expect(requests).toBe(pages);
+    expect(report.scan.workflowRunInventoryComplete).toBe(complete);
+    expect(report.pullRequests[0]?.ci.category).toBe(
+      complete ? "completed_success" : "unknown",
+    );
   },
 );
 
@@ -1281,6 +1413,25 @@ it("quarantines overlapping PR pages while retaining unrelated candidates", asyn
   ]);
 });
 
+it("reserves mergeability lookups for PRs with a verifiable head", async () => {
+  const requests: string[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return [
+        rawPull(1, { head: { ...rawPull(1).head, repo: null } }),
+        ...Array.from({ length: 40 }, (_, i) => rawPull(i + 2)),
+      ];
+    if (endpoint.includes("/actions/")) return { workflow_runs: [] };
+    requests.push(endpoint);
+    const id = Number(endpoint.split("/").at(-1));
+    return rawPull(id, { mergeable: id !== 41 });
+  });
+  expect(report.pullRequests[40]?.ci.category).toBe("merge_conflict");
+  expect(report.pullRequests[0]?.ci.category).toBe("unknown");
+  expect(requests).toHaveLength(40);
+  expect(requests).not.toContain("repos/owner/rea/pulls/1");
+});
+
 it("keeps PR observations with unknown numbers separate", async () => {
   const report = await collectFixtureHealth(async (_method, endpoint) => {
     if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
@@ -1302,4 +1453,43 @@ it("keeps PR observations with unknown numbers separate", async () => {
       ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
     },
   ]);
+});
+
+it("routes shared run evidence once per PR without scanning unrelated associations", async () => {
+  const links = [1, 2, 2].map((number) => ({
+    number,
+    head: { sha: headSha, repo: { id: 73 } },
+  }));
+  let reads = 0;
+  const shared = {
+    ...run({ head_branch: "feature-3" }),
+    get pull_requests() {
+      reads++;
+      return links;
+    },
+  };
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return Array.from({ length: 80 }, (_, i) =>
+        rawPull(i + 1, { mergeable: true }),
+      );
+    return {
+      workflow_runs: [
+        shared,
+        run({
+          id: 78,
+          head_branch: "feature-4",
+          created_at: "2026-10-13T19:00:00Z",
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests.slice(0, 4).map((p) => p.ci.category)).toEqual([
+    "completed_success",
+    "unknown",
+    "missing",
+    "completed_success",
+  ]);
+  expect(report.pullRequests[1]?.ci.runs).toHaveLength(1);
+  expect(reads).toBeLessThan(10);
 });

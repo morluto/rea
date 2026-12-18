@@ -66,6 +66,9 @@ const refusal = (bytes: Uint8Array): ParseFailureError => {
 describe("hasLuaBytecodeHeader", () => {
   it("claims the Lua signature and nothing shorter", () => {
     expect(hasLuaBytecodeHeader(chunk("5.4"))).toBe(true);
+    expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75, 0x61]))).toBe(
+      true,
+    );
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75]))).toBe(false);
     expect(
       hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x4a, 0x02, 0x0a])),
@@ -219,6 +222,43 @@ describe("parseLuaBytecode refusals", () => {
       field: "LUAC_INT",
     });
   });
+
+  it("refuses a chunk truncated after the Lua signature as truncated", () => {
+    expect(refusal(chunk("5.4").subarray(0, 4)).failure).toMatchObject({
+      kind: "truncated",
+      format: "lua-bytecode",
+      field: "version",
+      offset: 4,
+      extent: { availableBytes: 4, requiredBytes: 5 },
+    });
+  });
+
+  it.each(["5.1", "5.2"] as const)(
+    "refuses a %s chunk truncated before its endianness byte as truncated",
+    (version) => {
+      expect(refusal(chunk(version).subarray(0, 6)).failure).toMatchObject({
+        kind: "truncated",
+        format: "lua-bytecode",
+        field: "endianness",
+        offset: 6,
+        extent: { availableBytes: 6, requiredBytes: 7 },
+      });
+    },
+  );
+
+  it.each(["5.1", "5.2"] as const)(
+    "refuses a %s chunk whose endianness byte is neither 0 nor 1 as malformed",
+    (version) => {
+      const bytes = chunk(version);
+      bytes[6] = 2;
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "malformed",
+        format: "lua-bytecode",
+        field: "endianness",
+        offset: 6,
+      });
+    },
+  );
 
   it("records trailing bytes as a limitation", () => {
     const layout = parseLuaBytecode(

@@ -78,15 +78,58 @@ const memberList = (view: JsonValue | null, pointer: string): JsonValue[] => {
 const sameTag = (item: JsonValue, tag: string): item is XmlMember =>
   isXmlElement(item) && item.name === tag;
 
+interface SiblingLists {
+  readonly all: XmlMember[];
+  without?: {
+    readonly member: Element;
+    readonly siblings: XmlMember[];
+  };
+}
+
+let activeSiblings: WeakMap<object, Map<string, SiblingLists>> | undefined;
+
+export const withSiblingCache = <T>(callback: () => T): T => {
+  const previous = activeSiblings;
+  activeSiblings = new WeakMap();
+  try {
+    return callback();
+  } finally {
+    activeSiblings = previous;
+  }
+};
+
 export const likeMembers = (
   view: JsonValue | null,
   pointer: string,
   tag: string,
   omit?: Element,
-) =>
-  memberList(view, pointer).filter(
-    (item): item is XmlMember => item !== omit && sameTag(item, tag),
-  );
+): XmlMember[] => {
+  const items = memberList(view, pointer);
+  if (activeSiblings === undefined)
+    return items.filter(
+      (item): item is XmlMember => item !== omit && sameTag(item, tag),
+    );
+  let byTag = activeSiblings.get(items);
+  if (byTag === undefined) {
+    byTag = new Map();
+    activeSiblings.set(items, byTag);
+  }
+  let lists = byTag.get(tag);
+  if (lists === undefined) {
+    lists = {
+      all: items.filter((item): item is XmlMember => sameTag(item, tag)),
+    };
+    byTag.set(tag, lists);
+  }
+  if (omit === undefined) return lists.all;
+  if (lists.without?.member !== omit) {
+    lists.without = {
+      member: omit,
+      siblings: lists.all.filter((item) => item !== omit),
+    };
+  }
+  return lists.without.siblings;
+};
 
 const copiesSibling = (
   { ends }: AddedContext,
@@ -96,11 +139,8 @@ const copiesSibling = (
 ) =>
   attributes.length >= MIN_COPIED &&
   [ends.baseline, ends.final].some((view) =>
-    memberList(view, pointer).some(
-      (item) =>
-        item !== element &&
-        sameTag(item, element.name) &&
-        attributes.every(({ key, value }) => item.attributes[key] === value),
+    likeMembers(view, pointer, element.name, element).some((item) =>
+      attributes.every(({ key, value }) => item.attributes[key] === value),
     ),
   );
 

@@ -3,7 +3,11 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { parseGitHubTimestamp, sameGitHubRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  sameGitHubRepository,
+} from "./github-api.mjs";
 
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
@@ -127,7 +131,8 @@ function admit() {
           run = normalizeWorkflowRun(
             api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
           );
-        } catch {
+        } catch (cause) {
+          if (isGhRateLimitError(cause)) throw cause;
           continue;
         }
         // A rerun keeps the run ID, so an older attempt may have left a receipt.

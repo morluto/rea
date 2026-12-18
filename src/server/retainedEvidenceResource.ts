@@ -28,7 +28,7 @@ export const retainedEvidenceUri = (evidenceId: string): string =>
 
 const READ_ENVELOPE_BYTES = 1_024;
 
-const pagingCall = (evidenceId: string) => ({
+export const retainedEvidencePagingCall = (evidenceId: string) => ({
   operation: INSPECT_ANALYSIS_VIEW_OPERATION,
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
@@ -46,9 +46,14 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    const escaped = JSON.stringify(part);
-    bytes += Buffer.byteLength(escaped, "utf8") - 2;
-    codeUnits += escaped.length - 2;
+    if (part.includes('"') || part.includes("\\")) {
+      const escaped = JSON.stringify(part);
+      bytes += Buffer.byteLength(escaped, "utf8") - 2;
+      codeUnits += escaped.length - 2;
+    } else {
+      bytes += Buffer.byteLength(part, "utf8");
+      codeUnits += part.length;
+    }
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
@@ -96,7 +101,7 @@ export const readRetainedEvidenceResource = (
         reason: "response-budget",
         constraint,
         result_budget_bytes: budgetBytes,
-        next: pagingCall(evidenceId),
+        next: retainedEvidencePagingCall(evidenceId),
       },
     );
   const text = parts.join("");

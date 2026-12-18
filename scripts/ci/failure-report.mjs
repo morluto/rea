@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  classifyFailure,
+  classifyFailureWithBlobLookup,
   diagnosticPaths,
   isEligibleMainRun,
   isFailedConclusion,
@@ -71,11 +71,14 @@ export async function reportCiFailures({
   );
   const prRuns = failedRuns.filter((entry) => entry.event === "pull_request");
   const candidates = prRuns.slice(0, MAX_FAILED_RUNS);
-  const mainEntries = failedRuns.filter(
-    (entry) =>
-      entry.headBranch === defaultBranch &&
-      ["push", "schedule", "workflow_dispatch"].includes(entry.event),
-  );
+  const mainEntries =
+    candidates.length === 0
+      ? []
+      : failedRuns.filter(
+          (entry) =>
+            entry.headBranch === defaultBranch &&
+            ["push", "schedule", "workflow_dispatch"].includes(entry.event),
+        );
   const lookupRun = verifiedRunLookup(repository, api);
   const mainCandidates = [];
   for (const entry of mainEntries.slice(0, MAX_MAIN_RUN_LOOKUPS)) {
@@ -217,6 +220,9 @@ async function attributeToMain({
   if (baseSha === null || mainCandidates.length === 0) return result;
   const evidence = await api.getStaticEvidence(repository, run, job);
   if (evidence === null) return result;
+  const paths = [...new Set(evidence.diagnostics.flatMap(diagnosticPaths))];
+  if (paths.length > MAX_PATHS_PER_COMPARISON)
+    return outcome("unknown", "diagnostic_path_limit_exceeded");
   const candidateFailures = [];
   for (const candidate of mainCandidates) {
     try {
@@ -226,6 +232,7 @@ async function attributeToMain({
         run,
         job,
         evidence,
+        paths,
         baseSha,
         candidate,
         api,
@@ -252,6 +259,7 @@ async function compareCandidate({
   run,
   job,
   evidence,
+  paths,
   baseSha,
   candidate,
   api,
@@ -261,15 +269,6 @@ async function compareCandidate({
   if (!main?.evidence) return null;
   const { job: mainJob, evidence: mainEvidence } = main;
   const ancestry = await api.getAncestry(repository, mainRun.head_sha, baseSha);
-  const paths = [
-    ...new Set(evidence.diagnostics.flatMap(diagnosticPaths)),
-  ].slice(0, MAX_PATHS_PER_COMPARISON);
-  const blobs = await api.getBlobIdentity(
-    repository,
-    mainRun.head_sha,
-    baseSha,
-    paths,
-  );
   const executionSourcesVerified =
     (await api.verifyExecutionSource(repository, run, evidence.context)) &&
     (await api.verifyExecutionSource(
@@ -277,21 +276,23 @@ async function compareCandidate({
       mainRun,
       mainEvidence.context,
     ));
-  return classifyFailure({
-    repository,
-    defaultBranch,
-    run,
-    job,
-    diagnostics: evidence.diagnostics,
-    context: evidence.context,
-    mainRun,
-    mainJob,
-    mainDiagnostics: mainEvidence.diagnostics,
-    mainContext: mainEvidence.context,
-    executionSourcesVerified,
-    ancestry,
-    blobs,
-  });
+  return classifyFailureWithBlobLookup(
+    {
+      repository,
+      defaultBranch,
+      run,
+      job,
+      diagnostics: evidence.diagnostics,
+      context: evidence.context,
+      mainRun,
+      mainJob,
+      mainDiagnostics: mainEvidence.diagnostics,
+      mainContext: mainEvidence.context,
+      executionSourcesVerified,
+      ancestry,
+    },
+    () => api.getBlobIdentity(repository, mainRun.head_sha, baseSha, paths),
+  );
 }
 
 // Static artifacts are addressed by name and attempt, so even successful siblings matter.
@@ -391,6 +392,8 @@ export function createGitHubApi({
     budget.requests += 1;
     return await apiRequest("GET", endpoint, budget);
   };
+  const comparisons = new Map();
+  const commits = new Map();
   const blobs = new Map();
   const blobAt = (repository, ref, path) => {
     if (safeSha(ref) === null)
@@ -408,7 +411,7 @@ export function createGitHubApi({
     return pending;
   };
   return {
-    async listRecentFailures(repository, createdAfter) {
+    async listRecentFailures(repository, createdAfter, defaultBranch) {
       validateRepository(repository);
       const cutoff = parseGitHubTimestamp(createdAfter);
       if (!Number.isFinite(cutoff))
@@ -418,18 +421,26 @@ export function createGitHubApi({
       const errors = [];
       let truncated = false;
       const filter = encodeURIComponent(`>=${new Date(cutoff).toISOString()}`);
-      for (const conclusion of ["failure", "timed_out"]) {
+      const overflow = new Set();
+      const readPage = async (conclusion, branch) => {
+        const scope = branch ? `&branch=${encodeURIComponent(branch)}` : "";
         try {
           const page = await request(
-            `repos/${repository}/actions/workflows/ci.yml/runs?status=${conclusion}&created=${filter}&exclude_pull_requests=true&per_page=100&page=1`,
+            `repos/${repository}/actions/workflows/ci.yml/runs?status=${conclusion}&created=${filter}&exclude_pull_requests=true&per_page=100&page=1${scope}`,
           );
           if (!Array.isArray(page.workflow_runs))
             throw new Error("failure_listing_malformed");
           if (
-            page.workflow_runs.length >= 100 ||
+            page.workflow_runs.length > 100 ||
             page.total_count !== page.workflow_runs.length
           )
             truncated = true;
+          if (
+            !branch &&
+            page.workflow_runs.length === 100 &&
+            page.total_count > 100
+          )
+            overflow.add(conclusion);
           for (const raw of page.workflow_runs.slice(0, 100)) {
             if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
               truncated = true;
@@ -448,12 +459,17 @@ export function createGitHubApi({
               truncated = true;
               continue;
             }
+            const onDefaultBranch =
+              defaultBranch &&
+              isEligibleMainRun(run, defaultBranch, repository);
+            if (branch && !onDefaultBranch) continue;
             const key = `${run.id}:${run.run_attempt}`;
             if (indexed.has(key)) {
               truncated = true;
               continue;
             }
             indexed.add(key);
+            if (onDefaultBranch && !branch) overflow.delete(conclusion);
             runs.push({
               id: run.id,
               runAttempt: Number(run.run_attempt),
@@ -470,6 +486,12 @@ export function createGitHubApi({
           errors.push({ conclusion, reason: errorCode(error) });
           truncated = true;
         }
+      };
+      for (const conclusion of ["failure", "timed_out"])
+        await readPage(conclusion);
+      if (defaultBranch && runs.some((run) => run.event === "pull_request")) {
+        for (const conclusion of overflow)
+          await readPage(conclusion, defaultBranch);
       }
       return { runs, truncated, errors };
     },
@@ -482,6 +504,7 @@ export function createGitHubApi({
       const runId = positiveId(id);
       const runAttempt = positiveId(attempt);
       const identity = { runId: Number(runId), runAttempt: Number(runAttempt) };
+      const validation = { requireTotalCount: true, requireJobIds: true };
       if (collectedJobsDirectory) {
         const path = join(
           collectedJobsDirectory,
@@ -489,26 +512,40 @@ export function createGitHubApi({
           "jobs.json",
         );
         try {
-          const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
-            requireTotalCount: true,
-          });
-          if (
-            jobs.length < JOB_PAGE_SIZE &&
-            jobs.every((job) => job.status === "completed")
-          )
-            return jobs;
+          const jobs = parseAttemptJobs(
+            await readBoundedFile(path),
+            identity,
+            validation,
+          );
+          if (jobs.every((job) => job.status === "completed")) return jobs;
         } catch {
           // Missing or invalid collector output falls back to the live attempt.
         }
       }
-      const page = await request(
-        `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=1`,
-      );
-      if (!Array.isArray(page?.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
-        throw new Error("job_list_incomplete_or_malformed");
-      return validateAttemptJobPages([page], identity, {
-        requireTotalCount: true,
-      });
+      const pages = [];
+      let bytes = 0;
+      let count = 0;
+      let total;
+      for (;;) {
+        const page = await request(
+          `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=${pages.length + 1}`,
+        );
+        if (!Array.isArray(page?.jobs) || page.jobs.length > JOB_PAGE_SIZE)
+          throw new Error("job_list_incomplete_or_malformed");
+        bytes += Buffer.byteLength(JSON.stringify(page));
+        if (bytes > MAX_JSON_BYTES) throw new Error("job_list_too_large");
+        pages.push(page);
+        count += page.jobs.length;
+        total ??= page.total_count;
+        if (
+          page.jobs.length < JOB_PAGE_SIZE ||
+          !Number.isSafeInteger(total) ||
+          page.total_count !== total ||
+          count >= total
+        )
+          break;
+      }
+      return validateAttemptJobPages(pages, identity, validation);
     },
     async getStaticEvidence(repository, run, job) {
       const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];
@@ -535,13 +572,23 @@ export function createGitHubApi({
       });
     },
     async getAncestry(repository, ancestor, descendant) {
-      const comparison = await request(
-        `repos/${repository}/compare/${safeSha(ancestor)}...${safeSha(descendant)}`,
-      );
-      return {
+      const from = safeSha(ancestor);
+      const to = safeSha(descendant);
+      const endpoint = `repos/${repository}/compare/${from}...${to}`;
+      if (comparisons.has(endpoint)) return { ...comparisons.get(endpoint) };
+      const comparison = await request(endpoint);
+      const result = {
         status: comparison.status,
         mergeBaseSha: safeSha(comparison.merge_base_commit?.sha),
       };
+      if (
+        from &&
+        to &&
+        result.mergeBaseSha &&
+        typeof result.status === "string"
+      )
+        comparisons.set(endpoint, { ...result });
+      return result;
     },
     async verifyExecutionSource(repository, run, context) {
       const sourceSha = safeSha(context.sourceSha);
@@ -555,19 +602,24 @@ export function createGitHubApi({
         (pr === null || context.prHeadSha !== run.head_sha)
       )
         return false;
-      const commit = await request(`repos/${repository}/commits/${sourceSha}`);
-      if (safeSha(commit.sha) !== sourceSha) return false;
+      const endpoint = `repos/${repository}/commits/${sourceSha}`;
+      if (!commits.has(endpoint)) {
+        const commit = await request(endpoint);
+        if (safeSha(commit.sha) !== sourceSha) return false;
+        const parents =
+          Array.isArray(commit.parents) && commit.parents.length === 2
+            ? commit.parents.map((parent) => safeSha(parent?.sha))
+            : [];
+        if (
+          sourceSha !== run.head_sha &&
+          (parents.length !== 2 || parents.includes(null))
+        )
+          return false;
+        commits.set(endpoint, parents);
+      }
       if (sourceSha === run.head_sha) return true;
-      if (
-        pr === null ||
-        !Array.isArray(commit.parents) ||
-        commit.parents.length !== 2
-      )
-        return false;
-      return (
-        safeSha(commit.parents[0]?.sha) === pr &&
-        safeSha(commit.parents[1]?.sha) === run.head_sha
-      );
+      const parents = commits.get(endpoint);
+      return pr !== null && parents[0] === pr && parents[1] === run.head_sha;
     },
     async getBlobIdentity(repository, ancestor, descendant, paths) {
       const result = {};
@@ -578,6 +630,7 @@ export function createGitHubApi({
           blobAt(repository, descendant, path),
         ]);
         result[path] = left === right;
+        if (left !== right) break;
       }
       return result;
     },
@@ -672,8 +725,8 @@ async function main() {
   const createdAfter = batchManifest.selection?.createdAfter;
   const failureIndex =
     typeof createdAfter === "string" &&
-    Number.isFinite(Date.parse(createdAfter))
-      ? await api.listRecentFailures(repository, createdAfter)
+    Number.isFinite(parseGitHubTimestamp(createdAfter))
+      ? await api.listRecentFailures(repository, createdAfter, defaultBranch)
       : undefined;
   await reportCiFailures({
     repository,
