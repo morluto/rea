@@ -12,10 +12,18 @@ render one. Both paths use the same contracts and renderer as native prompts;
 rendering returns guidance only and does not inspect a target, start analysis,
 or change session state.
 
-The list contains workflow identifiers, descriptions, and argument requirements;
-render returns only the selected workflow's text. Unknown argument names and
-non-string values are rejected with field paths. `action: "list"` accepts no
-workflow identifier or arguments.
+For `guided_workflows` and CLI JSON output, `action: "list"` returns a
+`workflows` array with identifiers, descriptions and argument requirements.
+It accepts no workflow identifier or arguments. A render result contains
+`action: "render"`, `workflow_id` and `rendered_prompt`. To get just the
+prompt text from the CLI, select `rendered_prompt` and decode the JSON string:
+
+```bash
+rea guided-workflows --action render --workflow-id investigate_feature \
+  --arguments-json '{"feature":"offline search"}' --json | jq -r '.rendered_prompt'
+```
+
+Unknown argument names and non-string values are rejected with field paths.
 
 If you restrict [tool families](../reference/mcp-contracts.md#tool-family-advertising-scope),
 include `application` for the `guided_workflows` tool and keep the families
