@@ -1114,6 +1114,10 @@ describe("ESP8266 image integrity and refusals", () => {
         extent: { availableBytes: 7, requiredBytes: 8 },
       },
     });
+    expect(admitEsp8266ImageHeader(ESP8266, 0)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
     expect(admitEsp8266ImageHeader(pattern(7, 0x5a), 7)).toMatchObject({
       ok: false,
       error: { kind: "malformed" },
