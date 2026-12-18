@@ -1613,6 +1613,29 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                         f"website/guide.md: missing repository file: {base}{link}" for link in rejected
                     ])
 
+    def test_repository_blob_and_tree_routes_match_the_target_kind(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/read me.md").write_text("# Read\n", encoding="utf-8")
+            repo = "https://github.com/morluto/rea"
+            (root / "website/guide.md").write_text(
+                f"[File]({repo}/blob/main/docs/read%20me.md)\n"
+                f"[Directory]({repo}/tree/main/docs)\n"
+                f"[Directory as blob]({repo}/blob/main/docs)\n"
+                f"[Literal slash after file]({repo}/blob/main/docs/read%20me.md/)\n"
+                f"[Encoded slash after file]({repo}/blob/main/docs/read%20me.md%2F)\n"
+                f"[File as tree]({repo}/tree/main/docs/read%20me.md)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository file: {repo}/blob/main/docs",
+                f"website/guide.md: missing repository file: {repo}/blob/main/docs/read%20me.md/",
+                f"website/guide.md: missing repository file: {repo}/blob/main/docs/read%20me.md%2F",
+                f"website/guide.md: missing repository directory: {repo}/tree/main/docs/read%20me.md",
+            ])
+
     def test_repository_root_links_preserve_fragments_and_containment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repo"

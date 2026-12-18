@@ -136,11 +136,14 @@ def check_repository_links(root):
                     if not file_path or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
+            repository_kind = None
             if url.hostname == "github.com":
-                match = re.match(r"^/morluto/rea/(?:blob|tree)/(?:refs/heads/)?main/(.+)$", url.path)
+                match = re.match(r"^/morluto/rea/(blob|tree)/(?:refs/heads/)?main/(.+)$", url.path)
                 if not match:
                     continue
-                target = resolve_target(root / unquote(match[1]))
+                repository_kind = match[1]
+                repository_path = unquote(match[2])
+                target = resolve_target(root / repository_path)
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
             elif url.path.startswith("/"):
@@ -149,6 +152,10 @@ def check_repository_links(root):
                 target = resolve_target(path.parent / unquote(url.path)) if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
+            elif repository_kind == "blob" and (repository_path.endswith("/") or not target.is_file()):
+                errors.append(f"{label}: missing repository file: {reference}")
+            elif repository_kind == "tree" and not target.is_dir():
+                errors.append(f"{label}: missing repository directory: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
                 identifier = browser_fragment_id(url.fragment)
                 if identifier is None:
