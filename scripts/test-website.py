@@ -443,6 +443,14 @@ class WebsiteSearchChecks(unittest.TestCase):
         upper = '<TEMPLATE class="draft"/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></TEMPLATE>'
         self.assertIsNone(PREPARE.breadcrumb_list(upper, url))
 
+    def test_breadcrumb_template_detection_preserves_quoted_link_values(self):
+        url = "https://rea.tools/guide/"
+        href = "/guide/<template/>/page"
+        draft = '<template\n class="draft"/><p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></template>'
+        visible = f'<p class="breadcrumb"><a href="{href}">Guide</a> / Current</p>'
+        data = PREPARE.breadcrumb_list(draft + visible, url)
+        self.assertEqual(data["itemListElement"][0]["item"], f"https://rea.tools{href}")
+
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span>'
