@@ -365,6 +365,8 @@
 
 - Keep counters independent when replaying captured creates whose field names contain slashes or collection paths. [#20032](https://github.com/morluto/rea/pull/20032). Thanks @ShuaixinHuang01.
 
+- Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
+
 - Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
 
 - Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
