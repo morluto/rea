@@ -45,7 +45,7 @@ def output(capture, name):
 
 
 command, args = sys.argv[1], sys.argv[2:]
-note("calls.jsonl", {"argv": sys.argv[1:], "cwd": os.getcwd(), "apt_config": os.environ.get("APT_CONFIG"),
+note("calls.jsonl", {"argv": sys.argv[1:], "pid": os.getpid(), "cwd": os.getcwd(), "apt_config": os.environ.get("APT_CONFIG"),
                      "agentenv": sorted(name for name in os.environ if name.startswith("AGENTENV_"))})
 if command == "capture-desktop-application":
     failure = os.environ.get("FAKE_REA_CAPTURE_FAILURE")

@@ -10,10 +10,11 @@ import { removeTestWorkspace } from "../support/workspace/workspaceFixture.js";
 
 export const createTestTempDirectory = async (
   prefix: string,
+  parent: string = tmpdir(),
 ): Promise<string> => {
   const canonicalDirectory = await realpath(
     await mkdtemp(
-      join(await realpath(tmpdir()), normalizeTestTemporaryPrefix(prefix)),
+      join(await realpath(parent), normalizeTestTemporaryPrefix(prefix)),
     ),
   );
   onTestFinished(async () => {
@@ -43,15 +44,10 @@ export const createNodeDiscoveryTempDirectory = async (
 ): Promise<string> => {
   if (process.platform === "win32") return createTestTempDirectory(prefix);
   const primary = await realpath(tmpdir());
-  const base = isLosslessNodeDiscoveryPath(primary, process.platform)
-    ? primary
-    : await realpath("/tmp");
-  const canonicalDirectory = await realpath(
-    await mkdtemp(join(base, normalizeTestTemporaryPrefix(prefix))),
+  const canonicalDirectory = await createTestTempDirectory(
+    prefix,
+    isLosslessNodeDiscoveryPath(primary, process.platform) ? primary : "/tmp",
   );
-  onTestFinished(async () => {
-    await removeTestWorkspace(canonicalDirectory);
-  });
   if (!isLosslessNodeDiscoveryPath(canonicalDirectory, process.platform))
     throw new Error(
       `No temporary directory free of '_', '"' and '\\' for Node discovery fixtures: ${canonicalDirectory}`,

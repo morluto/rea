@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -249,17 +249,34 @@ it("stops a detached capture when the computer closes", async () => {
   const { rea, client, computer } = await fakes();
   const id = await startBuildComputer(client, BUILD_REQUEST);
   await callOk(client, "start_build_capture", { computer_id: id });
-  const running = () =>
-    execFileSync("ps", ["-eo", "args="], { encoding: "utf8" })
-      .split("\n")
-      .filter(
-        (line) =>
-          line.includes(rea.home) &&
-          line.includes("capture-desktop-application"),
-      );
-  expect(running().length).toBeGreaterThan(0);
+  const calls = (await rea.notes("calls.jsonl")) as {
+    argv: string[];
+    pid: number;
+  }[];
+  const capturePid = calls.find(
+    ({ argv }) => argv[0] === "capture-desktop-application",
+  )?.pid;
+  expect(capturePid).toBeGreaterThan(0);
+  const running = () => {
+    const probe = spawnSync(
+      "ps",
+      ["-ww", "-p", String(capturePid), "-o", "args="],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(probe.error).toBeUndefined();
+    expect(probe.stderr).toBe("");
+    expect([0, 1]).toContain(probe.status);
+    return (
+      probe.status === 0 &&
+      probe.stdout.includes(rea.home) &&
+      probe.stdout.includes("capture-desktop-application")
+    );
+  };
+  expect(running()).toBe(true);
   await computer.close();
-  expect(running()).toEqual([]);
+  expect(running()).toBe(false);
 });
 
 it("cancels a capture's start when the computer closes while it waits for the opened app's screenshot", async () => {

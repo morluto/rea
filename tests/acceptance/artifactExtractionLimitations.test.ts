@@ -6,13 +6,21 @@ import { expect } from "vitest";
 
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  fixturePathExists,
+} from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
   "keeps each extracted file's occurrence limitations on that file",
-  async ({ cli }) => {
+  async ({ cli, skip }) => {
     const root = await createTestTempDirectory("rea-zip-case-extraction-");
+    await writeFile(join(root, "case-probe"), "");
+    if (await fixturePathExists(join(root, "CASE-PROBE")))
+      skip(
+        "The temporary directory is case-insensitive; per-file limitations of a completed case-colliding extraction are unverified on this host",
+      );
     const archivePath = join(root, "case.zip");
     const writer = new ZipWriter(new Uint8ArrayWriter());
     for (let index = 0; index < 50; index += 1)

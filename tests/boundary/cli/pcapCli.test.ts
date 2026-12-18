@@ -1,4 +1,4 @@
-import { it } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   pcapCaptureHostSupported,
@@ -27,6 +27,7 @@ it.each([
       PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
       PCAP_CAPTURE_HOST_REMEDIATION,
     );
+    expect(result.stdout).not.toContain("REA_TSHARK_COMMAND");
     return;
   }
   expectConfigurationRefusal(

@@ -410,7 +410,11 @@ cliTest(
     expect(missing.ok).toBe(false);
     expect(JSON.parse(missing.stdout)).toMatchObject({
       category: "unsupported_provider",
-      message: expect.stringContaining("REA_MITMDUMP_COMMAND"),
+      message: expect.stringContaining(
+        process.platform === "linux"
+          ? "REA_MITMDUMP_COMMAND"
+          : "runs only on Linux",
+      ),
     });
   },
 );
