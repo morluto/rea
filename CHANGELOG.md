@@ -1242,6 +1242,8 @@
 
 - Return focus to the language picker after keyboard dismissal of the website language suggestion. [#20697](https://github.com/morluto/rea/pull/20697). Thanks @Zarl-prog.
 
+- Preserve inline words and explicit line breaks when indexing website guide headings. [#20872](https://github.com/morluto/rea/pull/20872). Thanks @ShuaixinHuang.
+
 - Save the parent Evidence when a source-location page exceeds its CLI byte limit so the page can be retried from the bundle. [#20764](https://github.com/morluto/rea/issues/20764). Thanks @2SinceJuly.
 
 - Preserve `Vary: Accept` on conditional HTML responses for pages with a Markdown sidecar. [#19676](https://github.com/morluto/rea/pull/19676). Thanks @Zarl-prog.
