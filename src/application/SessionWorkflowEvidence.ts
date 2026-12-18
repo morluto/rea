@@ -36,7 +36,13 @@ export interface SessionWorkflowOutcome {
   readonly recorded?: Result<"added" | "duplicate", AnalysisError>;
 }
 
-type WorkflowRequest = Required<Pick<ExecutionOptions, "signal" | "progress">>;
+export type SessionWorkflowRequest = Required<
+  Pick<ExecutionOptions, "signal" | "progress">
+> & {
+  readonly callerParameters: (
+    resolved: Readonly<Record<string, JsonValue>>,
+  ) => Readonly<Record<string, JsonValue>>;
+};
 
 const jsonParameters = (
   input: Readonly<Record<string, JsonValue | undefined>>,
@@ -51,10 +57,10 @@ export const executeSessionWorkflowEvidence = async (
   call: ValidatedEnhancedCall,
   admitted: AnalysisOperationPort,
   session: WorkflowSession | undefined,
-  { signal, progress }: WorkflowRequest,
+  { signal, progress, callerParameters }: SessionWorkflowRequest,
 ): Promise<Result<SessionWorkflowOutcome, AnalysisError>> => {
   const { name } = call;
-  const parameters = jsonParameters(call.input);
+  const parameters = callerParameters(jsonParameters(call.input));
   const analysis: AnalysisOperationPort = {
     resourceScope: admitted.resourceScope,
     execute: (operation, operationParameters, options) =>
@@ -128,7 +134,7 @@ export const executeSessionFunctionAnalysis = async (
   input: Readonly<Record<string, JsonValue | undefined>>,
   analysis: AnalysisOperationPort,
   session: WorkflowSession | undefined,
-  request: WorkflowRequest,
+  { signal, progress }: SessionWorkflowRequest,
 ): Promise<Result<SessionWorkflowOutcome, AnalysisError>> => {
   const { executeFunctionAnalysisEvidence } =
     await import("./FunctionAnalysisEvidence.js");
@@ -141,7 +147,7 @@ export const executeSessionFunctionAnalysis = async (
       analysis,
       jsonParameters(input),
       session?.activeTarget(),
-      request,
+      { signal, progress },
       {
         admitRecovery: session?.admitRecoveryObservation.bind(session),
         evidenceById: session?.evidenceForAnalysis.bind(session),
