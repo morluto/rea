@@ -127,16 +127,14 @@ const truncated = (
   detail: string,
   offset: number,
   field: string,
-  availableBytes?: number,
-  requiredBytes?: number,
+  availableBytes: number,
+  requiredBytes: number,
 ) =>
   err(
     truncatedInput(FORMAT, detail, {
       offset,
       field,
-      ...(availableBytes === undefined || requiredBytes === undefined
-        ? {}
-        : { extent: { availableBytes, requiredBytes } }),
+      extent: { availableBytes, requiredBytes },
     }),
   );
 
