@@ -33,7 +33,6 @@ class InvalidLink(ValueError):
     """The authored URL cannot identify a target."""
 
 
-# Top-level GitHub sections whose second path segment is not a repository name.
 GITHUB_UI_NAMESPACES = frozenset({
     "about", "admin", "apps", "collections", "contact", "customer-stories",
     "dashboard", "enterprise", "events", "explore", "features", "issues",
