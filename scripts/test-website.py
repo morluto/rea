@@ -228,6 +228,23 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 with self.subTest(url=url):
                     self.assertEqual(audit_fixture_url(url)["status"], expected)
 
+    def test_audit_closes_http_error_responses(self):
+        url = "https://example.org/guide"
+        for code, expected in ((404, "broken"), (429, "unknown")):
+            with self.subTest(code=code):
+                body = io.BytesIO(b"unavailable")
+                error = HTTPError(url, code, "Unavailable", {}, body)
+                with patch.object(AUDIT, "urlopen", side_effect=error):
+                    report = AUDIT.probe_url(url)
+                self.assertEqual(report["status"], expected)
+                self.assertTrue(body.closed)
+        error = HTTPError(url, 410, "Gone", {}, None)
+        with patch.object(AUDIT, "urlopen", side_effect=error), patch.object(error, "close", side_effect=OSError("I/O")):
+            report = AUDIT.probe_url(url)
+        self.assertEqual(report["status"], "broken")
+        self.assertIn("410", report["reason"])
+        self.assertIn("cannot close response: I/O", report["reason"])
+
     def test_protocol_failures_leave_other_audit_results_available(self):
         from http.client import BadStatusLine, LineTooLong
 

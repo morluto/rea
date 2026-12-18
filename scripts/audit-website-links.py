@@ -185,7 +185,12 @@ def probe_url(value):
         with urlopen(request, timeout=15) as response:
             return dict(result, status="ok", http_status=response.status, final_url=response.url)
     except HTTPError as error:
-        return dict(result, status="broken" if error.code in (404, 410) else "unknown", reason=str(error))
+        reason = str(error)
+        try:
+            error.close()
+        except (HTTPException, OSError) as failure:
+            reason += f"; cannot close response: {failure}"
+        return dict(result, status="broken" if error.code in (404, 410) else "unknown", reason=reason)
     except (InvalidURL, InvalidLink) as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
