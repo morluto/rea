@@ -83,16 +83,16 @@ outside `.dist-info` and `.data`.
 
 Each member's `record` state compares it with its `RECORD` row:
 
-| State                   | Meaning                                                                           |
-| ----------------------- | --------------------------------------------------------------------------------- |
-| `verified`              | The digest matches, along with any usable size declared in the row                |
-| `hash-mismatch`         | The bytes were hashed and the digest differs                                      |
-| `size-mismatch`         | The row's size differs from the member's size                                     |
-| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                       |
-| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512                 |
-| `not-listed`            | `RECORD` has no row for the member                                                |
-| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design     |
-| `not-verified`          | Nothing was compared: no usable `RECORD`, an encrypted member, or the hash budget |
+| State                   | Meaning                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `verified`              | The digest matches, along with any usable size declared in the row             |
+| `hash-mismatch`         | The bytes were hashed and the digest differs                                   |
+| `size-mismatch`         | The row's size differs from the member's size                                  |
+| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                    |
+| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512              |
+| `not-listed`            | `RECORD` has no row for the member                                             |
+| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design  |
+| `not-verified`          | No digest check due to missing record data, encryption, unknown size or budget |
 
 REA looks up the stored ZIP name first and falls back to the logical path
 only if no well-formed row names the stored member. For a member stored as
@@ -128,10 +128,16 @@ default (16 MiB maximum). Exceeding one of these budgets fails without a
 partial result and names the control to raise.
 
 `max_verified_bytes` bounds the total expanded member bytes hashed against
-`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). It bounds time, not
-memory: members are hashed as a stream. Members past the budget are reported as
-`not-verified`, coverage is `partial`, and a limitation gives their count; the
-call still succeeds. `0` skips hashing and returns the inventory and metadata.
+`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). REA hashes members
+as a stream. If a member exceeds the
+remaining budget, REA marks it `not-verified` and continues without spending
+those bytes. With three bytes left, REA can skip a nine-byte member and
+still verify a later three-byte member. Coverage is `partial` and a limitation
+counts the skipped members. Raise `--max-verified-bytes` to retry.
+
+A zero budget skips digest checks. REA still compares usable `RECORD` sizes
+with the ZIP sizes for unencrypted members with supported hashes, so
+`size-mismatch` can appear even when `coverage.verified_bytes` is zero.
 
 Invalid ZIP input, including a member whose data fails its ZIP checksum while
 being hashed, fails without a partial inventory. A missing, duplicated,
