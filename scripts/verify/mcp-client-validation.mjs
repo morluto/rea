@@ -106,19 +106,41 @@ const callNamesValidator = (source, tokens, open) => {
   return false;
 };
 
+const parenthesizedClientOpen = (tokens, index) => {
+  if (
+    !isPunct(tokens[index + 1], "(") ||
+    tokens[index + 2]?.kind !== "id" ||
+    tokens[index + 2].text !== "Client"
+  )
+    return undefined;
+  let at = index + 3;
+  if (isPunct(tokens[at], "<")) {
+    let depth = 1;
+    at += 1;
+    while (at < tokens.length && depth > 0) {
+      const token = tokens[at];
+      if (token.kind === "punct") {
+        if (token.text === "<") depth += 1;
+        if (token.text === ">") depth -= 1;
+      }
+      at += 1;
+    }
+  }
+  if (!isPunct(tokens[at], ")")) return undefined;
+  return callOpenAfterTypeArguments(tokens, at + 1);
+};
+
 export const countDefaultValidationClients = (content) => {
   if (!MENTIONS_CLIENT.test(content)) return 0;
   const { tokens } = tokenize(content);
   let count = 0;
   for (let index = 0; index + 2 < tokens.length; index += 1) {
-    if (
-      tokens[index].kind !== "id" ||
-      tokens[index].text !== "new" ||
-      tokens[index + 1].kind !== "id" ||
-      tokens[index + 1].text !== "Client"
-    )
-      continue;
-    const open = callOpenAfterTypeArguments(tokens, index + 2);
+    if (tokens[index].kind !== "id" || tokens[index].text !== "new") continue;
+    const directOpen =
+      tokens[index + 1].kind === "id" && tokens[index + 1].text === "Client"
+        ? callOpenAfterTypeArguments(tokens, index + 2)
+        : undefined;
+    const open = directOpen ?? parenthesizedClientOpen(tokens, index);
     if (open !== undefined && !callNamesValidator(content, tokens, open))
       count += 1;
   }
