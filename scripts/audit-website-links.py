@@ -106,10 +106,20 @@ def github_target(url):
     return None
 
 
+class AuthoredReference(NamedTuple):
+    source: str
+    url: str
+
+
 def audit_url(item):
     """Classify confirmed missing links separately from blocked or unsupported probes."""
-    value, sources = item
-    result = {"url": value, "sources": sorted(set(sources))}
+    value, references = item
+    result = {"url": value, "sources": sorted({reference.source for reference in references})}
+    if any(reference.url != value for reference in references):
+        result["authored_references"] = [
+            {"source": reference.source, "url": reference.url}
+            for reference in sorted(references)
+        ]
     try:
         url = split_reference(value)
         if url.scheme not in ("http", "https"):
@@ -159,10 +169,13 @@ def external_links(root):
     references = {}
 
     def add(value, source):
-        if value.strip().startswith("//") and not value.strip().startswith("///"):
-            value = "https:" + value.strip()
+        authored = value
+        trimmed = value.strip()
+        if trimmed.startswith("//") and not trimmed.startswith("///"):
+            value = "https:" + trimmed
         if re.match(r"\s*https?:", value, re.IGNORECASE):
-            references.setdefault(value, []).append(source.relative_to(root).as_posix())
+            source_path = source.relative_to(root).as_posix()
+            references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
     for path in sorted((root / "website/public").rglob("*.html")):
         for value in html_references(path.read_text(encoding="utf-8")):

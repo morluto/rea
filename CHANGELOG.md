@@ -1248,6 +1248,8 @@
 
 - Preserve combining marks when checking website links to GitHub-style Markdown headings. [#19687](https://github.com/morluto/rea/pull/19687). Thanks @Zarl-prog.
 
+- Keep original website references and their source pages when auditing scheme-relative URLs. [#20873](https://github.com/morluto/rea/pull/20873). Thanks @ShuaixinHuang.
+
 - Attribute Objective-C methods to the class object that owns their method list, including when multiple classes share a runtime name. [#18652](https://github.com/morluto/rea/pull/18652). Thanks @lennartorlando.
 
 - Let npm retry registry connection timeouts during packaged update verification while preserving failures from the verifier itself.

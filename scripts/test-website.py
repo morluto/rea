@@ -41,6 +41,10 @@ WEBSITE = load_script("website")
 AUDIT = load_script("audit-website-links")
 
 
+def audit_fixture_url(url):
+    return AUDIT.audit_url((url, {AUDIT.AuthoredReference("fixture.html", url)}))
+
+
 @contextlib.contextmanager
 def website_project(*directories):
     with tempfile.TemporaryDirectory() as directory:
@@ -125,7 +129,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 "https://github.com/example/project/tree/",
             ):
                 with self.subTest(url=base + suffix), patch.object(AUDIT, "github_api", side_effect=github_api):
-                    report = AUDIT.audit_url((base + suffix, ["fixture.html"]))
+                    report = audit_fixture_url(base + suffix)
                     self.assertEqual(report["status"], "ok")
                     self.assertEqual(report["endpoint"], endpoint)
 
@@ -162,7 +166,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         for route, endpoint, status in cases:
             with self.subTest(route=route), patch.object(AUDIT, 'github_api', return_value={'assets': [{'name': 'tool kit.zip'}]}) as request:
                 url = 'https://github.com/example/project/releases/' + route
-                report = AUDIT.audit_url((url, ['fixture.html']))
+                report = audit_fixture_url(url)
                 self.assertEqual(report['status'], status)
                 request.assert_called_once_with('repos/example/project/releases/' + endpoint)
 
@@ -175,7 +179,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             }
             for base in ("https://raw.githubusercontent.com/example/project/", "https://github.com/example/project/blob/"):
                 with self.subTest(ref=ref, base=base), patch.object(AUDIT, "github_api", side_effect=responses.__getitem__):
-                    report = AUDIT.audit_url((base + ref + "/README.md", ["fixture.html"]))
+                    report = audit_fixture_url(base + ref + "/README.md")
                     self.assertEqual(report["status"], "ok")
                     self.assertEqual(report["endpoint"], f"repos/example/project/contents/README.md?ref={ref}")
 
@@ -204,7 +208,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         with patch.object(AUDIT, "github_api", side_effect=responses.__getitem__):
             for url, expected in cases:
                 with self.subTest(url=url):
-                    self.assertEqual(AUDIT.audit_url((url, ["fixture.html"]))["status"], expected)
+                    self.assertEqual(audit_fixture_url(url)["status"], expected)
 
     def test_malformed_external_links_do_not_hide_other_audit_results(self):
         invalid = (
@@ -248,12 +252,28 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             root = Path(directory)
             public = root / "website/public"
             public.mkdir(parents=True)
-            (public / "index.html").write_text('<img src="//cdn.example.org/icon.png"><a href="/local">')
-            (root / "website/doc.md").write_text("[icon](https://cdn.example.org/icon.png)")
+            relative = "//cdn.example.org/icon.png"
+            target = "https:" + relative
+            (public / "index.html").write_text(
+                f'<img src="{relative}"><img src="{target}"><a href="/local">'
+            )
+            (root / "website/doc.md").write_text(f"[icon]({target})")
             links = AUDIT.external_links(root)
-            self.assertEqual(set(links), {"https://cdn.example.org/icon.png"})
-            self.assertCountEqual(links["https://cdn.example.org/icon.png"],
-                                  ["website/public/index.html", "website/doc.md"])
+            self.assertEqual(set(links), {target})
+            with patch.object(AUDIT, "urlopen") as request:
+                response = request.return_value.__enter__.return_value
+                response.status = 200
+                response.url = target
+                report, = map(AUDIT.audit_url, links.items())
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(request.call_args.args[0].full_url, target)
+            self.assertEqual(report["url"], target)
+            self.assertEqual(report["sources"], ["website/doc.md", "website/public/index.html"])
+            self.assertEqual(report["authored_references"], [
+                {"source": "website/doc.md", "url": target},
+                {"source": "website/public/index.html", "url": relative},
+                {"source": "website/public/index.html", "url": target},
+            ])
 
     def test_markdown_destinations_reach_both_link_checks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -298,7 +318,7 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         for failure, status in cases:
             for base in ("https://raw.githubusercontent.com/example/project/", "https://github.com/example/project/blob/"):
                 with self.subTest(failure=str(failure), base=base), patch.object(AUDIT, "github_api", side_effect=failure):
-                    report = AUDIT.audit_url((base + "a" * 40 + "/missing.md", ["fixture.html"]))
+                    report = audit_fixture_url(base + "a" * 40 + "/missing.md")
                     self.assertEqual(report["status"], status)
                     self.assertEqual(report["reason"], str(failure))
 
