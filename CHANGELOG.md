@@ -140,6 +140,8 @@
 
 - Run the full portable suite for changes to shared JSON sizing and serialization so indirect provider regressions are exercised before merge.
 
+- Report `truncated-header` and partial coverage for Windows event logs cut after the EVTX signature and before 128 bytes. [#21146](https://github.com/morluto/rea/pull/21146). Thanks @XiaoBinGan.
+
 - Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.

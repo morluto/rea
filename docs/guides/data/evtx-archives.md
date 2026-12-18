@@ -139,13 +139,11 @@ make coverage partial. An incomplete final chunk is also reported and skipped.
 
 ## Structure and bounds
 
-The file must start with the `ElfFile` signature and the 128-byte block header
-must be at least as large as itself. A signed file shorter than the 128-byte
-header is reported as `truncated-header`; other signature or header size
-failures are reported as `not-an-evtx-file` or `invalid-header` rather than
-being scanned as records. A
-chunk that does not start with `ElfChnk` is skipped with `invalid-chunk`, and
-its neighbours are still read.
+A file without the `ElfFile` signature is reported as `not-an-evtx-file`. If
+the signature is present and the file ends before the 128-byte header, the
+diagnostic is `truncated-header`. A complete header with an invalid block size
+is reported as `invalid-header`. A chunk that does not start with `ElfChnk` is
+skipped with `invalid-chunk`, and its neighbours are still read.
 
 `max_file_bytes` (64 MiB) bounds the read. A file over that limit is refused
 with a resource error before parsing starts, so it yields no inventory at all.
