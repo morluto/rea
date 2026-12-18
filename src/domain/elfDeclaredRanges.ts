@@ -55,6 +55,9 @@ export interface ElfTableDeclarations {
   readonly sections: ElfDeclaredTable & { readonly namesIndex: number };
 }
 
+export const isElfTruncationError = (message: string): boolean =>
+  message.startsWith("truncated ELF");
+
 const rangeFailure = (
   label: string,
   offset: bigint,
