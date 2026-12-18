@@ -9,6 +9,7 @@ import {
 import {
   PE_MAX_DATA_DIRECTORIES,
   peOptionalHeaderReadBytes,
+  requirePeOptionalHeaderExtent,
 } from "../peOptionalHeader.js";
 import type { PeHeaderAnomaly } from "./peHeaderAnomalies.js";
 import {
@@ -124,18 +125,6 @@ type PeOptionalFacts = Extract<
   ReturnType<typeof readPeOptionalHeader>,
   { ok: true }
 >["value"];
-
-const peOptionalHeaderRange = (
-  fileSize: number,
-  optional: number,
-  optionalSize: number,
-) =>
-  requireFileRange(
-    fileSize,
-    BigInt(optional),
-    BigInt(peOptionalHeaderReadBytes(optionalSize, fileSize - optional)),
-    "PE optional header",
-  );
 
 const optionalHeaderAnomalies = (
   facts: PeOptionalFacts,
@@ -328,21 +317,15 @@ function* readPeImageRecords(
     sectionCount: count,
     optionalHeaderSize: optionalSize,
   } = coff.value;
-  const availableOptionalBytes = Math.max(0, fileSize - optional);
-  if (availableOptionalBytes < optionalSize)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `PE optional header is truncated: ${String(availableOptionalBytes)} bytes available, ${String(optionalSize)} required`,
-      {
-        offset: optional,
-        field: "pe.optional-header",
-        extent: {
-          availableBytes: availableOptionalBytes,
-          requiredBytes: optionalSize,
-        },
-      },
-    );
-  const optionalRange = peOptionalHeaderRange(fileSize, optional, optionalSize);
+  const available = requirePeOptionalHeaderExtent(
+    fileSize,
+    optional,
+    optionalSize,
+  );
+  const optionalRange = {
+    offset: optional,
+    size: peOptionalHeaderReadBytes(optionalSize, available),
+  };
   requireBinaryTableBudget(
     BigInt(optionalRange.size),
     "PE optional header",

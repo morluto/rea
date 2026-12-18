@@ -344,11 +344,16 @@ it.each([
   "reports %s as a truncated PE optional header",
   async (_label, end) => {
     const bytes = pe(0x8664).subarray(0, end);
+    const offset = 64 + 24;
+    const failure = {
+      kind: "truncated",
+      format: "pe",
+      offset,
+      field: "pe.optional-header",
+      extent: { availableBytes: end - offset, requiredBytes: 240 },
+    };
     expect(() => readPeImage(bytes)).toThrow(
-      expect.objectContaining({
-        kind: "truncated",
-        message: expect.stringContaining("PE optional header is truncated"),
-      }),
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
     );
     await expect(
       readPeImageFromReader({
@@ -357,10 +362,7 @@ it.each([
         readRange: async (offset, length) =>
           bytes.subarray(offset, offset + length),
       }),
-    ).rejects.toMatchObject({
-      kind: "truncated",
-      message: expect.stringContaining("PE optional header is truncated"),
-    });
+    ).rejects.toMatchObject({ failure });
   },
 );
 
