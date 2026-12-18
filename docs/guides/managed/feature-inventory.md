@@ -59,7 +59,27 @@ The per-call budgets are:
   `inspect_managed_artifact`.
 
 An exhausted budget fails without partial success and names the parameter to
-raise. A large result returns its summary: kind-named enums first, enum
-arguments grouped by enum with the most sites first, and a sample of the
-GUID literals. Page the complete record with `inspect_analysis_view` kind
-`evidence-json`.
+raise.
+
+## Delivery when detail is omitted
+
+`inventory_managed_features` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP server that retains Evidence return the complete
+report inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger result returns a summary with `delivery` metadata: kind-named enums
+first, enum arguments grouped by enum with the most sites first, and a sample
+of the GUID literals. The complete report stays retained for
+`inspect_analysis_view` kind `evidence-json`. Follow `delivery.next` when
+present to page that record without rescanning the assembly. On the CLI,
+`evidence_bundle.path` names the saved bundle; use it as the path of an
+`evidence-file` source.
+
+`--detail complete` / `detail: "complete"` requests the full report inline
+even when it exceeds the budget. `detail: "summary"` retains the complete
+report and returns only the summary. The CLI requires `--evidence_output`
+with `--detail summary` so the complete report remains available at a path
+you choose. If the CLI cache or MCP session retains nothing, delivery reports
+`retained: "not-retained"` and the summary alone cannot be paged; rerun with
+`complete`, or save the report with `--evidence_output` as `delivery.rerun`
+names.
