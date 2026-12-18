@@ -578,3 +578,40 @@ mcpTest(
     );
   },
 );
+
+it("matches the budgeted delivery contract for over-budget omitted EVM detail", async () => {
+  const description = toolContract("inspect_evm_interface").description;
+  expect(description).toContain(
+    "Omitted detail returns the complete inspection inline within the agent result budget",
+  );
+  expect(description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
+  );
+  const base = evmInterfaceFixture();
+  const hex = "60".repeat(20_000);
+  const value = {
+    ...base,
+    bytecode: { ...base.bytecode, bytes: hex.length / 2, hex },
+  };
+  const inspect = vi.fn(() =>
+    Promise.resolve(ok(evmInterfaceExecution(value))),
+  );
+  const harness = await createApplicationMcpHarness({
+    serverOptions: { evmInterface: new EvmInterfaceService({ inspect }) },
+    testDelivery: "budgeted",
+  });
+  onTestFinished(harness.close);
+  const omitted = await harness.client.callTool({
+    name: "inspect_evm_interface",
+    arguments: { path: base.artifact.path, encoding: "hex" },
+  });
+  const budgeted = omitted.structuredContent as {
+    readonly summary: unknown;
+    readonly delivery: { readonly kind: string; readonly retained: string };
+  };
+  expect(budgeted.delivery).toMatchObject({
+    kind: "agent-budget-summary",
+    retained: "session",
+  });
+  expect(JSON.stringify(budgeted.summary)).not.toContain(hex);
+});
