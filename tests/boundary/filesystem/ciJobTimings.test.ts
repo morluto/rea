@@ -325,13 +325,16 @@ it("excludes unassigned cancellations from job elapsed metrics", async () => {
     createdAt: created,
     startedAt: created,
     completedAt: finished,
+    runnerStartUnobserved: true,
     queue: unmeasured,
     execution: unmeasured,
   });
   expect(report.jobs[1]).toMatchObject({
+    runnerStartUnobserved: true,
     queue: unmeasured,
     execution: unmeasured,
   });
+  expect(report.jobs[2]).toMatchObject({ runnerStartUnobserved: false });
   expect(report.aggregates.queueSeconds).toMatchObject({ count: 1, p50: 10 });
   expect(report.aggregates.completedExecutionSeconds).toMatchObject({
     count: 1,

@@ -253,6 +253,7 @@ function normalizeJob(job) {
     name: job.name,
     workflowName: stringOrNull(job.workflow_name),
     runnerId: Number.isSafeInteger(job.runner_id) ? job.runner_id : null,
+    runnerStartUnobserved: unassigned,
     status: job.status,
     conclusion: stringOrNull(job.conclusion),
     createdAt: stringOrNull(job.created_at),

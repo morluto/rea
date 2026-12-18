@@ -267,7 +267,7 @@ function selectionShadowCost(jobs) {
     if (
       job.conclusion === "skipped" ||
       job.runnerId === 0 ||
-      job.execution.reason === "job runner start was not observed"
+      job.runnerStartUnobserved
     )
       continue;
     if (job.runnerId === null || job.execution.seconds === null) unknownJobs++;
