@@ -1361,13 +1361,13 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(
-                '<video poster=""></video><video poster="  "></video>'
+                '<video poster=""></video><video poster="  "></video><video poster></video>'
                 '<video poster="missing.png"></video><video src="movie.mp4"></video>'
             )
             (site / "movie.mp4").touch()
             _, references, _, errors = VERIFY.check_site(site)
             self.assertEqual(references, 2)
-            self.assertEqual(errors.count("index.html: empty poster on <video>"), 2)
+            self.assertEqual(errors.count("index.html: empty poster on <video>"), 3)
             self.assertIn("index.html: missing local target: missing.png", errors)
 
     def test_invalid_paths_do_not_hide_other_missing_links(self):

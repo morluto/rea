@@ -172,7 +172,7 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
-        self.empty_sources = []
+        self.empty_asset_attributes = []
 
     def handle_starttag(self, tag, attrs):
         inside_template = self.template_depth > 0
@@ -191,7 +191,7 @@ class HtmlReferences(PageMetadata):
         )
         for attribute, applies in (("src", uses_src), ("poster", tag == "video")):
             if applies and attribute in attributes and not (attributes[attribute] or "").strip(" \t\n\r\f"):
-                self.empty_sources.append((tag, attribute))
+                self.empty_asset_attributes.append((tag, attribute))
                 del attributes[attribute]
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
@@ -428,7 +428,7 @@ def check_site(site):
         resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
-        for tag, attribute in page.empty_sources:
+        for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
         for identifier in page.copy_targets:
             if identifier not in page.ids:
