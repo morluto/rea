@@ -1702,6 +1702,7 @@
 * **setup:** distinguish stale and unknown launchers after runtime removal ([#20512](https://github.com/morluto/rea/issues/20512)) ([48ea5f0](https://github.com/morluto/rea/commit/48ea5f0a87aad0b99d664cb819ec3bf23b5f4f5a))
 * **setup:** keep MCP registration separate from a skills.sh install ([#20633](https://github.com/morluto/rea/issues/20633)) ([58840e6](https://github.com/morluto/rea/commit/58840e63dce97a7f84dccc3cd839cca4785d231e))
 * **setup:** note Cline settings backup and missing-launcher recovery ([#18935](https://github.com/morluto/rea/issues/18935)) ([b770679](https://github.com/morluto/rea/commit/b7706798edbf96115c3506e62e9a3260214d198c))
+* **skill:** ask before navigating an existing browser tab ([#20795](https://github.com/morluto/rea/issues/20795)) ([9cc33ba](https://github.com/morluto/rea/commit/9cc33bab28ddf204e9dca695ce9d63278192ce3d))
 * **skill:** document UEFI, Android view, and budget refusal workflows ([#17452](https://github.com/morluto/rea/issues/17452)) ([9747d80](https://github.com/morluto/rea/commit/9747d80a75833594973c08d3f193290e451b8dbe)), refs [#17389](https://github.com/morluto/rea/issues/17389)
 * **skill:** flag hidden-window throttling in passive browser observation ([#3124](https://github.com/morluto/rea/issues/3124)) ([bae0f23](https://github.com/morluto/rea/commit/bae0f23d2a05971d9eb2bb5ebe075efe1ee9c36d))
 * **skill:** pass --detail complete in JS CLI recipe ([#18502](https://github.com/morluto/rea/issues/18502)) ([a0c65f2](https://github.com/morluto/rea/commit/a0c65f23dec85c1091c374f54ffb051d892b02a2))
