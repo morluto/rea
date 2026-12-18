@@ -326,10 +326,11 @@ const readMembers = (
     )
       return null;
     const selected = page?.select(name, descriptor, readText);
-    let bytecode: JvmBytecode | null | undefined;
+    let bytecode: JvmBytecode | undefined;
     if (selected && isCode) {
-      bytecode = readMethodCode(cursor, pool, attributes, isCode);
-      if (bytecode === null) return null;
+      const body = readMethodCode(cursor, pool, attributes, isCode);
+      if (body === null) return null;
+      bytecode = body;
     } else if (!readAttributes(cursor, pool, attributes)) return null;
     if (!selected) continue;
     page?.add(
