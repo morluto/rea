@@ -57,9 +57,7 @@ export const hasBink2Header = (prefix: Uint8Array): boolean => {
   const revision = prefix[3];
   return (
     matchesMagic(prefix, BINK2_MAGIC) &&
-    revision !== undefined &&
-    revision >= 0x61 &&
-    revision <= 0x7a
+    (revision === undefined || (revision >= 0x61 && revision <= 0x7a))
   );
 };
 
