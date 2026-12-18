@@ -124,7 +124,7 @@ export interface Iso9660ContinuationArea {
 }
 
 export interface Iso9660PendingAlternateName {
-  readonly parts: readonly Buffer[];
+  readonly parts: Buffer[];
   readonly continuation: Iso9660ContinuationArea;
 }
 
@@ -142,9 +142,8 @@ const SUSP_CE_BYTES = 28;
 const alternateNameStep = (
   area: Buffer,
   start: number,
-  collected: readonly Buffer[],
+  parts: Buffer[],
 ): Iso9660AlternateNameStep => {
-  const parts = [...collected];
   let continuation: Iso9660ContinuationArea | undefined;
   for (let at = start; at + 4 <= area.length;) {
     const signature = area.toString("latin1", at, at + 2);
