@@ -224,9 +224,9 @@ def translation_disabled(node):
 
 
 def skipped(node, *, protected=PROTECTED):
-    """Respect protected evidence and explicit exclusions throughout a subtree."""
+    """Respect protected evidence, inert templates and explicit exclusions throughout a subtree."""
     while node:
-        if node.tag in protected or translation_disabled(node):
+        if node.tag == "template" or node.tag in protected or translation_disabled(node):
             return True
         node = node.parent
     return False

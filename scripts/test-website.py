@@ -2129,6 +2129,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
         keys = [key for key, _ in website_i18n.figure_units(source, "demo.svg")]
         self.assertEqual(keys, [("figure:demo.svg", "Diagram"), ("figure:demo.svg", "Results")])
 
+    def test_translation_extraction_ignores_inert_template_content(self):
+        source = ('<main><p>Visible</p><template><p>Example</p><img alt="Example">'
+                  '<template><p>Nested</p></template></template></main>')
+        self.assertEqual(
+            [(context, text) for context, text, *_ in website_i18n.prose_units(source, "demo")],
+            [("page:demo", "Visible")],
+        )
+        self.assertEqual(list(website_i18n.attribute_units(source, "demo")), [])
+        rendered = website_i18n.render_prose(
+            source, "demo", {("page:demo", "Visible"): "Visible (fr)"},
+        )
+        self.assertEqual(rendered, source.replace("Visible", "Visible (fr)"))
+        figure = ('<svg><title>Diagram</title><template><text>Inert</text></template>'
+                  '<g><text>Shown</text></g></svg>')
+        keys = [key for key, _ in website_i18n.figure_units(figure, "demo.svg")]
+        self.assertEqual(keys, [
+            ("figure:demo.svg", "Diagram"),
+            ("figure:demo.svg", "Shown"),
+        ])
+
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
