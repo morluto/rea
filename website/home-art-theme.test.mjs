@@ -73,13 +73,39 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   assert.equal(video.paused, false, "the scene resumes when it is visible");
   assert.deepEqual(calls, ["play", "pause", "play"]);
 
+  const syncVisibility = documentListeners.get("visibilitychange");
   document.hidden = true;
-  documentListeners.get("visibilitychange")();
+  syncVisibility();
   assert.equal(video.paused, true, "a hidden page stops the scene");
   assert.deepEqual(calls, ["play", "pause", "play", "pause"]);
 
   document.hidden = false;
-  documentListeners.get("visibilitychange")();
+  syncVisibility();
   assert.equal(video.paused, false, "returning to the page resumes the scene");
   assert.deepEqual(calls, ["play", "pause", "play", "pause", "play"]);
+
+  document.hidden = true;
+  syncVisibility();
+  const callsBeforeBlockedReturns = calls.length;
+
+  documentElement.dataset.theme = "light";
+  document.hidden = false;
+  syncVisibility();
+  assert.equal(calls.length, callsBeforeBlockedReturns, "a light scene stays paused");
+
+  documentElement.dataset.theme = "dark";
+  document.hidden = true;
+  syncVisibility();
+  reduced.matches = true;
+  document.hidden = false;
+  syncVisibility();
+  assert.equal(calls.length, callsBeforeBlockedReturns, "reduced motion keeps the scene paused");
+
+  reduced.matches = false;
+  document.hidden = true;
+  syncVisibility();
+  video.ended = true;
+  document.hidden = false;
+  syncVisibility();
+  assert.equal(calls.length, callsBeforeBlockedReturns, "an ended scene does not restart");
 });
