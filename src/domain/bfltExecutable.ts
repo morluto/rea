@@ -153,13 +153,16 @@ export const parseBflt = (
   expandedBytes = artifactExpansionBudgetBytes(bytes.length),
   maxInflatedBytes = BFLT_MAX_INFLATED_BYTES,
 ): Result<BfltExecutable, RegionDecodeFailure> => {
-  if (bytes.length < BFLT_HEADER_SIZE || !hasBfltMagic(bytes))
+  if (!hasBfltMagic(bytes))
     return err({
       kind: "malformed",
-      message:
-        bytes.length < BFLT_HEADER_SIZE
-          ? `bFLT header is truncated: ${String(bytes.length)} bytes, expected ${String(BFLT_HEADER_SIZE)}`
-          : "the file does not begin with the bFLT magic",
+      message: "the file does not begin with the bFLT magic",
+    });
+  if (bytes.length < BFLT_HEADER_SIZE)
+    return err({
+      kind: "truncated",
+      message: `bFLT header needs ${String(BFLT_HEADER_SIZE)} bytes; the file has ${String(bytes.length)}`,
+      extent: { availableBytes: bytes.length, requiredBytes: BFLT_HEADER_SIZE },
     });
   const revision = readUint32At(bytes, 4, false);
   const entry = readUint32At(bytes, 8, false);

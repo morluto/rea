@@ -20,7 +20,19 @@ const API_ROOT = "https://api.github.com/repos";
 const SHA = /^[0-9a-f]{40}$/iu;
 const TASK_HASH = /^[a-f0-9]{16}$/u;
 
-export function classifyFailure({
+export function classifyFailure(input) {
+  return (
+    comparisonFailure(input) ?? classifyBlobs(input.diagnostics, input.blobs)
+  );
+}
+
+export async function classifyFailureWithBlobLookup(input, lookup) {
+  return (
+    comparisonFailure(input) ?? classifyBlobs(input.diagnostics, await lookup())
+  );
+}
+
+function comparisonFailure({
   repository,
   defaultBranch,
   run,
@@ -33,7 +45,6 @@ export function classifyFailure({
   mainContext,
   executionSourcesVerified,
   ancestry,
-  blobs,
 }) {
   const gates = {
     run_or_job_not_a_completed_failure: () =>
@@ -83,6 +94,10 @@ export function classifyFailure({
       );
     remaining.set(key, count - 1);
   }
+  return null;
+}
+
+function classifyBlobs(diagnostics, blobs) {
   const blobStatus = blobIdentityStatus(diagnostics, blobs);
   if (blobStatus !== "identical")
     return outcome(
@@ -123,11 +138,20 @@ export function pullRequestBaseSha(run, repository) {
     run.pull_requests.length !== 1
   )
     return null;
-  const base = run.pull_requests[0].base;
-  return sameGitHubRepository(base?.repo?.full_name, repository) &&
-    SHA.test(base?.sha ?? "")
-    ? base.sha
-    : null;
+  const base = run.pull_requests[0]?.base;
+  const repo = base?.repo;
+  if (safeSha(base?.sha) === null) return null;
+  const named = repo?.full_name !== undefined;
+  if (named && !sameGitHubRepository(repo.full_name, repository)) return null;
+  if (!named || repo.id !== undefined) {
+    if (
+      !isGitHubId(repo?.id) ||
+      !isGitHubId(run.repository.id) ||
+      Number(repo.id) !== Number(run.repository.id)
+    )
+      return null;
+  }
+  return base.sha;
 }
 
 export function safeSha(value) {
@@ -413,7 +437,7 @@ function isEligibleStaticRun(run) {
     isRecord(run) &&
     run.status === "completed" &&
     isFailedConclusion(run.conclusion) &&
-    SHA.test(run.head_sha ?? "") &&
+    safeSha(run.head_sha) !== null &&
     typeof run.repository?.full_name === "string" &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );

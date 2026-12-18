@@ -180,6 +180,12 @@ const isCheckerInput = (path) =>
   path === "scripts/verify/untyped-budget-refusal-baseline.json" ||
   /^scripts\/verify\/advertised-schemas\/tools\/[^/]+\.json$/u.test(path);
 const EXPLICIT_TEST_OWNERS = [
+  ...[
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciPrEvents.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ].map((owner) => [".github/workflows/pr-title.yml", owner]),
   [
     "tests/fixtures/cli-parity/*.txt",
     "tests/boundary/cli/cliParityGoldens.test.ts",
@@ -340,18 +346,16 @@ export function traceAffectedTests({ files, snapshot }) {
 
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
-    for (let grew = true; grew;) {
-      grew = false;
-      const namedReached = [...reached].filter(isNamedTarget);
+    for (let scanned = 0; scanned < reached.size;) {
+      const namedReached = [...reached].slice(scanned).filter(isNamedTarget);
+      scanned = reached.size;
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
         if (
           imports.get(helper).some((target) => reached.has(target)) ||
           names(helper, namedReached, matches)
-        ) {
+        )
           reached.add(helper);
-          grew = true;
-        }
       }
     }
     return reached;
@@ -433,9 +437,9 @@ export function traceAffectedTests({ files, snapshot }) {
     for (const test of tests) {
       const targets = imports.get(test);
       if (
+        targets.some((target) => changedOwners.has(posix.dirname(target))) &&
         (LAUNCHES_BUILT_RUNTIME.test(sources.get(test) ?? "") ||
-          targets.some((target) => launchers.has(target))) &&
-        targets.some((target) => changedOwners.has(posix.dirname(target)))
+          targets.some((target) => launchers.has(target)))
       )
         select(test, "built");
     }
@@ -451,8 +455,11 @@ export function traceAffectedTests({ files, snapshot }) {
       )
         select(test, "beside");
   }
+  const checkedGlobs = new Set();
   for (const path of files) {
-    const patterns = ownedTests(path);
+    const patterns = ownedTests(path).filter((glob) => !checkedGlobs.has(glob));
+    if (!patterns.length) continue;
+    for (const glob of patterns) checkedGlobs.add(glob);
     for (const test of tests)
       if (patterns.some((glob) => matchesGlob(test, glob)))
         select(test, "owner");

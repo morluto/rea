@@ -1,5 +1,6 @@
 """Build public agent discovery and Markdown from their maintained sources."""
 
+from copy import copy
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-class SectionMarkdown(MarkdownConverter):
+class ReadingMarkdown(MarkdownConverter):
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
@@ -30,7 +31,7 @@ class SectionMarkdown(MarkdownConverter):
 
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
-    converter = SectionMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
@@ -107,23 +108,31 @@ def index_guide(site, path, soup, main, indexes):
         parts = parts[1:]
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
-    title = main.find("h1")
+    title = main.select_one("h1:not([hidden], [hidden] *)")
     if not title:
         return ""
+
+    def heading_text(node):
+        if node.find("br"):
+            node = copy(node)
+            for line_break in node.find_all("br"):
+                line_break.replace_with(" ")
+        return " ".join(node.get_text().split())
+
     route = "/".join(quote(part, safe="") for part in parts) + "/"
     sections = [
-        [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2") if heading.parent["id"]
+        [heading_text(heading), quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
     ]
     indexes.setdefault(edition, []).append({
-        "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
+        "title": heading_text(title), "path": route, "sections": sections,
     })
     return "../" * len(parts) + "guide-search.json"
 
 
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
-    converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
+    converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     indexes = {}
     count = 0
     for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
@@ -141,7 +150,8 @@ def prepare_markdown(site):
         for node in main.select("[href], [src]"):
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
-                    node[attribute] = urljoin(canonical, node[attribute])
+                    destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
+                    node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
@@ -149,9 +159,6 @@ def prepare_markdown(site):
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]
-        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
-            payload = section_payload(main, canonical)
-            source = source.replace("</body>", payload + "</body>", 1)
         alternate = page_url(site, path.with_suffix(".md"))
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
@@ -161,7 +168,14 @@ def prepare_markdown(site):
         )
         if index:
             links += f'<meta name="guide-search" content="{index}" />\n'
-        path.write_text(source.replace("</head>", links + "</head>", 1), encoding="utf-8")
+        head_end = metadata.head_end_offset(source)
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            body_end = metadata.body_end_offset(source)
+            if body_end is not None:
+                source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
+        if head_end is not None:
+            source = source[:head_end] + links + source[head_end:]
+        path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():
         write_json(edition / "guide-search.json", guides)

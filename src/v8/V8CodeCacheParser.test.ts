@@ -111,27 +111,46 @@ it("separates the compileFunction producer bit from the source length", async ()
   expect(report.header.source_length).toBe(source.length);
 });
 
-it("fails closed on a foreign magic", async () => {
-  const foreign = withHeaderWord(real, 0, 0xdeadbeef);
-  await expect(parse(foreign)).rejects.toThrow(
-    expect.objectContaining({
-      failure: expect.objectContaining({
-        kind: "unsupported",
-        format: "v8-code-cache",
+it.each([8, real.length])(
+  "fails closed on a foreign magic in %i bytes",
+  async (length) => {
+    const foreign = withHeaderWord(real, 0, 0xdeadbeef).subarray(0, length);
+    await expect(parse(foreign)).rejects.toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "unsupported",
+          format: "v8-code-cache",
+        }),
+        message: expect.stringContaining("not a V8 code cache"),
       }),
-      message: expect.stringContaining("not a V8 code cache"),
-    }),
-  );
-});
+    );
+  },
+);
 
-it.each([
-  V8_CODE_CACHE_LEGACY_HEADER_BYTES - 1,
-  V8_CODE_CACHE_NARROW_HEADER_BYTES - 1,
-])("fails closed on a header truncated to %i bytes", async (length) => {
+it("refuses a short narrow-layout header with an inconsistent extent", async () => {
+  const length = V8_CODE_CACHE_NARROW_HEADER_BYTES - 1;
   await expect(parse(real.subarray(0, length))).rejects.toThrow(
     expect.objectContaining({ kind: "malformed" }),
   );
 });
+
+it.each([0, 2, 4, 8, 16, 20, 23])(
+  "reports a file cut to %i bytes as a truncated V8 code cache header",
+  async (length) => {
+    await expect(parse(real.subarray(0, length))).rejects.toThrow(
+      expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: length, requiredBytes: 24 },
+        }),
+      }),
+    );
+  },
+);
 
 it("treats the observed header as version-dependent rather than a fixed ABI", async () => {
   const otherBuild = withHeaderWord(

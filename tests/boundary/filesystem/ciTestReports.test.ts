@@ -495,7 +495,7 @@ it("rejects successful shard reports with missing or duplicate portable files", 
     await writeTimingReport(root, {
       version: 1,
       success: true,
-      files: names.map((name) => ({ name, durationMs: 1 })),
+      files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
     });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
@@ -540,7 +540,7 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   for (const name of ["required", "platform"])
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
-  const run = async (requiredState: string) => {
+  const run = async (requiredState: string | undefined) => {
     await writeTimingReport(root, {
       version: 1,
       success: true,
@@ -559,6 +559,12 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   const mixed = await run("passed");
   expect(mixed.summary).toContain("Skipped test modules: 1");
   expect(mixed.summary).toContain("- tests/platform.test.ts");
+  await expect(run(undefined)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Merged test report does not confirm successful tests",
+    ),
+  });
+  await expectNoTimingHistory(root);
   await expect(run("skipped")).rejects.toMatchObject({
     stderr: expect.stringContaining("Every portable test module was skipped"),
   });
@@ -634,6 +640,83 @@ it("accepts an entirely skipped selection only when the macOS lane runs every mo
     await expect(run(names, apple, gate)).rejects.toMatchObject({
       stderr: expect.stringContaining("Every portable test module was skipped"),
     });
+});
+
+it("requires Windows coverage for Windows-only modules in a mixed selection", async () => {
+  const root = await createTestTempDirectory("rea-ci-report-mixed-windows-");
+  const portable = "tests/portable.test.ts";
+  const windows = "tests/windows.test.ts";
+  const windowsTable = "tests/windows-table.test.ts";
+  const macos = "tests/macos.test.ts";
+  const optional = "tests/optional.test.ts";
+  const optionalGroup = "tests/optional-group.test.ts";
+  const optionalTable = "tests/optional-table.test.ts";
+  await mkdir(join(root, "tests"));
+  for (const [path, source] of [
+    [
+      windows,
+      'it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+    ],
+    [
+      windowsTable,
+      'const empty = [] as const; const windows = ["windows"] as const; const rows = process.platform === "win32" ? windows : empty; it.for(rows)("%s", () => {});',
+    ],
+    [macos, 'it.runIf(process.platform === "darwin")("Mac only", () => {});'],
+    [
+      optional,
+      'it.runIf(process.platform === "win32" && process.env.OPTIONAL === "true")("optional", () => {});',
+    ],
+    [
+      optionalGroup,
+      'describe.runIf(process.env.OPTIONAL)("optional", () => { it.runIf(process.platform === "win32")("Windows", () => {}); });',
+    ],
+    [
+      optionalTable,
+      'it.for(process.platform === "win32" ? optionalCases : [])("%s", () => {});',
+    ],
+  ] as const)
+    await writeFile(join(root, path), source);
+  const inspect = await inventoryReport(root);
+  const plan = async (files: readonly string[]) => {
+    await writeTimingReport(root, {
+      version: 1,
+      success: true,
+      files: files.map((name) => ({
+        name,
+        durationMs: 1,
+        state: name === portable ? "passed" : "skipped",
+      })),
+    });
+    return JSON.stringify({
+      version: 3,
+      mode: "selected",
+      reason: "Affected test modules",
+      files,
+      shards: 1,
+    });
+  };
+  const output = join(root, ".cache/ci-windows-test-files.json");
+  const optionalFiles = [macos, optional, optionalGroup, optionalTable];
+  const selection = await plan([
+    portable,
+    windows,
+    windowsTable,
+    ...optionalFiles,
+  ]);
+  await expect(inspect(selection)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Selected Windows tests require a Windows lane",
+    ),
+  });
+  await inspect(selection, { windows: "true" });
+  expect(JSON.parse(await readFile(output, "utf8"))).toEqual([
+    windows,
+    windowsTable,
+  ]);
+  await inspect(await plan([portable, ...optionalFiles]));
+  await expect(readFile(output, "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("requires Windows execution evidence for an entirely skipped portable PR selection", async () => {
@@ -727,21 +810,23 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
       stderr: expect.stringContaining("Invalid Windows test coverage report"),
     });
   }
-  await writeFile(
-    report,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      root: windowsRoot,
-      files: [
-        { name: file, state: "skipped" },
-        { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
-      ],
-    }),
-  );
-  await expect(verify()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Duplicate Windows test coverage"),
-  });
+  for (const alias of [file, file.toUpperCase()]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [
+          { name: alias, state: "skipped" },
+          { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
+        ],
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Duplicate Windows test coverage"),
+    });
+  }
   for (const state of ["skipped", "passed"]) {
     await writeFile(
       report,

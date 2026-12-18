@@ -1346,7 +1346,7 @@ Lua precompiled chunks (`lua-bytecode`, `luac` output for Lua 5.1 to 5.4) are
 detected from the `\x1bLua` signature and use the same inspection and
 extraction workflows. `root_format_metadata` holds the version, byte order,
 declared sizes, conversion checks and prototype count. Each function
-prototype is a member `prototypes/<index>/code.bin` holding its instruction
+prototype is a member `prototypes/NNNN/code.bin` holding its instruction
 array, with its line range, declared counts and nesting in the entry metadata.
 Constant values and debug names are not decoded, and nothing is disassembled
 or run; a Lua-aware disassembler for the reported version reads the extracted

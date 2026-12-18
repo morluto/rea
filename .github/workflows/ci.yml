@@ -29,21 +29,15 @@ permissions:
   contents: read
 
 concurrency:
-  # Complete qualification finishes even while main receives more pushes.
-  # Main feedback also finishes, coalescing newer pushes to one pending run.
-  # Scheduled/manual main runs coalesce to one active and the latest pending;
-  # release and label-triggered qualification use exact-revision groups.
-  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.source_sha != '' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && 'qualification' || 'feedback' }}-${{ inputs.source_sha || github.event.pull_request.number || github.ref }}
+  group: >-
+    ci-${{
+      github.event_name == 'schedule' && github.event.schedule == '23 3 * * *' && 'qualification-daily' ||
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.source_sha != '' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && 'qualification' || 'feedback'
+    }}-${{ inputs.source_sha || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && inputs.source_sha == '' && !contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
 env:
   HUSKY: "0"
-  # Set Actions secret TURBO_TOKEN and variable TURBO_TEAM. OIDC can mint
-  # TURBO_TOKEN via vercel/setup-turborepo-remote-cache-action; do not commit a token.
-  # A called workflow sees the caller event, so workflow_call is not an event
-  # name here. Release qualification sets remote_cache_write and passes the
-  # token. Open pull requests get an empty token and the local cache only.
-  # Remote reads need a credential, and pull requests do not receive one.
   TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
@@ -54,7 +48,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
-      # Release Please must satisfy the existing required CI gate on the PR merge candidate.
       CI_FULL: >-
         ${{ inputs.source_sha != '' || contains(github.event.pull_request.labels.*.name, 'ci:full') ||
         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
@@ -77,7 +70,6 @@ jobs:
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
       comment_merge: ${{ steps.comments.outputs.merge }}
-      # The build decides whether the Apple consumer needs the cache after npm ci.
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
            steps.plan.outputs.package == 'true' ||
@@ -105,6 +97,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      apple_suites: ${{ steps.plan.outputs.apple_suites }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
       workflows: ${{ steps.plan.outputs.workflows }}
@@ -136,10 +129,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
-          # Only fast PRs trace test sources. Fast main sweeps and opt-in push
-          # verification need ancestry, but read changed paths from Git trees.
-          # Full qualification and warm main pushes need only HEAD.
-          # Keep the nonzero branch first: numeric 0 is falsy in Actions expressions.
           fetch-depth: ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') || (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 || 0 }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -182,9 +171,6 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           CI_REPOSITORY: ${{ github.repository }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          # Warm pushes do not verify provider lanes; only scheduled main runs
-          # prove lane coverage for baseline diffs, including after re-enabling
-          # REA_CI_FULL_ON_PUSH.
           CI_BASELINE_EVENT: schedule
         run: node scripts/ci/baseline.mjs
       - name: Prepare parser for TypeScript line deletions
@@ -254,7 +240,6 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
-          # Linux ARM64 writer.
           save: "true"
       - run: npm ci
       - name: Reject new source commentary
@@ -271,7 +256,6 @@ jobs:
         with:
           path: .turbo/cache/
           key: rea-static-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
-          # Turbo validates each task's inputs after restoring this snapshot.
           restore-keys: rea-static-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - name: Validate workflow syntax and expressions
         if: needs.changes.outputs.workflows == 'true'
@@ -284,8 +268,6 @@ jobs:
           echo "$ACTIONLINT_SHA256_LINUX_ARM64  $archive" | sha256sum --check --strict
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
-      # Code tiers run this source-only policy test in their existing shards.
-      # Workflow-only changes need the guard, without preparing runtime artifacts.
       - name: Check action pins for workflow-only changes
         if: needs.changes.outputs.workflows == 'true' && needs.changes.outputs.code != 'true'
         run: node scripts/run-exact-tests.mjs run tests/boundary/filesystem/workflowActionPinning.test.ts
@@ -330,7 +312,6 @@ jobs:
   static-deep:
     name: Deep static checks
     needs: changes
-    # Full qualification only. Provider lanes wait on fast static, not this job.
     if: needs.changes.outputs.tier == 'full' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -393,7 +374,6 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
-      # Analysis-efficiency checks import compiled process modules.
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - run: npm run test:prepare
@@ -402,7 +382,6 @@ jobs:
   test-source:
     name: Source tests
     needs: changes
-    # A selected PR subset runs its source tests in the selected test jobs.
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -417,7 +396,6 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Run source tests without waiting for build
-        # Reserve job time for setup and the report upload.
         timeout-minutes: 13
         run: npm run test:fast -- --reporter=default --reporter=blob
         env:
@@ -443,17 +421,10 @@ jobs:
           'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy: &portable-shard-strategy
-      # Failed PRs release the remaining matrix slots; qualification retains
-      # every shard's diagnostics and coverage. Passing PRs run the full suite.
       fail-fast: ${{ github.event_name == 'pull_request' && needs.changes.outputs.tier == 'fast' }}
       matrix:
-        # scripts/ci/test-selection.mjs owns the shard counts: ten fast
-        # built shards, twelve full-qualification shards with coverage, or one
-        # job per group of a selected PR subset.
         shard: ${{ fromJSON(needs.changes.outputs.test_shards) }}
     steps: &portable-shard-steps
-      # Include setup in the budget. Leave roughly two minutes of the 30-minute
-      # job for process cleanup and diagnostic upload.
       - name: Set fast built shard deadline
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
         id: budget
@@ -467,13 +438,14 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          npm_config_audit: ${{ runner.os != needs.build.outputs.npm_os || runner.arch != needs.build.outputs.npm_arch }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-test-runtime
           path: .
       - name: Run complete portable suite with coverage
         if: needs.changes.outputs.tier == 'full'
-        # The merge job prints per-file coverage from all shard blobs.
         run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
@@ -547,10 +519,8 @@ jobs:
       - name: Run reverse tools tests with coverage
         run: npm run test:coverage:reverse-tools
       - name: Preflight both reverse tools mutation configurations
-        # Run named hooks without adding their own pre/post lifecycle.
         shell: bash
         env:
-          # Keep the checker and test runner below the hosted runner's RAM.
           NODE_OPTIONS: "--max-old-space-size=5120"
         run: |
           npm run --ignore-scripts --if-present pretest:mutation:reverse-tools
@@ -573,9 +543,9 @@ jobs:
     name: Build package
     needs: changes
     outputs:
+      npm_os: ${{ runner.os }}
+      npm_arch: ${{ runner.arch }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
-    # Reusable provider workflows consume this run's portable build artifact,
-    # even when a workflow-only edit selects the lane without portable tests.
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'
     runs-on: >-
       ${{ (needs.changes.outputs.tier == 'fast' || needs.changes.outputs.tier == 'warm') &&
@@ -607,16 +577,12 @@ jobs:
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: npm run test:prepare
-      # Knip resolves the package imports that name built workers, so it runs
-      # after the build on every code change instead of only on full runs.
       - name: Restore Knip analysis cache
         if: needs.changes.outputs.code == 'true'
         id: knip-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/knip
-          # Each trusted commit publishes a new entry. Restore still matches the
-          # configuration prefix from the previous trusted run.
           key: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
       - name: Check unused files, exports and dependencies
@@ -689,9 +655,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # test:prepare caches only portable JS, skill, and catalog outputs.
-      # Native package jobs still run their build and prepack checks; Turbo
-      # restores matching outputs or rebuilds when their inputs differ.
       - name: Stage current portable build task cache
         if: >-
           needs.changes.outputs.build_cache == 'true' ||
@@ -712,10 +675,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Compile every advertised pattern and schema from the packaged stdio
-      # entry with the engines and validators clients run (#10830). Runs after
-      # the uploads so dependent lanes keep their artifacts. Go is the runner's
-      # toolchain; the Python engines are pinned wheels in a cached venv.
       - name: Identify the advertised schema engine interpreter
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-python
@@ -742,16 +701,12 @@ jobs:
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         env:
           REA_REQUIRE_SCHEMA_ENGINES: "1"
-          # Full qualification adds the slower Python jsonschema check.
           SCHEMA_CHECK_OPTIONS: ${{ needs.changes.outputs.tier == 'full' && '--complete' || '' }}
         run: |
           REA_SCHEMA_ENGINES_PYTHON="$HOME/.cache/rea-schema-engines/bin/python" \
             node scripts/verify-advertised-schemas.mjs $SCHEMA_CHECK_OPTIONS
 
   sqlite-runtime:
-    # Admit expensive host/provider work after fast static validation
-    # (typecheck, lint, format). Deep static does not gate these lanes.
-    # Portable tests still provide early feedback.
     needs: [changes, static, build]
     if: needs.changes.outputs.sqlite == 'true'
     uses: ./.github/workflows/sqlite-runtime.yml
@@ -806,6 +761,8 @@ jobs:
         if: >-
           !cancelled() && steps.inputs.outcome == 'success' &&
           needs.changes.outputs.tier == 'full'
+        env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
         run: >-
           npm run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -872,8 +829,6 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
-      # Default-branch runs only. Pull-request artifacts share this name and
-      # the lookup reads one page, so publishing them would hide main.
       - name: Publish successful timing history
         if: >-
           success() &&
@@ -934,8 +889,6 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      # Include runner ImageOS/ImageVersion and a UTC date bucket so runner image
-      # rollouts invalidate immediately and cached MinGW outputs refresh daily.
       - name: Compute Windows native cache key
         id: windows-native-key
         env:
@@ -962,10 +915,6 @@ jobs:
       - run: npm run verify:windows-native:artifact
       - if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: node scripts/build-windows-native.mjs --inspection-fixture
-      # The process boundary observations are independent of the addon: they
-      # report the caller's and child's own token, environment and breakaway
-      # results from a separate executable. Cross-build it in the lane that
-      # already has MinGW so the Windows job can observe them too.
       - name: Build Windows process boundary fixture
         if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: |
@@ -1018,9 +967,6 @@ jobs:
     if: needs.changes.outputs.runtime == 'true'
     strategy:
       fail-fast: false
-      # The four platform jobs use independent hosted runners; keep each
-      # runner's existing heap and threadpool limits while avoiding a queued
-      # second platform wave.
       max-parallel: 4
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
@@ -1085,10 +1031,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Start the longer test row first when macOS runners are scarce.
-        suite: [tests, formats]
+        suite: ${{ fromJSON(needs.changes.outputs.apple_suites) }}
     runs-on: macos-15
-    # Keep hangs bounded while allowing for slower hosted macOS runners.
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1104,6 +1048,11 @@ jobs:
         with:
           name: rea-build-cache
           path: .turbo/cache/
+      - name: Run affected tests on macOS
+        if: matrix.suite == 'selected'
+        env:
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+        run: node scripts/ci/test-group.mjs focused-selected
       - name: Verify Apple artifact formats and metadata
         if: matrix.suite == 'formats'
         env:
@@ -1116,7 +1065,6 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
-      # Tests gated to macOS run in the next step; these need macOS without a gate.
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
         run: >-
@@ -1133,8 +1081,6 @@ jobs:
           tests/boundary/process/directAnalysisSignals.test.ts
           tests/boundary/process/processCaptureLifecycle.test.ts
           tests/boundary/mcp/sessionMcp.test.ts
-      # Linux lanes skip every test gated to macOS, so this lane discovers and
-      # runs all of them rather than a hand-picked list.
       - name: Run every macOS-gated test
         if: matrix.suite == 'tests'
         run: |
@@ -1182,10 +1128,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [capabilities, package]
+        suite: [capabilities, package, portable, typecheck]
     runs-on: windows-latest
-    # Portable preparation and shell/path checks have 35 minutes of bounded
-    # step budgets, in addition to install, native/package and Inspector checks.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1200,7 +1144,7 @@ jobs:
           save: ${{ matrix.suite == 'capabilities' }}
       - run: npm ci
       - name: Restore Windows typecheck cache
-        if: matrix.suite == 'capabilities'
+        if: matrix.suite == 'typecheck'
         id: windows-build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1208,29 +1152,34 @@ jobs:
           key: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - name: Typecheck with the official Windows compiler
-        if: matrix.suite == 'capabilities'
+        if: matrix.suite == 'typecheck'
         env:
           GOMAXPROCS: "2"
+          REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4"
           GOMEMLIMIT: "3GiB"
         run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
       - name: Save Windows typecheck cache
         if: >-
-          success() && matrix.suite == 'capabilities' && steps.npm-cache.outputs.can-save == 'true' &&
+          success() && matrix.suite == 'typecheck' && steps.npm-cache.outputs.can-save == 'true' &&
           steps.windows-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/windows-typecheck/
           key: ${{ steps.windows-build-cache.outputs.cache-primary-key }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.suite != 'typecheck'
         with:
           name: rea-build-cache
           path: .turbo/cache/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.suite != 'typecheck'
         with:
           name: windows-native-controls
           path: native/windows/build/
-      - run: npm run verify:windows-native:artifact
-      - run: npm run build:cached
+      - if: matrix.suite != 'typecheck'
+        run: npm run verify:windows-native:artifact
+      - if: matrix.suite != 'typecheck'
+        run: npm run build:cached
       - name: Record named Windows host capabilities
         if: matrix.suite == 'capabilities'
         run: node scripts/windows-capabilities.mjs | Out-File -Encoding utf8NoBOM windows-capabilities.json
@@ -1240,24 +1189,11 @@ jobs:
           node -e "const report = JSON.parse(require('node:fs').readFileSync('windows-capabilities.json', 'utf8'));
           if (report.platform !== 'win32' || report.architecture !== 'x64')
           throw new Error('expected a Windows x64 capability report');"
-      # Keep this list aligned with tests/process-global/curatedWindowsLane.test.ts,
-      # which fails when any path below is renamed or removed. Vitest silently
-      # ignores unmatched paths, so a stale entry would otherwise report green
-      # while skipping coverage.
-      #
-      # The matching native artifact establishes real Job Object and private
-      # runtime boundaries for these fixtures. Ghidra and Java are not needed;
-      # real engine claims remain in the separate controlled-provider workflow.
-      # Run native proofs before the broad curated suite so an unrelated
-      # fixture failure cannot hide the real control and recovery checks.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.suite == 'capabilities'
         with:
           name: windows-process-boundary-fixture
           path: .cache/windows-process-boundary/
-      # Passing the fixture adds the breakaway, caller/child token, environment
-      # semantics and ancestor reparse observations, which the lane skips
-      # entirely when it is absent.
       - if: matrix.suite == 'capabilities'
         run: >-
           npm run verify:windows-native -- .
@@ -1355,11 +1291,10 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Verify portable MCP full-duplex stdio
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         run: >-
           node scripts/run-exact-tests.mjs run --project process-global
           tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
-      # Use the runtime prepared above. npm pack still runs prepack.
       - name: Verify real Node Inspector discovery and observation
         if: matrix.suite == 'capabilities'
         timeout-minutes: 10
@@ -1369,9 +1304,12 @@ jobs:
         run: node scripts/verify/inspector/runtime-observation.mjs
       - name: Verify installed Windows package
         if: matrix.suite == 'package'
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: node scripts/verify-windows-package.mjs
       - name: Prepare portable runtime
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 5
         run: |
           $runtime = Split-Path -Parent (Get-Command node).Source
@@ -1382,24 +1320,20 @@ jobs:
           Move-Item -LiteralPath $prepared -Destination $portable
           if (Test-Path -LiteralPath $prepared) { throw 'Prepared bundle still exists at its old path' }
       - name: Verify portable runtime with Windows PowerShell 5.1
-        # Hosted 5.1 verification reached MCP after almost five minutes; leave
-        # room for handshake, parity and uninstall while child calls stay bounded.
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify portable runtime with PowerShell 7
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'portable'
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
       - name: Verify portable runtime from a UNC share
-        if: matrix.suite == 'package'
-        # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
-        # Individual verifier command deadlines still bound each child operation.
+        if: matrix.suite == 'portable'
         timeout-minutes: 15
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
@@ -1460,7 +1394,6 @@ jobs:
       - run: npm ci
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
-      # Code changes already run this verifier through the required lint lane.
       - name: Check documented numeric limits
         if: needs.changes.outputs.code != 'true'
         run: node scripts/verify/rea-numeric-limits.mjs
@@ -1478,7 +1411,6 @@ jobs:
             skills/reverse-engineer-anything
           if-no-files-found: error
 
-  # Provider lanes wait for fast static and the portable build, not deep static.
   browser:
     needs: [changes, static, build]
     if: needs.changes.outputs.browser == 'true'
@@ -1646,7 +1578,6 @@ jobs:
 
   required:
     name: CI required
-    # Report failed dependencies, but release superseded PR concurrency slots.
     if: ${{ !cancelled() }}
     needs:
       [

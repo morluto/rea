@@ -163,6 +163,11 @@ it("counts only confirmed prediction attempts and assigned portable runner time"
     { ...job("Test shard (1/12)", 50), runner_id: 1 },
     { ...job("Source tests", 40), runner_id: 2 },
     { ...job("Test shard (2/12)", 10), runner_id: 0, conclusion: "cancelled" },
+    {
+      ...job("Test shard (4/12)", 10),
+      runner_id: null,
+      conclusion: "cancelled",
+    },
     { ...job("Test shard (3/12)", 10), runner_id: 3, completed_at: null },
     { ...job("Static checks", 100), runner_id: 4 },
   ];
@@ -523,6 +528,36 @@ function fixtureEnvironment(
   };
 }
 
+it.each([true, false])(
+  "collects only the newest listed attempt per workflow run (latest first: %s)",
+  async (latestFirst) => {
+    const at = new Date().toISOString();
+    const first = {
+      id: 52,
+      run_attempt: 1,
+      status: "completed",
+      created_at: at,
+      conclusion: "failure",
+    };
+    const latest = { ...first, run_attempt: 2, conclusion: "success" };
+    const fixture = await createFixture([
+      { workflow_runs: latestFirst ? [latest, first] : [first, latest] },
+      { workflow_runs: [] },
+      ["52-1", completedJobs(52, 1, "Build", "failure", at, 10)],
+      ["52-2", completedJobs(52, 2, "Build", "success", at, 10)],
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.runs).toMatchObject([
+      { id: 52, runAttempt: 2, status: "collected", conclusion: "success" },
+    ]);
+    expect(manifest.coverage.selectedRuns).toBe(1);
+    expect(manifest.errors).toMatchObject([
+      { scope: "workflow:CI", runId: 52 },
+    ]);
+  },
+);
+
 it.each(["CI", "Release"] as const)(
   "preserves the first observation when %s repeats an attempt",
   async (repeatsIn) => {
@@ -568,5 +603,63 @@ it.each(["CI", "Release"] as const)(
       ),
     );
     expect(first.jobs).toMatchObject([{ name: "First observation" }]);
+  },
+);
+
+it("reports a short workflow inventory while still collecting valid observations", async () => {
+  const recent = new Date().toISOString();
+  const fixture = await createFixture([
+    {
+      total_count: 3,
+      workflow_runs: [
+        { id: 52, run_attempt: 1, status: "completed", created_at: recent },
+      ],
+    },
+    { total_count: 0, workflow_runs: [] },
+    ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.collectedRuns).toBe(1);
+  expect(manifest.truncation).toEqual([
+    expect.stringContaining("CI run listing returned 1 of 3"),
+  ]);
+});
+
+it.each([
+  ["1", 1],
+  [0, 1],
+  ["100", 100],
+  [99, 100],
+] as const)(
+  "records inconsistent total %j with %i listed runs",
+  async (total, listed) => {
+    const recent = new Date().toISOString();
+    const workflowRuns = Array.from({ length: listed }, (_, index) => ({
+      id: 52 + index,
+      run_attempt: 1,
+      status: "completed",
+      created_at: index === 0 ? recent : "2000-01-01T00:00:00.000Z",
+    }));
+    const fixture = await createFixture([
+      { total_count: total, workflow_runs: workflowRuns },
+      { total_count: 0, workflow_runs: [] },
+      ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage.runsListed).toBe(listed);
+    expect(manifest.truncation).toEqual(
+      listed === 100
+        ? [expect.stringContaining("100-run first-page limit")]
+        : [],
+    );
+    expect(manifest.coverage.collectedRuns).toBe(1);
+    expect(manifest.errors).toMatchObject([
+      {
+        scope: "workflow:CI",
+        message: "Inconsistent workflow run total_count.",
+      },
+    ]);
   },
 );

@@ -79,6 +79,31 @@ await test("HTML is the default and explicit Accept preferences select Markdown"
   }
 });
 
+await test("wildcard Accept ranges participate in Markdown selection", async () => {
+  for (const [accept, markdown] of [
+    ["text/*,text/html;q=0", true],
+    ["*/*;q=1,text/html;q=0", true],
+    ["text/*;q=0.8,text/html;q=0.5", true],
+    ["text/*", false],
+    ["*/*", false],
+    ["text/markdown;q=0,text/*;q=1", false],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
+});
+
 await test("HEAD and validators use the selected representation", async () => {
   for (const method of ["GET", "HEAD"]) {
     const response = await fetchAsset("/guide/", {

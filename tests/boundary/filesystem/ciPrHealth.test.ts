@@ -138,7 +138,7 @@ it("requires complete inventories, known mergeability, and immutable head identi
 });
 
 it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous branch identities", () => {
-  const pull = validPull();
+  const pull = { ...validPull(), base: { ref: "main", repositoryId: 11 } };
   const matchSingleHead = (candidate: PrCiWorkflowRun) =>
     matchRunToPullRequest({
       run: candidate,
@@ -168,6 +168,58 @@ it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous bran
     ).kind,
   ).toBe("none");
 
+  const exact = {
+    number: pull.number!,
+    head: { sha: headSha, repo: { id: pull.head.repositoryId } },
+  };
+  const stale = { number: pull.number!, head: { sha: "c".repeat(40) } };
+  for (const associations of [
+    [exact, stale],
+    [stale, exact],
+  ])
+    expect(matchSingleHead(run({ pull_requests: associations })).kind).toBe(
+      "ambiguous",
+    );
+  expect(
+    matchSingleHead(
+      run({
+        pull_requests: [{ number: pull.number!, head: { repo: { id: 999 } } }],
+      }),
+    ).kind,
+  ).toBe("none");
+  const partial = {
+    number: pull.number!,
+    head: { repo: { id: pull.head.repositoryId } },
+    base: { ref: pull.base.ref, repo: { id: pull.base.repositoryId } },
+  };
+  expect(matchSingleHead(run({ pull_requests: [partial] }))).toEqual({
+    kind: "match",
+    basis: "event_unique_head_ref_and_repository_id",
+  });
+  for (const base of [
+    { ...partial.base, ref: "other-base" },
+    { ...partial.base, repo: { id: 999 } },
+  ]) {
+    for (const association of [partial, exact]) {
+      const conflicting = { ...association, base };
+      expect(matchSingleHead(run({ pull_requests: [conflicting] })).kind).toBe(
+        "none",
+      );
+    }
+  }
+  for (const association of [partial, exact]) {
+    const withRef = (ref: string) => ({
+      ...association,
+      head: { ...association.head, ref },
+    });
+    expect(
+      matchSingleHead(run({ pull_requests: [withRef("different-branch")] }))
+        .kind,
+    ).toBe("none");
+    expect(
+      matchSingleHead(run({ pull_requests: [withRef("feature")] })).kind,
+    ).toBe("match");
+  }
   const branchRun = run({ pull_requests: [] });
   expect(
     matchRunToPullRequest({
@@ -271,6 +323,31 @@ it("scans target-branch PRs through public gh GET requests and writes JSON and M
   expect(markdown).toContain("completed_failure");
 });
 
+it.each([
+  ["2026-10-13T17:59:59Z", "missing"],
+  ["2026-10-13T18:00:00Z", "completed_success"],
+  ["2026-10-13T18:00:01Z", "completed_success"],
+])(
+  "checks original run creation at %s before reusing a branch and commit",
+  async (created, expected) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        workflow_runs: [
+          run({
+            head_branch: "feature-62",
+            created_at: created,
+            run_attempt: 2,
+            run_started_at: "2026-10-13T19:00:00Z",
+          }),
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci.category).toBe(expected);
+  },
+);
+
 it("counts older open PRs when deciding whether a branch/ref fallback is unique", async () => {
   const olderPull = rawPull(63, {
     created_at: "2026-09-01T00:00:00Z",
@@ -289,6 +366,7 @@ it("counts older open PRs when deciding whether a branch/ref fallback is unique"
         workflow_runs: [
           run({
             head_branch: "shared-feature",
+            created_at: currentPull.created_at,
             pull_requests: [],
           }),
         ],
@@ -435,7 +513,14 @@ it.each([
       if (endpoint.includes("/pulls?")) return [rawPull(63)];
       if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
         return {
-          workflow_runs: hasRun ? [run({ head_branch: "feature-63" })] : [],
+          workflow_runs: hasRun
+            ? [
+                run({
+                  head_branch: "feature-63",
+                  created_at: rawPull(63).created_at,
+                }),
+              ]
+            : [],
         };
       return rawPull(63, { mergeable: true, ...change });
     });
@@ -572,7 +657,8 @@ child.execFile[util.promisify.custom] = async (command, args) => {
     error.stderr = fixture.diagnostic;
     throw error;
   }
-  if (args[1] === "graphql") return { stdout: JSON.stringify({ data: {} }), stderr: "" };
+  if (fixture.success) return { stdout: fixture.success, stderr: "" };
+  if (args[1] === "graphql") return { stdout: JSON.stringify(fixture.graphql ?? { data: {} }), stderr: "" };
   return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
 require("node:module").syncBuiltinESMExports();
@@ -600,6 +686,8 @@ require("node:module").syncBuiltinESMExports();
       assert.equal(gh.requests.length, 0);
       const scenarios = [
         ["secondary retry time", "429 Too Many Requests", ["Retry-After: 7"], "Slow down", 7_000],
+        ["absolute retry time", "429 Too Many Requests", ["Retry-After: Thu, 01 Jan 1970 00:03:10 GMT"], "Slow down", 90_000],
+        ["reset after absolute retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 115", "Retry-After: Thu, 01 Jan 1970 00:01:50 GMT"], "Slow down", 15_000],
         ["primary reset", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105"], "API rate limit exceeded", 5_000],
         ["later of reset and retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "Retry-After: 3"], "API rate limit exceeded", 5_000],
         ["invalid headers", "403 Forbidden", ["Retry-After: soon", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 99"], "API rate limit exceeded", 60_000],
@@ -629,6 +717,21 @@ require("node:module").syncBuiltinESMExports();
       }
 
       let now = start;
+      const quota = createGhReportingClient({ now: () => now });
+      const last = quota.apiRequest;
+      gh.requests.length = 0;
+      gh.success = ["HTTP/2.0 200 OK", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "", "[42]"].join("\\r\\n");
+      assert.deepEqual(await last("GET", endpoint, budget), [42]);
+      gh.success = null;
+      now = 104999;
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      assert.deepEqual(await quota.apiHeadLookup("owner/rea", ["topic"], budget), { data: {} });
+      await assert.rejects(last("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 2);
+      now = 105000;
+      assert.deepEqual(await last("GET", endpoint, budget), { ok: true });
+      now = start;
       const client = createGhReportingClient({ now: () => now });
       const heads = () => client.apiHeadLookup("owner/rea", ["topic"], budget);
       const pulls = () => client.apiRequest("GET", endpoint, budget);
@@ -649,6 +752,17 @@ require("node:module").syncBuiltinESMExports();
       assert.deepEqual(await createGhApiRequest({ now: () => now })("GET", endpoint, budget), { ok: true });
       now += 60_000;
       assert.deepEqual(await pulls(), { ok: true });
+
+      now = start;
+      const partial = createGhReportingClient({ now: () => now });
+      gh.requests.length = 0;
+      gh.graphql = { data: { repository: null }, errors: [{ type: "RATE_LIMITED" }] };
+      await assert.rejects(partial.apiHeadLookup("owner/rea", ["topic"], budget), /github_api_rate_limited/);
+      gh.graphql = undefined;
+      await assert.rejects(partial.apiRequest("GET", endpoint, budget), /github_api_rate_limited/);
+      assert.equal(gh.requests.length, 1);
+      now += 60_000;
+      assert.deepEqual(await partial.apiRequest("GET", endpoint, budget), { ok: true });
 
       for (const [error, throttled] of [
         [{ type: "RATE_LIMITED", message: "Request delayed" }, true],
@@ -992,6 +1106,9 @@ it.each([
   ["an unidentified run", 2, [{ status: "completed" }]],
   ["an uncoercible ID", 2, [{ id: { toString: null } }]],
   ["a boolean ID", 2, [{ id: true }]],
+  ["an exponent ID", 2, [{ id: "8e1" }]],
+  ["a hexadecimal ID", 2, [{ id: "0x50" }]],
+  ["a whitespace-padded ID", 2, [{ id: " 80 " }]],
   ["a malformed total", null, []],
 ] as const)(
   "retains the observed run when the response has %s",
@@ -1018,6 +1135,128 @@ it.each([
       runs: [{ id: 77 }],
     });
     expect(report.scan.workflowRunInventoryComplete).toBe(false);
+  },
+);
+
+it.each([
+  [
+    "an exact association with an invalid base ID",
+    { associatedSha: headSha, baseId: "0x47" },
+  ],
+  ["a partial association with an invalid base ID", { baseId: "0x47" }],
+  ["a partial association with an invalid head ID", { headId: "0x47" }],
+  [
+    "a stale explicit head SHA",
+    { associatedSha: mergeSha, baseId: "0x47", excluded: true },
+  ],
+  [
+    "a known foreign exact run repository",
+    { associatedSha: headSha, baseId: "0x47", runHeadId: 999, excluded: true },
+  ],
+  [
+    "a known foreign fallback run repository",
+    { baseId: "0x47", runHeadId: 999, excluded: true },
+  ],
+] as const)(
+  "classifies a malformed association with %s",
+  async (
+    _,
+    scenario: {
+      associatedSha?: string;
+      baseId?: string | number;
+      headId?: string | number;
+      runHeadId?: number;
+      excluded?: boolean;
+    },
+  ) => {
+    const {
+      associatedSha,
+      baseId = 11,
+      headId = 73,
+      runHeadId = 73,
+      excluded = false,
+    } = scenario;
+    const previousFailure = {
+      ...run({
+        id: 76,
+        run_attempt: 1,
+        created_at: "2026-10-13T21:00:00Z",
+        head_sha: mergeSha,
+        conclusion: "failure",
+      }),
+      pull_requests: [
+        {
+          number: 62,
+          head: { sha: headSha, repo: { id: 73 } },
+          base: { ref: "main", repo: { id: 11 } },
+        },
+      ],
+    };
+    const latest = {
+      ...run({
+        run_attempt: 1,
+        created_at: "2026-10-13T22:00:00Z",
+        head_branch: "feature-62",
+        head_sha: associatedSha === undefined ? headSha : mergeSha,
+        head_repository: { id: runHeadId },
+      }),
+      pull_requests: [
+        {
+          number: 62,
+          head: { sha: associatedSha, repo: { id: headId } },
+          base: { ref: "main", repo: { id: baseId } },
+        },
+      ],
+    };
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return { total_count: 2, workflow_runs: [latest, previousFailure] };
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(true);
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: excluded ? "completed_failure" : "unknown",
+      reason: excluded ? "workflow_failure" : "workflow_run_identity_ambiguous",
+      runs: [
+        { id: 76, identityBasis: "event_pr_number_and_head_sha" },
+        ...(excluded
+          ? []
+          : [{ id: 77, identityBasis: "ambiguous_head_identity" }]),
+      ],
+    });
+  },
+);
+
+it.each([
+  [100, 1, true, false],
+  [100, 1, false, true],
+  [1_000, 10, true, false],
+  [1_001, 10, false, false],
+] as const)(
+  "checks a full final page against %i advertised workflow runs (case %#)",
+  async (total, pages, complete, duplicate) => {
+    let requests = 0;
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      const offset = requests++ * 100;
+      if (offset >= total) return { total_count: total, workflow_runs: [] };
+      return {
+        total_count: total,
+        workflow_runs: Array.from({ length: 100 }, (_, index) =>
+          run({
+            id: duplicate && index === 99 ? 2 : offset + index + 1,
+            created_at: "2026-10-13T19:00:00Z",
+            head_branch: offset + index === 0 ? "feature-62" : "other",
+          }),
+        ),
+      };
+    });
+    expect(requests).toBe(pages);
+    expect(report.scan.workflowRunInventoryComplete).toBe(complete);
+    expect(report.pullRequests[0]?.ci.category).toBe(
+      complete ? "completed_success" : "unknown",
+    );
   },
 );
 
@@ -1124,6 +1363,25 @@ it("quarantines overlapping PR pages while retaining unrelated candidates", asyn
   ]);
 });
 
+it("reserves mergeability lookups for PRs with a verifiable head", async () => {
+  const requests: string[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return [
+        rawPull(1, { head: { ...rawPull(1).head, repo: null } }),
+        ...Array.from({ length: 40 }, (_, i) => rawPull(i + 2)),
+      ];
+    if (endpoint.includes("/actions/")) return { workflow_runs: [] };
+    requests.push(endpoint);
+    const id = Number(endpoint.split("/").at(-1));
+    return rawPull(id, { mergeable: id !== 41 });
+  });
+  expect(report.pullRequests[40]?.ci.category).toBe("merge_conflict");
+  expect(report.pullRequests[0]?.ci.category).toBe("unknown");
+  expect(requests).toHaveLength(40);
+  expect(requests).not.toContain("repos/owner/rea/pulls/1");
+});
+
 it("keeps PR observations with unknown numbers separate", async () => {
   const report = await collectFixtureHealth(async (_method, endpoint) => {
     if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
@@ -1145,4 +1403,43 @@ it("keeps PR observations with unknown numbers separate", async () => {
       ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
     },
   ]);
+});
+
+it("routes shared run evidence once per PR without scanning unrelated associations", async () => {
+  const links = [1, 2, 2].map((number) => ({
+    number,
+    head: { sha: headSha, repo: { id: 73 } },
+  }));
+  let reads = 0;
+  const shared = {
+    ...run({ head_branch: "feature-3" }),
+    get pull_requests() {
+      reads++;
+      return links;
+    },
+  };
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return Array.from({ length: 80 }, (_, i) =>
+        rawPull(i + 1, { mergeable: true }),
+      );
+    return {
+      workflow_runs: [
+        shared,
+        run({
+          id: 78,
+          head_branch: "feature-4",
+          created_at: "2026-10-13T19:00:00Z",
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests.slice(0, 4).map((p) => p.ci.category)).toEqual([
+    "completed_success",
+    "unknown",
+    "missing",
+    "completed_success",
+  ]);
+  expect(report.pullRequests[1]?.ci.runs).toHaveLength(1);
+  expect(reads).toBeLessThan(10);
 });

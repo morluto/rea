@@ -66,7 +66,10 @@ missing flag values and surplus positional arguments also fail with
 An option shown as `<array>` in help takes one value per flag: repeat the
 flag for each value, as in `--allowed-origins https://example.com
 --allowed-origins https://example.org`. A JSON array string counts as one
-value, not several.
+value, not several. The word after an option that takes a value is that
+value, even when it is spelled like one of REA's own flags:
+`rea instrument-with-frida spawn ./program --script-file probe.js --argument
+--version` passes `--version` to the program.
 
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
@@ -246,7 +249,10 @@ explicit destination; existing files are preserved. Later
 `inspect-analysis-view` calls can page the exact parent from the saved bundle
 without reopening the assembly. See
 [CLI summary and saved member rows](../guides/managed/managed-code-analysis.md#cli-summary-and-saved-member-rows)
-for the complete command sequence. Omitted or `--detail complete` retains the
+for the complete command sequence. With `detail` omitted, the CLI and MCP
+return complete Evidence inline when it fits the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise; `--detail complete` always returns the
 full inline response.
 
 `compare-managed-members` is a composite command. It runs
@@ -337,15 +343,20 @@ The shared CLI/MCP workflow reports compiler version, modules, replacements,
 build settings, original bytes and SHA-256. See [Go binaries](../guides/native/go-binaries.md)
 for supported containers and absent or malformed metadata.
 
-Project that Evidence, or Rust dependency Evidence, as CycloneDX. The command
-prints JSON on stdout:
+Project Go or Rust dependency Evidence as CycloneDX. Use `--detail complete`
+to save the full record the view needs, even for a large dependency list.
+
+Use a fresh directory for each export. A failed command can still emit a JSON
+error. Check each exit status with `&&` and publish `sbom.cdx.json` only
+after `jq` finds a CycloneDX document.
 
 ```bash
-rea inspect-go-binary /absolute/path/to/program --json > go-evidence.json
-cat > cyclonedx-view.json <<'JSON'
-{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
-JSON
-rea inspect-analysis-view cyclonedx-view.json --json | jq '.normalized_result.document' > sbom.cdx.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json &&
+  jq -e '.normalized_result.document | select(.bomFormat == "CycloneDX")' projection.json > sbom.tmp &&
+  mv sbom.tmp sbom.cdx.json
 ```
 
 See [CycloneDX dependencies](../guides/native/cyclonedx-view.md).
@@ -723,10 +734,12 @@ rea inspect-model-artifact /absolute/path/model.safetensors --hash full --json
 ```
 
 Default hashing reads only headers and leaves full-file identity unknown.
-`--hash full` streams the complete file for SHA-256. Both return typed metadata,
-original tensor declarations and derived totals. MCP summaries retain complete
-Evidence for filtered metadata, tensor and type-total pages; CLI compact delivery
-uses `--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
+`--hash full` streams the complete file for SHA-256. Both modes record typed metadata,
+original tensor declarations and derived totals. For a large tensor directory,
+`--detail complete` delivers all tensor rows inline regardless of hash mode.
+MCP summaries retain complete Evidence for filtered metadata, tensor and
+type-total pages. For a CLI summary and saved bundle, use
+`--detail summary --evidence_output FILE`. See [model files](../model-artifacts.md).
 
 Inspect Unity IL2CPP metadata names without Unity or a disassembler:
 
@@ -741,7 +754,9 @@ sections and SHA-256. With `--binary PATH` it also reads the matching
 links each method to its code address; `--generic-instances` adds generic
 method instances and `--ghidra-seeds PATH` then writes Ghidra function seeds. It does not decrypt metadata. MCP defaults to compact counts
 with retained Evidence; query indexed rows with filters, batch indices and
-selected fields. The CLI defaults to complete Evidence;
+selected fields. Large CLI results can exceed the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget).
+Use `--detail complete` for all decoded rows inline.
 `--detail summary --evidence_output FILE` exports the full result to a new file
 and returns a compact overview. See [IL2CPP metadata](../il2cpp-metadata.md).
 
@@ -1455,11 +1470,16 @@ File selectors remain available only on contracts that explicitly support them.
 Compare two artifact inventories with `compare-artifacts`. It takes the same
 `left` and `right` input as MCP `compare_artifacts`: complete Evidence, or an
 `evidence-file` source with an optional `evidence_id` that selects one record
-from a bundle. Relative paths resolve from the working directory:
+from a bundle. Relative paths resolve from the working directory.
+
+Use `--detail complete` when saving the inspections for comparison or clustering.
+Otherwise, an inventory over the [agent result budget](../reference/limits-and-recovery.md#agent-result-budget)
+can leave a summary in the redirected file. Neither command can use that file
+as a complete inventory.
 
 ```bash
-rea inspect-artifact old.zip --json > old.json
-rea inspect-artifact new.zip --json > new.json
+rea inspect-artifact old.zip --detail complete --json > old.json
+rea inspect-artifact new.zip --detail complete --json > new.json
 rea compare-artifacts '{"left":{"kind":"evidence-file","path":"old.json"},"right":{"kind":"evidence-file","path":"new.json"}}' --json
 ```
 
@@ -1880,14 +1900,23 @@ rea --version --json
 | `supported_runtime.satisfied`        | Whether this runtime is supported, judged as `rea doctor` judges it; Bun by its Node.js compatibility version. |
 
 The field names are stable. The report contains no paths, environment values,
-user or host names, and it starts no provider and reads no target. `--format`
-selects any CLI output format, such as `--format yaml`. JSON follows the usual
-rule: indented on a terminal, compact when piped or redirected. `--help` still
-takes precedence. With other output controls, `--version` keeps its existing
-behavior: valid controls such as `--filter-output` or `--full-output` print the
-plain version, and invalid combinations report the usual output-flag error,
-such as `UNSUPPORTED_OUTPUT_COMBINATION` for `--json` with `--token-limit`. Use
-`rea doctor` for provider and host readiness.
+user or host names, and it starts no provider and reads no target.
+
+For a version report, `--format` accepts `json`, `jsonl`, `yaml`, `md`, and `toon`.
+JSON is indented on a terminal and compact when piped or redirected. JSONL
+writes one record. CSV and TSV require a row collection, so
+`rea --version --format csv` and its TSV equivalent exit with status `1` and
+`UNSUPPORTED_OUTPUT_COMBINATION`. To get a tab-separated row with the package
+version, runtime version, and platform, pass the JSON report to `jq`:
+
+```bash
+rea --version --json | jq -r '[.version, .runtime.version, .platform] | @tsv'
+```
+
+`--help` takes precedence. Both `rea --version --json --filter-output version`
+and `rea --version --json --full-output` print the plain version.
+`rea --version --json --token-limit 5` returns
+`UNSUPPORTED_OUTPUT_COMBINATION`. Use `rea doctor` for provider and host readiness.
 
 ## Output and exit status
 
@@ -1978,9 +2007,18 @@ Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
 missing value fails with `MISSING_OUTPUT_VALUE` before the command runs.
-Malformed format values and token windows fail with `INVALID_OUTPUT_VALUE` in the
-selected structured format. Token limits and offsets must be nonnegative safe
-integers; zero selects an empty window. These checks run before command execution. `--json` is indented on a terminal and compact when piped or
+Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE`
+before command execution. These errors use YAML or JSONL when selected and
+JSON otherwise.
+
+For TOON and Markdown, token limits and offsets must be nonnegative safe
+integers. `--token-offset 0` starts at the beginning and returns the whole
+document if you omit the limit. `--token-limit 0` selects no tokens and
+still prints a truncation marker for a nonempty document. JSON, JSONL, YAML,
+CSV and TSV reject token windows with `UNSUPPORTED_OUTPUT_COMBINATION`, even
+for a zero offset. Use `--filter-output` or command pagination instead.
+
+`--json` is indented on a terminal and compact when piped or
 redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
@@ -2022,7 +2060,9 @@ fact; it does not mean complete coverage. The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
 Values are emitted as UTF-8 without Unicode normalization. Missing and `null`
-cells are empty; booleans and finite numbers use their ordinary text forms.
+cells are empty. In a single-column export, an empty cell is written as `""`
+so readers do not skip it as a blank line. Booleans and finite numbers use
+their ordinary text forms.
 String cells and headers that begin with spreadsheet formula syntax are refused
 with a structured error; unpaired surrogates in selected cells or headers are
 also refused. JSON retains those values unchanged.
@@ -2040,6 +2080,11 @@ retain their complete typed diagnostic projection even when the selector matches
 a field such as `code` or `message`, or names a missing field. `--full-output`
 controls whether the outer `{ok, error, meta}` envelope is included.
 Selected own JSON members, including `__proto__`, remain ordinary output data.
+A comma can be followed by spaces or tabs, as in `setting, source`. If the
+result already contains the exact key with that leading whitespace, that key
+takes precedence. For array results, an exact key in any record takes
+precedence for the entire selection. To request a literal leading space or
+tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;

@@ -20,7 +20,7 @@ function prefersMarkdown(accept) {
     }
     return 0;
   };
-  const markdown = quality(["text/markdown"]);
+  const markdown = quality(["text/markdown", "text/*", "*/*"]);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 

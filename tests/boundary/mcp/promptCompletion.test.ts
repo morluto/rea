@@ -20,7 +20,7 @@ import {
   createEvidence,
   evidenceSubjectInput,
 } from "../../../src/domain/evidence.js";
-import { artifactInventorySubject } from "../../../src/domain/artifactInventoryEvidence.js";
+import * as artifactInventoryEvidence from "../../../src/domain/artifactInventoryEvidence.js";
 import {
   artifactInspectionResultSchema,
   createArtifactInspection,
@@ -203,7 +203,7 @@ describe("guided prompt completion from investigation records", () => {
     for (const evidence of [
       ARTIFACT_COMPARISON_EXAMPLE.left,
       inspectionEvidence,
-      PROCESS_CAPTURE_REFERENCE,
+      structuredClone(PROCESS_CAPTURE_REFERENCE),
       invalidCapture,
       invalidInventory,
     ])
@@ -227,17 +227,22 @@ describe("guided prompt completion from investigation records", () => {
     onTestFinished(() => {
       parses.mockRestore();
     });
-    expect(await completion.complete("capture", "ev_")).toEqual([
-      PROCESS_CAPTURE_REFERENCE.evidence_id,
-    ]);
+    const id = PROCESS_CAPTURE_REFERENCE.evidence_id;
+    expect(await completion.complete("capture", "ev_")).toEqual([id]);
+    expect(await completion.complete("capture", id)).toEqual([id]);
+    expect(
+      await completion.complete("capture", invalidCapture.evidence_id),
+    ).toEqual([]);
     expect(parses).toHaveBeenCalledTimes(2);
     expect(parses).toHaveBeenCalledWith(invalidCapture);
-    expect(await completion.complete("manifest", "agm_")).toEqual([
+    expect(await completion.complete("manifest", "ＡＧＭ_")).toEqual([
       inventory.manifest.manifest_id,
     ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
+    expect(await completion.complete("occurrence", "ＯＣＣ_")).toEqual(
       inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
+    expect(await completion.complete("manifest", "agm_z")).toEqual([]);
+    expect(await completion.complete("occurrence", "occ_z")).toEqual([]);
     expect(await completion.complete("unknown", "unk_")).toEqual([
       unknown.value.unknown_id,
     ]);
@@ -267,7 +272,9 @@ describe("guided prompt completion from investigation records", () => {
     ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
-    expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);
+    expect(retained).toEqual(
+      session.evidenceInspectionRecords().records.map((row) => row.evidence_id),
+    );
     expect((await session.close()).ok).toBe(true);
     expect(await completion.complete("evidence", "ev_")).toEqual(retained);
     expect(await completion.complete("manifest", "agm_")).toEqual([
@@ -306,14 +313,27 @@ describe("guided prompt completion from retained records", () => {
       artifactInventoryResultSchema.parse(laterPage).occurrences.length,
     ).toBeGreaterThan(0);
 
-    expect(await completion.complete("manifest", "agm_")).toEqual([
-      completeInventory.manifest.manifest_id,
-    ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
-      completeInventory.occurrences
-        .map(({ occurrence_id }) => occurrence_id)
-        .sort(),
+    const parses = vi.spyOn(
+      artifactInventoryEvidence,
+      "parseArtifactInventoryEvidence",
     );
+    onTestFinished(() => {
+      parses.mockRestore();
+    });
+    const manifest = completeInventory.manifest.manifest_id;
+    const ids = completeInventory.occurrences
+      .map(({ occurrence_id }) => occurrence_id)
+      .sort();
+    expect(await completion.complete("manifest", "agm_")).toEqual([manifest]);
+    expect(await completion.complete("manifest", manifest)).toEqual([manifest]);
+    expect(await completion.complete("occurrence", "occ_")).toEqual(ids);
+    for (const id of ids) {
+      const exact = await completion.complete("occurrence", id.toUpperCase());
+      expect(exact).toEqual([id]);
+    }
+    expect(parses).toHaveBeenCalledTimes(2);
+    expect((await session.resetInvestigation()).ok).toBe(true);
+    expect(await completion.complete("occurrence", "")).toEqual([]);
 
     await session.close();
   });
@@ -340,21 +360,29 @@ describe("guided prompt completion from retained records", () => {
     },
   );
 
-  it("still completes a valid standalone inventory Evidence", async () => {
+  it("orders IDs across standalone inventories regardless of insertion order", async () => {
     const session = createTestBinarySession(() => client([]));
-    const inventoryEvidence = ARTIFACT_COMPARISON_EXAMPLE.left;
-    expect(session.recordEvidence(inventoryEvidence).ok).toBe(true);
+    const records = Object.values(ARTIFACT_COMPARISON_EXAMPLE);
     const completion = createPromptCompletionSource(session, session);
-    const inventory = artifactInventoryResultSchema.parse(
-      inventoryEvidence.normalized_result,
+    const inventories = records.map((record) =>
+      artifactInventoryResultSchema.parse(record.normalized_result),
+    );
+    const manifests = inventories.map(({ manifest }) => manifest.manifest_id);
+    const occurrences = inventories.flatMap((inventory) =>
+      inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
 
-    expect(await completion.complete("manifest", "agm_")).toEqual([
-      inventory.manifest.manifest_id,
-    ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
-      inventory.occurrences.map(({ occurrence_id }) => occurrence_id).sort(),
-    );
+    for (const order of [records, records.toReversed()]) {
+      for (const record of order)
+        expect(session.recordEvidence(record).ok).toBe(true);
+      expect(await completion.complete("manifest", "agm_")).toEqual(
+        manifests.toSorted(),
+      );
+      expect(await completion.complete("occurrence", "occ_")).toEqual(
+        occurrences.toSorted(),
+      );
+      expect((await session.resetInvestigation()).ok).toBe(true);
+    }
 
     await session.close();
   });
@@ -462,7 +490,7 @@ const createPagedInspectionEvidence = async (
   ]);
   const inventoryResult = await inventoryArtifact(path);
   const source = createEvidence(
-    artifactInventorySubject(path, inventoryResult),
+    artifactInventoryEvidence.artifactInventorySubject(path, inventoryResult),
     fixtureProvider,
     {
       operation: "inventory_artifact",

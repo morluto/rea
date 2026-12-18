@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -54,6 +54,100 @@ it("locates real JS and TS comments including inline blocks without interpreting
     code: 1,
     stderr: expect.stringContaining("new.mts:5:30: new inline"),
   });
+});
+
+it("checks YAML comments without reading action pins, quoted values or script bodies as prose", async () => {
+  const root = await fixture();
+  const path = join(root, "workflow.yml");
+  const clean = [
+    "steps:",
+    `  - uses: actions/checkout@${"a".repeat(40)} # v7.0.1`,
+    "  - name: '# text'",
+    "    run: |",
+    "      # shell data",
+    "      echo https://example.test/#part",
+  ].join("\r\n");
+  await writeFile(path, clean);
+  await expect(lint(root)).resolves.toMatchObject({ stderr: "" });
+  await writeFile(path, "# note\r\n" + clean.replace("run: |", "run: | # why"));
+  await workflowGit(root, ["add", "."]);
+  await writeFile(path, clean);
+  await expect(lint(root, "--staged", "HEAD")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /workflow\.yml:1:1: new standalone.*workflow\.yml:5:12: new inline/su,
+    ),
+  });
+});
+
+it("distinguishes Python and native comments from directives and literal data", async () => {
+  const root = await fixture();
+  const samples = {
+    "tool.py":
+      '#!/usr/bin/env python3\n# coding: utf-8\ns = """\n# value\n"""  # noqa: E123',
+    "script.py": "script = r'''\n# embedded data\n'''",
+    "main.c": '#include <stdio.h>\nconst char *s = "// data";',
+    "test.hpp": 'auto s = R"tag(/* data */)tag";',
+    "main.m": 'id s = @"// data";',
+    "Test.java": 'class Test { String s = "/* data */"; }',
+    "App.cs": 'string s = @"// data";',
+    "test.swift": 'let s = """\n// data\n"""',
+  };
+  for (const [name, source] of Object.entries(samples))
+    await writeFile(join(root, name), source + "\n");
+  await expect(lint(root)).resolves.toMatchObject({ stderr: "" });
+  for (const [name, source] of Object.entries(samples)) {
+    const note = name.endsWith(".py") ? "# why" : "// why";
+    await writeFile(join(root, name), source + "\n" + note + "\n");
+  }
+  await writeFile(join(root, "input.py"), "x = 1  # why\n");
+  await writeFile(
+    join(root, "input.cpp"),
+    "int n = /* unit\n label */ 1;\n  /** doc */\n",
+  );
+  await writeFile(join(root, "nested.swift"), "/* outer /* inner */ tail */\n");
+  await workflowGit(root, ["add", "."]);
+  await workflowGit(root, ["commit", "-qm", "record source comments"]);
+  const { stdout } = await lint(
+    root,
+    "--audit",
+    ...Object.keys(samples),
+    "input.py",
+    "input.cpp",
+    "nested.swift",
+  );
+  expect(stdout.trim().split("\n")).toEqual([
+    "App.cs:2:1: standalone",
+    "Test.java:2:1: standalone",
+    "input.cpp:1:9: inline",
+    "input.cpp:3:3: standalone",
+    "input.py:1:8: inline",
+    "main.c:3:1: standalone",
+    "main.m:2:1: standalone",
+    "nested.swift:1:1: standalone",
+    "script.py:4:1: standalone",
+    "test.hpp:2:1: standalone",
+    "test.swift:4:1: standalone",
+    "tool.py:6:1: standalone",
+  ]);
+});
+
+it("recognizes Ghidra category headers only on REA scripts", async () => {
+  const root = await fixture();
+  const bridge = "bridge/ghidra/ReaGhidraBridge.java";
+  const probe = "tests/conformance/ghidra/ReaDecodeProbe.java";
+  await mkdir(join(root, "bridge/ghidra"), { recursive: true });
+  await mkdir(join(root, "tests/conformance/ghidra"), { recursive: true });
+  await writeFile(join(root, bridge), "// @category REA\n// note\n");
+  await writeFile(join(root, probe), "//@category REA Verification\n");
+  await writeFile(join(root, "Other.java"), "// @category REA\n");
+  await workflowGit(root, ["add", "."]);
+  await workflowGit(root, ["commit", "-qm", "record script categories"]);
+  const { stdout } = await lint(root, "--audit", bridge, probe, "Other.java");
+  expect(stdout.trim().split("\n")).toEqual([
+    "Other.java:1:1: standalone",
+    `${bridge}:2:1: standalone`,
+  ]);
 });
 
 it("allows deletion and renaming but catches replacements and extra copies against a PR base", async () => {

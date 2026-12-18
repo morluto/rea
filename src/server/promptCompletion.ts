@@ -1,10 +1,9 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { z } from "zod";
 
-import {
-  compareUtf16Strings,
-  uniqueSorted,
-} from "../domain/canonicalOrdering.js";
+import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import type { Evidence } from "../domain/evidence.js";
+import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import {
@@ -47,6 +46,8 @@ export const createPromptCompletionSource = (
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
       return session?.listUnresolvedUnknownIds(prefix) ?? [];
+    if (kind === "manifest" || kind === "occurrence")
+      return inventoryCandidates(kind, session, prefix);
     const candidates = await completionCandidates(
       kind,
       analysis,
@@ -63,7 +64,7 @@ export const createPromptCompletionSource = (
 });
 
 const completionCandidates = async (
-  kind: Exclude<PromptCompletionKind, "evidence" | "capture" | "unknown">,
+  kind: "document" | "procedure" | "provider",
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
   context: CompletionContext | undefined,
@@ -79,9 +80,6 @@ const completionCandidates = async (
       );
     case "provider":
       return providerCandidates(session);
-    case "manifest":
-    case "occurrence":
-      return inventoryCandidates(kind, session);
   }
 };
 
@@ -170,6 +168,15 @@ const providerCandidates = async (
   return ["auto", ...candidates];
 };
 
+const retainedCompletion = <Value>(read: (record: Evidence) => Value) => {
+  const cached = cachedImmutableJsonIndex(read);
+  return (record: Evidence) => cached(record) ?? read(record);
+};
+
+const isValidCapture = retainedCompletion(
+  (record) => parseProcessCaptureEvidence(record).ok,
+);
+
 const evidenceIdCandidates = (
   kind: "evidence" | "capture",
   session: BinarySessionPort | undefined,
@@ -183,42 +190,51 @@ const evidenceIdCandidates = (
     if (kind === "capture" && !matchesProcessCaptureWorkflow(record)) continue;
     if (
       record.evidence_id.startsWith(prefix) &&
-      (kind === "evidence" || parseProcessCaptureEvidence(record).ok)
+      (kind === "evidence" || isValidCapture(record))
     )
       matches.push(record.evidence_id);
   }
-  return matches.sort(compareUtf16Strings);
+  return matches.sort();
 };
 
 const inventoryCandidates = (
   kind: "manifest" | "occurrence",
   session: BinarySessionPort | undefined,
+  prefix: string,
 ): readonly string[] => {
   if (session === undefined) return [];
-  const candidates: string[] = [];
-  for (const evidence of session.recordsForAnalysis())
+  const matches = new Set<string>();
+  const readIds = inventoryIds[kind];
+  for (const evidence of session.recordsForAnalysis()) {
     if (
-      evidence.operation === "inventory_artifact" ||
-      evidence.operation === "inspect_artifact"
+      evidence.operation !== "inventory_artifact" &&
+      evidence.operation !== "inspect_artifact"
     )
-      for (const value of artifactInventoryValues(kind, evidence))
-        candidates.push(value);
-  return candidates;
+      continue;
+    for (const id of readIds(evidence))
+      if (id.startsWith(prefix)) matches.add(id);
+  }
+  return [...matches].sort();
 };
 
-const artifactInventoryValues = (
-  kind: "manifest" | "occurrence",
-  evidence: unknown,
-): readonly string[] => {
-  try {
-    const { inventory } = parseArtifactInventoryEvidence(evidence);
-    return kind === "manifest"
-      ? [inventory.manifest.manifest_id]
-      : inventory.occurrences.map(({ occurrence_id: id }) => id);
-  } catch (cause: unknown) {
-    if (cause instanceof EvidenceIntegrityError) return [];
-    throw cause;
-  }
+const inventoryIdReader = (kind: "manifest" | "occurrence") => {
+  const read = (evidence: Evidence): readonly string[] => {
+    try {
+      const { inventory } = parseArtifactInventoryEvidence(evidence);
+      return kind === "manifest"
+        ? [inventory.manifest.manifest_id]
+        : inventory.occurrences.map(({ occurrence_id: id }) => id);
+    } catch (cause: unknown) {
+      if (cause instanceof EvidenceIntegrityError) return [];
+      throw cause;
+    }
+  };
+  return retainedCompletion(read);
+};
+
+const inventoryIds = {
+  manifest: inventoryIdReader("manifest"),
+  occurrence: inventoryIdReader("occurrence"),
 };
 
 const normalize = (value: string): string =>

@@ -42,6 +42,9 @@ Ghidra's `native_api.parameter_list` says where `parameters` came from and
 whether the function takes variable arguments. `basis: "signature"` means a
 stored, non-default signature fixes those parameters; `basis: "recovered"`
 means the decompiler inferred them from uses and may have missed some.
+When a recovered list is empty, check how callers set up arguments before the
+call. For example, a stripped RV32 function can have an empty recovered list
+even when its caller loads three arguments into `a0`, `a1` and `a2`.
 `variadic: true` records a variadic prototype. With a signature basis, variable
 arguments follow the listed fixed parameters. With a recovered basis, fixed
 parameters may also be missing, so their count stays unknown. No storage is
@@ -83,9 +86,11 @@ original selection, text availability and length without the body. Use
 `view: {kind: "native", facet: "pseudocode", offset: 0, limit: 20000}`;
 follow `coverage.next_offset` for later pages. Offsets and limits count UTF-16
 code units, not lines or tokens. Pages reuse the same observation without
-repeating decompilation. Null and empty text remain distinct. Omitted or
-`complete` detail preserves full inline delivery. Summary delivery requires a
-retaining session and does not reduce the work or memory of decompilation.
+repeating decompilation. Null and empty text remain distinct. With `detail`
+omitted, `procedure_pseudo_code` returns complete Evidence inline when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Summary delivery requires a retaining
+session and does not reduce the work or memory of decompilation.
 
 ## Exact CLI selectors
 
@@ -153,7 +158,10 @@ execution. A 1 MiB projection allowance, also used by other bounded analysis vie
 shorten a requested page; `byte_limited: true` and `coverage.next_offset` identify the
 continuation. A single row or summary that cannot fit returns a resource error;
 retrieve or export the complete parent Evidence. This allowance has no runtime
-override. Omit detail to receive the complete observation inline.
+override. With `detail` omitted, `procedure_references` returns complete Evidence
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise.
 
 For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
@@ -283,8 +291,14 @@ under the current profile. Other providers may omit the classification
 evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
-non-call outcomes from static call references. It does not establish runtime
-execution or classify Objective-C/Swift/vtable/closure mechanisms from names.
+non-call outcomes from static call references. A `direct` result describes
+the provider's classification of the transfer. To check the instruction
+itself, run `rea inspect-native-instruction` or MCP `inspect_native_instruction`
+at the same address. For a decoded instruction, compare `bytes` and `mnemonic`
+with the typed references and `flow.classification_evidence` when available.
+An `unavailable` result leaves the question open. Neither tool establishes
+runtime execution or identifies Objective-C, Swift, vtable or closure
+mechanisms from names.
 
 `batch_decompile` keeps each caller-selected symbol or address in `items[].address`.
 The separate `procedure` field reports the canonical entry and the provider's

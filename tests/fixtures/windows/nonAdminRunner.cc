@@ -1,5 +1,3 @@
-// Test-only launcher: reuse a non-elevated shell token belonging to the current user.
-// No accounts, host policies, profiles, or caller privileges are changed.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <sddl.h>

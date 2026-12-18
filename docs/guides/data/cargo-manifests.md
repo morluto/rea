@@ -17,13 +17,15 @@ This version deliberately stops at a single manifest:
 - Target conditions such as `cfg(windows)` are recorded verbatim and are not
   evaluated for the current host.
 
-Anything the manifest does not state is absent rather than inferred: a
-dependency with no version, `path`, `git` or `workspace` source is reported as
-an `invalid-dependency-declaration` diagnostic instead of a synthesized package.
+If a dependency table specifies no version, `path`, `git` or `workspace` source,
+REA reports `invalid-dependency-declaration` and skips that dependency.
 
 ## Declaration shape
 
-Each dependency keeps the manifest text that produced it:
+The inventory includes defaults. For example, `serde = "1"` yields
+`default_features: true`, `optional: false` and `registry: null`. For
+`serde = { workspace = true }`, the `default_features` key is still present
+with a value of `null` because REA does not resolve workspace inheritance.
 
 | fact               | meaning                                                                                                                       |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -32,11 +34,17 @@ Each dependency keeps the manifest text that produced it:
 | `name` / `alias`   | package name and the manifest key when it was renamed                                                                         |
 | `source`           | `registry`, `git`, `path`, `workspace` or `unknown`                                                                           |
 | `source_detail`    | path, Git URL with `rev`/`tag`/`branch`, or the registry name                                                                 |
-| `registry`         | the alternate registry named beside any source, else absent                                                                   |
-| `default_features` | `true`/`false` when stated; absent for a `workspace = true` entry whose setting lives in a manifest this reader does not open |
+| `registry`         | the alternate registry named beside any source, or `null`                                                                     |
+| `optional`         | `true` only for an explicit `optional = true`, otherwise `false`                                                              |
+| `default_features` | the declared boolean, or `null` when invalid or unsupported. When omitted, `null` for `workspace = true` and `true` otherwise |
 | `declared_by`      | `package` or `workspace`                                                                                                      |
 | `target`           | the `cfg(...)` or target triple from the containing table                                                                     |
 | `source_pointer`   | JSON Pointer into the parsed manifest                                                                                         |
+
+[Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
+allows a member to inherit a dependency with `workspace = true, optional = true`,
+but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
+the declaration and reports `invalid-dependency-declaration` at its source pointer.
 
 For editions through 2021, the legacy `[project]` table also declares a package.
 The source pointer stays `/project`. If both tables appear, `[package]` takes
@@ -48,6 +56,13 @@ A package setting that is present but is neither a string nor a
 diagnostic and kept as absent, so a malformed `edition` never silently becomes a
 pre-2024 default: edition-dependent interpretation such as `default_features`
 stays unknown while that diagnostic is present.
+
+For [edition 2024 or later](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-table-key-names.html),
+Cargo rejects `dev_dependencies` and `build_dependencies`, including in
+target-specific tables. REA keeps the declarations and records an
+`invalid-dependency-table` diagnostic at the original table's pointer.
+Earlier editions can still use the underscore spellings; an inherited or
+unknown package edition does not establish that the spelling is invalid.
 
 `source_coverage` states what was not examined (`lockfile`, `resolution`,
 `workspace_member_manifests`) and its `status` is `partial` whenever a

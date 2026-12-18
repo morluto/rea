@@ -2,8 +2,13 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateAttemptJobPages } from "./job-timings.mjs";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { sameGitHubRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  sameGitHubRepository,
+} from "./github-api.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -35,18 +40,25 @@ function findTimingRuns({
     : null;
   if (!profile) return EMPTY_SELECTION;
   const deadline = Date.now() + 20_000;
+  let rateLimited = false;
   const api = (...arguments_) => {
+    if (rateLimited) throw new Error("github_api_rate_limited");
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       throw new Error("Timing history lookup budget exhausted");
-    return JSON.parse(
-      execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
-        encoding: "utf8",
-        timeout: Math.min(10_000, remaining),
-        maxBuffer: 4 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
-    );
+    try {
+      return JSON.parse(
+        execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
+          encoding: "utf8",
+          timeout: Math.min(10_000, remaining),
+          maxBuffer: 4 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      );
+    } catch (cause) {
+      rateLimited = isGhRateLimitError(cause);
+      throw cause;
+    }
   };
   const { artifactName, events, limit } = profile;
   const { artifacts } = api(
@@ -93,6 +105,54 @@ function findTimingRuns({
   return runIds.length ? { runIds, artifactName } : EMPTY_SELECTION;
 }
 
+function publishedInAttempt(api, repository, run, artifact) {
+  if (!isGitHubId(run.run_attempt)) return false;
+  let jobs;
+  try {
+    const pages = api(
+      `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`,
+      "-F",
+      "per_page=100",
+      "--paginate",
+      "--slurp",
+    );
+    jobs = validateAttemptJobPages(
+      pages,
+      { runId: run.id, runAttempt: run.run_attempt },
+      { requireTotalCount: true, requireJobIds: true },
+    );
+  } catch {
+    return false;
+  }
+
+  const producers = jobs.filter((job) => job?.name === "Portable tests");
+  if (producers.length !== 1) return false;
+  const [producer] = producers;
+  if (
+    producer.head_sha !== run.head_sha ||
+    producer.status !== "completed" ||
+    producer.conclusion !== "success" ||
+    !Array.isArray(producer.steps)
+  )
+    return false;
+
+  const uploads = producer.steps.filter(
+    (step) => step?.name === "Publish successful timing history",
+  );
+  if (uploads.length !== 1 || uploads[0].conclusion !== "success") return false;
+  const upload = uploads[0];
+  const created = parseGitHubTimestamp(artifact.created_at);
+  return (
+    created >= parseGitHubTimestamp(upload.started_at) &&
+    created <= parseGitHubTimestamp(upload.completed_at) &&
+    producer.steps.some(
+      (step) =>
+        step?.name === "Require successful test shards" &&
+        step.conclusion === "success",
+    )
+  );
+}
+
 function verifyTimingRuns({
   api,
   candidates,
@@ -103,16 +163,20 @@ function verifyTimingRuns({
   repository,
 }) {
   const accepts = (run, artifact) => {
-    return (
+    const sameSource =
       isRecent(run?.created_at, now, MAX_AGE_MS) &&
       run.id === artifact.workflow_run.id &&
       run.head_sha === artifact.workflow_run.head_sha &&
       run.status === "completed" &&
-      run.conclusion === "success" &&
       run.workflowPath?.file === ".github/workflows/ci.yml" &&
       events.includes(run.event) &&
       run.head_branch === branch &&
-      sameGitHubRepository(run.head_repository?.full_name, repository)
+      sameGitHubRepository(run.head_repository?.full_name, repository);
+    if (!sameSource) return false;
+    if (run.conclusion === "success") return true;
+    return (
+      ["failure", "cancelled", "timed_out"].includes(run.conclusion) &&
+      publishedInAttempt(api, repository, run, artifact)
     );
   };
   const accepted = new Set();

@@ -1,20 +1,22 @@
 """Check website references, search metadata and the sole production publisher."""
 
+from functools import cache
+from os import SEEK_END
 from pathlib import Path
 import json
 import re
-import struct
 import sys
 import unicodedata
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, ranked_contributors, social_image_path, sync_pages
+from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
 
 LEGACY_ORIGIN = "morluto.github.io"
+PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 SITE_TEXT_URL = re.compile(
     r"https?://(?:rea\.tools|morluto\.github\.io)/[^\s<>\"'`]+", re.IGNORECASE
 )
@@ -74,6 +76,7 @@ def check_repository_links(root):
     """Check local links in website Markdown and current-repository source links."""
     root = root.resolve()
     errors = []
+    ids_for = cache(markdown_ids)
     sources = {}
     for path in authored_markdown(root):
         sources[path] = list(markdown_references(path.read_text(encoding="utf-8")))
@@ -95,7 +98,7 @@ def check_repository_links(root):
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif target.suffix == ".md" and url.fragment and unquote(url.fragment) not in markdown_ids(target):
+            elif target.suffix.lower() == ".md" and url.fragment and target.is_file() and unquote(url.fragment) not in ids_for(target):
                 errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
@@ -129,24 +132,19 @@ class HtmlReferences(HeadTitleParser):
             self.h1_count += 1
         super().handle_starttag(tag, attrs)
         if self.in_head:
-            if tag == "link" and attributes.get("rel") == "alternate" and attributes.get("hreflang"):
+            relations = link_relations(attributes) if tag == "link" else []
+            if "alternate" in relations and attributes.get("hreflang"):
                 language = attributes["hreflang"]
                 if language in self.alternates:
                     self.duplicate_ids.append("hreflang:" + language)
                 self.alternates[language] = attributes.get("href") or ""
-            if (
-                tag == "link"
-                and "canonical" in (attributes.get("rel") or "").lower().split()
-            ):
+            if "canonical" in relations:
                 self.canonicals.append(attributes.get("href") or "")
             if tag == "meta":
-                for attribute, collection in (
-                    ("name", self.meta),
-                    ("property", self.properties),
-                ):
-                    key = attributes.get(attribute)
+                name, property_key = head_meta_keys(attributes)
+                for key, collection in ((name, self.meta), (property_key, self.properties)):
                     if key:
-                        collection.setdefault(key.lower(), []).append(
+                        collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
         identifier = attributes.get("id")
@@ -176,6 +174,7 @@ class HtmlReferences(HeadTitleParser):
 def check_search_metadata(site, pages):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
+    resolve_target = cache(Path.resolve)
     indexable = set()
     titles = set()
     previews = {"assets/rea-social-card.png"}
@@ -264,7 +263,7 @@ def check_search_metadata(site, pages):
                 if parsed.scheme != "https" or parsed.netloc != "rea.tools":
                     errors.append(f"{label}: hreflang needs absolute rea.tools URLs")
                     continue
-                target_path = (site / unquote(parsed.path).lstrip("/")).resolve()
+                target_path = resolve_target(site / unquote(parsed.path).lstrip("/"))
                 if target_path.is_dir():
                     target_path /= "index.html"
                 other = pages.get(target_path)
@@ -276,6 +275,11 @@ def check_search_metadata(site, pages):
     sitemap_path = site / "sitemap.xml"
     try:
         sitemap = ET.parse(sitemap_path).getroot()
+    except (OSError, ET.ParseError, LookupError, ValueError) as error:
+        errors.append(
+            f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
+        )
+    else:
         namespace = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
         urls = [entry.findtext(f"{namespace}loc") for entry in sitemap]
         if sitemap.tag != f"{namespace}urlset" or any(
@@ -292,10 +296,6 @@ def check_search_metadata(site, pages):
             errors.append(
                 "sitemap.xml: keep entries to loc; do not invent lastmod or add priority/changefreq"
             )
-    except (OSError, ET.ParseError) as error:
-        errors.append(
-            f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
-        )
 
     robots_path = site / "robots.txt"
     if not robots_path.is_file():
@@ -319,19 +319,30 @@ def check_search_metadata(site, pages):
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    preview_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1200, 630)
+    from PIL import Image
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
-        elif not image.read_bytes().startswith(preview_header):
-            errors.append("Social preview must be a 1200 × 630 PNG")
+            continue
+        try:
+            with image.open("rb") as stream, Image.open(stream, formats=["PNG"]) as card:
+                if card.size != (1200, 630):
+                    errors.append(f"Social preview must be a 1200 × 630 PNG: {preview}")
+                    continue
+                card.verify()
+                stream.seek(-len(PNG_END_CHUNK), SEEK_END)
+                if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
+                    errors.append(f"Social preview PNG has an invalid end chunk: {preview}")
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+            errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
 
 
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
+    resolve_absolute = cache(Path.resolve)
     pages = {}
     errors = []
     references = 0
@@ -344,6 +355,7 @@ def check_site(site):
 
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
+        resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for identifier in page.copy_targets:
@@ -355,20 +367,23 @@ def check_site(site):
                 if url.scheme != "https" or url.netloc != "rea.tools":
                     errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
                     continue
-                target = (site / unquote(url.path).lstrip("/")).resolve()
+                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
             elif url.scheme or url.netloc:
                 continue
             elif url.path.startswith("/"):
                 errors.append(f"{label}: use a relative site reference: {reference}")
                 continue
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
             references += 1
             if not target.is_relative_to(site):
                 errors.append(f"{label}: reference leaves the website: {reference}")
                 continue
             if target.is_dir():
                 target /= "index.html"
+            elif url.path.endswith("/"):
+                errors.append(f"{label}: missing local target: {reference}")
+                continue
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
             elif (
@@ -381,7 +396,7 @@ def check_site(site):
     for path in sorted(site.rglob("*.svg")):
         try:
             ET.parse(path)
-        except ET.ParseError as error:
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
     indexable, metadata_errors = check_search_metadata(site, pages)
     errors.extend(metadata_errors)
@@ -430,11 +445,18 @@ def check_example_archive(site):
                 return [
                     "Notes example ZIP must contain exactly the six files in notes-example/."
                 ]
-            return [
-                f"Notes example ZIP has stale source: {name}"
-                for name, original in expected.items()
-                if archive.read(name) != original.read_bytes()
-            ]
+            errors = []
+            for name, original in expected.items():
+                try:
+                    archived = archive.read(name)
+                except (BadZipFile, RuntimeError) as error:
+                    archived = None
+                    errors.append(f"Notes example ZIP cannot be read: {error}")
+                if not original.is_file():
+                    errors.append(f"Notes example ZIP has missing source: {name}")
+                elif archived is not None and archived != original.read_bytes():
+                    errors.append(f"Notes example ZIP has stale source: {name}")
+            return errors
     except (BadZipFile, RuntimeError) as error:
         return [f"Notes example ZIP cannot be read: {error}"]
 

@@ -3,39 +3,72 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
+const origin = "https://rea.tools";
+
+async function openShowcase(browser, route = "/") {
+  const page = await browser.newPage({
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 900 },
+  });
+  const files = new Map([
+    [route, route.slice(1) + "index.html"],
+    ["/assets/home.js", "assets/home.js"],
+    ["/assets/i18n.js", "assets/i18n.js"],
+    ["/assets/styles.css", "assets/styles.css"],
+  ]);
+  await page.route("**/*", (request) => {
+    const url = new URL(request.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? request.fulfill({
+          path: fileURLToPath(new URL("_site/" + file, import.meta.url)),
+        })
+      : request.abort();
+  });
+  await page.goto(origin + route);
+  return page;
+}
+
+async function setMotion(page, reducedMotion) {
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    delete root.dataset.testReducedMotion;
+    matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
+      "change",
+      ({ matches }) => {
+        root.dataset.testReducedMotion = String(matches);
+      },
+      { once: true },
+    );
+  });
+  await page.emulateMedia({ reducedMotion });
+  await page.waitForFunction(
+    (expected) =>
+      document.documentElement.dataset.testReducedMotion === expected,
+    String(reducedMotion === "reduce"),
+  );
+}
+
+const progressAnimations = (page) =>
+  page
+    .locator(".showcase-progress")
+    .evaluate((element) =>
+      element.getAnimations().map((animation) => animation.playState),
+    );
+
 await test("showcase arrow keys move visually left and right in each edition", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const origin = "https://rea.tools";
   for (const [route, right, left] of [
     ["/", "aegis", "hero"],
     ["/ar/", "hero", "aegis"],
     ["/fa/", "hero", "aegis"],
   ]) {
     await t.test(route, async (t) => {
-      const page = await browser.newPage({
-        reducedMotion: "reduce",
-        viewport: { width: 1440, height: 900 },
-      });
+      const page = await openShowcase(browser, route);
       t.after(() => page.close());
-      const files = new Map([
-        [route, route.slice(1) + "index.html"],
-        ["/assets/home.js", "assets/home.js"],
-        ["/assets/i18n.js", "assets/i18n.js"],
-        ["/assets/styles.css", "assets/styles.css"],
-      ]);
-      await page.route("**/*", (request) => {
-        const url = new URL(request.request().url());
-        const file = url.origin === origin && files.get(url.pathname);
-        return file
-          ? request.fulfill({
-              path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
-            })
-          : request.abort();
-      });
-      await page.goto(origin + route);
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
@@ -60,4 +93,54 @@ await test("showcase arrow keys move visually left and right in each edition", a
       }
     });
   }
+});
+
+await test("showcase follows reduced motion changes after loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  assert.deepEqual(await progressAnimations(page), []);
+  await setMotion(page, "no-preference");
+  assert.deepEqual(await progressAnimations(page), ["running"]);
+  const initial = await page
+    .locator('[role="tab"][aria-selected="true"]')
+    .getAttribute("id");
+  const next = await page.locator('[role="tab"]').nth(1).getAttribute("id");
+  await page
+    .locator(".showcase-progress")
+    .evaluate((element) => element.getAnimations()[0].finish());
+  await page.waitForFunction(
+    (id) =>
+      document.getElementById(id).getAttribute("aria-selected") === "true",
+    next,
+  );
+  assert.notEqual(next, initial);
+  await setMotion(page, "reduce");
+  assert.deepEqual(await progressAnimations(page), []);
+
+  await t.test("focus keeps rotation stopped", async (t) => {
+    const focused = await openShowcase(browser);
+    t.after(() => focused.close());
+    const tab = focused.locator("#showcase-tab-hero");
+    await tab.focus();
+    await setMotion(focused, "no-preference");
+    assert.deepEqual(await progressAnimations(focused), []);
+    await tab.blur();
+    await setMotion(focused, "reduce");
+    await setMotion(focused, "no-preference");
+    assert.deepEqual(await progressAnimations(focused), []);
+  });
+
+  await t.test("hover pauses rotation until the pointer leaves", async (t) => {
+    const hovered = await openShowcase(browser);
+    t.after(() => hovered.close());
+    await hovered.locator('[role="tablist"]').hover();
+    await setMotion(hovered, "no-preference");
+    assert.deepEqual(await progressAnimations(hovered), ["paused"]);
+    await hovered.mouse.move(0, 0);
+    assert.deepEqual(await progressAnimations(hovered), ["running"]);
+  });
 });

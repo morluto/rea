@@ -46,6 +46,22 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_section_payload_ignores_body_examples_in_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            script = '<script>const example = "</body>";</script>'
+            page.write_text('<html><head>' + script + '</head>\n<body><main><h1>Demo</h1>'
+                            '<section class="article-section" id="a"><h2>A</h2><p>Text</p></section>'
+                            '</main></BODY></html>')
+            prepare_markdown(site)
+            output = page.read_text()
+            self.assertIn(script, output)
+            body = BeautifulSoup(output, "html.parser").body
+            payload = body.find(id="section-markdown")
+            self.assertIn("Text", json.loads(payload.string)["a"])
+
     def test_copyable_sections_preserve_code_and_link_to_the_localized_source(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -70,6 +86,7 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn("- One\n", first)
             self.assertIn("- Two", first)
             self.assertIn("````\n  example\n```\n</script>\n````", first)
+            self.assertIn("````\n  example\n```\n</script>\n````", page.with_suffix(".md").read_text())
             self.assertTrue(first.endswith("https://rea.tools/fr/guides/example/#a%2Fb"))
             for excluded in ("Copy", "Variant", "Menu", "Fin"):
                 self.assertNotIn(excluded, first)
@@ -109,6 +126,35 @@ class AgentPublishingChecks(unittest.TestCase):
                 prepare_discovery(root, site)
             self.assertFalse((site / ".well-known").exists())
 
+    def test_guide_index_terms_survive_inline_markup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "guides/example/index.html"
+            path.parent.mkdir(parents=True)
+            path.write_text('<html><head></head><body><main><h1>Web<em>Assembly</em><br />guide</h1>'
+                            '<section id="file"><h2>Read  <code>foo</code>.js<br />before editing</h2></section>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "WebAssembly guide")
+            self.assertEqual(guide["sections"], [["Read foo.js before editing", "file"]])
+
+    def test_search_skips_hidden_headings_and_sections_but_keeps_disclosures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/a/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><h1 hidden>Old</h1><h1>Guide</h1>'
+                            '<section hidden id="old"><h2>Old</h2></section>'
+                            '<div hidden><section id="nested"><h2>Nested</h2></section></div>'
+                            '<section id="draft"><h2 hidden>Draft</h2></section>'
+                            '<details><summary>More</summary><section id="more"><h2>More</h2></section></details>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            guide = json.loads((site / "guide-search.json").read_text())[0]
+            self.assertEqual(guide["title"], "Guide")
+            self.assertEqual(guide["sections"], [["More", "more"]])
+
     def test_guide_index_uses_only_published_headings_in_each_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -132,6 +178,24 @@ class AgentPublishingChecks(unittest.TestCase):
             ])
             self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
             self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
+
+    def test_markdown_destinations_survive_commonmark_parsing(self):
+        from website_references import markdown_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="links">'
+                            '<h2>Links</h2><a href="read me).html?q=a%20b#part">Read</a>'
+                            '<img src="chart (1.png" alt="Chart"></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["links"]):
+                self.assertEqual(list(markdown_references(content)), [
+                    "https://rea.tools/guides/demo/read%20me).html?q=a%20b#part",
+                    "https://rea.tools/guides/demo/chart%20(1.png",
+                ])
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:

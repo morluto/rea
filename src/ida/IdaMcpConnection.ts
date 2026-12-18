@@ -57,6 +57,7 @@ import {
   AnalysisProtocolError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
@@ -359,12 +360,12 @@ const readBoundedResponseText = async (
   const subscription = signal && addAbortListener(signal, cancel);
   try {
     for (;;) {
-      if (signal?.aborted) {
+      if (signal != null && isAborted(signal)) {
         cancel();
         throw signal.reason;
       }
       const { done, value } = await reader.read();
-      if (signal?.aborted) throw signal.reason;
+      if (signal != null && isAborted(signal)) throw signal.reason;
       if (done) return Buffer.concat(chunks, total).toString("utf8");
       total += value.byteLength;
       if (total > IDA_DIAGNOSTIC_SOURCE_BYTES) {
@@ -406,7 +407,10 @@ const diagnosticFetch =
     acquisitions.retain(owner);
     try {
       const acquired = await fetch(input, init);
-      if (init?.signal?.aborted || (beganBeforeStop && stopped())) {
+      if (
+        isAborted(init?.signal ?? undefined) ||
+        (beganBeforeStop && stopped())
+      ) {
         if (acquired.body !== null)
           responses.cancel(() => acquired.body!.cancel());
         throw (
@@ -514,7 +518,7 @@ export const createIdaMcpConnection = (
     );
     const abort = () => controller.abort(cancellation);
     let subscription: Disposable | undefined;
-    if (signal.aborted) abort();
+    if (isAborted(signal)) abort();
     else subscription = addAbortListener(signal, abort);
     try {
       return await request(controller.signal);

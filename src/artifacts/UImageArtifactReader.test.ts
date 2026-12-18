@@ -100,6 +100,19 @@ it("rejects a bad magic and a bad header CRC", () => {
     expect(parsed.error.message).toContain("header CRC32 mismatch");
 });
 
+it("reports a short uImage header as truncated with its extent", () => {
+  const parsed = parseUImageHeaderFields(buildUImage().subarray(0, 12));
+  expect(parsed).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "UImageTruncatedFailure",
+      availableBytes: 12,
+      requiredBytes: UIMAGE_HEADER_SIZE,
+      message: "uImage header is truncated: 12 bytes, expected 64",
+    },
+  });
+});
+
 it("splits a multi-image size table and rejects malformed tables", () => {
   const parts = [Buffer.from("aaa"), Buffer.from("bbbbb")];
   const payload = buildMultiPayload(parts);

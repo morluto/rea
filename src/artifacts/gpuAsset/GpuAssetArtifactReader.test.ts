@@ -57,6 +57,31 @@ describe("GPU asset recognition", () => {
   });
 });
 
+describe("GPU asset header truncation", () => {
+  it.each([
+    ["dds", 127, 128, 4, ddsBc7Fixture(0)],
+    ["dds", 147, 148, 128, ddsBc7Fixture(0)],
+    ["ktx", 63, 64, 0, ktxFixture()],
+    ["ktx2", 79, 80, 0, ktx2Fixture()],
+    ["ktx2", 103, 104, 80, ktx2Fixture()],
+    ["glb", 11, 12, 0, glbFixture()],
+  ] as const)(
+    "reports %s cut off at byte %i",
+    async (format, availableBytes, requiredBytes, offset, bytes) => {
+      await expect(
+        read(format, bytes.subarray(0, availableBytes)),
+      ).rejects.toMatchObject({
+        parseFailure: {
+          kind: "truncated",
+          format,
+          offset,
+          extent: { availableBytes, requiredBytes },
+        },
+      });
+    },
+  );
+});
+
 describe("DDS headers", () => {
   it.each([
     ["BC4S", 8],
@@ -104,6 +129,7 @@ describe("DDS headers", () => {
     [85, 2],
     [86, 2],
     [115, 2],
+    [191, 2],
     [60, 1],
     [65, 1],
   ] as const)(
@@ -126,6 +152,9 @@ describe("DDS headers", () => {
           payload_bytes: payload.length,
           extent_check: extent,
         });
+        expect(result.coverage[0]?.status).toBe(
+          difference === 0 ? "complete" : "unknown",
+        );
       }
     },
   );

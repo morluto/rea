@@ -227,7 +227,8 @@ function normalizeJob(job) {
   const startedStatus = ["in_progress", "completed"].includes(job.status);
   const unassigned =
     startedStatus &&
-    job.runner_id === 0 &&
+    (job.runner_id === 0 ||
+      (job.runner_id === null && job.conclusion === "cancelled")) &&
     !job.runner_name &&
     steps.length === 0;
   const unmeasured =
@@ -252,6 +253,7 @@ function normalizeJob(job) {
     name: job.name,
     workflowName: stringOrNull(job.workflow_name),
     runnerId: Number.isSafeInteger(job.runner_id) ? job.runner_id : null,
+    runnerStartUnobserved: unassigned,
     status: job.status,
     conclusion: stringOrNull(job.conclusion),
     createdAt: stringOrNull(job.created_at),
