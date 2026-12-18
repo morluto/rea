@@ -347,7 +347,6 @@ export function traceAffectedTests({ files, snapshot }) {
   const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
     for (let scanned = 0; scanned < reached.size;) {
-      // Every remaining helper has already been checked against the older names.
       const namedReached = [...reached].slice(scanned).filter(isNamedTarget);
       scanned = reached.size;
       for (const helper of helpers) {
