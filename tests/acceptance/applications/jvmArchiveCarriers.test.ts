@@ -596,6 +596,11 @@ cliTest.skipIf(realArchives === undefined)(
       "app.war",
       await readFile(fixture("app.war")),
     );
+    await extract(
+      war,
+      "WEB-INF/classes/example/Version.class",
+      await readFile(fixture("8.class")),
+    );
     const nested = await extract(war, "WEB-INF/lib/library.jar", library);
     for (const release of [8, 11, 17, 21]) {
       const entry = await readFile(fixture(String(release) + ".entry"), "utf8");

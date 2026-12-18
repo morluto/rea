@@ -25,9 +25,7 @@ public class ArchiveFixture {
                     "-proc:none", "--release", version, "-d", classes.toString(), source.toString());
                 if (status != 0) throw new IllegalStateException("javac failed for " + release);
                 String prefix = release == 8 ? "" : "META-INF/versions/" + release + "/";
-                jar.putNextEntry(new JarEntry(prefix + ENTRY));
-                Files.copy(classes.resolve(ENTRY), jar);
-                jar.closeEntry();
+                add(jar, prefix + ENTRY, classes.resolve(ENTRY));
             }
         }
 
@@ -42,14 +40,22 @@ public class ArchiveFixture {
         }
         pack(root.resolve("desktop.jar"), "lib/library.jar", library);
         Path war = root.resolve("app.war");
-        pack(war, "WEB-INF/lib/library.jar", library);
+        try (var jar = new JarOutputStream(Files.newOutputStream(war))) {
+            add(jar, "WEB-INF/classes/" + ENTRY, root.resolve("8.class"));
+            add(jar, "WEB-INF/lib/library.jar", library);
+        }
         pack(root.resolve("server.ear"), "app.war", war);
     }
 
     private static void pack(Path archive, String name, Path content) throws Exception {
         try (var jar = new JarOutputStream(Files.newOutputStream(archive))) {
-            jar.putNextEntry(new JarEntry(name));
-            Files.copy(content, jar);
+            add(jar, name, content);
         }
+    }
+
+    private static void add(JarOutputStream jar, String name, Path content) throws Exception {
+        jar.putNextEntry(new JarEntry(name));
+        Files.copy(content, jar);
+        jar.closeEntry();
     }
 }
