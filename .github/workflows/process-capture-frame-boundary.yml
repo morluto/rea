@@ -46,13 +46,16 @@ jobs:
           original_test = test.read_text()
           original_fixture = fixture.read_text()
           anchor = "    if (second !== undefined)\n      expect(compareProcessCaptures(first, second).terminal).toBe(\"unchanged\");"
-          diagnostic = "    if (second !== undefined) {\n      const finalScreen = (capture: typeof first) => {\n        const frame = capture.rendered_frames.at(-1);\n        if (frame === undefined) throw new Error(\"Final terminal screen was not retained\");\n        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;\n        return screen;\n      };\n      const comparison = compareProcessCaptures(first, second);\n      console.error(\"TERMINAL CONTROL \" + JSON.stringify({\n        sameNormalizedBytes: first.frames.map(({ data }) => data).join(\"\") === second.frames.map(({ data }) => data).join(\"\"),\n        sameFinalScreen: JSON.stringify(finalScreen(first)) === JSON.stringify(finalScreen(second)),\n        leftRawFrameLengths: first.frames.map(({ data }) => data.length),\n        rightRawFrameLengths: second.frames.map(({ data }) => data.length),\n        terminal: comparison.terminal,\n      }));\n      expect(comparison.terminal).toBe(\"unchanged\");\n    }"
+          diagnostic = "    if (second !== undefined) {\n      const finalScreen = (capture: typeof first) => {\n        const frame = capture.rendered_frames.at(-1);\n        if (frame === undefined) throw new Error(\"Final terminal screen was not retained\");\n        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;\n        return screen;\n      };\n      const comparison = compareProcessCaptures(first, second);\n      await appendFile(join(process.env.RUNNER_TEMP ?? \"\", \"terminal-control.jsonl\"), JSON.stringify({\n        sameNormalizedBytes: first.frames.map(({ data }) => data).join(\"\") === second.frames.map(({ data }) => data).join(\"\"),\n        sameFinalScreen: JSON.stringify(finalScreen(first)) === JSON.stringify(finalScreen(second)),\n        leftRawFrameLengths: first.frames.map(({ data }) => data.length),\n        rightRawFrameLengths: second.frames.map(({ data }) => data.length),\n        terminal: comparison.terminal,\n      }) + \"\\n\");\n      expect(comparison.terminal).toBe(\"unchanged\");\n    }"
           candidate = "    if (second !== undefined) {\n      const finalScreen = (capture: typeof first) => {\n        const frame = capture.rendered_frames.at(-1);\n        if (frame === undefined) throw new Error(\"Final terminal screen was not retained\");\n        const { sequence: _sequence, at_ms: _atMs, ...screen } = frame;\n        return screen;\n      };\n      expect(finalScreen(second)).toEqual(finalScreen(first));\n    }"
           before = "  writeFileSync(\n    process.argv[2],\n    JSON.stringify({ root_pid: process.pid, child_pid: child.pid }),\n  );\n  process.stdout.write(\n    `root pid ${process.pid}\\nchild pid ${child.pid}\\ncount 9007199254740991\\n`,\n  );\n  child.on(\"exit\", (code) => {\n    process.exitCode = code ?? 1;\n  });"
           after = "  const split = existsSync(process.argv[2]);\n  writeFileSync(\n    process.argv[2],\n    JSON.stringify({ root_pid: process.pid, child_pid: child.pid }),\n  );\n  process.stdout.write(\n    `root pid ${process.pid}\\nchild pid ${child.pid}\\ncount 900719925` +\n      (split ? \"\" : \"4740991\\n\"),\n  );\n  child.on(\"exit\", (code) => {\n    if (split) process.stdout.write(\"4740991\\n\");\n    process.exitCode = code ?? 1;\n  });"
           def execute(label, variant):
               assert original_test.count(anchor) == 1
-              test.write_text(original_test.replace(anchor, variant))
+              source = original_test.replace(anchor, variant)
+              if label == "original assertion":
+                  source = source.replace("import { readFile, writeFile }", "import { appendFile, readFile, writeFile }")
+              test.write_text(source)
               output = Path(os.environ["RUNNER_TEMP"]) / f"descendant-{label}.json"
               command = ["node", "scripts/run-exact-tests.mjs", "run", "--project", "process-boundary",
                          "--coverage.enabled=false", "--reporter=json", f"--outputFile={output}", str(test)]
@@ -68,7 +71,7 @@ jobs:
               result, checks = execute("original assertion", diagnostic)
               assert result.returncode==1
               assert all(state == ("failed" if "pids=true" in title else "passed") for title,state in checks)
-              controls = [json.loads(line.split("TERMINAL CONTROL ",1)[1]) for line in result.stderr.splitlines() if "TERMINAL CONTROL " in line]
+              controls = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "terminal-control.jsonl").read_text().splitlines()]
               assert len(controls)==2, result.stderr[-2400:]
               assert all(item["sameNormalizedBytes"] and item["sameFinalScreen"] and item["terminal"]=="changed"
                          and item["leftRawFrameLengths"]!=item["rightRawFrameLengths"] for item in controls), controls
