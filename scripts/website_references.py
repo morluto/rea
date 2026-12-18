@@ -46,7 +46,8 @@ def reference_attributes(tag):
     return attributes
 
 
-def srcset_references(tag, value):
+def srcset_candidates(tag, value):
+    """Yield each image candidate with its authored span, excluding descriptors."""
     if tag not in ("img", "source") or not value:
         return
     space = " \t\n\f\r"
@@ -59,9 +60,9 @@ def srcset_references(tag, value):
         start = position
         while position < len(value) and value[position] not in space:
             position += 1
-        reference = value[start:position]
-        if reference.endswith(","):
-            reference = reference.rstrip(",")
+        end = position
+        if value[start:end].endswith(","):
+            end = start + len(value[start:end].rstrip(","))
         else:
             in_parens = False
             while position < len(value):
@@ -71,8 +72,13 @@ def srcset_references(tag, value):
                 if character in "()":
                     in_parens = character == "("
                 position += 1
-        if reference:
-            yield reference
+        if end > start:
+            yield value[start:end], start, end
+
+
+def srcset_references(tag, value):
+    for reference, _, _ in srcset_candidates(tag, value):
+        yield reference
 
 
 class _ReferenceParser(HeadTitleParser):

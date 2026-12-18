@@ -219,6 +219,32 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             "website/guide.md: missing repository target: missing.png",
         ])
 
+    def test_localized_editions_rewrite_srcset_candidates(self):
+        root = Path("project")
+        page = root / "website/public/guides/demo/index.html"
+        source = (
+            '<img src="../../assets/diagram.svg" '
+            'srcset="../../assets/diagram.svg?v=2#start 1x, ../../assets/figures/flow.svg 2x, '
+            'https://example.org/remote.png 3x, data:image/png;base64,AAAA 4x">'
+            '<picture><source srcset="../../assets/diagram.svg 480w, ../../assets/wide.png 960w"></picture>'
+            '<template><img srcset="../../assets/inert.png 1x"></template>'
+        )
+        output = I18N.rewrite_edition_tags(
+            root, page, source, {"code": "fr", "dir": "ltr"},
+            figures={"assets/figures/flow.svg"},
+        )
+        self.assertIn(
+            'srcset="../../../assets/diagram.svg?v=2#start 1x, '
+            '../../../assets/localized/fr/figures/flow.svg 2x, '
+            'https://example.org/remote.png 3x, data:image/png;base64,AAAA 4x"',
+            output,
+        )
+        self.assertIn(
+            'srcset="../../../assets/diagram.svg 480w, ../../../assets/wide.png 960w"',
+            output,
+        )
+        self.assertIn('<template><img srcset="../../assets/inert.png 1x"></template>', output)
+
 
 class WebsiteObjectReferenceChecks(unittest.TestCase):
     def test_object_data_targets_are_local_references(self):
