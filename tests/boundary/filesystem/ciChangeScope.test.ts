@@ -762,6 +762,26 @@ it("traces an exact template import alongside an unrelated changed test", async 
   });
 });
 
+it.for([
+  "src/domain/jsonStringByteLength.ts",
+  "src/domain/jsonValueByteLength.ts",
+  "src/domain/jsonSerialization.ts",
+])(
+  "runs the full portable suite for shared JSON sizing changes in %s",
+  async (path) => {
+    const { directory } = await fixture();
+    const owner = path.replace(/\.ts$/u, ".test.ts");
+    const module = posix.basename(path, ".ts");
+    await change(directory, [owner], 'import "./' + module + '.js";\n');
+    const base = await change(directory, [path], "export const value = 1;\n");
+    const head = await change(directory, [path], "export const value = 2;\n");
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      testSelection: { mode: "full", reason: "Shared boundary: " + path },
+      testShards: expect.arrayContaining(["10/10"]),
+    });
+  },
+);
+
 it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
