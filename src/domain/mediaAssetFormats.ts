@@ -18,23 +18,22 @@ export const VK_PIPELINE_CACHE_HEADER_VERSION_ONE = 1;
 export const VK_PIPELINE_CACHE_HEADER_SIZE = 32;
 
 export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
-  if (!matchesMagic(prefix, OGG_CAPTURE) || prefix.length < 28) return false;
+  if (!matchesMagic(prefix, OGG_CAPTURE)) return false;
+  if (prefix.length < 5) return true;
   if (prefix[4] !== 0) return false;
-  const segments = prefix[26];
-  if (segments === undefined || prefix.length < 27 + segments) return false;
+  if (prefix.length < 27) return true;
+  const segments = prefix[26]!;
+  if (prefix.length < 27 + segments) return true;
   let packet = 0;
   for (let index = 0; index < segments; index++) {
-    const size = prefix[27 + index];
-    if (size === undefined) return false;
+    const size = prefix[27 + index]!;
     packet += size;
     if (size < 255) break;
   }
+  if (packet < OPUS_HEAD.length) return false;
   const dataAt = 27 + segments;
-  return (
-    prefix.length >= dataAt + OPUS_HEAD.length &&
-    matchesMagic(prefix.subarray(dataAt), OPUS_HEAD) &&
-    packet >= OPUS_HEAD.length
-  );
+  if (prefix.length < dataAt + OPUS_HEAD.length) return true;
+  return matchesMagic(prefix.subarray(dataAt), OPUS_HEAD);
 };
 
 const RIFF_XMA2_SIGNATURE_BYTES = 22;
