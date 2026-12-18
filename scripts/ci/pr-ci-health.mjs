@@ -261,6 +261,11 @@ async function resolveRunHeadProofs({
             match.baseRefName === pull.base.ref
           ) {
             proven.add(pull.number);
+            if (pull.mergeable === undefined) {
+              if (match.mergeable === "MERGEABLE") pull.mergeable = true;
+              else if (match.mergeable === "CONFLICTING")
+                pull.mergeable = false;
+            }
           }
         }
       }

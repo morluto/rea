@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateAttemptJobPages } from "./job-timings.mjs";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
 import {
   isGhRateLimitError,
@@ -106,25 +107,28 @@ function findTimingRuns({
 
 function publishedInAttempt(api, repository, run, artifact) {
   if (!isGitHubId(run.run_attempt)) return false;
-  let response;
+  let jobs;
   try {
-    response = api(
+    const pages = api(
       `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`,
       "-F",
       "per_page=100",
+      "--paginate",
+      "--slurp",
+    );
+    jobs = validateAttemptJobPages(
+      pages,
+      { runId: run.id, runAttempt: run.run_attempt },
+      { requireTotalCount: true, requireJobIds: true },
     );
   } catch {
     return false;
   }
-  const { jobs, total_count: count } = response ?? {};
-  if (!Array.isArray(jobs) || jobs.length !== count) return false;
 
   const producers = jobs.filter((job) => job?.name === "Portable tests");
   if (producers.length !== 1) return false;
   const [producer] = producers;
   if (
-    producer.run_id !== run.id ||
-    producer.run_attempt !== run.run_attempt ||
     producer.head_sha !== run.head_sha ||
     producer.status !== "completed" ||
     producer.conclusion !== "success" ||

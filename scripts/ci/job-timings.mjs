@@ -227,7 +227,8 @@ function normalizeJob(job) {
   const startedStatus = ["in_progress", "completed"].includes(job.status);
   const unassigned =
     startedStatus &&
-    job.runner_id === 0 &&
+    (job.runner_id === 0 ||
+      (job.runner_id === null && job.conclusion === "cancelled")) &&
     !job.runner_name &&
     steps.length === 0;
   const unmeasured =
