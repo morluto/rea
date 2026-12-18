@@ -105,6 +105,7 @@ import {
   prefetchMetadataSchema,
   systemdJournalMetadataSchema,
 } from "./formatMetadata/androidAndSystemMetadata.js";
+import { flatbufferMetadataSchema } from "./formatMetadata/flatbufferMetadata.js";
 import {
   ddsMetadataSchema,
   glbMetadataSchema,
@@ -183,6 +184,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   uf2RegionMetadataSchema,
   ntfsMftMetadataSchema,
   prefetchMetadataSchema,
+  flatbufferMetadataSchema,
   systemdJournalMetadataSchema,
   auditdLogMetadataSchema,
   kubernetesAuditLogMetadataSchema,
@@ -423,6 +425,8 @@ const declarationsByKind: {
     "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
   "windows-prefetch":
     "Its fields come from the Prefetch header's own bytes, which content comparison covers.",
+  flatbuffer:
+    "Its fields come from the file's own root offset, vtables, tables and referenced values, which content comparison covers.",
   "systemd-journal":
     "Its fields come from the file's own header and object headers, which content comparison covers.",
   "auditd-log":

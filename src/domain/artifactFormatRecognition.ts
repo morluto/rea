@@ -48,6 +48,7 @@ import {
   hasMamSignature,
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
+import { hasFlatBufferStructure } from "./flatbuffer/flatbufferFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -357,6 +358,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasQualcommMbnHeader(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasFlatBufferStructure(prefix, fileSize)
+      ? { state: "recognized", format: "flatbuffer" }
       : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 

@@ -85,6 +85,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "esp-image",
   "fit",
   "windows-prefetch",
+  "flatbuffer",
   "swf",
   "qualcomm-mbn",
   "apple-img4",

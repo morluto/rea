@@ -44,6 +44,7 @@ import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
+import { FlatBufferArtifactReader } from "./FlatBufferArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
@@ -853,6 +854,15 @@ const NON_ZIP_FORMATS = {
       "Windows Prefetch inventory reports the recorded executable name, its name hash, the declared file size beside the observed size, the recorded run count and whether a last-run timestamp is present. The timestamp value, the volume list and the read-ahead file list are not decoded; MAM-compressed containers are identified without being decoded, and nothing is executed or read from a live endpoint.",
     createReader: (path, options) =>
       new WindowsPrefetchArtifactReader(path, sourceOf(options)),
+  }),
+  flatbuffer: container("flatbuffer", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "FlatBuffer inspection is schema-less and bounded: it reports the file identifier, root offset, table and vtable bounds, and a bounded table and field summary inferred from offsets. Field kinds, scalar values and nested structures above the configured table, field, depth or file allowances remain unknown; nothing is executed or modified.",
+    createReader: (path, options) =>
+      new FlatBufferArtifactReader(path, sourceOf(options)),
   }),
   "apple-img4": container("apple-img4", {
     ...EXTRACTABLE_ROLE_CONTAINER,

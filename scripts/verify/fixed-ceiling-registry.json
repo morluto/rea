@@ -733,6 +733,12 @@
       "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
     }
   },
+  "src/artifacts/FlatBufferArtifactReader.ts": {
+    "\"The FlatBuffer file allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the admitted FlatBuffer container at 64 MiB so bounded table, field and string traversal can validate offsets without an unbounded buffer. This is a REA representation bound, and this release has no runtime override."
+    }
+  },
   "src/artifacts/AmigaHunkArtifactReader.ts": {
     "\"The Amiga Hunk file allowance\"": {
       "class": "representation",
