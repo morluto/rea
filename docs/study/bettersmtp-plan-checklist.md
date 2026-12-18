@@ -346,7 +346,7 @@ How to read:
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
 | A3.1 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | Docs index/nav either contains an SMTP relay product page or shows its absence | NOW | PARTIAL (p0a-run3/pricing-ready row SMTP relay; home-ready SMTP snippet tab): product present; dedicated SMTP docs page not captured, absent from captured docs navs |
-| A3.2 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | SMTP docs state host, port(s), and TLS requirement verbatim, or no such page exists | NOW | PARTIAL (p0a-run3/home-ready DOM SMTP snippets): smtp.resend.com port 587, username resend, use_tls True / MAIL_ENCRYPTION tls; SMTP docs page uncaptured |
+| A3.2 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | SMTP docs state host, port(s), and TLS requirement verbatim, or no such page exists | NOW | PARTIAL (p0a-run3/home-ready DOM SMTP snippets): smtp.resend.com port 587, username resend, use_tls True / MAIL_ENCRYPTION tls; P2 snippet extension (JS-INVENTORY-B1, p0a+p0c): 465 variant in a Nodemailer-style snippet alongside the 587+tls framework examples (host x12, 587 x4, 465 x6 near-port contexts); SMTP docs page uncaptured |
 | A3.3 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential UI/docs: username shape, show-once password warning copy, revoke flow (value issuance needs a create go-ahead) | P1 | |
 
 ### E-A4. Sending domains and DNS
@@ -429,7 +429,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | A10.1 | cc/bcc/replyTo fields | P0-B docs/send | docs-send-ready* | A+D | Send schema field list includes or omits cc, bcc, replyTo | NOW | |
 | A10.2 | attachments | P0-B docs/send | docs-send-ready* | A+D | Send schema/docs state attachment support and any size limit, or omit it | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Attachments guide): size limit uncaptured |
 | A10.3 | custom headers/tags | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits headers/tags fields | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Custom Headers and Tags guides): schema fields uncaptured |
-| A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Schedule Email guide; p0a-run3/pricing-ready row Schedule emails): field name uncaptured |
+| A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Schedule Email guide; p0a-run3/pricing-ready row Schedule emails): P2 snippet extension (JS-INVENTORY-B1 chunk `01eyavqqa98g-.js`, p0a+p0c send snippet) supplies field names `scheduledAt` (TS x2) / `scheduled_at` (Python x5); schema verdict still needs the docs-send page |
 | A10.5 | batch sending | P0-B docs/send, docs index* | docs-send-ready*, docs-home-ready* | A+D, NET | Docs/API reference shows a batch endpoint or product surface, or records its absence | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Batch Sending guide; p0a-run3/pricing-ready row Batch sending): endpoint uncaptured |
 | A10.6 | receiving / inbound | P0-B docs index* | docs-home-ready* | A+D | Docs nav/index shows a receiving/inbound product or records its absence | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav Receiving section and Inboxes; p0a-run3/pricing-ready row Inbound emails) |
 | A10.7 | webhook signing verification | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs describe payload signing and how receivers verify it, or omit it | NOW | PRESENT-NOT-CLAIMED (p0a-run3/pricing-ready row Signed webhook endpoints): verification method uncaptured |
@@ -712,6 +712,64 @@ Templates, Receiving/Inboxes), API nav (Templates, Broadcasts, Automations,
 Contacts/Segments/Suppressions). Limits: the pricing `Marketing emails` tab
 was not selected in capture, and per-plan checkmark cells render as icons in
 accessibility text (row presence yes, per-plan marks need DOM/screenshot).
+
+### Verdict close-out addendum: P2 JS inventory (B2, 2026-12-18, claim #1743)
+
+P2 cross-check only: no new capture, no credentials, B1 evidence files read
+only and untouched. Handles: `JS-INVENTORY-B1.md` (15778 B, 131 lines,
+sha256 `1f3d55dd2a5d50fcbb9874c2a270fe01f504f24dfb48c0494fe097b3d085dbbd`),
+`EVIDENCE-INDEX-B1.md` post-P2 addendum (15634 B, sha256
+`90be2e5e8ca9bcd91bdfd93e651bb2396b3ba74ccee4e57049797d92e9b1ed7c`), and the
+P2 section of `RUN-LOG-B1.txt` (Builder 1, claim #1741). B1 headline,
+verified against the inventory candidate table: zero candidates contradict
+any filled NOW verdict at `a27acd72f0`. Per the section E P2 rule, verdicts
+remain docs-primary; the P2 corroborations below support already-graded
+cells and change none of them: the `POST /emails` send snippet with Bearer
+auth and array `to` (A1.1, A1.3, A1.4, A2.1, A2.2), the `RESEND_API_KEY`
+env name (A2.2), `delivered@resend.dev` and the onboarding sender (A5.2),
+the `/status` route string (A8.5), pricing dollar tiers (A8.1, A8.2), the
+Features submenu hrefs (A8.4), and login hCaptcha strings (A2.4). Internal
+app strings, Mintlify-platform strings, and third-party host strings
+(Stripe, PostHog, Reo) stay excluded per the inventory.
+
+The two snippet-level extensions directed for this close-out are the only
+verdict cells changed, and neither changes a count: A3.2 stays PARTIAL (465
+snippet alongside 587+tls; dedicated SMTP docs page still uncaptured, and a
+future SMTP capture must ask about both ports), and A10.4 stays
+PRESENT-NOT-CLAIMED (`scheduledAt` / `scheduled_at` field names supplied at
+snippet level; schema verdict still needs the docs-send page).
+
+The 18 blank NOW claim rows stay blank, now terminally for P0+P2 evidence:
+P2 holds no rendered page for their targets, and absence in JS strings
+never proves absence on a rendered page (inventory limitations; G8). Each
+row maps to its section I P0-D file, so no blank row is unspecified:
+
+- `p0d-sending.json` (Sending reference RECON-FROZEN, plus idempotency and
+  suppressions guides): A1.2, A1.6, A1.10, B2.1, B2.2, B2.3, B2.4, B2.5, B2.9,
+  and probe A10.1. P2 insufficiency: field absence in the single marketing
+  send snippet (`cc`/`bcc`/`replyTo`/`tags`/`headers`/`variables` x0 in that
+  chunk) is snippet-only and is not schema proof, per the inventory. The
+  A1.4 send half also rides this file; A1.4 itself stays PARTIAL (the P2
+  snippet carries no 200/201 status string).
+- `p0d-errors.json` (Errors and rate-limit pages, nav-confirmed): A1.5,
+  B2.10. P2 insufficiency: no candidate; the p0b docs bundles are the
+  Mintlify platform with 0 `api.resend.com` strings.
+- `p0d-webhooks.json` (Webhooks introduction, nav-confirmed): A6.1, A6.2,
+  B1.10, B5.2. P2 insufficiency: 0 hits for real webhook event names in all
+  flows; `WEBHOOK_*` env names are config keys, not event types or payloads.
+- `p0d-domains.json` (Domains reference RECON-FROZEN, plus add-domain
+  guide): A4.5, A4.9, A4.10. P2 insufficiency: DKIM/SPF/DMARC marketing copy
+  corroborates the concepts only, with no per-surface signing behaviour or
+  domains-API fields; `onboarding@resend.dev` in snippets states no
+  unverified-domain rule or limit.
+
+Counts after close-out, unchanged: NOW claim rows (35) CONFIRMED 4
+(A2.1, A8.1, A8.2, A8.5), REFUTED 1 (A8.4), PARTIAL 12, blank 18. NOW probes
+(10) PRESENT-NOT-CLAIMED 9, blank 1 (A10.1). P1 rows (49 claims + 3 probes)
+and N/A rows (18) stay blank, untouched. G9 stays open until B1 runs the
+section I P0-D files and B2 grades that evidence; the only new capture
+question from P2 is the A3.2 both-ports question above. No other B3 plan
+gap is opened or closed by this addendum.
 
 ## H. P1 scenario specs (B2, 2026-12-18, claim #1742; doc-only prep)
 
@@ -1144,6 +1202,9 @@ gates. P0-D: the Sending and Domains reference destination strings
 (recon procedure, section I), href confirmation for the two
 dashboard-guide candidates, and whether an SMTP docs page exists at all.
 Plan-side: B3 adoption of sections H/I step_ids and destinations into
-`resend-capture-plan.md`, and the G6 freeze note after recon. Until those
-land, milestone 3 verdicts stay exactly as section G left them
-(NOW 4 CONFIRMED / 1 REFUTED / 12 PARTIAL / 18 blank; P1 blank).
+`resend-capture-plan.md`, and the G6 freeze note after recon. The P2
+close-out addendum in section G (claim #1743) leaves the counts exactly as
+the `a27acd72f0` fill graded them (NOW 4 CONFIRMED / 1 REFUTED / 12 PARTIAL
+/ 18 blank; P1 blank), with the A3.2 and A10.4 cells extended at snippet
+level only. The 18 blank NOW rows stay blank until B1 runs the section I
+P0-D files and B2 grades that evidence, which completes milestone 3.
