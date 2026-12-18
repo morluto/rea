@@ -1065,6 +1065,7 @@
 * **uimage:** batch payload CRC reads ([#20305](https://github.com/morluto/rea/issues/20305)) ([fa6e593](https://github.com/morluto/rea/commit/fa6e59332d6eb89417c7ef01f2f0cb12b049861f))
 * **views:** bound managed enum argument summary work ([#20456](https://github.com/morluto/rea/issues/20456)) ([5a1cb28](https://github.com/morluto/rea/commit/5a1cb28bd054a5c91ea77ed7692c2eefb16ae338))
 * **views:** retain oversized first rows without replaying selection ([#20708](https://github.com/morluto/rea/issues/20708)) ([16af780](https://github.com/morluto/rea/commit/16af7807067bbfd19ccec369d6577031203893ec))
+* **views:** skip sorting index sets already in source order ([#20740](https://github.com/morluto/rea/issues/20740)) ([5911340](https://github.com/morluto/rea/commit/59113409ca0a1ac2ffe49a15960fbdac7ae2cbd3))
 * **views:** skip sorting messages that cannot fit the response ([#20706](https://github.com/morluto/rea/issues/20706)) ([3832e89](https://github.com/morluto/rea/commit/3832e8932e27a4897f8359ee86c38399fcb528a7))
 * **zip:** avoid extra promises for source checks and writes ([#20424](https://github.com/morluto/rea/issues/20424)) ([bf8fb6d](https://github.com/morluto/rea/commit/bf8fb6de52be16af85788eb90285e959256595c3))
 * **zip:** reuse a bounded read-ahead window for adjacent members ([#20023](https://github.com/morluto/rea/issues/20023)) ([61e55dd](https://github.com/morluto/rea/commit/61e55dd516b231ee0272591cc14be0ade9a669f3))
