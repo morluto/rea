@@ -5,6 +5,7 @@ import {
   parseJarMultiRelease,
 } from "../domain/java/jarManifest.js";
 import { decodeLimit, ParseFailureError } from "../domain/parseFailure.js";
+import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import type { ArtifactReaderTraversal } from "./ArtifactReader.js";
 import { isZipFileEntry, readBoundedZipMember } from "./boundedZipMember.js";
 
@@ -48,7 +49,7 @@ export const observeZipJarManifest = async (
       ? observation("malformed", path)
       : observation("present", path, multiRelease);
   } catch (failure: unknown) {
-    signal?.throwIfAborted();
+    assertArtifactReadActive(signal);
     return observation(
       failure instanceof ParseFailureError && failure.failure.kind === "limit"
         ? "limit"
