@@ -455,6 +455,9 @@ def extract_catalogs(root, check=False):
         if active != expected:
             changed.append(path)
         if not check:
+            declared = catalog.metadata.get("Language")
+            if declared and declared != language["code"]:
+                raise ValueError(f"{path.as_posix()}: refusing to relabel Language {declared} as {language['code']}")
             catalog.merge(template)
             catalog.metadata.update(template.metadata)
             catalog.metadata["Language"] = language["code"]

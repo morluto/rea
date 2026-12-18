@@ -240,6 +240,28 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
             self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
 
+    def test_image_label_delimiters_keep_the_original_resource(self):
+        from markdown_it import MarkdownIt
+        from website_references import markdown_references
+
+        parser = MarkdownIt("commonmark")
+        url = "https://rea.tools/guides/demo/trace.png"
+        labels = ("array[0] and ](other.png) or [", r"existing \](other.png)", "trailing \\")
+        for label in labels:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text('<html><head></head><body><main><section class="article-section" id="fig">'
+                                f'<h2>Figure</h2><img src="trace.png" alt="{label}">'
+                                '</section></main></body></html>')
+                prepare_markdown(site)
+                payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+                for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["fig"]):
+                    self.assertEqual(list(markdown_references(content)), [url])
+                    rendered = BeautifulSoup(parser.render(content), "html.parser")
+                    self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
+
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
 
@@ -259,6 +281,23 @@ class AgentPublishingChecks(unittest.TestCase):
                     "https://rea.tools/guides/demo/api?q=1&copy;=2&#65;",
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
+
+    def test_markdown_prose_keeps_literal_tags_and_entity_examples(self):
+        from website_references import parse_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="intro">'
+                            '<h2>Intro</h2><p>Type &lt;file&gt; and &amp;copy;.</p>'
+                            '<p><code>&lt;file&gt; &amp;copy;</code></p></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for source in (page.with_suffix(".md").read_text(), json.loads(payload.string)["intro"]):
+                children = [child for token in parse_markdown(source) for child in token.children or []]
+                self.assertIn("Type <file> and &copy;.", [c.content for c in children if c.type == "text"])
+                self.assertIn("<file> &copy;", [c.content for c in children if c.type == "code_inline"])
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:

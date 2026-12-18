@@ -81,7 +81,7 @@ import {
   hasRiffXma2Header,
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
-import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
+import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
 import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
@@ -199,7 +199,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("unityfs", hasUnityFsHeader),
   when(
     "wxapkg",
-    (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
+    (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgMagic(prefix),
   ),
   when("apple-img4", hasImage4Prefix),
   when("apple-pef", hasApplePefMagic),

@@ -159,10 +159,24 @@ def prepare_search_images(site):
         fields = {tag["property"].lower(): tag["content"] for tag in head.select("meta[property][content]")}
         if "og:image" not in fields:
             continue
+        missing = [
+            key for key in ("og:image", "og:url", "og:title", "og:type")
+            if not fields.get(key, "").strip()
+        ]
+        html = head.html
+        lang = html.get("lang") if html is not None else None
+        if not lang or not lang.strip():
+            missing.append("<html lang>")
+        needs_description = fields.get("og:type") == "article" or fields.get("og:url") == f"{SITE_ORIGIN}/"
+        if needs_description and not fields.get("og:description", "").strip():
+            missing.append("og:description")
+        if missing:
+            label = path.relative_to(site).as_posix()
+            raise ValueError(f"{label}: incomplete sharing metadata: {', '.join(missing)}")
         url = fields["og:url"]
         data = {
             "@type": "WebPage", "url": url,
-            "name": fields["og:title"], "inLanguage": head.html["lang"],
+            "name": fields["og:title"], "inLanguage": lang,
             "primaryImageOfPage": fields["og:image"],
         }
         breadcrumb = breadcrumb_list(source, url)

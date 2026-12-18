@@ -617,6 +617,62 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
             self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_archive_io_failures_keep_later_mismatches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"initial")
+            PREPARE.prepare_notes_example(site)
+            (source / "renderer.js").write_bytes(b"changed")
+            read = Path.read_bytes
+
+            def read_source(path):
+                if path.name == "main.js":
+                    raise PermissionError("denied")
+                return read(path)
+
+            with patch.object(Path, "read_bytes", read_source):
+                self.assertCountEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot read source: notes-example/main.js: denied",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+            with patch.object(VERIFY.ZipFile, "read", side_effect=OSError("disk error")):
+                errors = VERIFY.check_example_archive(site)
+                self.assertEqual(len(errors), len(PREPARE.EXAMPLE_FILES))
+                self.assertIn("Notes example ZIP cannot be read: notes-example/main.js: disk error", errors)
+
+    def test_archive_metadata_failures_keep_later_mismatches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"initial")
+            PREPARE.prepare_notes_example(site)
+            (source / "renderer.js").write_bytes(b"changed")
+            (source / "package.json").write_bytes(b"changed")
+            stat = Path.stat
+
+            def denied(path):
+                def stat_path(candidate, *args, **kwargs):
+                    if candidate == path:
+                        raise PermissionError("denied")
+                    return stat(candidate, *args, **kwargs)
+                return patch.object(Path, "stat", stat_path)
+
+            with denied(source / "main.js"):
+                self.assertCountEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP has stale source: notes-example/package.json",
+                    "Notes example ZIP cannot read source: notes-example/main.js: denied",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+            with denied(site / "examples/notes-example.zip"):
+                self.assertEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot be read: denied",
+                ])
+
     def test_archive_check_reports_missing_and_stale_sources_together(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -735,6 +791,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(), b"old snapshot")
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
+
+    def test_partial_graphql_errors_cannot_silently_drop_coauthors(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        authors = {"totalCount": 2, "nodes": [{"user": author}, {"user": None}]}
+        history = {"nodes": [{"oid": sha, "authors": authors}]}
+        page = {"data": {"repository": {"object": {"history": history}}}}
+        commit = json.dumps({"sha": sha, "author": author})
+        with (
+            patch.object(WEBSITE, "github_json", side_effect=[
+                {"object": {"sha": sha}}, [page],
+                {"object": {"sha": sha}}, [{**page, "errors": [{"message": "Field unavailable"}]}],
+            ]),
+            patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+        ):
+            self.assertEqual(WEBSITE.collect_contributors()["contributors"], [{**author, "commits": 1}])
+            with self.assertRaisesRegex(ValueError, "GraphQL"):
+                WEBSITE.collect_contributors()
 
     def test_contributor_collection_decodes_both_gh_feeds_as_utf8(self):
         if sys.flags.utf8_mode:
@@ -1246,6 +1321,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for target in ("svg-id", "html-name", "after-svg"):
                 self.assertNotIn(f"index.html: missing HTML fragment: #{target}", errors)
             self.assertIn("index.html: missing copy target: old link", errors)
+
+    def test_top_navigation_does_not_require_an_explicit_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="#top">Top</a><a href="guide.html#TOP">Guide</a>'
+                '<a href="guide.html#%74op">Encoded</a><a href="guide.html#topic">Topic</a>'
+                '<a href="missing.html#top">Missing</a>'
+            )
+            (site / "guide.html").write_text("<h1>Guide</h1>")
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e or "missing local target" in e], [
+                "index.html: missing HTML fragment: guide.html#topic",
+                "index.html: missing local target: missing.html#top",
+            ])
 
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1764,6 +1854,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
+
+    def test_extract_does_not_relabel_another_languages_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "de"}
+            catalog.append(polib.POEntry(msgctxt="page", msgid="Read", msgstr="Lesen"))
+            catalog.save(path)
+            original = path.read_bytes()
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "source_catalog", return_value=catalog),
+                self.assertRaisesRegex(ValueError, "fr/messages.po.*de"),
+            ):
+                extract_catalogs(root)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse((root / "website/locales/messages.pot").exists())
 
     def test_extraction_prepares_every_catalog_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:

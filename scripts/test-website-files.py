@@ -1,4 +1,4 @@
-"""Exercise site verification when authored files cannot be read as UTF-8."""
+"""Exercise website verification and publication with incomplete authored inputs."""
 
 import importlib.util
 from pathlib import Path
@@ -90,6 +90,51 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                                     (["fr/"], True), (["", "fr/", "fr/"], True), (["", "de/"], True)):
                 with self.subTest(routes=routes):
                     self.assertEqual(check(routes), invalid)
+
+
+    def test_incomplete_sharing_metadata_names_the_page_and_fields(self):
+        prepare = load_script("prepare-website")
+        fields = {
+            "og:image": "preview.png",
+            "og:url": "https://rea.tools/guides/demo/",
+            "og:title": "Guide",
+            "og:type": "website",
+        }
+        cases = (
+            ({"og:type": None}, ' lang="en"', "og:type"),
+            ({}, "", "<html lang>"),
+            ({"og:type": "article"}, ' lang="en"', "og:description"),
+            ({"og:url": "https://rea.tools/"}, ' lang="en"', "og:description"),
+            (
+                {"og:image": " ", "og:url": None, "og:title": "", "og:type": "article"},
+                ' lang=" "',
+                "og:image, og:url, og:title, <html lang>, og:description",
+            ),
+            ({"og:image": None, "og:type": None}, "", None),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            for overrides, language, missing in cases:
+                with self.subTest(overrides=overrides, language=language):
+                    metadata = "".join(
+                        f'<meta property="{key}" content="{value}">'
+                        for key, value in (fields | overrides).items()
+                        if value is not None
+                    )
+                    source = f"<html{language}><head>{metadata}</head></html>"
+                    page.write_text(source, encoding="utf-8")
+                    if missing is None:
+                        prepare.prepare_search_images(site)
+                        self.assertEqual(page.read_text(encoding="utf-8"), source)
+                    else:
+                        with self.assertRaises(ValueError) as failure:
+                            prepare.prepare_search_images(site)
+                        self.assertEqual(
+                            str(failure.exception),
+                            f"guides/demo/index.html: incomplete sharing metadata: {missing}",
+                        )
 
 
 class WebsiteEditionAttributeChecks(unittest.TestCase):
