@@ -86,9 +86,11 @@ original selection, text availability and length without the body. Use
 `view: {kind: "native", facet: "pseudocode", offset: 0, limit: 20000}`;
 follow `coverage.next_offset` for later pages. Offsets and limits count UTF-16
 code units, not lines or tokens. Pages reuse the same observation without
-repeating decompilation. Null and empty text remain distinct. Omitted or
-`complete` detail preserves full inline delivery. Summary delivery requires a
-retaining session and does not reduce the work or memory of decompilation.
+repeating decompilation. Null and empty text remain distinct. With `detail`
+omitted, `procedure_pseudo_code` returns complete Evidence inline when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Summary delivery requires a retaining
+session and does not reduce the work or memory of decompilation.
 
 ## Exact CLI selectors
 
