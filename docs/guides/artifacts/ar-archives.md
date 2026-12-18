@@ -21,8 +21,16 @@ symbol index where LLVM reads it: after the linker members and any long-name
 table. An Arm64EC index anywhere else is read as an ordinary member named
 `/<ECSYMBOLS>/`, as `llvm-ar t` lists one placed after an ordinary member. That
 name has no safe path, so coverage is unknown and later members are still
-listed. For GNU thin archives, the original path and recorded size appear as
-declaration metadata.
+listed.
+
+For GNU thin archives, find occurrences with `format_metadata.external: true`.
+Their logical paths use `external/N`, where `N` counts headers from one,
+including symbol and name tables. For example, the first external member
+after a single name table has path `external/2`. Read `format_metadata.source_path`
+and `format_metadata.member_bytes` for the recorded path and size. The
+occurrence's `declared_size` and `source_location` are both `null` because the
+archive holds no payload for that member.
+
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
 archive.
