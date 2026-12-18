@@ -7,6 +7,7 @@ const crc32 = z.string().regex(/^[a-f0-9]{8}$/u);
 export const artifactIntegrityClaimSchema = z.discriminatedUnion("algorithm", [
   z.strictObject({ algorithm: z.literal("sha256"), digest: sha256 }),
   z.strictObject({ algorithm: z.literal("md5"), digest: md5 }),
+  z.strictObject({ algorithm: z.literal("nuitka-crc32"), digest: crc32 }),
 ]);
 export type ArtifactIntegrityClaim = z.infer<
   typeof artifactIntegrityClaimSchema
@@ -31,9 +32,15 @@ export const artifactCrc32PairSchema = z.object({
   declared_crc32: crc32,
   observed_crc32: crc32,
 });
+export const artifactNuitkaCrc32PairSchema = z.object({
+  algorithm: z.literal("nuitka-crc32"),
+  declared_crc32: crc32,
+  observed_crc32: crc32,
+});
 export type ArtifactContainerIntegrityPair =
   | z.infer<typeof artifactDfuCrc32PairSchema>
-  | z.infer<typeof artifactCrc32PairSchema>;
+  | z.infer<typeof artifactCrc32PairSchema>
+  | z.infer<typeof artifactNuitkaCrc32PairSchema>;
 export type ArtifactIntegrityPair =
   | z.infer<typeof artifactSha256PairSchema>
   | z.infer<typeof artifactMd5PairSchema>
@@ -42,10 +49,21 @@ export type ArtifactIntegrityPair =
 export const artifactIntegrityPair = (
   claim: ArtifactIntegrityClaim,
   observed: string,
-): ArtifactIntegrityPair =>
-  claim.algorithm === "sha256"
-    ? { declared_sha256: claim.digest, observed_sha256: observed }
-    : { algorithm: "md5", declared_md5: claim.digest, observed_md5: observed };
+): ArtifactIntegrityPair => {
+  if (claim.algorithm === "sha256")
+    return { declared_sha256: claim.digest, observed_sha256: observed };
+  if (claim.algorithm === "md5")
+    return {
+      algorithm: "md5",
+      declared_md5: claim.digest,
+      observed_md5: observed,
+    };
+  return {
+    algorithm: "nuitka-crc32",
+    declared_crc32: claim.digest,
+    observed_crc32: observed,
+  };
+};
 
 export const artifactIntegrityPairOf = (
   pair: ArtifactIntegrityPair,
@@ -99,7 +117,7 @@ export type ArtifactIntegrityDetails = {
       readonly calculatedMd5: string | null;
     }
   | {
-      readonly algorithm: "dfu-crc32" | "crc32";
+      readonly algorithm: "dfu-crc32" | "crc32" | "nuitka-crc32";
       readonly declaredCrc32: string;
       readonly calculatedCrc32: string | null;
     }
@@ -111,21 +129,31 @@ export const artifactIntegrityDetails = (
   observed: string | null,
   unpacked: boolean,
   signingExplanation?: SignedAfterPackingExplanation,
-): ArtifactIntegrityDetails => ({
-  logicalPath,
-  unpacked,
-  ...(claim?.algorithm === "md5"
-    ? {
-        algorithm: "md5" as const,
-        declaredMd5: claim.digest,
-        calculatedMd5: observed,
-      }
-    : {
-        declaredSha256: claim?.digest ?? null,
-        calculatedSha256: observed,
-        ...(signingExplanation === undefined ? {} : { signingExplanation }),
-      }),
-});
+): ArtifactIntegrityDetails => {
+  if (claim?.algorithm === "md5")
+    return {
+      logicalPath,
+      unpacked,
+      algorithm: "md5",
+      declaredMd5: claim.digest,
+      calculatedMd5: observed,
+    };
+  if (claim?.algorithm === "nuitka-crc32")
+    return {
+      logicalPath,
+      unpacked,
+      algorithm: "nuitka-crc32",
+      declaredCrc32: claim.digest,
+      calculatedCrc32: observed,
+    };
+  return {
+    logicalPath,
+    unpacked,
+    declaredSha256: claim?.digest ?? null,
+    calculatedSha256: observed,
+    ...(signingExplanation === undefined ? {} : { signingExplanation }),
+  };
+};
 
 export const artifactContainerIntegrityDetails = (
   logicalPath: string,

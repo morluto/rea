@@ -265,6 +265,7 @@ export interface ArtifactReader {
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"
+    | "nuitka"
     | "intel-hex"
     | "srec"
     | "esp-image"
