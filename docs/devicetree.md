@@ -6,7 +6,10 @@ As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flat
 requires, a later version whose `last_comp_version` is 17 or lower is read with
 the version 17 header layout. Other versions return `unsupported_target`.
 Corrupt recognized blobs return `invalid_request`, and exhausted budgets return
-`resource_constraint` without partial success.
+`resource_constraint` without partial success. A blob whose header ends before
+the version's header length, or whose declared `totalsize` exceeds the file, is
+refused as `truncated` with `details.available_bytes` and
+`details.required_bytes`.
 
 [DTSpec §5.4.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#lexical-structure)
 requires zero padding after structure node names and property values. For

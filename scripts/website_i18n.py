@@ -325,7 +325,7 @@ def runtime_units(root):
         if path.name == "i18n.js":
             continue
         source = path.read_text(encoding="utf-8")
-        calls = list(re.finditer(r'\bt\(\s*("(?:[^"\\]|\\.)*")', source))
+        calls = list(re.finditer(r'\bt\(\s*("(?:[^"\\]|\\.)*")(?=\s*[,)])', source))
         if len(calls) != len(re.findall(r"\bt\(", source)):
             raise ValueError(f'{path.name}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
@@ -483,12 +483,16 @@ def attribute_edit(node, name, value):
 def apply_edits(source, edits):
     """Apply non-overlapping spans from the end, preserving untouched evidence byte-for-byte."""
     end = len(source)
+    parts = []
     for start, stop, replacement in sorted(edits, reverse=True):
+        if not 0 <= start <= stop <= len(source):
+            raise ValueError("Invalid translation span")
         if stop > end:
             raise ValueError("Overlapping translation spans")
-        source = source[:start] + replacement + source[stop:]
+        parts.extend((source[stop:end], replacement))
         end = start
-    return source
+    parts.append(source[:end])
+    return "".join(reversed(parts))
 
 
 def render_prose(source, relative, messages):
@@ -628,12 +632,17 @@ def required_messages(root, path, template, *, runtime_labels=None):
     if runtime_labels is None:
         runtime_labels = read_runtime(root, path)
     required.update(("runtime", text) for text in runtime_labels)
+    figures = set()
+    figure_root = (site / "assets/figures").resolve()
     for node in Document(source).nodes:
-        reference = local_reference(node.attrs.get("src") or "")
-        if reference is not None:
-            target = (path.parent / unquote(reference.path)).resolve()
-            if target.parent == (site / "assets/figures").resolve():
-                required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt == "figure:" + target.name)
+        for attribute in ("src", "href"):
+            reference = local_reference(node.attrs.get(attribute) or "")
+            if reference is not None:
+                target = (path.parent / unquote(reference.path)).resolve()
+                if target.parent == figure_root:
+                    figures.add("figure:" + target.name)
+    if figures:
+        required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
     return required
 
 
@@ -713,6 +722,17 @@ def build_translations(root, destination, finalize=None):
         print(f"Prepared {len(pages) * len(inventory)} reading pages in {len(inventory)} languages.")
         if finalize is not None:
             finalize(staging)
-        if destination.exists():
-            shutil.rmtree(destination)
-        staging.rename(destination)
+        has_previous = destination.exists()
+        if destination.is_symlink() or (has_previous and not destination.is_dir()):
+            raise NotADirectoryError(f"Website preview path {destination} must be a real directory")
+        if not has_previous:
+            staging.rename(destination)
+            return
+        previous = destination.with_name(Path(directory).name + "-previous")
+        destination.rename(previous)
+        try:
+            staging.rename(destination)
+        except OSError:
+            previous.rename(destination)
+            raise
+        shutil.rmtree(previous)
