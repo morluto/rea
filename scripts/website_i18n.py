@@ -317,9 +317,10 @@ def runtime_units(root):
             yield script, json.loads(call[1]), "website/public/" + script, source.count("\n", 0, call.start()) + 1
 
 
-def read_runtime(root, page=None):
+def read_runtime(root, page=None, *, units=None):
     """Scope automatically extracted interaction messages to a page's scripts."""
-    units = list(runtime_units(root))
+    if units is None:
+        units = list(runtime_units(root))
     if page is None:
         return list(dict.fromkeys(text for _, text, _, _ in units))
     site = root / "website/public"
@@ -571,7 +572,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     return apply_edits(source, replacements)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None):
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
     site = root / "website/public"
@@ -588,7 +589,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
     metadata.feed(source)
     source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
-    runtime = {text: messages[("runtime", text)] for text in read_runtime(root, source_path)}
+    runtime = {text: messages[("runtime", text)] for text in runtime_labels}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     font_stylesheet = ""
     if code == "ko":
@@ -601,14 +602,16 @@ def render_page(root, source_path, language, messages, available, figures, page_
     return source
 
 
-def required_messages(root, path, template):
+def required_messages(root, path, template, *, runtime_labels=None):
     """Bind a page to its prose, attributes, runtime labels and referenced figures."""
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
     source = path.read_text(encoding="utf-8")
     required = {(unit[0], unit[1]) for unit in prose_units(source, relative)}
     required.update((unit[0], unit[1]) for unit in attribute_units(source, relative))
-    required.update(("runtime", text) for text in read_runtime(root, path))
+    if runtime_labels is None:
+        runtime_labels = read_runtime(root, path)
+    required.update(("runtime", text) for text in runtime_labels)
     for node in Document(source).nodes:
         reference = local_reference(node.attrs.get("src") or "")
         if reference is not None:
@@ -643,7 +646,12 @@ def build_translations(root, destination, finalize=None):
     inventory = languages(root)
     pages = reading_pages(site)
     catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in inventory[1:]}
-    required = {path.relative_to(site).as_posix(): required_messages(root, path, template) for path in pages}
+    units = list(runtime_units(root))
+    runtime_labels = {path: read_runtime(root, path, units=units) for path in pages}
+    required = {
+        path.relative_to(site).as_posix(): required_messages(root, path, template, runtime_labels=runtime_labels[path])
+        for path in pages
+    }
     page_languages = {relative: {"en"} | {code for code, messages in catalogs.items() if keys <= messages.keys()} for relative, keys in required.items()}
     suggestions = {"en": (SUGGESTION_OFFER, SUGGESTION_DISMISS)}
     for code, messages in catalogs.items():
@@ -677,7 +685,11 @@ def build_translations(root, destination, finalize=None):
                 relative = path.relative_to(site).as_posix()
                 output = staging / localized_path(relative, language["code"])
                 output.parent.mkdir(parents=True, exist_ok=True)
-                rendered = render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions) if relative in available else render_fallback(root, path, language, page_languages[relative], messages, suggestions)
+                rendered = (
+                    render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions, runtime_labels=runtime_labels[path])
+                    if relative in available
+                    else render_fallback(root, path, language, page_languages[relative], messages, suggestions)
+                )
                 output.write_text(rendered, encoding="utf-8")
             fallback_count = len(pages) - len(available)
             if fallback_count:
