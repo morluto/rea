@@ -38,7 +38,8 @@ def parse_markdown(source):
 
 
 def reference_attributes(tag):
-    return ("href", "src", "poster") if tag == "video" else ("href", "src")
+    attributes = ("href", "xlink:href", "src")
+    return (*attributes, "poster") if tag == "video" else attributes
 
 
 def srcset_references(tag, value):
