@@ -371,6 +371,8 @@
 
 - Skip sorting analysis view indices already supplied in source order.
 
+- Skip character-by-character sizing for text pages guaranteed to fit the response budget.
+
 - Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
 
 - Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
