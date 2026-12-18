@@ -466,11 +466,18 @@ def extract_catalogs(root, check=False):
 def fields(text):
     """Validate named format fields without accepting conversion or format instructions."""
     result = []
-    for _, name, specification, conversion in Formatter().parse(text):
+    placeholders = PLACEHOLDER.finditer(text)
+    offset = 0
+    for literal, name, _, _ in Formatter().parse(text):
+        offset += len(literal) + literal.count("{") + literal.count("}")
         if name is not None:
-            if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", name) or specification or conversion:
+            match = next(placeholders, None)
+            if match is None or match.start() != offset or match[1] != name:
                 raise ValueError(f"Unsupported translation placeholder: {name}")
             result.append(name)
+            offset = match.end()
+    if next(placeholders, None) is not None:
+        raise ValueError(f"Unsupported translation placeholder syntax: {text[:100]}")
     return Counter(result)
 
 
