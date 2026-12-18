@@ -232,8 +232,7 @@ export const decodeBaml = (
       extent: { availableBytes: bytes.length, requiredBytes: 4 },
     });
   const featureBytes = reader.u32(0);
-  const featureEnd = 4 + featureBytes + ((4 - (featureBytes % 4)) % 4);
-  if (featureBytes !== 12 || bytes.length < featureEnd + 12)
+  if (featureBytes !== 12)
     throw malformedInput(
       BAML_FORMAT,
       "The file does not start with an MSBAML header",
@@ -244,6 +243,18 @@ export const decodeBaml = (
       offset: 4,
       field: "header",
     });
+  const featureEnd = 4 + featureBytes + ((4 - (featureBytes % 4)) % 4);
+  const headerBytes = featureEnd + 12;
+  if (bytes.length < headerBytes)
+    throw truncatedInput(
+      BAML_FORMAT,
+      `The BAML header needs ${String(headerBytes)} bytes; the file has ${String(bytes.length)}`,
+      {
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: headerBytes },
+      },
+    );
   const version = (at: number) =>
     `${String(reader.u16(at))}.${String(reader.u16(at + 2))}`;
   const format = {
