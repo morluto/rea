@@ -1193,7 +1193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [capabilities, package, portable, portable-unc, typecheck]
+        suite: [capabilities, package, portable, typecheck]
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -1385,7 +1385,7 @@ jobs:
         if: matrix.suite == 'package'
         run: node scripts/verify-windows-package.mjs
       - name: Prepare portable runtime
-        if: matrix.suite == 'portable' || matrix.suite == 'portable-unc'
+        if: matrix.suite == 'portable'
         timeout-minutes: 5
         run: |
           $runtime = Split-Path -Parent (Get-Command node).Source
@@ -1411,7 +1411,7 @@ jobs:
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
       - name: Verify portable runtime from a UNC share
-        if: matrix.suite == 'portable-unc'
+        if: matrix.suite == 'portable'
         # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
         # Individual verifier command deadlines still bound each child operation.
         timeout-minutes: 15

@@ -482,7 +482,7 @@
 
 - Run the Windows compiler and the native capability checks on separate CI runners.
 
-- Run portable Windows UNC verification in parallel with the local PowerShell checks.
+- Overlap independent PowerShell launcher probes during portable Windows verification.
 
 - Reduce file hashing overhead when preparing and verifying the portable Windows bundle.
 

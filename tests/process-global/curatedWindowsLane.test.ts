@@ -291,15 +291,7 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   const job = workflow.jobs["windows-curated"];
   expect(job?.strategy).toMatchObject({
     "fail-fast": false,
-    matrix: {
-      suite: [
-        "capabilities",
-        "package",
-        "portable",
-        "portable-unc",
-        "typecheck",
-      ],
-    },
+    matrix: { suite: ["capabilities", "package", "portable", "typecheck"] },
   });
   const steps = job?.steps ?? [];
   const conditionOf = (command: string) =>
@@ -323,29 +315,11 @@ it("schedules Windows capability, compiler, installed package, and portable chec
       .map((step) => step.name),
   ).toEqual([
     "Verify portable MCP full-duplex stdio",
-    "Verify portable runtime with Windows PowerShell 5.1",
-    "Verify portable runtime with PowerShell 7",
-  ]);
-  const prepare = steps.findIndex(
-    (step) => step.name === "Prepare portable runtime",
-  );
-  expect(steps[prepare]?.if).toBe(
-    "matrix.suite == 'portable' || matrix.suite == 'portable-unc'",
-  );
-  for (const name of [
+    "Prepare portable runtime",
     "Verify portable runtime with Windows PowerShell 5.1",
     "Verify portable runtime with PowerShell 7",
     "Verify portable runtime from a UNC share",
-  ]) {
-    expect(steps.findIndex((step) => step.name === name)).toBeGreaterThan(
-      prepare,
-    );
-  }
-  expect(
-    steps
-      .filter((step) => step.if === "matrix.suite == 'portable-unc'")
-      .map((step) => step.name),
-  ).toEqual(["Verify portable runtime from a UNC share"]);
+  ]);
   expect(conditionOf("tests/boundary/process/sourceMapUncHosts.test.ts")).toBe(
     "matrix.suite == 'package'",
   );
