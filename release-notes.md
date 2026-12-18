@@ -1766,6 +1766,7 @@
 * **python:** explain wheel RECORD name precedence ([#20691](https://github.com/morluto/rea/issues/20691)) ([9258359](https://github.com/morluto/rea/commit/9258359d182adee32f16de90fecf49baf825134f))
 * **raw-binary:** point Thumb-only Cortex-M images to architecture_variant ([#20427](https://github.com/morluto/rea/issues/20427)) ([052d570](https://github.com/morluto/rea/commit/052d570de5c617878c9daa56939b1f310df3d98b))
 * **reconstruction:** match the cancellation proof to its manifest ([#20652](https://github.com/morluto/rea/issues/20652)) ([ec63d43](https://github.com/morluto/rea/commit/ec63d43d0b46b0414fcf675c0282ca6333d83e68))
+* **reference:** include host_capacity in typed refusal variants ([#20925](https://github.com/morluto/rea/issues/20925)) ([eba15df](https://github.com/morluto/rea/commit/eba15df021fe01a426980e806d38a2d806e5663c))
 * **romfs:** clarify dot entry handling ([#19596](https://github.com/morluto/rea/issues/19596)) ([21a2686](https://github.com/morluto/rea/commit/21a2686b982af114d2a0a11e99c4f14bb6056af1))
 * **setup:** bootstrap the pinned contributor toolchain ([#20197](https://github.com/morluto/rea/issues/20197)) ([2e8314f](https://github.com/morluto/rea/commit/2e8314ffa5cf390c3e8667d223a72d45ae75e35e))
 * **setup:** centralize stale npx registration recovery ([#19903](https://github.com/morluto/rea/issues/19903)) ([616ea9d](https://github.com/morluto/rea/commit/616ea9d91272f207ef1a657641632cb4aed1d620))
