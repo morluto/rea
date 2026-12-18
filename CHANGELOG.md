@@ -525,6 +525,8 @@
 
 - Run installed-package and portable Windows CI checks in parallel.
 
+- Run Linux package installation checks in parallel using separate install prefixes.
+
 - Use the Actions runner’s temporary directory for Windows package installs and updates.
 
 - Run the Windows compiler and the native capability checks on separate CI runners.
