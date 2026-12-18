@@ -220,6 +220,35 @@ class WebsiteSrcsetChecks(unittest.TestCase):
         ])
 
 
+class WebsiteObjectReferenceChecks(unittest.TestCase):
+    def test_object_data_targets_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1>'
+                '<object data="present.svg#icon"></object>'
+                '<object data="missing.pdf"></object>'
+                '<template><object data="inert.pdf"></object></template>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html:")
+            ]
+        self.assertEqual(errors, ["index.html: missing local target: missing.pdf"])
+
+    def test_localized_editions_rewrite_object_data(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        source = '<html lang="en"><head></head><body><object data="diagram.svg"></object></body></html>'
+        output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr", "dir": "ltr"})
+        self.assertIn('<object data="../diagram.svg"></object>', output)
+
+
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
