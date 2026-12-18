@@ -40,6 +40,13 @@ The CLI resolves the Evidence file path against the working directory. MCP
 clients pass an absolute path. REA reads and validates the saved record, then
 projects the requested view. The request stays small even for a large graph.
 
+For the request argument, `inspect-analysis-view` tries inline JSON before
+opening a file. If the request file has a name that is valid JSON, prefix it
+with `./`. For example, `rea inspect-analysis-view 123` treats `123` as a
+number and rejects it because the request must be an object. Use
+`rea inspect-analysis-view ./123` to read the request from the file.
+To read a file named `-`, use `./-` to avoid selecting standard input.
+
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
 temporary file:
