@@ -3,7 +3,10 @@ import {
   machoImage,
 } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
-import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
+import {
+  peCertificateFixture,
+  pkcs7SignedDataFixture,
+} from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
@@ -90,9 +93,27 @@ const overlappingUniversalMacho = (): Buffer => {
 const truncatedUniversalMacho = (): Buffer =>
   universalMachoBytes().subarray(0, 20);
 
-const shortCertificateHeader = (): Buffer => {
+const invalidCertificateEntryLength = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
+  return bytes;
+};
+
+const certificateDirectorySizeAt = 0x98 + 96 + 4 * 8 + 4;
+
+const certificateTableWithDeclaredSize = (size: number): Buffer => {
+  const bytes = peCertificateFixture(false, Buffer.from([1]), 0x0001);
+  bytes.writeUInt32LE(size, certificateDirectorySizeAt);
+  return bytes;
+};
+
+const certificatePaddingCutShort = (): Buffer => {
+  const bytes = peCertificateFixture(
+    false,
+    pkcs7SignedDataFixture("x".repeat(3)),
+  );
+  const tableSize = bytes.readUInt32LE(certificateDirectorySizeAt);
+  bytes.writeUInt32LE(tableSize - 1, certificateDirectorySizeAt);
   return bytes;
 };
 
@@ -401,10 +422,49 @@ export default targetFailureReaders([
       foreignElfHeader,
       machoObject,
       {
-        name: "short-certificate-header",
+        name: "certificate-entry-length-smaller-than-header",
         kind: "malformed",
-        bytes: shortCertificateHeader,
+        bytes: invalidCertificateEntryLength,
         facts: { format: "pe-certificate-table" },
+        identity: true,
+      },
+      {
+        name: "certificate-table-past-file-end",
+        kind: "truncated",
+        bytes: () => certificateTableWithDeclaredSize(24),
+        facts: {
+          format: "pe-certificate-table",
+          offset: 512,
+          field: "certificate table",
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+        identity: true,
+      },
+      {
+        name: "certificate-entry-header-cut-short",
+        kind: "truncated",
+        bytes: () => certificateTableWithDeclaredSize(4),
+        facts: {
+          format: "pe-certificate-table",
+          offset: 512,
+          field: "WIN_CERTIFICATE header",
+          available_bytes: 4,
+          required_bytes: 8,
+        },
+        identity: true,
+      },
+      {
+        name: "certificate-padding-cut-short",
+        kind: "truncated",
+        bytes: certificatePaddingCutShort,
+        facts: {
+          format: "pe-certificate-table",
+          offset: 870,
+          field: "WIN_CERTIFICATE alignment padding",
+          available_bytes: 1,
+          required_bytes: 2,
+        },
         identity: true,
       },
     ],
