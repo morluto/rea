@@ -19,6 +19,7 @@ const PREFIX_PATTERNS = [
   /^rea-portable-build-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-windows-build-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
+  /^knip-meta-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
 ];
 
 /** Validate one family's selection scope before examining cache entries. */
@@ -28,7 +29,7 @@ function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
   )
     throw new Error(
-      "Cache retention prefix must be one Turbo family for one OS and architecture, or one Knip metadata family for one OS",
+      "Cache retention prefix must be one Turbo family or versioned Knip metadata family for one OS and architecture, or one legacy Knip family for one OS",
     );
   if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
     throw new Error("Cache retention must keep at least one generation");
@@ -186,7 +187,7 @@ export async function listAllCaches(request, repository, prefix) {
     if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
       throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) {
+    if (body.actions_caches.length < PAGE_SIZE || caches.length === expected) {
       if (new Set(caches.map((cache) => cache?.id)).size !== expected)
         throw new Error("GitHub cache list is incomplete");
       return caches;
@@ -216,18 +217,27 @@ export async function retainCaches({
       throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
     validatedFamilies.set(selection.prefix, selection);
   }
+  const owners = new Map();
+  const inventory = async (prefix) => {
+    const caches = await listAllCaches(request, repository, prefix);
+    for (const cache of caches) {
+      const id = cache?.id;
+      if (owners.has(id) && owners.get(id) !== prefix)
+        throw new Error("Conflicting ID across multiple cache families");
+      owners.set(id, prefix);
+    }
+    return caches;
+  };
   const plan = [];
   for (const family of validatedFamilies.values()) {
-    const caches = await listAllCaches(request, repository, family.prefix);
+    const caches = await inventory(family.prefix);
     plan.push({
       prefix: family.prefix,
       deletions: selectFamilyDeletions(caches, family),
     });
   }
   const npmDeletions = dedupeNpmDownloads
-    ? selectNpmDownloadDuplicateDeletions(
-        await listAllCaches(request, repository, "npm-download-"),
-      )
+    ? selectNpmDownloadDuplicateDeletions(await inventory("npm-download-"))
     : [];
   if (!dryRun)
     for (const entry of [
@@ -251,31 +261,32 @@ function familyWithKeepKey(env, prefixName, keepName) {
 
 function familiesFromEnv(env) {
   const families = [
+    familyWithKeepKey(
+      env,
+      "CACHE_DEEP_ARM64_PREFIX",
+      "CACHE_DEEP_ARM64_KEEP_KEY",
+    ),
     familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_DEEP_PREFIX", "CACHE_DEEP_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_KNIP_PREFIX", "CACHE_KNIP_KEEP_KEY"),
-    typeof env.CACHE_PORTABLE_PREFIX === "string" &&
-    env.CACHE_PORTABLE_PREFIX.length > 0
-      ? { prefix: env.CACHE_PORTABLE_PREFIX }
-      : undefined,
-    typeof env.CACHE_WINDOWS_BUILD_PREFIX === "string" &&
-    env.CACHE_WINDOWS_BUILD_PREFIX.length > 0
-      ? { prefix: env.CACHE_WINDOWS_BUILD_PREFIX }
-      : undefined,
+    familyWithKeepKey(
+      env,
+      "CACHE_KNIP_ARM64_PREFIX",
+      "CACHE_KNIP_ARM64_KEEP_KEY",
+    ),
+    ...[
+      env.CACHE_PORTABLE_PREFIX,
+      env.CACHE_PORTABLE_ARM64_PREFIX,
+      env.CACHE_WINDOWS_BUILD_PREFIX,
+    ]
+      .filter((prefix) => typeof prefix === "string" && prefix.length > 0)
+      .map((prefix) => ({ prefix })),
   ].filter((family) => family !== undefined);
   if (families.length === 0 && env.DEDUPE_NPM_DOWNLOADS !== "true")
     throw new Error(
       "Cache retention requires CACHE_PREFIX or CACHE_PORTABLE_PREFIX or npm dedupe",
     );
   return families;
-}
-
-function failureText(error) {
-  if (typeof error !== "object" || error === null) return String(error);
-  const stderr =
-    "stderr" in error && error.stderr !== undefined ? String(error.stderr) : "";
-  const message = error instanceof Error ? error.message : "";
-  return `${message}\n${stderr}`;
 }
 
 async function githubRequest(method, endpoint, env) {
@@ -311,7 +322,11 @@ async function main() {
           env,
         );
       } catch (error) {
-        if (/404|not found/iu.test(failureText(error))) return;
+        if (
+          typeof error?.stderr === "string" &&
+          /^gh: [^\r\n]*\(HTTP 404\)\r?$/mu.test(error.stderr)
+        )
+          return;
         throw error;
       }
     },

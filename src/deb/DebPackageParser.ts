@@ -245,10 +245,10 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
         Buffer.from(bytes.subarray(dataStart, dataStart + nameLength)),
       );
       const decoded = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
-      if (decoded === null)
+      if (decoded === null || decoded.length === 0)
         return formatFailure(
           "malformed",
-          "BSD ar name is not valid UTF-8 or contains an interior NUL.",
+          "BSD ar name is empty, not valid UTF-8, or contains an interior NUL.",
         );
       name = decoded;
       dataStart += nameLength;
@@ -278,20 +278,20 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
           ? { members, error: memberNameTooLong(resolved.error.required) }
           : formatFailure("malformed", "Invalid GNU ar name reference.");
       const decoded = decodeUtf8PreservingBomOrNull(resolved.value);
-      if (decoded === null || decoded.includes("\0"))
+      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
         return formatFailure(
           "malformed",
-          "GNU ar name is not valid UTF-8 or contains a NUL.",
+          "GNU ar name is empty, not valid UTF-8, or contains a NUL.",
         );
       name = decoded;
     } else {
       const decoded = decodeUtf8PreservingBomOrNull(
         Buffer.from(descriptor.value, "latin1"),
       );
-      if (decoded === null || decoded.includes("\0"))
+      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
         return formatFailure(
           "malformed",
-          "ar name is not valid UTF-8 or contains a NUL.",
+          "ar name is empty, not valid UTF-8, or contains a NUL.",
         );
       name = decoded;
     }
@@ -915,6 +915,10 @@ const parseControl = (
   });
   if (bytes !== undefined && text === null)
     addControlIssue("control", "control is not valid UTF-8.");
+  if (conffiles.present && conffiles.text === null)
+    addControlIssue("conffiles", "conffiles is not valid UTF-8.");
+  if (md5sums.present && md5sums.text === null)
+    addControlIssue("md5sums", "md5sums is not valid UTF-8.");
   const redactedHomepage = redactRecordedTransportUrl(textField("homepage"));
   if (redactedHomepage.url_credentials_redacted)
     limitations.push(
@@ -940,7 +944,7 @@ const parseControl = (
       md5sums: { present: md5sums.present, count: md5sums.count },
       maintainer_scripts: scripts,
     },
-    controlFilePresent: text !== null,
+    controlFilePresent: bytes !== undefined,
     md5sumsText: md5sums.text,
   };
 };

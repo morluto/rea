@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 export const selectTypeScriptCompiler = (
   platform,
@@ -54,6 +54,11 @@ const main = async () => {
     throw new Error(
       "Compiler identity is missing or stale. Run Turbo through scripts/run-turbo.mjs.",
     );
+  if (process.argv[2] === "--application-typecheck") {
+    process.argv.splice(2, 1);
+    const limit = process.env.REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS;
+    if (process.platform === "win32" && limit) process.env.GOMAXPROCS = limit;
+  }
   const args = process.argv.slice(2);
   const defaults = [
     ["--checkers", String(Math.min(2, availableParallelism()))],
@@ -65,4 +70,4 @@ const main = async () => {
   await import(pathToFileURL(compiler.launcher).href);
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (import.meta.main) await main();

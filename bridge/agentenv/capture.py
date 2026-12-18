@@ -67,7 +67,6 @@ def _apt(work: str, timeout: float) -> dict:
             'APT::Update::Error-Mode "any";\n'
         )
     count = lambda: len([name for name in os.listdir(lists) if re.search(r"_Packages(\.\w+)?$", name)])  # noqa: E731
-    # A marker left by an update that fetched nothing is not a success; download again.
     if os.path.exists(updated) and count() > 0:
         return {"lists": count(), "updated": False}
     log = os.path.join(root, "update.log")

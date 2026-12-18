@@ -1,4 +1,3 @@
-# Copy to .github/workflows/rea-analysis.yml on your default branch.
 name: REA static analysis example
 
 on:

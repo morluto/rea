@@ -1,3 +1,4 @@
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 import { jsonPointerTokens } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -204,16 +205,24 @@ export const instantMembers = (
     const at = instantOf(ownMember(entity, field));
     return at === undefined ? [] : [{ field, at }];
   });
-  return new Set(
-    Object.entries(body).flatMap(([member, sent]) => {
-      const ms = instantOf(sent);
-      return ms !== undefined &&
-        instants.some(
-          ({ field, at }) =>
-            Math.abs(at - ms) <= DERIVED_INSTANT_MS && related(member, field),
-        )
-        ? [member]
-        : [];
-    }),
-  );
+  const members = new Set<string>();
+  if (instants.length === 0) return members;
+  instants.sort((a, b) => a.at - b.at);
+  for (const [member, sent] of Object.entries(body)) {
+    const ms = instantOf(sent);
+    if (ms === undefined) continue;
+    const first = partitionPoint(
+      instants.length,
+      (index) => instants[index]!.at < ms - DERIVED_INSTANT_MS,
+    );
+    for (let index = first; index < instants.length; index++) {
+      const { at, field } = instants[index]!;
+      if (at > ms + DERIVED_INSTANT_MS) break;
+      if (related(member, field)) {
+        members.add(member);
+        break;
+      }
+    }
+  }
+  return members;
 };

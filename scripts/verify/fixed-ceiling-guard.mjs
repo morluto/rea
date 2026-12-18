@@ -20,6 +20,41 @@ const propertyName = (property) =>
     ? property.name.text
     : undefined;
 
+const forwardsListenerRecovery = (resource, options) => {
+  if (
+    resource === undefined ||
+    !ts.isStringLiteral(resource) ||
+    resource.text !== "transport" ||
+    options === undefined ||
+    !ts.isObjectLiteralExpression(options)
+  )
+    return false;
+  const cause = options.properties.find(
+    (property) => propertyName(property) === "cause",
+  );
+  const action = namedProperty(options, "remediationAction")?.initializer;
+  const diagnostics = namedProperty(options, "diagnostics")?.initializer;
+  if (
+    cause === undefined ||
+    !ts.isShorthandPropertyAssignment(cause) ||
+    action === undefined ||
+    !ts.isPropertyAccessExpression(action) ||
+    action.name.text !== "remediationAction" ||
+    !ts.isIdentifier(action.expression) ||
+    action.expression.text !== cause.name.text ||
+    diagnostics === undefined ||
+    !ts.isObjectLiteralExpression(diagnostics)
+  )
+    return false;
+  const failure = namedProperty(diagnostics, "listener_failure")?.initializer;
+  return (
+    failure !== undefined &&
+    ts.isObjectLiteralExpression(failure) &&
+    namedProperty(failure, "kind") !== undefined &&
+    namedProperty(diagnostics, "listener_phase") !== undefined
+  );
+};
+
 const normalized = (node, source) =>
   node.getText(source).replace(/\s+/gu, " ").trim();
 
@@ -98,7 +133,9 @@ export const fixedCeilingFacts = (content, path) => {
       ts.isIdentifier(node.expression) &&
       node.expression.text === "AnalysisResourceConstraintError"
     ) {
-      authoredOnlyRefusals += authoredOnly(node.arguments?.[4]);
+      const options = node.arguments?.[4];
+      if (!forwardsListenerRecovery(node.arguments?.[1], options))
+        authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
       propertyName(node) === "fixedAllowance" &&

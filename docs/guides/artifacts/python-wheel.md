@@ -82,10 +82,14 @@ Each member's `record` state compares it with its `RECORD` row:
 | `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design     |
 | `not-verified`          | Nothing was compared: no usable `RECORD`, an encrypted member, or the hash budget |
 
-A row names a member by its stored ZIP name or by its logical path, so a member
-stored as `./demo/a.py` matches a row spelled either way. Rows are read as
-Python's `csv.reader` reads them: a quote opens a quoted field only at the start
-of a field.
+REA looks up the stored ZIP name first and falls back to the logical path
+only if no well-formed row names the stored member. For a member stored as
+`./demo/a.py`, a row for `./demo/a.py` takes precedence over `demo/a.py`
+even if the latter appears first. A digest mismatch on the stored name
+does not trigger a second comparison against the logical path.
+
+Rows are read as Python's `csv.reader` reads them. A quote opens a quoted
+field only at the start of a field.
 
 `record_states` counts members by state. `record` reports the `RECORD` path,
 its decoded byte length, its row count, `rows_without_member` (row paths that
@@ -93,8 +97,8 @@ name no file member), and any `RECORD.jws` or `RECORD.p7s` members, which are
 listed and not verified. `rows_without_member` holds at most `max_entries`
 paths. `rows_without_member_omitted` counts the rest. Each row contains a
 nonempty path, an empty or `algorithm=digest` hash, and a size field that can
-be empty. The report counts malformed rows in a limitation and omits them. When a path has more than one
-row, members are compared with the first.
+be empty. The report counts malformed rows in a limitation and omits them.
+For repeated rows with the same path spelling, the first well-formed row wins.
 
 A `verified` member matches the digest the wheel itself declares. That does not
 establish who built the wheel or that it is the file a package index published;
@@ -112,8 +116,8 @@ default (16 MiB maximum). Exceeding one of these budgets fails without a
 partial result and names the control to raise.
 
 `max_verified_bytes` bounds the total expanded member bytes hashed against
-`RECORD` (512 MiB by default, 4 GiB maximum). It bounds time, not memory:
-members are hashed as a stream. Members past the budget are reported as
+`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). It bounds time, not
+memory: members are hashed as a stream. Members past the budget are reported as
 `not-verified`, coverage is `partial`, and a limitation gives their count; the
 call still succeeds. `0` skips hashing and returns the inventory and metadata.
 

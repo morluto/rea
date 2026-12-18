@@ -21,7 +21,11 @@ const githubRequestResources = [
 
 export function describeReleaseProposalError(error) {
   if (!(error instanceof Error)) return String(error);
-  const status = error.status;
+  const requestError =
+    error.status === undefined && error.cause instanceof Error
+      ? error.cause
+      : error;
+  const { status, request } = requestError;
   const description = /^\s*<(?:!doctype\s+html\b|html[\s>])/iu.test(
     error.message,
   )
@@ -29,13 +33,10 @@ export function describeReleaseProposalError(error) {
     : error.message || error.name || "Unknown error";
   if (!Number.isInteger(status) || status < 400 || status > 599)
     return description;
-  const method = error.request?.method;
+  const method = request?.method;
   if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(method))
     return `${description} (HTTP ${status})`;
-  const url =
-    typeof error.request?.url === "string"
-      ? URL.parse(error.request.url)
-      : null;
+  const url = typeof request?.url === "string" ? URL.parse(request.url) : null;
   // Render only fixed labels. The request URL may carry sensitive input.
   const resource =
     url?.origin === "https://api.github.com"

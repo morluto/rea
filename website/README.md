@@ -399,9 +399,9 @@ Three case-study previews lead to further investigations. The closing sections
 offer a guided first task and target-specific guides. FAQ, Discord and issue
 links each have their own line explaining their purpose.
 Every content page's header and footer link GitHub, Discord and X. The main
-navigation contains Get started, Showcases, Blog and Guides. FAQ and Contributors
-are in the footer. Utility controls use quiet borders with visible hover and
-keyboard focus states.
+navigation contains Get started, Showcases, Blog, Guides and Contributors. FAQ
+is in the footer, and Contributors is also linked there. Utility controls use
+quiet borders with visible hover and keyboard focus states.
 A right-side table of contents stays visible at widths of 1800px and above,
 with a 48px gap from the content. CSS owns this layout choice; the homepage
 script reads the displayed position when opening or closing the menu.

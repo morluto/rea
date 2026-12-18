@@ -2,7 +2,7 @@
 
 from collections import Counter
 from html import escape, unescape
-from html.parser import HTMLParser
+from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
 from pathlib import Path
@@ -132,6 +132,7 @@ class Node:
     def __init__(self, tag, attrs, start, open_end, line):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
+        self.quoted_spans = None
         self.children = []
         self.parent = None
 
@@ -139,9 +140,10 @@ class Node:
 class Document(HTMLParser):
     """Parse structure while retaining original start tags, text and source positions."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, track_attribute_spans=False):
         super().__init__(convert_charrefs=False)
         self.source = source
+        self.track_attribute_spans = track_attribute_spans
         self.offsets = [0]
         for match in re.finditer("\n", source):
             self.offsets.append(match.end())
@@ -159,7 +161,21 @@ class Document(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         start = self.position()
-        node = Node(tag, attrs, start, start + len(self.get_starttag_text()), self.getpos()[0])
+        raw = self.get_starttag_text()
+        node = Node(tag, attrs, start, start + len(raw), self.getpos()[0])
+        if self.track_attribute_spans and attrs:
+            node.quoted_spans = {}
+            cursor = tagfind_tolerant.match(raw, 1).end()
+            for name, _ in attrs:
+                match = attrfind_tolerant.match(raw, cursor)
+                if not match or match[1].lower() != name:
+                    raise ValueError(f"Cannot locate {name} on line {node.line}")
+                cursor = match.end()
+                value = match[3]
+                if name in node.quoted_spans or not value or value[0] not in ("'", '"'):
+                    node.quoted_spans[name] = None
+                else:
+                    node.quoted_spans[name] = start + match.start(3), start + match.end(3)
         node.parent = self.stack[-1]
         node.parent.children.append(node)
         self.nodes.append(node)
@@ -278,11 +294,11 @@ def prose_units(source, path):
     return units
 
 
-def attribute_units(source, path):
+def attribute_units(source, path, *, track_attribute_spans=False):
     """Extract accessibility labels and authored metadata without translating URLs."""
     from website import DEFAULT_IMAGE_ALT
     units = []
-    document = Document(source)
+    document = Document(source, track_attribute_spans=track_attribute_spans)
     for node in document.nodes:
         if skipped(node):
             continue
@@ -309,7 +325,7 @@ def runtime_units(root):
         if path.name == "i18n.js":
             continue
         source = path.read_text(encoding="utf-8")
-        calls = list(re.finditer(r'\bt\(\s*("(?:[^"\\]|\\.)*")', source))
+        calls = list(re.finditer(r'\bt\(\s*("(?:[^"\\]|\\.)*")(?=\s*[,)])', source))
         if len(calls) != len(re.findall(r"\bt\(", source)):
             raise ValueError(f'{path.name}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
@@ -317,9 +333,10 @@ def runtime_units(root):
             yield script, json.loads(call[1]), "website/public/" + script, source.count("\n", 0, call.start()) + 1
 
 
-def read_runtime(root, page=None):
+def read_runtime(root, page=None, *, units=None):
     """Scope automatically extracted interaction messages to a page's scripts."""
-    units = list(runtime_units(root))
+    if units is None:
+        units = list(runtime_units(root))
     if page is None:
         return list(dict.fromkeys(text for _, text, _, _ in units))
     site = root / "website/public"
@@ -419,18 +436,26 @@ def fields(text):
     return Counter(result)
 
 
+def restore_inline(text, slots):
+    return PLACEHOLDER.sub(lambda match: slots.get(match[1], match[0]), escape(text, quote=False))
+
+
 def checked_catalog(root, language, template, strict=False):
     """Reject malformed catalogs and report missing or fuzzy messages independently."""
     path = root / "website/locales" / language["code"] / "messages.po"
-    catalog = polib.pofile(path, encoding="utf-8", check_for_duplicates=True)
+    catalog = polib.pofile(path, encoding="utf-8")
+    active_by_key = {}
     if catalog.metadata.get("Language") != language["code"]:
         raise ValueError(f"{path}: wrong Language header")
     messages, missing = {}, []
     source = {(entry.msgctxt, entry.msgid): entry for entry in template}
     for entry in catalog:
+        key = entry.msgctxt, entry.msgid
+        if key in active_by_key:
+            raise ValueError(f"{path}: Duplicate message: {key!r}")
+        active_by_key[key] = not entry.obsolete
         if entry.obsolete:
             continue
-        key = entry.msgctxt, entry.msgid
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
         if entry.msgid_plural or entry.msgstr_plural:
@@ -442,38 +467,38 @@ def checked_catalog(root, language, template, strict=False):
             raise ValueError(f"{path}: translation changed placeholders: {entry.msgid[:100]}")
         slots = dict(re.findall(r"^\{(ph\d+)\}: (.*)$", source[key].comment, re.MULTILINE))
         if slots:
-            fragment = escape(entry.msgstr, quote=False)
-            for name, value in slots.items():
-                fragment = fragment.replace("{" + name + "}", value)
+            fragment = restore_inline(entry.msgstr, slots)
             try:
                 Document("<div>" + fragment + "</div>")
             except ValueError as error:
                 raise ValueError(f"{path}: {entry.msgctxt}: invalid inline markup in {entry.msgid[:100]!r}: {error}") from error
         messages[key] = entry.msgstr.strip()
-    missing.extend(key for key in source if key not in messages and key not in missing)
+    missing.extend(key for key in source if not active_by_key.get(key))
     if strict and missing:
         raise ValueError(f"{path}: {len(missing)} untranslated/fuzzy messages; first: {missing[0][1][:100]}")
     return messages, missing
 
 
-def replace_attribute(raw, name, value):
-    """Change one parsed start-tag attribute without modifying adjacent markup."""
-    pattern = re.compile(r"(\s" + re.escape(name) + r"\s*=\s*)([\"'])(.*?)\2", re.DOTALL | re.IGNORECASE)
-    updated, count = pattern.subn(lambda match: match[1] + '"' + escape(value, quote=True) + '"', raw)
-    if count != 1:
-        raise ValueError(f"Expected one quoted {name} attribute: {raw[:100]}")
-    return updated
+def attribute_edit(node, name, value):
+    span = node.quoted_spans.get(name) if node.quoted_spans is not None else None
+    if span is None:
+        raise ValueError(f"Expected one quoted {name} attribute on line {node.line}")
+    return (*span, '"' + escape(value, quote=True) + '"')
 
 
 def apply_edits(source, edits):
     """Apply non-overlapping spans from the end, preserving untouched evidence byte-for-byte."""
     end = len(source)
+    parts = []
     for start, stop, replacement in sorted(edits, reverse=True):
+        if not 0 <= start <= stop <= len(source):
+            raise ValueError("Invalid translation span")
         if stop > end:
             raise ValueError("Overlapping translation spans")
-        source = source[:start] + replacement + source[stop:]
+        parts.extend((source[stop:end], replacement))
         end = start
-    return source
+    parts.append(source[:end])
+    return "".join(reversed(parts))
 
 
 def render_prose(source, relative, messages):
@@ -483,9 +508,7 @@ def render_prose(source, relative, messages):
         translated = messages[(context, text)]
         if fields(text) != fields(translated):
             raise ValueError(f"{relative}: changed placeholders")
-        rendered = escape(translated, quote=False)
-        for key, value in slots.items():
-            rendered = rendered.replace("{" + key + "}", value)
+        rendered = restore_inline(translated, slots)
         try:
             Document("<div>" + rendered + "</div>")
         except ValueError as error:
@@ -536,22 +559,21 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
     replacements = []
-    for node in Document(source).nodes:
+    for node in Document(source, track_attribute_spans=True).nodes:
         if "data-language" in node.attrs:
             continue
-        raw = source[node.start:node.open_end]
         if metadata is not None:
             if node.tag == "html":
-                raw = replace_attribute(raw, "lang", code)
-                raw = raw[:-1] + f' dir="{language["dir"]}">'
+                replacements.append(attribute_edit(node, "lang", code))
+                replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
             if node.tag == "meta":
                 key = node.attrs.get("property") or node.attrs.get("name")
                 if key in {"og:title", "twitter:title"}:
-                    raw = replace_attribute(raw, "content", metadata.titles[0])
+                    replacements.append(attribute_edit(node, "content", metadata.titles[0]))
                 elif key in {"og:description", "twitter:description"}:
-                    raw = replace_attribute(raw, "content", metadata.descriptions[0])
+                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
                 elif key == "og:url":
-                    raw = replace_attribute(raw, "content", canonical)
+                    replacements.append(attribute_edit(node, "content", canonical))
         for attribute in ("href", "src"):
             if attribute not in node.attrs:
                 continue
@@ -560,18 +582,25 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 value = canonical
             else:
                 value = relative_reference(reference, source_path, output_path, site, available, code, figures)
-            raw = replace_attribute(raw, attribute, value)
+            replacements.append(attribute_edit(node, attribute, value))
         if metadata is None:
             if node.tag == "meta" and node.attrs.get("property") == "og:url":
-                raw = replace_attribute(raw, "content", canonical)
+                replacements.append(attribute_edit(node, "content", canonical))
             if node.tag == "html":
-                raw = raw[:-1] + ' data-translation-fallback="true">'
-        if raw != source[node.start:node.open_end]:
-            replacements.append((node.start, node.open_end, raw))
+                replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
     return apply_edits(source, replacements)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None):
+def render_attributes(source, relative, messages):
+    units = attribute_units(source, relative, track_attribute_spans=True)
+    replacements = [
+        attribute_edit(node, attribute, messages[(context, text)])
+        for context, text, _, node, attribute in units
+    ]
+    return apply_edits(source, replacements)
+
+
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
     site = root / "website/public"
@@ -580,15 +609,11 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
-    replacements = {}
-    for context, text, _, node, attribute in attribute_units(source, relative):
-        raw = replacements.get(node.start, source[node.start:node.open_end])
-        replacements[node.start] = replace_attribute(raw, attribute, messages[(context, text)])
-    source = apply_edits(source, [(node.start, node.open_end, replacements[node.start]) for node in Document(source).nodes if node.start in replacements])
+    source = render_attributes(source, relative, messages)
     metadata.feed(source)
     source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
-    runtime = {text: messages[("runtime", text)] for text in read_runtime(root, source_path)}
+    runtime = {text: messages[("runtime", text)] for text in runtime_labels}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     font_stylesheet = ""
     if code == "ko":
@@ -601,20 +626,27 @@ def render_page(root, source_path, language, messages, available, figures, page_
     return source
 
 
-def required_messages(root, path, template):
+def required_messages(root, path, template, *, runtime_labels=None):
     """Bind a page to its prose, attributes, runtime labels and referenced figures."""
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
     source = path.read_text(encoding="utf-8")
     required = {(unit[0], unit[1]) for unit in prose_units(source, relative)}
     required.update((unit[0], unit[1]) for unit in attribute_units(source, relative))
-    required.update(("runtime", text) for text in read_runtime(root, path))
+    if runtime_labels is None:
+        runtime_labels = read_runtime(root, path)
+    required.update(("runtime", text) for text in runtime_labels)
+    figures = set()
+    figure_root = (site / "assets/figures").resolve()
     for node in Document(source).nodes:
-        reference = local_reference(node.attrs.get("src") or "")
-        if reference is not None:
-            target = (path.parent / unquote(reference.path)).resolve()
-            if target.parent == (site / "assets/figures").resolve():
-                required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt == "figure:" + target.name)
+        for attribute in ("src", "href"):
+            reference = local_reference(node.attrs.get(attribute) or "")
+            if reference is not None:
+                target = (path.parent / unquote(reference.path)).resolve()
+                if target.parent == figure_root:
+                    figures.add("figure:" + target.name)
+    if figures:
+        required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
     return required
 
 
@@ -643,7 +675,12 @@ def build_translations(root, destination, finalize=None):
     inventory = languages(root)
     pages = reading_pages(site)
     catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in inventory[1:]}
-    required = {path.relative_to(site).as_posix(): required_messages(root, path, template) for path in pages}
+    units = list(runtime_units(root))
+    runtime_labels = {path: read_runtime(root, path, units=units) for path in pages}
+    required = {
+        path.relative_to(site).as_posix(): required_messages(root, path, template, runtime_labels=runtime_labels[path])
+        for path in pages
+    }
     page_languages = {relative: {"en"} | {code for code, messages in catalogs.items() if keys <= messages.keys()} for relative, keys in required.items()}
     suggestions = {"en": (SUGGESTION_OFFER, SUGGESTION_DISMISS)}
     for code, messages in catalogs.items():
@@ -677,7 +714,11 @@ def build_translations(root, destination, finalize=None):
                 relative = path.relative_to(site).as_posix()
                 output = staging / localized_path(relative, language["code"])
                 output.parent.mkdir(parents=True, exist_ok=True)
-                rendered = render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions) if relative in available else render_fallback(root, path, language, page_languages[relative], messages, suggestions)
+                rendered = (
+                    render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions, runtime_labels=runtime_labels[path])
+                    if relative in available
+                    else render_fallback(root, path, language, page_languages[relative], messages, suggestions)
+                )
                 output.write_text(rendered, encoding="utf-8")
             fallback_count = len(pages) - len(available)
             if fallback_count:
@@ -685,6 +726,17 @@ def build_translations(root, destination, finalize=None):
         print(f"Prepared {len(pages) * len(inventory)} reading pages in {len(inventory)} languages.")
         if finalize is not None:
             finalize(staging)
-        if destination.exists():
-            shutil.rmtree(destination)
-        staging.rename(destination)
+        has_previous = destination.exists()
+        if destination.is_symlink() or (has_previous and not destination.is_dir()):
+            raise NotADirectoryError(f"Website preview path {destination} must be a real directory")
+        if not has_previous:
+            staging.rename(destination)
+            return
+        previous = destination.with_name(Path(directory).name + "-previous")
+        destination.rename(previous)
+        try:
+            staging.rename(destination)
+        except OSError:
+            previous.rename(destination)
+            raise
+        shutil.rmtree(previous)

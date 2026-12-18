@@ -20,10 +20,12 @@ Without explicit tool commands, this family resolves them through PATH and
 records that selection source. On Linux and macOS it runs the tool found in the
 first absolute PATH entry holding an executable file, the same selection the
 [packet capture tools](packet-captures.md) make; relative PATH entries are
-skipped. Windows keeps PATH/PATHEXT resolution in the process launcher. Client
-inspection reads no capture file; on hosts where PATH/PATHEXT does not expose
-an absolute candidate, its executable digest and resolved path are reported as
-unresolved. Otherwise the canonical executable path and SHA-256 are reported.
+skipped. On Windows, REA uses `PATH` and `PATHEXT` to find the first
+`.exe` or `.com` match in an absolute `PATH` entry and passes that path to the
+launcher. When no matching tool is found, the call returns a capability
+refusal naming the missing tool and its `REA_TSHARK_COMMAND` or
+`REA_CAPINFOS_COMMAND` setting. A successful `inspect_pcap_client` reports the
+canonical executable path and SHA-256 for both tools. It reads no capture file.
 The pcap provider and packet tools share the selected-tool identity check, and
 changes to a resolved executable during a run fail with artifact-changed
 Evidence. Capture
@@ -39,11 +41,20 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 
 ## Inspect only the needed facts
 
-MCP `inspect_pcap_capture` accepts `path` and optional `detail: "summary"`.
-Complete delivery remains the default. Summary commits and retains the same
-complete Evidence, returning identity, capture metadata, observed counts,
-retained counts, source coverage and diagnostic lengths without large lists.
-Then use its `normalized_result.parent_evidence_id` with
+The one-shot CLI command `rea inspect-pcap-capture` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`,
+call `inspect_pcap_capture` with `path`. With `detail` omitted, the server
+returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger results, follow `delivery.next` in the automatic summary to page
+the retained Evidence.
+
+Explicit `detail: "summary"` retains the same complete Evidence and returns
+identity, capture metadata, observed counts, retained counts, source coverage
+and diagnostic lengths without large lists. Use the explicit summary's
+`normalized_result.parent_evidence_id` with
 `inspect_analysis_view` source kind `retained-evidence`:
 
 ```json

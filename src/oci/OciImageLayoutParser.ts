@@ -436,18 +436,13 @@ const chargeArrayItem = (
 const NULL_JSON_BYTES = 4;
 const EMPTY_STRING_JSON_BYTES = 2;
 
-const jsonStringBytes = (value: string): number =>
-  value.length <= 8192
-    ? Buffer.byteLength(JSON.stringify(value), "utf8")
-    : jsonByteLength(value);
-
 const nullableStringBytesDelta = (value: string | null): number =>
-  value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;
+  value === null ? 0 : jsonByteLength(value) - NULL_JSON_BYTES;
 
 const EMPTY_STRING_RECORD_BYTES = jsonByteLength({ name: "", value: null });
 const stringRecordBytes = (name: string, value: string | null): number =>
   EMPTY_STRING_RECORD_BYTES +
-  (jsonStringBytes(name) - EMPTY_STRING_JSON_BYTES) +
+  (jsonByteLength(name) - EMPTY_STRING_JSON_BYTES) +
   nullableStringBytesDelta(value);
 
 const envBindings = (
@@ -634,7 +629,7 @@ const configKeys = (
       invalidValues += 1;
       if (firstInvalidKey === undefined) firstInvalidKey = key;
     }
-    chargeArrayItem(charge, named.length, jsonStringBytes(key));
+    chargeArrayItem(charge, named.length, jsonByteLength(key));
     named.push(key);
   }
   if (hasEmpty) defects.push(`${label} has an empty key; it is omitted`);
@@ -661,7 +656,7 @@ const diffIdsOf = (
   let first = -1;
   for (const [position, item] of value.entries()) {
     if (typeof item === "string" && item !== "") {
-      chargeArrayItem(charge, diffIds.length, jsonStringBytes(item));
+      chargeArrayItem(charge, diffIds.length, jsonByteLength(item));
       diffIds.push(item);
       continue;
     }
@@ -702,7 +697,7 @@ const stringField = (
     return null;
   }
   const result = nonempty(value);
-  charge(result === null ? NULL_JSON_BYTES : jsonStringBytes(result));
+  charge(jsonByteLength(result));
   return result;
 };
 
@@ -724,7 +719,7 @@ const stringArrayField = (
   charge(2);
   const items: string[] = [];
   for (const item of value) {
-    chargeArrayItem(charge, items.length, jsonStringBytes(item));
+    chargeArrayItem(charge, items.length, jsonByteLength(item));
     items.push(item);
   }
   return items;
@@ -758,7 +753,7 @@ const parseConfig = (
   charge(CONFIG_FACTS_BASE_BYTES);
   const defects: string[] = [];
   const config = configSubobject(
-    value.config,
+    value.config ?? undefined,
     "config is not a JSON object; its runtime facts are not modeled",
     defects,
   );

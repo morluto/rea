@@ -58,9 +58,11 @@ const failedFiles = files
   .filter(({ state }) => state === "failed")
   .map(({ name }) => name)
   .sort();
-const incompleteFiles = files.filter(
-  ({ state }) =>
-    state !== undefined && !["passed", "failed", "skipped"].includes(state),
+const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
+const incompleteFiles = files.filter(({ state }) =>
+  state === undefined
+    ? verifyInventory
+    : !["passed", "failed", "skipped"].includes(state),
 );
 const workflowPassed =
   groupResults.every((state) => state === "success") &&
@@ -72,7 +74,6 @@ const passed =
   incompleteFiles.length === 0 &&
   failedFiles.length === 0 &&
   (report.unhandledErrors ?? 0) === 0;
-const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
 const selection = process.env.CI_TEST_SELECTION
   ? parseTestSelection(process.env.CI_TEST_SELECTION)
   : undefined;

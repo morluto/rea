@@ -504,16 +504,17 @@ const buildAvrVectorReport = (
     trailingSlotBytes < decoded.slotBytes &&
     decoded.slots.length < options.maxEntries &&
     decoded.slots.length < decoded.addressableEntries;
-  if (truncatedTrailingSlot && decoded.slotBytes !== null) {
+  let partialSlotReason: string | undefined;
+  if (decoded.slotBytes === null) {
+    partialSlotReason =
+      "AVR vector slot width is ambiguous. Set avr_slot_bytes (2 or 4) and max_entries (including RESET) from the device layout.";
+    anomalies.push(partialSlotReason);
+  } else if (truncatedTrailingSlot) {
     anomalies.push(
       `Trailing ${String(trailingSlotBytes)} byte(s) at file offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} form an incomplete ${String(decoded.slotBytes)}-byte AVR vector slot (truncated before full instruction).`,
     );
+    partialSlotReason = `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`;
   }
-  const partialSlotReason = decoded.widthAmbiguous
-    ? "AVR vector slot width (2 vs 4 bytes) is not established by observed bytes past RESET; pass avr_slot_bytes (2 or 4) to decode subsequent interrupt slots."
-    : truncatedTrailingSlot && decoded.slotBytes !== null
-      ? `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`
-      : undefined;
   const header = finalizeTableHeader({
     options,
     baseAddress,

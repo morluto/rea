@@ -728,6 +728,13 @@ byte allowance"). This release has no runtime override for them. Regular file by
 `artifact_limits.expanded_bytes`. See
 [Linux romfs images](../guides/firmware/romfs-images.md).
 
+Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
+The PEF section count allowance is 256 sections. The PEF loader section read
+allowance is 8388608 bytes (8 MiB). This release has no runtime override for
+them. Inline loader arrays retain at most 256 imported libraries, 1024 imported
+symbols, and 1024 exported symbols, recording omitted counts in metadata and
+limitations. See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md).
+
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
 table is read.
@@ -740,18 +747,19 @@ release has no runtime override. See
 A producer that refuses a request types the refusal instead of leaving
 recovery to the resource kind. The domain owner is
 [`analysisRefusal.ts`](https://github.com/morluto/rea/blob/main/src/domain/analysisRefusal.ts).
-It has three variants. Each one projects under `details.refusal` with the
+It has four variants. Each one projects under `details.refusal` with the
 `operation` the error is attributed to:
 
 | Variant              | Producer fact                                                                                                                            | Projected fields                                                                                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fixed_ceiling`      | `fixedAllowanceOptions(name, kind, { limit, unit, narrowing })`, or an artifact reader's `artifactFixedLimitFailure(allowance, outcome)` | `allowance`, `allowance_kind`, `limit`, `unit`, `narrowing`                                                                                         |
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
+| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity: { effectiveBytes, requiredBytes, derivation, recovery: "node-heap-startup" }` | `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                                                 |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
 Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
-caller's lifetime, or the selector field and its candidates. A resource refusal
+caller's lifetime, a launch-derived host capacity and its restart recovery, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An
 ambiguous selector conforms to the input contract, so it does not ask the
 caller to inspect the schema.

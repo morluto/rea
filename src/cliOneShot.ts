@@ -16,6 +16,7 @@ import { cliConfigurationError } from "./cliConfiguration.js";
 import { HOST_PLATFORM } from "./platform/HostPlatform.js";
 import { snapshotEnvironment } from "./process/snapshotEnvironment.js";
 import { CLI_COMMANDS } from "./contracts/cliCommandNames.js";
+import { RECORDED_CLI_OPTION_VALUE_FLAGS } from "./recordedCliCommandRegistrations.js";
 import type { VersionReportHost } from "./domain/versionReport.js";
 
 export interface OneShotCliHost {
@@ -36,6 +37,14 @@ export interface OneShotCliHost {
   exitRequested(): boolean;
 }
 
+const recordedOptionValueFlags = (
+  command: string,
+): ReadonlySet<string> | undefined =>
+  RECORDED_CLI_OPTION_VALUE_FLAGS !== undefined &&
+  Object.hasOwn(RECORDED_CLI_OPTION_VALUE_FLAGS, command)
+    ? new Set(RECORDED_CLI_OPTION_VALUE_FLAGS[command])
+    : undefined;
+
 const AMP_PROJECT_SCOPE_REFUSAL =
   "Amp does not support project-scoped registration. Run without --no-global to register Amp globally, or select a client with project settings. No client settings were changed.";
 
@@ -45,7 +54,7 @@ export const runOneShotCli = async (
 ): Promise<void> => {
   const global =
     cliCompletionShell(host.environment) === undefined
-      ? parseCliGlobalArguments(arguments_)
+      ? parseCliGlobalArguments(arguments_, recordedOptionValueFlags)
       : undefined;
   const cliArguments = global?.arguments ?? arguments_;
   const outputOptions =
@@ -132,9 +141,19 @@ export const runOneShotCli = async (
   }
 
   const { loadCliRuntime } = await import("./cliLoader.js");
-  const runtime = await loadCliRuntime(global, environment, savedDefaults, {
-    finalizeJavaScriptAnalysis: true,
-  });
+  const completion =
+    global === undefined
+      ? (await import("./cli/completions.js")).readCliCompletionInput(
+          cliArguments,
+          snapshotEnvironment(environment, HOST_PLATFORM.platform),
+        )
+      : undefined;
+  const runtime = await loadCliRuntime(
+    global ?? completion,
+    environment,
+    savedDefaults,
+    { finalizeJavaScriptAnalysis: true },
+  );
   host.ownCliResources(runtime.closeCliResources);
   const { createCliResultOutput, cliOutputCancellationStatus } =
     await import("./cli/cliResultOutput.js");
@@ -146,6 +165,7 @@ export const runOneShotCli = async (
   );
   try {
     await runtime.createCli(resultOutput).serve([...cliArguments], {
+      completion,
       stdout: (output) => {
         if (resultOutput?.handled) {
           if (resultOutput.failed && !host.stdoutClosed())

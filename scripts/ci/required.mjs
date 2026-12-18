@@ -32,6 +32,8 @@ if (
 if (
   reused &&
   (process.env.GITHUB_EVENT_NAME !== "schedule" ||
+    typeof outputs.qualification_run_id !== "string" ||
+    outputs.qualification_run_id === process.env.GITHUB_RUN_ID ||
     !/^[1-9]\d*$/.test(outputs.qualification_run_id ?? "") ||
     !Number.isSafeInteger(Number(outputs.qualification_run_id)) ||
     selectedScopes.length !== 0)
@@ -128,14 +130,17 @@ if (pendingWindowsTests) {
   )
     throw new Error("Invalid Windows test coverage report");
   const statesByPath = new Map();
+  const seenPaths = new Set();
   for (const { name, state } of report.files) {
     const path = win32
       .relative(report.root, win32.resolve(report.root, name))
       .replaceAll("\\", "/");
-    if (statesByPath.has(path))
+    const identity = path.toLowerCase();
+    if (seenPaths.has(identity))
       throw new Error(
         "Duplicate Windows test coverage for " + JSON.stringify(path),
       );
+    seenPaths.add(identity);
     statesByPath.set(path, state);
   }
   const missing = expected.filter(

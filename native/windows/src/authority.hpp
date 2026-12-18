@@ -67,8 +67,6 @@ class Handle {
   HANDLE get() const noexcept { return owned_.get(); }
   bool valid() const noexcept { return owned_.valid(); }
   bool fullyReleased() const noexcept { return owned_.fullyReleased(); }
-  // A failed close leaves the numeric value blocked. It must not be used for
-  // I/O or closed again; only a not-in-table probe may drop it.
   bool closeBlocked() const noexcept { return owned_.closeBlocked(); }
   void adopt(HANDLE value, bool blockClose) noexcept;
   HandleCloseDecision release() noexcept;
@@ -115,7 +113,6 @@ inline void retainNativeHandle(HANDLE value, bool blockClose) noexcept {
     const std::lock_guard<std::mutex> lock(retained.mutex);
     retained.handles.push_back(RetainedNativeHandle{value, blockClose});
   } catch (...) {
-    // The number stays open until process exit. Closing it here could reuse it.
   }
 }
 
@@ -240,6 +237,7 @@ napi_value identity(napi_env env, HANDLE handle, const std::wstring& path,
                     const std::wstring& filesystem);
 void createRuntime(const std::wstring& parent, const std::wstring& prefix,
                    std::unique_ptr<Runtime>& owner);
+void verifyRuntimeFileWrite(Runtime& root);
 void cleanupFailedRuntime(std::unique_ptr<Runtime>& owner, Failure& primary);
 void closeRuntime(Runtime& runtime);
 napi_value filesystemCall(napi_env env, const std::wstring& operation,

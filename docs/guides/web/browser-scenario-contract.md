@@ -198,7 +198,10 @@ also does not assert that the page's background work has finished.
 The browser boundary is part of the contract. Launch mode requires a
 caller-selected executable and always uses a provider-owned temporary profile
 that is closed and deleted during cleanup. Connect mode accepts only an
-explicit-port loopback CDP endpoint. The Playwright driver preserves this
+explicit-port loopback CDP endpoint: HTTP discovery such as
+`http://127.0.0.1:9222`, or a browser socket such as
+`ws://127.0.0.1:9222/devtools/browser/<id>`, which Evidence records with its
+`<id>` redacted. The Playwright driver preserves this
 distinction: it closes and deletes provider-owned profiles, but only disconnects
 from an external CDP browser. Real-browser verification checks both outcomes and
 confirms that an attached external browser remains alive.
@@ -846,8 +849,11 @@ built-in rule identities participate in the normalization digest.
 ## Summary delivery and retained views
 
 `capture_browser_scenario` accepts `detail: "summary"` to retain the complete
-capture in the MCP session and return its summary. The default remains
-`complete`. Delivery detail does not change scenario parameters or identity.
+capture in the MCP session and return its summary. With `detail` omitted, it
+returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Delivery detail does not change scenario
+parameters or identity.
 
 The summary reports each step's status, error, URL and captured/missing/truncated
 section names. It omits `not_requested` sections and repeated `before_url` values.

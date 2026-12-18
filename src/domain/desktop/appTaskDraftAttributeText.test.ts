@@ -192,3 +192,22 @@ describe("draftTaskFiles for a run's formatting", () => {
     ]);
   });
 });
+
+it("checks many covered XML pointers by complete ancestor segments", () => {
+  const entries = Array.from({ length: 4096 }, (_, i) => ({
+    element: "/doc/row" + i,
+    key: "CH",
+  }));
+  const check = readsText([
+    ...entries,
+    { element: "/doc/a~1b", key: "other" },
+    { element: "/doc/a~1b", key: "CH" },
+  ]);
+  let count = 0;
+  for (const { element } of entries)
+    if (check(element + "/attributes/CH", null)) count++;
+  expect(count).toBe(entries.length);
+  expect(check("/doc/row10extra/attributes/CH", null)).toBe(false);
+  expect(check("/doc/a~1b/run/attributes/CH", null)).toBe(true);
+  expect(check("/doc/a~1b/run/attributes/other", null)).toBe(true);
+});

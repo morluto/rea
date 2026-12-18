@@ -1,5 +1,6 @@
 """Check website references, search metadata and the sole production publisher."""
 
+from functools import cache
 from pathlib import Path
 import json
 import re
@@ -74,6 +75,7 @@ def check_repository_links(root):
     """Check local links in website Markdown and current-repository source links."""
     root = root.resolve()
     errors = []
+    ids_for = cache(markdown_ids)
     sources = {}
     for path in authored_markdown(root):
         sources[path] = list(markdown_references(path.read_text(encoding="utf-8")))
@@ -95,7 +97,7 @@ def check_repository_links(root):
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif target.suffix == ".md" and url.fragment and unquote(url.fragment) not in markdown_ids(target):
+            elif target.suffix == ".md" and url.fragment and unquote(url.fragment) not in ids_for(target):
                 errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
@@ -129,15 +131,13 @@ class HtmlReferences(HeadTitleParser):
             self.h1_count += 1
         super().handle_starttag(tag, attrs)
         if self.in_head:
-            if tag == "link" and attributes.get("rel") == "alternate" and attributes.get("hreflang"):
+            relations = (attributes.get("rel") or "").lower().split() if tag == "link" else []
+            if "alternate" in relations and attributes.get("hreflang"):
                 language = attributes["hreflang"]
                 if language in self.alternates:
                     self.duplicate_ids.append("hreflang:" + language)
                 self.alternates[language] = attributes.get("href") or ""
-            if (
-                tag == "link"
-                and "canonical" in (attributes.get("rel") or "").lower().split()
-            ):
+            if "canonical" in relations:
                 self.canonicals.append(attributes.get("href") or "")
             if tag == "meta":
                 for attribute, collection in (
@@ -176,6 +176,7 @@ class HtmlReferences(HeadTitleParser):
 def check_search_metadata(site, pages):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
+    resolve_target = cache(Path.resolve)
     indexable = set()
     titles = set()
     previews = {"assets/rea-social-card.png"}
@@ -264,7 +265,7 @@ def check_search_metadata(site, pages):
                 if parsed.scheme != "https" or parsed.netloc != "rea.tools":
                     errors.append(f"{label}: hreflang needs absolute rea.tools URLs")
                     continue
-                target_path = (site / unquote(parsed.path).lstrip("/")).resolve()
+                target_path = resolve_target(site / unquote(parsed.path).lstrip("/"))
                 if target_path.is_dir():
                     target_path /= "index.html"
                 other = pages.get(target_path)
@@ -332,6 +333,7 @@ def check_search_metadata(site, pages):
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
+    resolve_absolute = cache(Path.resolve)
     pages = {}
     errors = []
     references = 0
@@ -344,6 +346,7 @@ def check_site(site):
 
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
+        resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for identifier in page.copy_targets:
@@ -355,14 +358,14 @@ def check_site(site):
                 if url.scheme != "https" or url.netloc != "rea.tools":
                     errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
                     continue
-                target = (site / unquote(url.path).lstrip("/")).resolve()
+                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
             elif url.scheme or url.netloc:
                 continue
             elif url.path.startswith("/"):
                 errors.append(f"{label}: use a relative site reference: {reference}")
                 continue
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
             references += 1
             if not target.is_relative_to(site):
                 errors.append(f"{label}: reference leaves the website: {reference}")

@@ -369,7 +369,7 @@ it("keeps diagnostics available after a failed merge when results exist", async 
 });
 
 it("publishes timing history only for complete runs on the default branch", async () => {
-  const { test, build } = await workflow();
+  const { test } = await workflow();
   const uploads = test.steps.filter(
     (step) =>
       step.with?.name === "test-timings-${{ needs.changes.outputs.tier }}",
@@ -443,8 +443,10 @@ it("publishes timing history only for complete runs on the default branch", asyn
     for (const tier of ["warm", "reused"])
       expect(publishes(tier), scenario).toBe(false);
   }
+});
 
-  const buildSteps = build.steps;
+it("downloads trusted reports into distinct paths and carries them to test shards", async () => {
+  const buildSteps = (await workflow()).build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
   );
@@ -454,14 +456,31 @@ it("publishes timing history only for complete runs on the default branch", asyn
     CI_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     CI_TIMING_TIER: "${{ needs.changes.outputs.tier }}",
   });
-  const download = buildSteps.find(
-    (step) => step.name === "Download previous timing report",
+  const downloads = buildSteps.filter(
+    (step) => step.with?.name === "${{ steps.history.outputs.artifact-name }}",
   );
-  expect(download?.with?.name).toBe(
-    "${{ steps.history.outputs.artifact-name }}",
+  expect(downloads).toHaveLength(3);
+  for (const [index, download] of downloads.entries()) {
+    const directory =
+      index === 0
+        ? ".cache/ci-test-history"
+        : `.cache/ci-test-history/previous-${index + 1}`;
+    expect(download.if).toBe(
+      `fromJSON(steps.history.outputs.run-ids || '[]')[${index}] != null`,
+    );
+    expect(download.with?.["run-id"]).toBe(
+      `\${{ fromJSON(steps.history.outputs.run-ids)[${index}] }}`,
+    );
+    expect(download.with?.path).toBe(directory);
+  }
+  const runtime = buildSteps.find(
+    (step) => step.with?.name === "rea-test-runtime",
   );
-  expect(download?.with?.["run-id"]).toBe(
-    "${{ steps.history.outputs.run-id }}",
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/test-results.json",
+  );
+  expect(runtime?.with?.path).toContain(
+    ".cache/ci-test-history/previous-*/test-results.json",
   );
 });
 
@@ -476,7 +495,7 @@ it("rejects successful shard reports with missing or duplicate portable files", 
     await writeTimingReport(root, {
       version: 1,
       success: true,
-      files: names.map((name) => ({ name, durationMs: 1 })),
+      files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
     });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
@@ -521,7 +540,7 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   for (const name of ["required", "platform"])
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
-  const run = async (requiredState: string) => {
+  const run = async (requiredState: string | undefined) => {
     await writeTimingReport(root, {
       version: 1,
       success: true,
@@ -540,6 +559,12 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   const mixed = await run("passed");
   expect(mixed.summary).toContain("Skipped test modules: 1");
   expect(mixed.summary).toContain("- tests/platform.test.ts");
+  await expect(run(undefined)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Merged test report does not confirm successful tests",
+    ),
+  });
+  await expectNoTimingHistory(root);
   await expect(run("skipped")).rejects.toMatchObject({
     stderr: expect.stringContaining("Every portable test module was skipped"),
   });
@@ -708,21 +733,23 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
       stderr: expect.stringContaining("Invalid Windows test coverage report"),
     });
   }
-  await writeFile(
-    report,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      root: windowsRoot,
-      files: [
-        { name: file, state: "skipped" },
-        { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
-      ],
-    }),
-  );
-  await expect(verify()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Duplicate Windows test coverage"),
-  });
+  for (const alias of [file, file.toUpperCase()]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [
+          { name: alias, state: "skipped" },
+          { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
+        ],
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Duplicate Windows test coverage"),
+    });
+  }
   for (const state of ["skipped", "passed"]) {
     await writeFile(
       report,

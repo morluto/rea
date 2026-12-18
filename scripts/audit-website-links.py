@@ -106,10 +106,20 @@ def github_target(url):
     return None
 
 
+class AuthoredReference(NamedTuple):
+    source: str
+    url: str
+
+
 def audit_url(item):
     """Classify confirmed missing links separately from blocked or unsupported probes."""
-    value, sources = item
-    result = {"url": value, "sources": sorted(set(sources))}
+    value, references = item
+    result = {"url": value, "sources": sorted({reference.source for reference in references})}
+    if any(reference.url != value for reference in references):
+        result["authored_references"] = [
+            {"source": reference.source, "url": reference.url}
+            for reference in sorted(references)
+        ]
     try:
         url = split_reference(value)
         if url.scheme not in ("http", "https"):
@@ -134,10 +144,15 @@ def audit_url(item):
                     return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
                 if data.get("type") == "submodule" or data.get("submodule_git_url"):
                     return dict(result, status="broken", reason="Raw GitHub URL points to a submodule")
-            if target.release_asset is not None and not any(
-                asset["name"] == target.release_asset for asset in data.get("assets", [])
-            ):
-                return dict(result, status="broken", reason="Release asset is missing")
+            if target.release_asset is not None:
+                assets = data.get("assets") if isinstance(data, dict) else None
+                if not isinstance(assets, list):
+                    return dict(result, status="unknown", reason="Missing GitHub release asset inventory")
+                names = [asset.get("name") if isinstance(asset, dict) else None for asset in assets]
+                if target.release_asset not in names:
+                    if not all(isinstance(name, str) and name for name in names):
+                        return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
+                    return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
         request = Request(value.split("#", 1)[0], headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
@@ -159,8 +174,13 @@ def external_links(root):
     references = {}
 
     def add(value, source):
+        authored = value
+        trimmed = value.strip()
+        if trimmed.startswith("//") and not trimmed.startswith("///"):
+            value = "https:" + trimmed
         if re.match(r"\s*https?:", value, re.IGNORECASE):
-            references.setdefault(value, []).append(source.relative_to(root).as_posix())
+            source_path = source.relative_to(root).as_posix()
+            references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
     for path in sorted((root / "website/public").rglob("*.html")):
         for value in html_references(path.read_text(encoding="utf-8")):

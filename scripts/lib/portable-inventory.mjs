@@ -65,14 +65,14 @@ export async function hashPortableFile(path, expectedSize) {
       );
     const hash = createHash("sha256");
     let size = 0;
-    for await (const chunk of file.createReadStream({
-      autoClose: false,
-      highWaterMark: 64 * 1024,
-    })) {
-      size += chunk.length;
+    const buffer = Buffer.allocUnsafe(Math.min(metadata.size + 1, 64 * 1024));
+    for (;;) {
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      size += bytesRead;
       if (size > metadata.size)
         throw new Error(`Portable file size changed while hashing: ${path}`);
-      hash.update(chunk);
+      hash.update(buffer.subarray(0, bytesRead));
     }
     if (size !== metadata.size)
       throw new Error(`Portable file size changed while hashing: ${path}`);

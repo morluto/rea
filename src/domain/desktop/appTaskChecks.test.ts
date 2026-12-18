@@ -421,6 +421,25 @@ describe("evaluateTaskChecks", () => {
     );
   });
 
+  it("counts only string lines and preserves duplicate and empty lines", () => {
+    const file = "state.log";
+    const checks = [
+      { id: "whole", kind: "line_count", file, exact: "log", equals: 2 },
+      { id: "part", kind: "line_count", file, contains: "log", equals: 3 },
+      { id: "blank", kind: "line_count", file, exact: "", equals: 1 },
+      { id: "miss", kind: "line_count", file, exact: "other", equals: 0 },
+    ] as const;
+    const lines = ["log", "", "logs", "log"];
+    for (const input of [lines, [null, ...lines, 3, ["log"]]]) {
+      const views = new Map([
+        [file, { format: "text", view: { lines: input } }],
+      ]);
+      expect(
+        evaluateTaskChecks(checks, views).map(({ passed }) => passed),
+      ).toEqual([true, true, true, true]);
+    }
+  });
+
   it("reports the first mismatched request in wide line checks", () => {
     const file = "state.log";
     const prefix = ["first", "second", "third", "fourth"];

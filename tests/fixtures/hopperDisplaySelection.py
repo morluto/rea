@@ -34,7 +34,6 @@ def select(requested, occupied):
 
     def authorize_display(_authority, display_name, _xauth):
         authorized.append(display_name)
-        # Stop before Xvfb so the fixture only observes selection.
         raise helper.AdapterFailure(
             helper.PRIVATE_DISPLAY_UNAVAILABLE,
             "xauth_failed",

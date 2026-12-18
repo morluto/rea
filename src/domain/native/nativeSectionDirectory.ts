@@ -309,6 +309,16 @@ export function* readElfSectionDirectory(
       { name: string | null; state: NativeSection["name_state"] }
     >();
     let nameBytes = 0;
+    let lastDecodedName: { offset: number; text: string } | undefined;
+    const chargeNameScan = (bytes: number): void => {
+      nameBytes += bytes;
+      if (nameBytes > structureBytes)
+        throw nativeStructureFailure(
+          "Decoded ELF section names",
+          nameBytes,
+          structureBytes,
+        );
+    };
     for (let index = 0; index < count; index++) {
       const h = index * sectionWidth;
       const parsedSection = readElfSectionHeader(
@@ -324,30 +334,39 @@ export function* readElfSectionDirectory(
       if (names !== null) {
         let decoded = decodedNames.get(nameOffset);
         if (decoded === undefined) {
-          const observed = observeElfStringTableEntry(names, nameOffset, 65536);
-          nameBytes += observed.examinedBytes;
-          if (nameBytes > structureBytes)
-            throw nativeStructureFailure(
-              "Decoded ELF section names",
-              nameBytes,
-              structureBytes,
+          if (
+            lastDecodedName !== undefined &&
+            nameOffset >= lastDecodedName.offset &&
+            nameOffset <= lastDecodedName.offset + lastDecodedName.text.length
+          ) {
+            const start = nameOffset - lastDecodedName.offset;
+            chargeNameScan(lastDecodedName.text.length - start + 1);
+            decoded = {
+              name: lastDecodedName.text.slice(start),
+              state: "known",
+            };
+          } else {
+            const observed = observeElfStringTableEntry(
+              names,
+              nameOffset,
+              65536,
             );
-          decoded = {
-            name: elfStringTableText(observed),
-            state:
-              observed.state === "terminated"
-                ? "known"
-                : observed.state === "outside"
-                  ? "unavailable"
-                  : "truncated",
-          };
-          if (observed.state === "outside")
-            section_names_limitation ??=
-              "ELF section names are incomplete because a name offset is outside its string table";
-          else if (observed.state === "truncated")
-            section_names_limitation ??=
-              "ELF section names are unavailable because a name is not NUL-terminated";
-          if (observed.state !== "outside")
+            chargeNameScan(observed.examinedBytes);
+            if (observed.state === "terminated") {
+              const text = elfStringTableText(observed);
+              lastDecodedName = { offset: nameOffset, text };
+              decoded = { name: text, state: "known" };
+            } else if (observed.state === "outside") {
+              decoded = { name: null, state: "unavailable" };
+              section_names_limitation ??=
+                "ELF section names are incomplete because a name offset is outside its string table";
+            } else {
+              decoded = { name: null, state: "truncated" };
+              section_names_limitation ??=
+                "ELF section names are unavailable because a name is not NUL-terminated";
+            }
+          }
+          if (decoded.state !== "unavailable")
             decodedNames.set(nameOffset, decoded);
         }
         name_state = decoded.state;

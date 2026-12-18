@@ -1424,7 +1424,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/elfNotesCli.test.ts",
-        "resolves section note names from a compressed string table through the CLI",
+        "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
     typedFailures("tests/boundary/filesystem/elfNotes.test.ts"),
@@ -1824,7 +1824,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/nugetNupkgMcp.test.ts",
-        "advertises inspect_nuget_nupkg and reads package identity",
+        "summarizes a package over the agent result budget and keeps complete Evidence retained",
       ),
     ),
     covered(
@@ -1921,8 +1921,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-oci-image-layout": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/ociImageLayoutMcp.test.ts",
-        "advertises inspect_oci_image_layout and reads layout version",
+        "tests/acceptance/ociImageLayoutCli.test.ts",
+        "advertises inspect_oci_image_layout and matches CLI limits and recovery",
       ),
     ),
     covered(
@@ -1935,8 +1935,12 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-python-pyc": inProcess(
     covered(
       test(
+        "tests/acceptance/pythonPycCli.test.ts",
+        "preserves signed constants across relative CLI paths and absolute stdio MCP paths",
+      ),
+      test(
         "tests/boundary/mcp/pythonPycMcp.test.ts",
-        "reads signed TYPE_INT64 constants and rejects a truncated payload",
+        "rejects a truncated TYPE_INT64 payload",
       ),
     ),
     covered(
@@ -1959,7 +1963,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/v8CodeCacheCli.test.ts",
-        "reports wide, synthetic narrow and synthetic six-word header extents through the public CLI",
+        "reports wide, synthetic narrow and synthetic six-word header extents through CLI and MCP",
       ),
     ),
     covered(

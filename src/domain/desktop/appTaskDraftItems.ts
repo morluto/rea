@@ -25,6 +25,57 @@ const placed = (element: JsonValue | undefined) =>
 
 const TEXT_RUN = /^(?:tspan|span)$/iu;
 
+interface SiblingTexts {
+  readonly text: string;
+  readonly index: number;
+  readonly element: JsonValue;
+}
+
+interface PlacedSiblings {
+  readonly placed: number;
+  readonly indexed: readonly (readonly [JsonValue, number])[];
+  texts: readonly SiblingTexts[] | undefined;
+}
+
+const siblingCache = new WeakMap<
+  readonly JsonValue[],
+  Map<string, PlacedSiblings>
+>();
+
+const placedSiblingsOf = (
+  list: readonly JsonValue[],
+  name: string,
+): PlacedSiblings => {
+  let byName = siblingCache.get(list);
+  if (byName === undefined) {
+    byName = new Map();
+    siblingCache.set(list, byName);
+  }
+  const known = byName.get(name);
+  if (known !== undefined) return known;
+  const indexed: (readonly [JsonValue, number])[] = [];
+  let placedCount = 0;
+  for (const [index, sibling] of list.entries())
+    if (isXmlElement(sibling) && sibling.name === name) {
+      if (placed(sibling)) placedCount += 1;
+      indexed.push([sibling, index]);
+    }
+  const result: PlacedSiblings = {
+    placed: placedCount,
+    indexed,
+    texts: undefined,
+  };
+  byName.set(name, result);
+  return result;
+};
+
+const placedTexts = (siblings: PlacedSiblings): readonly SiblingTexts[] =>
+  (siblings.texts ??= siblings.indexed.map(([element, index]) => ({
+    text: collapseWhitespace(elementText(element)),
+    index,
+    element,
+  })));
+
 export const isPlacedItem = (
   view: JsonValue | null,
   pointer: string,
@@ -33,24 +84,14 @@ export const isPlacedItem = (
   const local = isXmlElement(element)
     ? (element.name.split(":").at(-1) ?? element.name)
     : "";
-  if (TEXT_RUN.test(local)) return false;
+  if (TEXT_RUN.test(local) || !isXmlElement(element) || !placed(element))
+    return false;
   const owner = xmlParentPointer(pointer);
   const list =
     owner === undefined
       ? undefined
       : resolvePointer(view, `${owner}/children`, "xml");
-  return (
-    isXmlElement(element) &&
-    placed(element) &&
-    Array.isArray(list) &&
-    list.some(
-      (item) =>
-        item !== element &&
-        isXmlElement(item) &&
-        item.name === element.name &&
-        placed(item),
-    )
-  );
+  return Array.isArray(list) && placedSiblingsOf(list, element.name).placed > 1;
 };
 
 export interface ItemContext {
@@ -67,11 +108,11 @@ const siblingTexts = (
   list: JsonValue | undefined,
   item: JsonValue & { readonly name: string },
 ) =>
-  (Array.isArray(list) ? list : []).flatMap((sibling, index) =>
-    sibling !== item && isXmlElement(sibling) && sibling.name === item.name
-      ? [{ text: collapseWhitespace(elementText(sibling)), index }]
-      : [],
-  );
+  !Array.isArray(list)
+    ? []
+    : placedTexts(placedSiblingsOf(list, item.name)).filter(
+        ({ element }) => element !== item,
+      );
 
 export const placedItemCheck = (
   context: ItemContext,
