@@ -14,6 +14,8 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { testWaitDeadline } from "../support/testWait.js";
 
+// distinct-adapter: CLI checks byte flags and retries the owned codec. MCP checks retained summaries and process capability diagnostics.
+
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
 const defaultMcp = lazyLocalToolsMcp();
 const browserUnconfiguredMcp = lazyLocalToolsMcp({
@@ -682,7 +684,7 @@ cliTest(
 );
 
 cliTest(
-  "raises local source-map admission and recovers the same complete map through the owned codec",
+  "compares source-map output limits over CLI and stdio MCP and recovers map admission",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-source-map-budget-cli-");
     const fixture = webSourceLocationFixture(
@@ -712,6 +714,49 @@ cliTest(
       "--format",
       "json",
     ];
+    const clipped = await cli.run({
+      arguments: [...args, "--source-map-output-bytes", "16"],
+      environment: silentCliEnv,
+    });
+    expect(clipped.exitCode).toBe(1);
+    const { call } = await defaultMcp();
+    const response = await call("trace_web_source_location", {
+      manifest_path: manifest,
+      script_index: 0,
+      source_map: { path: map, url: fixture.sourceMap.url },
+      generated_position: { line: 1, column: 0 },
+      source_map_limits: { output_bytes: 16 },
+    });
+    const { error } = parseMcpToolError(response);
+    expect(error).toMatchObject({
+      code: "partial",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "source_map_limits.output_bytes",
+          effective_value: 16,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 536_870_887,
+          default_value: 33_554_432,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(
+      (error.details as { limit?: Record<string, unknown> } | undefined)?.limit,
+    ).not.toHaveProperty("cli_flag");
+    expect(clipped.json).toMatchObject({
+      code: error.code,
+      retryable: error.retryable,
+      details: {
+        limit: {
+          ...(error.details as { limit: Record<string, unknown> }).limit,
+          cli_flag: "--source-map-output-bytes",
+        },
+      },
+    });
     const refused = await cli.run({
       arguments: [...args, "--source-map-bytes", "128"],
       environment: silentCliEnv,
