@@ -144,6 +144,25 @@ it("exempts a default whose operand starts on an earlier line", () => {
   );
 });
 
+it("tracks the operand through non-null assertions", () => {
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst offset = getOptions(\n  request,\n)!.offset ?? 0;",
+    0,
+  );
+  expectDefaultCount(
+    "const offset = getOptions(\n  request,\n)!.offset ?? 0;",
+    1,
+  );
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst offset = pages[\n  index\n]?.options!.offset ?? 0;",
+    0,
+  );
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst offset = parsed\n  .options!.offset ?? 0;",
+    0,
+  );
+});
+
 it("selects comparison, coverage and count files only", () => {
   expect(isComparisonOrCountFile("src/domain/artifactComparison.ts")).toBe(
     true,

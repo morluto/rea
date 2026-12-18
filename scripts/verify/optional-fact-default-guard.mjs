@@ -43,6 +43,10 @@ const operandStart = (tokens, end) => {
       if (open === undefined) return at;
       at = open;
     }
+    if (kind(tokens[at]) === "!" && tokens[at].nonNullAssertion === true) {
+      at -= 1;
+      continue;
+    }
     const previous = tokens[at - 1];
     if ((kind(previous) === "." || kind(previous) === "?.") && at >= 2) at -= 2;
     else if (
