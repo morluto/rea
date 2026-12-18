@@ -306,14 +306,14 @@ it("preserves a completed group before an ambiguous empty ._ file on a reused in
   expect(contents.get("b1")?.toString()).toBe("B");
 });
 
+const gzipPayload = gzipCpio([
+  { name: "file", mode: 0o100644, data: Buffer.from("x") },
+]);
+
 it.each([
-  ["a gzip header cut after its magic", Buffer.from([0x1f, 0x8b])],
-  [
-    "a gzip stream cut before its trailer",
-    gzipCpio([
-      { name: "file", mode: 0o100644, data: Buffer.from("x") },
-    ]).subarray(0, 20),
-  ],
+  ["a gzip header cut after its magic", gzipPayload.subarray(0, 2)],
+  ["a gzip stream cut in its compressed data", gzipPayload.subarray(0, 20)],
+  ["a gzip stream cut in its trailer", gzipPayload.subarray(0, -1)],
 ] as const)("reports %s as a truncated gzip payload", (_name, bytes) => {
   expect(inventoryCompressedArchive(bytes)).toMatchObject({
     ok: false,
@@ -324,14 +324,29 @@ it.each([
   });
 });
 
-it("keeps a corrupt gzip payload malformed", () => {
-  const bytes = Buffer.from(gzipCpio([{ name: "file", mode: 0o100644 }]));
-  bytes[2] = 0;
+it("keeps a corrupt gzip checksum malformed", () => {
+  const bytes = Buffer.from(gzipPayload);
+  const crcOffset = bytes.length - 8;
+  bytes.writeUInt32LE((bytes.readUInt32LE(crcOffset) ^ 1) >>> 0, crcOffset);
   expect(inventoryCompressedArchive(bytes)).toMatchObject({
     ok: false,
     error: {
       kind: "malformed",
       failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a gzip decode limit distinct from truncation", () => {
+  expect(inventoryCompressedArchive(gzipPayload, 16)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: {
+        format: "macos-pkg",
+        field: "gzip",
+        limit: { name: "macos_pkg_cpio_archive_bytes", maximum: 16 },
+      },
     },
   });
 });
