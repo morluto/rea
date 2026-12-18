@@ -276,6 +276,18 @@ it("reuses complete collector pages for the requested attempt and falls back to 
   const path = join(runDirectory, "jobs.json");
   await writeFile(path, JSON.stringify([{ total_count: 1, jobs: [job] }]));
   await expect(api.getJobs("owner/rea", 10, 2)).resolves.toEqual([job]);
+  const full = Array.from({ length: 100 }, (_, index) => ({
+    ...job,
+    id: index + 1,
+  }));
+  await writeFile(
+    path,
+    JSON.stringify([
+      { total_count: 101, jobs: full },
+      { total_count: 101, jobs: [{ ...job, id: 101 }] },
+    ]),
+  );
+  await expect(api.getJobs("owner/rea", 10, 2)).resolves.toHaveLength(101);
   expect(requests).toEqual([]);
 
   for (const page of [
@@ -285,10 +297,7 @@ it("reuses complete collector pages for the requested attempt and falls back to 
     { total_count: 1, jobs: [{ ...job, run_id: 11 }] },
     { total_count: 1, jobs: [{ ...job, status: "in_progress" }] },
     { total_count: 2, jobs: [job, job] },
-    {
-      total_count: 100,
-      jobs: Array.from({ length: 100 }, (_, id) => ({ ...job, id: id + 1 })),
-    },
+    { total_count: 1, jobs: [{ ...job, id: null }] },
   ]) {
     await writeFile(path, JSON.stringify([page]));
     await expect(api.getJobs("owner/rea", 10, 2)).resolves.toEqual([remote]);
@@ -870,6 +879,61 @@ it("keeps verified static failure attribution across repository casing", () => {
     mainRun: { ...input.mainRun, repository: owner },
   });
   expect(result.classification).toBe("matching-main-diagnostics");
+});
+
+it("reads a full attempt through its final failed job and rejects inconsistent pages", async () => {
+  const failed = {
+    id: 101,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  const first = Array.from({ length: 100 }, (_, index) => ({
+    ...failed,
+    id: index + 1,
+    name: `Shard ${index}`,
+    conclusion: "success",
+  }));
+  const requests: string[] = [];
+  const read = (total: number, last: unknown) =>
+    createGitHubApi({
+      token: "fixture-token",
+      apiRequest: async (_method, endpoint) => {
+        requests.push(endpoint);
+        return endpoint.endsWith("page=1")
+          ? { total_count: total, jobs: first }
+          : last;
+      },
+    }).getJobs("owner/rea", 10, 2);
+  await expect(read(100, null)).resolves.toEqual(first);
+  expect(requests).toHaveLength(1);
+  await expect(
+    read(101, { total_count: 101, jobs: [failed] }),
+  ).resolves.toEqual([...first, failed]);
+  expect(requests.at(-1)).toBe(
+    "repos/owner/rea/actions/runs/10/attempts/2/jobs?per_page=100&page=2",
+  );
+  await expect(
+    read(101, {
+      total_count: 101,
+      jobs: [{ ...failed, name: "x".repeat(8 * 1024 * 1024 - 1024) }],
+    }),
+  ).rejects.toThrow(/job_list_too_large/u);
+  for (const { last, problem } of [
+    {
+      last: { total_count: 101, jobs: [first[0]] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      last: { total_count: 101, jobs: [{ ...failed, run_attempt: 3 }] },
+      problem: /different workflow run or attempt/u,
+    },
+    { last: { total_count: 102, jobs: [failed] }, problem: /total_count/u },
+    { last: { total_count: 101, jobs: [] }, problem: /total_count/u },
+  ])
+    await expect(read(101, last)).rejects.toThrow(problem);
 });
 
 it("rejects incomplete live job evidence after a collector miss", async () => {
