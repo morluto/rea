@@ -18,8 +18,9 @@ export const admitAnalysisViewData = (
   const path: (string | number)[] = inline
     ? ["source", "evidence"]
     : ["source"];
-  const invalid = (): Result<never, AnalysisError> =>
-    err(
+  let failure: Result<never, AnalysisError> | undefined;
+  const invalid = (): false => {
+    failure = err(
       new AnalysisInputError("inspect_analysis_view", undefined, [
         {
           path: [...path],
@@ -29,7 +30,9 @@ export const admitAnalysisViewData = (
         },
       ]),
     );
-  const visit = (item: unknown, depth: number): Result<void, AnalysisError> => {
+    return false;
+  };
+  const visit = (item: unknown, depth: number): boolean => {
     if (isProxy(item) || typeof item === "function") return invalid();
     if (
       depth > MAX_JSON_DEPTH + (inline ? 4 : 3) ||
@@ -41,19 +44,13 @@ export const admitAnalysisViewData = (
         (inline && typeof item === "string" ? textBytes(item.length) : 0) +
         (typeof item === "object" && item !== null ? CONTAINER_BYTES : 0),
     );
-    if (member !== undefined && !member.ok) return member;
-    if (typeof item !== "object" || item === null) return ok(undefined);
+    if (member !== undefined && !member.ok) {
+      failure = member;
+      return false;
+    }
+    if (typeof item !== "object" || item === null) return true;
     ancestors.add(item);
-    const child = (key: string | number): Result<void, AnalysisError> => {
-      path.push(key);
-      const descriptor = Object.getOwnPropertyDescriptor(item, key);
-      const admitted =
-        descriptor === undefined || !Object.hasOwn(descriptor, "value")
-          ? invalid()
-          : visit(descriptor.value, depth + 1);
-      path.pop();
-      return admitted;
-    };
+    let admitted = true;
     if (Array.isArray(item)) {
       if (
         Object.getPrototypeOf(item) !== Array.prototype ||
@@ -61,26 +58,46 @@ export const admitAnalysisViewData = (
         Object.hasOwn(item, "map") ||
         Object.hasOwn(item, "constructor")
       )
-        return invalid();
-      for (let index = 0; index < item.length; index += 1) {
-        const admitted = child(index);
-        if (!admitted.ok) return admitted;
-      }
+        admitted = invalid();
+      else
+        for (let index = 0; index < item.length; index += 1) {
+          admitted = visitChild(item, index, depth + 1);
+          if (!admitted) break;
+        }
     } else {
       const prototype: unknown = Object.getPrototypeOf(item);
       if (prototype !== Object.prototype && prototype !== null)
-        return invalid();
-      for (const key of Object.getOwnPropertyNames(item)) {
-        const keyAdmission = inline
-          ? reserve?.(textBytes(key.length))
-          : undefined;
-        if (keyAdmission !== undefined && !keyAdmission.ok) return keyAdmission;
-        const admitted = child(key);
-        if (!admitted.ok) return admitted;
-      }
+        admitted = invalid();
+      else
+        for (const key of Object.getOwnPropertyNames(item)) {
+          if (inline) {
+            const keyAdmission = reserve?.(textBytes(key.length));
+            if (keyAdmission !== undefined && !keyAdmission.ok) {
+              failure = keyAdmission;
+              admitted = false;
+              break;
+            }
+          }
+          admitted = visitChild(item, key, depth + 1);
+          if (!admitted) break;
+        }
     }
     ancestors.delete(item);
-    return ok(undefined);
+    return admitted;
   };
-  return visit(value, 0);
+  const visitChild = (
+    item: object,
+    key: string | number,
+    depth: number,
+  ): boolean => {
+    path.push(key);
+    const descriptor = Object.getOwnPropertyDescriptor(item, key);
+    const admitted =
+      descriptor === undefined || !Object.hasOwn(descriptor, "value")
+        ? invalid()
+        : visit(descriptor.value, depth);
+    path.pop();
+    return admitted;
+  };
+  return visit(value, 0) ? ok(undefined) : failure!;
 };
