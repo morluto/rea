@@ -933,20 +933,27 @@ it("publishes verified Windows artifacts under unique names used by downstream j
     ]),
   );
 
-  for (const [job, packageScope] of [
-    ["package-e2e", "false"],
-    ["windows-curated", "true"],
+  for (const [job, packageScope, candidates] of [
+    ["package-e2e", "false", ""],
+    ["windows-curated", "true", ""],
+    ["windows-curated", "false", "selected test inventory"],
   ] as const) {
     const context = {
       needs: {
-        changes: { outputs: { runtime: "true", package: packageScope } },
+        changes: {
+          outputs: {
+            runtime: "true",
+            package: packageScope,
+            windows_test_candidates: candidates,
+          },
+        },
       },
     };
     const published = uploads
       .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
       .map(({ step }) => step.with?.name);
     const expected =
-      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+      job === "windows-curated" ? [...fixtures] : ["windows-native-controls"];
     expect(published.sort()).toEqual(expected.sort());
     const downloads = jobs?.[job]?.steps?.flatMap((step) => {
       const name = step.with?.name;

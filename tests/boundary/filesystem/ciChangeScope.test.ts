@@ -1510,13 +1510,16 @@ it("retains native Inspector verification on every documented package host", asy
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
-  for (const [verifier, suite] of [
-    [inspector, "capabilities"],
-    ["node scripts/verify-windows-package.mjs", "package"],
+  for (const [verifier, condition] of [
+    [
+      inspector,
+      "matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'",
+    ],
+    ["node scripts/verify-windows-package.mjs", "matrix.suite == 'package'"],
   ]) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
     expect(step).toBeGreaterThan(windowsBuild);
-    expect(windowsSteps[step]?.if).toBe(`matrix.suite == '${suite}'`);
+    expect(windowsSteps[step]?.if).toBe(condition);
   }
 });
 
