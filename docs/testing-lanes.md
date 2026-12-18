@@ -494,6 +494,45 @@ start a protocol fixture. The bridge tests use a substitute Python module.
 Neither needs a license or proves engine behavior. See the
 [provider guide](providers/binary-ninja-headless.md) before real-engine checks.
 
+### Checking a licensed installation
+
+Use a license that allows headless Python analysis. Set
+`BINARY_NINJA_INSTALL_DIR` and `REA_BINARY_NINJA_PYTHON` following the
+[provider guide](providers/binary-ninja-headless.md). Free and Personal
+cannot run this check. An attached GUI has a separate lifecycle.
+
+Build the CLI and the repository's C fixture with symbols. On macOS arm64,
+inspect the address of the `bl _rea_branch` instruction in `_rea_entry`
+with the platform disassembler. The address depends on the build.
+
+```sh
+npm run build:cached
+mkdir -p build/conformance
+target=build/conformance/binary-ninja-probe
+clang -O0 -g -fno-inline tests/conformance/c/fixture.c -o "$target"
+xcrun otool -tvV "$target" | sed -n '/^_rea_entry:/,/^_main:/p'
+```
+
+Replace `0x100000660` with the call instruction's address in your listing.
+On Linux, use `objdump -d` to check the corresponding call site and pass
+the symbol names used by that build, typically `rea_entry` and `rea_branch`.
+
+```sh
+node scripts/verify-real-binary-ninja-headless.mjs \
+  --target "$target" --procedure _rea_entry --callee _rea_branch \
+  --expected-string REA_C_ENTRY --expected-xref 0x100000660
+```
+
+The verifier reads the fixture without running it. It compares complete
+CLI and repeated MCP function Evidence, checks function and string lookup,
+caller and callee relationships, the known reference, instructions and
+pseudocode, then verifies the file digest and process cleanup. Report the
+host, engine version and licensed edition separately. Product type alone
+does not identify a license. The shared verifier cannot establish process
+lineage on Windows, so this command cannot report a verified pass there.
+
+### Previous verification
+
 The [original contributor](https://github.com/morluto/rea/pull/7041) reported
 a manual Windows 11 x64 CLI check with Binary Ninja 6.0.10905 and bundled
 CPython 3.13.14 on the Windows `where.exe`. The engine reported `User`, which
