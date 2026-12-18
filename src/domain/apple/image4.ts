@@ -281,24 +281,22 @@ const nonMinimalLengthOctets = (
 
 const MAX_HEADER_BYTES = 1 + ASN1_MAX_TAG_NUMBER_OCTETS + 1 + 4;
 
-const berFailure = (cause: Asn1BerFailure, offset: number): never => {
-  if (cause.truncated) {
-    const site = cause.site;
-    throw truncatedInput(FORMAT, cause.message, {
-      offset: site === null ? offset : offset + site.offset,
-      ...(site === null
-        ? {}
-        : {
-            field: site.field,
-            extent: {
-              availableBytes: site.availableBytes,
-              requiredBytes: site.requiredBytes,
-            },
-          }),
+const berFailure = (
+  cause: Asn1BerFailure,
+  base: number,
+  location: { readonly offset?: number } = {},
+): never => {
+  const failure = cause.failure;
+  if (failure.kind === "truncated") {
+    const { offset, field, extent } = failure;
+    throw truncatedInput(FORMAT, failure.detail, {
+      ...(offset === undefined ? location : { offset: base + offset }),
+      ...(field === undefined ? {} : { field }),
+      ...(extent === undefined ? {} : { extent }),
       cause,
     });
   }
-  throw malformedInput(FORMAT, cause.message, { offset, cause });
+  throw malformedInput(FORMAT, failure.detail, { ...location, cause });
 };
 
 const readHeader = async (
@@ -306,7 +304,7 @@ const readHeader = async (
   offset: number,
   limit: number,
 ): Promise<TlvHeader> => {
-  if (offset >= limit || offset + 2 > limit)
+  if (offset >= limit)
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} is truncated.`,
@@ -330,7 +328,7 @@ const readHeader = async (
     header = readAsn1BerHeader(peek, 0, peek.length);
   } catch (cause: unknown) {
     if (!(cause instanceof Asn1BerFailure)) throw cause;
-    return berFailure(cause, offset);
+    return berFailure(cause, offset, { offset });
   }
   const contentStart = offset + header.headerLength;
   const length = header.length;
@@ -369,7 +367,7 @@ const parseDer = (
   bytes: Buffer,
   maxNodes: number,
   maxDepth: number,
-  base = 0,
+  base: number,
 ): Asn1BerNode => {
   try {
     return new Asn1BerReader(bytes, maxNodes, maxDepth).read();
@@ -377,23 +375,7 @@ const parseDer = (
     if (!(cause instanceof Asn1BerFailure)) throw cause;
     if (cause.constraint?.resource === "depth") depthLimit();
     if (cause.constraint?.resource === "nodes") elementLimit();
-    if (cause.truncated) {
-      const site = cause.site;
-      throw truncatedInput(FORMAT, cause.message, {
-        ...(site === null
-          ? {}
-          : {
-              offset: base + site.offset,
-              field: site.field,
-              extent: {
-                availableBytes: site.availableBytes,
-                requiredBytes: site.requiredBytes,
-              },
-            }),
-        cause,
-      });
-    }
-    throw malformedInput(FORMAT, cause.message, { cause });
+    return berFailure(cause, base);
   }
 };
 
@@ -484,7 +466,7 @@ class Walk {
         return { kind: "stopped", offset, header };
       }
       return this.adopt(
-        await readExact(this.source, offset, span, "payload"),
+        await readExact(this.source, offset, span),
         offset,
         depth,
       );

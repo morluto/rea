@@ -114,11 +114,11 @@ fails the read with `failure_kind: "truncated"`, `format: "apple-img4"`,
 declared length extends past its enclosing value or the file reports
 `offset` at that value's start, `field: "value"`, the bytes available from the
 start to the enclosing limit and the declared encoded length; a short
-element header reports `field: "header"` and the bytes needed to complete the
-header; an indefinite value with no end-of-contents marker reports
-`field: "value"` with the two bytes the marker requires. Manifest and restore
-entries use PRIVATE-class tags whose
-high-tag number is the entry's four-character code, such as `MANB`, `MANP`
+element header reports `field: "header"` and the minimum bytes needed to
+complete the header; an indefinite value cut at its end-of-contents marker reports
+`field: "value"` and includes the missing marker bytes in its required length.
+Manifest and restore entries use PRIVATE-class tags whose high-tag number
+is the entry's four-character code, such as `MANB`, `MANP`
 or `BNCN`. A tag number whose code does not match the entry name is a
 limitation. A high-tag form that encodes a number below 31, has a leading
 zero octet, or needs more than five octets is malformed.

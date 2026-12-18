@@ -587,17 +587,66 @@ it("reports the offset, field and extent of a truncated container or value", asy
       extent: { availableBytes: 3, requiredBytes: 7 },
     },
   });
-  const indefinite = sequence(
-    ia5("IM4P"),
-    Buffer.from([0x30, 0x80, 0x05, 0x00]),
-  );
-  await expect(inspect(indefinite)).rejects.toMatchObject({
+  await expect(
+    inspect(sequence(ia5("IM4P"), Buffer.from([0x3f, 0x81]))),
+  ).rejects.toMatchObject({
     failure: {
       kind: "truncated",
       format: "apple-img4",
       offset: 8,
+      field: "header",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+  for (const markerBytes of [0, 1]) {
+    const indefinite = sequence(
+      ia5("IM4P"),
+      Buffer.from([
+        0x30,
+        0x80,
+        0x05,
+        0x00,
+        ...Array<number>(markerBytes).fill(0),
+      ]),
+    );
+    await expect(inspect(indefinite)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 8,
+        field: "value",
+        extent: { availableBytes: 4 + markerBytes, requiredBytes: 6 },
+      },
+    });
+  }
+});
+
+it("reports a short read of an indefinite manifest as a value", async () => {
+  const manifest = Buffer.concat([
+    Buffer.from([0x30, 0x80]),
+    ia5("IM4M"),
+    sequence(octet(Buffer.alloc(20))),
+    Buffer.alloc(2),
+  ]);
+  await expect(
+    inspectImage4({
+      length: manifest.length,
+      read: async (offset, length) =>
+        manifest.subarray(
+          offset,
+          offset + length - (length === manifest.length ? 1 : 0),
+        ),
+    }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 0,
       field: "value",
-      extent: { availableBytes: 4, requiredBytes: 6 },
+      extent: {
+        availableBytes: manifest.length - 1,
+        requiredBytes: manifest.length,
+      },
     },
   });
 });
