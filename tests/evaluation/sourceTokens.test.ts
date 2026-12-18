@@ -44,6 +44,29 @@ it("reads a regular expression after a statement block", () => {
   ).toBe(1);
 });
 
+it("reads a regular expression after a generic declaration body", () => {
+  for (const declaration of [
+    "class Box<T> {}",
+    "interface Box<T> {}",
+    "class Box extends Base<Entry> {}",
+    "class Box extends Base<Entry> implements Readable<T> {}",
+    "interface Box<T> extends Base<Entry>, Other<T> {}",
+  ])
+    expect(
+      count(
+        `${declaration} /[/*]/.test(v); const r = "--pool-policy"; /* real comment */`,
+      ),
+    ).toBe(1);
+  const assertion =
+    'const value = <string>{} / 2; const r = "--pool-policy"; /* real comment */';
+  expect(count(assertion)).toBe(1);
+  expect(
+    tokenize(assertion).tokens.some(
+      (token) => token.kind === "punct" && token.text === "/",
+    ),
+  ).toBe(true);
+});
+
 it("reads a regular expression after a for-await statement head", () => {
   for (const source of [
     [
