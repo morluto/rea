@@ -259,6 +259,33 @@ await test("a Markdown preference keeps validators on responses without a Markdo
   assert.equal(await fresh.text(), "<h1>Guide</h1>");
 });
 
+await test("invalid Accept quality values drop only their own range", async () => {
+  for (const accept of [
+    "text/markdown;q=bad, text/html;q=0, */*;q=1",
+    "text/markdown;q=1.5, text/html;q=0, */*;q=1",
+    "text/markdown;q=-0.1, text/html;q=0, */*;q=1",
+    "text/markdown;q=, text/html;q=0, */*;q=1",
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      "text/markdown; charset=utf-8",
+      accept,
+    );
+    assert.equal(await response.text(), "# Guide", accept);
+  }
+});
+
+await test("an Accept quality parameter without a value does not select Markdown", async () => {
+  const response = await fetchAsset("/guide/", {
+    headers: { Accept: "text/markdown;q, text/html;q=0.2" },
+  });
+  assert.equal(response.headers.get("Content-Type"), "text/html");
+  assert.equal(await response.text(), "<h1>Guide</h1>");
+});
+
 await test("quoted Accept parameters do not split media ranges", async () => {
   for (const [accept, markdown] of [
     ['text/html; note="a,b"; q=0.1, text/markdown; q=0.5', true],

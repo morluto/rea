@@ -26,17 +26,22 @@ function splitOutsideQuotes(value, separator) {
 }
 
 function prefersMarkdown(accept) {
-  const ranges = splitOutsideQuotes((accept ?? "").toLowerCase(), ",").map(
-    (range) => {
+  const ranges = splitOutsideQuotes((accept ?? "").toLowerCase(), ",")
+    .map((range) => {
       const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
       let quality;
       let charset;
       for (const parameter of parameters) {
         const separator = parameter.indexOf("=");
-        if (separator < 0) continue;
-        const name = parameter.slice(0, separator).trim();
-        const value = parameter.slice(separator + 1).trim();
+        const name = (
+          separator < 0 ? parameter : parameter.slice(0, separator)
+        ).trim();
+        if (separator < 0 && name !== "q") continue;
+        const value =
+          separator < 0 ? "" : parameter.slice(separator + 1).trim();
         if (name === "q" && quality === undefined) {
+          if (!/^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(value))
+            return null;
           quality = Number(value);
         } else if (name === "charset") {
           charset =
@@ -45,14 +50,13 @@ function prefersMarkdown(accept) {
               : value;
         }
       }
-      const q = quality === undefined ? 1 : quality;
       return {
         type: type.trim(),
         charset,
-        q: q >= 0 && q <= 1 ? q : 0,
+        q: quality === undefined ? 1 : quality,
       };
-    },
-  );
+    })
+    .filter((range) => range !== null);
   const quality = (types) => {
     for (const match of types) {
       const matches = ranges.filter(
