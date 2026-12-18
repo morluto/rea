@@ -1,4 +1,4 @@
-import { join, win32 } from "node:path";
+import { posix, win32 } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,13 +23,13 @@ const minimaxCodePath = (
 describe("MiniMax Code configuration paths", () => {
   it("resolves the global mcp.json under the home root", () => {
     expect(minimaxCodePath("/home/a")?.configPath).toBe(
-      join("/home/a", ".minimax", "mcp.json"),
+      posix.join("/home/a", ".minimax", "mcp.json"),
     );
     expect(minimaxCodePath("/Users/a")?.markerPath).toBe(
-      join("/Users/a", ".minimax"),
+      posix.join("/Users/a", ".minimax"),
     );
     expect(minimaxCodePath("C:\\Users\\a", "win32")?.configPath).toBe(
-      join("C:\\Users\\a", ".minimax", "mcp.json"),
+      win32.join("C:\\Users\\a", ".minimax", "mcp.json"),
     );
   });
 
@@ -40,7 +40,7 @@ describe("MiniMax Code configuration paths", () => {
   it("honors MINIMAX_DATA_DIR before MAVIS_DATA_DIR and the home default", () => {
     const both = { MINIMAX_DATA_DIR: "/data/mm", MAVIS_DATA_DIR: "/data/mv" };
     expect(minimaxCodePath("/home/a", "linux", both)?.configPath).toBe(
-      join("/data/mm", "mcp.json"),
+      posix.join("/data/mm", "mcp.json"),
     );
     expect(minimaxCodePath("/home/a", "linux", both)?.markerPath).toBe(
       "/data/mm",
@@ -48,18 +48,18 @@ describe("MiniMax Code configuration paths", () => {
     expect(
       minimaxCodePath("/home/a", "linux", { MAVIS_DATA_DIR: "/data/mv" })
         ?.configPath,
-    ).toBe(join("/data/mv", "mcp.json"));
+    ).toBe(posix.join("/data/mv", "mcp.json"));
     expect(
       minimaxCodePath("/home/a", "linux", {
         MINIMAX_DATA_DIR: "  ",
         MAVIS_DATA_DIR: "/data/mv",
       })?.configPath,
-    ).toBe(join("/data/mv", "mcp.json"));
+    ).toBe(posix.join("/data/mv", "mcp.json"));
     expect(
       skillDestinations("/home/a", ["minimax_code"], both, "linux").map(
         ({ path }) => path,
       ),
-    ).toEqual([join("/data/mm", "skills", "reverse-engineer-anything")]);
+    ).toEqual([posix.join("/data/mm", "skills", "reverse-engineer-anything")]);
   });
 
   it("resolves the personal skills directory under the home root", () => {
@@ -68,7 +68,7 @@ describe("MiniMax Code configuration paths", () => {
         ({ path }) => path,
       ),
     ).toEqual([
-      join("/home/a", ".minimax", "skills", "reverse-engineer-anything"),
+      posix.join("/home/a", ".minimax", "skills", "reverse-engineer-anything"),
     ]);
     expect(
       skillDestinations("C:\\Users\\a", ["minimax_code"], {}, "win32").map(

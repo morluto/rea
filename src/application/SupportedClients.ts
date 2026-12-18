@@ -317,10 +317,10 @@ const codexDirectory = ({ home, env }: ClientPathContext): string =>
 const kimiDirectory = ({ home, env }: ClientPathContext): string =>
   env.KIMI_CODE_HOME || join(home, ".kimi-code");
 
-const minimaxDirectory = ({ home, env }: ClientPathContext): string =>
+const minimaxDirectory = ({ home, env, platform }: ClientPathContext): string =>
   env.MINIMAX_DATA_DIR?.trim() ||
   env.MAVIS_DATA_DIR?.trim() ||
-  join(home, ".minimax");
+  joinClientPath(home, platform, ".minimax");
 
 const lmStudioLocation = ({
   home,
@@ -972,9 +972,9 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: typeAndUrlMcpConnection,
     displayName: "MiniMax Code",
     skillPath: (context: ClientPathContext) =>
-      join(minimaxDirectory(context), "skills"),
+      joinClientPath(minimaxDirectory(context), context.platform, "skills"),
     configPath: (context: ClientPathContext) =>
-      join(minimaxDirectory(context), "mcp.json"),
+      joinClientPath(minimaxDirectory(context), context.platform, "mcp.json"),
     markerPath: minimaxDirectory,
     format: "json",
   }),
