@@ -1404,3 +1404,42 @@ it("keeps PR observations with unknown numbers separate", async () => {
     },
   ]);
 });
+
+it("routes shared run evidence once per PR without scanning unrelated associations", async () => {
+  const links = [1, 2, 2].map((number) => ({
+    number,
+    head: { sha: headSha, repo: { id: 73 } },
+  }));
+  let reads = 0;
+  const shared = {
+    ...run({ head_branch: "feature-3" }),
+    get pull_requests() {
+      reads++;
+      return links;
+    },
+  };
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return Array.from({ length: 80 }, (_, i) =>
+        rawPull(i + 1, { mergeable: true }),
+      );
+    return {
+      workflow_runs: [
+        shared,
+        run({
+          id: 78,
+          head_branch: "feature-4",
+          created_at: "2026-10-13T19:00:00Z",
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests.slice(0, 4).map((p) => p.ci.category)).toEqual([
+    "completed_success",
+    "unknown",
+    "missing",
+    "completed_success",
+  ]);
+  expect(report.pullRequests[1]?.ci.runs).toHaveLength(1);
+  expect(reads).toBeLessThan(10);
+});

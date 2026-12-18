@@ -104,6 +104,8 @@
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
 
+- Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
+
 ### Fixes
 
 - Explain a `trace_javascript_semantics` result without seed matches: name the semantic node retention control that stopped the analyzed graph early, and the numeric value to pass when a literal seed is numeric text such as `"30000"`.
@@ -475,6 +477,8 @@
 - Build the Windows OpenCode test package once through npm's packaging hook.
 
 - Run installed-package and portable Windows CI checks in parallel.
+
+- Run the Windows compiler and the native capability checks on separate CI runners.
 
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
 
