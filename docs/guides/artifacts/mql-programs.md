@@ -57,7 +57,7 @@ which REA does not do.
 
 ## Stored ranges
 
-Inventory lists the body as `body.stored` and each resource payload as
+Inventory lists a nonempty body as `body.stored` and each resource payload as
 `resources/NNNN.stored`, in table order. Each entry carries kind
 `mql-program-entry` metadata:
 
@@ -75,9 +75,10 @@ Inventory lists the body as `body.stored` and each resource payload as
 the stored payload, so a changed declaration is reported even when the payload
 bytes match. The body declares nothing beyond its bytes.
 
-`extract-artifact` writes the stored bytes unchanged. A resource payload is not
-the original file: its stored size is smaller than `unpacked_size` and its
-encoding is unknown, so it is named `.stored` rather than after the resource.
+`extract-artifact` writes exactly the stored byte count from record offset
+0x08 for each resource. REA reports `unpacked_size` from offset 0x04
+independently, without requiring it to exceed the stored count. The encoding
+is unknown. Use the `.stored` file to examine the payload as stored.
 
 ## Failures and limitations
 
@@ -89,8 +90,10 @@ becomes `unknown`. A program declaring more than 65,536 resources is refused at
 the fixed MQL program resource record allowance; see
 [analysis settings, limits, and recovery](../../reference/limits-and-recovery.md).
 
-REA checks bytes outside resource payload slots, whose stored lengths are
-rounded up to multiples of 16.
+For the gap scan only, REA rounds each resource length up to a multiple of
+16 bytes, capped at the file end. A five-byte payload therefore occupies a
+16-byte slot when space permits, but its `.stored` file contains five bytes.
+REA checks bytes outside these slots.
 Observed non-NUL bytes leave coverage unknown, with their count and first
 offset reported. NUL bytes add no limitation. This is REA's coverage policy;
 the sampled layout does not establish the meaning of all zero-filled gaps.
