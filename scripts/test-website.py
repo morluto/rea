@@ -826,6 +826,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             error, = VERIFY.check_repository_links(root)
             self.assertIn("missing Markdown fragment: ../doc.md#b", error)
 
+    def test_markdown_discovery_and_fragments_accept_mixed_case_file_extensions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            (site / "guide.MD").write_text("# Start\n\n[Missing](lost.png)")
+            (site / "index.md").write_text("[Bad](guide.MD#gone) [Good](guide.MD#start)")
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                "website/guide.MD: missing repository target: lost.png",
+                "website/index.md: missing Markdown fragment: guide.MD#gone",
+            ])
+            (site / "folder.md").mkdir()
+            (site / "folder.md/more.Md").write_text("[Next](next.md)")
+            self.assertEqual(len(VERIFY.check_repository_links(root)), 3)
+
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

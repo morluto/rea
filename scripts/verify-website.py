@@ -98,7 +98,7 @@ def check_repository_links(root):
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif target.suffix == ".md" and url.fragment and unquote(url.fragment) not in ids_for(target):
+            elif target.suffix.lower() == ".md" and url.fragment and target.is_file() and unquote(url.fragment) not in ids_for(target):
                 errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
