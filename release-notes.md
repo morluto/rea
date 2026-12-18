@@ -1970,6 +1970,7 @@
 * **verify:** own JavaScript verifier MCP processes ([#13887](https://github.com/morluto/rea/issues/13887)) ([e4608e2](https://github.com/morluto/rea/commit/e4608e2bcf0c63e95452c7f5863048ba40f494c3))
 * **verify:** own MCP processes in the EVM and signal verifiers ([#19707](https://github.com/morluto/rea/issues/19707)) ([1613cbb](https://github.com/morluto/rea/commit/1613cbb07fb080d854b803fae79ac8afdcabd5c3))
 * **web:** cover retained source metadata byte limits ([c729dcb](https://github.com/morluto/rea/commit/c729dcb85e509423a8790444c5b843404ce16fce))
+* **web:** preserve linked paths on CLI and MCP script export refusal ([#20732](https://github.com/morluto/rea/issues/20732)) ([f0c6c80](https://github.com/morluto/rea/commit/f0c6c80c84c6dd0ee1f21809f3e9ee9bdcdfd0c4))
 * **web:** share the test deadline across source map parity checks ([#20046](https://github.com/morluto/rea/issues/20046)) ([6ea8aa7](https://github.com/morluto/rea/commit/6ea8aa7ffc2f791d6e44039eb6c626b14641f388))
 * **website:** await language suggestion cases ([#20043](https://github.com/morluto/rea/issues/20043)) ([2f811bb](https://github.com/morluto/rea/commit/2f811bba28c6190dfd53de8bad2768776e6de9ae))
 * **website:** preserve encoded route assertions on HFS+ ([#20238](https://github.com/morluto/rea/issues/20238)) ([26ee5c6](https://github.com/morluto/rea/commit/26ee5c67e36c49ff400d22bbe2503f3e7bf8362a))
