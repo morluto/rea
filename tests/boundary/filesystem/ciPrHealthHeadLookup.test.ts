@@ -185,7 +185,7 @@ it("sends open head queries and ref variables through the GitHub client", async 
 it("uses confirmed head mergeability without spending the detail budget on the same pulls", async () => {
   const candidates = Array.from({ length: 41 }, (_, i) => ({
     ...pull(i + 1, "topic-" + String(i + 1)),
-    mergeable: null,
+    mergeable: i === 1 ? true : null,
   }));
   const details: string[] = [];
   const result = await collectPrCiHealth({
@@ -235,12 +235,18 @@ it("uses confirmed head mergeability without spending the detail budget on the s
               const mergeable =
                 number === 41
                   ? "UNKNOWN"
-                  : number === 1
+                  : number <= 3
                     ? "CONFLICTING"
                     : "MERGEABLE";
               return [
                 "head" + String(index),
-                connection([{ ...graphHead(number, ref), mergeable }]),
+                connection([
+                  {
+                    ...graphHead(number, ref),
+                    mergeable,
+                    headRefOid: number === 3 ? otherSha : sha,
+                  },
+                ]),
               ];
             }),
           ),
@@ -248,8 +254,13 @@ it("uses confirmed head mergeability without spending the detail budget on the s
       },
     }),
   });
-  expect(details).toEqual(["repos/owner/rea/pulls/41"]);
-  expect(result.scan.pullRequestDetailsFetched).toBe(1);
+  expect(details).toEqual([
+    "repos/owner/rea/pulls/3",
+    "repos/owner/rea/pulls/41",
+  ]);
+  expect(result.pullRequests[1]?.ci.category).toBe("completed_success");
+  expect(result.pullRequests[2]?.ci.category).toBe("unknown");
+  expect(result.scan.pullRequestDetailsFetched).toBe(2);
   expect(result.counts.merge_conflict).toBe(2);
-  expect(result.counts.completed_success).toBe(39);
+  expect(result.counts.completed_success).toBe(38);
 });

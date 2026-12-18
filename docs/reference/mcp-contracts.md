@@ -974,9 +974,13 @@ identities, paging and resource bounds.
 `analyze_function` accept `detail`:
 `complete` returns the complete analysis Evidence; `summary` records
 that complete Evidence in the session and returns the derived
-`inspect_analysis_view` summary Evidence instead. `complete` is the default
-except for `analyze_function`, whose dossier can reach several megabytes of
-value flow and references, so it defaults to `summary`. Its
+`inspect_analysis_view` summary Evidence instead. With `detail` omitted,
+`analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
+`inspect_wasm_artifact`, `inspect_macho` and `decode_interface_builder` return
+complete Evidence inline when it fits the
+[agent result budget](limits-and-recovery.md#agent-result-budget), and the
+retained summary otherwise. `analyze_function` defaults to `summary` because
+its dossier can reach several megabytes of value flow and references. Its
 `normalized_result.parent_evidence_id` and `evidence_links` name the retained
 analysis, so later views and application workflows read it without repeating
 analysis or moving the complete record through the response. A server without
@@ -2902,6 +2906,11 @@ rule classifies `EntryPoint` or a `FUN_` prefix as generated. A name observed at
 multiple procedure entries retains its label constraint but cannot establish equal
 endpoints. Same-container records without a common coordinate context likewise
 cannot establish equality from matching labels.
+
+A call or reference can therefore remain `unchanged` when a procedure moves
+between builds. Check the endpoint addresses in both linked `analyze_function`
+records. To compare the bytes, use `read_bytes` on the corresponding range in
+each file.
 
 Pairing preserves duplicate counts and considers alternative compatible
 pairings; array order never identifies an edge. Compatible records with unknown

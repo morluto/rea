@@ -83,6 +83,7 @@ async function invoke(
   runs: Record<number, unknown>,
   options: {
     apiError?: boolean;
+    limitedEndpoint?: string;
     repository?: string;
     repositoryId?: string;
     tier?: string;
@@ -117,6 +118,7 @@ async function invoke(
       "#!/bin/sh",
       'printf \'%s\\n\' "$*" >> "$GH_API_CALLS"',
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
+      'if [ "$4" = "$GH_LIMITED_ENDPOINT" ]; then echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; fi',
       'if [ "$4" = "repos/example/rea/actions/artifacts" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({artifacts:x.artifacts}));\'',
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
@@ -140,6 +142,7 @@ async function invoke(
       GH_FIXTURE_RESPONSE: fixture,
       GH_API_CALLS: calls,
       GH_API_ERROR: String(options.apiError ?? false),
+      GH_LIMITED_ENDPOINT: options.limitedEndpoint ?? "",
       GH_TOKEN: "fixture-token",
       CI_REPOSITORY: options.repository ?? repository,
       CI_REPOSITORY_ID: options.repositoryId ?? String(repositoryId),
@@ -426,6 +429,32 @@ it("selects full-tier history without using a newer fast artifact", async () => 
     artifact_name: "test-timings-full",
   });
 });
+
+it.each(["52", "52/attempts/1/jobs"])(
+  "keeps verified history and stops after rate limiting at %s",
+  async (endpoint) => {
+    const ids = [53, 52, 51, 50, 49, 48];
+    const { result, calls } = await invoke(
+      ids.map((id) => artifact(id)),
+      {
+        53: run(53),
+        52: run(52, { conclusion: "failure", run_attempt: 1 }),
+        51: run(51),
+      },
+      {
+        tier: "full",
+        limitedEndpoint: `repos/example/rea/actions/runs/${endpoint}`,
+      },
+    );
+    expect(calls).toContain(`actions/runs/${endpoint}`);
+    expect(calls).not.toContain("actions/runs/51");
+    expect(calls).not.toContain("actions/workflows");
+    expect(JSON.parse(result.stdout)).toEqual({
+      run_ids: ["53"],
+      artifact_name: "test-timings-full",
+    });
+  },
+);
 
 it("uses the next valid timing run when one listed run disappears", async () => {
   const { result, calls } = await invoke(

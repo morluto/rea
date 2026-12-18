@@ -79,11 +79,15 @@ export const sortedPrefix = <Value>(
     return candidates;
   }
   const batchSize = length * 2;
+  let ranked = false;
   for (const value of values) {
+    if (ranked && compare(value, candidates[length - 1]!) >= 0) continue;
+    ranked = false;
     candidates.push(value);
     if (candidates.length < batchSize) continue;
     candidates.sort(compare);
     candidates.length = length;
+    ranked = true;
   }
   candidates.sort(compare);
   candidates.length = Math.min(candidates.length, length);

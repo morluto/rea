@@ -86,9 +86,11 @@ original selection, text availability and length without the body. Use
 `view: {kind: "native", facet: "pseudocode", offset: 0, limit: 20000}`;
 follow `coverage.next_offset` for later pages. Offsets and limits count UTF-16
 code units, not lines or tokens. Pages reuse the same observation without
-repeating decompilation. Null and empty text remain distinct. Omitted or
-`complete` detail preserves full inline delivery. Summary delivery requires a
-retaining session and does not reduce the work or memory of decompilation.
+repeating decompilation. Null and empty text remain distinct. With `detail`
+omitted, `procedure_pseudo_code` returns complete Evidence inline when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Summary delivery requires a retaining
+session and does not reduce the work or memory of decompilation.
 
 ## Exact CLI selectors
 
@@ -286,8 +288,14 @@ under the current profile. Other providers may omit the classification
 evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
-non-call outcomes from static call references. It does not establish runtime
-execution or classify Objective-C/Swift/vtable/closure mechanisms from names.
+non-call outcomes from static call references. A `direct` result describes
+the provider's classification of the transfer. To check the instruction
+itself, run `rea inspect-native-instruction` or MCP `inspect_native_instruction`
+at the same address. For a decoded instruction, compare `bytes` and `mnemonic`
+with the typed references and `flow.classification_evidence` when available.
+An `unavailable` result leaves the question open. Neither tool establishes
+runtime execution or identifies Objective-C, Swift, vtable or closure
+mechanisms from names.
 
 `batch_decompile` keeps each caller-selected symbol or address in `items[].address`.
 The separate `procedure` field reports the canonical entry and the provider's

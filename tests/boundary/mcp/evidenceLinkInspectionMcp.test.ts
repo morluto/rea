@@ -723,9 +723,16 @@ it("refuses link selections outside link delivery and names a smaller page", asy
 
 it("refreshes paged summary link totals when a missing record is retained", async () => {
   const { client, session, summary } = await connect();
+  const partial = session.evidenceInspectionRecords();
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const membership = vi.spyOn(session, "hasEvidence");
   try {
     const first = await summary({ offset: 0, limit: 1 });
+    expect(membership).toHaveBeenCalledWith(source.evidence_id);
+    membership.mockClear();
     const second = await summary({ offset: 1, limit: 1 });
+    expect(membership).not.toHaveBeenCalled();
+    expect(second.records).not.toEqual(first.records);
     expect(first).toMatchObject({
       total_retained_records: 4,
       direct_links: 3,
@@ -743,7 +750,15 @@ it("refreshes paged summary link totals when a missing record is retained", asyn
       direct_links: 3,
       missing_direct_links: 0,
     });
+    roster.mockReturnValueOnce(partial);
+    expect(await summary({ offset: 0, limit: 1 })).toMatchObject({
+      total_retained_records: 4,
+      direct_links: 3,
+      missing_direct_links: 0,
+    });
   } finally {
+    roster.mockRestore();
+    membership.mockRestore();
     await client.close();
   }
 });

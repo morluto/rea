@@ -62,7 +62,9 @@ format failures.
 
 ## Select retained facts
 
-Complete output remains the default. Request a summary with a `beam` view to
+With `detail` omitted, `inspect_erlang_beam` returns complete Evidence inline
+when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Request a summary with a `beam` view to
 read a few facts in the first call while retaining the complete inspection:
 
 ```json

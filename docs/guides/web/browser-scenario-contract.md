@@ -849,8 +849,11 @@ built-in rule identities participate in the normalization digest.
 ## Summary delivery and retained views
 
 `capture_browser_scenario` accepts `detail: "summary"` to retain the complete
-capture in the MCP session and return its summary. The default remains
-`complete`. Delivery detail does not change scenario parameters or identity.
+capture in the MCP session and return its summary. With `detail` omitted, it
+returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise. Delivery detail does not change scenario
+parameters or identity.
 
 The summary reports each step's status, error, URL and captured/missing/truncated
 section names. It omits `not_requested` sections and repeated `before_url` values.
