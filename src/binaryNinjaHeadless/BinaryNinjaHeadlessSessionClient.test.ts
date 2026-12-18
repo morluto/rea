@@ -772,11 +772,22 @@ describe("Binary Ninja headless cancellation", () => {
   it("reclaims a late launch after cancellation without waiting for a handshake", async () => {
     const gate = phaseGate();
     const controller = new AbortController();
+    const attempts: string[] = [];
     const client = createClient(await createTarget(), "normal", {
       launcher: async (options) => {
         const spawned = await fixtureLauncher("hang")(options);
         await gate.hold();
-        return spawned;
+        return {
+          ...spawned,
+          requestStop: (signal) => {
+            attempts.push(signal);
+            return false;
+          },
+          cleanup: () => {
+            attempts.push("verify");
+            return spawned.cleanup!();
+          },
+        };
       },
     });
     const pending = client.execute(
@@ -789,6 +800,7 @@ describe("Binary Ninja headless cancellation", () => {
       controller.abort();
       gate.release();
       expectFailure(await pending, AnalysisCancelledError);
+      expect(attempts).toEqual(["SIGTERM", "verify"]);
       for (const child of children)
         expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
     } finally {

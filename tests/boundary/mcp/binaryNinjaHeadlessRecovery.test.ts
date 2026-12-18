@@ -1,7 +1,10 @@
 import { unlink } from "node:fs/promises";
 import { expect } from "vitest";
 
-import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
+import {
+  processMayExist,
+  withVerifierCleanup,
+} from "../../../scripts/lib/verifier-cleanup.mjs";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHeadless.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -62,9 +65,7 @@ workspaceCliTest(
           cause: { message: expect.stringContaining("AbortError") },
         });
         await waitFor(() => {
-          expect(() => process.kill(pid, 0)).toThrowError(
-            expect.objectContaining({ code: "ESRCH" }),
-          );
+          expect(processMayExist(pid)).toBe(false);
         });
         expect(await fixture.events()).toBe("refused\nloading\n");
       } finally {
