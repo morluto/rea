@@ -433,11 +433,13 @@ def check_example_archive(site):
                 return [
                     "Notes example ZIP must contain exactly the six files in notes-example/."
                 ]
-            return [
-                f"Notes example ZIP has stale source: {name}"
-                for name, original in expected.items()
-                if archive.read(name) != original.read_bytes()
-            ]
+            errors = []
+            for name, original in expected.items():
+                if not original.is_file():
+                    errors.append(f"Notes example ZIP has missing source: {name}")
+                elif archive.read(name) != original.read_bytes():
+                    errors.append(f"Notes example ZIP has stale source: {name}")
+            return errors
     except (BadZipFile, RuntimeError) as error:
         return [f"Notes example ZIP cannot be read: {error}"]
 

@@ -423,6 +423,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertNotIn("open", menus[0].attrs)
         self.assertIn("data-home-nav", menus[0].attrs)
 
+    def test_archive_check_reports_missing_and_stale_sources_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"initial")
+            PREPARE.prepare_notes_example(site)
+            self.assertEqual(VERIFY.check_example_archive(site), [])
+            (source / "main.js").unlink()
+            (source / "renderer.js").write_bytes(b"changed")
+            self.assertCountEqual(VERIFY.check_example_archive(site), [
+                "Notes example ZIP has missing source: notes-example/main.js",
+                "Notes example ZIP has stale source: notes-example/renderer.js",
+            ])
+
     def test_electron_guide_renderer_matches_download(self):
         public = ROOT / "website/public"
         source = (public / "guides/javascript/index.html").read_text(encoding="utf-8")
