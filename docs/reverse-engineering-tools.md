@@ -88,6 +88,36 @@ gdb_session_status {"session_id":"…"}
 close_gdb_session {"session_id":"…"}
 ```
 
+### Retained GDB console results
+
+`gdb_console` is an [agent-budget operation](reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, the MCP call returns the complete ordered MI, console,
+target and log Evidence inline when its compact JSON fits the agent result
+budget (32768 bytes by default) and the session can retain Evidence; a larger
+result returns the retained summary instead. `detail: "complete"` always
+returns the full result inline.
+
+`detail: "summary"` retains the complete command Evidence and returns the
+command's completion facts, `records` (the ordered MI records other than the
+console, target and log stream records) and `available_counts`. The summary
+omits the console, target and log text, so read those streams from the
+retained parent or request `detail: "complete"`. This summary is available
+only from an MCP session that retains Evidence and advertises
+`inspect_analysis_view`; read it later without repeating the command:
+
+```json
+{
+  "source": {
+    "kind": "retained-evidence",
+    "evidence_id": "<normalized_result.parent_evidence_id>"
+  },
+  "view": { "kind": "summary" }
+}
+```
+
+The summary describes the captured command only; it does not establish the
+current target state, and reading it does not resume the session.
+
 ## Rizin
 
 `start_rizin_debug_session` and `rea debug-with-rizin` require an explicit `inferior_tty` on Linux. REA asks Rizin to launch the target with stdin, stdout and stderr routed to that caller-selected TTY and `dbg.exitkills=false`; the target can therefore continue running, reading input from the TTY and writing to it after REA closes the debugger. This is a visible target input and output effect, and the caller is responsible for selecting a suitable terminal that remains available. REA sends Rizin its commands on Rizin's own stdin, so a target left on that stream would read them. Before closing, REA serializes after the active command, parses the structured `olj` descriptor list, detaches only a unique `ptrace://` descriptor, confirms its absence, reads back `dbg.exitkills=false`, verifies `/proc/<pid>/fd/1` and `/proc/<pid>/fd/2` still identify the selected TTY by device and inode, and refuses to detach while `/proc/<pid>/fd/0` is Rizin's command stream. A target may close or replace its own stdin. If a previously identified inferior exits after Rizin confirms detach, REA verifies that the original process has ended instead of requiring output descriptors from an exited process. Unresolved identity or ambiguous readback keeps the Rizin session owned for retry. After output limits or a failed command interval, cleanup first waits up to 500 ms for a fresh private NUL-delimited marker, discarding earlier frames before obtaining that new inferior readback. Synchronization never reopens user command admission. When that marker is observed, the following inferior readback still decides detach; an unknown inferior identity or a refused detach retains the cleanup owner for retry. When it is not observed — the debugger is blocked in a running command or its command transport is unavailable — REA terminates the directly owned Rizin process and reports the target's state and output route as unknown; the target may continue running. Caller cancellation keeps its exact reason and typed cancellation outcome even when cleanup remains incomplete; a successful retry resolves that retained cleanup state. Cancellation during final cleanup retains the captured observation and cleanup owner. An already observed startup or protocol failure remains primary and retains a later cancellation as a secondary failure; recovering the transport does not erase that original diagnosis. Persistent Rizin debugger sessions are unavailable outside Linux because this verification depends on `/proc`.
