@@ -66,11 +66,6 @@ export const psxExeRecognition = (
 ): PsxExeClaim | undefined => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0) return undefined;
   if (!hasPsxExeMagic(prefix)) return undefined;
-  if (fileSize < PSX_EXE_HEADER_BYTES)
-    return {
-      state: "refused",
-      reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
-    };
   return { state: "recognized" };
 };
 
