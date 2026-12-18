@@ -1040,6 +1040,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
 
+    def test_rtl_edition_has_one_effective_root_direction(self):
+        root = Path("project")
+        page = root / "website/public/index.html"
+        for attr in (' dir="ltr"', " DIR='auto'", ""):
+            with self.subTest(attr=attr):
+                source = f'<html lang="en"{attr}><head></head><body dir="ltr"></body></html>'
+                output = website_i18n.rewrite_edition_tags(
+                    root, page, source, {"code": "ar", "dir": "rtl"}, metadata=WEBSITE.PageMetadata(),
+                )
+                self.assertEqual(output.split(">")[0].lower(), '<html lang="ar" dir="rtl"')
+                self.assertIn('<body dir="ltr">', output)
+
     def test_edition_metadata_matches_head_tokens_case_insensitively(self):
         root = Path("project")
         page = root / "website/public/guide/index.html"

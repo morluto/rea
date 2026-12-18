@@ -579,7 +579,10 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
             else:
                 replacements.append(attribute_edit(node, "lang", code))
-                replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
+                if "dir" in node.attrs:
+                    replacements.append(attribute_edit(node, "dir", language["dir"]))
+                else:
+                    replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
         if node.tag == "meta":
             name, property_key = head_meta_keys(node.attrs)
             if property_key == "og:url":
