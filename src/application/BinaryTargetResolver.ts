@@ -114,6 +114,7 @@ import {
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
+import { readJvmClassIdentity } from "../domain/apple/jvmClassFile.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -527,6 +528,7 @@ const readOpenedBinaryTarget = async (
       artifactFormat !== "uefi" &&
       artifactFormat !== "plist" &&
       artifactFormat !== "iso9660" &&
+      artifactFormat !== "jvm-class" &&
       databaseEngine !== null)
   )
     return ok({
@@ -804,6 +806,8 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
+  if (await readJvmClassIdentity(magic, initial.size, readCachedRange))
+    return "jvm-class";
   const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
   let recognitionPrefix =
     gzipProbeBytes > magic.length

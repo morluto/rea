@@ -80,7 +80,8 @@ export interface FatContainerTruncation {
 }
 
 export type FatContainerHeader =
-  | Exclude<FatContainerTable, { readonly state: "parsed" }>
+  | Exclude<FatContainerTable, { readonly state: "parsed" | "not-fat" }>
+  | { readonly state: "not-fat"; readonly jvmClass?: true }
   | FatContainerTruncation
   | (Extract<FatContainerTable, { readonly state: "parsed" }> & {
       readonly rangeIssues: readonly (FatSliceRangeFailure | null)[];
@@ -269,6 +270,8 @@ export const readFatContainerHeader = (
       state: "malformed",
       reason: "FAT file size is invalid or contradicts retained bytes",
     };
+  if (bytes.byteLength === fileSize && isJvmClassFile(bytes))
+    return { state: "not-fat", jvmClass: true };
   const table = decodeFatContainerTable(bytes, prefix);
   if (table.state !== "parsed") {
     if (table.state === "needs-data" && table.requiredBytes > fileSize) {
@@ -280,8 +283,6 @@ export const readFatContainerHeader = (
     }
     return table;
   }
-  if (bytes.byteLength === fileSize && isJvmClassFile(bytes))
-    return { state: "not-fat" };
   if (table.tableEnd > fileSize) return { state: "not-fat" };
   return {
     ...table,

@@ -73,6 +73,7 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
+import { readJvmClassIdentity } from "../../domain/apple/jvmClassFile.js";
 import { hasDiskImageSignature } from "../../domain/apple/diskImageFormat.js";
 import {
   DFUSE_SUFFIX_BYTES,
@@ -472,6 +473,13 @@ const classifyRootFormat = async (
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
   }
+  if (evidence.fatHeader.state === "not-fat" && evidence.fatHeader.jvmClass)
+    return { admission: "jvm-class", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  if (
+    archiveBytes > evidence.prefix.length &&
+    (await readJvmClassIdentity(evidence.prefix, archiveBytes, read))
+  )
+    return { admission: "jvm-class", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   if (nesContainerFormat(evidence.prefix) !== undefined)
     return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const classificationPath = artifactNameForClassification(

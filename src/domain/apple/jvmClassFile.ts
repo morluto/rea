@@ -248,3 +248,15 @@ export const isJvmClassFile = (bytes: Uint8Array): boolean => {
     cursor.remaining === 0
   );
 };
+
+export const readJvmClassIdentity = async (
+  prefix: Uint8Array,
+  fileSize: number,
+  read: (offset: number, length: number) => Promise<Uint8Array>,
+): Promise<boolean> => {
+  if (fileSize > MAX_JVM_CLASS_IDENTITY_BYTES || !hasJvmClassHeader(prefix))
+    return false;
+  const bytes =
+    prefix.byteLength === fileSize ? prefix : await read(0, fileSize);
+  return bytes.byteLength === fileSize && isJvmClassFile(bytes);
+};
