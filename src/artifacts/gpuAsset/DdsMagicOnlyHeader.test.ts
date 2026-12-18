@@ -27,6 +27,16 @@ it("claims a DDS magic-only header and resolves the file as DDS", async () => {
   });
 });
 
+it("requires the DDS header size when the complete field is available", () => {
+  const bytes = Buffer.alloc(8);
+  bytes.write("DDS ", "latin1");
+  bytes.writeUInt32LE(123, 4);
+  expect(recognizeArtifactFormat(recognitionInput(bytes))).not.toMatchObject({
+    state: "recognized",
+    format: "dds",
+  });
+});
+
 it("reports a DDS magic-only header as truncated", async () => {
   await expect(read(Buffer.from("DDS ", "latin1"))).rejects.toMatchObject({
     parseFailure: {
