@@ -78,15 +78,56 @@ const memberList = (view: JsonValue | null, pointer: string): JsonValue[] => {
 const sameTag = (item: JsonValue, tag: string): item is XmlMember =>
   isXmlElement(item) && item.name === tag;
 
+interface SiblingLists {
+  readonly all: XmlMember[];
+  readonly without: WeakMap<object, XmlMember[]>;
+}
+
+let activeSiblings: WeakMap<object, Map<string, SiblingLists>> | undefined;
+
+export const withSiblingCache = <T>(callback: () => T): T => {
+  const previous = activeSiblings;
+  activeSiblings = new WeakMap();
+  try {
+    return callback();
+  } finally {
+    activeSiblings = previous;
+  }
+};
+
 export const likeMembers = (
   view: JsonValue | null,
   pointer: string,
   tag: string,
   omit?: Element,
-) =>
-  memberList(view, pointer).filter(
-    (item): item is XmlMember => item !== omit && sameTag(item, tag),
-  );
+): XmlMember[] => {
+  const found = resolvePointer(view, pointer.replace(/\/[^/]+$/u, ""), "xml");
+  const items: JsonValue[] = Array.isArray(found) ? found : [];
+  if (activeSiblings === undefined)
+    return items.filter(
+      (item): item is XmlMember => item !== omit && sameTag(item, tag),
+    );
+  let byTag = activeSiblings.get(items);
+  if (byTag === undefined) {
+    byTag = new Map();
+    activeSiblings.set(items, byTag);
+  }
+  let lists = byTag.get(tag);
+  if (lists === undefined) {
+    lists = {
+      all: items.filter((item): item is XmlMember => sameTag(item, tag)),
+      without: new WeakMap(),
+    };
+    byTag.set(tag, lists);
+  }
+  if (omit === undefined) return lists.all;
+  let selected = lists.without.get(omit);
+  if (selected === undefined) {
+    selected = lists.all.filter((item) => item !== omit);
+    lists.without.set(omit, selected);
+  }
+  return selected;
+};
 
 const copiesSibling = (
   { ends }: AddedContext,
