@@ -570,18 +570,34 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     return urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
 
 
+class LanguageDocument(Document):
+    def __init__(self, source):
+        self.markers = []
+        super().__init__(source)
+
+    def handle_comment(self, data):
+        if self.stack[-1].tag != "head":
+            return
+        marker = data.strip()
+        if marker in ("website:languages:start", "website:languages:end"):
+            self.markers.append((marker, self.position()))
+
+
 def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content=""):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions)
-    document = Document(source)
+    document = LanguageDocument(source)
     picker = next(node for node in document.nodes if node.tag == "details" and node.attrs.get("class") == "language-picker")
     edits = [(picker.start, picker.end, selector)]
     if head_content:
         head = next(node for node in document.nodes if node.tag == "head")
         edits.append((head.end_start, head.end_start, head_content))
-    source = apply_edits(source, edits)
-    pattern = r"(<!-- website:languages:start -->).*?(<!-- website:languages:end -->)"
-    return re.sub(pattern, lambda match: match[1] + "\n" + alternates + "\n" + match[2], source, flags=re.DOTALL)
+    if document.markers:
+        if [kind for kind, _ in document.markers] != ["website:languages:start", "website:languages:end"]:
+            raise ValueError(f"{relative}: expected one ordered pair of language markers in the head")
+        start = source.index("-->", document.markers[0][1]) + 3
+        edits.append((start, document.markers[1][1], "\n" + alternates + "\n"))
+    return apply_edits(source, edits)
 
 
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
