@@ -904,6 +904,38 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                              "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
                 self.assertTrue(any(expected in error for error in errors), errors)
 
+    def test_blank_frame_sources_do_not_resolve_to_the_containing_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<iframe src=""></iframe><iframe src="  "></iframe><frame src>'
+                '<iframe srcdoc="Inline"></iframe><iframe src="missing.html"></iframe>'
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+            self.assertEqual(references, 1)
+            self.assertEqual(errors.count("index.html: empty src on <iframe>"), 2)
+            self.assertIn("index.html: empty src on <frame>", errors)
+            self.assertIn("index.html: missing local target: missing.html", errors)
+
+    def test_blank_asset_sources_are_not_current_page_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img src=""><script src="  "></script><video><source src></video>'
+                '<input type="Image" src=""><input type="text">'
+                '<input type="image" src="button.png"><img src="&nbsp;">'
+                '<script>let value = 1</script><a href="">Reload</a><img src="missing.png">'
+            )
+            (site / "button.png").touch()
+            (site / "\u00a0").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+            self.assertEqual(references, 4)
+            self.assertCountEqual([error for error in errors if "empty src" in error], [
+                "index.html: empty src on <img>", "index.html: empty src on <script>",
+                "index.html: empty src on <source>", "index.html: empty src on <input>",
+            ])
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

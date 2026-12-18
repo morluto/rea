@@ -148,6 +148,7 @@ class HtmlReferences(HeadTitleParser):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.empty_sources = []
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -160,6 +161,12 @@ class HtmlReferences(HeadTitleParser):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
+        uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
+            tag == "input" and (attributes.get("type") or "").lower() == "image"
+        )
+        if uses_src and "src" in attributes and not (attributes["src"] or "").strip(" \t\n\r\f"):
+            self.empty_sources.append(tag)
+            del attributes["src"]
         super().handle_starttag(tag, attrs)
         if self.in_head:
             relations = link_relations(attributes) if tag == "link" else []
@@ -409,6 +416,8 @@ def check_site(site):
         resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
+        for tag in page.empty_sources:
+            errors.append(f"{label}: empty src on <{tag}>")
         for identifier in page.copy_targets:
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
