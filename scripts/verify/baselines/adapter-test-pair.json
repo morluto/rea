@@ -1,6 +1,5 @@
 {
   "tests/acceptance/nativeInitializersCli.test.ts + tests/boundary/mcp/nativeInitializersMcp.test.ts": 1,
-  "tests/acceptance/pythonPycCli.test.ts + tests/boundary/mcp/pythonPycMcp.test.ts": 1,
   "tests/acceptance/rustBinaryCli.test.ts + tests/boundary/mcp/rustBinaryMcp.test.ts": 1,
   "tests/acceptance/webRuntimeCli.test.ts + tests/boundary/mcp/webRuntimeMcp.test.ts": 1,
   "tests/acceptance/webSourceLocationCli.test.ts + tests/boundary/mcp/webSourceLocationMcp.test.ts": 1,
