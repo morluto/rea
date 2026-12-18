@@ -106,6 +106,8 @@
 
 ### Fixes
 
+- Keep identified JVM classes in the Android application graph when their APK entries use other extensions, including misleading `.dex` names.
+
 - Avoid allocating escaped JSON text beyond the remaining byte budget when measuring long strings in reports and Evidence.
 
 - Run the full portable suite for changes to shared JSON sizing and serialization so indirect provider regressions are exercised before merge.

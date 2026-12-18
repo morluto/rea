@@ -162,8 +162,9 @@ const classify = (all: readonly Component[]) => {
     const { path, format } = component;
     if (ANDROID_MANIFEST_RE.test(path)) manifests.push(component);
     if (ANDROID_RESOURCES_RE.test(path)) resources.push(component);
-    if (ANDROID_DEX_RE.test(path)) dex.push(component);
-    if (ANDROID_JVM_CLASS_RE.test(path)) jvm_classes.push(component);
+    if (format === "jvm-class" || ANDROID_JVM_CLASS_RE.test(path))
+      jvm_classes.push(component);
+    else if (ANDROID_DEX_RE.test(path)) dex.push(component);
     if (format === "elf" || ANDROID_NATIVE_LIB_RE.test(path)) {
       native_libraries.push(component);
       if (format === "elf") families.add("native");
