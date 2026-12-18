@@ -166,6 +166,9 @@ class HtmlReferences(PageMetadata):
         self.empty_sources = []
 
     def handle_starttag(self, tag, attrs):
+        if self.template_depth:
+            super().handle_starttag(tag, attrs)
+            return
         attributes = dict(attrs)
         if tag == "html":
             self.lang = attributes.get("lang")
