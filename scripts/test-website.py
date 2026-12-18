@@ -408,6 +408,21 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
 
+    def test_redirect_collision_preserves_authored_rules_and_skips_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route in ("showcase", "guides/rl-environments"):
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text("<html><head></head></html>")
+            rules = site / "_redirects"
+            rules.write_text("/old /new 301\n")
+            with self.assertRaisesRegex(FileExistsError, "_redirects"):
+                PREPARE.prepare_redirects(site)
+            self.assertEqual(rules.read_text(), "/old /new 301\n")
+            self.assertFalse((site / "showcases").exists())
+            self.assertFalse((site / "environments").exists())
+
     def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
         from bs4 import BeautifulSoup
 

@@ -184,6 +184,9 @@ def prepare_search_images(site):
 
 def prepare_redirects(site):
     """Publish permanent Cloudflare redirects and equivalent static Pages links."""
+    redirects = site / "_redirects"
+    if redirects.exists() or redirects.is_symlink():
+        raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
     routes = {
         "showcases": ("showcase", "REA showcases"),
         "environments": ("guides/rl-environments", "Build RL environments"),
@@ -203,7 +206,7 @@ def prepare_redirects(site):
             f'<body><h1><a href="../{target}/">{title}</a></h1></body></html>\n',
             encoding="utf-8",
         )
-    (site / "_redirects").write_text("\n".join(rules) + "\n", encoding="utf-8")
+    redirects.write_text("\n".join(rules) + "\n", encoding="utf-8")
 
 
 def prepare_assets(site):
