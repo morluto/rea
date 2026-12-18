@@ -1154,6 +1154,7 @@
 * **views:** skip sorting index sets already in source order ([#20740](https://github.com/morluto/rea/issues/20740)) ([5911340](https://github.com/morluto/rea/commit/59113409ca0a1ac2ffe49a15960fbdac7ae2cbd3))
 * **views:** skip sorting messages that cannot fit the response ([#20706](https://github.com/morluto/rea/issues/20706)) ([3832e89](https://github.com/morluto/rea/commit/3832e8932e27a4897f8359ee86c38399fcb528a7))
 * **website:** assemble translated spans without copying the page per edit ([#20920](https://github.com/morluto/rea/issues/20920)) ([a48bdb6](https://github.com/morluto/rea/commit/a48bdb6732279145db22bb3b5af97dfa74f6b36b))
+* **website:** index active translation keys during catalog validation ([#20923](https://github.com/morluto/rea/issues/20923)) ([e0398ff](https://github.com/morluto/rea/commit/e0398ff97ffc3c69ff6197bc449c3a5ef2c1dc8d))
 * **website:** reuse Markdown heading IDs during repository verification ([#20875](https://github.com/morluto/rea/issues/20875)) ([e11894d](https://github.com/morluto/rea/commit/e11894d8cbc22ffaf4f3e24b2c2598227f8af46b))
 * **website:** reuse resolved link paths within each verification pass ([#20932](https://github.com/morluto/rea/issues/20932)) ([8e62b1b](https://github.com/morluto/rea/commit/8e62b1bc35cd413d49968d5fa89a4a4abd69ae3c))
 * **website:** reuse runtime labels across translated editions ([#20699](https://github.com/morluto/rea/issues/20699)) ([d77d13a](https://github.com/morluto/rea/commit/d77d13a647e2ca80a2f9ee5a1da3b1e255745ff8))
