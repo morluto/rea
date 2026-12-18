@@ -275,6 +275,7 @@ export interface ArtifactReader {
     | "esp-flash-image"
     | "fit"
     | "windows-prefetch"
+    | "flatbuffer"
     | "swf"
     | "mcuboot"
     | "qualcomm-mbn"

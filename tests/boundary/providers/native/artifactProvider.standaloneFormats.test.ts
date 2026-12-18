@@ -38,6 +38,7 @@ import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.j
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
+import { flatBufferFixture } from "../../../../src/domain/flatbuffer/flatbuffer.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -215,6 +216,33 @@ it("inventories a Prefetch header through the public artifact route", async () =
   expect(evidence.subject?.identity).toMatchObject({
     kind: "file",
     format: "windows-prefetch",
+  });
+});
+
+it("inventories a FlatBuffer container through the public artifact route", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "model.tflite");
+  const bytes = flatBufferFixture({
+    identifier: "TFL3",
+    fields: [
+      { kind: "string", value: "hello" },
+      { kind: "table", fields: [{ kind: "scalar", value: 7 }] },
+    ],
+  });
+  await writeFile(path, bytes);
+
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("flatbuffer");
+  expect(evidence.subject?.identity).toMatchObject({
+    kind: "file",
+    format: "flatbuffer",
   });
 });
 

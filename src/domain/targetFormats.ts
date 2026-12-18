@@ -67,6 +67,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "esp-flash-image": "archive",
   fit: "archive",
   "windows-prefetch": "archive",
+  flatbuffer: "archive",
   swf: "archive",
   mcuboot: "archive",
   "esp8266-image": "archive",

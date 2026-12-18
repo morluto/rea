@@ -699,6 +699,17 @@ index, so each block's offset is known only after the one before it is walked,
 and the 64 MiB file allowance is the memory bound. This release has no runtime override. See
 [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md).
 
+FlatBuffer inspection refuses files above 64 MiB with the fixed allowance "The
+FlatBuffer file allowance" before parsing. Traversal also stops at 1024 tables,
+16 nesting levels, 4096 fields in total or 256 fields per table, keeps at most
+256 bytes of string preview and summarizes at most the first eight tables of a
+table vector; those traversal ceilings produce a bounded partial summary with
+`truncated: true` and an offset diagnostic rather than a refusal. Content
+recognition grows its bounded probe prefix up to 4 MiB to reach a root table or
+vtable; files requiring a larger probe stay routed to other formats or to
+`file`. This release has no runtime override. See
+[FlatBuffer containers](../guides/native/flatbuffer.md).
+
 XML syntax refuses element depth above 1024 (`xml-element-depth`) in
 [`xmlDocument.ts`](https://github.com/morluto/rea/blob/main/src/domain/xmlDocument.ts).
 saxes walks the open-element stack for every start tag, so an unbounded

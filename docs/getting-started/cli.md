@@ -822,6 +822,18 @@ present. It reads the v17 and v23 fixed headers; MAM-compressed containers are
 identified but not decoded, and the timestamp value, volumes and read-ahead
 lists stay unknown. See [Windows Prefetch files](../guides/native/windows-prefetch.md).
 
+Inspect a FlatBuffer container's table structure without a `.fbs` schema or
+executing the file:
+
+```bash
+rea inspect-artifact /absolute/path/to/model.tflite --json
+```
+
+The workflow reports the optional file identifier, root-table offset, table and
+vtable bounds, bounded scalar/string/vector/table field summaries, and offset
+diagnostics; field kinds are heuristic without a schema. See
+[FlatBuffer containers](../guides/native/flatbuffer.md).
+
 Inspect ELF PT_NOTE and SHT_NOTE tables without executing the image:
 
 ```bash

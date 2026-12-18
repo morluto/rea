@@ -87,6 +87,7 @@ import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
+import { FLATBUFFER_MAX_RECOGNITION_BYTES } from "../domain/flatbuffer/flatbufferLimits.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
@@ -859,6 +860,29 @@ const detectArtifactFormat = async (
         recognition.neededPrefixBytes,
         initial.size,
       );
+      if (limit > before) {
+        const extra = await readCachedRange(before, limit - before);
+        if (extra.byteLength > 0)
+          recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
+      }
+      if (recognitionPrefix.length === before) {
+        recognition = recognizeArtifactFormat(
+          recognitionInput(),
+          recognition.index + 1,
+        );
+        continue;
+      }
+    } else if (recognition.format === "flatbuffer") {
+      const before = recognitionPrefix.length;
+      const needed = recognition.neededPrefixBytes;
+      const limit =
+        needed === undefined
+          ? before
+          : Math.min(
+              initial.size,
+              FLATBUFFER_MAX_RECOGNITION_BYTES,
+              Math.max(needed, 2 * before),
+            );
       if (limit > before) {
         const extra = await readCachedRange(before, limit - before);
         if (extra.byteLength > 0)
