@@ -294,7 +294,11 @@ const declarationsByKind: {
       }
     | string;
 } = {
-  "jar-entry": declaredFields("stored_name"),
+  "jar-entry": {
+    ...declaredFields("stored_name"),
+    unreadable: (metadata) =>
+      metadata.stored_name === null ? ["stored_name"] : [],
+  },
   "jar-manifest":
     "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "godot-pck":
