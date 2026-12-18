@@ -357,8 +357,9 @@ def runtime_units(root):
         if path.name == "i18n.js":
             continue
         source = path.read_text(encoding="utf-8")
-        calls = list(re.finditer(r'\bt\(\s*("(?:[^"\\]|\\.)*")(?=\s*[,)])', source))
-        if len(calls) != len(re.findall(r"\bt\(", source)):
+        call_start = r"\bt\s*\("
+        calls = list(re.finditer(call_start + r'\s*("(?:[^"\\]|\\.)*")(?=\s*[,)])', source))
+        if len(calls) != len(re.findall(call_start, source)):
             raise ValueError(f'{path.name}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
         for call in calls:
