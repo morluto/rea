@@ -85,6 +85,8 @@ def github_target(url):
         raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
     if len(parts) < 2:
         return None
+    if not raw_file and len(parts) == 2 and parts[0] == "apps":
+        return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_file:
         return github_contents(repo, parts[2:], raw_file=True)
