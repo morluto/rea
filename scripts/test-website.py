@@ -425,6 +425,22 @@ class WebsiteSearchChecks(unittest.TestCase):
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
 
+    def test_late_redirect_failure_leaves_no_partial_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for alias, (target, _) in PREPARE.REDIRECT_ROUTES.items():
+                page = site / target / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text("<html><head></head></html>")
+            page.unlink()
+            with self.assertRaises(FileNotFoundError):
+                PREPARE.prepare_redirects(site)
+            for name in PREPARE.REDIRECT_ROUTES:
+                self.assertFalse((site / name).exists())
+            page.write_text("<html><head></head></html>")
+            PREPARE.prepare_redirects(site)
+            self.assertTrue((site / "_redirects").is_file())
+
     def test_redirect_collision_preserves_authored_rules_and_skips_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
