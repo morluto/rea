@@ -21,7 +21,16 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def escape_entity_prefixes(text):
+    return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
+
+
 class ReadingMarkdown(MarkdownConverter):
+    def escape(self, text, parent_tags):
+        text = super().escape(text, parent_tags)
+        text = escape_entity_prefixes(text)
+        return text.replace("<", "&lt;")
+
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
@@ -160,7 +169,7 @@ def prepare_markdown(site):
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
-                    destination = re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", destination)
+                    destination = escape_entity_prefixes(destination)
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
