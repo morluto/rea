@@ -1189,3 +1189,36 @@ it("marks inconsistent live failure inventories partial without losing usable ru
     expect(index.truncated).toBe(page.total_count !== 1);
   }
 });
+
+it("skips main verification when there are no PR failures to compare", async () => {
+  const directory = await createTestTempDirectory("rea-ci-main-only-");
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      throw new Error("unexpected main lookup");
+    },
+  });
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    api,
+    outputDirectory: directory,
+    batchManifest: {
+      repository: "owner/rea",
+      runs: Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1,
+        runAttempt: 1,
+        workflow: "CI",
+        event: "push",
+        headBranch: "main",
+        conclusion: "failure",
+        status: "collected",
+      })),
+    },
+  });
+  expect(calls).toHaveLength(0);
+  expect(report.failures).toEqual([]);
+  expect(report.boundedInput.mainCandidateRuns).toBe(0);
+});

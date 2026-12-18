@@ -71,11 +71,14 @@ export async function reportCiFailures({
   );
   const prRuns = failedRuns.filter((entry) => entry.event === "pull_request");
   const candidates = prRuns.slice(0, MAX_FAILED_RUNS);
-  const mainEntries = failedRuns.filter(
-    (entry) =>
-      entry.headBranch === defaultBranch &&
-      ["push", "schedule", "workflow_dispatch"].includes(entry.event),
-  );
+  const mainEntries =
+    candidates.length === 0
+      ? []
+      : failedRuns.filter(
+          (entry) =>
+            entry.headBranch === defaultBranch &&
+            ["push", "schedule", "workflow_dispatch"].includes(entry.event),
+        );
   const lookupRun = verifiedRunLookup(repository, api);
   const mainCandidates = [];
   for (const entry of mainEntries.slice(0, MAX_MAIN_RUN_LOOKUPS)) {
