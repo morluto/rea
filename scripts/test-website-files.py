@@ -331,5 +331,28 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
         self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
 
 
+class WebsiteOmittedHeadEndChecks(unittest.TestCase):
+    def test_sharing_metadata_is_added_when_the_head_end_tag_is_omitted(self):
+        prepare = load_script("prepare-website")
+        source = (
+            '<!doctype html><html lang="en"><head><title>Guide</title>'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+            '<body><h1>Guide</h1></body></html>'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(source, encoding="utf-8")
+            prepare.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+        self.assertLess(result.index('<script type="application/ld+json">'), result.index("<body>"))
+        self.assertIn('"@type": "WebPage"', result)
+        self.assertIn('"inLanguage": "en"', result)
+
+
 if __name__ == "__main__":
     unittest.main()

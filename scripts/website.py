@@ -268,6 +268,10 @@ class HeadTitleParser(HTMLParser):
             return
         if tag == "head":
             self.in_head = True
+        if self.in_head and tag in ("body", "frameset"):
+            if self.head_end_position is None:
+                self.head_end_position = self.getpos()
+            self.in_head = False
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
