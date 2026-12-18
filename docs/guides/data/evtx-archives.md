@@ -151,6 +151,29 @@ with a resource error before parsing starts, so it yields no inventory at all.
 [Page through the records](#page-through-the-records). Diagnostic growth is bounded separately, because one malformed
 chunk can contain many bad records.
 
+## Default delivery and the agent result budget
+
+With `detail` omitted, the CLI and MCP return the full inventory inline when
+it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger inventory returns the
+retained summary with the artifact identity, file version, page counts and
+source coverage. The CLI prints the summary and records the complete parent in
+the Evidence cache; `delivery` names the complete byte count, the budget and
+the next `inspect_analysis_view` call. MCP budgeted delivery requires a
+session that retains Evidence and can page the summary.
+
+`detail: "complete"` requests the full inventory inline even when it exceeds
+the agent result budget. The MCP transport limit still applies.
+`detail: "summary"` requests the summary explicitly and retains the complete
+Evidence. On the CLI, pass `--evidence_output` to save the complete bundle:
+
+```sh
+rea inspect-evtx-archive /absolute/path/to/Application.evtx --json
+rea inspect-evtx-archive /absolute/path/to/Application.evtx --detail summary \
+  --evidence_output /absolute/path/to/page-0.json --json
+```
+
 ## Retain the complete inventory with a summary
 
 Keep the same log available until you have saved every page. Start at
