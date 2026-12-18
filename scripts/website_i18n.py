@@ -462,7 +462,6 @@ QUOTED_ATTRIBUTE = re.compile(r"\s([^\s=/>]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
 
 def replace_attribute(raw, name, value):
     """Change one parsed start-tag attribute without modifying adjacent markup."""
-    # Consume every quoted value before looking for the next attribute name.
     matches = [match for match in QUOTED_ATTRIBUTE.finditer(raw) if match[1].lower() == name.lower()]
     if len(matches) != 1:
         raise ValueError(f"Expected one quoted {name} attribute: {raw[:100]}")
