@@ -40,21 +40,31 @@ recovered files remain available in the descriptor set.
 
 ## Delivery when detail is omitted
 
-`recover_protobuf_descriptors` is an agent-budget operation. With `detail`
-omitted, the CLI returns complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-A larger result returns the retained per-file summary with `delivery` facts:
-the budget, the complete size and the `next` call that pages the complete
-record. The CLI keeps that record in its private retained-Evidence cache and
-names the path in `evidence_bundle`; an MCP session retains it for
-`inspect_analysis_view` kind `evidence-json`. A summary omits the
-`descriptor_set` base64 data, so a result requested with `detail` omitted can
-arrive without it.
+`recover_protobuf_descriptors` uses the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+when you omit `detail`. The CLI returns complete Evidence inline when it fits.
+A larger result can return a per-file summary with `delivery` facts about the
+budget and complete size. The summary omits the `descriptor_set` base64 data.
+If the summary and delivery metadata also exceed the budget, the CLI omits
+`summary` and returns the delivery facts and any bundle receipt.
 
-`--detail complete` / `detail: "complete"` requests the full report inline even
-when it exceeds the budget. Explicit `detail: "summary"` returns only the
-summary; pair it with `--evidence_output /absolute/path/app.evidence.json` on
-the CLI to save the complete report at a path you choose.
+When the CLI retains the complete record, `evidence_bundle.path` gives the
+bundle path. Follow `delivery.next` when present to page the complete record
+without rescanning. With `--no-retain` or an unavailable cache, delivery reports
+`retained: "not-retained"`. Follow `delivery.rerun` to request the full report
+inline or save it with `--evidence_output`.
+
+An MCP server that retains Evidence and offers `inspect_analysis_view` can
+page the complete report with kind `evidence-json`. If its summary also exceeds
+the budget, look for the paging request at
+`details.reported_limits.agent_budget.next` in the `resource_constraint`
+error. An MCP server without retention returns the complete report when
+`detail` is omitted and refuses explicit summary before scanning.
+
+`--detail complete` / `detail: "complete"` requests the full report inline.
+With `--detail summary` the CLI requires
+`--evidence_output /absolute/path/app.evidence.json` to save the complete
+report at a path you choose.
 
 To decode gRPC or protobuf payloads in
 [web network captures](../web/web-network-captures.md), save the set and use
