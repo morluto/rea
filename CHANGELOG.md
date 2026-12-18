@@ -38,7 +38,7 @@
 
 - Match literal path prefixes followed by `/**` with fewer allocations in artifact inventory and extraction views.
 
-- Reduce sorting work for small artifact inventory pages ordered by member size.
+- Reduce sorting work for small pages of artifact members ordered by size and JavaScript facts grouped by property.
 
 - Inspect printable strings in local files with exact byte windows, encoding-aware counts and retained result pages; dense mixed-encoding windows return a usable retry length. [#17010](https://github.com/morluto/rea/pull/17010). Thanks @anant8140.
 
