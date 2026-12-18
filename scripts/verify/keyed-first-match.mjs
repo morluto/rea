@@ -1,8 +1,8 @@
 import { tokenize } from "./source-tokens.mjs";
 
 const KEY = String.raw`(?:name|type|cmd|command|tag)`;
-const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*=>\s*\1\.${KEY}\s*===`;
-const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*=>\s*\1\s*===`;
+const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*=>\s*(?:\1\??\.${KEY}\s*===|[\w$?.]+\s*===\s*\1\??\.${KEY}(?![\w$?.]))`;
+const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*=>\s*(?:\1\s*===|[\w$?.]+\s*===\s*\1(?![\w$?.]))`;
 const FIND = String.raw`\.find(?:Last)?\(\s*`;
 const FILTER = String.raw`\.filter\(\s*`;
 

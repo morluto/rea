@@ -32,6 +32,17 @@ it.each([
   "rows.filter((row) => row.name === wanted).shift( )",
   "rows.filter((row) => row.name === wanted).map(convert).shift()",
   "rows.filter(({ type }) => type === wanted)?.map(convert)?.shift()",
+  "rows.find((row) => wanted === row.name)",
+  "headers.value.findLast((program) => PT_DYNAMIC === program.type)",
+  "rows.filter((row) => wanted === row.name)[0]",
+  "rows.filter((row) => wanted === row.name)?.[0]",
+  "rows.filter((row) => wanted === row.name).at(0)",
+  "rows.find(({ name }) => wanted === name)",
+  "rows.filter(({ type }) => wanted === type).shift()",
+  "rows.find((row) => row?.name === wanted)",
+  "rows.filter((row) => row?.tag === wanted)?.at(0)",
+  "rows.find((row) => row?.type === wanted)",
+  "rows.filter(({ name }) => name === wanted)?.at(0)",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -51,6 +62,14 @@ it.each([
   "rows.filter((row) => row.name === wanted) != null",
   "rows.filter((row) => row.name === wanted)\n![0]",
   "rows.filter((row) => row.name === wanted).map(convert)\n![0]",
+  "rows.find((row) => wanted === row.id)",
+  "rows.find(({ id }) => wanted === id)",
+  "rows.find((row) => wanted !== row.name)",
+  "rows.find((row) => wanted == row.name)",
+  "rows.find((row) => wanted === row.name.length)",
+  "rows.filter((row) => wanted === row.name)",
+  "rows.some((row) => wanted === row.name)",
+  "rows.filter((row) => row?.name === wanted).at(-1)",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
 });
