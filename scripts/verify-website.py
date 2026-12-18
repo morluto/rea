@@ -129,7 +129,6 @@ class HtmlReferences(HeadTitleParser):
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
         inside_svg = self.svg_scopes and self.svg_scopes[-1] == "svg"
-        # These SVG elements put their children back in HTML content.
         if tag == "svg" or (inside_svg and tag in ("desc", "foreignobject", "title")):
             self.svg_scopes.append(tag)
         if tag == "html":
