@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ def load_script(name):
 
 
 AUDIT = load_script("audit-website-links")
+VERIFY = load_script("verify-website")
 
 
 class WebsiteLinkTransportChecks(unittest.TestCase):
@@ -79,6 +81,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         lookup.assert_called_once_with(f"repos/morluto/rea/contents/README.md?ref={sha}")
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
+
+
+class WebsiteRepositoryFragmentChecks(unittest.TestCase):
+    def test_repository_links_accept_browser_top_and_text_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide\n")
+            (root / "website/index.md").write_text(
+                "[Top](../docs/guide.md#top) [Encoded](../docs/guide.md#%74op) "
+                "[Selected](../docs/guide.md#:~:text=Guide) [Heading](../docs/guide.md#guide) "
+                "[Missing](../docs/guide.md#gone) "
+                "[GitHub top](https://github.com/morluto/rea/blob/main/docs/guide.md#top) "
+                "[GitHub text](https://github.com/morluto/rea/blob/main/docs/guide.md#:~:text=Guide)\n"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
+            ])
 
 
 if __name__ == "__main__":

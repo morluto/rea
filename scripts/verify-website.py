@@ -63,6 +63,12 @@ def markdown_ids(source):
     return parser.ids.union(named_anchors, next_suffix)
 
 
+def browser_fragment_id(fragment):
+    """Return an element ID browser navigation can target, excluding top and text directives."""
+    identifier = unquote(fragment.partition(":~:")[0])
+    return identifier if identifier and identifier.lower() != "top" else None
+
+
 def read_utf8(path, label, errors):
     """Read authored UTF-8 text while reporting failures without stopping verification."""
     try:
@@ -140,7 +146,8 @@ def check_repository_links(root):
                 errors.append(f"{label}: missing repository target: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
                 ids = ids_for(target)
-                if ids is not None and unquote(url.fragment) not in ids:
+                identifier = browser_fragment_id(url.fragment)
+                if ids is not None and identifier is not None and identifier not in ids:
                     errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
@@ -449,10 +456,9 @@ def check_site(site):
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
             elif target in pages:
-                anchor = url.fragment.partition(":~:")[0]
-                identifier = unquote(anchor)
+                identifier = browser_fragment_id(url.fragment)
                 if (
-                    identifier and identifier.lower() != "top"
+                    identifier is not None
                     and identifier not in pages[target].ids
                     and identifier not in pages[target].named_anchors
                 ):
