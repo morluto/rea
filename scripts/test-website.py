@@ -702,6 +702,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs one header region"):
                 WEBSITE.sync_pages(root)
 
+    def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
+        for flags in (["--language", "fr"], ["--strict"]):
+            with (
+                self.subTest(flags=flags),
+                patch.object(sys, "argv", ["website.py", "translations", "extract", *flags]),
+                patch.object(website_i18n, "extract_catalogs") as extract,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as failure:
+                    WEBSITE.main()
+                self.assertEqual(failure.exception.code, 2)
+                extract.assert_not_called()
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
