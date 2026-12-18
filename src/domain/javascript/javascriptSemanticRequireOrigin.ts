@@ -343,6 +343,7 @@ const sourceRelativeCreateRequireBaseAt = (
   if (
     isUnmodifiedImportMetaUrl(base, state) ||
     (t.isIdentifier(base, { name: "__filename" }) &&
+      javaScriptRuntimeContext(state.program) === "commonjs" &&
       isUnmodifiedGlobalReference(base, state, "__filename"))
   )
     return { kind: "source-file" };

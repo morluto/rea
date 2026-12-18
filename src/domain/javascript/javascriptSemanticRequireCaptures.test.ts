@@ -70,6 +70,16 @@ it.each(["__filename", "(__filename)"])(
   },
 );
 
+it("keeps an unbound filename anchor unknown in an ES module", () => {
+  const { references } = analyzeJavaScriptStaticSource(
+    'import { createRequire } from "node:module"; const load = createRequire(__filename); load("./dep.cjs"); load.resolve("./dep.cjs");',
+  );
+  expect(references.filter(({ kind }) => kind === "require")).toMatchObject([
+    { operation: "load", specifier: null },
+    { operation: "resolve", specifier: null },
+  ]);
+});
+
 it.each([
   ["__dirname", "", ""],
   ["globalThis.__filename", "", ""],
