@@ -268,3 +268,29 @@ await test("reasoning tails point toward the illustration in narrow home pages",
     });
   }
 });
+
+await test("reasoning captions align with the reading edge in narrow home pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+
+  for (const [route, align] of [
+    ["/", "left"],
+    ["/ar/", "right"],
+    ["/fa/", "right"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      await page.setViewportSize({ width: 390, height: 900 });
+      assert.equal(
+        await page
+          .locator(".expert-caption")
+          .first()
+          .evaluate((element) => getComputedStyle(element).textAlign),
+        align,
+      );
+    });
+  }
+});
