@@ -152,10 +152,23 @@ describe("tar recognition", () => {
     expect(recognizeTarPrefix(bytes)).toBeUndefined();
   });
 
-  it("claims a first header cut after the ustar magic", () => {
-    const bytes = tarFixture([{ name: "a.txt", data: "a" }]).subarray(0, 320);
-    expect(recognizeTarPrefix(bytes)).toBe("none");
-  });
+  it.each([
+    { dialect: "ustar", magicEnd: 263 },
+    { dialect: "gnu", magicEnd: 265 },
+  ] as const)(
+    "distinguishes a short $dialect file from a bounded prefix",
+    ({ dialect, magicEnd }) => {
+      const archive = tarFixture([{ name: "a.txt", data: "a", dialect }]);
+      expect(
+        recognizeTarPrefix(archive.subarray(0, magicEnd - 1)),
+      ).toBeUndefined();
+      for (const length of [magicEnd, magicEnd + 1, 320]) {
+        const bytes = archive.subarray(0, length);
+        expect(recognizeTarPrefix(bytes)).toBe("none");
+        expect(recognizeTarPrefix(bytes, archive.length)).toBeUndefined();
+      }
+    },
+  );
 });
 
 describe.each([
@@ -581,19 +594,29 @@ describe("truncated tar", () => {
     });
   });
 
-  it("reports a first header cut after ustar magic as truncated", async () => {
-    const bytes = tarFixture([{ name: "a.txt", data: "a" }]).subarray(0, 320);
-    await expect(read(bytes)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "tar",
-        offset: 0,
-        field: "header",
-        extent: { availableBytes: 320, requiredBytes: 512 },
-      },
-    });
-  });
+  it.each([
+    { dialect: "ustar", size: 263 },
+    { dialect: "ustar", size: 264 },
+    { dialect: "gnu", size: 265 },
+    { dialect: "ustar", size: 320 },
+  ] as const)(
+    "reports a first $dialect header cut at $size bytes as truncated",
+    async ({ dialect, size }) => {
+      const bytes = tarFixture([
+        { name: "a.txt", data: "a", dialect },
+      ]).subarray(0, size);
+      await expect(read(bytes)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "tar",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: size, requiredBytes: 512 },
+        },
+      });
+    },
+  );
 });
 
 describe("gzip expansion", () => {

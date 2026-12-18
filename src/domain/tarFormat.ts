@@ -23,12 +23,12 @@ export type TarHeaderDialect = "ustar" | "gnu";
 export const tarHeaderDialect = (
   block: Uint8Array,
 ): TarHeaderDialect | undefined => {
-  if (block.length < TAR_MAGIC_OFFSET + 8) return undefined;
+  const suffix = TAR_MAGIC_OFFSET + TAR_MAGIC.length;
+  if (block.length <= suffix) return undefined;
   for (let index = 0; index < TAR_MAGIC.length; index++) {
     if (block[TAR_MAGIC_OFFSET + index] !== TAR_MAGIC.charCodeAt(index))
       return undefined;
   }
-  const suffix = TAR_MAGIC_OFFSET + TAR_MAGIC.length;
   if (block[suffix] === 0) return "ustar";
   if (
     block[suffix] === 0x20 &&
@@ -266,8 +266,10 @@ const hasTarHeaderCutAfterMagic = (prefix: Uint8Array): boolean =>
 
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
+  fileSize = prefix.length,
 ): "none" | "gzip" | undefined =>
-  hasTarHeader(prefix) || hasTarHeaderCutAfterMagic(prefix)
+  hasTarHeader(prefix) ||
+  (prefix.length === fileSize && hasTarHeaderCutAfterMagic(prefix))
     ? "none"
     : hasGzipTarPrefix(prefix)
       ? "gzip"
