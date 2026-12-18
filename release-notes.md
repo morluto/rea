@@ -1982,6 +1982,7 @@
 * **javascript:** state budgeted delivery for runtime reconciliation inputs ([#21171](https://github.com/morluto/rea/issues/21171)) ([6a27bf8](https://github.com/morluto/rea/commit/6a27bf8cd8967909244e12127e43d36db3c52225))
 * **javascript:** state that webpack 4 bootstrap tables are not recovered ([#20346](https://github.com/morluto/rea/issues/20346)) ([eb51da6](https://github.com/morluto/rea/commit/eb51da6e5ecd3de33588b679fb5e03dd8c6efaef))
 * **jeb:** cite the pinned MCP client SDK 2.4.0 for the timeout default ([#20187](https://github.com/morluto/rea/issues/20187)) ([59f59df](https://github.com/morluto/rea/commit/59f59df90447b016a62e8f1f6e2df6f1a95e24cb))
+* **kuna:** state budgeted CLI default for function dossiers ([#21188](https://github.com/morluto/rea/issues/21188)) ([d21a3eb](https://github.com/morluto/rea/commit/d21a3ebdd10a0985412b158755e2d92fcb3248e6))
 * **macho:** describe budgeted omitted detail ([#21028](https://github.com/morluto/rea/issues/21028)) ([4a114bd](https://github.com/morluto/rea/commit/4a114bdcd27b58509fa3900b7865c99b1456b407))
 * **managed:** avoid writing a bogus protobuf descriptor set ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
 * **managed:** skip protobuf export when no descriptor set is recovered ([#20636](https://github.com/morluto/rea/issues/20636)) ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
