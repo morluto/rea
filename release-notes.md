@@ -1971,6 +1971,7 @@
 * **website:** await language suggestion cases ([#20043](https://github.com/morluto/rea/issues/20043)) ([2f811bb](https://github.com/morluto/rea/commit/2f811bba28c6190dfd53de8bad2768776e6de9ae))
 * **website:** preserve encoded route assertions on HFS+ ([#20238](https://github.com/morluto/rea/issues/20238)) ([26ee5c6](https://github.com/morluto/rea/commit/26ee5c67e36c49ff400d22bbe2503f3e7bf8362a))
 * **web:** verify oversized bundle rows over MCP ([d478089](https://github.com/morluto/rea/commit/d4780891f0926867b73ad6227de69ded82795f17))
+* **web:** verify source location limits and recovery across CLI and MCP ([#20731](https://github.com/morluto/rea/issues/20731)) ([f37a29b](https://github.com/morluto/rea/commit/f37a29b37b3aaa3617044a98da5637227bc8d841))
 * **windows:** compare Shell Link facts across CLI and MCP ([#20012](https://github.com/morluto/rea/issues/20012)) ([58a72a4](https://github.com/morluto/rea/commit/58a72a491a1e13f3567c108e24dac41a6a42f67e))
 * **windows:** share native observation fixtures ([b5311aa](https://github.com/morluto/rea/commit/b5311aa5ee24cdce84fb93364bb07abd719fcc31))
 * **windows:** use retrying cleanup for the portable launcher fixture ([#19387](https://github.com/morluto/rea/issues/19387)) ([368434b](https://github.com/morluto/rea/commit/368434b1770b1993fdc5c7f77c1297f9c06b453f))
