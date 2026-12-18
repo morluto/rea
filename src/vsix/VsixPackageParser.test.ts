@@ -466,6 +466,54 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("counts a single configuration or keybinding object as one entry", async () => {
+  const configuration = {
+    title: "Demo",
+    order: 1,
+    properties: { "demo.a": { type: "string" }, "demo.b": { type: "string" } },
+  };
+  const keybinding = {
+    command: "demo.run",
+    key: "ctrl+d",
+    when: "editorFocus",
+  };
+  const single = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration,
+          keybindings: keybinding,
+          menus: {
+            "editor/title": [{ command: "demo.run" }],
+            commandPalette: [],
+          },
+        },
+      }),
+    }),
+  );
+  expect(single.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+    { name: "keybindings", count: 1 },
+    { name: "menus", count: 2 },
+  ]);
+  const listed = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: [configuration, configuration],
+          keybindings: [keybinding],
+        },
+      }),
+    }),
+  );
+  expect(listed.contributes.keys).toEqual([
+    { name: "configuration", count: 2 },
+    { name: "keybindings", count: 1 },
+  ]);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
