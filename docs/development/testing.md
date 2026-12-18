@@ -41,7 +41,7 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 | `npm run test:boundary`           | Boundary, CLI boundary, MCP boundary, process boundary, and process-global projects                                     |
 | `npm run test:mcp`                | MCP boundary project                                                                                                    |
 | `npm run test:acceptance`         | Complete compiled CLI and MCP acceptance workflows                                                                      |
-| `npm run test:python`             | LLDB and mitmproxy producer contracts plus analysis-efficiency checks; no real debugger or proxy required               |
+| `npm run test:python`             | Python bridge and analysis-efficiency tests. Run `npm run build:cached` first to prepare the runtime.                   |
 | `npm run test:watch`              | Dirty source tests in watch mode, without build                                                                         |
 | `npm run test:watch:all`          | Changed tests from every project; builds at startup, so rebuild after production edits before relying on compiled tests |
 | `npm run check:fast`              | Cached typecheck and lint, then the architecture guards and their counted baselines                                     |
@@ -68,6 +68,11 @@ checks. Name tool results with the
 type. `tests/support/analysis-efficiency/android-mapping-retention.mjs` stays
 outside the check: it imports `dist` modules by path from a caller-selected
 checkout at run time, so no import in this tree names their types.
+
+The analysis-efficiency tests load compiled modules from `dist/process/`.
+Rebuild after changing those modules. To run only the Python bridge tests
+without a build, use `npm run test:python -- --bridge`. Neither phase needs
+a real debugger or proxy.
 
 The general source suite above runs on Linux in CI, and Windows CI runs a
 curated lane ([Native platform baseline in CI](#native-platform-baseline-in-ci)).
