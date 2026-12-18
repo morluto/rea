@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { StringDecoder } from "node:string_decoder";
 
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { DecodedNdjsonLineBuffer } from "../process/DecodedNdjsonLineBuffer.js";
+import {
+  Utf8NdjsonLineBuffer,
+  Utf8NdjsonOversizeError,
+} from "../process/Utf8NdjsonLineBuffer.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   ProviderProcessSupervisor,
@@ -18,7 +20,6 @@ import {
   type BinaryNinjaBridgeReadyFrame,
 } from "./BinaryNinjaHeadlessProtocolValues.js";
 
-/** Injectable acquisition seam; production owns a POSIX group or Windows job. */
 export type BinaryNinjaHeadlessLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
@@ -26,7 +27,6 @@ export type BinaryNinjaHeadlessLauncher = (
 const DEFAULT_MAX_REPLY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_DIAGNOSTIC_BYTES = 64 * 1024;
 
-/** The bridge answered one request with a stable failure code. */
 export class BinaryNinjaBridgeRequestError extends Error {
   constructor(
     readonly op: string,
@@ -39,7 +39,6 @@ export class BinaryNinjaBridgeRequestError extends Error {
   }
 }
 
-/** The owned interpreter could not start, exited, or broke the line protocol. */
 export class BinaryNinjaBridgeProcessError extends Error {
   constructor(
     readonly stage:
@@ -68,7 +67,7 @@ interface PendingRequest {
 export interface BinaryNinjaHeadlessBridgeProcessOptions {
   readonly command: string;
   readonly arguments: readonly string[];
-  /** Bridge-specific variables layered over the snapshot host environment. */
+
   readonly env: Readonly<NodeJS.ProcessEnv>;
   readonly hostEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly platform?: NodeJS.Platform | undefined;
@@ -81,21 +80,14 @@ export interface BinaryNinjaHeadlessBridgeProcessOptions {
     | undefined;
 }
 
-/**
- * One owned headless interpreter speaking newline-delimited JSON on stdio.
- *
- * Requests are serial; the bridge serves one BinaryView on one thread. Any
- * protocol fault or process exit fails every pending request and poisons the
- * instance, so the session starts a fresh interpreter afterwards.
- */
 export class BinaryNinjaHeadlessBridgeProcess {
   readonly runId: string;
   readonly #options: BinaryNinjaHeadlessBridgeProcessOptions;
-  readonly #lines = new DecodedNdjsonLineBuffer();
-  readonly #decoder = new StringDecoder("utf8");
+  readonly #lines = new Utf8NdjsonLineBuffer(
+    () => this.#options.maxReplyBytes ?? DEFAULT_MAX_REPLY_BYTES,
+  );
   readonly #pending = new Map<number, PendingRequest>();
   #nextId = 1;
-  #partialBytes = 0;
   #spawned: SpawnedOwnedProviderProcess | undefined;
   #supervisor: ProviderProcessSupervisor | undefined;
   #ready: BinaryNinjaBridgeReadyFrame | undefined;
@@ -113,17 +105,14 @@ export class BinaryNinjaHeadlessBridgeProcess {
     this.runId = options.runId ?? randomUUID();
   }
 
-  /** Startup facts once the bridge imported the Binary Ninja API. */
   get ready(): BinaryNinjaBridgeReadyFrame | undefined {
     return this.#ready;
   }
 
-  /** Whether the interpreter can no longer serve requests. */
   get failed(): boolean {
     return this.#failure !== undefined || this.#stopping !== undefined;
   }
 
-  /** Spawn the interpreter and wait for its ready frame under the caller's signal. */
   async start(signal?: AbortSignal): Promise<BinaryNinjaBridgeReadyFrame> {
     if (this.#spawned !== undefined)
       throw new Error("Binary Ninja bridge cannot be started twice");
@@ -203,7 +192,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
     });
   }
 
-  /** Wire protocol streams and exit observation; false when the launcher gave no pipes. */
   #attach(spawned: SpawnedOwnedProviderProcess): boolean {
     const { process } = spawned;
     if (
@@ -222,7 +210,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
     return true;
   }
 
-  /** Send one request; cancellation stops the interpreter rather than waiting. */
   request(
     op: string,
     params: Readonly<Record<string, JsonValue>>,
@@ -283,7 +270,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
     });
   }
 
-  /** Stop the owned interpreter and reject anything still waiting on it. */
   stop(): Promise<ProviderProcessStopResult> {
     this.#stopping ??= (async () => {
       const spawned = this.#spawned;
@@ -293,9 +279,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
       const input = spawned.process.stdin;
       try {
         input?.end();
-      } catch {
-        // The pipe may already be closed by the exited interpreter.
-      }
+      } catch {}
       const stopped = await supervisor.stop();
       input?.destroy();
       spawned.process.stdout?.off("data", this.#onStdout);
@@ -313,7 +297,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
     return this.#stopping;
   }
 
-  /** Captured interpreter stderr without the inherited environment. */
   diagnostics(): AnalysisCapturedOutput | undefined {
     const supervisor = this.#supervisor;
     if (supervisor === undefined) return undefined;
@@ -332,34 +315,25 @@ export class BinaryNinjaHeadlessBridgeProcess {
     };
   }
 
-  readonly #onStdout = (chunk: Buffer | string): void => {
+  readonly #onStdout = (chunk: Buffer): void => {
     if (this.#failure !== undefined) return;
-    const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
-    const maxReplyBytes =
-      this.#options.maxReplyBytes ?? DEFAULT_MAX_REPLY_BYTES;
-    const lastNewline = text.lastIndexOf("\n");
-    this.#partialBytes =
-      lastNewline === -1
-        ? this.#partialBytes + Buffer.byteLength(text)
-        : Buffer.byteLength(text.slice(lastNewline + 1));
     try {
-      for (const line of this.#lines.push(text)) {
-        if (Buffer.byteLength(line) > maxReplyBytes)
-          throw new BinaryNinjaBridgeProcessError(
-            "resource",
-            `Binary Ninja bridge reply exceeds ${String(maxReplyBytes)} bytes; no complete result is available`,
-            undefined,
-            this.diagnostics(),
-          );
-        this.#route(line);
+      for (const line of this.#lines.push(chunk)) {
+        if (!line.ok) {
+          if (line.error instanceof Utf8NdjsonOversizeError)
+            throw new BinaryNinjaBridgeProcessError(
+              "resource",
+              "Binary Ninja bridge reply exceeds " +
+                String(line.error.maximumBytes) +
+                " bytes",
+              undefined,
+              this.diagnostics(),
+              { cause: line.error },
+            );
+          throw line.error;
+        }
+        this.#route(line.value);
       }
-      if (this.#partialBytes > maxReplyBytes)
-        throw new BinaryNinjaBridgeProcessError(
-          "resource",
-          `Binary Ninja bridge reply exceeds ${String(maxReplyBytes)} bytes; no complete result is available`,
-          undefined,
-          this.diagnostics(),
-        );
     } catch (cause: unknown) {
       this.#fail(
         cause instanceof BinaryNinjaBridgeProcessError
@@ -427,7 +401,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
     signal: NodeJS.Signals | null,
   ): void => {
     const exit = `code ${code === null ? "null" : String(code)}, signal ${signal ?? "null"}`;
-    // An exit nobody waits on, such as after close, only retires this instance.
     if (this.#pending.size === 0 && this.#readyWaiter === undefined) {
       this.#failure ??= new BinaryNinjaBridgeProcessError(
         "exit",

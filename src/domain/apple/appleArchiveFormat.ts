@@ -3,16 +3,13 @@ const NIB_ARCHIVE_MAGIC = [
   0x4e, 0x49, 0x42, 0x41, 0x72, 0x63, 0x68, 0x69, 0x76, 0x65,
 ];
 
-/** Shared format-probe bound; this does not bound the plist document itself. */
 export const MAX_XML_PLIST_PROBE_BYTES = 1024 * 1024;
 
-/** Recognize the binary plist version supported by the decoder, without validating its body. */
 export const hasBinaryPlistSignature = (bytes: Uint8Array): boolean =>
   BINARY_PLIST_MAGIC.every((byte, index) => bytes[index] === byte);
 
 export type XmlPlistProbeState = "pending" | "matched" | "rejected";
 
-/** Incremental, bounded XML signature scanner. Consumed prolog text is discarded. */
 export const createXmlPlistSignatureProbe = (): {
   write(bytes: Uint8Array): XmlPlistProbeState;
   readonly state: XmlPlistProbeState;
@@ -64,8 +61,7 @@ export const createXmlPlistSignatureProbe = (): {
       }
       const text = preview.decode(selected, { stream: true });
       const result = scanner(text);
-      // Validate only through the observed signature. Invalid document bytes
-      // after that signature cannot undo the format observation.
+      if (result.state === "rejected") return (state = "rejected");
       const through =
         result.state === "matched"
           ? bomBytes +
@@ -88,122 +84,91 @@ export const createXmlPlistSignatureProbe = (): {
   };
 };
 
-/** Recognize a plist prolog without claiming that its XML document is valid. */
-export const hasXmlPlistSignature = (bytes: Uint8Array): boolean =>
-  createXmlPlistSignatureProbe().write(bytes) === "matched";
-
 const createXmlPlistPrologScanner = (): ((chunk: string) => {
   state: XmlPlistProbeState;
   consumed: number;
 }) => {
   let text = "";
-  let totalCharacters = 0;
   let pending: "?>" | "-->" | undefined;
   let doctypeName = false;
   return (chunk) => {
-    const before = totalCharacters;
-    totalCharacters += chunk.length;
     text += chunk;
     let cursor = 0;
     const result = (state: XmlPlistProbeState, through = cursor) => ({
       state,
-      consumed: totalCharacters - text.length + through - before,
+      consumed: chunk.length - (text.length - through),
     });
+    const pendingFrom = (start = cursor) => {
+      text = text.slice(start);
+      return result("pending");
+    };
     while (true) {
       if (pending !== undefined) {
         const end = text.indexOf(pending, cursor);
-        if (end < 0) {
-          text = text.slice(Math.max(cursor, text.length - pending.length + 1));
-          return result("pending");
-        }
+        if (end < 0)
+          return pendingFrom(
+            Math.max(cursor, text.length - pending.length + 1),
+          );
         cursor = end + pending.length;
         pending = undefined;
       }
       while (cursor < text.length && isXmlWhitespace(text[cursor]!)) cursor++;
-      if (cursor === text.length) {
-        text = "";
-        return result("pending");
-      }
-      if (doctypeName) {
-        const token = tokenAt(text, cursor, "plist");
-        if (
-          token === "partial" ||
-          (token === "match" && cursor + 5 === text.length)
-        ) {
-          text = text.slice(cursor);
-          return result("pending");
+      if (cursor === text.length) return pendingFrom();
+      if (!doctypeName) {
+        for (const [token, terminator] of [
+          ["<!--", "-->"],
+          ["<?", "?>"],
+        ] as const) {
+          const match = tokenAt(text, cursor, token);
+          if (match === "partial") return pendingFrom();
+          if (match === "match") {
+            pending = terminator;
+            cursor += token.length;
+            break;
+          }
         }
-        const delimiter = text[cursor + 5];
-        return result(
-          token === "match" &&
-            (delimiter === ">" ||
-              delimiter === "[" ||
-              (delimiter !== undefined && isXmlWhitespace(delimiter)))
-            ? "matched"
-            : "rejected",
-          cursor + 6,
-        );
-      }
-      for (const [token, terminator] of [
-        ["<!--", "-->"],
-        ["<?", "?>"],
-      ] as const) {
-        const match = tokenAt(text, cursor, token);
-        if (match === "partial") {
-          text = text.slice(cursor);
-          return result("pending");
-        }
-        if (match === "match") {
-          pending = terminator;
-          cursor += token.length;
-          break;
+        if (pending !== undefined) continue;
+        const doctype = tokenAt(text, cursor, "<!DOCTYPE", true);
+        if (doctype === "partial") return pendingFrom();
+        if (doctype === "match") {
+          if (!isXmlWhitespace(text[cursor + 9]!)) return result("rejected");
+          cursor += 10;
+          doctypeName = true;
+          continue;
         }
       }
-      if (pending !== undefined) continue;
-      const doctype = tokenAt(text, cursor, "<!DOCTYPE");
-      if (
-        doctype === "partial" ||
-        (doctype === "match" && cursor + 9 === text.length)
-      ) {
-        text = text.slice(cursor);
-        return result("pending");
-      }
-      if (doctype === "match") {
-        if (!isXmlWhitespace(text[cursor + 9]!)) return result("rejected");
-        cursor += 10;
-        doctypeName = true;
-        continue;
-      }
-      const root = tokenAt(text, cursor, "<plist");
-      if (
-        root === "partial" ||
-        (root === "match" && cursor + 6 === text.length)
-      ) {
-        text = text.slice(cursor);
-        return result("pending");
-      }
-      const delimiter = text[cursor + 6];
+      const name = doctypeName ? "plist" : "<plist";
+      const afterName = cursor + name.length;
+      const token = tokenAt(text, cursor, name, true);
+      if (token === "partial") return pendingFrom();
+      const delimiter = text[afterName];
       return result(
-        root === "match" &&
-          (delimiter === "/" ||
-            delimiter === ">" ||
-            (delimiter !== undefined && isXmlWhitespace(delimiter)))
+        token === "match" &&
+          delimiter !== undefined &&
+          (delimiter === ">" ||
+            delimiter === (doctypeName ? "[" : "/") ||
+            isXmlWhitespace(delimiter))
           ? "matched"
           : "rejected",
-        cursor + 7,
+        afterName + 1,
       );
     }
   };
 };
 
 type TokenMatch = "match" | "partial" | "none";
-const tokenAt = (text: string, offset: number, token: string): TokenMatch => {
+const tokenAt = (
+  text: string,
+  offset: number,
+  token: string,
+  needsDelimiter = false,
+): TokenMatch => {
   const available = text.slice(offset, offset + token.length);
-  return available === token
-    ? "match"
-    : token.startsWith(available)
-      ? "partial"
-      : "none";
+  if (available !== token)
+    return token.startsWith(available) ? "partial" : "none";
+  return needsDelimiter && offset + token.length === text.length
+    ? "partial"
+    : "match";
 };
 const isXmlWhitespace = (character: string): boolean =>
   character === " " ||
@@ -211,6 +176,5 @@ const isXmlWhitespace = (character: string): boolean =>
   character === "\r" ||
   character === "\n";
 
-/** Recognize the serialized signature without claiming a valid NIB object table. */
 export const hasNibArchiveSignature = (bytes: Uint8Array): boolean =>
   NIB_ARCHIVE_MAGIC.every((byte, index) => bytes[index] === byte);

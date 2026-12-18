@@ -1,104 +1,100 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
-import {
-  runScenarioCli,
-  scenarioProfiles,
-} from "./browser-scenario-verifier.mjs";
+import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
+import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
-const scenarioFor = (browser, origin) =>
-  browserScenarioSchema.parse({
-    browser,
-    start_url: { url: `${origin}/storage-main` },
-    actions: [
+const scenarioInputFor = (browser, origin) => ({
+  browser,
+  start_url: { url: `${origin}/storage-main` },
+  actions: [
+    {
+      step_id: "frame-ready",
+      action: "wait_for",
+      locator: { kind: "css", selector: "#frame-report[data-ready='true']" },
+      state: "attached",
+      timeout_ms: 10_000,
+    },
+    {
+      step_id: "top-level-partition",
+      action: "goto",
+      destination: {
+        url: `${origin.replace("127.0.0.1", "localhost")}/storage-top`,
+      },
+      wait_until: "load",
+    },
+    {
+      step_id: "return-to-origin",
+      action: "goto",
+      destination: { url: `${origin}/storage-main` },
+      wait_until: "load",
+    },
+  ],
+  storage: {
+    local_storage: [
       {
-        step_id: "frame-ready",
-        action: "wait_for",
-        locator: { kind: "css", selector: "#frame-report[data-ready='true']" },
-        state: "attached",
-        timeout_ms: 10_000,
+        origin,
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "main-initial" },
+          },
+          {
+            name: "rea_storage_remove",
+            value: { source: "literal", value: "main-remove-seed" },
+          },
+        ],
       },
       {
-        step_id: "top-level-partition",
-        action: "goto",
-        destination: {
-          url: `${origin.replace("127.0.0.1", "localhost")}/storage-top`,
-        },
-        wait_until: "load",
-      },
-      {
-        step_id: "return-to-origin",
-        action: "goto",
-        destination: { url: `${origin}/storage-main` },
-        wait_until: "load",
+        origin: origin.replace("127.0.0.1", "localhost"),
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "frame-initial" },
+          },
+          {
+            name: "rea_storage_remove",
+            value: { source: "literal", value: "frame-remove-seed" },
+          },
+        ],
       },
     ],
-    storage: {
-      local_storage: [
-        {
-          origin,
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "main-initial" },
-            },
-            {
-              name: "rea_storage_remove",
-              value: { source: "literal", value: "main-remove-seed" },
-            },
-          ],
-        },
-        {
-          origin: origin.replace("127.0.0.1", "localhost"),
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "frame-initial" },
-            },
-            {
-              name: "rea_storage_remove",
-              value: { source: "literal", value: "frame-remove-seed" },
-            },
-          ],
-        },
-      ],
-      session_storage: [
-        {
-          origin,
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "main-session-initial" },
-            },
-            {
-              name: "rea_storage_empty",
-              value: { source: "literal", value: "main-empty-seed" },
-            },
-          ],
-        },
-        {
-          origin: origin.replace("127.0.0.1", "localhost"),
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "frame-session-initial" },
-            },
-            {
-              name: "rea_storage_empty",
-              value: { source: "literal", value: "frame-empty-seed" },
-            },
-          ],
-        },
-      ],
-    },
-    capture: { after_each_step: ["dom"], at_end: ["dom"] },
-  });
+    session_storage: [
+      {
+        origin,
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "main-session-initial" },
+          },
+          {
+            name: "rea_storage_empty",
+            value: { source: "literal", value: "main-empty-seed" },
+          },
+        ],
+      },
+      {
+        origin: origin.replace("127.0.0.1", "localhost"),
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "frame-session-initial" },
+          },
+          {
+            name: "rea_storage_empty",
+            value: { source: "literal", value: "frame-empty-seed" },
+          },
+        ],
+      },
+    ],
+  },
+  capture: { after_each_step: ["dom"], at_end: ["dom"] },
+});
 
 const raceWithTimeout = (operation, timeoutMs, onTimeout = () => undefined) => {
   const controller = new AbortController();
@@ -149,36 +145,35 @@ const storagePage = (kind, port) => {
   </script></body></html>`;
 };
 
-const startStorageSite = async () => {
+export const startStorageSite = async () => {
   let port = 0;
-  const server = createServer((request, response) => {
-    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-    const kind =
-      path === "/storage-main"
-        ? "main"
-        : path === "/storage-frame"
-          ? "frame"
-          : path === "/storage-debugger"
-            ? "debugger"
-            : path === "/storage-top"
-              ? "top"
-              : undefined;
-    if (kind === undefined) {
-      response.writeHead(404).end();
-      return;
-    }
-    response.setHeader("content-type", "text/html; charset=utf-8");
-    response.end(storagePage(kind, port));
-  });
-  server.listen(0, "::");
+  const server = createBrowserFixtureHttpServer(
+    (_request, response, { pathname: path }) => {
+      const kind =
+        path === "/storage-main"
+          ? "main"
+          : path === "/storage-frame"
+            ? "frame"
+            : path === "/storage-debugger"
+              ? "debugger"
+              : path === "/storage-top"
+                ? "top"
+                : undefined;
+      if (kind === undefined) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(storagePage(kind, port));
+    },
+  );
+  server.listen(0, "127.0.0.1");
   await once(server, "listening");
   port = server.address().port;
   return {
     origin: `http://127.0.0.1:${port}`,
     close: async () => {
       server.close();
-      // Chrome can leave speculative TCP connections without an HTTP request;
-      // server.close() alone waits indefinitely for those owned sockets.
       server.closeAllConnections();
       await once(server, "close");
     },
@@ -196,16 +191,21 @@ const assertContainsState = (text, id, expected) => {
   assert.deepEqual(JSON.parse(match[1]), expected);
 };
 
-/** Verify one-time local/session storage initialization on a real Chromium. */
 export async function verifyScenarioStorage({
   executable,
   endpoint,
   targetId,
+  runScenarioCli,
 }) {
   const site = await startStorageSite();
   return withVerifierCleanup(async () => {
-    await verifyLaunchStorage(executable, site.origin);
-    await verifyConnectedStorage(endpoint, targetId, site.origin);
+    await verifyLaunchStorage(executable, site.origin, runScenarioCli);
+    await verifyConnectedStorage(
+      endpoint,
+      targetId,
+      site.origin,
+      runScenarioCli,
+    );
     return {
       mocked: false,
       launch: true,
@@ -220,8 +220,8 @@ export async function verifyScenarioStorage({
   }, [() => site.close()]);
 }
 
-const verifyLaunchStorage = async (executable, origin) => {
-  const scenario = scenarioFor(
+const verifyLaunchStorage = async (executable, origin, runScenarioCli) => {
+  const scenario = scenarioInputFor(
     { mode: "launch", executable_path: executable },
     origin,
   );
@@ -284,8 +284,13 @@ const assertLaunchStorageStates = (capture) => {
   });
 };
 
-const verifyConnectedStorage = async (endpoint, targetId, origin) => {
-  const scenario = scenarioFor(
+const verifyConnectedStorage = async (
+  endpoint,
+  targetId,
+  origin,
+  runScenarioCli,
+) => {
+  const scenario = scenarioInputFor(
     { mode: "connect", cdp_endpoint: endpoint, target_id: targetId },
     origin,
   );
@@ -317,21 +322,16 @@ const verifyConnectedStorage = async (endpoint, targetId, origin) => {
 
 const assertStorageKeyPartition = async (connection, origin) => {
   const attachedSessions = new Set();
-  const unsubscribe = connection.onEvent((event) => {
-    if (
-      event.method === "Target.attachedToTarget" &&
-      typeof event.params === "object" &&
-      event.params !== null &&
-      "sessionId" in event.params &&
-      typeof event.params.sessionId === "string" &&
-      "targetInfo" in event.params &&
-      typeof event.params.targetInfo === "object" &&
-      event.params.targetInfo !== null &&
-      "type" in event.params.targetInfo &&
-      event.params.targetInfo.type === "iframe"
-    )
-      attachedSessions.add(event.params.sessionId);
-  });
+  const unsubscribe = connection.onRegisteredEvent(
+    "Target.attachedToTarget",
+    (registered) => {
+      if (
+        registered.payload.sessionId !== undefined &&
+        registered.payload.targetType === "iframe"
+      )
+        attachedSessions.add(registered.payload.sessionId);
+    },
+  );
   await connection.send("Page.enable");
   await connection.send("Target.setAutoAttach", {
     autoAttach: true,
@@ -359,14 +359,15 @@ const assertStorageKeyPartition = async (connection, origin) => {
             {},
             sessionId,
           );
-          const frame = tree.frameTree?.frame;
+          const frame = tree.root;
           if (
-            typeof frame?.id === "string" &&
-            frame.url ===
+            typeof frame.facts.frameId === "string" &&
+            frame.url.kind === "observed" &&
+            frame.url.url ===
               `${origin.replace("127.0.0.1", "localhost")}/storage-frame`
           ) {
             childSession = sessionId;
-            childFrameId = frame.id;
+            childFrameId = frame.facts.frameId;
             break;
           }
         } catch {
@@ -386,7 +387,7 @@ const assertStorageKeyPartition = async (connection, origin) => {
     );
     const rootTree = await connection.send("Page.getFrameTree");
     const beforeRoot = await connection.send("Storage.getStorageKey", {
-      frameId: rootTree.frameTree.frame.id,
+      frameId: rootTree.root.facts.frameId,
     });
     await connection.send("Page.navigate", {
       url: `${origin.replace("127.0.0.1", "localhost")}/storage-top`,
@@ -394,7 +395,7 @@ const assertStorageKeyPartition = async (connection, origin) => {
     await waitForPagePath(connection, "/storage-top", start.result.value);
     const afterTree = await connection.send("Page.getFrameTree");
     const topLevel = await connection.send("Storage.getStorageKey", {
-      frameId: afterTree.frameTree.frame.id,
+      frameId: afterTree.root.facts.frameId,
     });
     assert.notEqual(
       child.storageKey,
@@ -441,55 +442,39 @@ const verifyCallerDebuggerPause = async (caller, origin, scenario) => {
       resolve(callFrameId);
     };
   });
-  const unsubscribe = caller.onEvent((event) => {
-    if (event.method === "Debugger.scriptParsed") {
-      const params = event.params;
-      if (
-        typeof params === "object" &&
-        params !== null &&
-        "scriptId" in params &&
-        typeof params.scriptId === "string" &&
-        "url" in params &&
-        typeof params.url === "string"
-      )
-        scripts.set(params.scriptId, params.url);
-      if (
-        typeof params === "object" &&
-        params !== null &&
-        "url" in params &&
-        typeof params.url === "string" &&
-        params.url.includes("storage")
-      )
-        protocolTrace.push({ method: event.method, url: params.url });
-    } else if (event.method === "Debugger.paused") {
-      const params = event.params;
-      const callFrames =
-        typeof params === "object" && params !== null && "callFrames" in params
-          ? params.callFrames
-          : undefined;
-      const frame = Array.isArray(callFrames) ? callFrames[0] : undefined;
-      const scriptId =
-        typeof frame === "object" && frame !== null && "location" in frame
-          ? frame.location?.scriptId
-          : undefined;
+  const unsubscribeParsed = caller.onRegisteredEvent(
+    "Debugger.scriptParsed",
+    (registered) => {
+      const { scriptId, url } = registered.payload.facts;
+      if (scriptId !== undefined && url !== undefined)
+        scripts.set(scriptId, url);
+      if (url?.includes("storage") === true)
+        protocolTrace.push({ method: registered.method, url });
+    },
+  );
+  const unsubscribePaused = caller.onRegisteredEvent(
+    "Debugger.paused",
+    (registered) => {
+      const frame = registered.payload.success
+        ? registered.payload.data.callFrames[0]
+        : undefined;
+      const scriptId = frame?.location.scriptId;
       protocolTrace.push({
-        method: event.method,
-        url: typeof scriptId === "string" ? scripts.get(scriptId) : undefined,
-        reason:
-          typeof params === "object" && params !== null && "reason" in params
-            ? params.reason
-            : undefined,
+        method: registered.method,
+        url: scriptId === undefined ? undefined : scripts.get(scriptId),
+        malformed: !registered.payload.success,
       });
       if (
-        typeof frame === "object" &&
-        frame !== null &&
-        typeof frame.callFrameId === "string" &&
-        typeof scriptId === "string" &&
-        scripts.get(scriptId) === debuggerUrl
+        frame !== undefined &&
+        scripts.get(frame.location.scriptId) === debuggerUrl
       )
         resolvePaused(frame.callFrameId);
-    }
-  });
+    },
+  );
+  const unsubscribe = () => {
+    unsubscribeParsed();
+    unsubscribePaused();
+  };
   const debuggerScenario = browserScenarioSchema.parse({
     ...scenario,
     start_url: { url: debuggerUrl },
@@ -680,24 +665,24 @@ const restoreTarget = async (connection, url) => {
   const load = new Promise((resolve) => {
     resolveLoaded = resolve;
   });
-  const unsubscribe = connection.onEvent((event) => {
-    if (
-      event.method !== "Page.lifecycleEvent" ||
-      event.params?.name !== "load" ||
-      typeof event.params.loaderId !== "string"
-    )
-      return;
-    loaded.add(event.params.loaderId);
-    if (event.params.loaderId === loaderId) resolveLoaded();
-  });
+  const unsubscribe = connection.onRegisteredEvent(
+    "Page.lifecycleEvent",
+    (registered) => {
+      if (
+        registered.payload.name !== "load" ||
+        registered.payload.loaderId === undefined
+      )
+        return;
+      loaded.add(registered.payload.loaderId);
+      if (registered.payload.loaderId === loaderId) resolveLoaded();
+    },
+  );
   try {
     await connection.send("Page.setLifecycleEventsEnabled", { enabled: true });
     const navigation = await connection.send("Page.navigate", { url });
     assert.equal(navigation.errorText, undefined);
     assert.equal(typeof navigation.loaderId, "string");
     loaderId = navigation.loaderId;
-    // A URL changes at commit, before old child frames have been retired.
-    // Do not hand the shared page to the next verifier until this load ends.
     if (!loaded.has(loaderId))
       await raceWithTimeout(load, 10_000, () => {
         throw new Error(

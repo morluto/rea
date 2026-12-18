@@ -17,6 +17,7 @@ import {
 } from "../fixtures/browser-request-site.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createPackageVerifierCommands } from "./verify-package-commands.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const authenticated = [
   { name: "X-CSRFToken", value: { source: "cookie", name: "csrftoken" } },
@@ -51,7 +52,6 @@ const pause = (step_id) => ({
   duration_ms: 1100,
 });
 
-/** A recording that writes two scratch items and reads each write back at once, as an environment needs. */
 const writeSession = (executable, origin) =>
   browserScenarioSchema.parse({
     browser: { mode: "launch", executable_path: executable },
@@ -67,10 +67,13 @@ const writeSession = (executable, origin) =>
       read("list-1", "/api/items"),
       read("list-2", "/api/items"),
       read("item-1", "/api/items/1"),
-      write("create-1", "POST", "/api/items", {
-        json: { title: "Scratch item 1" },
-        status: 201,
-      }),
+      {
+        ...write("create-1", "POST", "/api/items", {
+          json: { title: "Scratch item 1" },
+          status: 201,
+        }),
+        query: [{ name: "org", value: { source: "literal", value: "1" } }],
+      },
       read("created-1", "/api/items/3"),
       read("list-created-1", "/api/items"),
       write("create-2", "POST", "/api/items", {
@@ -106,7 +109,6 @@ const writeSession = (executable, origin) =>
     },
   });
 
-/** Run the CLI under the owner, which stops it and every browser it launched on timeout or failure. */
 const cliOf = (commands, entrypoint) => async (args, maxBuffer) =>
   (
     await commands.exec(process.execPath, [entrypoint, ...args, "--json"], {
@@ -122,7 +124,10 @@ const cliOf = (commands, entrypoint) => async (args, maxBuffer) =>
 
 const captureOf = async (cli, scenario, maxBuffer) => {
   const stdout = await cli(
-    ["capture-browser-scenario", JSON.stringify(scenario)],
+    await completeEvidenceCliArguments([
+      "capture-browser-scenario",
+      JSON.stringify(scenario),
+    ]),
     maxBuffer,
   );
   const evidence = parseEvidence(JSON.parse(stdout));
@@ -133,7 +138,6 @@ const captureOf = async (cli, scenario, maxBuffer) => {
   };
 };
 
-/** Every request step completed and sent exactly its own request. */
 const assertRequestsAttributed = (scenario, capture) => {
   const steps = capture.steps.filter(
     (step) => step.step_id !== "scenario_start",
@@ -160,9 +164,7 @@ const assertRequestsAttributed = (scenario, capture) => {
   });
 };
 
-/** The CSRF cookie and stored token reached the server but no record keeps them. */
 const assertPageValuesRedacted = (evidence, capture) => {
-  // Bodies are base64 in the Evidence, so decode them before looking for the values.
   const contents = capture.events.items.filter(
     (event) => event.kind === "network-content",
   );
@@ -198,7 +200,6 @@ const assertPageValuesRedacted = (evidence, capture) => {
   );
 };
 
-/** A status outside expected_status fails the step and cancels the rest; a redirect to another origin is not followed. */
 const assertUnexpectedStatusFails = async (cli, scenario, site) => {
   const failing = browserScenarioSchema.parse({
     ...scenario,
@@ -271,8 +272,6 @@ const assertQueuedWritesStopped = async (executable, site) => {
       });
       const secrets = BrowserScenarioSecrets.resolve(scenario, {});
       if (!secrets.ok) throw secrets.error;
-      // A preceding evaluation monopolizes the page thread while Node can
-      // still cancel. Its protocol request is queued before the request step.
       const busy = page.evaluate(() => {
         const until = Date.now() + 300;
         while (Date.now() < until) {}
@@ -311,12 +310,6 @@ const assertQueuedWritesStopped = async (executable, site) => {
   }
 };
 
-/**
- * Record a write session through request steps in a real browser, then build
- * an environment from it: every request lands in its own step, the page's
- * CSRF cookie and stored token authenticate the writes and never reach the
- * Evidence, and the build serves the recorded writes.
- */
 export async function verifyBrowserRequestSteps(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
@@ -337,6 +330,16 @@ export async function verifyBrowserRequestSteps(
     assertRequestsAttributed(scenario, capture);
     assert.equal(site.writes.length, 6);
     assert.ok(site.writes.every(({ csrf, bearer }) => csrf && bearer));
+    assert.deepEqual(site.writes[0], {
+      method: "POST",
+      path: "/api/items",
+      query: "?org=1",
+      body: { title: "Scratch item 1" },
+      contentType: "application/json",
+      cookie: true,
+      csrf: true,
+      bearer: true,
+    });
     assertPageValuesRedacted(evidence, capture);
 
     const capturePath = join(root.path, "items.capture.json");
@@ -368,7 +371,6 @@ export async function verifyBrowserRequestSteps(
       queued_writes_refused: 2,
     };
   };
-  // The owner stops its commands' processes before removing the root; a failed stop keeps the root and is reported.
   return withVerifierCleanup(proof, [
     () => (commands === undefined ? root?.close() : commands.close()),
     () => site.close(),

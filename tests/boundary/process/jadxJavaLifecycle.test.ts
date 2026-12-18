@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { beforeAll, expect, it as test, vi } from "vitest";
 import { inspectJadxJava } from "../../../src/android/JadxJavaProbe.js";
@@ -11,13 +12,13 @@ import {
   prepareProcessOwnershipInspection,
 } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { writeFile, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 import { inspectJadxProvider } from "../../../src/android/JadxDoctor.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real idle Node commands exercise ownership; they do not establish JVM behavior.
 beforeAll(() => prepareProcessOwnershipInspection());
 const it = test.skipIf(process.platform === "win32");
 type Launched = Awaited<ReturnType<typeof spawnOwnedProviderProcess>>;
@@ -348,6 +349,7 @@ setTimeout(() => process.exit(99), 10000);
   const independent = inspectJadxProvider(
     f.environment,
     resources.owner,
+    HOST_PLATFORM,
     doctor.signal,
   ).then(
     (value) => {
@@ -377,10 +379,7 @@ setTimeout(() => process.exit(99), 10000);
       cause: "stop independent doctor",
     });
     for (const pid of await pids()) {
-      // Observation only; cleanup remains with each command's run identity.
-      expect(() => process.kill(pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
+      expect(await processHasStopped(pid)).toBe(true);
     }
   } finally {
     doctor.abort();

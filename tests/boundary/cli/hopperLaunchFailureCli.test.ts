@@ -1,18 +1,24 @@
-import { chmod, copyFile, rm } from "node:fs/promises";
+import { chmod, copyFile, readlink, rm } from "node:fs/promises";
+import { join } from "node:path";
 
 import { describe, expect } from "vitest";
 import { z } from "zod";
 
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
-import { acquireHopperTargetLease } from "../../../src/process/HopperLease.js";
+import { acquireHopperTargetLease } from "../../../src/hopper/HopperLease.js";
 
 const FAILED_LAUNCHER = `#!/bin/sh
+# Leave an endpoint that fails immediately with ELOOP during cleanup.
+while [ "$#" -ge 2 ] && [ "$1" != "-Y" ]; do
+  shift
+done
+[ "$#" -ge 2 ] || exit 99
+/bin/ln -s bridge.sock "\${2%/*}/bridge.sock" || exit 99
 printf 'Cannot launch Hopper!\\nDocument state is unknown.\\n' >&2
 exit 2
 `;
 
-/** The private runtime directory a failed launch reports as retained. */
 const RetainedRuntime = z.object({
   details: z.object({
     diagnostics: z.object({
@@ -26,10 +32,8 @@ const RetainedRuntime = z.object({
 });
 
 describe("Hopper launcher failure through the one-shot CLI", () => {
-  // Hopper target leases are acquired only for the macOS launcher route.
   workspaceCliTest.skipIf(process.platform !== "darwin")(
     "exits after a retained-cleanup failure and releases the target to a retry",
-    { timeout: 90_000 },
     async ({ cli, workspace }) => {
       const launcherPath = await workspace.write(
         "failure-helper",
@@ -42,6 +46,7 @@ describe("Hopper launcher failure through the one-shot CLI", () => {
       try {
         for (const attempt of ["first", "retry"]) {
           const result = await cli.run({
+            freshProcess: true,
             arguments: [
               "analyze",
               targetPath,
@@ -55,18 +60,27 @@ describe("Hopper launcher failure through the one-shot CLI", () => {
               HOPPER_LOADER_ARGS_JSON: JSON.stringify(loaderArgs),
               REA_LOG_LEVEL: "silent",
             },
-            timeoutMs: 45_000,
           });
           const retained = RetainedRuntime.safeParse(result.json);
-          if (retained.success)
-            await rm(
+          if (retained.success) {
+            const runtimeRoot =
               retained.data.details.diagnostics.cleanup_error.details
-                .diagnostics.runtime_root,
-              { recursive: true, force: true },
-            );
+                .diagnostics.runtime_root;
+            try {
+              expect(await readlink(join(runtimeRoot, "bridge.sock"))).toBe(
+                "bridge.sock",
+              );
+            } finally {
+              await rm(runtimeRoot, { recursive: true, force: true });
+            }
+          }
+          expect(retained.success, attempt).toBe(true);
 
           expect(result.exitCode, attempt).toBe(1);
-          expect(result.json, attempt).toMatchObject({
+          expect(
+            result.json,
+            `${attempt}: ${JSON.stringify(result.json)}`,
+          ).toMatchObject({
             code: "cleanup_incomplete",
             details: {
               cleanup: "incomplete",

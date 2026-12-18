@@ -2,12 +2,15 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureGeneratedFile } from "./lib/generated-file.mjs";
+import { checkOnly, ensureGeneratedFile } from "./lib/generated-file.mjs";
+import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
-const arguments_ = new Set(process.argv.slice(2));
-for (const argument of arguments_)
-  if (argument !== "--check")
-    throw new Error(`Unknown package metadata option: ${argument}`);
+const { parseAuthoredSkillManifest } = await importVerifierSource(
+  new URL("../src/domain/skillManifest.ts", import.meta.url).href,
+  import.meta.url,
+);
+
+const check = checkOnly("package metadata");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(
@@ -25,9 +28,9 @@ const skill = await readFile(
   join(root, ".agents/skills/reverse-engineer-anything/SKILL.md"),
   "utf8",
 );
-const skillVersion = /^\s{2}version:\s*"([^"]+)"\s*$/mu.exec(skill)?.[1];
-if (skillVersion === undefined)
-  throw new Error("Missing reverse-engineer-anything skill metadata version");
+const skillMetadata = parseAuthoredSkillManifest(skill);
+if (!skillMetadata.ok) throw skillMetadata.error;
+const skillVersion = skillMetadata.value.version;
 const versionOf = (name) => {
   const value = lock.packages?.[`node_modules/${name}`]?.version;
   if (typeof value !== "string")
@@ -42,6 +45,9 @@ export const PACKAGE_METADATA = {
   serverSdkVersion: ${JSON.stringify(versionOf("@modelcontextprotocol/server"))},
   clientSdkVersion: ${JSON.stringify(versionOf("@modelcontextprotocol/client"))},
   coreSdkVersion: ${JSON.stringify(versionOf("@modelcontextprotocol/core"))},
+  evmoleVersion: ${JSON.stringify(versionOf("evmole"))},
+  jsoncParserVersion: ${JSON.stringify(versionOf("jsonc-parser"))},
+  losslessJsonVersion: ${JSON.stringify(versionOf("lossless-json"))},
   skillVersion: ${JSON.stringify(skillVersion)},
 } as const;
 `;
@@ -49,6 +55,6 @@ const outputPath = join(root, "src/generatedPackageMetadata.ts");
 await ensureGeneratedFile({
   path: outputPath,
   source,
-  check: arguments_.has("--check"),
+  check,
   generateCommand: "npm run metadata:generate",
 });

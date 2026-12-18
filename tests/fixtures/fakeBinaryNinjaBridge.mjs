@@ -1,7 +1,3 @@
-// Deterministic stand-in for bridge/binaryninja/rea_binaryninja_bridge.py.
-// It speaks the same newline-delimited JSON protocol with canned observations
-// shaped like a real `where.exe` analysis, and misbehaves on request so the
-// TypeScript adapter's failure paths can be exercised without Binary Ninja.
 import { createInterface } from "node:readline";
 
 const [mode = "normal"] = process.argv.slice(2);

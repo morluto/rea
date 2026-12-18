@@ -1,4 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { realpath } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
@@ -29,15 +30,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       inject("access", args[0]);
       return native.access(...args);
     },
+    opendir: (...args: Parameters<typeof native.opendir>) => {
+      inject("opendir", args[0]);
+      return native.opendir(...args);
+    },
   };
 });
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 it.each([
   { method: "lstat", code: "EACCES" },
   { method: "realpath", code: "EIO" },
   { method: "access", code: "EMFILE" },
+  { method: "opendir", code: "EMFILE" },
 ])(
   "retains selected input and host facts through MCP after $method/$code refusal and accepts a readable retry",
   async ({ method, code }) => {
@@ -48,14 +55,17 @@ it.each([
       );
     });
     const server = createServer({ kind: "session", session });
-    const client = new Client({ name: "javascript-filesystem", version: "1" });
+    const client = new Client(
+      { name: "javascript-filesystem", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
       fault.method = method;
-      fault.path = root;
+      fault.path = method === "opendir" ? await realpath(root) : root;
       fault.calls = 0;
       fault.error = Object.assign(
         new Error(`${code}: selected ${method} failed at ${root}`),
@@ -79,6 +89,23 @@ it.each([
             path: root,
             system_code: code,
             boundary: "filesystem-read",
+          },
+        });
+      else if (code === "EMFILE")
+        expect(result.error).toMatchObject({
+          code: "resource_constraint",
+          retryable: true,
+          details: {
+            resource: "capacity",
+            reported_limits:
+              method === "opendir"
+                ? { input_path: root, system_code: code }
+                : {
+                    input_path: root,
+                    path: root,
+                    system_code: code,
+                    syscall: method,
+                  },
           },
         });
       else

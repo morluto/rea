@@ -1,4 +1,8 @@
 import {
+  qualifyJavaScriptLoaderEvidence,
+  type ApplicationGraphEvidence,
+} from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
+import {
   createJavaScriptApplicationEdge,
   createJavaScriptApplicationNode,
 } from "../../domain/javascript/javascriptApplicationGraph.js";
@@ -17,9 +21,42 @@ export class JavaScriptArtifactGraphAccumulator {
   readonly #nodes = new Map<string, AccumulatedNode>();
   readonly #edges = new Map<string, ApplicationEdge>();
 
-  /** Merge observations into a stable live node; order is finalized by nodes(). */
+  constructor(
+    private readonly loaderConditions: ReadonlyMap<
+      string,
+      { readonly sha256: string; readonly condition: string }
+    > = new Map(),
+  ) {}
+
+  readonly #qualifyEvidence = (
+    evidence: ApplicationGraphEvidence,
+  ): ApplicationGraphEvidence => {
+    if (
+      !evidence.artifact.available ||
+      !evidence.location.available ||
+      (evidence.authority !== "ast-static-analysis" &&
+        evidence.authority !== "static-relationship-inference")
+    )
+      return evidence;
+    const location = evidence.location.value;
+    const path =
+      location.kind === "source-range"
+        ? location.source
+        : location.kind === "artifact-path"
+          ? location.path
+          : undefined;
+    const origin =
+      path === undefined ? undefined : this.loaderConditions.get(path);
+    return origin?.sha256 === evidence.artifact.sha256
+      ? qualifyJavaScriptLoaderEvidence(evidence, origin.condition)
+      : evidence;
+  };
+
   addNode<Input extends DisplayableNodeInput>(input: Input): ApplicationNode {
-    const created = createJavaScriptApplicationNode(displayableNode(input));
+    const created = createJavaScriptApplicationNode(
+      displayableNode(input),
+      this.loaderConditions.size === 0 ? undefined : this.#qualifyEvidence,
+    );
     const existing = this.#nodes.get(created.node_id);
     if (existing === undefined) {
       this.#nodes.set(created.node_id, {
@@ -35,8 +72,6 @@ export class JavaScriptArtifactGraphAccumulator {
       return created;
     }
     const observations = existing.node.observations;
-    // The first factory input can contain duplicate IDs. As before, a later
-    // merge retains only their last occurrences without replacing the array.
     if (existing.observationIndices.size !== observations.length) {
       let retained = 0;
       for (const [index, observation] of observations.entries()) {
@@ -64,14 +99,15 @@ export class JavaScriptArtifactGraphAccumulator {
     return existing.node;
   }
 
-  /** Create or replace one canonical edge by semantic identifier. */
   addEdge(input: unknown): ApplicationEdge {
-    const edge = createJavaScriptApplicationEdge(input);
+    const edge = createJavaScriptApplicationEdge(
+      input,
+      this.loaderConditions.size === 0 ? undefined : this.#qualifyEvidence,
+    );
     this.#edges.set(edge.edge_id, edge);
     return edge;
   }
 
-  /** Finalize observation order in place and return all canonical nodes. */
   nodes(): readonly ApplicationNode[] {
     return [...this.#nodes.values()].map((entry) => {
       if (entry.dirty) {
@@ -87,7 +123,6 @@ export class JavaScriptArtifactGraphAccumulator {
     });
   }
 
-  /** Return all accumulated canonical edges. */
   edges(): readonly ApplicationEdge[] {
     return [...this.#edges.values()];
   }
@@ -99,18 +134,10 @@ interface AccumulatedNode {
   dirty: boolean;
 }
 
-/** Node fields whose display form is normalized before validation. */
 interface DisplayableNodeInput {
   readonly observations: readonly { readonly label: string | null }[];
 }
 
-/**
- * Static findings can carry legal empty strings, such as `fetch("")`,
- * `require("")`, or a source map's `sources: [""]`. Labels must be nonempty,
- * so an empty value has no label rather than synthetic text that a real value
- * could share; literal feature seeds match labels. Identities and observation
- * properties keep the exact value.
- */
 const displayableNode = (
   input: DisplayableNodeInput,
 ): DisplayableNodeInput => ({

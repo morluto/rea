@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JsonObject } from "./environmentStateRules.js";
 import {
@@ -13,10 +14,12 @@ import {
   type CreateEvidence,
 } from "./environmentStateWriteExplain.js";
 import type { UpdateEvidence } from "./environmentStateWriteChanges.js";
+import { writtenResponse } from "./environmentStateWriteApply.js";
 import {
   callRenewal,
   unexplainedRenewals,
   renewedUuids,
+  renewedRule,
 } from "./environmentStateWriteGenerated.js";
 import {
   classifyWrite,
@@ -72,6 +75,23 @@ const updated = (
   others: [],
   ...context,
 });
+
+const countedBody = (
+  body: JsonObject,
+  reads: { count: number; readonly budget: number },
+): JsonObject => {
+  const wrap = (value: JsonValue): JsonValue =>
+    typeof value === "object" && value !== null
+      ? (new Proxy(value, {
+          get(target, key, receiver) {
+            if (typeof key === "string" && ++reads.count > reads.budget)
+              throw new Error("Request body read budget exceeded");
+            return wrap(Reflect.get(target, key, receiver) as JsonValue);
+          },
+        }) as JsonValue)
+      : value;
+  return wrap(body) as JsonObject;
+};
 
 const ruleFor = (
   rules: readonly FieldRule[],
@@ -294,7 +314,6 @@ it("accepts a create member stored under another name, and rebuilds text that em
     rule: "template",
     from: "code",
   });
-  // A member copied only in part (one value nested inside it) is still stored differently.
   expect(result.body).toMatchObject({
     accepted: ["handle", "name"],
     fixed: [{ member: "meta", sent: { label: "Lighthouse rota" } }],
@@ -329,7 +348,6 @@ it("explains an update that puts a fresh UUID in a sent or kept field as unique,
     fixed: [],
   });
   expect(result.unexplained).toEqual([]);
-  // A UUID another entity holds is a reference the update moved, not one it generated.
   const held = explainUpdate(
     updated(before, after, body, {
       others: [{ id: "7", versionId: FRESH[0], revisionId: FRESH[1] }],
@@ -504,6 +522,35 @@ it.each<[string, string[]]>([
 
 type Shaped = [WriteResponse["shape"], string | null];
 
+it.each([false, true])(
+  "keeps response entity selection distinct from repeated envelope metadata, ambiguous=%s",
+  (ambiguous) => {
+    const recorded = {
+      request_id: "42",
+      data: { id: "42", title: "Captured title" },
+      ...(ambiguous ? { other: { id: "42", title: "Another entity" } } : {}),
+    };
+    const shape = responseShapeOf(3, recorded, false, {
+      idField: "id",
+      id: "42",
+    });
+    expect(
+      writtenResponse(shape, recorded, {
+        id: "43",
+        fields: { id: "43", title: "Authored title" },
+      }),
+    ).toEqual({
+      ok: true,
+      value: ambiguous
+        ? recorded
+        : {
+            request_id: "42",
+            data: { id: "43", title: "Authored title" },
+          },
+    });
+  },
+);
+
 it.each<[string, JsonValue | undefined, boolean, Shaped]>([
   ["no body", undefined, true, ["empty", null]],
   ["an empty response with a body", { id: "42" }, true, ["empty", null]],
@@ -645,6 +692,115 @@ it.each([
   expect(randomIdentities(members, "id", ["at"])).toBe(random);
 });
 
+it.each([
+  [undefined, undefined, undefined],
+  ["2026-03-01T00:00:00Z", undefined, undefined],
+  [undefined, "2026-03-02T00:00:00Z", "2026-03-03T00:00:00Z"],
+])(
+  "does not treat missing creation clocks as identity inversions: %s",
+  (...clocks) => {
+    const members = clocks.map((at, index) => {
+      const member: JsonObject = { id: `id-${String(index)}` };
+      if (at !== undefined) member.at = at;
+      return member;
+    });
+    expect(randomIdentities(members, "id", ["at"])).toBe(false);
+  },
+);
+
+it("still recognizes a witnessed identity inversion when another clock value is missing", () => {
+  expect(
+    randomIdentities(
+      [
+        { id: "id-0", at: "2026-03-02T00:00:00Z" },
+        { id: "id-1", at: "2026-03-01T00:00:00Z" },
+        { id: "id-2" },
+      ],
+      "id",
+      ["at"],
+    ),
+  ).toBe(true);
+});
+
+it.each([undefined, null, false, {}] as const)(
+  "recognizes a real inversion across a noncomparable clock: %s",
+  (gap) => {
+    const middle: JsonObject = { id: "id-1" };
+    if (gap !== undefined) middle.at = gap;
+    expect(
+      randomIdentities(
+        [
+          { id: "id-0", at: "2026-03-02T00:00:00Z" },
+          middle,
+          { id: "id-2", at: "2026-03-01T00:00:00Z" },
+        ],
+        "id",
+        ["at"],
+      ),
+    ).toBe(true);
+  },
+);
+
+it("keeps a known ordered clock from classifying IDs as random across another clock's gap", () => {
+  expect(
+    randomIdentities(
+      [
+        {
+          id: "id-0",
+          at: "2026-03-02T00:00:00Z",
+          other: "2026-03-01T00:00:00Z",
+        },
+        { id: "id-1" },
+        {
+          id: "id-2",
+          at: "2026-03-01T00:00:00Z",
+          other: "2026-03-02T00:00:00Z",
+        },
+      ],
+      "id",
+      ["at", "other"],
+    ),
+  ).toBe(false);
+});
+
+it.each([
+  [1772409602, "not-a-clock", 1772409601],
+  ["2026-03-02T00:00:00Z", "not-a-clock", "2026-03-01T00:00:00Z"],
+  [1772409602, "1772409600", 1772409601],
+])(
+  "keeps invalid clock text from hiding a known inversion: %s",
+  (first, gap, last) => {
+    expect(
+      randomIdentities(
+        [
+          { id: "id-0", at: first! },
+          { id: "id-1", at: gap! },
+          { id: "id-2", at: last! },
+        ],
+        "id",
+        ["at"],
+      ),
+    ).toBe(true);
+  },
+);
+
+it.each([
+  [1772409602, 1772409601000, true],
+  [1772409602000, 1772409602, false],
+  ["2026-03-01T00:00:00.123000002Z", "2026-03-01T00:00:00.123000001Z", true],
+] as const)(
+  "compares creation clocks by their instants across gaps and units: %s",
+  (first, last, random) => {
+    expect(
+      randomIdentities(
+        [{ id: "id-0", at: first }, { id: "id-1" }, { id: "id-2", at: last }],
+        "id",
+        ["at"],
+      ),
+    ).toBe(random);
+  },
+);
+
 it("uses retained submillisecond precision to recognize and place sorted timestamps", () => {
   const members = [
     { at: "2026-03-04T05:00:00.123000002Z" },
@@ -783,69 +939,61 @@ it.each<[string, string, boolean]>([
   expect(prefixRelated(right, left)).toBe(related);
 });
 
-it(
-  "explains many copied and slugged fields of a wide body without searching it again for each",
-  { timeout: 5_000 },
-  () => {
-    const n = 8_000;
-    const value = (index: number) => `value-${String(index).padStart(6, "0")}`;
-    const nested = Object.fromEntries(
-      Array.from({ length: n }, (_, index) => [
-        `g${String(index)}`,
-        { s: value(index) },
-      ]),
-    );
-    const copies = Object.fromEntries(
-      Array.from({ length: n }, (_, index) => [
-        `c${String(index)}`,
-        value(index),
-      ]),
-    );
-    const copied = explainCreate(created({ id: 1, ...copies }, nested));
-    expect(ruleFor(copied.rules, `c${String(n - 1)}`)).toEqual({
-      field: `c${String(n - 1)}`,
-      rule: "copy",
-      from: `/g${String(n - 1)}/s`,
-    });
-    // Strings no member slugs to, in a body of many members, each tried as a slug.
-    const flat = Object.fromEntries(
-      Array.from({ length: n }, (_, index) => [
-        `m${String(index)}`,
-        `Member ${String(index)}`,
-      ]),
-    );
-    const others = Object.fromEntries(
-      Array.from({ length: n }, (_, index) => [
-        `o${String(index)}`,
-        `x${String(index)}`,
-      ]),
-    );
-    const slugged = explainCreate(
-      created({ id: 1, ...others, s: "member-7" }, flat),
-    );
-    expect(ruleFor(slugged.rules, "s")).toEqual({
-      field: "s",
-      rule: "slug",
-      from: "m7",
-    });
-  },
-);
+it("explains many copied and slugged fields of a wide body without searching it again for each", () => {
+  const n = 128;
+  const value = (index: number) => `value-${String(index).padStart(6, "0")}`;
+  const nested = Object.fromEntries(
+    Array.from({ length: n }, (_, index) => [
+      `g${String(index)}`,
+      { s: value(index) },
+    ]),
+  );
+  const copies = Object.fromEntries(
+    Array.from({ length: n }, (_, index) => [
+      `c${String(index)}`,
+      value(index),
+    ]),
+  );
+  const reads = { count: 0, budget: 16 * n };
+  const copied = explainCreate(
+    created({ id: 1, ...copies }, countedBody(nested, reads)),
+  );
+  expect(ruleFor(copied.rules, `c${String(n - 1)}`)).toEqual({
+    field: `c${String(n - 1)}`,
+    rule: "copy",
+    from: `/g${String(n - 1)}/s`,
+  });
+  const flat = Object.fromEntries(
+    Array.from({ length: n }, (_, index) => [
+      `m${String(index)}`,
+      `Member ${String(index)}`,
+    ]),
+  );
+  const others = Object.fromEntries(
+    Array.from({ length: n }, (_, index) => [
+      `o${String(index)}`,
+      `x${String(index)}`,
+    ]),
+  );
+  reads.count = 0;
+  const slugged = explainCreate(
+    created({ id: 1, ...others, s: "member-7" }, countedBody(flat, reads)),
+  );
+  expect(ruleFor(slugged.rules, "s")).toEqual({
+    field: "s",
+    rule: "slug",
+    from: "m7",
+  });
+});
 
-it(
-  "searches a wide request body for a copied value in linear time",
-  { timeout: 5_000 },
-  () => {
-    // Shifting each value off the queue made one fruitless search over 500,000 zeros take about a minute.
-    const wide = Array.from({ length: 500_000 }, () => 0);
-    const result = explainCreate(
-      created({ id: 1, note: "not anywhere in the body" }, { items: wide }),
-    );
-    expect(ruleFor(result.rules, "note")).toBeUndefined();
-  },
-);
+it("searches a wide request body for a copied value in linear time", () => {
+  const wide = Array.from({ length: 1_000_000 }, () => 0);
+  const result = explainCreate(
+    created({ id: 1, note: "not anywhere in the body" }, { items: wide }),
+  );
+  expect(ruleFor(result.rules, "note")).toBeUndefined();
+});
 
-const ID = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const steps = (...ids: number[]): JsonValue =>
   ids.map((id, index) => ({ id: ID(id), text: `Step ${String(index)}` }));
 
@@ -858,7 +1006,6 @@ it("finds the UUIDs a value renewed when nothing else in it changed", () => {
     pointers: ["/*/id"],
   });
   expect(renewedUuids(steps(1, 2), steps(1, 2))).toBeUndefined();
-  // Another text, another length, a UUID moved to another row, one UUID renewed twice.
   expect(
     renewedUuids(steps(1), [{ id: ID(3), text: "Step one" }]),
   ).toBeUndefined();
@@ -877,7 +1024,6 @@ it("renews no UUID kept elsewhere, moved from elsewhere or kept at a pointer it 
   expect(renewedUuids([ID(1), ID(1)], [ID(2), ID(1)])).toBeUndefined();
   expect(renewedUuids([ID(1), ID(2)], [ID(3), ID(2)])).toBeUndefined();
   expect(renewedUuids([ID(1), ID(2)], [ID(3), ID(3)])).toBeUndefined();
-  // A reference kept beside renewed ids stays outside the renewal.
   expect(
     renewedUuids(
       [{ id: ID(1), author: ID(9) }],
@@ -969,7 +1115,6 @@ it("explains a sent UUID stored in another letter case as stored otherwise, not 
   expect(result.body.accepted).toEqual([]);
 });
 
-/** A UUID of one repeated hex letter, so its letter case shows. */
 const LETTERED = (letter: string): string =>
   `${letter.repeat(8)}-${letter.repeat(4)}-4${letter.repeat(3)}-a${letter.repeat(3)}-${letter.repeat(12)}`;
 
@@ -981,7 +1126,6 @@ it("generates no UUID into a field that holds one the call sent in another membe
       { sourceId: ID(3) },
     ),
   );
-  // The field follows the sent member, so serving keeps the two linked.
   expect(ruleFor(result.rules, "aliasId")).toEqual({
     field: "aliasId",
     rule: "slug",
@@ -1108,4 +1252,161 @@ it("accepts a copied member only with its recorded value when a template keeps i
     member: "group",
     sent: "group-alpha-2",
   });
+});
+
+it.each<[string, JsonValue, readonly JsonValue[], boolean]>([
+  [
+    "a time-based id no held entity takes",
+    1656166527623168,
+    [1655476044521472, 1655476044521999],
+    true,
+  ],
+  [
+    "one a held entity already holds",
+    1655476044521472,
+    [1655476044521472],
+    false,
+  ],
+  [
+    "one among held ids of another length",
+    1656166527623168,
+    [16554760445214],
+    false,
+  ],
+  [
+    "one among held ids spelled as text",
+    1656166527623168,
+    ["1655476044521472"],
+    false,
+  ],
+  [
+    "one among held entities sharing an id",
+    1656166527623168,
+    [1655476044521472, 1655476044521472],
+    false,
+  ],
+  ["one with no held entity to compare", 1656166527623168, [], false],
+  ["a short number", 123456789, [987654321], false],
+])("learns %s as generated", (_name, value, held, unique) => {
+  const result = explainCreate(
+    created(
+      { id: 7, ref: value },
+      {},
+      { type: held.map((ref, index) => ({ id: index + 1, ref })) },
+    ),
+  );
+  expect(ruleFor(result.rules, "ref")).toEqual(
+    unique ? { field: "ref", rule: "unique" } : undefined,
+  );
+});
+
+it("trims a created clock's fraction, and its sibling clock's, when held entities spell the field trimmed", () => {
+  const at = new Date(START).toISOString().replace(".000Z", "");
+  const result = explainCreate(
+    created(
+      {
+        id: 7,
+        createdAt: `${at}.123456789Z`,
+        updatedAt: `${at}.123456791Z`,
+      },
+      {},
+      {
+        type: [
+          {
+            id: 1,
+            createdAt: "2026-01-01T00:00:00.12345678Z",
+            updatedAt: "2026-01-01T00:00:00.123456789Z",
+          },
+        ],
+      },
+    ),
+  );
+  const trimmed = {
+    kind: "iso",
+    separator: "T",
+    fraction: 9,
+    zone: "Z",
+    trimmed: true,
+  };
+  expect(ruleFor(result.rules, "createdAt")).toEqual({
+    field: "createdAt",
+    rule: "clock",
+    format: trimmed,
+  });
+  expect(ruleFor(result.rules, "updatedAt")).toEqual({
+    field: "updatedAt",
+    rule: "clock",
+    format: trimmed,
+  });
+});
+
+it.each([
+  ["2024-02-29", "2024-02-29T00:00:00Z", false],
+  ["2024-02-30", "2024-03-01T00:00:00Z", true],
+  ["2023-02-29", "2023-03-01T00:00:00Z", true],
+])(
+  "only pins the date-only member %s when it denotes a real date",
+  (dateEnd, dateEndUtc, editable) => {
+    const { body } = explainCreate(
+      created({ id: "42", dateEnd, dateEndUtc }, { dateEnd }),
+    );
+    expect(body.accepted.includes("dateEnd")).toBe(editable);
+  },
+);
+
+it("checks peer ownership only for a possible UUID renewal", () => {
+  let reads = 0;
+  const peer = {
+    get tasks() {
+      reads++;
+      return steps(2);
+    },
+  };
+  expect(
+    renewedRule("tasks", { before: steps(1), after: [] }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBe(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(2) }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBeGreaterThan(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(3) }, [peer]),
+  ).toMatchObject({ rule: "renewed", field: "tasks" });
+});
+
+it("keeps the first matching composed hint per field for wide creates", () => {
+  const hints: FieldRule[] = [];
+  const entity: JsonObject = { id: 1 };
+  for (let i = 0; i < 3000; i += 1) {
+    const field = "label" + i;
+    const text = "item:" + i;
+    entity[field] = text;
+    hints.push(
+      { field, rule: "composed", parts: [{ text: "wrong" }] },
+      { field, rule: "composed", parts: [{ text }] },
+      {
+        field,
+        rule: "composed",
+        parts: [{ text: "item:" }, { text: String(i) }],
+      },
+    );
+  }
+  const { rules } = explainCreate(created(entity, {}, { hints }));
+  expect(rules.filter((rule) => rule.rule === "composed")).toEqual(
+    hints.filter((_, i) => i % 3 === 1),
+  );
+});
+
+it("scans composed hints directly when only one field is unexplained", () => {
+  const hints: FieldRule[] = [
+    { field: "title", rule: "composed", parts: [{ text: "label" }] },
+    { field: "other", rule: "composed", parts: [{ text: "unused" }] },
+  ];
+  const iterateHints = vi.spyOn(hints, Symbol.iterator);
+  const { rules } = explainCreate(
+    created({ id: 1, title: "label" }, {}, { hints }),
+  );
+  expect(rules).toContain(hints[0]);
+  expect(iterateHints).not.toHaveBeenCalled();
 });

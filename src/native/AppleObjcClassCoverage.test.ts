@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
-import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.js";
+import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 
 const base = 0x100000000n;
 const provenance = {
@@ -13,10 +13,9 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   const pointer = (offset: number, target: number) =>
     bytes.writeBigUInt64LE(base + BigInt(target), offset);
 
-  // Link the valid root class to a separate, equally valid metaclass object.
   pointer(0x200, 0xa00);
   pointer(0xa20, 0xa40);
-  bytes.writeUInt32LE(2, 0xa40);
+  bytes.writeUInt32LE(3, 0xa40);
   pointer(0xa58, 0xb00);
   bytes.write("FixtureClass\0", 0xb00);
 
@@ -28,6 +27,46 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
 };
 
 describe("Objective-C class-object coverage units", () => {
+  it("decodes deep protocol adoption in child-first order", () => {
+    const count = 5_000;
+    const bytes = Buffer.alloc(0x1000 + count * 128);
+    objcRecordBudgetMacho("protocol").copy(bytes);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+    bytes.writeBigUInt64LE(base + 0x1000n, 0x6c0);
+    for (let index = 0; index < count; index++) {
+      const at = 0x1000 + index * 128;
+      bytes.writeBigUInt64LE(base + 0x980n, at + 8);
+      bytes.writeUInt32LE(72, at + 64);
+      if (index + 1 < count) {
+        bytes.writeBigUInt64LE(base + BigInt(at + 96), at + 16);
+        bytes.writeBigUInt64LE(1n, at + 96);
+        bytes.writeBigUInt64LE(base + BigInt(at + 128), at + 104);
+      }
+    }
+    const result = decodeAppleDispatchMetadata(bytes, count * 3, provenance);
+    expect(result.objc_classes).toMatchObject([
+      { name: "FixtureClass", decode: { status: "decoded", reason: null } },
+    ]);
+    expect(
+      result.objc_protocol_records.map(({ location }) => location.file_offset),
+    ).toEqual(
+      Array.from(
+        { length: count },
+        (_, index) => 0x1000 + (count - index - 1) * 128,
+      ),
+    );
+    expect(result.objc_protocol_records[0]).toMatchObject({
+      name: "FixtureProtocol",
+      adopted_protocols: [],
+      decode: { status: "decoded", reason: null },
+    });
+    expect(result.objc_protocol_records.at(-1)).toMatchObject({
+      name: "FixtureProtocol",
+      adopted_protocols: ["FixtureProtocol"],
+      decode: { status: "decoded", reason: null },
+    });
+  });
   it("counts both admitted class and metaclass records", () => {
     const result = decodeAppleDispatchMetadata(
       classWithMetaclass(),
@@ -90,7 +129,7 @@ describe("Objective-C class-object coverage units", () => {
   it("preserves unknown-root partial facts for both admitted objects", () => {
     const bytes = classWithMetaclass();
     bytes.writeUInt32LE(0, 0x300);
-    bytes.writeUInt32LE(0, 0xa40);
+    bytes.writeUInt32LE(1, 0xa40);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
     expect(result.objc_classes).toMatchObject([
@@ -137,6 +176,103 @@ describe("Objective-C class-object coverage units", () => {
       examined: 1,
       decoded: 1,
       reason: expect.stringContaining("max_records_reached"),
+    });
+  });
+});
+
+describe("Objective-C class-list discovery coverage", () => {
+  const classList = (result: ReturnType<typeof decodeAppleDispatchMetadata>) =>
+    result.coverage.find(({ facet }) => facet === "objc_class_list");
+
+  it("is complete when every listed class is found, however fully it decodes", () => {
+    const bytes = classWithMetaclass();
+    bytes.writeUInt32LE(0, 0x300);
+    bytes.writeUInt32LE(1, 0xa40);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
+  it("counts list slots, not class identities", () => {
+    const result = decodeAppleDispatchMetadata(
+      classWithMetaclass({ duplicateRoot: true }),
+      100,
+      provenance,
+    );
+
+    expect(classList(result)).toMatchObject({
+      status: "complete",
+      examined: 2,
+      decoded: 1,
+    });
+  });
+
+  it("is partial when a listed class object cannot be read", () => {
+    const bytes = classWithMetaclass();
+    bytes.writeUInt8(0, 0x900);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "partial",
+      reason: "class_objects_unreadable: 1",
+      examined: 1,
+      decoded: 0,
+    });
+  });
+
+  it("is partial when a listed class object failed earlier as another class's metaclass", () => {
+    const bytes = classWithMetaclass();
+    bytes.writeUInt8(0, 0xb00);
+    bytes.writeBigUInt64LE(16n, 144);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0x188);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+
+    expect(classList(result)).toMatchObject({
+      status: "partial",
+      reason: "class_objects_unreadable: 1",
+      examined: 2,
+    });
+  });
+
+  it("is complete when the budget refuses only a listed class's metaclass", () => {
+    const result = decodeAppleDispatchMetadata(
+      classWithMetaclass(),
+      2,
+      provenance,
+    );
+
+    expect(result.objc_classes).toMatchObject([
+      { name: "FixtureClass", is_meta_class: false },
+    ]);
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
+  it("is partial when the record budget stops before the list ends", () => {
+    const result = decodeAppleDispatchMetadata(
+      classWithMetaclass({ duplicateRoot: true }),
+      1,
+      provenance,
+    );
+
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "partial",
+      reason: "max_records_reached",
+      examined: 1,
+      decoded: 1,
     });
   });
 });

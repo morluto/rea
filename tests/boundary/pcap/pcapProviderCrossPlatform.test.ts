@@ -1,28 +1,38 @@
-/**
- * Cross-platform pcap provider tests.
- *
- * POSIX hosts run the #!/bin/sh fixtures;
- * Windows runs the .cmd stubs from tests/fixtures/pcap/. Both validate
- * the same provider contract surface: tool probing, capture inspection,
- * refusal paths, and cancellation before spawn.
- */
 import { createHash } from "node:crypto";
-import { open, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { PcapProvider } from "../../../src/pcap/PcapProvider.js";
-import {
-  CAPINFOS_COMMAND_ENV,
-  TSHARK_COMMAND_ENV,
-} from "../../../src/pcap/PcapConfiguration.js";
+import { createPcapAnalysisService } from "../../../src/application/ProviderOperationServices.js";
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { PcapSnapshot } from "../../../src/pcap/PcapSnapshot.js";
+import {
+  AnalysisCleanupLease,
+  ArtifactReaderFailure,
+  readStableArtifact,
+} from "../../../src/resources/index.js";
 import * as regularFile from "../../../src/filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import type { PcapCommandLauncher } from "../../../src/pcap/PcapCommand.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import type { PcapRequest } from "../../../src/domain/pcap/pcapAnalysis.js";
+import {
+  PCAP_CAPTURE_HOST_REMEDIATION,
+  PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+  type PcapRequest,
+} from "../../../src/domain/pcap/pcapAnalysis.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 
@@ -36,16 +46,145 @@ const capinfosStub = isWindows
   ? join(stubDir, "capinfos-stub.cmd")
   : join(stubDir, "capinfos-stub.sh");
 
-const providerOver = (): PcapProvider => {
+const providerOver = (launcher?: PcapCommandLauncher): PcapProvider => {
   const provider = new PcapProvider({
     environment: {
       REA_TSHARK_COMMAND: tsharkStub,
       REA_CAPINFOS_COMMAND: capinfosStub,
     },
+    ...(launcher === undefined ? {} : { launcher }),
   });
   onTestFinished(() => provider.close());
   return provider;
 };
+
+it.skipIf(isWindows).each(["path", "explicit"] as const)(
+  "retains the selected %s environment after a successful Wireshark probe",
+  async (selection) => {
+    const root = await createTestTempDirectory("rea-pcap-environment-");
+    for (const [name, banner] of [
+      ["tshark", "TShark"],
+      ["capinfos", "Capinfos"],
+    ] as const) {
+      await writeFile(
+        join(root, name),
+        `#!/bin/sh
+printf '${banner} (Wireshark) 4.6.6-%s\\n' "$PCAP_TEST_PROFILE"
+printf '%s|%s|%s\\n' "$PCAP_TEST_PROFILE" "$PCAP_TEST_EMPTY" "\${PCAP_TEST_ABSENT-unset}" >> "$0.calls"
+`,
+        { mode: 0o755 },
+      );
+    }
+    const environment: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: root,
+      PCAP_TEST_PROFILE: "selected",
+      PCAP_TEST_EMPTY: "",
+    };
+    delete environment.PCAP_TEST_ABSENT;
+    delete environment.REA_TSHARK_COMMAND;
+    delete environment.REA_CAPINFOS_COMMAND;
+    if (selection === "explicit") {
+      environment.REA_TSHARK_COMMAND = join(root, "tshark");
+      environment.REA_CAPINFOS_COMMAND = join(root, "capinfos");
+    }
+    const provider = new PcapProvider({ environment });
+    onTestFinished(() => provider.close());
+    const service = createPcapAnalysisService(provider);
+    const first = await service.execute("inspect_pcap_client", {});
+    if (!first.ok) throw first.error;
+    expect(first.value.normalized_result).toMatchObject({
+      client: {
+        tshark_version: "TShark (Wireshark) 4.6.6-selected",
+        capinfos_version: "Capinfos (Wireshark) 4.6.6-selected",
+      },
+    });
+    environment.PATH = join(root, "missing-bin");
+    environment.PCAP_TEST_PROFILE = "later";
+    environment.PCAP_TEST_EMPTY = "later";
+    environment.PCAP_TEST_ABSENT = "later";
+    if (selection === "explicit") {
+      environment.REA_TSHARK_COMMAND = join(root, "missing-tshark");
+      environment.REA_CAPINFOS_COMMAND = join(root, "missing-capinfos");
+    }
+    const repeated = await service.execute("inspect_pcap_client", {});
+    if (!repeated.ok) throw repeated.error;
+    expect(repeated.value.normalized_result).toEqual(
+      first.value.normalized_result,
+    );
+    expect(JSON.stringify(repeated.value)).not.toContain("PCAP_TEST_PROFILE");
+    for (const name of ["tshark", "capinfos"])
+      expect(await readFile(join(root, `${name}.calls`), "utf8")).toBe(
+        "selected||unset\nselected||unset\n",
+      );
+  },
+);
+
+it.skipIf(isWindows)(
+  "preserves selected Wireshark wrappers and re-admits changed symlink targets after success",
+  async () => {
+    const directory = await createTestTempDirectory(
+      "rea-pcap-selected-wrapper-",
+    );
+    const bin = join(directory, "bin"),
+      libexec = join(directory, "libexec");
+    await mkdir(bin);
+    await mkdir(libexec);
+    const source = join(libexec, "wrapper"),
+      replacement = join(libexec, "replacement");
+    const script =
+      '#!/bin/sh\nselected="${0%/*}/${0##*/}"\nIFS= read -r banner < "$selected.version" || exit 19\nprintf "%s\\n" "$banner"\nif [ -f "$selected.retarget" ]; then\n  IFS= read -r target < "$selected.retarget"\n  /bin/ln -sf "$target" "$0"\nfi\n';
+    for (const path of [source, replacement]) {
+      await writeFile(path, script);
+      await chmod(path, 0o755);
+    }
+    const tshark = join(bin, "tshark"),
+      capinfos = join(bin, "capinfos");
+    for (const [path, name] of [
+      [tshark, "TShark"],
+      [capinfos, "Capinfos"],
+    ] as const) {
+      await symlink(source, path);
+      await writeFile(`${path}.version`, `${name} (Wireshark) 4.6.6-stub\n`);
+    }
+    expect(
+      (await promisify(execFile)(tshark, ["--version"])).stdout.trim(),
+    ).toBe("TShark (Wireshark) 4.6.6-stub");
+    const provider = new PcapProvider({
+      environment: {
+        REA_TSHARK_COMMAND: tshark,
+        REA_CAPINFOS_COMMAND: capinfos,
+      },
+    });
+    onTestFinished(() => provider.close());
+    const request = { operation: "inspect_pcap_client", input: {} } as const;
+    const first = await evidenceResult(provider, request);
+    expect(first.client).toMatchObject({
+      tshark_command: tshark,
+      tshark_resolved_path: await realpath(source),
+      capinfos_command: capinfos,
+    });
+    await writeFile(`${tshark}.retarget`, `${replacement}\n`);
+    const changed = await provider.execute(request);
+    if (changed.ok) throw new Error("Changed selected wrapper was accepted");
+    expect(projectAnalysisError(changed.error)).toMatchObject({
+      code: "artifact_changed",
+      details: {
+        path: tshark,
+        captured_output: { stdout: "TShark (Wireshark) 4.6.6-stub\n" },
+      },
+    });
+    await unlink(`${tshark}.retarget`);
+    const fresh = await evidenceResult(provider, request);
+    expect(fresh.client).toMatchObject({
+      tshark_command: tshark,
+      tshark_resolved_path: await realpath(replacement),
+    });
+    expect(first.client).toMatchObject({
+      tshark_resolved_path: await realpath(source),
+    });
+  },
+);
 
 const evidenceResult = async (
   provider: PcapProvider,
@@ -56,7 +195,6 @@ const evidenceResult = async (
   return result.value.result as Record<string, unknown>;
 };
 
-// Windows keeps PATH/PATHEXT resolution in the launcher; POSIX hosts locate the file.
 it.skipIf(isWindows)(
   "runs and reports the tools located on PATH rather than bare names",
   async () => {
@@ -133,12 +271,7 @@ it("projects a missing configured tool as a capability gap", async () => {
     code: "capability_unavailable",
     details: { provider_id: "pcap", operation: "inspect_pcap_client" },
   });
-  expect(projected.message).toContain(TSHARK_COMMAND_ENV);
-  expect(projected.message).toContain(CAPINFOS_COMMAND_ENV);
-  expect(projected.message).toContain("Wireshark 4.x");
-  expect(projected.message).toContain("PATH");
-  expect(projected.message).toContain("absolute");
-  expect(projected.message).toContain("does not install");
+  expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
 });
 
 it.skipIf(isWindows)(
@@ -175,6 +308,7 @@ exit 2
     if (!result.ok)
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "artifact_changed",
+        details: { path: tshark },
       });
   },
 );
@@ -286,12 +420,21 @@ it.runIf(hasNativeBound)(
     expect((result.protocol_distribution as unknown[]).length).toBeGreaterThan(
       0,
     );
+    expect(result.dns_queries).toEqual([
+      {
+        query: "api.example.com",
+        query_labels_hex: ["617069", "6578616d706c65", "636f6d"],
+        response_addresses: ["93.184.216.34"],
+        response_address_count: 1,
+      },
+    ]);
+    expect(result.unattributed_dns_addresses).toEqual([]);
+    expect(result.unattributed_dns_address_count).toBe(0);
+    expect(result.unattributed_dns_packet_count).toBe(0);
     expect(result.coverage).toBe("complete");
   },
 );
 
-// Hosts without a native bound refuse before touching the path; that order
-// is pinned by the unsupported-boundary test below.
 it.runIf(hasNativeBound)(
   "rejects a path that is not a readable file",
   async () => {
@@ -309,6 +452,7 @@ it.runIf(hasNativeBound)(
 
 it("reports a missing binary as a capability gap", async () => {
   const provider = new PcapProvider({
+    platform: "linux",
     environment: { REA_TSHARK_COMMAND: "/nonexistent/tshark" },
   });
   expect(await provider.inspectAvailability()).toMatchObject({
@@ -320,7 +464,10 @@ it("reports a missing binary as a capability gap", async () => {
 it("cancels before spawning anything", async () => {
   const controller = new AbortController();
   controller.abort();
-  const result = await providerOver().execute(
+  const launcher = vi.fn<NonNullable<PcapCommandLauncher>>(async () => {
+    throw new Error("Cancelled analysis must not launch a tool");
+  });
+  const result = await providerOver(launcher).execute(
     { operation: "inspect_pcap_capture", input: { path: "/any/capture.pcap" } },
     { signal: controller.signal },
   );
@@ -329,6 +476,7 @@ it("cancels before spawning anything", async () => {
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "cancelled",
   });
+  expect(launcher).not.toHaveBeenCalled();
 });
 
 it.runIf(!hasNativeBound)(
@@ -350,7 +498,6 @@ it.runIf(!hasNativeBound)(
       code: "capability_unavailable",
       details: { provider_id: "pcap", operation: "inspect_pcap_capture" },
     });
-    // The refusal concerns this host, so it must not suggest another target.
     const reason =
       projected.details &&
       "reason" in projected.details &&
@@ -363,9 +510,34 @@ it.runIf(!hasNativeBound)(
     expect(reason).toContain("Windows");
     expect(reason).toContain("owned");
     expect(reason).toContain("Job Objects");
-    expect(projected.remediation.action).toBe(projected.message);
+    expect(projected.remediation.action).toBe(PCAP_CAPTURE_HOST_REMEDIATION);
   },
 );
+
+it("refuses an unsupported host before resolving TShark, in availability and execution alike", async () => {
+  const provider = new PcapProvider({
+    platform: "darwin",
+    environment: { REA_TSHARK_COMMAND: "/nonexistent/tshark" },
+  });
+  onTestFinished(() => provider.close());
+  expect(await provider.inspectAvailability()).toEqual({
+    status: "unavailable",
+    code: "unsupported_host",
+    reason: PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+    remediation: PCAP_CAPTURE_HOST_REMEDIATION,
+    diagnostics: {},
+  });
+  const result = await provider.execute({
+    operation: "inspect_pcap_capture",
+    input: { path: "/not-opened/capture.pcap" },
+  });
+  if (result.ok) throw new Error("an unsupported host admitted a capture");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "capability_unavailable",
+    message: PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+    remediation: { action: PCAP_CAPTURE_HOST_REMEDIATION },
+  });
+});
 
 it("retains a verification admission owner before translating cancellation", async () => {
   const root = await createTestTempDirectory("rea-pcap-verify-admission-");
@@ -422,8 +594,182 @@ it.each(["tshark", "capinfos"] as const)(
       message: expect.stringContaining(root),
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
-    expect(projectAnalysisError(result.error).message).toContain(
-      "Wireshark 4.x",
+    expect(projectAnalysisError(result.error).remediation.action).toBe(
+      PCAP_TOOL_REMEDIATION,
     );
+  },
+);
+
+it.skipIf(isWindows).each([
+  ["freebsd", { status: "unavailable", code: "unsupported_host" }],
+  ["win32", { status: "available" }],
+] as const)(
+  "decides capture-host support from the selected %s host, not the running one",
+  async (platform, expected) => {
+    const provider = new PcapProvider({
+      environment: {
+        REA_TSHARK_COMMAND: `/${tsharkStub}`,
+        REA_CAPINFOS_COMMAND: `/${capinfosStub}`,
+      },
+      platform,
+    });
+    onTestFinished(() => provider.close());
+    expect(await provider.inspectAvailability()).toMatchObject(expected);
+  },
+);
+
+it.each(["availability", "execution"] as const)(
+  "preserves a capinfos cleanup failure after missing TShark during %s",
+  async (entry) => {
+    const root = await createTestTempDirectory("rea-pcap-mixed-admission-");
+    const missing = join(root, "missing-tshark");
+    const capinfosPath = await realpath(capinfosStub);
+    let allowClose = false;
+    const release = vi.fn(async () => {
+      if (!allowClose) throw new Error("controlled capinfos close denial");
+    });
+    const provider = new PcapProvider({
+      platform: "linux",
+      environment: {
+        REA_TSHARK_COMMAND: missing,
+        REA_CAPINFOS_COMMAND: capinfosStub,
+      },
+      artifactReader: async (path, _maximumBytes, _signal, _kind, scope) => {
+        expect(path).toBe(capinfosPath);
+        const lease = new AnalysisCleanupLease(release, [path]);
+        scope?.retain({ kind: "lease", resource: path, lease });
+        throw new ArtifactReaderFailure(
+          "io",
+          "capinfos descriptor close denied",
+          {
+            cleanup: { reason: "controlled close denial", resources: [path] },
+            cleanupLeases: [lease],
+          },
+        );
+      },
+    });
+    const request = async () => {
+      if (entry === "availability") return provider.inspectAvailability();
+      const result = await provider.execute({
+        operation: "inspect_pcap_client",
+        input: {},
+      });
+      if (!result.ok) throw result.error;
+      return result.value;
+    };
+    try {
+      const result = await request().then(
+        () => {
+          throw new Error("expected retained capinfos cleanup");
+        },
+        (error: unknown) => error,
+      );
+      expect(result).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: [capinfosPath],
+        cleanupPrimary: { message: expect.stringContaining(missing) },
+      });
+      allowClose = true;
+      await provider.close();
+      expect(release).toHaveBeenCalled();
+      expect(result).toMatchObject({
+        cleanupIncomplete: false,
+        cleanupResources: [],
+      });
+    } finally {
+      allowClose = true;
+      await provider.close();
+    }
+  },
+);
+
+it.skipIf(!hasNativeBound)(
+  "keeps cleanupIncomplete true when snapshot closes before a failed primary cleanup releases",
+  async () => {
+    const directory = await createTestTempDirectory(
+      "rea-pcap-primary-cleanup-",
+    );
+    const capturePath = join(directory, "sample.pcap");
+    await writeFile(capturePath, Buffer.from("pcap-fixture-bytes"));
+    const resolvedCapinfos = await realpath(capinfosStub);
+    let capinfosReads = 0;
+    let blockPrimaryRelease = true;
+    let primaryLeaseRetained = false;
+
+    const provider = new PcapProvider({
+      environment: {
+        REA_TSHARK_COMMAND: tsharkStub,
+        REA_CAPINFOS_COMMAND: capinfosStub,
+      },
+      artifactReader: async (path, maximumBytes, signal, kind, scope) => {
+        if ((await realpath(path)) === resolvedCapinfos) {
+          capinfosReads += 1;
+          if (capinfosReads === 5) {
+            const lease = new AnalysisCleanupLease(async () => {
+              if (blockPrimaryRelease)
+                throw new Error("controlled tool descriptor close failure");
+            }, [path]);
+            scope?.retain({
+              kind: "lease",
+              resource: path,
+              lease,
+            });
+            primaryLeaseRetained = true;
+            throw new ArtifactReaderFailure(
+              "io",
+              "Controlled descriptor close failure after reading capinfos",
+              {
+                cleanup: {
+                  reason: "Controlled descriptor close failure",
+                  resources: [path],
+                },
+                cleanupLeases: [lease],
+                cause: new Error("controlled primary EIO"),
+              },
+            );
+          }
+        }
+        return readStableArtifact(path, maximumBytes, signal, kind, scope);
+      },
+    });
+
+    const originalClose = PcapSnapshot.prototype.close;
+    let failSnapshotClose = true;
+    const closeSpy = vi
+      .spyOn(PcapSnapshot.prototype, "close")
+      .mockImplementation(async function (this: PcapSnapshot) {
+        if (failSnapshotClose) {
+          failSnapshotClose = false;
+          throw new Error("controlled snapshot close failure");
+        }
+        return originalClose.call(this);
+      });
+
+    try {
+      const result = await provider.execute({
+        operation: "inspect_pcap_capture",
+        input: { path: capturePath },
+      });
+      expect(primaryLeaseRetained).toBe(true);
+      expect(failSnapshotClose).toBe(false);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.cleanupIncomplete).toBe(true);
+
+      // Releasing only the snapshot leaves the primary cleanup failure open.
+      // oxlint-disable-next-line vitest/require-to-throw-message -- needs a native capture bound to observe the refusal; the cleanup facts below are the asserted ones.
+      await expect(provider.close()).rejects.toThrow();
+      expect(result.error.cleanupResources).toEqual([resolvedCapinfos]);
+      expect(result.error.cleanupIncomplete).toBe(true);
+
+      blockPrimaryRelease = false;
+      await expect(provider.close()).resolves.toBeUndefined();
+      expect(result.error.cleanupIncomplete).toBe(false);
+    } finally {
+      blockPrimaryRelease = false;
+      failSnapshotClose = false;
+      closeSpy.mockRestore();
+      await provider.close();
+    }
   },
 );

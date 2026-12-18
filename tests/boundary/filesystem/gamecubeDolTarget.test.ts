@@ -14,7 +14,7 @@ describe("gamecube-dol admission", () => {
     await writeFile(join(directory, "game.dol"), bytes);
     const target = await parseBinaryTarget("game.dol", {
       cwd: directory,
-      formatHint: "gamecube-dol",
+      loadSelection: { format: "gamecube-dol" },
     });
     expect(target).toMatchObject({
       ok: true,
@@ -38,8 +38,7 @@ describe("gamecube-dol admission", () => {
     await writeFile(join(directory, "game.dol"), buildGamecubeDol());
     const target = await parseBinaryTarget("game.dol", {
       cwd: directory,
-      formatHint: "gamecube-dol",
-      architecture: "x86",
+      loadSelection: { format: "gamecube-dol", architecture: "x86" },
     });
     expect(target.ok).toBe(false);
     if (!target.ok)
@@ -53,8 +52,7 @@ describe("gamecube-dol admission", () => {
     await writeFile(join(directory, "game.dol"), buildGamecubeDol());
     const target = await parseBinaryTarget("game.dol", {
       cwd: directory,
-      formatHint: "gamecube-dol",
-      entryPoint: "0x80003104",
+      loadSelection: { format: "gamecube-dol", entryPoint: "0x80003104" },
     });
     expect(target.ok).toBe(false);
     if (!target.ok)
@@ -68,7 +66,7 @@ describe("gamecube-dol admission", () => {
     await writeFile(join(directory, "bad.dol"), Buffer.alloc(0x100));
     const target = await parseBinaryTarget("bad.dol", {
       cwd: directory,
-      formatHint: "gamecube-dol",
+      loadSelection: { format: "gamecube-dol" },
     });
     expect(target.ok).toBe(false);
     if (!target.ok)
@@ -81,15 +79,13 @@ describe("gamecube-dol admission", () => {
   });
 
   it("refuses a large selected file with an invalid header after reading only the header", async () => {
-    // Sparse: the 2 GiB length is a metadata extension, so no real disk is used.
-    // A whole-file read would allocate the full length before the header check.
     const directory = await createTestTempDirectory("rea-dol-sparse-");
     const path = join(directory, "huge.dol");
     await writeFile(path, Buffer.alloc(0x100));
     await truncate(path, 2 * 1024 ** 3);
     const target = await parseBinaryTarget("huge.dol", {
       cwd: directory,
-      formatHint: "gamecube-dol",
+      loadSelection: { format: "gamecube-dol" },
     });
     expect(target.ok).toBe(false);
     if (!target.ok)
@@ -107,6 +103,9 @@ describe("gamecube-dol admission", () => {
     const directory = await createTestTempDirectory("rea-dol-detect-");
     await writeFile(join(directory, "game.dol"), buildGamecubeDol());
     const target = await parseBinaryTarget("game.dol", { cwd: directory });
-    if (target.ok) expect(target.value.format).not.toBe("gamecube-dol");
+    expect(target).toMatchObject({
+      ok: false,
+      error: { reason: "unsupported binary format" },
+    });
   });
 });

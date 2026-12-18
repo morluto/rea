@@ -1,4 +1,5 @@
-/** Derive public support facts from one audited, stable release number. */
+import type { FirmwareOperation } from "../../domain/firmware/firmwareAnalysis.js";
+
 const defineToolRequirement = (release: {
   readonly name: string;
   readonly commandEnvironment: string;
@@ -19,7 +20,6 @@ const defineToolRequirement = (release: {
   } as const;
 };
 
-/** Audited report compatibility; installed tool identity is observed separately. */
 export const FIRMWARE_TOOL_REQUIREMENTS = {
   binwalk: defineToolRequirement({
     name: "Binwalk",
@@ -37,5 +37,9 @@ export const FIRMWARE_TOOL_REQUIREMENTS = {
   }),
 } as const;
 
-/** Caller-supplied firmware engine selected by the operation. */
 export type FirmwareEngineName = keyof typeof FIRMWARE_TOOL_REQUIREMENTS;
+
+export const FIRMWARE_OPERATION_ENGINES = {
+  inspect_firmware_regions: "binwalk",
+  extract_firmware: "unblob",
+} as const satisfies Readonly<Record<FirmwareOperation, FirmwareEngineName>>;

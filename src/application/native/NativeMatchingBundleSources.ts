@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { readImmutableEvidence } from "../../domain/evidenceValidation.js";
@@ -30,12 +30,9 @@ const reference = (evidence_id: string) => ({
   kind: "retained-evidence" as const,
   evidence_id,
 });
-// IDs and links have authenticated ASCII digest syntax. Own these short strings
-// independently of the discarded bundle's potentially large JSON backing store.
 const ownId = (value: string): string =>
   Buffer.from(value, "ascii").toString("ascii");
 
-/** IDs bind semantic payloads; subjects add the display metadata IDs intentionally omit. */
 const recordSnapshot = async (
   bundle: EvidenceBundle,
   admission: NativeMatchingAdmission,
@@ -50,7 +47,6 @@ const recordSnapshot = async (
   return hash.digest("hex");
 };
 
-/** Index only graph metadata; keep at most the last whole bundle between passes. */
 export const loadNativeMatchingBundleSources = async ({
   input,
   paths,
@@ -124,18 +120,15 @@ export const loadNativeMatchingBundleSources = async ({
   }
   const needed = new Set<string>(rootIds),
     files = new Set<number>();
-  // Set iteration includes newly discovered nodes. Shared ancestors and cycles
-  // are visited once, independent of source-file and record ordering.
   for (const id of needed) {
     await admission.checkpoint(128);
     const entry = index.get(id);
     if (entry === undefined)
-      throw new EvidenceReferenceError(
-        id,
-        "missing",
-        "Complete Evidence closure in the supplied bundles or inline inputs",
-        null,
-      );
+      throw new EvidenceReferenceError(id, "missing", {
+        expected:
+          "Complete Evidence closure in the supplied bundles or inline inputs",
+        actual: null,
+      });
     if (entry.file >= 0) files.add(entry.file);
     for (const linked of entry.links) needed.add(linked);
   }

@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   selectObjcClassCandidates,
+  selectObjcImageClasses,
   projectObjcClassCandidates,
 } from "./symbolAnalysis.js";
+import { objcClassSchema } from "./native/objcSwiftMetadata.js";
 
 const completeCoverage = { status: "complete" as const, reason: null };
+const noImageClasses = {
+  coverage: { status: "not_applicable" as const, reason: null },
+  classes: [],
+  addresses: "file_declared" as const,
+};
 const classImport = {
   requested_address: "0x1000",
   symbol: "_OBJC_CLASS_$_Document",
@@ -17,15 +24,6 @@ const classImport = {
 };
 
 describe("Objective-C class label discovery", () => {
-  it("does not reinterpret a provider-specific label without an owner tag", () => {
-    expect(
-      selectObjcClassCandidates(
-        [{ address: "0x1", name: "__objc_class_HuntRoot_class" }],
-        "Hunt",
-      ),
-    ).toEqual([]);
-  });
-
   it("uses provider-tagged stripped class labels and filters their exact text", () => {
     const labels = [
       "__objc_class_HuntRoot_class",
@@ -47,23 +45,45 @@ describe("Objective-C class label discovery", () => {
         : {}),
     }));
 
-    expect(selectObjcClassCandidates(names, "Hunt")).toEqual(names.slice(0, 6));
-    expect(
-      selectObjcClassCandidates(names, "__objc_class_HuntRoot_class"),
-    ).toEqual([names[0]]);
+    const [root, ...siblings] = names;
+    const sameName = { ...root!, address: "0x40", name: labels[0]! };
+    const unowned = { address: "0x41", name: labels[0]! };
+    const inventory = [root!, unowned, sameName, root!, ...siblings];
+    expect(selectObjcClassCandidates(inventory, "Hunt")).toEqual([
+      root,
+      sameName,
+      ...siblings.slice(0, 5),
+    ]);
+    expect(selectObjcClassCandidates(inventory, labels[0]!)).toEqual([
+      root,
+      sameName,
+    ]);
   });
 
-  it("coalesces only selected rows whose own addresses prove the same import", () => {
+  it("keeps group order while selecting the first proven canonical row", () => {
     const alias = { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" };
-    const canonical = { address: "0x1000", name: "OBJC_CLASS_$_Document" };
-    const unrelated = { address: "0x2000", name: "OBJC_CLASS_$_Document" };
+    const plain = { address: "0x2000", name: "OBJC_CLASS_$_Document" };
+    const canonical = { address: "0x1008", name: "OBJC_CLASS_$_Document" };
+    const laterCanonical = { ...canonical, address: "0x1010" };
+    const canonicalImport = {
+      ...classImport,
+      requested_address: canonical.address,
+    };
     const scan = {
-      bindings: [classImport],
+      bindings: [
+        canonicalImport,
+        classImport,
+        { ...classImport, requested_address: laterCanonical.address },
+        canonicalImport,
+      ],
       coverage: completeCoverage,
     };
-
     expect(
-      projectObjcClassCandidates([alias, canonical, unrelated], scan),
+      projectObjcClassCandidates(
+        [alias, plain, canonical, laterCanonical],
+        scan,
+        noImageClasses,
+      ),
     ).toEqual({
       count: 2,
       classes: [
@@ -76,107 +96,62 @@ describe("Objective-C class label discovery", () => {
             library: classImport.library,
             weak: false,
             addend: "0",
-            slot_addresses: ["0x1000"],
+            slot_addresses: [
+              canonical.address,
+              alias.address,
+              laterCanonical.address,
+            ],
           },
         },
-        unrelated,
+        plain,
       ],
       identity_coverage: completeCoverage,
+      class_list_coverage: noImageClasses.coverage,
     });
-  });
 
-  it("does not join same-name rows without exact slot evidence", () => {
-    const alias = { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" };
-    const canonical = { address: "0x2000", name: "OBJC_CLASS_$_Document" };
+    const secondAlias = { ...canonical, name: "OBJC_CLASS_$_Document$ptr" };
     expect(
-      projectObjcClassCandidates([alias, canonical], {
-        bindings: [classImport],
-        coverage: completeCoverage,
-      }),
-    ).toMatchObject({ count: 2, classes: [alias, canonical] });
+      projectObjcClassCandidates(
+        [alias, secondAlias],
+        { ...scan, bindings: [canonicalImport, classImport] },
+        noImageClasses,
+      ),
+    ).toMatchObject({ count: 1, classes: [alias] });
   });
+});
 
-  it("keeps rows separate when equal symbols have different bind identities", () => {
-    const rows = [
-      { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-      { address: "0x2000", name: "OBJC_CLASS_$_Document$GOT" },
-    ];
-    expect(
-      projectObjcClassCandidates(rows, {
+it.each([
+  ["library_ordinal", -1, -2],
+  ["binding_source", "bind", "weak"],
+] as const)("keeps equal symbols separate across %s", (field, left, right) => {
+  const rows = [
+    { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+    { address: "0x2000", name: "OBJC_CLASS_$_Document$GOT" },
+  ];
+  const binding = { ...classImport, library_ordinal: 0, library: null };
+  expect(
+    projectObjcClassCandidates(
+      rows,
+      {
         bindings: [
-          classImport,
-          {
-            ...classImport,
-            requested_address: "0x2000",
-            library: "/other/framework.dylib",
-          },
+          { ...binding, [field]: left },
+          { ...binding, [field]: right, requested_address: "0x2000" },
         ],
         coverage: completeCoverage,
-      }),
-    ).toMatchObject({ count: 2, classes: rows });
-  });
-
-  it("deduplicates exact class labels while keeping distinct addresses", () => {
-    const rows = [
-      { address: "0x1000", name: "OBJC_CLASS_$_Document" },
-      { address: "0x1000", name: "OBJC_CLASS_$_Document" },
-      { address: "0x2000", name: "OBJC_CLASS_$_Document" },
-    ];
-    expect(selectObjcClassCandidates(rows, "")).toEqual([rows[0], rows[2]]);
-  });
-});
-
-it("keeps equal symbols separate when only their lookup ordinals differ", () => {
-  const rows = [
-    { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-    { address: "0x2000", name: "OBJC_CLASS_$_Document$GOT" },
-  ];
-  expect(
-    projectObjcClassCandidates(rows, {
-      bindings: [
-        { ...classImport, library_ordinal: -1, library: null },
-        {
-          ...classImport,
-          requested_address: "0x2000",
-          library_ordinal: -2,
-          library: null,
-        },
-      ],
-      coverage: completeCoverage,
-    }),
+      },
+      noImageClasses,
+    ),
   ).toMatchObject({
     count: 2,
     classes: [
-      { ...rows[0], binding_identity: { library_ordinal: -1 } },
-      { ...rows[1], binding_identity: { library_ordinal: -2 } },
-    ],
-  });
-});
-
-it("keeps regular self-scope and weak rebinding records separate", () => {
-  const rows = [
-    { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-    { address: "0x2000", name: "OBJC_CLASS_$_Document$GOT" },
-  ];
-  expect(
-    projectObjcClassCandidates(rows, {
-      bindings: [
-        { ...classImport, library_ordinal: 0, library: null },
-        {
-          ...classImport,
-          requested_address: "0x2000",
-          binding_source: "weak",
-          library_ordinal: 0,
-          library: null,
-        },
-      ],
-      coverage: completeCoverage,
-    }),
-  ).toMatchObject({
-    count: 2,
-    classes: [
-      { ...rows[0], binding_identity: { binding_source: "bind" } },
-      { ...rows[1], binding_identity: { binding_source: "weak" } },
+      {
+        ...rows[0],
+        binding_identity: { [field]: left, slot_addresses: ["0x1000"] },
+      },
+      {
+        ...rows[1],
+        binding_identity: { [field]: right, slot_addresses: ["0x2000"] },
+      },
     ],
   });
 });
@@ -193,4 +168,41 @@ it("excludes pointer and string labels that only contain a class marker", () => 
   expect(result).toEqual([
     { address: "0x3", name: "AppKit::_OBJC_CLASS_$_NSAlert" },
   ]);
+});
+
+it("lists no image class whose class-list slot is unresolved", () => {
+  const imageClass = (
+    name: string,
+    address: string,
+    membership: "established" | "unresolved",
+  ) =>
+    objcClassSchema.parse({
+      name,
+      super_class: null,
+      is_meta_class: false,
+      is_root_class: true,
+      ivar_count: 0,
+      instance_size: 0,
+      location: { address, file_offset: 0 },
+      list_membership: membership,
+      decode: { status: "decoded", reason: null },
+      evidence: [
+        {
+          kind: "binary_metadata",
+          description: "Objective-C class and class_ro_t records",
+          location: { address, file_offset: 0 },
+          artifact_path: "/fixture",
+          artifact_sha256: "0".repeat(64),
+        },
+      ],
+    });
+  expect(
+    selectObjcImageClasses(
+      [
+        imageClass("Listed", "0x2000", "established"),
+        imageClass("Unestablished", "0x3000", "unresolved"),
+      ],
+      "",
+    ),
+  ).toEqual([{ address: "0x2000", name: "Listed" }]);
 });

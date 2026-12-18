@@ -1,11 +1,10 @@
+import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { expect, it as test, vi } from "vitest";
-import {
-  firmwareFixture,
-  assertFirmwareCleanup,
-} from "../../fixtures/firmware/provider.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { firmwareFixture } from "../../fixtures/firmware/provider.js";
 import { firmwareResultSchemas } from "../../../src/domain/firmware/firmwareAnalysis.js";
 import { FirmwareAnalysisService } from "../../../src/application/firmware/FirmwareAnalysisService.js";
 import { FIRMWARE_LIMITS } from "../../../src/firmware/FirmwareRelease.js";
@@ -14,12 +13,10 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { SafeOutputTree } from "../../../src/artifacts/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/artifacts/SafeOutputTreeCreationFailure.js";
+import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
+import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 
-// Assert recovery behavior through the public reference table, while keeping
-// row identity expectations independent of the instruction's digest.
-const gapsWithContinuations = (
+const stageGapsWithContinuations = (
   result: ReturnType<typeof firmwareResultSchemas.extract_firmware.parse>,
 ) => {
   const instructions = new Map(
@@ -28,13 +25,21 @@ const gapsWithContinuations = (
       instruction,
     ]),
   );
-  return result.extraction_gaps.map(({ continuation_id, ...gap }) => {
-    const instruction = instructions.get(continuation_id);
-    if (instruction === undefined)
-      throw new Error("Missing recovery instruction");
-    return { ...gap, continuation: instruction };
-  });
+  return result.extraction_gaps
+    .filter(({ kind }) => kind !== "unclassified-range")
+    .map(({ continuation_id, ...gap }) => {
+      const instruction = instructions.get(continuation_id);
+      if (instruction === undefined)
+        throw new Error("Missing recovery instruction");
+      return { ...gap, continuation: instruction };
+    });
 };
+
+const extractFixture = (fixture: Awaited<ReturnType<typeof firmwareFixture>>) =>
+  fixture.service.execute("extract_firmware", {
+    path: fixture.path,
+    output_directory: fixture.output,
+  });
 
 const directoryCloseFailure = vi.hoisted(() => ({
   mode: "off" as "off" | "transient" | "persistent",
@@ -90,7 +95,7 @@ it("keeps cleanup-failure state local to the selected factory instance", async (
     path: healthy.path,
   });
   expect(result.ok).toBe(true);
-  await assertFirmwareCleanup(healthy.launches);
+  await expectProviderLaunchCleanup(healthy.launches);
 });
 
 it("binds region observations to exact bytes and preserves provider-reported uncertainty", async () => {
@@ -113,7 +118,7 @@ it("binds region observations to exact bytes and preserves provider-reported unc
     size_basis: "provider_reported_validation_unknown",
   });
   expect(result.value.subject?.local_path).toBe(fixture.path);
-  expect(result.value.subject?.format).toBe("file");
+  expect(fileIdentity(result.value.subject).format).toBe("file");
   expect(result.value.raw_result).toMatchObject({
     report: [{ Analysis: { file_map: [{ id: "hit" }] } }],
   });
@@ -124,7 +129,7 @@ it("binds region observations to exact bytes and preserves provider-reported unc
       "1",
     ]),
   );
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it.each(["wrong-input", "bounds"])(
@@ -138,7 +143,7 @@ it.each(["wrong-input", "bounds"])(
       ok: false,
       error: { _tag: "AnalysisOutputError" },
     });
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -159,6 +164,22 @@ it("extracts a selected interval with verified file identity and parent-byte lin
     executable_path: fixture.commands.unblob,
   });
   expect(normalized.selection).toMatchObject({ offset: 2, length: 4 });
+  const unclassified = normalized.extraction_gaps.filter(
+    ({ kind }) => kind === "unclassified-range",
+  );
+  expect(unclassified).toEqual([
+    expect.objectContaining({
+      input_path: "$output/rootfs/config",
+      range: { offset: 0, length: 14 },
+      root_file_range: null,
+    }),
+  ]);
+  expect(
+    normalized.extraction_continuations.find(
+      ({ id }) => id === unclassified[0]?.continuation_id,
+    )?.instruction,
+  ).toContain("published child");
+
   expect(normalized.files[0]).toMatchObject({
     relative_path: "rootfs/config",
     size: 14,
@@ -182,7 +203,7 @@ it("extracts a selected interval with verified file identity and parent-byte lin
     expect.arrayContaining(["--process-num", "1", "--randomness-depth", "0"]),
   );
   expect(fixture.launches[1]?.args).not.toContain("--no-sandbox");
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("retains a setup-failed publication tree for provider cleanup retry", async () => {
@@ -316,40 +337,32 @@ it("retains the complete firmware result when published output cleanup stays unc
 
 it("shares recovery prose across distinct unknown chunk identities", async () => {
   const fixture = await firmwareFixture("many-unknown");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(normalized.extraction_gaps).toHaveLength(1000);
-  expect(
-    new Set(normalized.extraction_gaps.map(({ provider_id }) => provider_id))
-      .size,
-  ).toBe(1000);
-  expect(normalized.extraction_continuations).toHaveLength(1);
-  const [instruction] = normalized.extraction_continuations;
+  const gaps = normalized.extraction_gaps.filter(
+    ({ kind }) => kind === "unknown-chunk-handler",
+  );
+  expect(gaps).toHaveLength(1000);
+  expect(new Set(gaps.map(({ provider_id }) => provider_id)).size).toBe(1000);
+  const ids = new Set(gaps.map(({ continuation_id }) => continuation_id));
+  expect(ids.size).toBe(1);
+  const instruction = normalized.extraction_continuations.find(({ id }) =>
+    ids.has(id),
+  );
   expect(instruction?.instruction).toContain("inspect_firmware_regions");
-  expect(
-    normalized.extraction_gaps.every(
-      (gap) => gap.continuation_id === instruction?.id,
-    ),
-  ).toBe(true);
 });
 
 it("retains a task dependency failure when the producer names no executable", async () => {
   const fixture = await firmwareFixture("unnamed-dependency");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(gapsWithContinuations(normalized)).toEqual([
+  expect(stageGapsWithContinuations(normalized)).toEqual([
     {
       kind: "missing-extractor-dependency",
       input_path: "$input",
@@ -366,15 +379,12 @@ it("retains a task dependency failure when the producer names no executable", as
 
 it("preserves an unnamed dependency failure on its owning chunk", async () => {
   const fixture = await firmwareFixture("unnamed-chunk-dependency");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(gapsWithContinuations(normalized)).toEqual([
+  expect(stageGapsWithContinuations(normalized)).toEqual([
     {
       kind: "missing-extractor-dependency",
       input_path: "$input",
@@ -391,15 +401,12 @@ it("preserves an unnamed dependency failure on its owning chunk", async () => {
 
 it("routes a nested unknown chunk through its published child", async () => {
   const fixture = await firmwareFixture("nested-unknown");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(gapsWithContinuations(normalized)).toEqual(
+  expect(stageGapsWithContinuations(normalized)).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         kind: "unknown-chunk-handler",
@@ -413,10 +420,10 @@ it("routes a nested unknown chunk through its published child", async () => {
       }),
     ]),
   );
-  expect(gapsWithContinuations(normalized)[0]?.continuation).toContain(
+  expect(stageGapsWithContinuations(normalized)[0]?.continuation).toContain(
     "only if Binwalk is configured with REA_BINWALK_COMMAND",
   );
-  expect(gapsWithContinuations(normalized)[0]?.continuation).toContain(
+  expect(stageGapsWithContinuations(normalized)[0]?.continuation).toContain(
     "unavailable without configured Binwalk",
   );
 });
@@ -432,7 +439,7 @@ it("retains every eligible child in a maximum-depth continuation", async () => {
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  const gap = gapsWithContinuations(normalized).find(
+  const gap = stageGapsWithContinuations(normalized).find(
     ({ kind, input_path }) =>
       kind === "depth-limited" && input_path === "$output/rootfs/config",
   );
@@ -446,15 +453,12 @@ it("retains every eligible child in a maximum-depth continuation", async () => {
 
 it("withholds the nested rerun advice when the published child exceeds the input limit", async () => {
   const fixture = await firmwareFixture("nested-unknown-oversized");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(gapsWithContinuations(normalized)).toEqual([
+  expect(stageGapsWithContinuations(normalized)).toEqual([
     {
       kind: "unknown-chunk-handler",
       input_path: "$output/rootfs/config",
@@ -489,7 +493,7 @@ it.each([
     );
     expect(normalized.depth_limited_paths.length).toBeGreaterThan(0);
     expect(
-      gapsWithContinuations(normalized).filter(
+      stageGapsWithContinuations(normalized).filter(
         (gap) => gap.kind === "depth-limited",
       ),
     ).toEqual(
@@ -505,15 +509,12 @@ it.each([
 
 it("reports a failed multi-file stage as an extractor-failure gap", async () => {
   const fixture = await firmwareFixture("multi-file-failure");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(gapsWithContinuations(normalized)).toEqual(
+  expect(stageGapsWithContinuations(normalized)).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         kind: "extractor-failure",
@@ -531,15 +532,12 @@ it.each(["task-error", "task-warning"])(
   "preserves standalone diagnostic recovery without inventing stage ownership: %s",
   async (mode) => {
     const fixture = await firmwareFixture(mode);
-    const result = await fixture.service.execute("extract_firmware", {
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await extractFixture(fixture);
     if (!result.ok) throw result.error;
     const normalized = firmwareResultSchemas.extract_firmware.parse(
       result.value.normalized_result,
     );
-    const failures = gapsWithContinuations(normalized).filter(
+    const failures = stageGapsWithContinuations(normalized).filter(
       (gap) => gap.kind === "extractor-failure",
     );
     expect(normalized.diagnostics).toContainEqual(
@@ -566,21 +564,18 @@ it.each(["task-error", "task-warning"])(
         }),
       ]);
     } else expect(failures).toEqual([]);
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
 it("retains independent failures beside dependencies at each extraction owner", async () => {
   const fixture = await firmwareFixture("mixed-failures");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  const gaps = gapsWithContinuations(normalized);
+  const gaps = stageGapsWithContinuations(normalized);
   expect(gaps).toHaveLength(4);
   for (const provider_id of ["gzip-id", "mixed-id"]) {
     const owned = gaps.filter((gap) => gap.provider_id === provider_id);
@@ -596,20 +591,17 @@ it("retains independent failures beside dependencies at each extraction owner", 
     }
   }
   expect(normalized.chunks[0]?.extraction_failed).toBe(true);
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("carries the owning multi-file stage on a task-level dependency gap", async () => {
   const fixture = await firmwareFixture("multi-file-dependency");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
   );
-  expect(gapsWithContinuations(normalized)).toEqual([
+  expect(stageGapsWithContinuations(normalized)).toEqual([
     {
       kind: "missing-extractor-dependency",
       input_path: "$input",
@@ -634,8 +626,6 @@ const injectPublishedDirectoryCloseFailure = (persistent: boolean) => {
     .spyOn(SafeOutputTree.prototype, "commit")
     .mockImplementation(async function (this: SafeOutputTree) {
       directoryCloseFailure.mode = persistent ? "persistent" : "transient";
-      // Only the parent descriptor closes after the publication cutoff. A
-      // child/root close failure aborts sync before output becomes published.
       directoryCloseFailure.parent = dirname(this.outputRoot);
       await commit.call(this);
     });
@@ -653,10 +643,7 @@ it.each(["depth", "dependency", "link"])(
   "reports partial extraction for %s without losing inline results",
   async (mode) => {
     const fixture = await firmwareFixture(mode);
-    const result = await fixture.service.execute("extract_firmware", {
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await extractFixture(fixture);
     if (!result.ok) throw result.error;
     const normalized = firmwareResultSchemas.extract_firmware.parse(
       result.value.normalized_result,
@@ -666,7 +653,7 @@ it.each(["depth", "dependency", "link"])(
     if (mode === "depth")
       expect(normalized.depth_limited_paths).toEqual(["$output/rootfs/config"]);
     if (mode === "depth")
-      expect(gapsWithContinuations(normalized)).toEqual([
+      expect(stageGapsWithContinuations(normalized)).toEqual([
         {
           kind: "depth-limited",
           input_path: "$output/rootfs/config",
@@ -695,7 +682,7 @@ it.each(["depth", "dependency", "link"])(
         },
       ]);
     if (mode === "dependency")
-      expect(gapsWithContinuations(normalized)).toEqual([
+      expect(stageGapsWithContinuations(normalized)).toEqual([
         {
           kind: "missing-extractor-dependency",
           input_path: "$input",
@@ -720,9 +707,10 @@ it.each(["depth", "dependency", "link"])(
           relative_path: "escape",
           kind: "symlink",
           link_target: "/etc/passwd",
+          link_target_hex: Buffer.from("/etc/passwd", "utf8").toString("hex"),
         },
       ]);
-      expect(gapsWithContinuations(normalized)).toEqual([
+      expect(stageGapsWithContinuations(normalized)).toEqual([
         {
           kind: "unpublished-entry",
           input_path: "$output/escape",
@@ -739,16 +727,13 @@ it.each(["depth", "dependency", "link"])(
         code: "ENOENT",
       });
     }
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
 it("distinguishes a real output file named $input from the selected original", async () => {
   const fixture = await firmwareFixture("reserved-name");
-  const outcome = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const outcome = await extractFixture(fixture);
   if (!outcome.ok) throw outcome.error;
   const result = firmwareResultSchemas.extract_firmware.parse(
     outcome.value.normalized_result,
@@ -761,7 +746,7 @@ it("distinguishes a real output file named $input from the selected original", a
   expect(await readFile(`${fixture.output}/$input`, "utf8")).toBe(
     "firmware=true\n",
   );
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it.each(["hash", "malformed", "budget", "missing-file"])(
@@ -777,7 +762,7 @@ it.each(["hash", "malformed", "budget", "missing-file"])(
     await expect(access(fixture.output)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -785,10 +770,7 @@ it("preserves existing output and rejects invalid intervals before invoking extr
   const fixture = await firmwareFixture();
   await mkdir(fixture.output);
   await writeFile(`${fixture.output}/existing`, "keep");
-  const existing = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const existing = await extractFixture(fixture);
   expect(existing.ok).toBe(false);
   expect(await readFile(`${fixture.output}/existing`, "utf8")).toBe("keep");
   const previous = fixture.launches.length;
@@ -806,15 +788,12 @@ it("preserves existing output and rejects invalid intervals before invoking extr
     details: { issues: [{ path: ["range"], reason: "out_of_range" }] },
   });
   expect(fixture.launches).toHaveLength(previous);
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("retains startup stderr when Unblob exits 1 without a report", async () => {
   const fixture = await firmwareFixture("startup");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (result.ok) throw new Error("Expected startup failure");
   const details = {
     diagnostics: {
@@ -841,7 +820,7 @@ it("retains startup stderr when Unblob exits 1 without a report", async () => {
   await expect(access(fixture.output)).rejects.toMatchObject({
     code: "ENOENT",
   });
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it.each([
@@ -886,7 +865,7 @@ it.each([
       delivery.toCallToolResult(result, toolContract(operation))
         .structuredContent,
     ).toMatchObject({ error });
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -914,7 +893,7 @@ it("cancels an owned active process and permits the next queued operation", asyn
     error: { _tag: "AnalysisCancelledError" },
   });
   expect(fixture.launches).toHaveLength(2);
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("cancels a waiting request promptly while keeping later launches behind the active operation", async () => {
@@ -927,6 +906,9 @@ it("cancels a waiting request promptly while keeping later launches behind the a
   );
   await expect.poll(() => fixture.launches.length).toBe(2);
   const queuedController = new AbortController();
+  queuedController.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const queued = fixture.service.execute(
     "inspect_firmware_regions",
     { path: fixture.path },
@@ -940,7 +922,7 @@ it("cancels a waiting request promptly while keeping later launches behind the a
   expect(fixture.launches).toHaveLength(2);
   activeController.abort();
   expect((await active).ok).toBe(false);
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("retains an uncertain worker's workspace and blocks later launches", async () => {
@@ -969,7 +951,7 @@ it("retains an uncertain worker's workspace and blocks later launches", async ()
   });
   if (!resumed.ok) throw resumed.error;
   expect(resumed.value.subject?.local_path).toBe(fixture.path);
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("accepts another build on the verified release line and reports it", async () => {
@@ -985,7 +967,7 @@ it("accepts another build on the verified release line and reports it", async ()
   expect(result.value.normalized_result).toMatchObject({
     engine: { version: "3.1.2" },
   });
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("names the accepted release line when the banner is another line", async () => {
@@ -1000,7 +982,7 @@ it("names the accepted release line when the banner is another line", async () =
       reason: expect.stringContaining("Binwalk 3.1.x"),
     },
   });
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });
 
 it("rejects absent or unsupported engines without installing anything", async () => {
@@ -1019,5 +1001,5 @@ it("rejects absent or unsupported engines without installing anything", async ()
     ok: false,
     error: { _tag: "AnalysisCapabilityUnavailableError" },
   });
-  await assertFirmwareCleanup(fixture.launches);
+  await expectProviderLaunchCleanup(fixture.launches);
 });

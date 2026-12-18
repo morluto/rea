@@ -2,9 +2,8 @@ import type {
   AnalysisOperation,
   CapabilityDescriptor,
   ProviderIdentity,
-} from "../application/AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 
-/** This version identifies REA's adapter; the Binary Ninja core version is observed per session. */
 export const BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY: ProviderIdentity =
   Object.freeze({
     id: "binary-ninja-headless",
@@ -12,7 +11,6 @@ export const BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY: ProviderIdentity =
     version: "1",
   });
 
-/** Read-only analyst outcomes served by REA's owned headless Binary Ninja bridge. */
 export const BINARY_NINJA_HEADLESS_OPERATIONS = Object.freeze([
   "list_documents",
   "list_procedures",
@@ -36,12 +34,10 @@ const operationSet: ReadonlySet<string> = new Set(
   BINARY_NINJA_HEADLESS_OPERATIONS,
 );
 
-/** Narrow an application operation to this adapter's advertised surface. */
 export const isBinaryNinjaHeadlessOperation = (
   operation: string,
 ): operation is BinaryNinjaHeadlessOperation => operationSet.has(operation);
 
-/** Shared limitations of observations from an owned headless analysis. */
 export const BINARY_NINJA_HEADLESS_LIMITATIONS = Object.freeze([
   "Provider version identifies the REA Binary Ninja headless adapter. The Binary Ninja core version is observed when the owned interpreter starts and is reported in raw results and health output, not committed in the analysis profile.",
   "REA starts an owned headless Binary Ninja Python interpreter with user plugins, repository plugins and user settings disabled, loads the admitted file read-only after verifying its Raw view digest, and waits for default auto-analysis. No Binary Ninja database is created or saved.",
@@ -57,7 +53,6 @@ const STRING_LIMITATION =
 const NAME_LIMITATION =
   "Names match exactly against Binary Ninja short, full and raw symbol names; sub_ default names are reported with default symbol source. Thunk targets are derived only when a thunk has exactly one callee.";
 
-/** Limitation text for one advertised operation, including the shared base. */
 export const binaryNinjaHeadlessLimitationsFor = (
   operation: string,
 ): readonly string[] => {
@@ -112,7 +107,6 @@ export const binaryNinjaHeadlessLimitationsFor = (
   }
 };
 
-/** Advertise live owned-process observations and their effects truthfully. */
 export const binaryNinjaHeadlessCapabilities =
   (): readonly CapabilityDescriptor[] =>
     Object.freeze(
@@ -128,7 +122,6 @@ export const binaryNinjaHeadlessCapabilities =
             launchesProcess: true,
             mayShowUi: false,
             mayAccessNetwork: false,
-            // Binary Ninja maintains its own user directory when it starts.
             mayWriteFilesystem: true,
             changesPermissions: false,
             requiresRoot: false,

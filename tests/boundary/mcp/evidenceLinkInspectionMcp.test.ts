@@ -1,0 +1,764 @@
+import {
+  fileIdentity,
+  fileSubjectDisplay,
+} from "../../fixtures/evidenceSubject.js";
+import {
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterAll, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
+import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import {
+  EVIDENCE_LINK_INSPECTION_LIMIT,
+  evidenceBundleSummarySchema,
+  evidenceLinkInspectionSchema,
+} from "../../../src/domain/evidenceRecordSummary.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const schemaValidation = createMcpSchemaValidation();
+afterAll(() => schemaValidation.clear());
+
+const GHIDRA = { id: "ghidra", name: "Ghidra", version: "12.1.4" };
+const TARGET = {
+  path: "/fixtures/a.macho",
+  format: "mach-o" as const,
+  sha256: "a".repeat(64),
+};
+const record = (operation: string, evidenceLinks: readonly string[] = []) =>
+  createEvidence(TARGET, GHIDRA, {
+    operation,
+    parameters: {},
+    result: { operation },
+    evidenceLinks,
+  });
+
+const source = record("xrefs");
+const leaf = record("procedure_address");
+const middle = record("trace_feature", [source.evidence_id]);
+const top = record("analyze_function_summary", [
+  middle.evidence_id,
+  leaf.evidence_id,
+]);
+const unrelated = record("list_names");
+const PARTIAL = [top, middle, leaf, unrelated];
+
+const expectedMissingSourceRows = () => [
+  {
+    evidence_id: middle.evidence_id,
+    linked_evidence_id: source.evidence_id,
+    status: "missing",
+  },
+];
+
+const connect = async (
+  options: {
+    readonly profile?: "off" | "compact";
+    readonly records?: readonly ReturnType<typeof record>[];
+    readonly maximumResponseBytes?: number;
+  } = {},
+) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Link inspection must not open a provider");
+  });
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "evidence-link-inspection", version: "1" },
+    schemaValidator: schemaValidation,
+    serverOptions: {
+      environment: {
+        ...process.env,
+        REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+        REA_MCP_OUTPUT_SCHEMA_PROFILE: options.profile ?? "compact",
+      },
+      ...(options.maximumResponseBytes === undefined
+        ? {}
+        : { delivery: createToolResultDelivery(options.maximumResponseBytes) }),
+    },
+  });
+  for (const retained of options.records ?? PARTIAL)
+    expect(session.recordEvidence(retained).ok).toBe(true);
+  const { tools } = await client.listTools();
+  const advertised = tools.find(({ name }) => name === "get_evidence_bundle");
+  if (advertised === undefined)
+    throw new Error("get_evidence_bundle advertises no output schema");
+  const reply = (args: Record<string, unknown>) =>
+    client.callTool(
+      { name: "get_evidence_bundle", arguments: args },
+      { toolDefinition: withCanonicalOutputSchema(advertised) },
+    );
+  const inputSchema: Record<string, unknown> = advertised.inputSchema;
+  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+    advertised.name,
+  );
+  const validation = schemaValidation.assertions;
+  expect(validation.validateSchema(inputSchema)).toBe(true);
+  expect(validation.validateSchema(outputSchema)).toBe(true);
+  if (advertised.outputSchema !== undefined)
+    expect(validation.validateSchema(advertised.outputSchema)).toBe(true);
+  expect(
+    validation.validate(inputSchema, {
+      detail: "links",
+      linked_evidence_id: "not-an-evidence-id",
+    }),
+  ).toBe(false);
+  const resultOf = async (args: Record<string, unknown>) => {
+    expect(
+      validation.validate(inputSchema, args),
+      JSON.stringify(validation.errors),
+    ).toBe(true);
+    const result = await reply(args);
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    if (advertised.outputSchema !== undefined)
+      expect(
+        validation.validate(advertised.outputSchema, result.structuredContent),
+        JSON.stringify(validation.errors),
+      ).toBe(true);
+    return z.object({ result: z.unknown() }).parse(result.structuredContent)
+      .result;
+  };
+  const links = async (args: Record<string, unknown> = {}) =>
+    evidenceLinkInspectionSchema.parse(
+      await resultOf({ detail: "links", ...args }),
+    );
+  const summary = async (args: Record<string, unknown> = {}) =>
+    evidenceBundleSummarySchema.parse(
+      await resultOf({ detail: "summary", ...args }),
+    );
+  return { client, session, reply, links, summary };
+};
+
+const exactly = (record_: { readonly evidence_id: string }) => ({
+  filters: { evidence_id: record_.evidence_id },
+});
+
+it.each(["compact"] as const)(
+  "reads direct membership against the whole session, not the selection (%s)",
+  async (profile) => {
+    const { links, summary } = await connect({ profile });
+
+    const selected = await links(exactly(top));
+    expect(selected).toEqual({
+      kind: "evidence-link-inspection",
+      filters: exactly(top).filters,
+      traversal: "direct",
+      link_status: "missing",
+      total_retained_records: 4,
+      matching_records: 1,
+      examined_records: 1,
+      links: { total: 2, retained: 2, missing: 0 },
+      retained_closure: null,
+      offset: 0,
+      limit: EVIDENCE_LINK_INSPECTION_LIMIT,
+      matching_links: 0,
+      next_offset: null,
+      rows: [],
+      limitations: [
+        expect.stringMatching(/missing means absent here.*analysis coverage/u),
+      ],
+    });
+
+    const missing = await links(exactly(middle));
+    expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
+    expect(missing.rows).toEqual(expectedMissingSourceRows());
+    expect(JSON.stringify(missing)).not.toContain("trace_feature");
+
+    expect(await summary()).toMatchObject({
+      matching_records: 4,
+      direct_links: 3,
+      missing_direct_links: 1,
+    });
+    expect(await summary(exactly(top))).toMatchObject({
+      matching_records: 1,
+      direct_links: 2,
+      missing_direct_links: 0,
+    });
+  },
+);
+
+it("reads exact direct links from the current ledger without a snapshot", async () => {
+  const { links, session } = await connect();
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    expect(await links(exactly(source))).toMatchObject({
+      total_retained_records: 4,
+      matching_records: 0,
+      examined_records: 0,
+      rows: [],
+    });
+    expect((await links(exactly(middle))).rows).toEqual(
+      expectedMissingSourceRows(),
+    );
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links(exactly(middle))).toMatchObject({
+      total_retained_records: 5,
+      matching_records: 1,
+      examined_records: 1,
+      links: { total: 1, retained: 1, missing: 0 },
+      rows: [],
+    });
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
+});
+
+it("follows only targets outside the listed roots in an unfiltered closure", async () => {
+  const { client, session, links } = await connect();
+  const membership = vi.spyOn(session, "hasEvidence");
+  const follow = vi.spyOn(session, "evidenceForAnalysis");
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  try {
+    expect(await links(walk)).toMatchObject({
+      matching_records: PARTIAL.length,
+      examined_records: PARTIAL.length,
+      links: { total: 3, retained: 2, missing: 1 },
+      retained_closure: "incomplete",
+    });
+    expect(membership).toHaveBeenCalledWith(source.evidence_id);
+    expect(membership).toHaveBeenCalledWith(middle.evidence_id);
+    expect(follow.mock.calls).toEqual([[source.evidence_id]]);
+
+    expect(session.recordEvidence(source).ok).toBe(true);
+    const full = session.evidenceInspectionRecords();
+    roster.mockReturnValueOnce({ ...full, records: [top] });
+    follow.mockClear();
+    expect(await links(walk)).toMatchObject({
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+    });
+    expect(follow.mock.calls.map(([id]) => id).sort()).toEqual(
+      [middle.evidence_id, leaf.evidence_id, source.evidence_id].sort(),
+    );
+  } finally {
+    roster.mockRestore();
+    follow.mockRestore();
+    membership.mockRestore();
+    await client.close();
+  }
+});
+
+it("follows retained links only when asked and leaves the rest unknown", async () => {
+  const { links } = await connect();
+  const walk = { traversal: "retained-closure" };
+
+  const closure = await links({ ...exactly(top), ...walk });
+  expect(closure).toMatchObject({
+    traversal: "retained-closure",
+    matching_records: 1,
+    examined_records: 3,
+    links: { total: 3, retained: 2, missing: 1 },
+    retained_closure: "incomplete",
+    rows: expectedMissingSourceRows(),
+  });
+
+  expect(await links({ ...exactly(leaf), ...walk })).toMatchObject({
+    examined_records: 1,
+    links: { total: 0, retained: 0, missing: 0 },
+    retained_closure: "complete",
+  });
+
+  expect(
+    await links({ filters: { operation: "absent_operation" }, ...walk }),
+  ).toMatchObject({
+    matching_records: 0,
+    examined_records: 0,
+    links: { total: 0 },
+    retained_closure: null,
+    rows: [],
+  });
+});
+
+it("pages a single-root closure through the ledger lookup", async () => {
+  const records = [
+    unrelated,
+    leaf,
+    top,
+    middle,
+    ...Array.from({ length: 8 }, (_, index) =>
+      record("unrelated_" + String(index)),
+    ),
+  ];
+  const { links, session } = await connect({ records });
+  const walk = { traversal: "retained-closure", link_status: "all" };
+  const broad = await links({ ...walk, filters: { operation: top.operation } });
+  expect(broad.rows).toHaveLength(3);
+  const orderedScan = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    for (const [offset, row] of broad.rows.entries()) {
+      expect(
+        await links({ ...walk, ...exactly(top), offset, limit: 1 }),
+      ).toEqual({
+        ...broad,
+        filters: exactly(top).filters,
+        offset,
+        limit: 1,
+        next_offset: offset + 1 < broad.rows.length ? offset + 1 : null,
+        rows: [row],
+      });
+    }
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links({ ...walk, ...exactly(top) })).toMatchObject({
+      total_retained_records: records.length + 1,
+      matching_records: 1,
+      examined_records: 4,
+      retained_closure: "complete",
+      links: { total: 3, retained: 3, missing: 0 },
+    });
+    expect(orderedScan).not.toHaveBeenCalled();
+  } finally {
+    orderedScan.mockRestore();
+  }
+});
+
+it("pages reconvergent closures from overlapping roots without hiding a missing leaf", async () => {
+  const missing = record("find_strings");
+  const shared = record("get_project_health", [missing.evidence_id]);
+  const left = record("trace_feature", [shared.evidence_id]);
+  const right = record("procedure_address", [shared.evidence_id]);
+  const first = record("analyze_function_summary", [
+    left.evidence_id,
+    right.evidence_id,
+    shared.evidence_id,
+  ]);
+  const second = record("analyze_function_summary", [
+    first.evidence_id,
+    right.evidence_id,
+    shared.evidence_id,
+  ]);
+  const { links } = await connect({
+    records: [second, shared, unrelated, left, first, right],
+  });
+  const expected = [
+    [first, left],
+    [first, right],
+    [first, shared],
+    [second, first],
+    [second, right],
+    [second, shared],
+    [left, shared],
+    [right, shared],
+    [shared, missing],
+  ] as const;
+  const rows = expected
+    .map(([from, to]) => ({
+      evidence_id: from.evidence_id,
+      linked_evidence_id: to.evidence_id,
+      status: to === missing ? ("missing" as const) : ("retained" as const),
+    }))
+    .sort((a, b) => {
+      const leftKey = `${a.evidence_id}>${a.linked_evidence_id}`;
+      const rightKey = `${b.evidence_id}>${b.linked_evidence_id}`;
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    });
+  const selection = {
+    filters: { operation: "analyze_function_summary" },
+    traversal: "retained-closure",
+    link_status: "all",
+  } as const;
+  for (const offset of [0, 2, 4, 6, 8]) {
+    expect(await links({ ...selection, offset, limit: 2 })).toMatchObject({
+      total_retained_records: 6,
+      matching_records: 2,
+      examined_records: 5,
+      links: { total: 9, retained: 8, missing: 1 },
+      retained_closure: "incomplete",
+      matching_links: 9,
+      next_offset: offset < 8 ? offset + 2 : null,
+      rows: rows.slice(offset, offset + 2),
+    });
+  }
+  expect(
+    await links({
+      ...selection,
+      linked_evidence_id: shared.evidence_id,
+      link_status: "retained",
+    }),
+  ).toMatchObject({
+    links: { total: 4, retained: 4, missing: 0 },
+    retained_closure: "incomplete",
+    matching_links: 4,
+    rows: rows.filter((row) => row.linked_evidence_id === shared.evidence_id),
+  });
+});
+
+it("counts a repeated link once in every delivery", async () => {
+  const repeated = record("trace_feature", [
+    source.evidence_id,
+    source.evidence_id,
+  ]);
+  const { links, summary } = await connect({ records: [repeated] });
+  expect(await summary()).toMatchObject({
+    direct_links: 1,
+    missing_direct_links: 1,
+  });
+  const inspected = await links();
+  expect(inspected.links).toEqual({ total: 1, retained: 0, missing: 1 });
+  expect(inspected.rows).toHaveLength(1);
+});
+
+it("pages selected link rows in a stable order without skips or duplicates", async () => {
+  const { links } = await connect();
+  const everything = await links({ link_status: "all" });
+  expect(everything).toMatchObject({
+    link_status: "all",
+    links: { total: 3, retained: 2, missing: 1 },
+    matching_links: 3,
+    next_offset: null,
+  });
+  const key = ({
+    evidence_id: id,
+    linked_evidence_id: link,
+  }: (typeof everything.rows)[number]) => `${id}>${link}`;
+  const order = everything.rows.map(key);
+  expect(order).toEqual(
+    [...order].sort((left, right) => (left < right ? -1 : 1)),
+  );
+
+  const paged: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page: z.output<typeof evidenceLinkInspectionSchema> = await links({
+      link_status: "all",
+      offset,
+      limit: 1,
+    });
+    expect(page.rows).toHaveLength(1);
+    expect(page.links.total).toBe(3);
+    paged.push(...page.rows.map(key));
+    offset = page.next_offset;
+  }
+  expect(paged).toEqual(order);
+
+  const retainedOnly = await links({ link_status: "retained" });
+  expect(retainedOnly.matching_links).toBe(2);
+  expect(retainedOnly.rows.every(({ status }) => status === "retained")).toBe(
+    true,
+  );
+  expect(await links({ link_status: "all", offset: 9 })).toMatchObject({
+    matching_links: 3,
+    next_offset: null,
+    rows: [],
+  });
+});
+
+it("reports the source a composed workflow refuses, and clears it on import", async () => {
+  const dossier = FUNCTION_COMPARISON_EXAMPLE.left;
+  const health = record("get_project_health");
+  const linked = createEvidence(
+    {
+      path: fileSubjectDisplay(dossier.subject).local_path,
+      sha256: fileIdentity(dossier.subject).sha256,
+      format: fileIdentity(dossier.subject).format,
+    },
+    dossier.provider,
+    {
+      operation: dossier.operation,
+      parameters: dossier.parameters,
+      result: dossier.normalized_result,
+      confidence: dossier.confidence,
+      authority: dossier.authority,
+      evidenceLinks: [health.evidence_id],
+    },
+  );
+  const { client, links, summary } = await connect({ records: [linked] });
+  const walk = { traversal: "retained-closure" };
+  expect(await links(walk)).toMatchObject({
+    retained_closure: "incomplete",
+    rows: [
+      {
+        evidence_id: linked.evidence_id,
+        linked_evidence_id: health.evidence_id,
+      },
+    ],
+  });
+  expect(await summary()).toMatchObject({ missing_direct_links: 1 });
+
+  const procedure = z
+    .looseObject({ procedure: z.looseObject({ address: z.string() }) })
+    .parse(dossier.normalized_result).procedure.address;
+  const callPath = () =>
+    client.callTool({
+      name: "build_call_path",
+      arguments: {
+        start: { address: procedure },
+        goal: { address: procedure },
+        functions: [
+          { kind: "retained-evidence", evidence_id: linked.evidence_id },
+        ],
+      },
+    });
+  expect(JSON.stringify(parseMcpToolError(await callPath()))).toContain(
+    health.evidence_id,
+  );
+
+  const root = await createTestTempDirectory("rea-evidence-links-");
+  const bundlePath = join(root, "source.json");
+  await writeFile(bundlePath, JSON.stringify(createEvidenceBundle([health])));
+  const imported = await client.callTool({
+    name: "import_evidence_bundle",
+    arguments: { path: bundlePath },
+  });
+  expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
+
+  expect(await links(walk)).toMatchObject({
+    examined_records: 2,
+    links: { total: 1, retained: 1, missing: 0 },
+    retained_closure: "complete",
+    rows: [],
+  });
+  expect(await summary()).toMatchObject({ missing_direct_links: 0 });
+  const proceeded = await callPath();
+  expect(proceeded.isError, JSON.stringify(proceeded)).not.toBe(true);
+  expect(parseEvidence(proceeded.structuredContent).evidence_links).toContain(
+    linked.evidence_id,
+  );
+});
+
+it.each(["off", "compact"] as const)(
+  "finds direct referrers without changing source selection or closure (%s)",
+  async (profile) => {
+    const second = record("find_strings", [leaf.evidence_id, leaf.evidence_id]);
+    const indirect = record("trace_impact", [top.evidence_id]);
+    const records = [...PARTIAL, second, indirect];
+    const { links, session } = await connect({ profile, records });
+    const target = { linked_evidence_id: leaf.evidence_id };
+    const rows = [top, second]
+      .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1))
+      .map(({ evidence_id }) => ({
+        evidence_id,
+        linked_evidence_id: leaf.evidence_id,
+        status: "retained",
+      }));
+    expect(await links(target)).toMatchObject({
+      ...target,
+      traversal: "direct",
+      link_status: "all",
+      matching_records: records.length,
+      examined_records: records.length,
+      links: { total: 2, retained: 2, missing: 0 },
+      retained_closure: null,
+      matching_links: 2,
+      next_offset: null,
+      rows,
+    });
+    const first = await links({ ...target, limit: 1 });
+    expect(first.rows).toEqual(rows.slice(0, 1));
+    expect(first.next_offset).toBe(1);
+    const last = await links({ ...target, limit: 1, offset: 1 });
+    expect(last.rows).toEqual(rows.slice(1));
+    expect(last.next_offset).toBeNull();
+    expect(last.links).toEqual(first.links);
+
+    expect(await links({ ...target, ...exactly(top) })).toMatchObject({
+      matching_records: 1,
+      examined_records: 1,
+      rows: [expect.objectContaining({ evidence_id: top.evidence_id })],
+    });
+    expect(await links({ ...target, ...exactly(leaf) })).toMatchObject({
+      matching_records: 1,
+      links: { total: 0 },
+      rows: [],
+    });
+    expect(await links({ ...target, link_status: "missing" })).toMatchObject({
+      links: { total: 2, retained: 2, missing: 0 },
+      matching_links: 0,
+      rows: [],
+    });
+    expect(
+      await links({ linked_evidence_id: source.evidence_id }),
+    ).toMatchObject({
+      links: { total: 1, retained: 0, missing: 1 },
+      rows: expectedMissingSourceRows(),
+    });
+    expect(
+      await links({ linked_evidence_id: unrelated.evidence_id }),
+    ).toMatchObject({ matching_links: 0, rows: [] });
+
+    expect(
+      await links({
+        ...target,
+        ...exactly(top),
+        traversal: "retained-closure",
+      }),
+    ).toMatchObject({
+      matching_records: 1,
+      examined_records: 3,
+      links: { total: 1, retained: 1, missing: 0 },
+      retained_closure: "incomplete",
+      rows: [expect.objectContaining({ evidence_id: top.evidence_id })],
+    });
+    expect(session.exportEvidenceBundle()).toEqual(
+      createEvidenceBundle(records),
+    );
+  },
+);
+
+it("updates referrer membership after atomic import and leaves no rows after reset", async () => {
+  const { client, links } = await connect({ records: [middle] });
+  const target = { linked_evidence_id: source.evidence_id };
+  expect(await links(target)).toMatchObject({
+    links: { total: 1, retained: 0, missing: 1 },
+    rows: [expect.objectContaining({ status: "missing" })],
+  });
+  const root = await createTestTempDirectory("rea-evidence-referrers-");
+  const path = join(root, "sources.json");
+  const relocated = createEvidence(
+    { ...TARGET, path: "/moved/a.macho" },
+    GHIDRA,
+    {
+      operation: middle.operation,
+      parameters: middle.parameters,
+      result: middle.normalized_result,
+      evidenceLinks: middle.evidence_links,
+    },
+  );
+  expect(relocated.evidence_id).toBe(middle.evidence_id);
+  for (const retained of [middle, middle, relocated]) {
+    await writeFile(
+      path,
+      JSON.stringify(createEvidenceBundle([source, retained])),
+    );
+    const imported = await client.callTool({
+      name: "import_evidence_bundle",
+      arguments: { path },
+    });
+    expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
+    expect(await links(target)).toMatchObject({
+      total_retained_records: 2,
+      links: { total: 1, retained: 1, missing: 0 },
+      rows: [expect.objectContaining({ status: "retained" })],
+    });
+  }
+  const reset = await client.callTool({
+    name: "reset_investigation",
+    arguments: {},
+  });
+  expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
+  expect(await links(target)).toMatchObject({
+    total_retained_records: 0,
+    matching_records: 0,
+    links: { total: 0, retained: 0, missing: 0 },
+    rows: [],
+  });
+});
+
+it("refuses link selections outside link delivery and names a smaller page", async () => {
+  const { reply } = await connect();
+  for (const [detail, field, value, expected] of [
+    ["summary", "traversal", "direct", "detail: links"],
+    ["records", "link_status", "all", "detail: links"],
+    ["complete", "traversal", "retained-closure", "detail: links"],
+    ["summary", "linked_evidence_id", source.evidence_id, "detail: links"],
+    ["records", "linked_evidence_id", source.evidence_id, "detail: links"],
+    ["complete", "linked_evidence_id", source.evidence_id, "detail: links"],
+    [
+      "complete",
+      "offset",
+      1,
+      "detail: summary or detail: records or detail: links",
+    ],
+    [
+      "complete",
+      "limit",
+      1,
+      "detail: summary or detail: records or detail: links",
+    ],
+  ] as const)
+    expect(
+      parseMcpToolError(await reply({ detail, [field]: value })).error,
+    ).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [expect.objectContaining({ path: [field], expected })],
+      },
+    });
+  expect(
+    parseMcpToolError(
+      await reply({ detail: "complete", filters: exactly(top).filters }),
+    ).error,
+  ).toMatchObject({ code: "invalid_request" });
+
+  const many = Array.from(
+    { length: 64_000 },
+    (_, index) => `ev_${index.toString(16).padStart(64, "0")}`,
+  );
+  const crowded = await connect({
+    records: [record("trace_feature", many)],
+    maximumResponseBytes: 10 * 1024 * 1024,
+  });
+  const large = await crowded.reply({ detail: "links", limit: 64_000 });
+  expect(parseMcpToolError(large).error).toMatchObject({
+    code: "resource_constraint",
+    remediation: {
+      action: expect.stringContaining(MCP_TRANSPORT_EVIDENCE_LINKS),
+    },
+  });
+  expect(
+    evidenceLinkInspectionSchema.parse(
+      z
+        .object({ result: z.unknown() })
+        .parse(
+          (await crowded.reply({ detail: "links", limit: 2 }))
+            .structuredContent,
+        ).result,
+    ),
+  ).toMatchObject({
+    links: { total: 64_000, missing: 64_000 },
+    next_offset: 2,
+  });
+});
+
+it("refreshes paged summary link totals when a missing record is retained", async () => {
+  const { client, session, summary } = await connect();
+  const partial = session.evidenceInspectionRecords();
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const membership = vi.spyOn(session, "hasEvidence");
+  try {
+    const first = await summary({ offset: 0, limit: 1 });
+    expect(membership).toHaveBeenCalledWith(source.evidence_id);
+    membership.mockClear();
+    const second = await summary({ offset: 1, limit: 1 });
+    expect(membership).not.toHaveBeenCalled();
+    expect(second.records).not.toEqual(first.records);
+    expect(first).toMatchObject({
+      total_retained_records: 4,
+      direct_links: 3,
+      missing_direct_links: 1,
+    });
+    expect(second).toMatchObject({
+      total_retained_records: 4,
+      direct_links: 3,
+      missing_direct_links: 1,
+    });
+    expect(session.recordEvidence(source).ok).toBe(true);
+    const resolved = await summary({ offset: 1, limit: 1 });
+    expect(resolved).toMatchObject({
+      total_retained_records: 5,
+      direct_links: 3,
+      missing_direct_links: 0,
+    });
+    roster.mockReturnValueOnce(partial);
+    expect(await summary({ offset: 0, limit: 1 })).toMatchObject({
+      total_retained_records: 4,
+      direct_links: 3,
+      missing_direct_links: 0,
+    });
+  } finally {
+    roster.mockRestore();
+    membership.mockRestore();
+    await client.close();
+  }
+});

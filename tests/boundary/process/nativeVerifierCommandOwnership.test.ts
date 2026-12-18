@@ -107,7 +107,6 @@ const reportSchema = z.object({
   }),
   failure: z.object({
     reason: z.literal("timeout"),
-    // Canonical cleanup releases verified owned groups with SIGKILL.
     signal: z.literal("SIGKILL"),
     stdout: z.string(),
     stderr: z.string(),
@@ -141,8 +140,6 @@ const awaitAuthoredExit = async (readyPath: string) => {
   }
 };
 
-// The native client is authored; actual stdin, timeout, descendants and census
-// exercise the owned verifier command boundary without onboarding or network access.
 it.skipIf(process.platform === "win32")(
   "joins a timed-out native verifier descendant after pipe EOF while retaining lab artifacts",
   async () => {
@@ -211,7 +208,7 @@ it.skipIf(process.platform === "win32")(
       expect(report.failure.stderr).toBe("native verifier diagnostics\n");
       expect(report.labExists).toBe(true);
       expect(report.artifactAtCompletion).toBe(artifact.toString("base64"));
-      expect(await readFile(artifactPath)).toEqual(artifact);
+      expect(Buffer.compare(await readFile(artifactPath), artifact)).toBe(0);
       expect(report.liveAtCompletion).toEqual([]);
     } finally {
       await writeFile(
@@ -231,5 +228,4 @@ it.skipIf(process.platform === "win32")(
       await removeTestWorkspace(workspace.root);
     }
   },
-  30_000,
 );

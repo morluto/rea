@@ -1,11 +1,25 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 
-/** Execute a fixture command while retaining its output and native exit status. */
 export const executeWorkflowFixture = promisify(execFile);
 
-/** Run fixture Git commands with deterministic dates and no workstation hooks. */
+export const workflowFixtureEnvironment = (
+  overrides: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) =>
+        !name.startsWith("GITHUB_") &&
+        !name.startsWith("CI_") &&
+        name !== "NO_COLOR" &&
+        name !== "FORCE_COLOR",
+    ),
+  ),
+  ...overrides,
+});
+
 export async function workflowGit(
   directory: string,
   args: readonly string[],
@@ -21,6 +35,8 @@ export async function workflowGit(
       "-c",
       "commit.gpgsign=false",
       "-c",
+      "tag.gpgsign=false",
+      "-c",
       `core.hooksPath=${join(directory, "no-hooks")}`,
       ...args,
     ],
@@ -31,3 +47,12 @@ export async function workflowGit(
   );
   return result.stdout.trim();
 }
+
+export const scopeFlags = async () =>
+  z
+    .object({ CI_FLAGS: z.array(z.string()) })
+    .parse(
+      await import(
+        new URL("../../scripts/ci/scopes.mjs", import.meta.url).href
+      ),
+    ).CI_FLAGS;

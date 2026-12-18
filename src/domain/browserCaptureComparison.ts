@@ -1,4 +1,13 @@
 import { z } from "zod";
+import {
+  browserScenarioCaptureSchema,
+  retainedBrowserScenarioCaptureSchema,
+} from "./browserScenarioCapture.js";
+import { declareEvidenceReferenceAlternative } from "./evidenceInputContract.js";
+import { retainedEvidenceReferenceSchema } from "./evidenceReference.js";
+import { presentCompleteObservation } from "./schemaAnnotations.js";
+import { webPageInspectionSchema } from "./browserObservationSchemas.js";
+import { webMcpDiscoverySchema } from "./webMcpDiscovery.js";
 import { compareBrowserScenarios } from "./browserScenarioDiff.js";
 import { compareWebCaptures } from "./webCaptureDiff.js";
 
@@ -13,32 +22,90 @@ import {
   type WebCaptureDiff,
 } from "./webCaptureDiffSchemas.js";
 
-/** Mutually exclusive passive and scenario capture comparison inputs. */
+const comparisonUnionOptions = {
+  error: (issue: z.core.$ZodRawIssue) =>
+    issue.code === "invalid_union"
+      ? z.prettifyError(new z.ZodError(issue.errors.flat()))
+      : undefined,
+};
+
 export const browserCaptureComparisonInputSchema = z.union(
   [compareWebCapturesInputSchema, compareBrowserScenariosInputSchema],
-  {
-    // Standard Schema clients expose the union message, not its branch errors.
-    error: (issue) =>
-      issue.code === "invalid_union"
-        ? z.prettifyError(new z.ZodError(issue.errors.flat()))
-        : undefined,
-  },
+  comparisonUnionOptions,
 );
 
-/** Parsed browser capture comparison input. */
+const observationOrRetained = <Schema extends z.ZodType>(
+  observation: Schema,
+  producer: string,
+  summarized: boolean,
+) =>
+  declareEvidenceReferenceAlternative(
+    z
+      .union([retainedEvidenceReferenceSchema, observation])
+      .describe(
+        `Complete normalized_result from ${producer}, or {"kind":"retained-evidence","evidence_id":...} naming that retained ${producer} Evidence${summarized ? " or its inspect_analysis_view summary" : ""}.`,
+      ),
+  );
+
+const captureSnapshotRequestSchema = z.object({
+  inspection: observationOrRetained(
+    presentCompleteObservation(webPageInspectionSchema),
+    "inspect_web_page",
+    true,
+  ),
+  webmcp: observationOrRetained(
+    presentCompleteObservation(webMcpDiscoverySchema),
+    "discover_webmcp_tools",
+    false,
+  )
+    .nullable()
+    .default(null),
+});
+
+export const browserCaptureComparisonRequestSchema = z.union(
+  [
+    z.strictObject({
+      before: captureSnapshotRequestSchema,
+      after: captureSnapshotRequestSchema,
+    }),
+    compareBrowserScenariosInputSchema.extend({
+      before_scenario: observationOrRetained(
+        presentCompleteObservation(retainedBrowserScenarioCaptureSchema),
+        "capture_browser_scenario",
+        true,
+      ),
+      after_scenario: observationOrRetained(
+        presentCompleteObservation(retainedBrowserScenarioCaptureSchema),
+        "capture_browser_scenario",
+        true,
+      ),
+    }),
+  ],
+  comparisonUnionOptions,
+);
+
+export type BrowserCaptureComparisonRequest = z.output<
+  typeof browserCaptureComparisonRequestSchema
+>;
+
+export const isScenarioCaptureDocument = (document: unknown): boolean =>
+  typeof document === "object" &&
+  document !== null &&
+  !("inspection" in document) &&
+  Object.keys(browserScenarioCaptureSchema.shape).some(
+    (field) => field in document,
+  );
+
 export type BrowserCaptureComparisonInput = z.output<
   typeof browserCaptureComparisonInputSchema
 >;
 
-/** Result from passive page or browser scenario comparison. */
 export const browserCaptureComparisonSchema = z.union([
   browserScenarioDiffSchema,
   webCaptureDiffSchema,
 ]);
-/** Browser capture comparison result. */
 export type BrowserCaptureComparison = BrowserScenarioDiff | WebCaptureDiff;
 
-/** Dispatch a parsed capture comparison to its pure domain comparator. */
 export const compareBrowserCaptures = (
   input: BrowserCaptureComparisonInput,
 ): BrowserCaptureComparison =>

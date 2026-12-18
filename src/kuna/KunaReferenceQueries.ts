@@ -1,10 +1,8 @@
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import {
-  AnalysisCancelledError,
-  AnalysisResourceConstraintError,
-} from "../domain/analysisErrorCore.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { FunctionDossier } from "../domain/hopperValues.js";
+import type { FunctionDossier } from "../domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -19,12 +17,14 @@ import {
   type KunaIncomingReferences,
 } from "./KunaReferenceFiles.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
-import type { KunaPendingQuery, KunaQueryWork } from "./KunaQueryWork.js";
+import {
+  KunaSessionScan,
+  type KunaPendingQuery,
+  type KunaQueryWork,
+} from "./KunaQueryWork.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 
-/** Charge raw JSON bytes conservatively; retained projections are smaller. */
 const XREF_CACHE_BYTES = 16 * 1024 * 1024;
-/** Also bound metadata for empty results and queued native queries. */
 const XREF_CACHE_ENTRIES = 128;
 const PENDING_XREF_QUERIES = 8;
 
@@ -36,19 +36,21 @@ export interface KunaFunctionRelationships {
   readonly calleesCoverage: RelationshipCoverage;
 }
 
-/** Lazy session facts, shared producers and bounded exact-address xref reuse. */
 export class KunaReferenceQueries {
-  #graph: KunaCallGraph | undefined;
-  /** Deterministic buffer failures belong to the same session as its graph. */
-  #graphFailure: AnalysisError | undefined;
-  #pendingGraph: KunaPendingQuery<KunaCallGraph> | undefined;
+  readonly #graph: KunaSessionScan<KunaCallGraph>;
   readonly #xrefs = new Map<string, KunaIncomingReferences>();
   readonly #pendingXrefs = new Map<
     string,
     KunaPendingQuery<KunaIncomingReferences>
   >();
   #xrefBytes = 0;
-  constructor(private readonly work: KunaQueryWork) {}
+  constructor(private readonly work: KunaQueryWork) {
+    this.#graph = new KunaSessionScan(work, {
+      operation: "kuna:call-graph",
+      arguments: (input) => ["decompile-graph", input, "--functions", ""],
+      reader: () => new KunaCallGraphReader(),
+    });
+  }
 
   async relationships(
     installation: KunaInstallation,
@@ -56,13 +58,12 @@ export class KunaReferenceQueries {
     operation: string,
     signal: AbortSignal | undefined,
   ): Promise<Result<KunaFunctionRelationships, AnalysisError>> {
-    const graph = await this.#loadGraph(installation, operation, signal);
+    const graph = await this.#graph.load(installation, operation, signal);
     return graph.ok
       ? this.#relationships(graph.value, address, operation)
       : graph;
   }
 
-  /** Only a validated graph can establish that an inventory-missing entry exists. */
   async functionAt(
     installation: KunaInstallation,
     address: string,
@@ -74,7 +75,7 @@ export class KunaReferenceQueries {
       AnalysisError
     >
   > {
-    const graph = await this.#loadGraph(installation, operation, signal);
+    const graph = await this.#graph.load(installation, operation, signal);
     if (!graph.ok) return graph;
     const node = graph.value.nodes.get(address);
     return ok(
@@ -85,63 +86,6 @@ export class KunaReferenceQueries {
             source: this.#source(graph.value, node),
           },
     );
-  }
-
-  async #loadGraph(
-    installation: KunaInstallation,
-    operation: string,
-    signal: AbortSignal | undefined,
-  ): Promise<Result<KunaCallGraph, AnalysisError>> {
-    if (this.#graphFailure !== undefined) return err(this.#graphFailure);
-    if (this.#graph === undefined) {
-      if (this.#pendingGraph?.signal.aborted === true) {
-        const retired = await this.work.wait(
-          this.#pendingGraph,
-          signal,
-          operation,
-        );
-        if (!retired.ok && !(retired.error instanceof AnalysisCancelledError))
-          return retired;
-        if (signal?.aborted === true)
-          return err(
-            new AnalysisCancelledError(operation, { cause: signal?.reason }),
-          );
-        return this.#loadGraph(installation, operation, signal);
-      }
-      if (this.#pendingGraph === undefined) {
-        const pending = this.work.start<KunaCallGraph>(
-          (producerSignal) =>
-            this.work.scan(
-              {
-                installation,
-                operation: "kuna:call-graph",
-                arguments: (input) => [
-                  "decompile-graph",
-                  input,
-                  "--functions",
-                  "",
-                ],
-                deadline: kunaProjectDeadline(installation.configuration),
-              },
-              new KunaCallGraphReader(),
-              producerSignal,
-              (failure) => {
-                this.#graphFailure = failure;
-              },
-            ),
-          (value) => {
-            this.#graph = value;
-          },
-        );
-        this.#pendingGraph = pending;
-        const release = () => {
-          if (this.#pendingGraph === pending) this.#pendingGraph = undefined;
-        };
-        void pending.promise.then(release, release);
-      }
-      return this.work.wait(this.#pendingGraph, signal, operation);
-    }
-    return ok(this.#graph);
   }
 
   #relationships(
@@ -161,7 +105,7 @@ export class KunaReferenceQueries {
       addresses: readonly string[],
     ): readonly FunctionDossier["callers"][number][] =>
       addresses.map((entryAddress) => {
-        const entry = graph.nodes.get(entryAddress)!; // The parser proved both endpoints.
+        const entry = graph.nodes.get(entryAddress)!;
         return {
           address: entry.address,
           name: entry.name,
@@ -172,6 +116,18 @@ export class KunaReferenceQueries {
           },
         };
       });
+    const calleeDiscovery =
+      node.kind === "data"
+        ? {
+            discovery: {
+              callees: {
+                status: "partial" as const,
+                reason:
+                  "Kuna classifies this graph node as data and does not analyze it as a function body.",
+              },
+            },
+          }
+        : {};
     return ok({
       callers: identities(graph.callers.get(address) ?? []),
       callees: identities(graph.callees.get(address) ?? []),
@@ -191,8 +147,9 @@ export class KunaReferenceQueries {
             limitations: [
               "Kuna reports indirect calls in this function without every target; additional callees remain unknown.",
             ],
+            ...calleeDiscovery,
           }
-        : { status: "complete" },
+        : { status: "complete", ...calleeDiscovery },
       source: this.#source(graph, node),
     });
   }
@@ -208,6 +165,7 @@ export class KunaReferenceQueries {
       has_indirect_calls: graph.hasIndirectCalls,
       function: {
         address: node.address,
+        kind: node.kind,
         has_indirect_calls: node.hasIndirectCalls,
         forwards_to: node.forwardsTo,
         forwarding_target_in_graph:
@@ -229,13 +187,8 @@ export class KunaReferenceQueries {
     }
     let pending = this.#pendingXrefs.get(address);
     if (pending?.signal.aborted === true) {
-      const retired = await this.work.wait(pending, signal, "xrefs");
-      if (!retired.ok && !(retired.error instanceof AnalysisCancelledError))
-        return retired;
-      if (signal?.aborted === true)
-        return err(
-          new AnalysisCancelledError("xrefs", { cause: signal?.reason }),
-        );
+      const retired = await this.work.retire(pending, signal, "xrefs");
+      if (!retired.ok) return retired;
       return this.incoming(installation, address, signal);
     }
     if (pending === undefined) {
@@ -246,15 +199,20 @@ export class KunaReferenceQueries {
             "capacity",
             "The session's native reference-query queue is full; await an existing query before starting another.",
             { limit_queries: PENDING_XREF_QUERIES },
+            { measuredExhaustion: true },
           ),
         );
+      const deadline = readRuntimeSetting(() =>
+        kunaProjectDeadline(installation.configuration),
+      );
+      if (!deadline.ok) return deadline;
       pending = this.work.start<KunaIncomingReferences>(
         async (producerSignal) => {
           const run = await this.work.run({
             installation,
             operation: "xrefs",
             arguments: (input) => ["xrefs", input, "--to", address, "--json"],
-            deadline: kunaProjectDeadline(installation.configuration),
+            deadline: deadline.value,
             outputBytes: KUNA_XREF_OUTPUT_BYTES,
             signal: producerSignal,
           });
@@ -295,26 +253,30 @@ export class KunaReferenceQueries {
     }
   }
 
-  /** Release parsed facts after the session has drained all owned producers. */
   clear(): void {
-    this.#graph = undefined;
-    this.#graphFailure = undefined;
-    this.#pendingGraph = undefined;
+    this.#graph.clear();
     this.#xrefs.clear();
     this.#pendingXrefs.clear();
     this.#xrefBytes = 0;
   }
 
   #parsed<T>(
-    parsed: Result<T, string>,
+    parsed: Result<
+      T,
+      { readonly code: string; readonly field?: string | undefined }
+    >,
     label: string,
   ): Result<T, AnalysisError> {
-    return parsed.ok
-      ? parsed
-      : err(
-          new ProviderAdapterError(KUNA_PROVIDER_ID, "kuna:references", {
-            userMessage: `Kuna's ${label} cannot be used: ${parsed.error}`,
-          }),
-        );
+    if (parsed.ok) return parsed;
+    const { code, field } = parsed.error;
+    return err(
+      new ProviderAdapterError(KUNA_PROVIDER_ID, "kuna:references", {
+        diagnostics: {
+          code,
+          ...(field === undefined ? {} : { field }),
+        },
+        userMessage: `Kuna's ${label} cannot be used: ${code}`,
+      }),
+    );
   }
 }

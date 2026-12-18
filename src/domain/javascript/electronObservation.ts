@@ -1,21 +1,21 @@
 import { z } from "zod";
+import { utcDateTimeSchema } from "../offsetDateTime.js";
 
 import { webRuntimeCommandTimeoutSchema } from "../browserDeadline.js";
 import { browserCompletenessSchema } from "../browserCompleteness.js";
-import { browserEndpointSchema } from "../browserObservation.js";
+import { browserObservationEndpointSchema } from "../browserObservation.js";
 import { browserVersionSchema } from "../browserObservationSchemas.js";
 import {
-  cdpDomNodeSchema,
+  cdpDomSnapshotSchema,
   cdpScriptSourceSchema,
   cdpScriptMetadataSchema,
 } from "../cdpObservationSchemas.js";
 import { prefixedDigestSchema } from "../digests.js";
 
 const approvedElectronInput = {
-  cdp_endpoint: browserEndpointSchema,
+  cdp_endpoint: browserObservationEndpointSchema,
 };
 
-/** Input for listing local file:// page targets from an explicit Electron CDP endpoint. */
 export const listElectronTargetsInputSchema = z.strictObject({
   ...approvedElectronInput,
 });
@@ -23,23 +23,16 @@ export type ListElectronTargetsInput = z.infer<
   typeof listElectronTargetsInputSchema
 >;
 
-/** Input for passive structural inspection of one Electron file page. */
 const inspectElectronPageFacts = {
   ...approvedElectronInput,
-  target_id: z.string().trim().min(1),
+  target_id: z.string().min(1),
   observation_ms: z.int().min(0).default(100),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 } as const;
-export const inspectElectronPageInputSchema = z.union([
-  z.strictObject({
-    ...inspectElectronPageFacts,
-    include_script_sources: z.literal(false).default(false),
-  }),
-  z.strictObject({
-    ...inspectElectronPageFacts,
-    include_script_sources: z.literal(true),
-  }),
-]);
+export const inspectElectronPageInputSchema = z.strictObject({
+  ...inspectElectronPageFacts,
+  include_script_sources: z.boolean().default(false),
+});
 export type InspectElectronPageInput = z.infer<
   typeof inspectElectronPageInputSchema
 >;
@@ -57,7 +50,6 @@ const electronTargetSchema = z.object({
     ),
 });
 
-/** Complete local file target inventory from one Electron CDP endpoint. */
 export const electronTargetListSchema = z.object({
   browser: browserVersionSchema,
   targets: z.array(electronTargetSchema),
@@ -73,18 +65,16 @@ const electronScriptFrameClaimsSchema = z.object({
   script_event_frame_id: z.string().exactOptional(),
   execution_context_frame_id: z.string().exactOptional(),
 });
-/** Actual reported claims remain available when their resolved association is unknown. */
 export type ElectronScriptFrameClaims = z.infer<
   typeof electronScriptFrameClaimsSchema
 >;
 
-/** Provider-neutral passive Electron file-page structure and script inventory. */
 export const electronPageInspectionSchema = z.object({
   browser: browserVersionSchema,
   target: electronTargetSchema,
   capture_window: z.object({
-    started_at: z.iso.datetime(),
-    ended_at: z.iso.datetime(),
+    started_at: utcDateTimeSchema,
+    ended_at: utcDateTimeSchema,
     observation_ms: z.int().min(0),
   }),
   completeness: browserCompletenessSchema,
@@ -95,10 +85,7 @@ export const electronPageInspectionSchema = z.object({
       file_path: z.string(),
     }),
   ),
-  dom: z.object({
-    total_nodes: z.int().min(0),
-    nodes: z.array(cdpDomNodeSchema),
-  }),
+  dom: cdpDomSnapshotSchema,
   scripts: z.object({
     total: z.int().min(0),
     items: z.array(
@@ -142,10 +129,8 @@ export type ElectronPageInspection = z.infer<
   typeof electronPageInspectionSchema
 >;
 
-/** Completed Electron facts retained when later request finalization fails. */
 export interface ElectronPagePartialObservation {
   readonly kind: "electron-page-observation";
   readonly inspection: ElectronPageInspection;
-  /** REA's CDP transport closed; target shutdown is never implied. */
   readonly cleanup: "transport-closed" | "incomplete";
 }

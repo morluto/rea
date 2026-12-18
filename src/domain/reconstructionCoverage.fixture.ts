@@ -1,3 +1,4 @@
+import { unknownTarget } from "./targetIdentity.js";
 import { createHash } from "node:crypto";
 
 import canonicalize from "canonicalize";
@@ -18,7 +19,6 @@ const verifierContractInputSchema =
     contract_sha256: true,
   });
 
-/** Author test coverage through the live authentication and reference owner. */
 export const reconstructionCoverageDataFixture = (
   input: unknown,
 ): ReconstructionCoverageData => {
@@ -27,7 +27,6 @@ export const reconstructionCoverageDataFixture = (
   return parsed.value.coverage;
 };
 
-/** Commit schema-owned verifier fields with an independent canonical hash. */
 export const reconstructionVerifierContractFixture = (
   input: z.input<typeof verifierContractInputSchema>,
 ): ReconstructionVerifierContract => {
@@ -45,7 +44,7 @@ const digest = (character: string): string => character.repeat(64);
 
 const EVIDENCE_RECORDS = ["1", "2", "3", "4", "5"].map((character) =>
   createEvidence(
-    undefined,
+    unknownTarget("derived-from-linked-evidence"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       predicateType: "rea.coverage-fixture",
@@ -61,12 +60,12 @@ const EVIDENCE_RECORDS = ["1", "2", "3", "4", "5"].map((character) =>
   ),
 );
 
-/** Fixed evaluation time used by reconstruction-coverage tests. */
+const DEFAULT_BOUNDARY_ID = "replacement.cli";
+
 export const RECONSTRUCTION_COVERAGE_NOW = Date.parse(
   "2026-07-16T12:00:00.000Z",
 );
 
-/** Resolve the stable Evidence identifier for one fixture record. */
 export const reconstructionCoverageEvidenceId = (character: string): string => {
   const record = EVIDENCE_RECORDS.find(
     ({ operation }) => operation === `fixture-${character}`,
@@ -75,7 +74,6 @@ export const reconstructionCoverageEvidenceId = (character: string): string => {
   return record.evidence_id;
 };
 
-/** Build one fully closed reconstruction-coverage workspace. */
 export const completeReconstructionCoverageData = () => {
   const contract = reconstructionVerifierContractFixture({
     verifier_id: "verify.cli.help",
@@ -170,7 +168,7 @@ export const completeReconstructionCoverageData = () => {
     ],
     boundaries: [
       {
-        boundary_id: "replacement.cli",
+        boundary_id: DEFAULT_BOUNDARY_ID,
         title: "CLI replacement",
         required_surface_ids: ["cli.help"],
         required_claim_ids: ["claim.cli.help"],
@@ -185,11 +183,10 @@ export const completeReconstructionCoverageData = () => {
   });
 };
 
-/** Assert successful domain parsing and evaluation for semantic test fixtures. */
 export const assertReconstructionCoverageEvaluation = (
   input: unknown,
-  boundaryId: string,
-  nowEpochMs: number,
+  boundaryId = DEFAULT_BOUNDARY_ID,
+  nowEpochMs = RECONSTRUCTION_COVERAGE_NOW,
 ) => {
   const parsed = readReconstructionCoverageData(input, ["coverage"]);
   if (!parsed.ok) throw parsed.error;
@@ -202,7 +199,6 @@ export const assertReconstructionCoverageEvaluation = (
   return result.value;
 };
 
-/** Complete workspace with its first verifier result and boundary narrowed once. */
 export const completeReconstructionCoverageFixture = () => {
   const workspace = completeReconstructionCoverageData();
   const result = workspace.verifier_results[0];

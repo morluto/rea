@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const editions = ["en", "hi", "ur-Latn", "zh-CN", "zh-TW"];
+const cases = [
+  [
+    "tries the next preference when Urdu is requested in Arabic script",
+    ["ur-Arab-PK", "hi-IN", "en"],
+    "hi",
+  ],
+  [
+    "offers Roman Urdu for a Latin-script Urdu preference",
+    ["ur-Latn-PK", "en"],
+    "ur-Latn",
+  ],
+  [
+    "falls back by language when no script is specified",
+    ["ur-PK", "en"],
+    "ur-Latn",
+  ],
+  [
+    "keeps the existing Traditional Chinese match",
+    ["zh-Hant-HK", "en"],
+    "zh-TW",
+  ],
+  [
+    "continues to the next preference when an unsupported script has a Unicode extension",
+    ["ur-Arab-PK-u-nu-arab", "hi-IN", "en"],
+    "hi",
+  ],
+  [
+    "follows an explicit Simplified Chinese script over the Hong Kong region",
+    ["zh-Hans-HK", "en"],
+    "zh-CN",
+  ],
+  [
+    "tries the next preference when Chinese is explicitly requested in Latin script",
+    ["zh-Latn-CN", "hi-IN", "en"],
+    "hi",
+  ],
+  [
+    "uses the Hong Kong region without an explicit script",
+    ["zh-HK", "en"],
+    "zh-TW",
+  ],
+  [
+    "ignores an invalid locale rather than matching its valid-looking prefix",
+    ["ur-Latn-u", "en"],
+    undefined,
+  ],
+  ["does not suggest the current edition", ["en-US"], undefined],
+];
+
+const fixtureElement = () => ({
+  dataset: {},
+  addEventListener() {},
+  setAttribute() {},
+  append(...children) {
+    this.children = children;
+  },
+});
+
+function setupLanguageTest(t, preferences) {
+  const links = editions.map((code) => ({
+    ...fixtureElement(),
+    dataset: { language: code },
+    href: `https://rea.example/${code}/`,
+    lang: code,
+    getAttribute: () => (code === "en" ? "true" : null),
+  }));
+  const focusPicker = t.mock.fn();
+  const remember = t.mock.fn();
+  const picker = {
+    querySelector: () => ({ focus: focusPicker }),
+    addEventListener() {},
+    querySelectorAll: () => links,
+  };
+  const notices = [];
+  const document = {
+    getElementById: () => null,
+    querySelector: (selector) =>
+      selector === ".language-picker" ? picker : (notices[0] ?? null),
+    querySelectorAll: (selector) =>
+      selector === "[data-language]"
+        ? links
+        : editions.map((code) => ({ hreflang: code })),
+    addEventListener() {},
+    createElement: () => ({
+      ...fixtureElement(),
+      addEventListener(name, handler) {
+        this[name] = handler;
+      },
+      remove() {
+        notices.splice(notices.indexOf(this), 1);
+      },
+    }),
+    body: { append: (notice) => notices.push(notice) },
+  };
+
+  t.mock.getter(globalThis, "navigator", () => ({ languages: preferences }));
+  Object.assign(globalThis, {
+    document,
+    localStorage: { getItem: () => null, setItem: remember },
+  });
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.localStorage;
+  });
+  return { notices, focusPicker, remember };
+}
+
+for (const [name, preferences, expected] of cases) {
+  await test(name, async (t) => {
+    const { notices } = setupLanguageTest(t, preferences);
+    await import(`./public/assets/i18n.js?${preferences[0]}`);
+    assert.equal(notices[0]?.children[0].dataset.language, expected);
+  });
+}
+
+for (const detail of [0, 1]) {
+  await test(`dismissing the language suggestion with click detail ${detail}`, async (t) => {
+    const { notices, focusPicker, remember } = setupLanguageTest(t, ["hi"]);
+    await import(`./public/assets/i18n.js?dismiss-${detail}`);
+    notices[0].children[1].click({ detail });
+    assert.equal(notices.length, 0);
+    assert.deepEqual(remember.mock.calls[0].arguments, ["rea-language", "en"]);
+    assert.equal(focusPicker.mock.callCount(), detail === 0 ? 1 : 0);
+  });
+}

@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,7 +38,7 @@ cliTest(
         ],
       ] as const) {
         const selected = operation === "inspect_managed_members";
-        const output = await cli.sharedCliRun!({
+        const output = await cli.run({
           arguments: [
             command,
             path,
@@ -127,18 +128,18 @@ cliTest(
           parseEvidence(response.structuredContent).normalized_result,
         ).toEqual(evidence.normalized_result);
       }
-      expect(await readFile(path)).toEqual(bytes);
+      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
       await rm(path);
     }
     const compared = await call("compare_managed_members", {
       left: sources[0]!,
       right: sources[1]!,
     });
-    expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
-    const report = managedMemberComparisonResultSchema.parse(
-      parseEvidence(compared.structuredContent).normalized_result,
+    const report = evidenceResult(
+      compared,
+      managedMemberComparisonResultSchema,
     );
-    expect(report.coverage.status).toBe("partial");
+    expect(report.coverage.status).toBe("unknown");
     expect(report.summary).toMatchObject({ added: 0, removed: 0, unknown: 2 });
     expect(report.evidence_links).toEqual(
       sources.map(({ evidence_id }) => evidence_id),

@@ -4,8 +4,8 @@ import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSe
 import { projectJavaScriptModuleSemantics } from "../../domain/javascript/javascriptModuleSemanticIr.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
-  javaScriptForwardedTransferRemediation,
-  javaScriptTransferCeilingRemediation,
+  javaScriptForwardedTransferRecovery,
+  javaScriptTransferByteBudget,
   measureJavaScriptModuleTransfer,
 } from "./JavaScriptAnalysisTransfer.js";
 
@@ -24,45 +24,89 @@ it("distinguishes the adjustable transfer file ceiling from the fixed record and
   if (!(caught instanceof AnalysisResourceConstraintError))
     throw new Error("Expected a transfer ceiling refusal");
   const projected = projectAnalysisError(caught);
-  expect(projected.message).toContain("no runtime override");
-  expect(projected.message).toContain(
-    String(caught.reportedLimits?.transfer_file_bytes),
-  );
-  expect(projected.remediation.action).toContain("no runtime override");
-  expect(projected.remediation.action).toContain("max_heap_mb");
-  expect(projected.remediation.action).toContain("8388608");
-  expect(projected.remediation.action).toContain("2147483648");
-  expect(projected.remediation.action).toContain("NODE_OPTIONS");
-  expect(projected.remediation.action).toContain("--max-old-space-size=<MiB>");
-  expect(projected.remediation.action).toContain(
-    "Selecting fewer source_paths can",
-  );
-  expect(projected.remediation.action).not.toContain(
-    "Selecting fewer source_paths does not raise them",
-  );
-  expect(projected.remediation.action).not.toContain("get_evidence_bundle");
-  expect(projected.message).toContain("can rise until the maximum");
-  const forwarded = javaScriptForwardedTransferRemediation(
-    caught.reportedLimits,
-  );
-  expect(forwarded).toContain("NODE_OPTIONS");
-  expect(forwarded).toContain("Selecting fewer source_paths can");
-  const recordOnly = javaScriptForwardedTransferRemediation({
-    transfer_record_bytes: 8_388_608,
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      resource: "transport",
+      reported_limits: {
+        transfer_record_bytes: 8388608,
+        transfer_file_bytes: measured.bytes - 1,
+      },
+    },
   });
-  expect(recordOnly).toContain("NODE_OPTIONS");
-  expect(recordOnly).toContain("can be lower than the maximum");
-  expect(recordOnly).not.toContain(
-    "The effective transfer file ceiling is the 2147483648-byte maximum",
+  expect(projected.remediation.action).toContain(String(measured.bytes - 1));
+  expect(projected.remediation.action).toMatch(
+    /8388608.byte.*2147483648.byte.*no runtime override/iu,
   );
+  expect(projected.remediation.action).toMatch(
+    /source_paths.*effective file allowance/iu,
+  );
+  expect(projected.remediation.action).toMatch(/max_heap_mb does not raise/iu);
+  expect(projected.remediation.action).toMatch(/repeated unchanged/iu);
+  expect(projected.retry_class).toBe("change_first");
+  expect(projected.details).not.toHaveProperty("refusal");
+  const forwarded = javaScriptForwardedTransferRecovery(caught.reportedLimits);
+  expect(forwarded).toEqual({
+    measuredExhaustion: true,
+    remediationAction: projected.remediation.action,
+  });
+  const recordOnly = javaScriptForwardedTransferRecovery({
+    transfer_record_bytes: 8_388_608,
+  })?.remediationAction;
+  expect(recordOnly).toMatch(
+    /effective transfer file ceiling follows.*parent.*heap/iu,
+  );
+  expect(recordOnly).toMatch(/record ceiling.*maximum.*no runtime override/iu);
+  expect(javaScriptForwardedTransferRecovery(null)).toBeUndefined();
+});
+
+it("names the record ceiling as fixed when one fact exceeds it", () => {
+  const name = "a".repeat(9 * 1024 * 1024);
+  const module = projectJavaScriptModuleSemantics(
+    analyzeJavaScriptSemantics(`let ${name}=1;`),
+  );
+  let caught: unknown;
+  try {
+    measureJavaScriptModuleTransfer(module);
+  } catch (cause) {
+    caught = cause;
+  }
+  if (!(caught instanceof AnalysisResourceConstraintError))
+    throw new Error("Expected a transfer record refusal");
+  const projected = projectAnalysisError(caught);
+  expect(projected).toMatchObject({
+    retry_class: "never",
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The JavaScript transfer record allowance",
+        limit: 8_388_608,
+        unit: "bytes",
+      },
+    },
+  });
+  expect(projected.remediation.action).not.toContain("NODE_OPTIONS");
+  expect(
+    javaScriptForwardedTransferRecovery(caught.reportedLimits),
+  ).toMatchObject({ fixedAllowance: caught.fixedAllowance });
 });
 
 it("keeps the 2 GiB transfer file maximum fixed", () => {
-  const remediation = javaScriptTransferCeilingRemediation(2_147_483_648);
-  expect(remediation).toContain("2147483648");
-  expect(remediation).toContain("no runtime override");
-  expect(remediation).not.toContain("NODE_OPTIONS");
-  expect(remediation).toContain(
-    "Selecting fewer source_paths does not raise the record ceiling",
-  );
+  const maximum = 2_147_483_648;
+  expect(javaScriptTransferByteBudget(maximum * 8)).toBe(maximum);
+  expect(javaScriptTransferByteBudget(maximum * 16)).toBe(maximum);
+  expect(
+    javaScriptForwardedTransferRecovery({ transfer_file_bytes: maximum }),
+  ).toEqual({
+    retryable: false,
+    fixedAllowance: {
+      name: "The JavaScript transfer file allowance",
+      kind: "bytes",
+      limit: maximum,
+      unit: "bytes",
+      narrowing: expect.stringMatching(
+        /fewer source_paths, does not raise this maximum/u,
+      ),
+    },
+  });
 });

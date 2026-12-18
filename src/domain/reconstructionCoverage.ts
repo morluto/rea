@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { reconstructionCoverageScope } from "./reconstructionCoverageScope.js";
 import { z } from "zod";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -20,8 +21,7 @@ import {
   recommendedReconstructionProbes,
   type ReconstructionEvaluationContext,
 } from "./reconstructionCoverageEvaluation.js";
-import { digestSchema } from "./../domain/digests.js";
-import { prefixedDigestSchema } from "./../domain/digests.js";
+import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   offsetDateTimeInstantFromEpochMilliseconds,
@@ -32,7 +32,10 @@ const evidenceIdSchema = prefixedDigestSchema("ev");
 const stableIdSchema = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9._:\x2f\x2d]{0,199}$/u);
-const boundedTextSchema = z.string().trim().min(1);
+export const reconstructionBoundaryIdSchema = stableIdSchema.describe(
+  "Exact identifier of a boundary declared in the reconstruction coverage.",
+);
+const trimmedTextSchema = z.string().trim().min(1);
 
 const authoritySchema = z.enum([
   "observed",
@@ -55,7 +58,7 @@ const surfaceSchema = z.strictObject({
   family: z.string().trim().min(1),
   artifact_id: stableIdSchema,
   occurrence_id: z.string().trim().min(1).nullable(),
-  location: boundedTextSchema,
+  location: trimmedTextSchema,
   authority: authoritySchema,
   dependency_surface_ids: z.array(stableIdSchema),
   evidence_ids: z.array(evidenceIdSchema).min(1),
@@ -63,7 +66,7 @@ const surfaceSchema = z.strictObject({
 
 const implementationOwnerSchema = z.strictObject({
   disposition: z.literal("implemented"),
-  owner_path: boundedTextSchema,
+  owner_path: trimmedTextSchema,
   owner_export: z.string().trim().min(1).nullable(),
   owner_sha256: digestSchema,
   path_state: z.enum(["present", "missing", "unknown"]),
@@ -73,7 +76,7 @@ const implementationOwnerSchema = z.strictObject({
 
 const externalOwnerSchema = z.strictObject({
   disposition: z.enum(["external", "non-goal"]),
-  rationale: boundedTextSchema,
+  rationale: trimmedTextSchema,
 });
 
 const ownerSchema = z.strictObject({
@@ -159,7 +162,7 @@ const packageProofSchema = z.strictObject({
 });
 
 const boundarySchema = z.strictObject({
-  boundary_id: stableIdSchema,
+  boundary_id: reconstructionBoundaryIdSchema,
   title: z.string().trim().min(1),
   required_surface_ids: z.array(stableIdSchema).min(1),
   required_claim_ids: z.array(stableIdSchema).min(1),
@@ -189,7 +192,6 @@ export type ReconstructionVerifierContract = z.infer<
   typeof verifierContractSchema
 >;
 
-/** Owned coverage snapshot and its authenticated, unique lookup facts. */
 export interface ParsedReconstructionCoverage {
   readonly coverage: ReconstructionCoverageData;
   readonly evidenceById: ReadonlyMap<string, Evidence>;
@@ -205,6 +207,10 @@ export interface ParsedReconstructionCoverage {
     string,
     ReconstructionCoverageData["claims"][number]
   >;
+  readonly boundaries: ReadonlyMap<
+    string,
+    ReconstructionCoverageData["boundaries"][number]
+  >;
   readonly ownersBySurface: ReadonlyMap<
     string,
     readonly ReconstructionCoverageData["owners"][number][]
@@ -215,7 +221,6 @@ const coverageEnvelopeSchema = reconstructionCoverageDataSchema.extend({
   evidence_bundle: z.unknown(),
 });
 
-/** Own workspace shape, source authentication, and reference lookup facts once. */
 export const readReconstructionCoverageData = (
   input: unknown,
   path: readonly (string | number)[] = [],
@@ -235,7 +240,10 @@ export const readReconstructionCoverageData = (
         })),
       ),
     );
-  const bundle = readEvidenceBundle(parsed.data.evidence_bundle);
+  const bundle = readEvidenceBundle(parsed.data.evidence_bundle, {
+    operation: "evaluate_reconstruction_coverage",
+    path: [...path, "evidence_bundle"],
+  });
   if (!bundle.ok) return bundle;
   const coverage = { ...parsed.data, evidence_bundle: bundle.value };
   try {
@@ -275,11 +283,11 @@ const closureReasonSchema = z.strictObject({
     "package-proof-unknown",
   ]),
   subject_id: stableIdSchema,
-  detail: boundedTextSchema,
+  detail: trimmedTextSchema,
 });
 
 export const reconstructionClosureResultSchema = z.strictObject({
-  boundary_id: stableIdSchema,
+  boundary_id: reconstructionBoundaryIdSchema,
   status: z.enum(["partial", "failed", "unknown", "ready"]),
   summary: z.strictObject({
     required_surfaces: z.int().min(0),
@@ -291,7 +299,7 @@ export const reconstructionClosureResultSchema = z.strictObject({
     z.strictObject({
       operation: stableIdSchema,
       subject_id: stableIdSchema,
-      rationale: boundedTextSchema,
+      rationale: trimmedTextSchema,
     }),
   ),
   evidence_ids: z.array(evidenceIdSchema),
@@ -303,15 +311,12 @@ export type ReconstructionClosureResult = z.infer<
 
 type ClosureReason = z.infer<typeof closureReasonSchema>;
 
-/** Evaluate the owner's authenticated workspace and lookup facts. */
 export const evaluateParsedReconstructionClosure = (
   parsed: ParsedReconstructionCoverage,
   boundaryId: string,
   nowEpochMs: number,
 ): Result<ReconstructionClosureResult, AnalysisInputError> => {
-  const boundary = parsed.coverage.boundaries.find(
-    ({ boundary_id: id }) => id === boundaryId,
-  );
+  const boundary = parsed.boundaries.get(boundaryId);
   if (boundary === undefined)
     return err(
       coverageInputError(
@@ -386,7 +391,10 @@ const validateCoverageReferences = (
     ...path,
     "package_proofs",
   ]);
-  indexUnique(workspace.boundaries, "boundary_id", [...path, "boundaries"]);
+  const boundaries = indexUnique(workspace.boundaries, "boundary_id", [
+    ...path,
+    "boundaries",
+  ]);
   for (const [index, contract] of workspace.verifier_contracts.entries()) {
     const { contract_sha256: contractSha256, ...base } = contract;
     if (
@@ -413,9 +421,7 @@ const validateCoverageReferences = (
         ["owners", index, "surface_id"],
         `Owner surface is missing: ${owner.surface_id}`,
       );
-    const owners = ownersBySurface.get(owner.surface_id);
-    if (owners === undefined) ownersBySurface.set(owner.surface_id, [owner]);
-    else owners.push(owner);
+    appendToMapList(ownersBySurface, owner.surface_id, owner);
   }
   for (const [index, claim] of workspace.claims.entries()) {
     const missingSurface = claim.surface_ids.findIndex(
@@ -462,7 +468,14 @@ const validateCoverageReferences = (
         ["residual_unknown_ids", index],
         `Coverage workspace residual unknown is missing: ${id}`,
       );
-  return { evidenceById, artifacts, surfaces, claims, ownersBySurface };
+  return {
+    evidenceById,
+    artifacts,
+    surfaces,
+    claims,
+    boundaries,
+    ownersBySurface,
+  };
 };
 
 const indexUnique = <Item extends Record<Key, string>, Key extends keyof Item>(
@@ -492,38 +505,33 @@ const coverageInputError = (
     [{ path, reason: "invalid_value", message }],
   );
 
+const FAILED_REASON_CODES: ReadonlySet<ClosureReason["code"]> = new Set([
+  "verifier-failed",
+  "active-contradiction",
+  "authority-routing-detected",
+  "owner-path-missing",
+  "owner-undistributed",
+  "package-proof-failed",
+]);
+const UNKNOWN_REASON_CODES: ReadonlySet<ClosureReason["code"]> = new Set([
+  "verifier-result-stale",
+  "verifier-result-incompatible",
+  "verifier-result-ambiguous",
+  "verifier-unknown",
+  "active-unknown",
+  "owner-path-unknown",
+  "owner-distribution-unknown",
+  "authority-routing-unknown",
+  "package-proof-unknown",
+]);
+
 const closureStatus = (
   reasons: readonly ClosureReason[],
 ): ReconstructionClosureResult["status"] => {
   if (reasons.length === 0) return "ready";
-  if (
-    reasons.some(({ code }) =>
-      [
-        "verifier-failed",
-        "active-contradiction",
-        "authority-routing-detected",
-        "owner-path-missing",
-        "owner-undistributed",
-        "package-proof-failed",
-      ].includes(code),
-    )
-  )
+  if (reasons.some(({ code }) => FAILED_REASON_CODES.has(code)))
     return "failed";
-  if (
-    reasons.some(({ code }) =>
-      [
-        "verifier-result-stale",
-        "verifier-result-incompatible",
-        "verifier-result-ambiguous",
-        "verifier-unknown",
-        "active-unknown",
-        "owner-path-unknown",
-        "owner-distribution-unknown",
-        "authority-routing-unknown",
-        "package-proof-unknown",
-      ].includes(code),
-    )
-  )
+  if (reasons.some(({ code }) => UNKNOWN_REASON_CODES.has(code)))
     return "unknown";
   return "partial";
 };

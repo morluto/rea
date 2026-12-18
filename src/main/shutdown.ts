@@ -3,6 +3,12 @@ import type { Logger } from "pino";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import {
+  OwnedDebuggerCleanupError,
+  retainedDebuggerDiagnostics,
+  retainedDebuggerProcessIds,
+  retainedDebuggerRemediation,
+} from "../process/ownedDebuggerCleanupError.js";
 import type { McpServerHandle, RuntimeDependencies } from "./types.js";
 import { MCP_SHUTDOWN_FAILED } from "./messages.js";
 
@@ -11,7 +17,6 @@ interface ShutdownCleanupOwner {
   closed: boolean;
 }
 
-/** Own idempotent teardown of the transport handle, providers and session for any shutdown trigger. */
 export const createShutdown = (input: {
   readonly handle: McpServerHandle;
   readonly closeAndroid?: () => Promise<void>;
@@ -47,10 +52,6 @@ export const createShutdown = (input: {
     if (shutdownAttempt !== undefined) return shutdownAttempt;
     const pending = cleanupOwners.filter(({ closed }) => !closed);
     const attempt = (async () => {
-      // Seal before the drain and owner closes. A tool call admitted before
-      // shutdown can reach session.open() after that close and would otherwise
-      // start a provider the completed shutdown never retires. A failed drain
-      // still keeps every shared owner available for a later cleanup retry.
       session.beginShutdown();
       await handle.prepareShutdown?.();
       const results = await Promise.allSettled(
@@ -68,6 +69,8 @@ export const createShutdown = (input: {
           failures,
           "Multiple MCP cleanup operations failed",
         );
+      const disposed = await session.dispose({ retainProviderDocuments: true });
+      if (!disposed.ok) throw disposed.error;
       if (!shutdownUnregistered) {
         unregisterShutdown();
         shutdownUnregistered = true;
@@ -88,7 +91,6 @@ export const createShutdown = (input: {
   return { shutdown, request: requestShutdown };
 };
 
-/** Preserve the same diagnostics for eager and deferred runtime owners. */
 export const reportMcpShutdownFailure = (
   cause: unknown,
   dependencies: Pick<RuntimeDependencies, "writeStderr" | "setExitCode">,
@@ -99,10 +101,13 @@ export const reportMcpShutdownFailure = (
     "MCP shutdown rejected",
   );
   dependencies.setExitCode(1);
-  serverLogger.error(MCP_SHUTDOWN_FAILED);
+  serverLogger.error(retainedDebuggerDiagnostics(cause), MCP_SHUTDOWN_FAILED);
   dependencies.writeStderr(`${MCP_SHUTDOWN_FAILED}\n`);
   if (cause instanceof AnalysisError)
     dependencies.writeStderr(`${projectAnalysisError(cause).message}\n`);
+  const retainedPids = retainedDebuggerProcessIds(cause);
+  if (retainedPids.length > 0)
+    dependencies.writeStderr(`${retainedDebuggerRemediation(retainedPids)}\n`);
 };
 
 const describeShutdownFailure = (
@@ -129,6 +134,9 @@ const describeShutdownFailureNode = (
         ...(typeof code === "string" ||
         (typeof code === "number" && Number.isFinite(code))
           ? { code }
+          : {}),
+        ...(cause instanceof OwnedDebuggerCleanupError
+          ? { retained_debugger_pids: [...cause.retainedProcessIds] }
           : {}),
         ...(cause instanceof AggregateError
           ? {

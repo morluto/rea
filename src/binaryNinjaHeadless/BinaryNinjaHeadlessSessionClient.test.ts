@@ -15,11 +15,11 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
 } from "../domain/analysisErrorCore.js";
 import { elf } from "../domain/binaryTarget.fixture.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
-import { functionDossierSchema } from "../domain/hopperValues.js";
+import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProcess.js";
 import type { BinaryNinjaHeadlessLauncher } from "./BinaryNinjaHeadlessBridgeProcess.js";
@@ -55,7 +55,6 @@ afterEach(async () => {
   children.clear();
 });
 
-/** Run the Node fixture in place of the Python interpreter; REA still owns its exit. */
 const fixtureLauncher = (
   mode: string,
   observe?: (options: OwnedProviderProcessSpawnOptions) => void,
@@ -511,7 +510,7 @@ describe("Binary Ninja headless startup failures", () => {
   it.each([
     ["fatal", ProviderAdapterError, "could not be imported"],
     ["digest-mismatch", AnalysisArtifactChangedError, "do not match"],
-    ["view-mismatch", AnalysisUnsupportedTargetError, "Mapped"],
+    ["view-mismatch", AnalysisTargetFailureError, "Mapped"],
     ["crash-after-ready", ProviderAdapterError, "exited"],
     ["exit-during-open", ProviderAdapterError, "exited"],
   ] as const)(
@@ -527,7 +526,6 @@ describe("Binary Ninja headless startup failures", () => {
         expect(
           outcome.error.message + (outcome.error.userMessage ?? ""),
         ).toContain(text);
-        // The failed attempt is not cached: the next request starts afresh.
         const again = await client.execute("list_procedures", {});
         expect(again.ok).toBe(false);
         if (!again.ok) expect(again.error).toBeInstanceOf(expected);
@@ -547,6 +545,10 @@ describe("Binary Ninja headless lifecycle", () => {
         await client.execute("list_procedures", {}),
         AnalysisTimeoutError,
       );
+      expect(failure).toMatchObject({
+        limit: { setting: "binary-ninja-headless.startup_timeout_ms" },
+      });
+      expect(failure.remediationAction).toContain("update_analysis_settings");
       expect(failure.remediationAction).toContain(
         "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS",
       );

@@ -1,5 +1,5 @@
 import type { Logger } from "pino";
-import { z } from "zod";
+import { binaryNinjaFailureDialect } from "./BinaryNinjaHeadlessFailures.js";
 
 import {
   createAnalysisExecution,
@@ -7,16 +7,11 @@ import {
   type AnalysisExecution,
   type AnalysisOperation,
   type ExecutionOptions,
-} from "../application/AnalysisProvider.js";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
+} from "../ports/AnalysisProvider.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
-  AnalysisResourceConstraintError,
-  AnalysisTimeoutError,
-  AnalysisUnsupportedTargetError,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -24,17 +19,15 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import {
-  BinaryNinjaBridgeProcessError,
-  BinaryNinjaBridgeRequestError,
   BinaryNinjaHeadlessBridgeProcess,
   type BinaryNinjaHeadlessLauncher,
 } from "./BinaryNinjaHeadlessBridgeProcess.js";
 import type { AvailableBinaryNinjaHeadlessInstallation } from "./BinaryNinjaHeadlessInstallation.js";
 import {
   BinaryNinjaHeadlessOperationRunner,
-  binaryNinjaRequestFailure,
   parseBinaryNinjaHeadlessInput,
   type BinaryNinjaOperationOutcome,
   type BinaryNinjaRegexOptions,
@@ -52,11 +45,6 @@ import {
 } from "./BinaryNinjaHeadlessProviderCapabilities.js";
 
 const PROVIDER_ID = BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY.id;
-const STARTUP_TIMEOUT_SETTING = "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS";
-const RECOVERY =
-  "Check BINARY_NINJA_INSTALL_DIR, REA_BINARY_NINJA_PYTHON and the Binary Ninja license, then retry; see docs/binaryninja-headless-provider.md.";
-
-/** Environment the owned interpreter receives on top of the snapshot host environment. */
 export const BINARY_NINJA_BRIDGE_ENVIRONMENT: Readonly<NodeJS.ProcessEnv> =
   Object.freeze({
     BN_DISABLE_USER_PLUGINS: "1",
@@ -64,7 +52,6 @@ export const BINARY_NINJA_BRIDGE_ENVIRONMENT: Readonly<NodeJS.ProcessEnv> =
     BN_DISABLE_USER_SETTINGS: "1",
   });
 
-/** Isolated Python ignores PYTHON* settings, so set protocol encoding and bytecode policy in argv. */
 export const binaryNinjaBridgeArguments = (
   bridgeScriptPath: string,
   apiDir: string,
@@ -89,7 +76,7 @@ export interface BinaryNinjaHeadlessSessionClientOptions extends BinaryNinjaRege
   readonly platform?: NodeJS.Platform | undefined;
   readonly runId?: string | undefined;
   readonly launcher?: BinaryNinjaHeadlessLauncher | undefined;
-  /** Largest single bridge reply admitted; omitted keeps the 64 MiB default. */
+
   readonly maxReplyBytes?: number | undefined;
   readonly logger?: Logger | undefined;
 }
@@ -104,13 +91,6 @@ interface StartedBridge {
 const wasCancelled = (options: ExecutionOptions | undefined): boolean =>
   options?.signal?.aborted === true;
 
-/**
- * Serial session over one owned headless Binary Ninja interpreter.
- *
- * The interpreter starts on the first request and is replaced after it fails;
- * a failed start is never cached. Close asks it to release the view and then
- * stops the owned process.
- */
 export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
   readonly #options: BinaryNinjaHeadlessSessionClientOptions;
   #tail: Promise<void> = Promise.resolve();
@@ -181,7 +161,12 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
           : await started.runner.run(operation, admitted, options);
       return ok(this.#execution(operation, started, outcome));
     } catch (cause: unknown) {
-      return err(this.#failure(operation, cause, options));
+      return err(
+        classifyProviderFailure(
+          cause,
+          binaryNinjaFailureDialect(operation, this.#options.target, options),
+        ),
+      );
     }
   }
 
@@ -255,15 +240,12 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     };
   }
 
-  // -- startup ---------------------------------------------------------------
-
   async #start(
     operation: string,
     options?: ExecutionOptions,
   ): Promise<StartedBridge> {
     if (this.#started !== undefined && !this.#started.bridge.failed)
       return this.#started;
-    // A retired interpreter is replaced; its failure is not cached.
     this.#started = undefined;
     this.#startup ??= this.#startBridge(operation, options?.signal);
     try {
@@ -331,139 +313,18 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       };
     } catch (cause: unknown) {
       await bridge.stop();
-      throw this.#startupFailure(operation, cause, deadline, bridge);
+      throw classifyProviderFailure(
+        cause,
+        binaryNinjaFailureDialect(operation, target, undefined, {
+          deadline,
+          bridge,
+          pythonPath: installation.pythonPath,
+        }),
+      );
     } finally {
       deadline.dispose();
     }
   }
-
-  #startupFailure(
-    operation: string,
-    cause: unknown,
-    deadline: ProviderStartupDeadline,
-    bridge: BinaryNinjaHeadlessBridgeProcess,
-  ): AnalysisError {
-    const capturedOutput = bridge.diagnostics();
-    const context = capturedOutput === undefined ? {} : { capturedOutput };
-    if (deadline.interruption === "timeout")
-      return new AnalysisTimeoutError(
-        operation,
-        this.#options.startupTimeoutMs,
-        {
-          cause,
-          ...context,
-          userMessage: `Binary Ninja did not finish importing its API, loading the target and completing analysis within ${String(this.#options.startupTimeoutMs)} ms.`,
-          remediationAction: `Raise ${STARTUP_TIMEOUT_SETTING} for large targets, then retry.`,
-        },
-      );
-    if (deadline.interruption === "cancelled")
-      return new AnalysisCancelledError(operation, {
-        cause: deadline.signal.reason,
-        ...context,
-      });
-    const { target } = this.#options;
-    if (cause instanceof BinaryNinjaBridgeRequestError) {
-      if (cause.code === "digest_mismatch")
-        return new AnalysisArtifactChangedError(
-          operation,
-          target.path,
-          cause.message,
-          { cause, diagnostics: cause.details, ...context },
-        );
-      if (
-        cause.code === "view_type_mismatch" ||
-        cause.code === "unsupported_format"
-      )
-        return new AnalysisUnsupportedTargetError(
-          operation,
-          target.path,
-          cause.message,
-          { cause, diagnostics: cause.details, ...context },
-        );
-      return new ProviderAdapterError(PROVIDER_ID, operation, {
-        cause,
-        ...context,
-        userMessage: `${cause.message}. ${RECOVERY}`,
-        diagnostics: {
-          startup_operation: "open",
-          bridge_code: cause.code,
-          bridge_details: cause.details,
-        },
-      });
-    }
-    if (cause instanceof BinaryNinjaBridgeProcessError)
-      return new ProviderAdapterError(PROVIDER_ID, operation, {
-        cause,
-        ...context,
-        userMessage:
-          cause.stage === "startup"
-            ? `The Binary Ninja Python API could not be imported by ${this.#options.installation.pythonPath}: ${cause.message}. ${RECOVERY}`
-            : `${cause.message}. ${RECOVERY}`,
-        diagnostics: {
-          startup_operation: cause.stage,
-          ...(cause.code === undefined ? {} : { bridge_code: cause.code }),
-        },
-      });
-    if (cause instanceof AnalysisError) return cause;
-    return new ProviderAdapterError(PROVIDER_ID, operation, {
-      cause,
-      ...context,
-      diagnostics: {
-        startup_operation: "start",
-        reason: cause instanceof Error ? cause.message : String(cause),
-      },
-    });
-  }
-
-  // -- failures --------------------------------------------------------------
-
-  #failure(
-    operation: string,
-    cause: unknown,
-    options: ExecutionOptions | undefined,
-  ): AnalysisError {
-    if (cause instanceof AnalysisError) return cause;
-    if (wasCancelled(options))
-      return new AnalysisCancelledError(operation, { cause });
-    if (cause instanceof BinaryNinjaBridgeRequestError)
-      return binaryNinjaRequestFailure(operation, cause, options);
-    if (cause instanceof BinaryNinjaBridgeProcessError) {
-      const context =
-        cause.diagnostics === undefined
-          ? {}
-          : { capturedOutput: cause.diagnostics };
-      if (cause.stage === "resource")
-        return new AnalysisResourceConstraintError(
-          operation,
-          "capacity",
-          cause.message,
-          null,
-          { cause, ...context },
-        );
-      return new ProviderAdapterError(PROVIDER_ID, operation, {
-        cause,
-        ...context,
-        userMessage: `${cause.message}. The owned Binary Ninja interpreter is restarted by the next request.`,
-        diagnostics: { bridge_stage: cause.stage },
-      });
-    }
-    if (cause instanceof z.ZodError)
-      return new AnalysisOutputError(
-        operation,
-        `Binary Ninja bridge returned malformed producer data: ${cause.issues
-          .map((issue) => `${issue.path.join(".") || "$"}: ${issue.message}`)
-          .join("; ")}`,
-        { cause },
-      );
-    return new ProviderAdapterError(PROVIDER_ID, operation, {
-      cause,
-      diagnostics: {
-        reason: cause instanceof Error ? cause.message : String(cause),
-      },
-    });
-  }
-
-  // -- lifecycle -------------------------------------------------------------
 
   close(): Promise<Result<null, AnalysisError>> {
     this.#closePromise ??= this.#closeOnce();
@@ -482,7 +343,6 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     this.#started = undefined;
     if (started === undefined) return ok(null);
     if (!started.bridge.failed)
-      // Ask the interpreter to release its view; the stop below is authoritative.
       await started.bridge
         .request("close", {}, AbortSignal.timeout(5_000))
         .catch(() => undefined);

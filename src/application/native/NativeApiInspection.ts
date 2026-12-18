@@ -1,9 +1,12 @@
-import type { FunctionDossier } from "../../domain/hopperValues.js";
+import type { FunctionDossier } from "../../domain/native/functionDossier.js";
 import {
   nativeApiInspectionResultSchema,
   type NativeApiBoundary,
   type NativeApiInspectionResult,
 } from "../../domain/native/nativeApiBoundary.js";
+
+export const EMPTY_RECOVERED_PARAMETERS =
+  "No parameters were recovered. Check call sites for arguments.";
 
 const unavailableBoundary = (): NativeApiBoundary => ({
   available: false,
@@ -15,7 +18,6 @@ const unavailableBoundary = (): NativeApiBoundary => ({
   ],
 });
 
-/** Project one analyzed-function dossier into inspectable native API substeps. */
 export const projectNativeApiInspection = (
   dossier: FunctionDossier,
 ): NativeApiInspectionResult => {
@@ -48,6 +50,10 @@ export const projectNativeApiInspection = (
         observations: boundary.available
           ? [
               "return and parameter boundary types",
+              ...(boundary.parameter_list?.basis === "recovered" &&
+              boundary.parameters.length === 0
+                ? [EMPTY_RECOVERED_PARAMETERS]
+                : []),
               "confidence and inference evidence",
               "jump-table dispatch, data, and target addresses",
             ]
@@ -98,6 +104,13 @@ const availableResidualUnknowns = (
         `Which source-level case values correspond to every target dispatched at ${table.dispatch_address}?`,
       );
   }
+  const list = boundary.parameter_list;
+  if (list?.variadic === true)
+    unknowns.push(
+      list.basis === "signature"
+        ? `Which arguments do callers pass after the ${String(boundary.parameters.length)} fixed parameter(s), and where are they stored?`
+        : "How many fixed parameters precede the variable arguments, which arguments do callers pass, and where are they stored?",
+    );
   for (const value of [boundary.return_type, ...boundary.parameters]) {
     if (value.confidence === "low")
       unknowns.push(

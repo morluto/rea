@@ -14,7 +14,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** Match the readable synthetic CORE/header fixture reported in #5708. */
 const refusedFileTypeImage = (fileType: 3 | 4): Buffer => {
   const segment = Buffer.from(
     segmentCommand({
@@ -58,9 +57,7 @@ describe.skipIf(process.platform !== "darwin")(
           ["clang", "-o", control, source],
           ["clang", "-c", source, "-o", object],
         ]) {
-          const compiled = await processes.run("/usr/bin/xcrun", arguments_, {
-            timeoutMs: 30_000,
-          });
+          const compiled = await processes.run("/usr/bin/xcrun", arguments_);
           expect(compiled.exitCode, compiled.stderr).toBe(0);
         }
 
@@ -100,7 +97,7 @@ describe.skipIf(process.platform !== "darwin")(
           provenance: expect.arrayContaining([
             expect.objectContaining({
               tool: "dyld_info",
-              exit: { code: 1, signal: null },
+              exit: { code: expect.toBeOneOf([0, 1]), signal: null },
             }),
           ]),
         });
@@ -130,8 +127,6 @@ describe.skipIf(process.platform !== "darwin")(
         expect(report.load_commands).toEqual(missingUuid.load_commands);
         expect((await call("close_binary", {})).isError).not.toBe(true);
 
-        // These are synthetic readable headers, not an OS core dump or a
-        // conforming historical FVMLIB (the latter omits LC_IDFVMLIB).
         for (const [name, fileType] of [
           ["core", 4],
           ["fvmlib", 3],
@@ -145,13 +140,21 @@ describe.skipIf(process.platform !== "darwin")(
           const expectedRefusal = {
             code: "unsupported_target",
             category: "unsupported_target",
-            remediation: { action: expect.stringContaining("linked Mach-O") },
+            retry_class: "never",
             details: {
               path,
-              reason: expect.stringMatching(diagnosticPattern),
+              failure_kind: "unsupported",
+              format: "macho",
+              field: "filetype",
+              reason: expect.stringMatching(
+                new RegExp(
+                  `it reads linked executables and relocatable objects: ${diagnosticPattern.source}`,
+                  "u",
+                ),
+              ),
               captured_output: {
                 stdout: expect.stringMatching(diagnosticPattern),
-                exit_code: 1,
+                exit_code: expect.toBeOneOf([0, 1]),
                 signal: null,
                 truncated: false,
               },

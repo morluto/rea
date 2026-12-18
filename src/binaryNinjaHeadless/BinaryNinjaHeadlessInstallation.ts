@@ -1,30 +1,27 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ProviderRejectionCode } from "../contracts/providerSelection.js";
+import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** Settings this inspection admits; both are optional and never probed from PATH. */
 export interface BinaryNinjaHeadlessSettings {
   readonly binaryNinjaInstallDir?: string | undefined;
   readonly binaryNinjaPythonPath?: string | undefined;
 }
 
-/** Host facts the inspection reads; tests inject them instead of the real filesystem. */
 export interface BinaryNinjaHeadlessInstallationHost {
   readonly platform: NodeJS.Platform;
-  /** Windows `ProgramFiles`; the default install root lives below it. */
+
   readonly programFiles?: string | undefined;
   isRegularFile(path: string): boolean;
   isDirectory(path: string): boolean;
 }
 
-/** Install facts REA binds into a session; every path was observed, not guessed. */
 export interface AvailableBinaryNinjaHeadlessInstallation {
   readonly status: "available";
   readonly installDir: string;
   readonly installDirSource: "setting" | "default";
-  /** Directory that contains the `binaryninja` Python package. */
+
   readonly apiDir: string;
   readonly pythonPath: string;
   readonly pythonSource: "setting" | "bundled";
@@ -45,7 +42,6 @@ export type BinaryNinjaHeadlessInstallation =
 const INSTALL_DIR_SETTING = "BINARY_NINJA_INSTALL_DIR";
 const PYTHON_SETTING = "REA_BINARY_NINJA_PYTHON";
 
-/** Vendor default install roots; Linux installs are unpacked wherever the user chose. */
 const defaultInstallDir = (
   host: BinaryNinjaHeadlessInstallationHost,
 ): string | undefined => {
@@ -72,7 +68,6 @@ const probeFilesystem = (path: string, kind: "file" | "directory"): boolean => {
   }
 };
 
-/** Read the real host; production composition passes nothing else. */
 export const systemBinaryNinjaHeadlessInstallationHost = (
   platform: NodeJS.Platform = process.platform,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -83,11 +78,6 @@ export const systemBinaryNinjaHeadlessInstallationHost = (
   isDirectory: (path) => probeFilesystem(path, "directory"),
 });
 
-/**
- * Locate the Binary Ninja Python API and an interpreter without starting either.
- * The API directory is injected by the bridge, so Vector35's `install_api.py`
- * step is not required.
- */
 export const inspectBinaryNinjaHeadlessInstallation = (
   settings: BinaryNinjaHeadlessSettings,
   host: BinaryNinjaHeadlessInstallationHost,
@@ -142,7 +132,6 @@ export const inspectBinaryNinjaHeadlessInstallation = (
       pythonSource: "setting",
     };
   }
-  // Windows installs bundle a CPython interpreter that loads the shipped API.
   const bundled =
     host.platform === "win32"
       ? join(installDir, "plugins", "python", "python.exe")
@@ -165,7 +154,6 @@ export const inspectBinaryNinjaHeadlessInstallation = (
   };
 };
 
-/** Caller-safe facts for readiness diagnostics and Evidence. */
 export const binaryNinjaHeadlessInstallationDiagnostics = (
   inspection: BinaryNinjaHeadlessInstallation,
   platform: NodeJS.Platform,

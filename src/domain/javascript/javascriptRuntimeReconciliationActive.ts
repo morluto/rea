@@ -17,7 +17,6 @@ import {
 import type { Evidence } from "../evidence.js";
 import type { ParsedRuntimeCapture } from "./javascriptRuntimeReconciliationCaptureParsing.js";
 
-/** Parse active Electron Evidence as a bounded, target-only runtime capture. */
 export const parseActiveElectronCapture = (
   evidence: Evidence,
   path: readonly (string | number)[],
@@ -43,17 +42,22 @@ export const parseActiveElectronCapture = (
   const parameters = parseInputAtPath(
     z
       .object({
-        application_path: absolutePathSchema,
-        application_root: absolutePathSchema,
+        resolved_paths: z.strictObject({
+          executable_path: absolutePathSchema,
+          application_path: absolutePathSchema,
+          application_root: absolutePathSchema,
+        }),
       })
       .passthrough(),
     evidence.parameters,
     [...path, "parameters"],
   );
+  const executionPaths = parameters.resolved_paths;
   if (
-    result.application.application_path !== parameters.application_path ||
+    result.application.application_path !== executionPaths.application_path ||
+    result.application.executable_path !== executionPaths.executable_path ||
     !isPathWithinRoot(
-      parameters.application_root,
+      executionPaths.application_root,
       result.application.application_path,
     )
   )

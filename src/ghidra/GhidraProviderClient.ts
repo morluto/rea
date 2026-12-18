@@ -1,8 +1,36 @@
-import { z } from "zod";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
-import { artifactFilePrimaryFacts } from "../artifacts/ArtifactFileOperation.js";
+import { retainCloseOutcome } from "../domain/engineCloseReport.js";
+import {
+  projectSessionError,
+  type GhidraMainEntryHint,
+  type GhidraProjection,
+} from "./GhidraSessionErrorProjection.js";
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
+import { bindProcessInspectionCancellations } from "../providers/OwnedCommandCleanup.js";
+import {
+  filterGhidraLiteralCandidates,
+  GHIDRA_LITERAL_CANDIDATES_LIMITATION,
+} from "./GhidraLiteralSearch.js";
+import { ghidraCheckpointSelectionSchema } from "./GhidraCheckpoint.js";
+import { DEFAULT_GHIDRA_CANCEL_GRACE } from "../config/ghidraCancelGrace.js";
+import { ghidraProjectHistoryEvidence } from "./GhidraProjectHistory.js";
+import type { Evidence, EvidenceLocation } from "../domain/evidence.js";
+import { ghidraProjectCommitmentSchema } from "./GhidraProjectSnapshot.js";
+import { analysisSettingDefinition } from "../domain/analysisSettingDefinitions.js";
+import {
+  DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+  DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
+  DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
+} from "../domain/analysisResourceLimits.js";
+import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
+import { ghidraProfileComImport } from "./GhidraComImport.js";
+import { GHIDRA_RESTRICTED_TEMP_REMEDIATION } from "./GhidraTemporaryDirectory.js";
 
 import {
   createAnalysisExecution,
@@ -10,7 +38,7 @@ import {
   type AnalysisClientContext,
   type AnalysisOperation,
   type ExecutionOptions,
-} from "../application/AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
 import {
   ghidraSeedCommitmentSchema,
@@ -18,9 +46,11 @@ import {
   ghidraSeedLimitations,
 } from "./GhidraAnalysisSeeds.js";
 import {
+  ghidraEffectiveImportLanguage,
   ghidraPinnedLanguage,
   ghidraProfileDisabledAnalyzers,
   ghidraProfileLanguageOverride,
+  ghidraProfilePinnedLanguage,
   sameGhidraDisabledAnalyzers,
   sameGhidraLanguageOverride,
 } from "./GhidraAnalysisProfile.js";
@@ -29,38 +59,45 @@ import {
   ghidraDisabledAnalyzerLimitations,
 } from "./GhidraDisabledAnalyzers.js";
 import {
+  ghidraAnalyzerOptionFailure,
+  ghidraAnalyzerOptionLimitations,
+  ghidraProfileAnalyzerOptions,
+  sameGhidraAnalyzerOptions,
+} from "./GhidraAnalyzerOptions.js";
+import {
   ghidraMipsProfileMismatchReason,
-  ghidraPinnedMipsLanguage,
+  GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
+  ghidraMips1Limitations,
+  ghidraMipsGnuFloatLimitations,
+  ghidraMipsSoftFloatFailure,
+  ghidraMipsElfImageBase,
+  ghidraMipsElfImageBaseCommitment,
+  ghidraMipsRelocatableLimitations,
+  ghidraMipsSharedLimitations,
+  ghidraMipsSoftFloatLimitations,
+  isGhidraMipsSoftFloatTarget,
 } from "./GhidraMipsProfile.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
-  AnalysisCancelledError,
-  AnalysisArtifactChangedError,
-  AnalysisAccessDeniedError,
   AnalysisCapabilityUnavailableError,
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-  AnalysisTimeoutError,
-  resourceConstraintRecovery,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { EvidenceLocation } from "../domain/evidence.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
-import {
-  providerRetryAction,
-  type ProviderOperationHealth,
-} from "../domain/providerOperationHealth.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
 import { GhidraClient } from "./GhidraClient.js";
+import { defaultGhidraTransport } from "./GhidraTransport.js";
 import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import {
   isGhidraFunctionOperation,
   parseGhidraFunctionInput,
   parseGhidraFunctionResult,
+  type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
 import {
   isGhidraInventoryOperation,
@@ -77,31 +114,67 @@ import {
 } from "./GhidraPspProfile.js";
 import { ghidraPspExtensionSchema } from "./GhidraPspExtension.js";
 import {
-  GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
-  ghidraMips1Limitations,
-  ghidraMipsSoftFloatFailure,
-  ghidraMipsRelocatableLimitations,
-  ghidraMipsSharedLimitations,
-  ghidraMipsSoftFloatLimitations,
-  isGhidraMipsSoftFloatTarget,
-} from "./GhidraMipsProfile.js";
-import { ghidraRiscvLimitations } from "./GhidraRiscvProfile.js";
+  ghidraRiscvCallingConvention,
+  ghidraRiscvCallingConventionFailure,
+  ghidraRiscvCallingConventionLimitations,
+  ghidraRiscvLimitations,
+  ghidraRiscvLoadPreparation,
+  ghidraRiscvLoadPreparationFailure,
+  ghidraRiscvLoadPreparationLimitations,
+  ghidraRiscvLoadPreparationParameters,
+} from "./GhidraRiscvProfile.js";
+import {
+  GHIDRA_XTENSA_CALL0_PROTOTYPE,
+  ghidraXtensaCall0Failure,
+  ghidraXtensaCall0Limitations,
+  ghidraXtensaExistingProjectLimitations,
+  isGhidraXtensaCall0Target,
+} from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
-import { unverifiedGhidraBuildLimitation } from "./GhidraReleasePolicy.js";
+import {
+  ghidraKnownProviderDefectLimitations,
+  unverifiedGhidraBuildLimitation,
+} from "./GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
+import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
 import { GhidraNativeAotSnapshotOwner } from "./GhidraNativeAotSnapshotOwner.js";
 import {
-  GHIDRA_PROVIDER_IDENTITY,
-  healthLimitations,
+  ghidraHealthLimitations,
+  type GhidraSessionSource,
+  ghidraEmptyXrefsLimitation,
+  ghidraEmptyIncomingReferencesLimitation,
+  ghidraEmptyDossierIncomingLimitation,
+  ghidraEmptyExternalOutgoingLimitation,
+  ghidraEmptyInstructionOutgoingLimitation,
+  ghidraEmptyOutgoingReferencesLimitation,
+  ghidraNotInListingLimitation,
+  ghidraNotInProcedureLimitation,
   windowsP0Limitations,
-  limitationsFor,
+  ghidraOperationLimitations,
+  ghidraSessionCommonLimitations,
 } from "./GhidraProviderCapabilities.js";
+import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import {
-  GHIDRA_STARTUP_DEADLINE_ELAPSED,
-  type GhidraSessionError,
+  ghidraMachoMainEntryCandidate,
+  isGhidraMainSelector,
+} from "./GhidraMachoEntryHint.js";
+import {
+  machoEncryptionUnknownLimitation,
+  machoProgramKeepsDeclaredAddresses,
+  machoTargetEncryptionLimitations,
+  machoTargetSliceOffset,
+  type MachoProgramInput,
+} from "../domain/apple/machoEncryptionLimitations.js";
+import {
+  GhidraSessionError,
+  isGhidraInputFailureCode,
 } from "./GhidraSessionError.js";
+import {
+  ghidraFileOffsetOutcome,
+  ghidraFileOffsetUnavailable,
+} from "./GhidraFileOffsetFailure.js";
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
 import { ghidraExtensionFailure } from "./extensions/GhidraExtensionFailures.js";
 import {
@@ -110,10 +183,15 @@ import {
   ghidraExtensionLimitations,
 } from "./extensions/GhidraExtensions.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
-import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
+import {
+  GHIDRA_RAW_ENTRY_CONTEXT,
+  ghidraRawBinaryLanguage,
+  ghidraRawBinaryLimitations,
+  GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
+} from "./GhidraRawBinaryLanguage.js";
 import { ghidraDolLanguage, ghidraDolSectionFile } from "./GhidraDolProfile.js";
+import { isRecord } from "../kernel/isRecord.js";
 
-/** Production seam for exercising provider projection without a real process. */
 export type GhidraProviderClientFactory = (
   options: GhidraClientOptions,
 ) => Pick<GhidraClient, "start" | "callTool" | "close"> &
@@ -121,18 +199,20 @@ export type GhidraProviderClientFactory = (
     Pick<
       GhidraClient,
       | "callToolIfReady"
+      | "checkpointRestore"
       | "operationHealthSnapshot"
+      | "unsavedCloseReport"
       | "runtimeLineage"
       | "readTargetSnapshot"
+      | "readTargetSnapshotRanges"
       | "hashTargetSnapshot"
       | "hashTargetSnapshotRanges"
       | "attestDosTargetSnapshot"
     >
   >;
 
-type GhidraProviderClientInstance = ReturnType<GhidraProviderClientFactory>;
-
 interface GhidraExecutionMetadata {
+  readonly sourceEvidence?: readonly Evidence[];
   readonly cachePolicy?: "live";
   readonly rawResult?: JsonValue;
   readonly limitations?: readonly string[];
@@ -140,7 +220,130 @@ interface GhidraExecutionMetadata {
   readonly relationshipCoverage?: RelationshipCoverage;
 }
 
-/** Build one AnalysisClient for an admitted Ghidra target and profile. */
+const referenceObservationRecord = (
+  normalized: JsonValue,
+): Readonly<Record<string, JsonValue>> | undefined =>
+  isRecord(normalized)
+    ? (normalized as Readonly<Record<string, JsonValue>>)
+    : undefined;
+
+const isEmptyArray = (value: JsonValue | undefined | null): boolean =>
+  Array.isArray(value) && value.length === 0;
+
+const isExternalProcedureRecord = (
+  record: Readonly<Record<string, JsonValue>>,
+): boolean => {
+  const procedure = referenceObservationRecord(record.procedure ?? null);
+  const classification =
+    procedure === undefined
+      ? undefined
+      : referenceObservationRecord(procedure.classification ?? null);
+  return classification?.external === true;
+};
+
+const incomingCaveat = (external: boolean): string =>
+  external
+    ? ghidraEmptyIncomingReferencesLimitation
+    : ghidraEmptyDossierIncomingLimitation;
+
+const outgoingCaveat = (external: boolean): string =>
+  external
+    ? ghidraEmptyExternalOutgoingLimitation
+    : ghidraEmptyOutgoingReferencesLimitation;
+
+const emptyReferenceDirectionCaveats = (
+  record: Readonly<Record<string, JsonValue>>,
+): readonly string[] => {
+  const external = isExternalProcedureRecord(record);
+  return [
+    ...(isEmptyArray(record.incoming_references)
+      ? [incomingCaveat(external)]
+      : []),
+    ...(isEmptyArray(record.outgoing_references)
+      ? [outgoingCaveat(external)]
+      : []),
+  ];
+};
+
+const emptyProcedureReferencesCaveat = (
+  record: Readonly<Record<string, JsonValue>>,
+): string | undefined => {
+  if (!isEmptyArray(record.references)) return undefined;
+  return record.direction === "outgoing"
+    ? outgoingCaveat(isExternalProcedureRecord(record))
+    : ghidraEmptyIncomingReferencesLimitation;
+};
+
+const emptyReferenceCaveat = (
+  operation: GhidraFunctionOperation,
+  normalized: JsonValue,
+): readonly string[] => {
+  if (operation === "xrefs")
+    return isEmptyArray(normalized) ? [ghidraEmptyXrefsLimitation] : [];
+  const record = referenceObservationRecord(normalized);
+  if (record === undefined) return [];
+  if (operation === "procedure_references") {
+    const caveat = emptyProcedureReferencesCaveat(record);
+    return caveat === undefined ? [] : [caveat];
+  }
+  if (operation === "analyze_function")
+    return emptyReferenceDirectionCaveats(record);
+  if (operation === "annotate_native_function") {
+    const dossier = referenceObservationRecord(record.dossier ?? null);
+    return dossier === undefined ? [] : emptyReferenceDirectionCaveats(dossier);
+  }
+  if (operation === "inspect_native_instruction") {
+    return [
+      ...(isEmptyArray(record.incoming_references)
+        ? [ghidraEmptyXrefsLimitation]
+        : []),
+      ...(record.status === "decoded" && isEmptyArray(record.references)
+        ? [ghidraEmptyInstructionOutgoingLimitation]
+        : []),
+    ];
+  }
+  return [];
+};
+
+const GHIDRA_PROFILE_CONFLICT_REMEDIATION =
+  "Reopen the target with open_binary after calling close_binary and resolving any cleanup failure, or rerun the CLI command, so REA resolves a fresh Ghidra analysis profile from the current configuration and target. Repeating the request against the committed profile is not expected to succeed.";
+
+const ghidraProfileConflict = (
+  operation: string,
+  reason: string,
+  diagnostics: Readonly<Record<string, JsonValue>> = {},
+): ProviderAdapterError =>
+  new ProviderAdapterError("ghidra", operation, {
+    userMessage: `The committed Ghidra analysis profile does not match the current configuration or target. ${reason}`,
+    remediationAction: GHIDRA_PROFILE_CONFLICT_REMEDIATION,
+    diagnostics: { reason, ...diagnostics },
+  });
+const containingProcedureAbsenceCaveat = (
+  operation: AnalysisOperation,
+  normalized: JsonValue,
+  source: GhidraSessionSource,
+): readonly string[] => {
+  if (operation !== "resolve_containing_procedure") return [];
+  const resolution = parseContainingProcedureResolution(normalized);
+  return resolution.ok &&
+    !resolution.value.found &&
+    resolution.value.reason === "not_in_procedure"
+    ? [ghidraNotInProcedureLimitation(source)]
+    : [];
+};
+
+const instructionListingAbsenceCaveat = (
+  operation: GhidraFunctionOperation,
+  normalized: JsonValue,
+  source: GhidraSessionSource,
+): readonly string[] => {
+  if (operation !== "inspect_native_instruction") return [];
+  const record = referenceObservationRecord(normalized);
+  return record?.status === "not-in-listing"
+    ? [ghidraNotInListingLimitation(source)]
+    : [];
+};
+
 export const createGhidraProviderClient = (input: {
   readonly config: AppConfig;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
@@ -154,8 +357,41 @@ export const createGhidraProviderClient = (input: {
   const { config, logger, clientFactory, context, installation } = input;
   const { target, profile } = input.admission;
   const prerequisites = ghidraClientPrerequisites(profile, installation);
-  if (!prerequisites.ok) return err(prerequisites.error);
+  if (!prerequisites.ok) return prerequisites;
   const committedProfile = prerequisites.value.profile;
+  const comImport =
+    target.format === "dos-com"
+      ? ghidraProfileComImport(committedProfile.parameters)
+      : undefined;
+  if (comImport?.ok === false)
+    return err(ghidraProfileConflict("open_binary", comImport.error));
+  const comSelection = comImport?.value;
+  const companionDsymSha256 = committedProfile.parameters.companion_dsym_sha256;
+  if (
+    companionDsymSha256 !== undefined &&
+    (typeof companionDsymSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(companionDsymSha256))
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the sibling dSYM digest into the analysis profile before opening the session.",
+      ),
+    );
+  const checkpoint = ghidraCheckpointSelectionSchema
+    .optional()
+    .safeParse(committedProfile.parameters.owned_checkpoint);
+  if (
+    !checkpoint.success ||
+    (config.ghidraCheckpointDirectory !== undefined) !==
+      (checkpoint.data !== undefined)
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve REA_GHIDRA_CHECKPOINT_DIR into the analysis profile before opening the session.",
+      ),
+    );
   const psp = isGhidraPspTarget(target);
   const pspExtension = psp
     ? ghidraPspExtensionSchema.safeParse(
@@ -169,12 +405,10 @@ export const createGhidraProviderClient = (input: {
       committedProfile.parameters.loader !== "PspElfLoader")
   )
     return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "Resolve the supported PSP profile and installed Allegrex extension before opening the session.",
-        },
-      }),
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the supported PSP profile and installed Allegrex extension before opening the session.",
+      ),
     );
   const softFloat = isGhidraMipsSoftFloatTarget(target);
   if (
@@ -183,10 +417,51 @@ export const createGhidraProviderClient = (input: {
       GHIDRA_MIPS_SOFT_FLOAT_STORAGE)
   )
     return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
+      ),
+    );
+  const elfImageBase = ghidraMipsElfImageBase(target);
+  if (
+    !isDeepStrictEqual(
+      committedProfile.parameters.elf_image_base,
+      ghidraMipsElfImageBaseCommitment(target),
+    )
+  )
+    return err(
       new ProviderAdapterError("ghidra", "open_binary", {
         diagnostics: {
           reason:
-            "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
+            "Resolve the MIPS shared-image link base into the analysis profile before opening the session.",
+        },
+      }),
+    );
+  const riscvCallingConvention = ghidraRiscvCallingConvention(target);
+  if (
+    riscvCallingConvention !==
+    committedProfile.parameters.riscv_calling_convention
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the RISC-V calling-convention policy into the analysis profile before opening the session.",
+      ),
+    );
+  const riscvLoadPreparation = ghidraRiscvLoadPreparation(target);
+  if (
+    !isDeepStrictEqual(
+      committedProfile.parameters.elf_load_preparation,
+      riscvLoadPreparation === undefined
+        ? undefined
+        : ghidraRiscvLoadPreparationParameters(riscvLoadPreparation),
+    )
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the RISC-V load preparation into the analysis profile before opening the session.",
         },
       }),
     );
@@ -199,14 +474,57 @@ export const createGhidraProviderClient = (input: {
       extensionProfile.data.length === 0)
   )
     return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the configured Ghidra extensions into an analysis profile before opening the session.",
+      ),
+    );
+  const extensions = extensionProfile.data;
+  const projectProfile = ghidraProjectCommitmentSchema
+    .optional()
+    .safeParse(committedProfile.parameters.existing_project);
+  if (
+    !projectProfile.success ||
+    (config.ghidraExistingProject === undefined) !==
+      (projectProfile.data === undefined) ||
+    (projectProfile.data !== undefined &&
+      (projectProfile.data.configured_path !==
+        config.ghidraExistingProject?.path ||
+        (config.ghidraExistingProject?.programName !== undefined &&
+          config.ghidraExistingProject.programName !==
+            projectProfile.data.program_name)))
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the selected Ghidra project into a fresh analysis profile before opening the session.",
+      ),
+    );
+  const project = projectProfile.data;
+  const call0 = project === undefined && isGhidraXtensaCall0Target(target);
+  if (
+    call0 !==
+    (committedProfile.parameters.xtensa_calling_convention ===
+      GHIDRA_XTENSA_CALL0_PROTOTYPE)
+  )
+    return err(
       new ProviderAdapterError("ghidra", "open_binary", {
         diagnostics: {
           reason:
-            "Resolve the configured Ghidra extensions into an analysis profile before opening the session.",
+            "Resolve the Xtensa call0 prototype policy into the analysis profile before opening the session.",
         },
       }),
     );
-  const extensions = extensionProfile.data;
+  const projection: GhidraProjection = {
+    limits: config,
+    programName: project?.program_name,
+    source:
+      project !== undefined
+        ? "existing-project"
+        : checkpoint.data !== undefined
+          ? "owned-checkpoint"
+          : "fresh-import",
+  };
   const seedProfile = ghidraSeedCommitmentSchema
     .optional()
     .safeParse(committedProfile.parameters.analysis_seeds);
@@ -215,69 +533,61 @@ export const createGhidraProviderClient = (input: {
     (config.ghidraSeedFile === undefined) !== (seedProfile.data === undefined)
   )
     return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "Resolve REA_GHIDRA_SEED_FILE into an analysis profile before opening the session.",
-        },
-      }),
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve REA_GHIDRA_SEED_FILE into an analysis profile before opening the session.",
+      ),
     );
   const seeds = seedProfile.data;
   const parameterLanguage = ghidraProfileLanguageOverride(
     committedProfile.parameters,
   );
-  const pinnedLanguage = ghidraPinnedMipsLanguage(committedProfile.parameters);
+  const pinnedLanguage = ghidraProfilePinnedLanguage(
+    committedProfile.parameters,
+  );
   const targetLanguage = ghidraPinnedLanguage(target);
   if (pinnedLanguage !== undefined && targetLanguage === undefined)
     return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "The committed profile pins a MIPS language that the current target does not establish; reopen an admitted target to resolve a new profile.",
-        },
-      }),
+      ghidraProfileConflict(
+        "open_binary",
+        `The committed profile pins the ${pinnedLanguage.languageId} language, which the current target does not establish; reopen an admitted target to resolve a new profile.`,
+      ),
     );
-  // Provider-pinned profiles declare their language through the same
-  // parameter slot caller-configured profiles use, so only an environment
-  // override conflicts with the legacy pin; the slot itself carries it.
   if (
     pinnedLanguage !== undefined &&
     config.ghidraLanguageOverride !== undefined
   )
     return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "The committed legacy MIPS profile pins its import language; REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID cannot be combined with it. Reopen the target without the override.",
-        },
-      }),
+      ghidraProfileConflict(
+        "open_binary",
+        `The committed profile pins its import language, ${pinnedLanguage.languageId}; REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID cannot be combined with it. Reopen the target without the override.`,
+      ),
     );
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,
-      config.ghidraLanguageOverride ?? targetLanguage,
+      ghidraEffectiveImportLanguage(
+        target,
+        config.ghidraLanguageOverride,
+        targetLanguage,
+      ),
     )
   )
     return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
-        },
-      }),
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
+      ),
     );
-  // Both caller-selected and provider-pinned languages use the validated
-  // committed slot; the profile cannot supply its own applicability proof.
   const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
     target,
     committedProfile.parameters,
+    project !== undefined &&
+      committedProfile.parameters.import_mode ===
+        "existing-project-private-copy",
   );
   if (mipsProfileMismatch !== null)
-    return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: { reason: mipsProfileMismatch },
-      }),
-    );
+    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
   const importLanguage = parameterLanguage;
   const disabledAnalyzers = ghidraProfileDisabledAnalyzers(
     committedProfile.parameters,
@@ -289,12 +599,20 @@ export const createGhidraProviderClient = (input: {
     )
   )
     return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "The committed analysis profile and REA_GHIDRA_DISABLED_ANALYZERS differ; reopen the target to resolve a new profile.",
-        },
-      }),
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA_GHIDRA_DISABLED_ANALYZERS differ; reopen the target to resolve a new profile.",
+      ),
+    );
+  const analyzerOptions = ghidraProfileAnalyzerOptions(
+    committedProfile.parameters,
+  );
+  if (!sameGhidraAnalyzerOptions(analyzerOptions, config.ghidraAnalyzerOptions))
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA_GHIDRA_ANALYZER_OPTIONS differ; reopen the target to resolve a new profile.",
+      ),
     );
 
   const invalidProfile = validateGhidraExtensionProfile(
@@ -304,26 +622,42 @@ export const createGhidraProviderClient = (input: {
     installation.platform,
   );
   if (invalidProfile !== null)
-    return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: { reason: invalidProfile },
-      }),
-    );
+    return err(ghidraProfileConflict("open_binary", invalidProfile));
   let extensionFailure: AnalysisError | undefined;
-  // Replaced by the reported outcome once the session handshake is checked.
   const seedLimitations: string[] = [...ghidraSeedLimitations(seeds)];
   const pdbLimitations: string[] = [];
-  // Replaced by the reported storage outcome once the handshake is checked.
   const softFloatLimitations: string[] = [
     ...ghidraMipsSoftFloatLimitations(softFloat),
   ];
-  // Replaced by the reported per-program outcome once the handshake is checked.
+  const call0Limitations: string[] = [...ghidraXtensaCall0Limitations(call0)];
+  const riscvPolicyLimitations: string[] = [
+    ...ghidraRiscvLoadPreparationLimitations(riscvLoadPreparation),
+    ...ghidraRiscvCallingConventionLimitations(riscvCallingConvention),
+  ];
   const disabledAnalyzerLimitations: string[] = [];
   const rawLanguage =
     target.format === "raw-binary"
-      ? ghidraRawBinaryLanguage(target.architecture)
+      ? ghidraRawBinaryLanguage(
+          target.architecture,
+          target.rawLoad.architectureVariant,
+        )
+      : undefined;
+  const universalContainerImport =
+    target.format === "mach-o-universal" &&
+    (project !== undefined || target.universalSlices?.length === 1);
+  const universalSlice =
+    target.format === "mach-o-universal" &&
+    (universalContainerImport ||
+      (target.universalSlices?.length ?? target.availableArchitectures.length) >
+        1)
+      ? target.universalSlice
       : undefined;
   const targetLimitations = [
+    ...(universalSlice === undefined
+      ? []
+      : [
+          `Ghidra imported only the ${target.architecture} slice of this universal Mach-O, ${universalContainerImport ? "selected by its loader at" : "copied from"} container offset ${universalSlice.offset} (${universalSlice.size} bytes). File offsets in results and file-offset selectors are universal-file offsets; native load-image mappings stay relative to the imported slice source file.`,
+        ]),
     ...(target.format === "dos-mz"
       ? [
           "DOS MZ uses 16-bit x86 real mode with the Ghidra load segment 0x1000. Returned addresses are linear byte coordinates; they do not identify a unique segment:offset alias.",
@@ -337,19 +671,39 @@ export const createGhidraProviderClient = (input: {
           "BSS is mapped uninitialized only outside the data sections it overlaps. The DOL header is not an identification of the producing SDK, and no runtime initialization, OS, or hardware state is modeled.",
         ]
       : []),
-    ...(target.format === "raw-binary"
+    ...(target.format === "raw-binary" && rawLanguage !== undefined
+      ? ghidraRawBinaryLimitations(target.rawLoad, rawLanguage)
+      : []),
+    ...(target.architecture === "mips"
+      ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
+      : []),
+    ...(target.format === "elf" &&
+    target.architecture === "arm" &&
+    pinnedLanguage !== undefined
       ? [
-          "Headerless raw-binary analysis uses the caller-supplied architecture and entry address; file offset 0 is mapped at that address. Headers are not discovered from file bytes.",
-          "Little-endian generic Ghidra languages are used for x86, x86_64, arm, arm64, and NMOS 6502; m68k uses the big-endian 68000 default language, which decodes the 68040 superset. Big-endian ARM, Thumb-only, Cortex-M, 65C02, 65816, separate 68020/68030/CPU32/ColdFire variants, and other processor variants are unsupported in this increment.",
-          "Static analysis does not emulate reset vectors, memory-mapped I/O, or firmware boot sequences.",
+          "The ARM lane pins the ARM:LE:32:v7 import language and checks it after import; Ghidra header auto-selection is not used for this admission.",
         ]
       : []),
-    ...(target.architecture === "mips" ? (target.mips.limitations ?? []) : []),
-    ...(committedProfile.parameters.mips_abi_basis ===
-    "inferred-o32-assumption-v1"
+    ...(target.kind === "executable" &&
+    target.architecture === "arm" &&
+    target.format === "elf"
+      ? [
+          pinnedLanguage === undefined
+            ? "The ELF float ABI declaration does not verify Ghidra's modeled calling convention."
+            : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+        ]
+      : []),
+    ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
       ? [
           "The ELF header declares no ABI field and no ABI flags record was observed; o32 calling conventions are an analysis assumption of this lane, not a declared fact.",
           "Floating-point ABI semantics are unverified for this recordless legacy admission.",
+        ]
+      : []),
+    ...ghidraMipsGnuFloatLimitations(target),
+    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header" &&
+    committedProfile.parameters.mips_fp_abi_basis === undefined
+      ? [
+          "The ELF header declares o32. No ABI flags record was found; the default compiler specification does not verify floating-point argument or return storage.",
         ]
       : []),
     ...ghidraMips1Limitations(
@@ -360,6 +714,9 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
+    ...(project === undefined
+      ? []
+      : ghidraXtensaExistingProjectLimitations(target)),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -371,16 +728,58 @@ export const createGhidraProviderClient = (input: {
         : [];
   if (input.signal.aborted)
     return err(
-      new AnalysisCancelledError("create_analysis_client", {
-        cause: input.signal.reason,
+      cancelledBy("create_analysis_client", input.signal, {
         diagnostics: ghidraInstallationDiagnostics(installation),
       }),
     );
+  const decompileTimeout = readRuntimeSetting(
+    () => config.ghidraDecompileTimeoutSeconds,
+  );
+  const launcherDecompileTimeout = decompileTimeout.ok
+    ? decompileTimeout.value
+    : undefined;
+  const startupTimeout = readRuntimeSetting(
+    () => config.ghidraStartupTimeoutMs,
+  );
+  if (!startupTimeout.ok) return startupTimeout;
+  const cancelGraceSetting = config.ghidraCancelGrace;
+  if (cancelGraceSetting !== undefined && !cancelGraceSetting.ok)
+    return cancelGraceSetting;
+  const cancelGrace = cancelGraceSetting?.value ?? DEFAULT_GHIDRA_CANCEL_GRACE;
+  const checkpointSaveWait = config.ghidraCheckpointSaveWait;
+  if (
+    checkpoint.data !== undefined &&
+    checkpointSaveWait !== undefined &&
+    !checkpointSaveWait.ok
+  )
+    return checkpointSaveWait;
   const client = clientFactory({
-    startupTimeoutMs: config.ghidraStartupTimeoutMs,
+    cancelGrace,
+    ...(checkpoint.data === undefined
+      ? {}
+      : {
+          checkpoint: checkpoint.data,
+          ...(checkpointSaveWait?.ok === true
+            ? { checkpointSaveWait: checkpointSaveWait.value }
+            : {}),
+        }),
+    startupTimeoutMs: startupTimeout.value,
+    readStartupTimeoutMs: () => config.ghidraStartupTimeoutMs,
     bridgeMaxRequestBytes: config.bridgeMaxRequestBytes,
+    bridgeMaxReplyBytes: config.bridgeMaxReplyBytes,
     platform: installation.platform,
+    ...(project === undefined ? {} : { existingProject: true }),
     launcher: new GhidraHeadlessLauncher({
+      ...(project === undefined
+        ? {}
+        : {
+            existingProject: {
+              projectPath: project.project_path,
+              projectName: project.project_name,
+              programName: project.program_name,
+              sha256: project.sha256,
+            },
+          }),
       environment: input.environment,
       analyzeHeadlessPath: prerequisites.value.analyzeHeadlessPath,
       configurationDirectoryName:
@@ -399,15 +798,34 @@ export const createGhidraProviderClient = (input: {
         ? { pspExtension: pspExtension.data }
         : {}),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
+      ...(call0 ? { xtensaCall0: true as const } : {}),
+      ...(elfImageBase === undefined ? {} : { elfImageBase }),
+      ...(riscvCallingConvention === undefined
+        ? {}
+        : { riscvCallingConvention }),
+      ...(riscvLoadPreparation === undefined ? {} : { riscvLoadPreparation }),
       ...(target.format === "dos-mz" ? { dosMz: true } : {}),
-      ...(target.format === "dos-com" ? { dosCom: true } : {}),
+      ...(comSelection === undefined
+        ? {}
+        : { dosCom: { loader: comSelection.loader } }),
       ...(rawLanguage === undefined || target.format !== "raw-binary"
         ? {}
         : {
             rawBinary: {
               languageId: rawLanguage.languageId,
               compilerSpecId: rawLanguage.compilerSpecId,
-              baseAddr: target.entryPoint,
+              baseAddr: target.rawLoad.baseAddress,
+              entryPoint: target.rawLoad.entryPoint,
+              ...(target.rawLoad.entryIsaMode === undefined
+                ? {}
+                : {
+                    entryContext:
+                      GHIDRA_RAW_ENTRY_CONTEXT[target.rawLoad.entryIsaMode],
+                  }),
+              ...(committedProfile.parameters.processor_labels ===
+              GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
+                ? { applyProcessorLabels: false as const }
+                : {}),
             },
           }),
       ...(target.format === "gamecube-dol"
@@ -423,9 +841,10 @@ export const createGhidraProviderClient = (input: {
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
-      ...(config.ghidraDecompileTimeoutSeconds === undefined
+      ...(analyzerOptions === undefined ? {} : { analyzerOptions }),
+      ...(launcherDecompileTimeout === undefined
         ? {}
-        : { decompileTimeoutSeconds: config.ghidraDecompileTimeoutSeconds }),
+        : { decompileTimeoutSeconds: launcherDecompileTimeout }),
       ...(seeds === undefined ? {} : { analysisSeeds: seeds }),
       platform: installation.platform,
       ...(extensions.length === 0 ? {} : { analysisExtensions: extensions }),
@@ -435,10 +854,12 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
-    transport:
-      installation.platform === "win32"
-        ? "authenticated-loopback-tcp"
-        : "unix-socket",
+    ...(universalSlice === undefined
+      ? {}
+      : { universalSlice, universalContainerImport }),
+    companionDsymSha256:
+      typeof companionDsymSha256 === "string" ? companionDsymSha256 : null,
+    transport: defaultGhidraTransport(installation.platform),
     providerVersion: prerequisites.value.providerVersion,
     profileDigest: committedProfile.digest,
     ...(["dos-mz", "dos-com"].includes(target.format)
@@ -465,17 +886,145 @@ export const createGhidraProviderClient = (input: {
           expectedCompilerSpecId: "default",
         }
       : {}),
+    ...(elfImageBase === undefined
+      ? {}
+      : { expectedImageBase: `0x${elfImageBase}` }),
     ...(context === undefined ? {} : { runId: context.runId }),
     logger: logger.child({ layer: "ghidra-bridge" }),
   });
-  // Startup failures retain installation guidance; only a previously running
-  // provider can be described as lost and reopened.
   let providerStarted = false;
+  const handshakeEstablishesProvider =
+    project !== undefined ||
+    target.format === "pe" ||
+    extensions.length > 0 ||
+    seeds !== undefined ||
+    disabledAnalyzers !== undefined ||
+    analyzerOptions !== undefined ||
+    softFloat ||
+    riscvCallingConvention !== undefined ||
+    riscvLoadPreparation !== undefined;
   const lostProviderHealth = (): ProviderOperationHealth | undefined =>
     providerStarted ? client.operationHealthSnapshot?.() : undefined;
+  const machoProgram: MachoProgramInput =
+    projection.source === "existing-project"
+      ? {
+          kind: "other-program",
+          reason:
+            "The selected Ghidra project may rebase, patch or decrypt this image",
+        }
+      : target.format === "mach-o"
+        ? { kind: "rea-thin-image" }
+        : { kind: "rea-universal-container", engine: "Ghidra" };
+  const keepsDeclaredAddresses = machoProgramKeepsDeclaredAddresses(
+    target,
+    machoProgram,
+  );
+  const machoMainEntryHint = async (
+    failure: GhidraSessionError,
+    request: Readonly<Record<string, JsonValue>>,
+    signal: AbortSignal | undefined,
+  ): Promise<{
+    readonly hint?: GhidraMainEntryHint;
+    readonly cleanupFailure?: AnalysisError;
+  }> => {
+    if (
+      !keepsDeclaredAddresses ||
+      failure.kind !== "remote" ||
+      failure.remoteCode !== "procedure_not_found" ||
+      !isGhidraMainSelector(request.procedure) ||
+      client.readTargetSnapshotRanges === undefined
+    )
+      return {};
+    const read = await client.readTargetSnapshotRanges(
+      ghidraMachoMainEntryCandidate,
+      signal,
+    );
+    if (!read.ok)
+      return read.error.cleanupFailure === undefined
+        ? {}
+        : { cleanupFailure: read.error.cleanupFailure };
+    if (read.value === undefined) return {};
+    const { address, fileOffset } = read.value;
+    const observed = await client.callTool(
+      "procedure_address",
+      {
+        procedure: address,
+        ...(request.document === undefined
+          ? {}
+          : { document: request.document }),
+      },
+      signal === undefined ? undefined : { signal },
+    );
+    if (!observed.ok)
+      return observed.error.cleanupFailure === undefined
+        ? {}
+        : { cleanupFailure: observed.error.cleanupFailure };
+    // This lookup can also resolve a containing function. Only its exact
+    // entry can substantiate the candidate derived from LC_MAIN.
+    if (observed.value !== address) return {};
+    return {
+      hint: { address, fileOffset },
+    };
+  };
+  let projectHistory: Evidence | undefined;
+  const sliceOffset = machoTargetSliceOffset(target);
+  const readTargetRanges = client.readTargetSnapshotRanges?.bind(client);
+  const encryption =
+    sliceOffset === undefined || readTargetRanges === undefined
+      ? undefined
+      : new MachoEncryptionObservation(async (signal) => {
+          const read = await readTargetRanges(
+            (range, size) =>
+              machoTargetEncryptionLimitations(
+                range,
+                size,
+                sliceOffset,
+                machoProgram,
+              ),
+            signal,
+          );
+          if (read.ok) return read.value;
+          if (
+            read.error.kind === "cancelled" ||
+            read.error.cleanupFailure !== undefined
+          )
+            throw read.error;
+          return [
+            machoEncryptionUnknownLimitation(
+              `its bytes could not be read (${read.error.message})`,
+            ),
+          ];
+        });
+  const readEncryptionLimitations = async (
+    operation: AnalysisOperation,
+    signal: AbortSignal | undefined,
+  ): Promise<AnalysisError | undefined> => {
+    if (encryption === undefined) return undefined;
+    try {
+      const observed = await encryption.observe(signal);
+      return observed instanceof AbortedWait
+        ? cancelledBy(operation, observed)
+        : undefined;
+    } catch (cause: unknown) {
+      if (!(cause instanceof GhidraSessionError)) throw cause;
+      return projectSessionError(
+        operation,
+        cause,
+        projection,
+        lostProviderHealth(),
+      );
+    }
+  };
+  let rejectedStartupClose:
+    | {
+        readonly info: GhidraSessionInfo;
+        readonly closed: ReturnType<typeof client.close>;
+      }
+    | undefined;
   const checkSessionObservations = async (
     operation: AnalysisOperation,
     info: GhidraSessionInfo,
+    signal: AbortSignal | undefined,
   ): Promise<AnalysisError | undefined> => {
     if (target.format === "pe") {
       pdbLimitations.splice(
@@ -484,57 +1033,110 @@ export const createGhidraProviderClient = (input: {
         ...ghidraPePdbLimitations(target, info.pdb),
       );
     }
-    const softFloatReason = ghidraMipsSoftFloatFailure(
-      softFloat,
-      info.mips_soft_float_storage,
-    );
-    extensionFailure =
-      ghidraExtensionFailure(
+    if (project !== undefined) {
+      extensionFailure = ghidraExtensionFailure(
         extensions,
         info.analysis_extensions ?? [],
         operation,
-      ) ??
-      ghidraSeedFailure(seeds, info.analysis_seeds, operation) ??
-      ghidraDisabledAnalyzerFailure(
-        disabledAnalyzers,
-        info.disabled_analyzers,
-        operation,
-      ) ??
-      (softFloatReason === undefined
-        ? undefined
-        : new ProviderAdapterError("ghidra", operation, {
-            diagnostics: { reason: softFloatReason },
-          }));
-    if (extensionFailure === undefined && info.analysis_seeds !== undefined)
-      seedLimitations.splice(
-        0,
-        seedLimitations.length,
-        ...ghidraSeedLimitations(seeds, info.analysis_seeds),
       );
-    if (extensionFailure === undefined)
-      softFloatLimitations.splice(
-        0,
-        softFloatLimitations.length,
-        ...ghidraMipsSoftFloatLimitations(
-          softFloat,
-          info.mips_soft_float_storage,
-        ),
-      );
-    if (extensionFailure === undefined)
-      disabledAnalyzerLimitations.splice(
-        0,
-        disabledAnalyzerLimitations.length,
-        ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
-      );
-    if (extensionFailure === undefined) return undefined;
-    const closed = await client.close();
-    return closed.ok
-      ? extensionFailure
-      : analysisErrorWithCleanupFailure(
-          extensionFailure,
-          closed.error,
+      if (extensionFailure === undefined)
+        projectHistory ??= ghidraProjectHistoryEvidence(
+          target,
+          committedProfile,
+          info,
+        );
+    } else {
+      const policyReason =
+        ghidraRiscvLoadPreparationFailure(
+          riscvLoadPreparation,
+          info.elf_load_preparation,
+          info.target.default_address_space,
+        ) ??
+        ghidraMipsSoftFloatFailure(softFloat, info.mips_soft_float_storage) ??
+        ghidraRiscvCallingConventionFailure(
+          riscvCallingConvention,
+          info.riscv_calling_convention,
+        ) ??
+        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention);
+      extensionFailure =
+        ghidraExtensionFailure(
+          extensions,
+          info.analysis_extensions ?? [],
           operation,
-        ).bindCleanupDependencies([extensionFailure, closed.error]);
+        ) ??
+        ghidraSeedFailure(seeds, info.analysis_seeds, operation) ??
+        ghidraDisabledAnalyzerFailure(
+          disabledAnalyzers,
+          info.disabled_analyzers,
+          operation,
+        ) ??
+        ghidraAnalyzerOptionFailure(
+          analyzerOptions,
+          info.analyzer_options,
+          operation,
+        ) ??
+        (policyReason === undefined
+          ? undefined
+          : new ProviderAdapterError("ghidra", operation, {
+              userMessage: policyReason,
+              diagnostics: { reason: policyReason },
+            }));
+      if (extensionFailure === undefined && info.analysis_seeds !== undefined)
+        seedLimitations.splice(
+          0,
+          seedLimitations.length,
+          ...ghidraSeedLimitations(seeds, info.analysis_seeds),
+        );
+      if (extensionFailure === undefined)
+        softFloatLimitations.splice(
+          0,
+          softFloatLimitations.length,
+          ...ghidraMipsSoftFloatLimitations(
+            softFloat,
+            info.mips_soft_float_storage,
+          ),
+        );
+      if (extensionFailure === undefined)
+        call0Limitations.splice(
+          0,
+          call0Limitations.length,
+          ...ghidraXtensaCall0Limitations(
+            call0,
+            info.xtensa_calling_convention,
+          ),
+        );
+      if (extensionFailure === undefined)
+        riscvPolicyLimitations.splice(
+          0,
+          riscvPolicyLimitations.length,
+          ...ghidraRiscvLoadPreparationLimitations(
+            riscvLoadPreparation,
+            info.elf_load_preparation,
+          ),
+          ...ghidraRiscvCallingConventionLimitations(
+            riscvCallingConvention,
+            info.riscv_calling_convention,
+          ),
+        );
+      if (extensionFailure === undefined)
+        disabledAnalyzerLimitations.splice(
+          0,
+          disabledAnalyzerLimitations.length,
+          ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
+          ...ghidraAnalyzerOptionLimitations(info.analyzer_options),
+        );
+    }
+    if (extensionFailure === undefined)
+      return await readEncryptionLimitations(operation, signal);
+    const failure = extensionFailure;
+    const rejectionClose =
+      rejectedStartupClose?.info === info
+        ? rejectedStartupClose
+        : (rejectedStartupClose = { info, closed: client.close() });
+    const closed = await rejectionClose.closed;
+    return closed.ok
+      ? failure
+      : analysisErrorWithCleanupDependencies(failure, closed.error, operation);
   };
   const startSession = async (
     operation: AnalysisOperation,
@@ -546,28 +1148,54 @@ export const createGhidraProviderClient = (input: {
         projectSessionError(
           operation,
           started.error,
-          config,
+          projection,
           lostProviderHealth(),
         ),
       );
-    providerStarted = true;
-    const failed = await checkSessionObservations(operation, started.value);
+    if (operation === "health" || handshakeEstablishesProvider)
+      providerStarted = true;
+    const failed = await checkSessionObservations(
+      operation,
+      started.value,
+      options?.signal,
+    );
     return failed === undefined ? started : err(failed);
   };
   const releaseLimitation = unverifiedGhidraBuildLimitation(
     prerequisites.value.providerVersion,
   );
-  const sessionLimitations = (): readonly string[] => [
-    ...providerLimitations,
-    ...targetLimitations,
-    ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
-    ...softFloatLimitations,
-    ...ghidraExtensionLimitations(extensions),
-    ...seedLimitations,
-    ...disabledAnalyzerLimitations,
-    ...pdbLimitations,
-    ...(releaseLimitation === undefined ? [] : [releaseLimitation]),
-  ];
+  const knownDefectLimitations = (operation: string) =>
+    ghidraKnownProviderDefectLimitations(prerequisites.value.providerVersion, {
+      architecture: target.architecture,
+      operation,
+    });
+  const sessionLimitations = (operation: string): readonly string[] => {
+    const restored = client.checkpointRestore?.();
+    return [
+      ...(restored === undefined
+        ? []
+        : restored === null
+          ? [
+              "Created the initial owned Ghidra Program from the executable and saved its analysis checkpoint; metadata edits are saved on normal close.",
+            ]
+          : [
+              `Restored owned Program ${restored.path} (SHA-256 ${restored.sha256}); auto-analysis was not rerun.`,
+            ]),
+      ...providerLimitations,
+      ...targetLimitations,
+      ...(encryption?.limitations ?? []),
+      ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
+      ...softFloatLimitations,
+      ...riscvPolicyLimitations,
+      ...call0Limitations,
+      ...ghidraExtensionLimitations(extensions),
+      ...seedLimitations,
+      ...disabledAnalyzerLimitations,
+      ...pdbLimitations,
+      ...(releaseLimitation === undefined ? [] : [releaseLimitation]),
+      ...knownDefectLimitations(operation),
+    ];
+  };
   const nativeAotOwner =
     target.format === "pe"
       ? new GhidraNativeAotSnapshotOwner({
@@ -575,9 +1203,13 @@ export const createGhidraProviderClient = (input: {
           targetPath: target.path,
           readSnapshot: client.readTargetSnapshot?.bind(client),
           projectFailure: (operation, failure) =>
-            projectSessionError(operation, failure, config),
+            projectSessionError(operation, failure, projection),
         })
       : undefined;
+  const commonLimitations = ghidraSessionCommonLimitations(
+    projection.source,
+    cancelGrace,
+  );
   const projectExecution = (
     operation: AnalysisOperation,
     normalized: JsonValue,
@@ -585,35 +1217,87 @@ export const createGhidraProviderClient = (input: {
   ) => {
     return createAnalysisExecution(normalized, committedProfile.provider, {
       ...observation,
+      ...(keepsDeclaredAddresses
+        ? { imageDeclaredAddresses: true as const }
+        : {}),
+      ...(operation === "analyze_function"
+        ? {
+            requiresSourceEvidence: true as const,
+            cachePolicy: "live" as const,
+          }
+        : {}),
+      ...(projectHistory === undefined
+        ? {}
+        : {
+            sourceEvidence: [
+              ...(observation.sourceEvidence ?? []),
+              projectHistory,
+            ],
+          }),
       analysisProfile: committedProfile,
-      limitations: [
-        ...limitationsFor(operation),
-        ...(observation.limitations ?? []),
-        ...sessionLimitations(),
-      ],
+      ...sessionScopedLimitations(
+        commonLimitations,
+        [
+          ...ghidraOperationLimitations(operation, projection.source),
+          ...(observation.limitations ?? []),
+        ],
+        sessionLimitations(operation),
+      ),
     });
   };
   const inventoryExecution = (
     operation: "list_documents" | "list_procedures",
     called: Result<JsonValue, GhidraSessionError>,
+    includesExportBodyMetadata = false,
   ) => {
     if (!called.ok)
       return err(
         projectSessionError(
           operation,
           called.error,
-          config,
+          projection,
           lostProviderHealth(),
         ),
       );
-    const parsed = parseGhidraInventoryResult(operation, called.value);
+    const parsed = parseGhidraInventoryResult(operation, called.value, null);
     if (!parsed.ok) return parsed;
     const { value, ...observation } = parsed.value;
+    if (includesExportBodyMetadata && Array.isArray(value)) {
+      const perOperation = ghidraOperationLimitations(
+        "procedure_info",
+        projection.source,
+      );
+      const session = sessionLimitations("procedure_info");
+      const rows = value.map((row) => {
+        if (!isRecord(row) || !isRecord(row.export_body_metadata)) return row;
+        const metadata = row.export_body_metadata;
+        if (!Array.isArray(metadata.limitations)) return row;
+        return {
+          ...row,
+          export_body_metadata: {
+            ...metadata,
+            limitations: [
+              ...commonLimitations,
+              ...perOperation,
+              ...metadata.limitations,
+              ...session,
+            ],
+          },
+        };
+      });
+      return ok(
+        projectExecution(
+          operation,
+          ownedJsonValueSchema.parse(rows),
+          observation,
+        ),
+      );
+    }
     return ok(projectExecution(operation, value, observation));
   };
   const loadImageExecution = async (raw: JsonValue, signal?: AbortSignal) => {
     const operation = "inspect_native_load_image";
-    const measured = parseGhidraInventoryResult(operation, raw);
+    const measured = parseGhidraInventoryResult(operation, raw, null);
     if (!measured.ok) return measured;
     const { value: observed, ...observation } = measured.value;
     let derived: NativeAotPeResult | undefined;
@@ -642,8 +1326,14 @@ export const createGhidraProviderClient = (input: {
       measured: observed,
       client,
       languageOverride: importLanguage,
+      comSelection,
       mapSessionError: (failure) =>
-        projectSessionError(operation, failure, config, lostProviderHealth()),
+        projectSessionError(
+          operation,
+          failure,
+          projection,
+          lostProviderHealth(),
+        ),
       nativeAotResult: derived,
       signal,
     });
@@ -651,7 +1341,7 @@ export const createGhidraProviderClient = (input: {
       ? ok(
           projectExecution(
             operation,
-            jsonValueSchema.parse(attested.value),
+            ownedJsonValueSchema.parse(attested.value),
             observation,
           ),
         )
@@ -678,25 +1368,80 @@ export const createGhidraProviderClient = (input: {
         return ok(
           createAnalysisExecution(started.value, committedProfile.provider, {
             analysisProfile: committedProfile,
-            limitations: [...healthLimitations, ...sessionLimitations()],
+            ...sessionScopedLimitations(
+              ghidraHealthLimitations(projection.source, cancelGrace),
+              [],
+              sessionLimitations(operation),
+            ),
           }),
         );
       }
-      const input = isGhidraFunctionOperation(operation)
-        ? parseGhidraFunctionInput(operation, parameters)
-        : parseGhidraInventoryInput(operation, parameters);
+      let input: ReturnType<typeof parseGhidraInventoryInput>;
+      if (isGhidraFunctionOperation(operation)) {
+        const parsed = parseGhidraFunctionInput(operation, parameters);
+        if (!parsed.ok) return parsed;
+        input = { ...parsed, namingRequest: null };
+      } else input = parseGhidraInventoryInput(operation, parameters);
       if (!input.ok) return input;
-      if (
-        target.format === "pe" ||
-        extensions.length > 0 ||
-        seeds !== undefined ||
-        disabledAnalyzers !== undefined ||
-        softFloat
-      ) {
-        const started = await startSession(operation, options);
-        if (!started.ok) return started;
-      }
-      const called = await client.callTool(operation, input.value, {
+      const decompile = analysisSettingDefinition(
+        "ghidra.decompile_timeout_seconds",
+      ).operations.includes(operation);
+      const valueFlow = analysisSettingDefinition(
+        "ghidra.value_flow_max_operations",
+      ).operations.includes(operation);
+      const selectLimits = () => ({
+        ...(decompile
+          ? {
+              decompileTimeoutSeconds:
+                config.ghidraDecompileTimeoutSeconds ?? null,
+              decompileMaxPayloadMiB:
+                config.ghidraDecompileMaxPayloadMiB ?? null,
+            }
+          : {}),
+        ...(valueFlow
+          ? {
+              valueFlowLimits: {
+                max_operations:
+                  config.ghidraValueFlowMaxOperations ??
+                  DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+                max_inputs_per_operation:
+                  config.ghidraValueFlowMaxInputsPerOperation ??
+                  DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
+                max_edges:
+                  config.ghidraValueFlowMaxEdges ??
+                  DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
+              },
+            }
+          : {}),
+        ...(operation === "search_instructions"
+          ? {
+              instructionSearchMaxInstructions:
+                config.ghidraInstructionSearchMaxInstructions ??
+                DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+            }
+          : {}),
+      });
+      const admittedLimits = readRuntimeSetting(selectLimits);
+      if (!admittedLimits.ok) return admittedLimits;
+      const { instructionSearchMaxInstructions, ...operationLimits } =
+        admittedLimits.value;
+      const started = await startSession(operation, options);
+      if (!started.ok) return started;
+      const wireInput =
+        operation === "list_procedures" && options?.includeExportBodyMetadata
+          ? { ...input.value, export_body_metadata: true }
+          : instructionSearchMaxInstructions === undefined
+            ? input.value
+            : {
+                ...input.value,
+                max_instructions: instructionSearchMaxInstructions,
+              };
+      const called = await client.callTool(operation, wireInput, {
+        ...operationLimits,
+        ...(operation === "procedure_pseudo_code" &&
+        options?.upcomingDecompiles !== undefined
+          ? { decompileReadAhead: options.upcomingDecompiles }
+          : {}),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
         ...(options?.progress === undefined
           ? {}
@@ -704,23 +1449,92 @@ export const createGhidraProviderClient = (input: {
       });
       if (called.ok) providerStarted = true;
       if (operation === "list_documents" || operation === "list_procedures")
-        return inventoryExecution(operation, called);
-      if (!called.ok)
-        return err(
-          projectSessionError(
-            operation,
-            called.error,
-            config,
-            lostProviderHealth(),
-          ),
+        return inventoryExecution(
+          operation,
+          called,
+          options?.includeExportBodyMetadata === true,
         );
+      if (!called.ok) {
+        const entry = await machoMainEntryHint(
+          called.error,
+          input.value,
+          options?.signal,
+        );
+        const projected = projectSessionError(
+          operation,
+          called.error,
+          projection,
+          lostProviderHealth(),
+          input.value,
+          entry.hint,
+        );
+        return err(
+          entry.cleanupFailure === undefined
+            ? projected
+            : analysisErrorWithCleanupDependencies(
+                projected,
+                entry.cleanupFailure,
+                operation,
+              ),
+        );
+      }
       if (operation === "inspect_native_load_image")
         return loadImageExecution(called.value, options?.signal);
       const result = isGhidraFunctionOperation(operation)
         ? parseGhidraFunctionResult(operation, called.value)
-        : parseGhidraInventoryResult(operation, called.value);
+        : parseGhidraInventoryResult(
+            operation,
+            called.value,
+            input.namingRequest,
+          );
       if (!result.ok) return result;
       let { value: normalized, ...observation } = result.value;
+      let executionMetadata: GhidraExecutionMetadata = observation;
+      const absenceCaveats = isGhidraFunctionOperation(operation)
+        ? [
+            ...emptyReferenceCaveat(operation, normalized),
+            ...instructionListingAbsenceCaveat(
+              operation,
+              normalized,
+              projection.source,
+            ),
+          ]
+        : containingProcedureAbsenceCaveat(
+            operation,
+            normalized,
+            projection.source,
+          );
+      if (absenceCaveats.length > 0) {
+        executionMetadata = {
+          ...executionMetadata,
+          limitations: [
+            ...(executionMetadata.limitations ?? []),
+            ...absenceCaveats,
+          ],
+        };
+      }
+      if (
+        (operation === "search_procedures" || operation === "search_strings") &&
+        input.value.mode === "literal" &&
+        input.value.case_sensitive === false &&
+        typeof input.value.pattern === "string"
+      ) {
+        const filtered = filterGhidraLiteralCandidates(
+          normalized,
+          input.value.pattern,
+        );
+        if (filtered.narrowed) {
+          normalized = filtered.value;
+          executionMetadata = {
+            ...executionMetadata,
+            rawResult: called.value,
+            limitations: [
+              ...(executionMetadata.limitations ?? []),
+              GHIDRA_LITERAL_CANDIDATES_LIMITATION,
+            ],
+          };
+        }
+      }
       if (
         operation === "inspect_native_data_type" &&
         normalized !== null &&
@@ -728,24 +1542,9 @@ export const createGhidraProviderClient = (input: {
         !Array.isArray(normalized) &&
         normalized.metadata_recovery === undefined
       ) {
-        // The bridge owns address-space resolution. Enrich its parsed identity;
-        // request parameters retain the caller's spelling.
         const address = normalized.address;
         if (typeof address === "string") {
           if (target.format === "pe" && nativeAotOwner !== undefined) {
-            const started = await client.start(
-              options?.signal,
-              options?.progress,
-            );
-            if (!started.ok)
-              return err(
-                projectSessionError(
-                  operation,
-                  started.error,
-                  config,
-                  lostProviderHealth(),
-                ),
-              );
             const derived = await nativeAotOwner.derive(
               started.value.target.image_base,
               operation,
@@ -756,21 +1555,26 @@ export const createGhidraProviderClient = (input: {
           }
           const metadata = nativeAotOwner?.readTypeDetail(address);
           if (metadata !== undefined) {
-            // Preserve the database reply independently of the derived overlay.
-            observation = { ...observation, rawResult: called.value };
-            normalized = jsonValueSchema.parse({
+            executionMetadata = {
+              ...executionMetadata,
+              rawResult: called.value,
+            };
+            normalized = ownedJsonValueSchema.parse({
               ...normalized,
               metadata_recovery: metadata,
             });
           }
         }
       }
-      return ok(projectExecution(operation, normalized, observation));
+      return ok(projectExecution(operation, normalized, executionMetadata));
     },
     executeIfReady: async (operation, parameters, options) => {
       if (operation !== "list_documents" && operation !== "list_procedures")
         return undefined;
+      if (options?.includeExportBodyMetadata) return undefined;
       if (extensionFailure !== undefined) return err(extensionFailure);
+      if (encryption !== undefined && encryption.limitations === undefined)
+        return undefined;
       const input = parseGhidraInventoryInput(operation, parameters);
       if (!input.ok) return input;
       if (client.callToolIfReady === undefined) return undefined;
@@ -783,6 +1587,7 @@ export const createGhidraProviderClient = (input: {
       return inventoryExecution(operation, called);
     },
     operationHealthSnapshot: () => client.operationHealthSnapshot?.(),
+    unsavedCloseReport: () => client.unsavedCloseReport?.() ?? null,
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null
@@ -794,14 +1599,14 @@ export const createGhidraProviderClient = (input: {
       const closed = await client.close();
       const retained = nativeAotOwner?.cleanupFailure;
       if (retained === undefined) return closed;
-      return closed.ok
-        ? err(retained)
-        : err(
-            analysisErrorWithCleanupFailure(
-              closed.error,
-              retained,
-            ).bindCleanupDependencies([closed.error, retained]),
-          );
+      return err(
+        retainCloseOutcome(
+          closed.ok
+            ? retained
+            : analysisErrorWithCleanupDependencies(closed.error, retained),
+          closed,
+        ),
+      );
     },
   });
 };
@@ -819,7 +1624,6 @@ export interface GhidraClientAdmission {
   readonly profile: AnalysisProfileCommitment;
 }
 
-/** Admit caller inputs and native authority before Java work starts. */
 export const admitGhidraClient = (
   target: BinaryTarget,
   profile: AnalysisProfileCommitment | undefined,
@@ -855,9 +1659,16 @@ const ghidraClientPrerequisites = (
 ): Result<GhidraClientCoordinates, AnalysisError> => {
   if (installation.status === "unavailable")
     return err(
-      new ProviderAdapterError("ghidra", "health", {
-        diagnostics: ghidraInstallationDiagnostics(installation),
-      }),
+      bindProcessInspectionCancellations(
+        installation.javaProbeFailure?.inspectionFailure,
+        new ProviderAdapterError("ghidra", "health", {
+          ...(installation.javaProbeFailure === undefined
+            ? {}
+            : { cause: installation.javaProbeFailure }),
+          diagnostics: ghidraInstallationDiagnostics(installation),
+        }),
+        "health",
+      ),
     );
   const readiness =
     installation.platform === "win32"
@@ -873,14 +1684,14 @@ const ghidraClientPrerequisites = (
     );
   if (profile.provider.version !== installation.providerVersion)
     return err(
-      new ProviderAdapterError("ghidra", "health", {
-        diagnostics: {
-          reason:
-            "The current installation version differs from the selected analysis profile; resolve the profile again.",
+      ghidraProfileConflict(
+        "health",
+        "The current installation version differs from the selected analysis profile; resolve the profile again.",
+        {
           selected_provider_version: profile.provider.version,
           current_installation: ghidraInstallationDiagnostics(installation),
         },
-      }),
+      ),
     );
   return ok({
     analyzeHeadlessPath: installation.analyzeHeadlessPath,
@@ -891,429 +1702,11 @@ const ghidraClientPrerequisites = (
   });
 };
 
-/** Configured deadlines that Ghidra failure projections name. */
-type GhidraProjectionLimits = Pick<
-  AppConfig,
-  "ghidraStartupTimeoutMs" | "ghidraDecompileTimeoutSeconds"
->;
-
-const projectSessionError = (
-  operation: AnalysisOperation,
-  failure: GhidraSessionError,
-  limits: GhidraProjectionLimits,
-  health?: ProviderOperationHealth,
-): AnalysisError => {
-  const primary = projectPrimarySessionError(
-    operation,
-    failure,
-    limits,
-    health,
-  );
-  return failure.cleanupFailure === undefined
-    ? primary
-    : analysisErrorWithCleanupFailure(
-        primary,
-        failure.cleanupFailure,
-        operation,
-      ).bindCleanupDependencies([primary, failure.cleanupFailure]);
-};
-
-const projectPrimarySessionError = (
-  operation: AnalysisOperation,
-  failure: GhidraSessionError,
-  limits: GhidraProjectionLimits,
-  health?: ProviderOperationHealth,
-): AnalysisError => {
-  const startupTimeoutMs = limits.ghidraStartupTimeoutMs;
-  const context = {
-    cause: failure,
-    diagnostics: failure.diagnostics,
-    ...(failure.partialObservation === undefined
-      ? {}
-      : { partialObservation: failure.partialObservation }),
-  };
-  const { cause: physicalCause, origin } = artifactFilePrimaryFacts(
-    failure.cause,
-  );
-  // A client-side ceiling refusal travels as the cause; re-attribute it to this
-  // operation so callers see a typed resource constraint rather than a generic
-  // session failure, matching how Hopper and Cutter report the same ceiling.
-  if (physicalCause instanceof AnalysisResourceConstraintError)
-    return new AnalysisResourceConstraintError(
-      operation,
-      physicalCause.resource,
-      physicalCause.reason,
-      physicalCause.reportedLimits,
-      { ...context, ...resourceConstraintRecovery(physicalCause) },
-    );
-  if (
-    origin === "owned-or-classified" &&
-    physicalCause instanceof AnalysisAccessDeniedError
-  )
-    return new AnalysisAccessDeniedError(
-      operation,
-      physicalCause.path,
-      physicalCause.systemCode,
-      context,
-    );
-  if (
-    origin === "owned-or-classified" &&
-    physicalCause instanceof AnalysisArtifactChangedError
-  )
-    return new AnalysisArtifactChangedError(
-      operation,
-      physicalCause.path,
-      physicalCause.reason,
-      context,
-    );
-  if (
-    operation === "annotate_native_function" &&
-    failure.kind === "remote" &&
-    failure.remoteCode === "invalid_function_name"
-  )
-    return new AnalysisInputError(operation, context, [
-      { path: ["name"], reason: "invalid_value", message: failure.message },
-    ]);
-  if (
-    failure.kind === "cancelled" ||
-    (failure.kind === "remote" && failure.remoteCode === "decompile_cancelled")
-  )
-    return new AnalysisCancelledError(operation, {
-      ...context,
-      cause:
-        failure.cancellation === undefined
-          ? failure
-          : failure.cancellation.reason,
-    });
-  if (failure.kind === "remote" && failure.remoteCode === "decompile_failed")
-    return new ProviderAdapterError("ghidra", operation, {
-      ...context,
-      userMessage: `${failure.message.trim().replace(/\.$/u, "")}. ${ghidraSessionContinuationMessage(
-        failure,
-        "Only the decompiler failed for this procedure; the Ghidra session remains usable.",
-      )}`,
-      remediationAction:
-        "Call analyze_function (CLI: `rea function`) for the same procedure. It returns assembly, callers, callees, references and basic blocks from the Ghidra listing and records this decompiler failure under facet_availability.pseudocode. Repeating the unchanged decompile request is not expected to succeed.",
-    });
-  // A request-level deadline, not a provider failure: other operations stay
-  // available. Only promise session reuse when no caller cancellation closed
-  // the session while the timeout settled.
-  if (
-    failure.kind === "remote" &&
-    failure.remoteCode === "decompile_timed_out" &&
-    limits.ghidraDecompileTimeoutSeconds !== undefined
-  )
-    return new AnalysisTimeoutError(
-      operation,
-      limits.ghidraDecompileTimeoutSeconds * 1000,
-      {
-        ...context,
-        userMessage: `${failure.message.trim().replace(/\.$/u, "")}. ${ghidraSessionContinuationMessage(
-          failure,
-          "Only this procedure's decompilation was stopped; the Ghidra session remains usable.",
-        )}`,
-        remediationAction:
-          "Use analyze_function (CLI: `rea function`) for listing facts. Raise REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS and restart REA. Set the MCP tool-call deadline to cover startup and the full call; earlier cancellation closes the session. `rea setup` estimates deadlines for new Codex/Kimi registrations and preserves existing positive values; edit existing deadlines yourself.",
-      },
-    );
-  if (failure.kind === "analysis_timeout")
-    return new AnalysisTimeoutError(
-      operation,
-      failure.timeoutMs ?? startupTimeoutMs,
-      context,
-    );
-  if (
-    failure.kind === "remote" &&
-    failure.remoteCode === "regex_stack_exhausted"
-  )
-    return new AnalysisResourceConstraintError(
-      operation,
-      "memory",
-      `${failure.message.trim().replace(/\.$/u, "")}. ${ghidraSessionContinuationMessage(
-        failure,
-        "The active analysis session and annotations remain available.",
-      )}`,
-      null,
-      {
-        ...context,
-        remediationAction:
-          "Retry this search in literal mode or simplify the regex.",
-      },
-    );
-  if (
-    failure.kind === "remote" &&
-    ["invalid_request", "not_found", "ambiguous"].includes(
-      failure.remoteCode ?? "",
-    )
-  )
-    return new AnalysisInputError(operation, context, [
-      { path: [], reason: "invalid_value", message: failure.message },
-    ]);
-  if (failure.kind === "remote" && failure.remoteCode === "method_unavailable")
-    return new AnalysisCapabilityUnavailableError(
-      "ghidra",
-      operation,
-      failure.message,
-      context,
-    );
-  const output =
-    failure.kind === "start" ||
-    failure.kind === "process" ||
-    failure.kind === "protocol" ||
-    failure.kind === "timeout"
-      ? readGhidraFailureOutput(failure.diagnostics.failure_output)
-      : undefined;
-  const memoryFailure = projectObservedJvmMemoryFailure(
-    operation,
-    failure,
-    context,
-    output,
-  );
-  const uncertainty =
-    output?.complete === false
-      ? "Ghidra's output for this operation is incomplete. No OutOfMemoryError was confirmed; a memory cause cannot be ruled out."
-      : undefined;
-  if (memoryFailure !== undefined) return memoryFailure;
-  const killed = projectSigkill(operation, failure, context, {
-    restart: exitedProviderMessage(operation, failure, health),
-    uncertainty,
-  });
-  if (killed !== undefined) return killed;
-  if (failure.kind === "timeout") {
-    const timeoutMs = failure.timeoutMs ?? startupTimeoutMs;
-    const guidance =
-      failure.message === GHIDRA_STARTUP_DEADLINE_ELAPSED
-        ? ghidraStartupTimeoutGuidance(timeoutMs)
-        : undefined;
-    return new AnalysisTimeoutError(operation, timeoutMs, {
-      ...context,
-      ...guidance,
-      ...(uncertainty === undefined
-        ? {}
-        : {
-            userMessage: `${
-              guidance?.userMessage ??
-              `Ghidra did not finish within its ${String(timeoutMs)} ms deadline.`
-            } ${uncertainty}`,
-          }),
-    });
-  }
-  const exited = exitedProviderMessage(operation, failure, health);
-  if (exited !== undefined)
-    return new ProviderAdapterError("ghidra", operation, {
-      ...context,
-      userMessage:
-        uncertainty === undefined ? exited : `${exited} ${uncertainty}`,
-    });
-  return new ProviderAdapterError("ghidra", operation, {
-    ...context,
-    ...(uncertainty === undefined
-      ? {}
-      : {
-          userMessage: uncertainty,
-          remediationAction:
-            "Review the retained Ghidra diagnostics and capture complete launcher output before choosing resource-specific recovery.",
-        }),
-  });
-};
-
-const observedJvmFailureSchema = z.object({
-  stream: z.enum(["stdout", "stderr"]),
-  offset: z.number().int().nonnegative(),
-  line: z.string().min(1),
+const sessionScopedLimitations = (
+  common: readonly string[],
+  operation: readonly string[],
+  session: readonly string[],
+) => ({
+  limitations: [...common, ...operation, ...session],
+  sessionLimitations: [...common, ...session],
 });
-
-interface GhidraFailureOutputView {
-  readonly oomText: string | undefined;
-  readonly complete: boolean | undefined;
-}
-
-/** Read the scoped capture once; unavailable fields remain unconfirmed. */
-const readGhidraFailureOutput = (
-  scoped: JsonValue | undefined,
-): GhidraFailureOutputView | undefined => {
-  if (scoped === null || typeof scoped !== "object" || Array.isArray(scoped))
-    return undefined;
-  const observedLines = Array.isArray(scoped.observed_oome)
-    ? scoped.observed_oome.flatMap((observed) => {
-        const parsed = observedJvmFailureSchema.safeParse(observed);
-        return parsed.success ? [parsed.data.line] : [];
-      })
-    : [];
-  return {
-    oomText: observedLines.length === 0 ? undefined : observedLines.join("\n"),
-    complete:
-      typeof scoped.complete === "boolean" ? scoped.complete : undefined,
-  };
-};
-
-/**
- * Project OOME evidence captured during the operation that failed, including
- * OOME lines the process supervisor observed beyond the retention budget.
- */
-const projectObservedJvmMemoryFailure = (
-  operation: AnalysisOperation,
-  failure: GhidraSessionError,
-  context: {
-    readonly cause: GhidraSessionError;
-    readonly diagnostics: Readonly<Record<string, JsonValue>>;
-  },
-  scoped: GhidraFailureOutputView | undefined,
-): AnalysisResourceConstraintError | undefined => {
-  const output = scoped?.oomText;
-  if (output === undefined) return undefined;
-  const threadCapacity = /unable to create native thread/iu.test(output);
-  const heapExhaustion = /Java heap space|GC overhead limit exceeded/iu.test(
-    output,
-  );
-  const detail = [
-    "Java heap space",
-    "GC overhead limit exceeded",
-    "Metaspace",
-    "Requested array size exceeds VM limit",
-    "unable to create native thread",
-  ].find((candidate) => output.includes(candidate));
-  if (threadCapacity)
-    return new AnalysisResourceConstraintError(
-      operation,
-      "capacity",
-      "Ghidra's process output reports an OutOfMemoryError while creating a native thread. This is observed capacity evidence; it does not establish a process limit or the precise cause.",
-      null,
-      {
-        ...context,
-        remediationAction:
-          "Reduce concurrent analysis processes or review the host's available thread and process capacity, then retry.",
-      },
-    );
-  const configuredHeap = failure.diagnostics.configured_jvm_max_heap;
-  const reportedLimits = heapExhaustion
-    ? {
-        configured_jvm_max_heap:
-          typeof configuredHeap === "string" ? configuredHeap : null,
-      }
-    : null;
-  return new AnalysisResourceConstraintError(
-    operation,
-    "memory",
-    `Ghidra's operation-scoped process output reports java.lang.OutOfMemoryError${detail === undefined ? "" : `: ${detail}`}. This is reported evidence and does not prove the exact allocation failure.`,
-    reportedLimits,
-    {
-      ...context,
-      ...(heapExhaustion
-        ? {
-            remediationAction:
-              "If the host has available memory, consider increasing GHIDRA_HEADLESS_MAXMEM or disabling expensive analyzers with REA_GHIDRA_DISABLED_ANALYZERS, then retry.",
-          }
-        : {}),
-    },
-  );
-};
-
-/** Interpret the queue's observed cancellation and cleanup outcome once. */
-const ghidraSessionContinuationMessage = (
-  failure: GhidraSessionError,
-  healthyMessage: string,
-): string => {
-  if (failure.concurrentCancellation === undefined) return healthyMessage;
-  return failure.cleanupFailure === undefined
-    ? "The request was also cancelled before the failure settled, so REA closed the Ghidra session; the next request starts a new session and repeats import and analysis."
-    : "The request was also cancelled, and Ghidra session shutdown left cleanup unconfirmed. Close the target to retry retained cleanup before starting another Ghidra session.";
-};
-
-const memoryCgroupSchema = z.object({
-  path: z.string(),
-  oom_kill_before: z.number().int().nonnegative(),
-  oom_kill_after: z.number().int().nonnegative(),
-  memory_max: z
-    .union([z.number().int().nonnegative(), z.literal("max")])
-    .nullable(),
-});
-
-const GHIDRA_PROCESS_TREE_MEMORY_ACTION =
-  "A memory limit covers Ghidra's native decompiler processes as well as its Java heap, and their number follows the available CPUs, so a larger GHIDRA_HEADLESS_MAXMEM does not help. Raise the container or host memory limit, or allow fewer CPUs with a longer REA_GHIDRA_STARTUP_TIMEOUT_MS.";
-
-/**
- * Own SIGKILL interpretation for startup and running-provider failures.
- * The signal alone leaves its cause unknown. For process/protocol failures
- * observed before REA requested a stop, a rising cgroup oom_kill count supplies
- * separate memory evidence. That count covers the cgroup and its child groups,
- * not only REA's process tree.
- */
-const projectSigkill = (
-  operation: AnalysisOperation,
-  failure: GhidraSessionError,
-  context: {
-    readonly cause: GhidraSessionError;
-    readonly diagnostics: Readonly<Record<string, JsonValue>>;
-  },
-  guidance: {
-    readonly restart: string | undefined;
-    readonly uncertainty: string | undefined;
-  },
-): AnalysisError | undefined => {
-  if (
-    (failure.kind !== "start" &&
-      failure.kind !== "process" &&
-      failure.kind !== "protocol") ||
-    failure.diagnostics.exit_signal !== "SIGKILL"
-  )
-    return undefined;
-  const retry = guidance.restart ?? "Then retry.";
-  const cgroup = memoryCgroupSchema.safeParse(
-    failure.diagnostics.memory_cgroup,
-  );
-  if (
-    (failure.kind === "process" || failure.kind === "protocol") &&
-    failure.diagnostics.stop_requested === false &&
-    cgroup.success &&
-    cgroup.data.oom_kill_after > cgroup.data.oom_kill_before
-  ) {
-    const configuredHeap = failure.diagnostics.configured_jvm_max_heap;
-    return new AnalysisResourceConstraintError(
-      operation,
-      "memory",
-      `Ghidra was killed by SIGKILL while the oom_kill count of REA's cgroup ${cgroup.data.path} rose from ${String(cgroup.data.oom_kill_before)} to ${String(cgroup.data.oom_kill_after)}, so the kernel OOM killer ended a process in that cgroup or one of its child groups. The Java heap need not have been full.`,
-      {
-        cgroup_memory_max: cgroup.data.memory_max,
-        configured_jvm_max_heap:
-          typeof configuredHeap === "string" ? configuredHeap : null,
-      },
-      {
-        ...context,
-        remediationAction: `${GHIDRA_PROCESS_TREE_MEMORY_ACTION} ${retry}`,
-      },
-    );
-  }
-  return new ProviderAdapterError("ghidra", operation, {
-    ...context,
-    userMessage: `Ghidra process diagnostics report termination by SIGKILL. The signal alone does not establish its cause or an out-of-memory failure.${guidance.uncertainty === undefined ? "" : ` ${guidance.uncertainty}`}`,
-    remediationAction:
-      "Review the retained process output and host or container termination records before choosing a resource-specific remedy. Export useful Evidence, close the binary and resolve any cleanup failure, then call open_binary for the same target to start a new Ghidra session. Session-only annotations are not retained.",
-  });
-};
-
-/** Name the settings that change Ghidra's import-and-analysis startup deadline. */
-const ghidraStartupTimeoutGuidance = (timeoutMs: number) => ({
-  userMessage: `Ghidra did not finish importing and analyzing the target within its configured ${String(timeoutMs)} ms startup deadline (REA_GHIDRA_STARTUP_TIMEOUT_MS).`,
-  remediationAction: `Large binaries can need longer: set REA_GHIDRA_STARTUP_TIMEOUT_MS above ${String(timeoutMs)} in REA's launch environment; REA_GHIDRA_DISABLED_ANALYZERS can skip selected expensive analyzers with reduced coverage. Before restarting, export useful Evidence and close the binary; resolve any cleanup failure. Then restart REA, reconnect the MCP client if used, and reopen the target. Reopening alone keeps the current server settings and repeats import from scratch. The MCP client's tool-call deadline must also allow startup and the query.`,
-});
-
-/** A provider already observed as running can be restarted by reopening. */
-const exitedProviderMessage = (
-  operation: AnalysisOperation,
-  failure: GhidraSessionError,
-  health: ProviderOperationHealth | undefined,
-): string | undefined => {
-  if (failure.kind !== "process" && failure.kind !== "protocol")
-    return undefined;
-  if (
-    health === undefined ||
-    providerRetryAction(health.state) !== "restart_provider"
-  )
-    return undefined;
-  const observed =
-    health.state === "exited"
-      ? `exited${health.exitCode === null ? "" : ` with code ${String(health.exitCode)}`}`
-      : "became unreachable";
-  return `The Ghidra provider for this session ${observed} before ${operation} could complete. Call open_binary for the same target to start a new Ghidra session, then retry; session-only annotations from the previous provider are not retained.`;
-};

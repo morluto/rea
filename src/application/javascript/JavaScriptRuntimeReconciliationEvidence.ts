@@ -1,3 +1,5 @@
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import {
   createEvidence,
   type Evidence,
@@ -9,23 +11,23 @@ import type {
 } from "../../domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER } from "../../domain/investigationProviders.js";
 
-/** Create derived Evidence for one exact set of static/runtime inputs. */
 export const createJavaScriptRuntimeReconciliationEvidence = (
   input: ReconcileJavaScriptRuntimeInput,
   result: JavaScriptRuntimeReconciliationResult,
 ): Evidence =>
-  createEvidence(undefined, JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER, {
-    predicateType: "rea.javascript-runtime-reconciliation",
-    operation: "reconcile_javascript_runtime",
-    parameters: parameters(input),
-    result,
-    rawResult: null,
-    confidence: "inferred",
-    authority: "analyst-inference",
-    environment: null,
-    limitations: result.limitations,
-    evidenceLinks: result.evidence_links,
-  });
+  createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
+    {
+      predicateType: "rea.javascript-runtime-reconciliation",
+      operation: "reconcile_javascript_runtime",
+      parameters: parameters(input),
+      ...inferredWorkflowObservation(result),
+      rawResult: null,
+      environment: null,
+    },
+    { immutable: true },
+  );
 
 const parameters = (
   input: ReconcileJavaScriptRuntimeInput,

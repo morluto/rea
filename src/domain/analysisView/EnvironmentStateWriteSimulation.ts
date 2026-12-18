@@ -1,15 +1,23 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
+import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
+import { CapturedWriteCompletion } from "./environmentStateWriteCompletion.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
+  succeeded,
   at,
   changesState,
   isObject,
   isStateWrite,
+  listItems,
   listsAll,
+  markedDeleted,
   normalizedPath,
+  ownMember,
+  same,
+  scalarText,
   type JsonObject,
   type ParsedRequestBody,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateType,
   type StateView,
@@ -19,10 +27,18 @@ import { FailedReadBlame } from "./environmentStateWriteBlame.js";
 import { addressedWrite } from "./environmentStateWriteAddress.js";
 import { withoutMembers } from "./environmentStateResponseMembers.js";
 import { linkedTarget } from "./environmentStateWriteLinks.js";
-import { updatedEntity } from "./environmentStateWriteApply.js";
+import {
+  laterItemFields,
+  updatedEntity,
+} from "./environmentStateWriteApply.js";
 import { projectedRead } from "./environmentStateWriteObserve.js";
 import { OmittedFields } from "./environmentStateWriteOmitted.js";
 import { SortedArrays } from "./environmentStateWriteSorted.js";
+
+const sortRuleKey = (rule: {
+  readonly field: string;
+  readonly direction: "ascending" | "descending";
+}): string => `${rule.direction === "ascending" ? "a:" : "d:"}${rule.field}`;
 import { sameQuery } from "./environmentStateWriteStamps.js";
 import {
   checkDocumentRead,
@@ -32,11 +48,11 @@ import {
   entityTarget,
   isAbsence,
   itemTarget,
-  succeeded,
   withBodies,
   showsPlacement,
   SimulatedState,
   type CheckOutcome,
+  type PendingWrite,
 } from "./environmentStateWriteChecks.js";
 import {
   checkedLines,
@@ -75,10 +91,47 @@ import {
   classifyWrite,
   prefixRelated,
   unservedPlan,
+  type InsertRule,
   type StateWritePlan,
 } from "./environmentStateWriteRules.js";
 import { WriteTaint } from "./environmentStateWriteTaint.js";
 import { writeVerdict } from "./environmentStateWriteVerdict.js";
+import { orderedBy } from "./environmentStateWriteExplain.js";
+
+const listedSorts = (
+  items: readonly JsonObject[],
+): {
+  readonly rule: Extract<InsertRule, { rule: "sorted" }>;
+  readonly follows: boolean;
+}[] =>
+  [...new Set(items.flatMap((item) => Object.keys(item)))]
+    .filter((field) =>
+      items.every((item) =>
+        ["string", "number"].includes(typeof ownMember(item, field)),
+      ),
+    )
+    .flatMap((field) =>
+      (["ascending", "descending"] as const).map((direction) => ({
+        rule: { rule: "sorted", field, direction } as const,
+        follows: orderedBy(items, field, direction),
+      })),
+    );
+
+const sortedByQuery = (
+  view: Extract<StateView, { shape: "list" }>,
+  record: StateRecordFacts,
+): boolean => {
+  const sent = new Set(
+    [...new URLSearchParams(record.query ?? "").keys()].map((key) =>
+      key.toLowerCase(),
+    ),
+  );
+  return Object.entries(view.query?.parameters ?? {}).some(
+    ([parameter, { role }]) =>
+      (role === "sort" || role === "direction") &&
+      sent.has(parameter.toLowerCase()),
+  );
+};
 
 const APPLY = {
   create: applyCreate,
@@ -87,54 +140,66 @@ const APPLY = {
   document: applyDocument,
 } as const;
 
-/**
- * Replay the capture's timeline on a copy of the initial state: modelled writes apply their
- * effects, other writes taint related types, and each read the served state would answer is
- * compared with its recording and attributed to the writes it exercises.
- */
 export class EnvironmentStateWriteSimulation {
   readonly #input: WriteSimulationInput;
   readonly #state: SimulatedState;
   readonly #drafts = new Map<string, WriteDraft>();
   readonly #toolOf = new Map<number, StateToolFacts>();
   readonly #types = new Map<string, StateType>();
-  /** Each list or document view's checked request lines, with the recording a call of the line is answered on. */
   readonly #checkedLines: ReadonlyMap<string, CheckedLines>;
-  /** Reads a write's effect was learned from, with the tools that borrowed each. */
   readonly #observations = new Map<number, Set<string>>();
   readonly #taint: WriteTaint;
   readonly #touched: TouchedTargets = new Map();
   readonly #effects = new WriteEffects();
-  /** Fields reads show the application leaves out, which serving then does not require. */
   readonly omitted = new OmittedFields((bytes) => this.#input.io.retain(bytes));
-  /** Array fields reads showed a view lists sorted. */
   readonly #sorted: SortedArrays;
   readonly #lastCheck = new Map<string, number>();
-  /** When the latest modelled write to each target since its last check ended. */
   readonly #touchedSince: PendingTargets = new Map();
-  /** Timeline indexes of writes the gate does not model. */
-  readonly #unmodelledAt: number[] = [];
-  readonly #history: WriteHistory = {
+  readonly #writeCompletion: CapturedWriteCompletion;
+  readonly #history = {
     touched: this.#touched,
     pending: this.#touchedSince,
     checked: this.#lastCheck,
-    unmodelledAt: this.#unmodelledAt,
-  };
+    lastUnmodelledAt: -1,
+  } satisfies WriteHistory;
   readonly #log: {
     readonly index: number;
     readonly tool: string;
     readonly path: string;
   }[] = [];
-  /** Entities a create inserted, by target, with the create's tool. */
   readonly #inserted = new Map<string, string>();
-  /** Creates whose insert rule a passing list check relied on, so it is no longer changed. */
+  readonly #moved = new Set<string>();
+  #pending: PendingWrite[] = [];
+  readonly #refutedSorts = new Map<string, Set<string>>();
   readonly #placed = new Set<string>();
-  /** Entities writes no plan models made, taken when an item read first shows them. */
+  readonly #settledInserts = new Set<string>();
+  readonly #unfollowedSorts = new Map<string, Set<string>>();
+  readonly #learnedSorts = new Map<string, InsertRule>();
   readonly #unseen: UnseenEntities;
   readonly #blame: FailedReadBlame;
+  readonly #documentsByTool = new Map<
+    string,
+    WriteSimulationInput["documents"][number]
+  >();
+  readonly #entitiesByType = new Map<string, StateEntity[]>();
+  readonly #laterFieldsByType = new Map<string, ReadonlySet<string>>();
 
   constructor(input: WriteSimulationInput) {
     this.#input = input;
+    for (const document of input.documents) {
+      if (this.#documentsByTool.has(document.tool)) continue;
+      input.io.retain(ENTRY_BYTES);
+      this.#documentsByTool.set(document.tool, document);
+    }
+    for (const entity of input.entities) {
+      const list = this.#entitiesByType.get(entity.type);
+      input.io.retain(ENTRY_BYTES);
+      if (list === undefined) {
+        input.io.retain(ENTRY_BYTES);
+        this.#entitiesByType.set(entity.type, [entity]);
+      } else list.push(entity);
+    }
+    this.#writeCompletion = new CapturedWriteCompletion(input.io.retain);
     this.#state = new SimulatedState(input.entities, input.documents);
     this.#unseen = new UnseenEntities(input.entities, {
       state: this.#state,
@@ -171,9 +236,26 @@ export class EnvironmentStateWriteSimulation {
       ),
       this.#state,
     );
+    this.#state.keepSorted((type) => this.#sortOf(type));
   }
 
-  /** Every state-changing tool's plan, in manifest order, with its verdict. */
+  #sortOf(type: string): InsertRule | undefined {
+    const rules = new Map<string, InsertRule>();
+    for (const { plan, observed, contradictedBy } of this.#drafts.values())
+      if (
+        plan.effect === "create" &&
+        plan.target === type &&
+        observed !== undefined &&
+        plan.reason === null &&
+        contradictedBy === undefined &&
+        plan.insert?.rule === "sorted" &&
+        this.#placed.has(plan.tool)
+      )
+        rules.set(JSON.stringify(plan.insert), plan.insert);
+    if (rules.size === 0) return this.#learnedSorts.get(type);
+    return rules.size === 1 ? [...rules.values()][0] : undefined;
+  }
+
   run(): StateWritePlan[] {
     const documents = new Map<string, string>();
     for (const tool of this.#input.tools)
@@ -207,6 +289,9 @@ export class EnvironmentStateWriteSimulation {
         plan: {
           ...unservedPlan(tool.name, effect, target, "no-state-target"),
           reason: effect === "none" ? "no-state-target" : null,
+          ...(effect === "none" && link.detail !== undefined
+            ? { reason_detail: link.detail }
+            : {}),
           ...(addressed === undefined ? {} : { address: addressed.address }),
         },
         observed: undefined,
@@ -217,11 +302,25 @@ export class EnvironmentStateWriteSimulation {
         calls: 0,
         updates: [],
         sequences: new Map(),
+        starts: new Map(),
+        createCollections: [],
+        sentLargest: new Map(),
         steady: new Set(),
         unstamped: new Set(),
+        kept: new Set(),
+        fixedWidth: new Map(),
+        ampersands: new Map(),
         linked: link.collection,
       });
     }
+    for (const record of this.#input.records)
+      if (this.#isWrite(record))
+        this.#writeCompletion.write(
+          record.path,
+          this.#input.chronology.endMs(record),
+          this.#input.chronology.startMs(record),
+          record.ordinal,
+        );
     this.#input.records.forEach((record, index) => this.#step(record, index));
     const views = new Map(
       this.views([...this.#input.views.values()]).map((view) => [
@@ -229,8 +328,10 @@ export class EnvironmentStateWriteSimulation {
         view,
       ]),
     );
+    const sorts = new Map(
+      [...this.#types.keys()].map((type) => [type, this.#sortOf(type)]),
+    );
     return [...this.#drafts.values()].map((draft) => {
-      // A view that became recorded cannot supply proof for a served write.
       let kept = 0;
       for (const ordinal of draft.confirmed) {
         const tool = this.#toolOf.get(ordinal)?.name;
@@ -238,13 +339,21 @@ export class EnvironmentStateWriteSimulation {
           draft.confirmed[kept++] = ordinal;
       }
       draft.confirmed.length = kept;
+      const sort =
+        draft.plan.effect === "update" && draft.plan.target !== null
+          ? sorts.get(draft.plan.target)
+          : undefined;
+      if (
+        sort?.rule === "sorted" &&
+        draft.plan.rules.some((rule) => rule.field === sort.field)
+      )
+        draft.plan.insert = sort;
       return writeVerdict(draft, this.#input);
     });
   }
 
   #step(record: StateRecordFacts, index: number): void {
     const tool = this.#toolOf.get(record.ordinal);
-    // A redirected or unanswered write may have changed state, even made an entity, but only a 2xx one shows its effect.
     if (this.#isWrite(record) && !succeeded(record)) {
       this.#unmodelled(record.path, index);
       this.#unseen.unplanned(index);
@@ -252,7 +361,6 @@ export class EnvironmentStateWriteSimulation {
     else if (tool?.method === "GET") this.#read(record, index, tool);
   }
 
-  /** Whether a record may change state: a state write whose tool the capture does not show reading only. */
   #isWrite(record: StateRecordFacts): boolean {
     return (
       isStateWrite(record) &&
@@ -278,7 +386,8 @@ export class EnvironmentStateWriteSimulation {
                   : this.#input.io.requestBody(ordinal),
             },
       records: this.#input.records,
-      timed: this.#input.timed,
+      chronology: this.#input.chronology,
+      overlapsWrite: (record, exclude) => this.#overlapsWrite(record, exclude),
       viewOf: (ordinal) => {
         const view = this.#input.views.get(
           this.#toolOf.get(ordinal)?.name ?? "",
@@ -286,6 +395,7 @@ export class EnvironmentStateWriteSimulation {
         return view === undefined ? undefined : this.#viewOf(view);
       },
       idField: (type) => this.#types.get(type)!.id_field,
+      volatileOf: this.#input.volatileOf,
       observed: (ordinal) =>
         this.#observations.set(
           ordinal,
@@ -293,14 +403,28 @@ export class EnvironmentStateWriteSimulation {
         ),
       unknown: (type, collection, id) =>
         this.#taint.unknown(type, collection, id),
-      initialDocument: (tool) =>
-        this.#input.documents.find((document) => document.tool === tool),
-      startedWith: (type) =>
-        this.#input.entities.filter((entity) => entity.type === type),
-      pending: (target) =>
-        [...(this.#touched.get(target)?.keys() ?? [])].some(
-          (name) => name !== writer,
-        ),
+      initialDocument: (tool) => this.#documentsByTool.get(tool),
+      startedWith: (type) => this.#entitiesByType.get(type) ?? [],
+      laterFields: (type) => {
+        let cached = this.#laterFieldsByType.get(type);
+        if (cached === undefined) {
+          this.#input.io.retain(ENTRY_BYTES);
+          cached = laterItemFields(
+            this.#input.views.values(),
+            this.#input.entities,
+            type,
+            this.#input.io.retain,
+          );
+          this.#laterFieldsByType.set(type, cached);
+        }
+        return cached;
+      },
+      pending: (target) => {
+        const touched = this.#touched.get(target);
+        if (touched === undefined) return false;
+        for (const name of touched.keys()) if (name !== writer) return true;
+        return false;
+      },
     };
   }
 
@@ -323,7 +447,6 @@ export class EnvironmentStateWriteSimulation {
     }
     const observeOnly = draft.plan.reason !== null;
     if (!observeOnly) draft.calls += 1;
-    // Serving pins the exemplar's query, so a call with another may do something else and confirms nothing.
     const pinned =
       !built(draft) ||
       sameQuery(
@@ -334,6 +457,7 @@ export class EnvironmentStateWriteSimulation {
     const { address } = draft.plan;
     const bulk = address !== undefined && address.by !== "action";
     const apply = (body?: ParsedRequestBody): void => {
+      this.#state.track();
       const context = this.#context(
         tool.name,
         body === undefined ? undefined : { ordinal: record.ordinal, body },
@@ -341,7 +465,6 @@ export class EnvironmentStateWriteSimulation {
       const results = bulk
         ? applyBulk(context, draft, step)
         : [APPLY[effect](context, draft, step)];
-      // A call of a tool whose plan was never built, or one a linked plan does not place, is no more modelled than one of a tool without a plan.
       if (
         results.some((result) => result.kind === "unknown") &&
         (!built(draft) || draft.linked !== undefined)
@@ -352,23 +475,21 @@ export class EnvironmentStateWriteSimulation {
           index,
           tool: tool.name,
           path: record.path,
-          end: record.end,
+          end: this.#input.chronology.endMs(record),
         });
     };
-    // Item deletes use their path; calls outside a built plan's query never interpret their body.
     if (pinned && (effect !== "delete" || bulk))
       this.#input.io.withRequestBody(record.ordinal, apply);
     else apply();
   }
 
-  /** Attribute an applied effect to its tool; a recorded outcome is the state's new baseline; an unknown one taints. */
   #settle(
     result: EffectResult,
     write: {
       readonly index: number;
       readonly tool: string;
       readonly path: string;
-      readonly end: number;
+      readonly end: number | undefined;
     },
   ): void {
     if (result.kind === "unknown") {
@@ -383,16 +504,23 @@ export class EnvironmentStateWriteSimulation {
     if (result.kind === "observed") {
       this.#effects.observed(this.#touched, result.targets);
       this.#blame.rebased(result.targets[0]!, write.index);
-      // A recorded outcome replaces the entity's values, not its collection's membership.
       this.#touched.delete(result.targets[0]!);
       return;
     }
     this.#effects.supersede(this.#touched, write.tool, result);
-    for (const target of result.targets)
+    if (result.entity !== undefined) {
+      const { type, collection, id } = result.entity;
+      const target = entityTarget(type, collection, id);
+      const before = this.#state.priorFields(target);
+      if (before !== undefined) this.#pending.push({ target, before });
+    }
+    for (const target of result.targets) {
+      this.#moved.add(target);
       touchTarget(this.#touched, this.#touchedSince, target, {
         ...write,
         fields: result.fields,
       });
+    }
     this.#log.push(write);
     if (result.inserted === undefined) return;
     this.#inserted.set(result.inserted, write.tool);
@@ -400,10 +528,6 @@ export class EnvironmentStateWriteSimulation {
       this.#blame.inserted(result.entity, write.tool);
   }
 
-  /**
-   * An item read of an entity an unmodelled write may have changed shows it again: the writes that
-   * changed it are checked on their own fields, and the state takes what the read recorded.
-   */
   #resync(
     view: Extract<StateView, { shape: "item" }>,
     record: StateRecordFacts,
@@ -411,18 +535,28 @@ export class EnvironmentStateWriteSimulation {
   ): void {
     const target = entityTarget(entity.type, entity.collection, entity.id);
     const writes = this.#touched.get(target) ?? new Map();
-    this.#taint.known(entity.type, entity.collection, entity.id);
-    this.#touched.delete(target);
-    if (isAbsence(record.status)) {
+    if (
+      isAbsence(record.status) ||
+      this.#input.io.withBody(record.ordinal, (body) =>
+        markedDeleted(
+          body === undefined || body === null
+            ? undefined
+            : at(body, view.pointer),
+        ),
+      )
+    ) {
+      this.#taint.known(entity.type, entity.collection, entity.id);
+      this.#touched.delete(target);
       this.#removeEntity(entity);
       return;
     }
     const object = this.#checkFields(view, record, entity, writes);
-    if (object !== undefined)
-      this.#state.put(updatedEntity(entity, { ...entity.fields, ...object }));
+    if (object === undefined) return;
+    this.#taint.known(entity.type, entity.collection, entity.id);
+    this.#touched.delete(target);
+    this.#state.put(updatedEntity(entity, { ...entity.fields, ...object }));
   }
 
-  /** Whether an item read shows an entity an unmodelled write made, or one left unknown, again rather than checks it. */
   #resynced(view: StateView, record: StateRecordFacts, index: number): boolean {
     if (view.shape !== "item") return false;
     const adopted = this.#unseen.adopt(view, { record, index });
@@ -432,13 +566,17 @@ export class EnvironmentStateWriteSimulation {
     }
     const { collection, id } = itemTarget(this.#state, view.type, record);
     if (!this.#taint.unknown(view.type, collection, id)) return false;
-    // A read begun while a modelled write to the entity still ran may show either state, so it neither checks nor shows it.
     const target = entityTarget(view.type, collection, id);
-    if (runningAt(this.#touchedSince, target, record.start)) return true;
-    // A failed read that is no absence shows nothing of the entity, so it stays unknown for a usable read.
+    if (
+      runningAt(
+        this.#touchedSince,
+        target,
+        this.#input.chronology.startMs(record),
+      )
+    )
+      return true;
     if (!succeeded(record) && !isAbsence(record.status)) return true;
     const entity = this.#state.entity(view.type, collection, id);
-    // A recorded absence of an entity the state no longer holds is still a check of its delete.
     if (entity === undefined) {
       if (isAbsence(record.status)) return false;
       this.#taint.known(view.type, collection, id);
@@ -471,14 +609,12 @@ export class EnvironmentStateWriteSimulation {
       const ids = this.#state
         .members(view.type, collection)
         .map((entity) => entity.id);
-      // A recorded-membership list covers no collection target, so a write at the collection is checked here.
       if (
         this.#taint.tainted(collectionTarget(view.type, collection)) ||
         this.#taint.blocksList(view.type, collection, ids)
       )
         return undefined;
     }
-    // The served answer keeps the envelope of the item view's or the line's base recording.
     const base = item ? view.envelope_ordinal : line!.ordinal;
     const ordinals = { base, read: record.ordinal };
     const minted = view.per_response_members;
@@ -508,19 +644,16 @@ export class EnvironmentStateWriteSimulation {
     });
   }
 
-  /** The checked line serving answers a list or document read's call from, as replay chooses it. */
   #line(view: StateView, record: StateRecordFacts): ServedLine | undefined {
     return servedLine(this.#checkedLines.get(view.tool), record);
   }
 
-  /** The view as the gate currently knows it: without the fields reads showed omitted, with the arrays they showed sorted. */
   #viewOf(view: StateView): StateView {
     return this.#sorted.view(this.omitted.view(view));
   }
 
-  /** The views as reads showed them. */
   views(views: readonly StateView[]): StateView[] {
-    return this.#sorted.views(this.omitted.views(views));
+    return views.map((view) => this.#viewOf(view));
   }
 
   #read(record: StateRecordFacts, index: number, tool: StateToolFacts): void {
@@ -528,6 +661,7 @@ export class EnvironmentStateWriteSimulation {
     if (original === undefined) return;
     let view = this.#sorted.comparisonView(this.omitted.view(original));
     if (projectedRead(view, record, this.#input.io)) return;
+    if (this.#overlapsWrite(record)) return;
     const borrowers = this.#observations.get(record.ordinal);
     if (
       this.#viewOf(original).shape !== "recorded" &&
@@ -542,10 +676,13 @@ export class EnvironmentStateWriteSimulation {
       targets.some(
         (key) =>
           this.#taint.tainted(key) ||
-          runningAt(this.#touchedSince, key, record.start),
+          runningAt(
+            this.#touchedSince,
+            key,
+            this.#input.chronology.startMs(record),
+          ),
       );
     if (blocked(keys)) return;
-    // A read the gate counts can show the view lists a written array sorted, or rule that out.
     outcome = this.#sorted.retry(
       view,
       { record, outcome },
@@ -558,7 +695,6 @@ export class EnvironmentStateWriteSimulation {
     if (blocked(keys)) return;
     let exercised = exercisedBy(this.#touched, keys, borrowers);
     if (view.shape === "recorded") {
-      // Retiring a view withdraws ordering proof, not a remaining mismatch in values.
       if (!outcome.pass)
         this.#contradictOthers(
           exercised,
@@ -578,28 +714,36 @@ export class EnvironmentStateWriteSimulation {
       return;
     }
     if (!outcome.pass && view.shape === "list") {
-      const retried = this.#retryInsert(view, record, exercised);
+      const retried =
+        this.#retryInsert(view, record, exercised) ??
+        this.#retrySort(view, record, exercised);
       if (retried !== undefined) {
-        // Reordering can replace the entities on a query page. Confirmation
-        // and pending-write cleanup must use the successful check's coverage.
         outcome = retried;
         keys = [...outcome.targets, ...outcome.unheld];
         if (blocked(keys)) return;
         exercised = exercisedBy(this.#touched, keys, borrowers);
       }
     }
-    // Retain omissions only after the final check's coverage passes the ownership guards.
     this.omitted.keep(view, outcome);
-    const interferes = interference(this.#history, outcome);
     const unseen = outcome.pass
       ? this.#confirm(view, record, outcome, exercised)
       : undefined;
+    if (
+      outcome.pass &&
+      view.shape === "list" &&
+      outcome.positional === undefined
+    ) {
+      this.#refuteSorts(view, record);
+      const shown = new Set(outcome.targets);
+      for (const target of shown) this.#moved.delete(target);
+      this.#pending = this.#pending.filter((write) => !shown.has(write.target));
+    }
     if (!outcome.pass) {
+      const interferes = interference(this.#history, outcome);
       const interfered = new Set([...exercised].filter(interferes));
       if (interfered.size === 0)
         this.#mismatch({ record, index, keys, exercised, view });
       else {
-        // An unmodelled write after some of these writes may explain the difference: those are checked on their own members only.
         this.#contradictOthers(exercised, record, interferes);
         if (view.shape === "item") this.#checkMembers(view, record, interfered);
         else for (const key of keys) this.#taint.fail(key);
@@ -617,7 +761,6 @@ export class EnvironmentStateWriteSimulation {
     }
   }
 
-  /** A failed read contradicts the writes it exercised that no unmodelled write came after, as a read a write's effect was learned from still does the others. */
   #contradictOthers(
     exercised: ReadonlySet<string>,
     record: StateRecordFacts,
@@ -628,7 +771,6 @@ export class EnvironmentStateWriteSimulation {
         this.#drafts.get(name)!.contradictedBy ??= record.ordinal;
   }
 
-  /** A passing read confirms the writes it exercised that it shows something of, and names, per target, those it shows nothing of. */
   #confirm(
     view: StateView,
     record: StateRecordFacts,
@@ -642,18 +784,29 @@ export class EnvironmentStateWriteSimulation {
     });
     for (const name of shown.confirmed) {
       this.#drafts.get(name)!.confirmed.push(record.ordinal);
-      if (showsPlacement(view, outcome, this.#inserted, name))
+      if (showsPlacement(view, outcome, this.#inserted, name)) {
         this.#placed.add(name);
+        if (view.shape !== "list" || !this.#narrowInserts(view, record, name))
+          this.#settledInserts.add(name);
+      }
     }
     return shown.unseen;
   }
 
-  #unmodelled(path: string, index: number): void {
-    this.#taint.write(path);
-    this.#unmodelledAt.push(index);
+  #overlapsWrite(read: StateRecordFacts, exclude?: number): boolean {
+    return this.#writeCompletion.runningAt(
+      read.path,
+      this.#input.chronology.startMs(read),
+      this.#input.chronology.endMs(read),
+      exclude,
+    );
   }
 
-  /** Check the writes to an item read's entity on the members they sent, as a resynchronising read does. */
+  #unmodelled(path: string, index: number): void {
+    this.#taint.write(path);
+    this.#history.lastUnmodelledAt = index;
+  }
+
   #checkMembers(
     view: Extract<StateView, { shape: "item" }>,
     record: StateRecordFacts,
@@ -668,7 +821,6 @@ export class EnvironmentStateWriteSimulation {
     this.#checkFields(view, record, entity, checked);
   }
 
-  /** Check the writes to an entity on the fields each wrote against an item read; the read's object, when it shows one. */
   #checkFields(
     view: Extract<StateView, { shape: "item" }>,
     record: StateRecordFacts,
@@ -690,7 +842,6 @@ export class EnvironmentStateWriteSimulation {
     return object;
   }
 
-  /** After a failed item check the state takes what the read recorded, so later checks start from it. */
   #adopt(
     view: Extract<StateView, { shape: "item" }>,
     record: StateRecordFacts,
@@ -704,18 +855,16 @@ export class EnvironmentStateWriteSimulation {
     const object = this.#input.io.withBody(record.ordinal, (body) =>
       body === undefined || body === null ? undefined : at(body, view.pointer),
     );
-    if (isObject(object))
+    if (isObject(object) && !markedDeleted(object))
       this.#state.put(updatedEntity(entity, { ...entity.fields, ...object }));
     else this.#removeEntity(entity);
   }
 
-  /** A read showed the entity gone: the state drops it, and no write keeps a claim on its collection through it. */
   #removeEntity(entity: StateEntity): void {
     this.#state.remove(entity);
     this.#effects.removed(this.#touched, entity);
   }
 
-  /** Contradict the writes a failed check exercised, or, when none, the related writes since its targets were last checked; a failed list stops being checked. */
   #mismatch(failed: {
     readonly record: StateRecordFacts;
     readonly index: number;
@@ -743,7 +892,199 @@ export class EnvironmentStateWriteSimulation {
       for (const key of failed.keys) this.#taint.fail(key);
   }
 
-  /** The successful check under another create insertion candidate, including its possibly different query-page coverage. */
+  #wholeListing<T>(
+    view: Extract<StateView, { shape: "list" }>,
+    record: StateRecordFacts,
+    use: (items: readonly JsonObject[]) => T,
+  ): T | undefined {
+    const line = this.#line(view, record);
+    const idField = this.#types.get(view.type)?.id_field;
+    if (line === undefined || idField === undefined) return undefined;
+    const held = new Set(
+      this.#state
+        .members(view.type, line.collection)
+        .map((entity) => entity.id),
+    );
+    return this.#input.io.withBody(record.ordinal, (body) => {
+      const items =
+        body === undefined ? undefined : listItems(body, view.pointer);
+      if (
+        items === undefined ||
+        items.length < 2 ||
+        items.length !== held.size ||
+        !items.every((item) =>
+          held.has(scalarText(ownMember(item, idField)) ?? ""),
+        )
+      )
+        return undefined;
+      return use(items);
+    });
+  }
+
+  #narrowInserts(
+    view: Extract<StateView, { shape: "list" }>,
+    record: StateRecordFacts,
+    name: string,
+  ): boolean {
+    if (sortedByQuery(view, record)) return false;
+    const draft = this.#drafts.get(name)!;
+    const kept = this.#wholeListing(view, record, (items) => {
+      const followed = draft.candidates.filter(
+        (candidate) =>
+          candidate.rule !== "sorted" ||
+          same(candidate, draft.plan.insert) ||
+          orderedBy(items, candidate.field, candidate.direction),
+      );
+      const sorts = listedSorts(items);
+      const unfollowed = this.#unfollowedSorts.get(name) ?? new Set<string>();
+      for (const { rule, follows } of sorts)
+        if (!follows) unfollowed.add(sortRuleKey(rule));
+      this.#unfollowedSorts.set(name, unfollowed);
+      const idField = this.#types.get(view.type)?.id_field;
+      const learned = sorts
+        .map(({ rule }) => rule)
+        .filter(
+          (rule) =>
+            !unfollowed.has(sortRuleKey(rule)) &&
+            !followed.some((candidate) => same(candidate, rule)),
+        )
+        .sort(
+          (left, right) =>
+            Number(left.field === idField) - Number(right.field === idField),
+        );
+      return [...followed, ...learned];
+    });
+    if (kept === undefined) return false;
+    draft.candidates = kept;
+    return true;
+  }
+
+  #retrySort(
+    view: Extract<StateView, { shape: "list" }>,
+    record: StateRecordFacts,
+    exercised: ReadonlySet<string>,
+  ): CheckOutcome | undefined {
+    const line = this.#line(view, record);
+    if (line === undefined || sortedByQuery(view, record)) return undefined;
+    const written = new Set(
+      [...exercised].flatMap((name) => {
+        const { plan } = this.#drafts.get(name)!;
+        return plan.effect === "update" && plan.target === view.type
+          ? plan.rules.map((rule) => rule.field)
+          : [];
+      }),
+    );
+    const current = this.#sortOf(view.type);
+    if (current?.rule === "sorted" && written.has(current.field))
+      return undefined;
+    const creates = [...this.#drafts.values()].filter(
+      (draft) =>
+        draft.plan.effect === "create" &&
+        draft.plan.target === view.type &&
+        draft.observed !== undefined,
+    );
+    const rules =
+      this.#wholeListing(view, record, (items) =>
+        [...written].flatMap((field) =>
+          (["ascending", "descending"] as const).flatMap((direction) =>
+            orderedBy(items, field, direction)
+              ? [{ rule: "sorted", field, direction } as const]
+              : [],
+          ),
+        ),
+      ) ?? [];
+    const kept = this.#state
+      .members(view.type, line.collection)
+      .filter(
+        (entity) =>
+          !this.#moved.has(
+            entityTarget(entity.type, entity.collection, entity.id),
+          ),
+      )
+      .map((entity) => entity.fields);
+    const refuted = this.#refutedSorts.get(view.type);
+    for (const rule of rules.filter(
+      (candidate) =>
+        (current === undefined || !same(candidate, current)) &&
+        refuted?.has(sortRuleKey(candidate)) !== true &&
+        orderedBy(kept, candidate.field, candidate.direction, "allow"),
+    )) {
+      if (
+        creates.some(
+          ({ candidates }) =>
+            candidates.some((candidate) => candidate.rule === "sorted") &&
+            !candidates.some((candidate) => same(candidate, rule)),
+        )
+      )
+        continue;
+      const before = this.#state.replay(
+        view.type,
+        line.collection,
+        rule,
+        this.#pending,
+      );
+      const outcome = this.#check(view, record);
+      if (outcome?.pass === true) {
+        for (const draft of creates) draft.plan.insert = rule;
+        this.#learnedSorts.set(view.type, rule);
+        return outcome;
+      }
+      this.#state.restore(view.type, line.collection, before);
+    }
+    return undefined;
+  }
+
+  #refuteSorts(
+    view: Extract<StateView, { shape: "list" }>,
+    record: StateRecordFacts,
+  ): void {
+    const line = this.#line(view, record);
+    if (
+      line === undefined ||
+      this.#wholeListing(view, record, () => true) === undefined
+    )
+      return;
+    const members = new Map(
+      this.#state
+        .members(view.type, line.collection)
+        .map((entity) => [
+          entityTarget(entity.type, entity.collection, entity.id),
+          entity.fields,
+        ]),
+    );
+    const writes = this.#pending.filter((write) => members.has(write.target));
+    const fields = new Set<string>();
+    const nextBeforeByTarget = new Map<
+      string,
+      (typeof writes)[number]["before"]
+    >();
+    for (let index = writes.length - 1; index >= 0; index -= 1) {
+      const { target, before } = writes[index]!;
+      if (before !== null) {
+        const after = nextBeforeByTarget.get(target) ?? members.get(target)!;
+        for (const field of Object.keys(after))
+          if (!same(ownMember(before, field), ownMember(after, field)))
+            fields.add(field);
+      }
+      nextBeforeByTarget.set(target, before);
+    }
+    const order = [...members.keys()];
+    const refuted = this.#refutedSorts.get(view.type) ?? new Set<string>();
+    for (const field of fields)
+      for (const direction of ["ascending", "descending"] as const) {
+        const rule = { rule: "sorted", field, direction } as const;
+        const replayed = this.#state.replayedOrder(
+          view.type,
+          line.collection,
+          rule,
+          writes,
+        );
+        if (replayed !== undefined && !same(replayed, order))
+          refuted.add(sortRuleKey(rule));
+      }
+    if (refuted.size > 0) this.#refutedSorts.set(view.type, refuted);
+  }
+
   #retryInsert(
     view: Extract<StateView, { shape: "list" }>,
     record: StateRecordFacts,
@@ -763,9 +1104,22 @@ export class EnvironmentStateWriteSimulation {
     if (creates.size !== 1) return undefined;
     const [name] = creates;
     const draft = this.#drafts.get(name!)!;
-    // An item read confirms the entity, not where a list places it.
-    if (!exercised.has(name!) || this.#placed.has(name!)) return undefined;
-    for (const candidate of draft.candidates.slice(1)) {
+    if (!exercised.has(name!) || this.#settledInserts.has(name!))
+      return undefined;
+    const options = this.#placed.has(name!)
+      ? draft.candidates.filter(
+          (candidate) =>
+            candidate.rule === "sorted" && !same(candidate, draft.plan.insert),
+        )
+      : draft.candidates.slice(1);
+    // A sort an earlier update's whole list ruled out must not become this create's order: serving would move those updates by it.
+    const refuted = this.#refutedSorts.get(view.type);
+    for (const candidate of options) {
+      if (
+        candidate.rule === "sorted" &&
+        refuted?.has(sortRuleKey(candidate)) === true
+      )
+        continue;
       this.#state.reinsert(view.type, line.collection, inserted, candidate);
       const outcome = this.#check(view, record);
       if (outcome?.pass === true) {
@@ -773,6 +1127,13 @@ export class EnvironmentStateWriteSimulation {
         return outcome;
       }
     }
+    if (draft.plan.insert !== null)
+      this.#state.reinsert(
+        view.type,
+        line.collection,
+        inserted,
+        draft.plan.insert,
+      );
     return undefined;
   }
 }

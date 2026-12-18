@@ -1,4 +1,7 @@
-import type { ProviderIdentity } from "../AnalysisProvider.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
+import { isDeepStrictEqual } from "node:util";
+import type { JsonValue } from "../../domain/jsonValue.js";
+import type { ProviderIdentity } from "../../ports/AnalysisProvider.js";
 import {
   createEvidence,
   type Evidence,
@@ -11,16 +14,21 @@ import type {
   ListElectronTargetsInput,
 } from "../../domain/javascript/electronObservation.js";
 
+export interface ElectronEvidenceReport {
+  readonly source: JsonValue;
+  readonly facts: ElectronTargetList | ElectronPageInspection;
+}
+
 type ElectronOperation = "list_electron_targets" | "inspect_electron_page";
 
-/** Create Evidence for one Electron observation. */
 export const createElectronEvidence = (
   operation: ElectronOperation,
   input: ListElectronTargetsInput | InspectElectronPageInput,
-  result: ElectronTargetList | ElectronPageInspection,
+  report: ElectronEvidenceReport,
   provider: ProviderIdentity,
-): Evidence =>
-  createEvidence(undefined, provider, {
+): Evidence => {
+  const result = report.facts;
+  return createEvidence(unknownTarget("not-observed"), provider, {
     predicateType:
       operation === "list_electron_targets"
         ? "rea.electron-target-list"
@@ -28,6 +36,7 @@ export const createElectronEvidence = (
     operation,
     parameters: parameters(input),
     result,
+    rawResult: isDeepStrictEqual(report.source, result) ? null : report.source,
     confidence: "observed",
     authority: "external-service",
     environment: {
@@ -41,11 +50,14 @@ export const createElectronEvidence = (
       "Browser host platform and architecture were not observed.",
     ],
   });
+};
 
 const parameters = (
   input: ListElectronTargetsInput | InspectElectronPageInput,
 ): EvidenceObservation["parameters"] => ({
-  cdp_endpoint: input.cdp_endpoint,
+  // A browser socket's identifier gates access, so Evidence keeps the
+  // redacted endpoint.
+  cdp_endpoint: input.cdp_endpoint.recorded,
   ...("target_id" in input
     ? {
         target_id: input.target_id,

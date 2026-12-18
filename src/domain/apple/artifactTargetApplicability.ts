@@ -5,13 +5,11 @@ interface ArtifactTargetRefusal {
   readonly reason: string;
 }
 
-/** Target prerequisites shared by artifact execution and session discovery. */
 export const artifactTargetRefusal = (
   operation: string,
   target: BinaryTarget,
 ): ArtifactTargetRefusal | undefined => {
-  const bundle =
-    target.kind === "executable" && target.bundleInfoPlist !== undefined;
+  const bundle = target.bundleInfoPlist !== undefined;
   const refuse = (reason: string): ArtifactTargetRefusal => ({
     code: "target_kind_unsupported",
     reason,

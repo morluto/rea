@@ -1,5 +1,6 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { randomUUID } from "node:crypto";
-import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../resources/index.js";
 
 import {
   hopperStartupExitCode,
@@ -8,7 +9,7 @@ import {
   type HopperStartupFailureDiagnostic,
   type HopperStartupFailureCode,
   type HopperStartupReadyDiagnostic,
-} from "../domain/hopperStartupFailure.js";
+} from "./HopperStartupFailure.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   ProviderProcessSupervisor,
@@ -16,13 +17,11 @@ import {
   type ProviderProcessLaunch,
 } from "../process/ProviderProcess.js";
 import { parseLinuxPrivateDisplayDiagnostic } from "./LinuxPrivateDisplayDiagnostic.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 const PYTHON_PATH = "/usr/bin/python3";
 const UNSHARE_PATH = "/usr/bin/unshare";
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
-
-const isAborted = (signal: AbortSignal | undefined): boolean =>
-  signal?.aborted === true;
 
 export type LinuxPrivateDisplayRunnableStrategy = Exclude<
   HopperPrivateDisplayStrategy,
@@ -69,7 +68,6 @@ export type LinuxPrivateDisplaySelection =
       readonly cleanup?: PendingPrivateDisplayCleanup;
     };
 
-/** Probe the exact Xvfb boundary and select the least-privileged viable strategy. */
 export const selectLinuxPrivateDisplayStrategy = async (options: {
   readonly helperPath: string;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
@@ -117,7 +115,6 @@ export const selectLinuxPrivateDisplayStrategy = async (options: {
   };
 };
 
-/** Run one helper probe in an owned process group and retain its full diagnostics. */
 export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
   async (strategy, options) => {
     if (isAborted(options.signal)) return emptyProcessResult("cancelled");
@@ -135,7 +132,6 @@ export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
     } catch (cause: unknown) {
-      // best-effort cleanup: probe spawn failure is reported as launch-failed.
       void cause;
       return emptyProcessResult(
         isAborted(options.signal) ? "cancelled" : "launch-failed",
@@ -155,24 +151,22 @@ export const runLinuxPrivateDisplayProbe: LinuxPrivateDisplayProbeRunner =
     let cleanup: LinuxPrivateDisplayProbeProcessResult["cleanup"] = {
       status: "released",
     };
-    if (outcome !== "exit") {
-      const lease = new AnalysisCleanupLease(async () => {
-        const stopped = await supervisor.stop();
-        if (stopped.status === "incomplete") throw new Error(stopped.reason);
-        if (stopped.status === "not-owned")
-          throw new Error("Private-display probe ownership remains unresolved");
-        supervisor.dispose();
-      }, [`hopper-private-display-probe:${started.ownership.runId}`]);
-      try {
-        await lease.release();
-      } catch (cause: unknown) {
-        cleanup = {
-          status: "pending",
-          lease,
-          reason: cause instanceof Error ? cause.message : String(cause),
-        };
-      }
-    } else supervisor.dispose();
+    const lease = new AnalysisCleanupLease(async () => {
+      const stopped = await supervisor.stop();
+      if (stopped.status === "incomplete") throw new Error(stopped.reason);
+      if (stopped.status === "not-owned")
+        throw new Error("Private-display probe ownership remains unresolved");
+      supervisor.dispose();
+    }, [`hopper-private-display-probe:${started.ownership.runId}`]);
+    try {
+      await lease.release();
+    } catch (cause: unknown) {
+      cleanup = {
+        status: "pending",
+        lease,
+        reason: errorMessage(cause),
+      };
+    }
     const snapshot = supervisor.snapshot();
     return {
       outcome:
@@ -246,7 +240,6 @@ const evaluatedProbe = async (
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   } catch (cause: unknown) {
-    // Runner failure is reported with the synthetic probe_failed diagnostic.
     void cause;
     return {
       ok: false,
@@ -345,22 +338,10 @@ const waitForProbeOutputClose = async (
   timeoutMs: number,
   signal: AbortSignal | undefined,
 ): Promise<"exit" | "timeout" | "cancelled"> => {
-  if (signal?.aborted === true) return "cancelled";
-  let releaseAbort: (() => void) | undefined;
-  const aborted = new Promise<"cancelled">((resolve) => {
-    if (signal === undefined) return;
-    const listener = (): void => resolve("cancelled");
-    signal.addEventListener("abort", listener, { once: true });
-    releaseAbort = () => signal.removeEventListener("abort", listener);
-  });
-  try {
-    return await Promise.race([
-      supervisor
-        .waitForOutputClose(Math.max(1, timeoutMs))
-        .then((closed): "exit" | "timeout" => (closed ? "exit" : "timeout")),
-      aborted,
-    ]);
-  } finally {
-    releaseAbort?.();
-  }
+  if (isAborted(signal)) return "cancelled";
+  const closed = await supervisor.waitForOutputClose(
+    Math.max(1, timeoutMs),
+    signal,
+  );
+  return closed ? "exit" : isAborted(signal) ? "cancelled" : "timeout";
 };

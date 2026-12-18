@@ -239,8 +239,6 @@ const expectHarnessFailureCleanup = async (
   expectOwnedCleanup(events, ready.runtime, [ready.leader, ready.descendant]);
 };
 
-// Packaging, installation, and WABT are authored boundaries. The copied verifier,
-// private runtime root, Node processes, ownership inspection, and cleanup are real.
 it.skipIf(process.platform === "win32").each([
   { denied: false, harnessFailure: false },
   { denied: true, harnessFailure: false },
@@ -254,23 +252,25 @@ it.skipIf(process.platform === "win32").each([
     const allow = workspace.path("allow-cleanup");
     const runtimeParent = await workspace.mkdir("runtime");
     await workspace.mkdir("scripts/lib");
-    await workspace.mkdir("dist/process");
+    await workspace.mkdir("src/process");
     await Promise.all([
       workspace.write("package.json", '{"type":"module"}\n'),
       copyFile(
         resolve("scripts/verify-packaged-wasm-artifact.mjs"),
         workspace.path("scripts/verify-packaged-wasm-artifact.mjs"),
       ),
-      copyFile(
-        resolve("scripts/lib/verifier-cleanup.mjs"),
-        workspace.path("scripts/lib/verifier-cleanup.mjs"),
-      ),
+      ...[
+        "scripts/lib/verifier-cleanup.mjs",
+        "scripts/lib/verifier-fixture.mjs",
+        "scripts/lib/canonical-temporary-directory.mjs",
+        "scripts/lib/verifier-source-loader.mjs",
+      ].map((path) => copyFile(resolve(path), workspace.path(path))),
       workspace.write(
         "scripts/lib/wabt-verifier-timeouts.mjs",
         "export const WABT_WORKFLOW_TIMEOUT_MS = 1000;\n",
       ),
       workspace.write(
-        "dist/process/PrivateRuntimeRoot.js",
+        "src/process/PrivateRuntimeRoot.ts",
         PRIVATE_ROOT_OBSERVER,
       ),
       workspace.write("scripts/verify-package-pack.mjs", PACKAGE_PACK_FIXTURE),
@@ -324,7 +324,7 @@ it.skipIf(process.platform === "win32").each([
         await expectHarnessFailureCleanup(supervisor, events);
         return;
       }
-      await waitForProviderProcessReady(child.process, 25_000);
+      await waitForProviderProcessReady(child.process);
       const observed = JSON.parse(await readFile(report, "utf8"));
       expect(observed.reason).toBe("timeout");
       expect(observed.pids).toHaveLength(2);
@@ -373,5 +373,4 @@ it.skipIf(process.platform === "win32").each([
       await removeTestWorkspace(workspace.root);
     }
   },
-  45_000,
 );

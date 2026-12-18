@@ -1,10 +1,10 @@
 import { z } from "zod";
 
-import { analysisSearchInput } from "../contracts/analysisSearchContract.js";
+import { nativeSearchInput } from "./native/nativeSearch.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
+import { reduceProcedureAliases } from "./procedureAliases.js";
 
-/** Parsed `search_procedures`/`search_strings` query shared by providers that match in REA. */
-export const analysisSearchQuerySchema = z.object(analysisSearchInput);
+export const analysisSearchQuerySchema = z.object(nativeSearchInput);
 
 export type AnalysisSearchQuery = z.infer<typeof analysisSearchQuerySchema>;
 
@@ -18,21 +18,18 @@ export const literalSubstringPredicate = (
   pattern: string,
   caseSensitive: boolean,
 ): ((value: string) => boolean) => {
+  if (pattern.length === 0) return () => true;
   if (caseSensitive) return (value) => value.includes(pattern);
   const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const regex = new RegExp(escaped, "iu");
   return (value) => regex.test(value);
 };
 
-/**
- * Match names the way the search contract describes: a literal substring by
- * default, or a Unicode regular expression, case-insensitive unless requested.
- * An invalid pattern is the caller's input error.
- */
 export const analysisSearchPredicate = (
   query: AnalysisSearchQuery,
 ): ((value: string) => boolean) => {
   if (query.mode === "regex") {
+    if (query.pattern.length === 0) return () => true;
     let regex: RegExp;
     try {
       regex = new RegExp(query.pattern, query.case_sensitive ? "u" : "iu");
@@ -42,4 +39,38 @@ export const analysisSearchPredicate = (
     return (value) => regex.test(value);
   }
   return literalSubstringPredicate(query.pattern, query.case_sensitive);
+};
+
+const collectMatchingAlias = (
+  matched: string[] | undefined,
+  alias: string,
+  matches: (value: string) => boolean,
+): string[] | undefined => {
+  if (!matches(alias)) return matched;
+  if (matched === undefined) return [alias];
+  matched.push(alias);
+  return matched;
+};
+
+export const matchedProcedureAliases = (
+  primaryName: string,
+  aliases: readonly string[],
+  matches: (value: string) => boolean,
+): string[] | undefined =>
+  reduceProcedureAliases(
+    primaryName,
+    aliases,
+    undefined,
+    matches,
+    collectMatchingAlias,
+  );
+
+export const matchProcedureNames = <Row extends { readonly value: string }>(
+  row: Row,
+  aliases: readonly string[],
+  matches: (value: string) => boolean,
+): (Row & { readonly matched_aliases?: string[] }) | undefined => {
+  const matched = matchedProcedureAliases(row.value, aliases, matches);
+  if (matched !== undefined) return { ...row, matched_aliases: matched };
+  return matches(row.value) ? row : undefined;
 };

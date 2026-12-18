@@ -10,15 +10,14 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { compareProcessCaptures } from "../../../src/domain/process/processComparison.js";
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
-import { FINALIZED_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import { createServer } from "../../../src/server/createServer.js";
+import { FINALIZED_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCapture.fixture.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -49,17 +48,10 @@ const callCaptureViaMcp = async (scenario: Record<string, unknown>) => {
   const session = createTestBinarySession(() => {
     throw new Error("Process capture must not launch a binary provider");
   });
-  const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "filesystem-coverage", version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "filesystem-coverage", version: "1" },
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const result = await client.callTool({
     name: "capture_process_scenario",
     arguments: scenario,
@@ -82,7 +74,6 @@ it
   )
   .for(["cli", "mcp"] as const)(
   "preserves selected-root permission denial and earlier snapshot facts through %s",
-  { timeout: 20_000 },
   async (adapter, context) => {
     const root = await createTestTempDirectory("rea-fs-root-denial-adapter-");
     const denied = join(root, "denied");
@@ -196,7 +187,10 @@ it
 );
 
 it("documents a finalization scenario and exit record that match the contract", async () => {
-  const document = await readFile("docs/process-capture.md", "utf8");
+  const document = await readFile(
+    "docs/guides/runtime/process-capture.md",
+    "utf8",
+  );
   const blocks = [
     ...(document.split("### Finalization interval")[1] ?? "").matchAll(
       /```json\n([\s\S]*?)\n```/gu,
@@ -219,7 +213,10 @@ it("documents a finalization scenario and exit record that match the contract", 
 itWithCaptureCapability.each(["cli", "mcp"] as const)(
   "hashes the documented complete report despite omitted terminal output through %s",
   async (adapter) => {
-    const document = await readFile("docs/process-capture.md", "utf8");
+    const document = await readFile(
+      "docs/guides/runtime/process-capture.md",
+      "utf8",
+    );
     const example = document
       .split("## Hash a report independently of terminal output")[1]
       ?.match(/```json\n([\s\S]*?)\n```/u)?.[1];
@@ -325,9 +322,6 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
     await writeFile(join(root, "z.txt"), "unchanged");
     const scenario = {
       executable: process.execPath,
-      // Delete the known file and overflow the remaining directory capacity.
-      // Incomplete enumeration still cannot prove its absence, regardless of
-      // which new entry the filesystem returns first.
       arguments: [
         "-e",
         "const fs=require('node:fs');fs.unlinkSync('z.txt');fs.writeFileSync('a.txt','added');fs.writeFileSync('b.txt','added');",
@@ -448,7 +442,6 @@ it.skipIf(CAPTURE_SKIP_REASON || process.platform === "win32")(
     });
     expect(compareProcessCaptures(capture, capture).filesystem).toBe("unknown");
   },
-  20_000,
 );
 
 it
@@ -518,15 +511,12 @@ it
     });
     expect(compareProcessCaptures(capture, capture).filesystem).toBe("unknown");
   },
-  20_000,
 );
 
 itWithCaptureCapability.each(["cli", "mcp"] as const)(
   "observes absence when selected roots lose their directory ancestor through %s",
   async (adapter) => {
     const runCapture = adapter === "cli" ? captureViaCli : captureViaMcp;
-    // A non-directory ancestor proves that no entry exists below it, for an
-    // initially absent root and through a symlink to a regular file alike.
     for (const replacement of [
       "fs.writeFileSync('state','regular file');",
       "fs.writeFileSync('target','regular file');fs.symlinkSync('target','state');",
@@ -600,8 +590,6 @@ it
       });
       const capture = parseProcessCapture(evidence.normalized_result);
       expect(capture.exit).toMatchObject({ code: 0, reason: "exited" });
-      // A denied lookup is not absence: the observed file's fate stays
-      // unknown, and each affected root records why it is incomplete.
       expect(capture.filesystem_effects).toEqual(
         ["root_0:.", "root_2:."].map((path) =>
           expect.objectContaining({
@@ -627,5 +615,34 @@ it
       await chmod(join(root, "state"), 0o700);
     }
   },
-  20_000,
+);
+
+itWithCaptureCapability(
+  "retains raw symlink target mutations through the real capture CLI",
+  { timeout: 20_000 },
+  async () => {
+    const root = await createTestTempDirectory("rea-symlink-byte-cli-");
+    await symlink(Buffer.from([0x61, 0xff]), join(root, "link"));
+    const evidence = await captureViaCli({
+      executable: process.execPath,
+      arguments: [
+        "-e",
+        "const fs=require('node:fs');fs.unlinkSync('link');fs.symlinkSync(Buffer.from([0x61,0xfe]),'link')",
+      ],
+      working_directory: root,
+      filesystem_observation_paths: [root],
+      timeout_ms: 5000,
+    });
+    const capture = parseProcessCapture(evidence.normalized_result);
+    expect(
+      capture.files_before.find(({ path }) => path === "root_0:link"),
+    ).toMatchObject({ symlink_target: null, symlink_target_hex: "61ff" });
+    expect(
+      capture.files_after.find(({ path }) => path === "root_0:link"),
+    ).toMatchObject({ symlink_target: null, symlink_target_hex: "61fe" });
+    expect(
+      capture.filesystem_effects.find(({ path }) => path === "root_0:link")
+        ?.status,
+    ).toBe("modified");
+  },
 );

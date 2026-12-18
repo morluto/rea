@@ -1,3 +1,4 @@
+import { DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES } from "../domain/il2cpp/il2cppMetadata.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 import {
   readSlot,
@@ -9,6 +10,13 @@ import type {
   Il2cppMetadataDecoded,
   Il2cppMetadataLinkFacts,
 } from "./Il2cppMetadataFile.js";
+
+export const il2cppTypeKind = (attributes: number): number =>
+  (attributes >>> 16) & 0xff;
+export const IL2CPP_TYPE_KIND_MAX = 0x1e;
+export const isDefinitionTypeKind = (kind: number): boolean =>
+  kind === 0x11 || kind === 0x12;
+
 const PRIMITIVES = new Map([
   [0x01, "void"],
   [0x02, "bool"],
@@ -30,7 +38,6 @@ const PRIMITIVES = new Map([
   [0x1c, "object"],
 ]);
 
-// Il2CppDumper's GetTypeName primitive names differ from the C#-like ones.
 const DUMPER_PRIMITIVES = new Map([
   ...PRIMITIVES,
   [0x16, "TypedReference"],
@@ -38,32 +45,22 @@ const DUMPER_PRIMITIVES = new Map([
   [0x19, "UIntPtr"],
 ]);
 
-// Cached rendered text has its own workspace bound; the report owner separately
-// charges each returned occurrence and JSON expansion. No live-state cache.
-const TYPE_TEXT_BYTES = 64 * 1024 * 1024;
 const TYPE_DEPTH = 64;
 
 type Text = Generator<void, string>;
 
-/** How one naming convention renders definitions; the graph walk is shared. */
 interface TypeStyle {
   readonly primitives: ReadonlyMap<number, string>;
-  /** Byref mark bit, or null when the convention never marks byref. */
   readonly byrefBit: number | null;
-  /** A class or value type definition by TypeDefinitionIndex. */
   readonly definition: (index: number) => Text;
-  /** An Il2CppGenericClass with its instance arguments. */
   readonly genericClass: (data: bigint, depth: number) => Text;
 }
 
-/**
- * One snapshot's type-graph walk: cooperative yields, cycle and depth guards,
- * and a UTF-8 workspace reserved before every expansion or join.
- */
 const createTypeRenderer = (
   image: NativeImage,
   facts: Il2cppMetadataLinkFacts,
   beforeText: ((bytes: number) => void) | undefined,
+  maxTypeTextBytes: number,
   style: (tools: RenderTools) => TypeStyle,
 ) => {
   const fail = (message: string): never => {
@@ -77,7 +74,8 @@ const createTypeRenderer = (
   };
   const pointer = (address: bigint, label: string): bigint => {
     const value = readSlot(image, address);
-    if (value === "unknown") return unresolved(address, label);
+    if (value === "unknown" || value === "imported")
+      return unresolved(address, label);
     return (
       value ?? fail(`${label} at 0x${address.toString(16)} is not file mapped`)
     );
@@ -92,10 +90,12 @@ const createTypeRenderer = (
   let cachedBytes = 0;
   let work = 0;
   const guard = (bytes: number) => {
-    if (bytes > TYPE_TEXT_BYTES - cachedBytes)
+    if (bytes > maxTypeTextBytes - cachedBytes)
       throw new Il2cppBinaryFormatFailure(
         "native-type-text-capacity",
-        `rendered type text workspace exceeds ${TYPE_TEXT_BYTES} UTF-8 bytes`,
+        `rendered type text workspace exceeds ${maxTypeTextBytes} UTF-8 bytes`,
+        maxTypeTextBytes,
+        "bytes",
       );
     beforeText?.(bytes);
   };
@@ -121,18 +121,20 @@ const createTypeRenderer = (
       throw new Il2cppBinaryFormatFailure(
         "type-nesting-capacity",
         `type rendering exceeds ${TYPE_DEPTH} nested frames`,
+        TYPE_DEPTH,
+        "frames",
       );
     active.add(address);
     try {
       if (tick()) yield;
       const data = pointer(address, "Il2CppType data");
       const bits = u32(address + 8n, "Il2CppType attributes");
-      const kind = (bits >>> 16) & 0xff;
+      const kind = il2cppTypeKind(bits);
       const index = Number(BigInt.asIntN(32, data & 0xffffffffn));
       let result: string;
       const primitive = rules.primitives.get(kind);
       if (primitive !== undefined) result = primitive;
-      else if (kind === 0x11 || kind === 0x12)
+      else if (isDefinitionTypeKind(kind))
         result = yield* rules.definition(index);
       else if (kind === 0x0f || kind === 0x1d)
         result = join([
@@ -167,7 +169,6 @@ const createTypeRenderer = (
       active.delete(address);
     }
   }
-  /** Il2CppGenericInst argument names, reserved before each one is kept. */
   function* instanceArgumentList(
     instance: bigint,
     depth: number,
@@ -175,7 +176,6 @@ const createTypeRenderer = (
     const count = u32(instance, "generic argument count");
     const argv = pointer(instance + 8n, "generic arguments");
     guard(Math.max(count - 1, 0) * 2);
-    // The array may span adjacent loader ranges; each slot is read on its own.
     if (!hasPointerArrayCoverage(image, argv, count))
       fail("generic argument array is not file mapped");
     const args: string[] = [];
@@ -192,7 +192,6 @@ const createTypeRenderer = (
     }
     return args;
   }
-  /** `<A, B>` for one Il2CppGenericInst, reserved before each argument joins. */
   function* instanceArguments(instance: bigint, depth: number): Text {
     const args = yield* instanceArgumentList(instance, depth);
     return join(["<", join(args, ", "), ">"]);
@@ -206,11 +205,9 @@ type RenderTools = {
   readonly u32: (address: bigint, label: string) => number;
   readonly guard: (bytes: number) => void;
   readonly join: (parts: readonly string[], separator?: string) => string;
-  /** True on every 256th unit of work, when the caller yields. */
   readonly tick: () => boolean;
 };
 
-/** TypeDefinitionIndex of an Il2CppGenericClass's class or value type definition. */
 const genericClassDefinition = (
   { fail, pointer, u32 }: RenderTools,
   data: bigint,
@@ -226,7 +223,6 @@ const genericClassDefinition = (
   return Number(BigInt.asIntN(32, definitionData & 0xffff_ffffn));
 };
 
-/** Enclosing types outermost first, with the namespace of the outermost. */
 function* declaringChain(
   metadata: Il2cppMetadataDecoded,
   { fail, tick }: RenderTools,
@@ -248,7 +244,6 @@ function* declaringChain(
   return { parts: parts.reverse(), namespace };
 }
 
-/** Nested generic definitions take their own slice of the arguments. */
 function* genericDefinitionName(
   metadata: Il2cppMetadataDecoded,
   facts: Il2cppMetadataLinkFacts,
@@ -303,66 +298,65 @@ function* genericDefinitionName(
   return namespace === "" ? name : join([namespace, name], ".");
 }
 
-/** Render one snapshot's type graph cooperatively without allocating unchecked expansions. */
 export const createTypeNamer = (
   image: NativeImage,
   metadata: Il2cppMetadataDecoded,
   facts: Il2cppMetadataLinkFacts,
   version: number,
   beforeText?: (bytes: number) => void,
+  maxTypeTextBytes: number = DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES,
 ) => {
-  const renderer = createTypeRenderer(image, facts, beforeText, (tools) => {
-    function* definitionName(index: number): Text {
-      const { parts, namespace } = yield* declaringChain(
-        metadata,
-        tools,
-        index,
-      );
-      const name = tools.join(parts, "+");
-      return namespace === "" ? name : tools.join([namespace, name], ".");
-    }
-    return {
-      primitives: PRIMITIVES,
-      byrefBit: version >= 29 ? 29 : 30,
-      definition: definitionName,
-      *genericClass(data, depth) {
-        const definition = genericClassDefinition(tools, data, version);
-        const args = yield* renderer.instanceArgumentList(
-          tools.pointer(data + 8n, "generic class instance"),
-          depth,
-        );
-        return yield* genericDefinitionName(
+  const renderer = createTypeRenderer(
+    image,
+    facts,
+    beforeText,
+    maxTypeTextBytes,
+    (tools) => {
+      function* definitionName(index: number): Text {
+        const { parts, namespace } = yield* declaringChain(
           metadata,
-          facts,
           tools,
-          definition,
-          args,
+          index,
         );
-      },
-    };
-  });
+        const name = tools.join(parts, "+");
+        return namespace === "" ? name : tools.join([namespace, name], ".");
+      }
+      return {
+        primitives: PRIMITIVES,
+        byrefBit: version >= 29 ? 29 : 30,
+        definition: definitionName,
+        *genericClass(data, depth) {
+          const definition = genericClassDefinition(tools, data, version);
+          const args = yield* renderer.instanceArgumentList(
+            tools.pointer(data + 8n, "generic class instance"),
+            depth,
+          );
+          return yield* genericDefinitionName(
+            metadata,
+            facts,
+            tools,
+            definition,
+            args,
+          );
+        },
+      };
+    },
+  );
   return renderer.name;
 };
 
-/**
- * Render generic method instance names the way Il2CppDumper's
- * GetMethodSpecName does: namespaces only on the declaring type, nested types
- * joined with '.', the backtick arity cut at the first '`', no byref mark and
- * IntPtr/UIntPtr/TypedReference for those primitives. The byref bit is never
- * read, so the 27.0 to 27.2 byref placement does not matter here.
- */
 export const createMethodSpecNamer = (
   image: NativeImage,
   metadata: Il2cppMetadataDecoded,
   facts: Il2cppMetadataLinkFacts,
   version: number,
   beforeText?: (bytes: number) => void,
+  maxTypeTextBytes: number = DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES,
 ) => {
   const cut = (text: string) => {
     const at = text.indexOf("`");
     return at === -1 ? text : text.slice(0, at);
   };
-  /** Enclosing types joined with '.', with the namespace only when asked. */
   function* nestedName(
     tools: RenderTools,
     index: number,
@@ -410,31 +404,33 @@ export const createMethodSpecNamer = (
     }
     return tools.join(["<", tools.join(names, ", "), ">"]);
   }
-  const renderer = createTypeRenderer(image, facts, beforeText, (tools) => ({
-    primitives: DUMPER_PRIMITIVES,
-    byrefBit: null,
-    *definition(index) {
-      return tools.join([
-        yield* nestedName(tools, index, false),
-        yield* containerParameters(tools, index),
-      ]);
-    },
-    *genericClass(data, depth) {
-      const owner = genericClassDefinition(tools, data, version);
-      return tools.join([
-        yield* nestedName(tools, owner, false),
-        yield* renderer.instanceArguments(
-          tools.pointer(data + 8n, "generic class instance"),
-          depth,
-        ),
-      ]);
-    },
-  }));
+  const renderer = createTypeRenderer(
+    image,
+    facts,
+    beforeText,
+    maxTypeTextBytes,
+    (tools) => ({
+      primitives: DUMPER_PRIMITIVES,
+      byrefBit: null,
+      *definition(index) {
+        return tools.join([
+          yield* nestedName(tools, index, false),
+          yield* containerParameters(tools, index),
+        ]);
+      },
+      *genericClass(data, depth) {
+        const owner = genericClassDefinition(tools, data, version);
+        return tools.join([
+          yield* nestedName(tools, owner, false),
+          yield* renderer.instanceArguments(
+            tools.pointer(data + 8n, "generic class instance"),
+            depth,
+          ),
+        ]);
+      },
+    }),
+  );
   const { tools } = renderer;
-  /**
-   * `Namespace.Type<ClassArgs>$$Method<MethodArgs>`: the declaring type keeps
-   * its arity suffix unless it is a generic definition.
-   */
   return function* methodSpecName(
     method: number,
     classInstance: bigint | null,

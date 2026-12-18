@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   decodedSegment,
   segmentsOf,
@@ -24,44 +25,29 @@ const FORMAT_RULES: ReadonlySet<string> = new Set([
   "iso-date",
 ]);
 
-/** One request of a probe capture, as the comparison replays it. */
 export interface ProbeRequest {
   readonly method: string;
   readonly path: string;
-  /** WHATWG query spelling including `?`, or null. */
   readonly query: string | null;
   readonly body: JsonValue | undefined;
 }
 
-/** A probe request as a call of one manifest tool. */
 export interface ProbeToolCall {
   readonly tool: EnvironmentManifestTool;
   readonly args: Record<string, JsonValue>;
-  /** Argument names of the path values, in path order. */
   readonly pathArguments: readonly string[];
-  /** Argument names of query values that page a list: counts, never ids. */
   readonly pagingArguments: readonly string[];
-  /** Query names the tool does not take; the call drops them. */
   readonly ignoredQuery: readonly string[];
-  /** Raw observed query, preserving delimiter, escaping, and pair order. */
   readonly observedQuery: string | null;
 }
 
-/**
- * A tool's path segments up to `end`. A parameter stays `{}` unless `segments` gives the live value at that position,
- * decoded once and encoded again, so two parents of one template do not share a child collection, spellings replay
- * treats as equal name one, and a decoded slash stays inside its segment. An empty parent stays `{}`. A second
- * encoding stays distinct: decoding again would join it with the value.
- */
 const collectionAt = (
   tool: EnvironmentManifestTool,
   end: number,
   segments?: readonly string[],
 ): string => {
   const params = new Set(tool.params.map((param) => param.index));
-  return `/${tool.path_template
-    .slice(1)
-    .split("/")
+  return `/${segmentsOf(tool.path_template)
     .slice(0, end)
     .map((segment, index) => {
       if (!params.has(index)) return segment;
@@ -73,12 +59,11 @@ const collectionAt = (
     .join("/")}`;
 };
 
-/** The collection a call of the tool names: its path, less the trailing parameter of an item route. */
 export const collectionScope = (
   tool: EnvironmentManifestTool,
   segments?: readonly string[],
 ): string => {
-  const length = tool.path_template.slice(1).split("/").length;
+  const length = segmentsOf(tool.path_template).length;
   return collectionAt(
     tool,
     tool.params.some((param) => param.index === length - 1)
@@ -88,7 +73,6 @@ export const collectionScope = (
   );
 };
 
-/** How a served bulk write's body names its entities, and the collection they belong to: the path up to its type's, spelled as the type ends, as reads of the type scope them. */
 export const bulkIds = (
   run: {
     readonly store: EnvironmentStateStore | undefined;
@@ -117,7 +101,6 @@ export const bulkIds = (
   };
 };
 
-/** The collection each path parameter names an entity of: the path before it, by the parameter's position. */
 export const parameterScopes = (
   tool: EnvironmentManifestTool,
   segments?: readonly string[],
@@ -129,7 +112,6 @@ export const parameterScopes = (
     ]),
   );
 
-/** Template positions that are literals, so a mapped id is not written over the route. */
 export const literalPositions = (
   tool: EnvironmentManifestTool,
 ): ReadonlySet<number> => {
@@ -147,7 +129,6 @@ interface Fit {
   readonly literals: number;
 }
 
-/** How a path fits a tool's template: the literal segments it matches, or undefined when it does not fit. */
 const fitOf = (
   tool: EnvironmentManifestTool,
   segments: readonly string[],
@@ -164,7 +145,6 @@ const fitOf = (
         return undefined;
       literals += 1;
     } else if (
-      // Replay matches a path value decoded, so its format is the decoded value's.
       FORMAT_RULES.has(param.rule) &&
       segmentRule(decodedSegment(segment)) !== param.rule
     )
@@ -174,13 +154,11 @@ const fitOf = (
   return { tool, literals };
 };
 
-/** A tool's arguments as the served catalog offers them: a body too when `bodies` names it. */
 export const probeArguments = (
   tool: EnvironmentManifestTool,
   bodies: ReadonlySet<string>,
 ) => environmentToolArguments(tool, bodies.has(tool.name) ? true : undefined);
 
-/** The served tools whose catalog takes a body, by name, as a bulk delete names its entities in one. */
 export const bodyTools = (
   definitions: readonly EnvironmentToolDefinition[],
 ): Set<string> =>
@@ -195,7 +173,6 @@ export const bodyTools = (
     ),
   );
 
-/** The tool of the request's method whose template fits the path with the most literal segments; the manifest's order breaks ties. `bodies` names the tools a served catalog gives a body beyond their method's. */
 export const matchProbeRequest = (
   manifest: EnvironmentManifest,
   request: ProbeRequest,
@@ -215,12 +192,11 @@ export const matchProbeRequest = (
   if (best === undefined) return undefined;
   const { tool } = best;
   const names = probeArguments(tool, bodies);
-  const args: Record<string, JsonValue> = {};
+  const args = new Map<string, JsonValue>();
   const pathArguments: string[] = [];
   for (const param of tool.params) {
     const name = names.path.get(param.name) ?? param.name;
-    // The environment decodes a path id once. Passing the raw segment keeps `book%2531` from becoming `book1`.
-    args[name] = segments[param.index]!;
+    args.set(name, segments[param.index]!);
     pathArguments.push(name);
   }
   const ignoredQuery: string[] = [];
@@ -231,19 +207,17 @@ export const matchProbeRequest = (
       const name = names.query.get(key);
       if (name === undefined) ignoredQuery.push(key);
       else {
-        const values = queryValues.get(name) ?? [];
-        values.push(value);
-        queryValues.set(name, values);
+        appendToMapList(queryValues, name, value);
         if (isPagingParameter(key)) pagingArguments.push(name);
       }
     }
   for (const [name, values] of queryValues)
-    args[name] = values.length === 1 ? values[0]! : values;
+    args.set(name, values.length === 1 ? values[0]! : values);
   if (names.body !== undefined && request.body !== undefined)
-    args[names.body] = request.body;
+    args.set(names.body, request.body);
   return {
     tool,
-    args,
+    args: Object.fromEntries(args),
     pathArguments,
     pagingArguments,
     ignoredQuery,

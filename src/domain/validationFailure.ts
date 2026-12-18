@@ -1,9 +1,31 @@
 import { z } from "zod";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Locate the first schema issue, or keep a thrown constraint message. */
+export interface ValidationIssueFacts {
+  readonly path: readonly (string | number)[];
+  readonly constraint: string | undefined;
+  readonly remainingIssueCount: number;
+}
+
+export const firstValidationIssue = (
+  cause: unknown,
+): ValidationIssueFacts | undefined => {
+  if (!(cause instanceof z.ZodError)) return undefined;
+  const [first, ...rest] = cause.issues;
+  if (first === undefined) return undefined;
+  const constraint: unknown =
+    first.code === "custom" ? first.params?.["constraint"] : undefined;
+  return {
+    path: first.path.map((key) =>
+      typeof key === "number" ? key : String(key),
+    ),
+    constraint: typeof constraint === "string" ? constraint : undefined,
+    remainingIssueCount: rest.length,
+  };
+};
+
 export const describeValidationFailure = (cause: unknown): string => {
-  if (!(cause instanceof z.ZodError))
-    return cause instanceof Error ? cause.message : String(cause);
+  if (!(cause instanceof z.ZodError)) return errorMessage(cause);
   const [first, ...rest] = cause.issues;
   const location =
     first === undefined || first.path.length === 0

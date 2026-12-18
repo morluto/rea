@@ -8,17 +8,31 @@ import type {
   GhidraLaunchSession,
   GhidraLauncher,
 } from "../../../../src/ghidra/GhidraLauncher.js";
+import { phaseArrival } from "../../../support/lifecycleHarness.js";
 
-/** Shared real-socket producer for Ghidra client and public MCP regressions. */
 export const ghidraFixturePath = fileURLToPath(
   new URL("../../../fixtures/fakeGhidra.mjs", import.meta.url),
 );
 
 type FixtureMode =
+  | "checkpoint"
+  | "checkpoint_fail_close"
+  | "checkpoint_hang_edit"
+  | "checkpoint_hold_startup"
+  | "checkpoint_hold_close"
+  | "checkpoint_hold_close_hang_tool"
+  | "checkpoint_hang_tool"
+  | "unicode_search"
   | "reject_first_connection"
   | "reject_all_connections"
   | "success"
   | "fragmented"
+  | "invalid_utf8"
+  | "invalid_utf8_split"
+  | "invalid_utf8_end"
+  | "valid_utf8_end"
+  | "valid_then_invalid"
+  | "valid_then_invalid_split"
   | "oversized_result"
   | "wrong_identity"
   | "malformed"
@@ -26,10 +40,17 @@ type FixtureMode =
   | "future_id"
   | "analysis_timeout"
   | "remote_error"
+  | "decompile_timed_out"
+  | "remote_startup_error"
+  | "import_identity_unavailable"
+  | "import_identity_mismatch"
+  | "late_identity_failure"
   | "shutdown_error"
   | "invalid_shutdown_ack"
   | "hang_after_start"
   | "hang_tools"
+  | "interruptible_tools"
+  | "interruptible_tools_reply_success"
   | "exit_tools"
   | "silent"
   | "exit"
@@ -54,10 +75,16 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
   readonly tokens: string[] = [];
   readonly processes: ChildProcess[] = [];
   readonly requests: string[] = [];
+  readonly packedPrograms: GhidraLaunchSession["packedProgram"][] = [];
+  readonly checkpointHold = phaseArrival();
 
-  constructor(readonly mode: FixtureMode = "success") {}
+  constructor(
+    readonly mode: FixtureMode = "success",
+    readonly existingProject = false,
+  ) {}
 
   async launch(session: GhidraLaunchSession) {
+    this.packedPrograms.push(session.packedProgram);
     this.runtimeRoots.push(session.runtimeRoot);
     this.endpointPaths.push(session.endpointPath);
     this.tokens.push(session.token);
@@ -76,10 +103,18 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
           targetSha256: session.targetSha256,
           transport: session.transport,
           mode: this.mode,
+          existingProject: this.existingProject,
         }),
       },
     });
     process_.on("message", (value: unknown) => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "event" in value &&
+        value.event === "checkpoint-held"
+      )
+        this.checkpointHold.arrive();
       if (
         typeof value === "object" &&
         value !== null &&

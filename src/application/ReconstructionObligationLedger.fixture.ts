@@ -1,3 +1,4 @@
+import { unknownTarget } from "../domain/targetIdentity.js";
 import {
   reconstructionObligationProofSchema,
   type ReconstructionObligationProof,
@@ -12,9 +13,10 @@ import {
   createEvidenceBundle,
   type EvidenceBundle,
 } from "../domain/evidenceBundle.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
 import {
   reconstructionObligationLedgerSchema,
+  type ReconstructionObligation,
+  type ReconstructionObligationManifest,
   type ReconstructionObligationLedgerInput,
   type ReconstructionObligationLedger,
   type ReviewedReconstructionObligation,
@@ -24,10 +26,9 @@ import {
   processCaptureSchema,
   type UnverifiedProcessCapture,
 } from "../domain/process/processCapture.js";
-/** Build controlled fixture Evidence used by reconstruction-ledger scenarios. */
 export const proofEvidence = (id: string) =>
   createEvidence(
-    undefined,
+    unknownTarget("derived-from-linked-evidence"),
     { id: `fixture-${id}`, name: "Fixture verifier", version: "1" },
     {
       predicateType: "rea.fixture-verification",
@@ -39,46 +40,39 @@ export const proofEvidence = (id: string) =>
     },
   );
 
-/** Use the canonical empty process capture as a controlled Evidence example. */
 export const processEvidence = (
   overrides: Partial<UnverifiedProcessCapture> = {},
 ) =>
-  createEvidence(undefined, PROCESS_PROVIDER, {
+  createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
     predicateType: "rea.process-capture",
     operation: "capture_process_scenario",
     parameters: {},
-    result: jsonValueSchema.parse(
-      processCaptureSchema.parse({
-        ...EMPTY_PROCESS_CAPTURE_EXAMPLE,
-        ...overrides,
-      }),
-    ),
+    result: processCaptureSchema.parse({
+      ...EMPTY_PROCESS_CAPTURE_EXAMPLE,
+      ...overrides,
+    }),
     confidence: "observed",
     authority: "controlled-replay",
   });
 
-/** Build verifier Evidence bound to enumerated fixture and obligation identities. */
 export const boundProofEvidence = (
   id: string,
   result: ReconstructionObligationProof,
   authority: "shipped-artifact" | "controlled-replay" = "controlled-replay",
 ) =>
   createEvidence(
-    undefined,
+    unknownTarget("derived-from-linked-evidence"),
     { id: `proof-${id}`, name: "Reconstruction proof", version: "1" },
     {
       predicateType: "rea.reconstruction-proof",
       operation: "verify_reconstruction_obligations",
       parameters: {},
-      result: jsonValueSchema.parse(
-        reconstructionObligationProofSchema.parse(result),
-      ),
+      result: reconstructionObligationProofSchema.parse(result),
       confidence: "observed",
       authority,
     },
   );
 
-/** Build a ledger request with empty reviewed input and manifest defaults. */
 export const request = (
   records: readonly Evidence[],
   overrides: Partial<ReconstructionObligationLedgerInput> = {},
@@ -89,7 +83,6 @@ export const request = (
   ...overrides,
 });
 
-/** Run request resolution, Evidence validation, and output parsing for a fixture. */
 export const build = (
   input: ReconstructionObligationLedgerInput,
 ): ReconstructionObligationLedger => {
@@ -100,9 +93,8 @@ export const build = (
   );
 };
 
-/** Create provenance for each required case from one source Evidence record. */
 export const originalCases = (
-  obligation: ReconstructionObligationLedger["obligations"][number],
+  obligation: ReconstructionObligation,
   evidenceId: string,
 ) =>
   obligation.required_case_kinds.map((caseKind) => ({
@@ -111,7 +103,49 @@ export const originalCases = (
     location: `/normalized_result/cases/${caseKind}`,
   }));
 
-/** Build a request whose packaged-process obligation closes as ready. */
+export const packagedProcessManifest = (
+  obligation: ReconstructionObligation,
+  binding: {
+    readonly ownerSha256: string;
+    readonly originalCases: ReconstructionObligation["observed_cases"];
+    readonly proofEvidenceId: string;
+    readonly specification: string;
+  },
+): ReconstructionObligationManifest => ({
+  bindings: [
+    {
+      obligation_id: obligation.obligation_id,
+      owner: {
+        module_path: "src/processOwner.ts",
+        symbol: "runProcess",
+        owner_sha256: binding.ownerSha256,
+      },
+      parser_type: null,
+      original_cases: binding.originalCases,
+      fixtures: obligation.required_case_kinds.map((caseKind) => ({
+        fixture_id: `packaged.${caseKind}`,
+        case_kind: caseKind,
+        authority: "packaged-process",
+        evidence_ids: [binding.proofEvidenceId],
+      })),
+      verifier: {
+        verifier_id: "verifier.packaged",
+        claim_id: "claim.process",
+        command: "npm run verify:package -- process",
+        authority: "packaged-process",
+        status: "pass",
+        result_evidence_id: binding.proofEvidenceId,
+        enumerated_obligation_ids: [obligation.obligation_id],
+        nondeterminism: {
+          mode: "partial-order",
+          specification: binding.specification,
+        },
+      },
+    },
+  ],
+  contradictions: [],
+});
+
 export const readyProcessLedgerRequest =
   (): ReconstructionObligationLedgerInput => {
     const capture = processEvidence();
@@ -119,17 +153,14 @@ export const readyProcessLedgerRequest =
     const obligation = initial.obligations[0];
     if (obligation === undefined)
       throw new Error("Expected process obligation");
-    const fixtureIds = obligation.required_case_kinds.map(
-      (caseKind) => `packaged.${caseKind}`,
-    );
     const proof = boundProofEvidence("packaged", {
       bindings: [
         {
           obligation_id: obligation.obligation_id,
           obligation_version: obligation.obligation_version,
           owner_sha256: "2".repeat(64),
-          fixtures: obligation.required_case_kinds.map((caseKind, index) => ({
-            fixture_id: fixtureIds[index]!,
+          fixtures: obligation.required_case_kinds.map((caseKind) => ({
+            fixture_id: `packaged.${caseKind}`,
             case_kind: caseKind,
             passed: true,
           })),
@@ -144,45 +175,16 @@ export const readyProcessLedgerRequest =
       ],
     });
     return request([capture, proof], {
-      manifest: {
-        bindings: [
-          {
-            obligation_id: obligation.obligation_id,
-            owner: {
-              module_path: "src/processOwner.ts",
-              symbol: "runProcess",
-              owner_sha256: "2".repeat(64),
-            },
-            parser_type: null,
-            original_cases: originalCases(obligation, capture.evidence_id),
-            fixtures: obligation.required_case_kinds.map((caseKind) => ({
-              fixture_id: `packaged.${caseKind}`,
-              case_kind: caseKind,
-              authority: "packaged-process",
-              evidence_ids: [proof.evidence_id],
-            })),
-            verifier: {
-              verifier_id: "verifier.packaged",
-              claim_id: "claim.process",
-              command: "npm run verify:package -- process",
-              authority: "packaged-process",
-              status: "pass",
-              result_evidence_id: proof.evidence_id,
-              enumerated_obligation_ids: [obligation.obligation_id],
-              nondeterminism: {
-                mode: "partial-order",
-                specification:
-                  "Startup precedes teardown; worker completion is unordered.",
-              },
-            },
-          },
-        ],
-        contradictions: [],
-      },
+      manifest: packagedProcessManifest(obligation, {
+        ownerSha256: "2".repeat(64),
+        originalCases: originalCases(obligation, capture.evidence_id),
+        proofEvidenceId: proof.evidence_id,
+        specification:
+          "Startup precedes teardown; worker completion is unordered.",
+      }),
     });
   };
 
-/** Create a minimal reviewed obligation for ledger closure scenarios. */
 export const reviewedObligation = (
   obligationId: string,
   evidenceId: string,
@@ -217,7 +219,7 @@ const authorityEvidence = (
   authority: "shipped-artifact" | "controlled-replay",
 ) =>
   createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: "observe",
@@ -228,12 +230,6 @@ const authorityEvidence = (
     },
   );
 
-/**
- * Request with one single-reference shipped-artifact obligation and one
- * obligation citing two shipped-artifact records and one controlled-replay
- * record. Shipped-artifact review references have candidate state while both
- * reviewed obligations have reviewed source state.
- */
 export const mixedAuthorityRequest =
   (): ReconstructionObligationLedgerInput => {
     const shipped = authorityEvidence("shipped", "shipped-artifact");
@@ -254,7 +250,6 @@ export const mixedAuthorityRequest =
     });
   };
 
-/** Summary buckets expected for {@link mixedAuthorityRequest}. */
 export const MIXED_AUTHORITY_SUMMARY = {
   total: 2,
   by_evidence_authority: [
@@ -272,14 +267,12 @@ export const MIXED_AUTHORITY_SUMMARY = {
   ],
 } as const;
 
-/** Resolve fixture sources through the production request owner. */
 export const resolveRequest = (input: ReconstructionObligationLedgerInput) => {
   const resolved = resolveReconstructionObligationLedgerRequest(input);
   if (!resolved.ok) throw resolved.error;
   return resolved.value;
 };
 
-/** Derive candidates from fixture requests after authenticating their sources. */
 export const deriveCandidates = (
   bundle: EvidenceBundle,
   reviewed: readonly ReviewedReconstructionObligation[],
@@ -292,7 +285,6 @@ export const deriveCandidates = (
     }),
   );
 
-/** Exact reviewed proof control shared by public CLI/MCP applicability tests. */
 export const readyReviewedLedgerRequest =
   (): ReconstructionObligationLedgerInput => {
     const original = authorityEvidence("reviewed-original", "shipped-artifact");

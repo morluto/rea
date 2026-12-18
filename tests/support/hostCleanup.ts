@@ -51,7 +51,7 @@ const expectHostCleanupReport = (report: {
       ? "environment_errno_(?:EACCES|EPERM)"
       : "environment_unavailable";
   const candidate =
-    "[1-9][0-9]*=(?:environment_unavailable|environment_errno_(?:EACCES|EPERM))";
+    '[1-9][0-9]*=(?:environment_unavailable|environment_errno_(?:EACCES|EPERM))(?: \\((?:[^()"]|"(?:[^"\\\\]|\\\\.)*")*\\))?';
   expect(reason).toMatch(
     new RegExp(
       `^process ownership token could not be read for [1-9][0-9]* live process\\(es\\): ` +
@@ -61,14 +61,12 @@ const expectHostCleanupReport = (report: {
     ),
   );
   expect(report.terminal_renderer.state).toBe("cleaned");
-  // The temporary root is retained while owned process cleanup is unverified.
   expect(report.temporary_root).toEqual({
     state: "unverified",
     reason: `temporary root retained because owned process cleanup is unverified: ${reason}`,
   });
 };
 
-/** Permit only the host ownership-token cleanup flake seen by real captures. */
 export const expectUnverifiedHostCleanup = (
   error: ProcessCaptureError,
 ): void => {
@@ -80,10 +78,6 @@ export const expectUnverifiedHostCleanup = (
   expectHostCleanupReport(report);
 };
 
-/**
- * Assert the same narrowly-defined cleanup flake after CLI/MCP serialization
- * and return the observations that callers must continue to verify.
- */
 export const expectSerializedUnverifiedHostCleanup = (
   value: unknown,
 ): unknown => {

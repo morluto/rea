@@ -1,33 +1,28 @@
 import type { FileHandle } from "node:fs/promises";
 import { readPyInstallerBytes } from "./PyInstallerBytes.js";
 
+import { BinaryReader } from "../../domain/binaryContainer.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   pyInstallerFailure,
+  pyInstallerLayoutFailure,
   type PyInstallerFailure,
 } from "./PyInstallerFailure.js";
+import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import type { UnaccountedBytes } from "../../domain/unaccountedBytes.js";
 
-/** Magic at the start of a CArchive cookie. */
-export const PYINSTALLER_COOKIE_MAGIC = Buffer.from("MEI\x0c\x0b\x0a\x0b\x0e");
+const PYINSTALLER_COOKIE_MAGIC = Buffer.from("MEI\x0c\x0b\x0a\x0b\x0e");
 
-/** PyInstaller 2.1+ cookie size, including the 64-byte library name. */
 export const PYINSTALLER_COOKIE_V21_BYTES = 88;
 
-/** PyInstaller 2.0 cookie size, without the library name. */
 export const PYINSTALLER_COOKIE_V20_BYTES = 24;
 
-/**
- * How far before EOF the cookie may sit. macOS code signatures are appended
- * after the cookie, and a large binary's signature hashes are larger than the
- * bootloader's own 8 KiB scan chunk, so detection uses one bounded tail.
- */
 export const PYINSTALLER_COOKIE_SEARCH_BYTES = 16 * 1024 * 1024;
 
 const MAX_TOC_BYTES = 32 * 1024 * 1024;
 const MAX_TOC_ENTRIES = 100_000;
 const TOC_HEADER_BYTES = 18;
 
-/** Observed CArchive cookie. Offsets are relative to the archive start. */
 export interface PyInstallerCookie {
   readonly layout: "2.0" | "2.1";
   readonly archiveStart: number;
@@ -39,48 +34,73 @@ export interface PyInstallerCookie {
   readonly cookieOffset: number;
 }
 
-/** One CArchive table entry. */
+type CArchiveEntryRole =
+  | "script"
+  | "module"
+  | "package"
+  | "runtime-option"
+  | "dependency"
+  | "symlink"
+  | "binary"
+  | "pyz"
+  | "other";
+
+const CARCHIVE_ENTRY_ROLES: ReadonlyMap<string, CArchiveEntryRole> = new Map([
+  ["s", "script"],
+  ["m", "module"],
+  ["M", "package"],
+  ["o", "runtime-option"],
+  ["d", "dependency"],
+  ["n", "symlink"],
+  ["b", "binary"],
+  ["z", "pyz"],
+]);
+
 export interface CArchiveEntry {
   readonly index: number;
   readonly tocRecordOffset: number;
   readonly tocRecordLength: number;
   readonly name: string;
   readonly typeCode: string;
+  readonly role: CArchiveEntryRole;
   readonly offset: number;
   readonly compressedSize: number;
   readonly uncompressedSize: number;
-  readonly compressionFlag: number;
+  readonly compressionFlag: 0 | 1;
 }
 
-/** Runtime options and external dependencies are declarations, never local blobs. */
-export const isCArchiveDeclaration = (
-  entry: CArchiveEntry,
-): entry is CArchiveEntry & { readonly typeCode: "o" | "d" } =>
-  entry.typeCode === "o" || entry.typeCode === "d";
+export interface CArchiveToc {
+  readonly entries: readonly CArchiveEntry[];
+  readonly gaps: UnaccountedBytes;
+}
 
-/** True when a native executable has a structurally valid CArchive cookie. */
-export const containsPyInstallerArchive = async (
+export const isCArchiveDeclaration = (entry: CArchiveEntry): boolean =>
+  entry.role === "runtime-option" || entry.role === "dependency";
+
+export const isCArchivePythonModule = (entry: CArchiveEntry): boolean =>
+  entry.role === "module" || entry.role === "package";
+
+export type PyInstallerCookieObservation =
+  | { readonly state: "absent" }
+  | {
+      readonly state: "rejected-candidates";
+      readonly failure: PyInstallerFailure;
+    }
+  | { readonly state: "located"; readonly cookie: PyInstallerCookie };
+
+export const observePyInstallerCookie = async (
   handle: FileHandle,
   fileSize: number,
   signal?: AbortSignal,
-): Promise<boolean> => {
-  const found = await findPyInstallerCookie(handle, fileSize, signal);
-  return found?.ok === true;
-};
-
-/** Locate a structurally valid cookie. Invalid magic copies are skipped. */
-export const findPyInstallerCookie = async (
-  handle: FileHandle,
-  fileSize: number,
-  signal?: AbortSignal,
-): Promise<Result<PyInstallerCookie, PyInstallerFailure> | undefined> => {
+): Promise<Result<PyInstallerCookieObservation, PyInstallerFailure>> => {
   if (
     !Number.isSafeInteger(fileSize) ||
     fileSize < PYINSTALLER_COOKIE_V20_BYTES
   )
-    return undefined;
+    return ok({ state: "absent" });
   const tailSize = Math.min(fileSize, PYINSTALLER_COOKIE_SEARCH_BYTES);
   const read = await readPyInstallerBytes(handle, {
+    measuredEnd: fileSize,
     position: fileSize - tailSize,
     length: tailSize,
     label: "CArchive tail",
@@ -97,19 +117,23 @@ export const findPyInstallerCookie = async (
     if (relative < 0) break;
     const cookieOffset = fileSize - tailSize + relative;
     const parsed = parseCookieAt(observed, relative, cookieOffset, fileSize);
-    if (parsed.ok) return parsed;
+    if (parsed.ok) return ok({ state: "located", cookie: parsed.value });
     failure = parsed.error;
     from = relative;
   }
-  return failure === undefined ? undefined : err(failure);
+  return ok(
+    failure === undefined
+      ? { state: "absent" }
+      : { state: "rejected-candidates", failure },
+  );
 };
 
-/** Read and parse the TOC that a validated cookie names. */
 export const readCArchiveToc = async (
   handle: FileHandle,
   cookie: PyInstallerCookie,
   signal?: AbortSignal,
-): Promise<Result<readonly CArchiveEntry[], PyInstallerFailure>> => {
+  measuredEnd?: number,
+): Promise<Result<CArchiveToc, PyInstallerFailure>> => {
   if (cookie.tocLength > MAX_TOC_BYTES)
     return err(
       pyInstallerFailure(
@@ -119,6 +143,7 @@ export const readCArchiveToc = async (
     );
   const position = cookie.archiveStart + cookie.tocOffset;
   const read = await readPyInstallerBytes(handle, {
+    ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position,
     length: cookie.tocLength,
     label: "CArchive table of contents",
@@ -127,24 +152,31 @@ export const readCArchiveToc = async (
   if (!read.ok) return read;
   const parsed = parseCArchiveToc(read.value);
   if (!parsed.ok) return parsed;
-  const valid = validateCArchiveMembers(parsed.value, cookie.tocOffset);
-  return valid.ok ? parsed : valid;
+  const gaps = measureCArchiveMembers(parsed.value, cookie.tocOffset);
+  return gaps.ok ? ok({ entries: parsed.value, gaps: gaps.value }) : gaps;
 };
 
-/** Parse TOC bytes. Each entry is a big-endian header plus a NUL-padded name. */
 export const parseCArchiveToc = (
   bytes: Buffer,
 ): Result<readonly CArchiveEntry[], PyInstallerFailure> => {
+  const reader = new BinaryReader(bytes, false, "pyinstaller");
   const entries: CArchiveEntry[] = [];
   let offset = 0;
   const malformedEntry = (message: string): Result<never, PyInstallerFailure> =>
     err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         `CArchive table index ${String(entries.length)} at TOC offset ${String(offset)}: ${message}`,
       ),
     );
   while (offset < bytes.length) {
+    if (offset + TOC_HEADER_BYTES > bytes.length)
+      return malformedEntry("CArchive table of contents entry is truncated");
+    const entryLength = reader.u32(offset);
+    if (entryLength < TOC_HEADER_BYTES || offset + entryLength > bytes.length)
+      return malformedEntry(
+        "CArchive table of contents entry extends outside the table",
+      );
     if (entries.length >= MAX_TOC_ENTRIES)
       return err(
         pyInstallerFailure(
@@ -152,18 +184,11 @@ export const parseCArchiveToc = (
           "CArchive table of contents exceeds its entry bound",
         ),
       );
-    if (offset + TOC_HEADER_BYTES > bytes.length)
-      return malformedEntry("CArchive table of contents entry is truncated");
-    const entryLength = bytes.readUInt32BE(offset);
-    if (entryLength < TOC_HEADER_BYTES || offset + entryLength > bytes.length)
-      return malformedEntry(
-        "CArchive table of contents entry extends outside the table",
-      );
     const nameBytes = bytes.subarray(
       offset + TOC_HEADER_BYTES,
       offset + entryLength,
     );
-    const name = tocName(nameBytes);
+    const name = decodeCArchiveName(nameBytes, "entry name");
     if (!name.ok) return malformedEntry(name.error.message);
     const compressionFlag = bytes[offset + 16] ?? 0;
     if (compressionFlag !== 0 && compressionFlag !== 1)
@@ -173,15 +198,17 @@ export const parseCArchiveToc = (
     const typeCode = bytes[offset + 17] ?? 0;
     if (typeCode < 0x20 || typeCode > 0x7e)
       return malformedEntry("CArchive type code is not a printable character");
+    const sourceTypeCode = String.fromCharCode(typeCode);
     entries.push({
       index: entries.length,
       tocRecordOffset: offset,
       tocRecordLength: entryLength,
       name: name.value,
-      typeCode: String.fromCharCode(typeCode),
-      offset: bytes.readUInt32BE(offset + 4),
-      compressedSize: bytes.readUInt32BE(offset + 8),
-      uncompressedSize: bytes.readUInt32BE(offset + 12),
+      typeCode: sourceTypeCode,
+      role: CARCHIVE_ENTRY_ROLES.get(sourceTypeCode) ?? "other",
+      offset: reader.u32(offset + 4),
+      compressedSize: reader.u32(offset + 8),
+      uncompressedSize: reader.u32(offset + 12),
       compressionFlag,
     });
     offset += entryLength;
@@ -215,32 +242,35 @@ const parseCookie = (
   if (relative + cookieBytes > tail.length)
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         "CArchive cookie extends past the end of the file",
       ),
     );
   const view = tail.subarray(relative, relative + cookieBytes);
-  const packageLength = view.readUInt32BE(8);
-  const tocOffset = view.readUInt32BE(12);
-  const tocLength = view.readUInt32BE(16);
-  const pythonVersion = view.readUInt32BE(20);
-  if (
-    !safeSum(tocOffset, tocLength, cookieBytes) ||
-    packageLength !== tocOffset + tocLength + cookieBytes
-  )
+  const reader = new BinaryReader(view, false, "pyinstaller");
+  const packageLength = reader.u32(8);
+  const tocOffset = reader.u32(12);
+  const tocLength = reader.u32(16);
+  const pythonVersion = reader.u32(20);
+  if (packageLength !== tocOffset + tocLength + cookieBytes)
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         "CArchive cookie does not describe a table of contents inside the package",
       ),
     );
   const archiveStart = cookieOffset + cookieBytes - packageLength;
   if (archiveStart < 0 || archiveStart + packageLength > fileSize)
     return err(
-      pyInstallerFailure("format", "CArchive cookie range is outside the file"),
+      pyInstallerFailure(
+        "malformed",
+        "CArchive cookie range is outside the file",
+      ),
     );
   const library =
-    layout === "2.1" ? libraryName(view.subarray(24, 88)) : ok(null);
+    layout === "2.1"
+      ? decodeCArchiveName(view.subarray(24, 88), "Python library name")
+      : ok(null);
   if (!library.ok) return library;
   return ok({
     layout,
@@ -249,68 +279,40 @@ const parseCookie = (
     tocOffset,
     tocLength,
     pythonVersion,
-    pythonLibrary: library.value,
+    pythonLibrary: library.value === "" ? null : library.value,
     cookieOffset,
   });
 };
 
-const libraryName = (
+const decodeCArchiveName = (
   bytes: Buffer,
-): Result<string | null, PyInstallerFailure> => {
+  field: "entry name" | "Python library name",
+): Result<string, PyInstallerFailure> => {
+  const entry = field === "entry name";
   const end = bytes.indexOf(0);
-  const text = end < 0 ? bytes : bytes.subarray(0, end);
-  if (end >= 0 && bytes.subarray(end).some((byte) => byte !== 0))
+  if (
+    (end < 0 && entry) ||
+    (end >= 0 && bytes.subarray(end + 1).some((byte) => byte !== 0))
+  )
     return err(
-      pyInstallerFailure(
-        "format",
-        "CArchive Python library name is not NUL-padded",
-      ),
+      pyInstallerFailure("malformed", `CArchive ${field} is not NUL-padded`),
     );
-  if (text.length === 0) return ok(null);
-  try {
-    return ok(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(text),
-    );
-  } catch {
-    return err(
-      pyInstallerFailure(
-        "format",
-        "CArchive Python library name is not valid UTF-8",
-      ),
-    );
-  }
+  if (end === 0 && entry)
+    return err(pyInstallerFailure("malformed", "CArchive entry name is empty"));
+  const decoded = decodeUtf8PreservingBomOrNull(
+    end < 0 ? bytes : bytes.subarray(0, end),
+  );
+  return decoded === null
+    ? err(
+        pyInstallerFailure("malformed", `CArchive ${field} is not valid UTF-8`),
+      )
+    : ok(decoded);
 };
 
-const tocName = (bytes: Buffer): Result<string, PyInstallerFailure> => {
-  const end = bytes.indexOf(0);
-  const text = end < 0 ? bytes : bytes.subarray(0, end);
-  if (text.length === 0)
-    return err(pyInstallerFailure("format", "CArchive entry name is empty"));
-  try {
-    return ok(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(text),
-    );
-  } catch {
-    return err(
-      pyInstallerFailure("format", "CArchive entry name is not valid UTF-8"),
-    );
-  }
-};
-
-const safeSum = (left: number, middle: number, right: number): boolean =>
-  Number.isSafeInteger(left) &&
-  Number.isSafeInteger(middle) &&
-  Number.isSafeInteger(right) &&
-  left >= 0 &&
-  middle >= 0 &&
-  right >= 0 &&
-  left + middle + right <= Number.MAX_SAFE_INTEGER;
-
-/** Source directory semantics are validated once before any consumer projects paths. */
-const validateCArchiveMembers = (
+const measureCArchiveMembers = (
   entries: readonly CArchiveEntry[],
   tocOffset: number,
-): Result<null, PyInstallerFailure> => {
+): Result<UnaccountedBytes, PyInstallerFailure> => {
   for (const entry of entries) {
     if (isCArchiveDeclaration(entry)) {
       if (
@@ -319,8 +321,7 @@ const validateCArchiveMembers = (
         entry.compressionFlag !== 0
       )
         return err(
-          pyInstallerFailure(
-            "integrity",
+          pyInstallerLayoutFailure(
             `CArchive declaration at table index ${String(entry.index)} has local payload or compression`,
           ),
         );
@@ -330,15 +331,14 @@ const validateCArchiveMembers = (
       entry.compressedSize !== entry.uncompressedSize
     )
       return err(
-        pyInstallerFailure(
-          "integrity",
+        pyInstallerLayoutFailure(
           `Stored CArchive member size disagrees with its table entry at table index ${String(entry.index)}`,
         ),
       );
     if (entry.offset > tocOffset)
       return err(
         pyInstallerFailure(
-          "format",
+          "malformed",
           `CArchive member offset is outside the archive at table index ${String(entry.index)}`,
         ),
       );
@@ -352,6 +352,15 @@ const validateCArchiveMembers = (
     }))
     .sort((left, right) => left.start - right.start);
   let occupied = 0;
+  let gapBytes = 0;
+  let gapCount = 0;
+  let firstOffset: number | null = null;
+  const recordGap = (end: number) => {
+    if (end <= occupied) return;
+    gapBytes += end - occupied;
+    gapCount += 1;
+    firstOffset ??= occupied;
+  };
   for (const range of ranges) {
     if (
       !Number.isSafeInteger(range.end) ||
@@ -359,12 +368,13 @@ const validateCArchiveMembers = (
       range.start < occupied
     )
       return err(
-        pyInstallerFailure(
-          "integrity",
+        pyInstallerLayoutFailure(
           `CArchive member extends outside the archive or overlaps another member at table index ${String(range.index)}`,
         ),
       );
+    recordGap(range.start);
     occupied = range.end;
   }
-  return ok(null);
+  recordGap(tocOffset);
+  return ok({ bytes: gapBytes, ranges: gapCount, firstOffset });
 };

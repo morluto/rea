@@ -1,20 +1,20 @@
+import { WEB_MODULE_TRACE_PROVIDER } from "../domain/webTraceProviders.js";
 import { closeOwnedWebResources } from "./closeOwnedWebResources.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   collectWebModuleImports,
-  matchCapturedModules,
+  createCapturedModuleMatcher,
 } from "../domain/webModuleImports.js";
 import {
   webModuleTraceInputSchema,
@@ -22,6 +22,7 @@ import {
   webModuleResolutionBatchSchema,
   webModuleResolutionObservationSchema,
   type WebModuleResolutionBatch,
+  type WebModuleResolutionObservation,
   webModuleTraceResultSchema,
   type WebModuleResolution,
   type WebModuleTraceResult,
@@ -29,15 +30,17 @@ import {
 import { selectedWebScriptArtifactsSchema } from "../domain/webScriptArtifacts.js";
 import {
   capturedWebManifestIdentity,
+  retainIncompleteWebTraceObservation,
   validateSelectedWebScript,
 } from "./ValidateSelectedWebScript.js";
-import type { ExecutionOptions } from "./AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   WebModuleArtifactPort,
   WebModuleResolutionPort,
-} from "./WebModulePorts.js";
+} from "../ports/WebModulePorts.js";
 
 import { completeProviderEvidence } from "./ProviderOperationExecution.js";
+import { parseAnalysisInput } from "./AnalysisInput.js";
 
 const OPERATION = "trace_web_module_imports";
 const artifactsSchema = selectedWebScriptArtifactsSchema.extend({
@@ -60,7 +63,6 @@ const LIMITATIONS = [
   "Manifest, source and import-map limits are 32 MiB, 16 MiB and 4 MiB. Native resolution has a 20-second deadline; cleanup may extend it. One renderer is requested; no aggregate host memory limit is claimed.",
 ];
 
-/** Compose verified captures, inert syntax and a replaceable URL resolution engine. */
 export class WebModuleTraceService {
   constructor(
     readonly artifacts: WebModuleArtifactPort,
@@ -81,18 +83,14 @@ export class WebModuleTraceService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    if (options?.signal?.aborted)
-      return err(
-        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
-      );
-    const parsed = webModuleTraceInputSchema.safeParse(rawInput);
-    if (!parsed.success)
-      return err(
-        analysisInputErrorFromIssues(OPERATION, parsed.error.issues, rawInput, {
-          cause: parsed.error,
-        }),
-      );
-    const input = parsed.data;
+    const parsed = parseAnalysisInput(
+      OPERATION,
+      rawInput,
+      webModuleTraceInputSchema,
+      options?.signal,
+    );
+    if (!parsed.ok) return parsed;
+    const input = parsed.value;
     for (const [path, value] of [
       ["importer_url", input.importer_url],
       ["import_map.base_url", input.import_map?.base_url],
@@ -126,10 +124,20 @@ export class WebModuleTraceService {
     const bound = validateSelectedWebScript(input, data, OPERATION);
     if (!bound.ok) return bound;
     const selected = bound.value;
+    const incomplete = (
+      error: AnalysisError,
+      resolverObservation?: WebModuleResolutionObservation,
+    ) =>
+      retainIncompleteWebTraceObservation(error, data, {
+        ...(resolverObservation === undefined
+          ? {}
+          : { resolver_observation: resolverObservation }),
+        ...(data.importMap === null ? {} : { import_map: data.importMap.file }),
+      });
     const importerUrl = input.importer_url ?? selected.url;
     if (input.importer_url === undefined) {
       const importerAdmission = admitContext(importerUrl);
-      if (!importerAdmission.ok) return importerAdmission;
+      if (!importerAdmission.ok) return incomplete(importerAdmission.error);
     }
     const syntax = collectWebModuleImports(data.source, data.sourceFile.path);
     const literals = syntax.imports
@@ -139,11 +147,7 @@ export class WebModuleTraceService {
     let resolutionFailure: AnalysisError | undefined;
     if (literals.length > 0) {
       if (options?.signal?.aborted)
-        return err(
-          new AnalysisCancelledError(OPERATION, {
-            cause: options.signal.reason,
-          }),
-        );
+        return incomplete(cancelledBy(OPERATION, options.signal));
       const request = {
         importerUrl,
         importMap:
@@ -161,7 +165,7 @@ export class WebModuleTraceService {
           execution.value,
         );
         if (!report.success)
-          return err(
+          return incomplete(
             new AnalysisOutputError(
               OPERATION,
               "Resolver returned malformed or incomplete native evidence.",
@@ -171,18 +175,18 @@ export class WebModuleTraceService {
       } else {
         const observation = webModuleResolutionObservationSchema.safeParse(
           execution.error.partialObservation,
-        );
+        ).data;
         if (
-          !observation.success ||
-          !isDeepStrictEqual(observation.data.request, request) ||
-          observation.data.batch.resolutions.length !== literals.length
+          observation === undefined ||
+          !isDeepStrictEqual(observation.request, request) ||
+          observation.batch.resolutions.length !== literals.length
         )
-          return execution;
-        resolution = observation.data.batch;
+          return incomplete(execution.error, observation);
+        resolution = observation.batch;
         resolutionFailure = execution.error;
       }
       if (resolution.resolutions.length !== literals.length)
-        return err(
+        return incomplete(
           new AnalysisOutputError(
             OPERATION,
             "Resolver did not return every selected literal specifier.",
@@ -190,6 +194,7 @@ export class WebModuleTraceService {
         );
     }
     let literalIndex = 0;
+    const matchCaptured = createCapturedModuleMatcher(data.manifest.scripts);
     const imports: WebModuleTraceResult["imports"] = [];
     for (const reference of syntax.imports) {
       let resolved:
@@ -200,7 +205,7 @@ export class WebModuleTraceService {
       else {
         const reported = resolution?.resolutions[literalIndex++];
         if (reported === undefined)
-          return err(
+          return incomplete(
             new AnalysisOutputError(
               OPERATION,
               "Resolver omitted a selected literal specifier.",
@@ -212,9 +217,7 @@ export class WebModuleTraceService {
         ...reference,
         resolution: resolved,
         captured_candidates:
-          resolved.state === "resolved"
-            ? matchCapturedModules(resolved.url, data.manifest.scripts)
-            : [],
+          resolved.state === "resolved" ? matchCaptured(resolved.url) : [],
         execution: "unknown",
       });
     }
@@ -247,21 +250,19 @@ export class WebModuleTraceService {
       limitations: LIMITATIONS,
     });
     if (!normalized.success)
-      return err(new AnalysisOutputError(OPERATION, normalized.error.message));
+      return incomplete(
+        new AnalysisOutputError(OPERATION, normalized.error.message),
+      );
     const evidence = createEvidence(
       {
         path: data.sourceFile.path,
         sha256: data.sourceFile.sha256,
         format: "file",
       },
-      {
-        id: "rea-web-module-trace",
-        name: "REA captured module relationship trace",
-        version: "1",
-      },
+      WEB_MODULE_TRACE_PROVIDER,
       {
         operation: OPERATION,
-        parameters: jsonObjectSchema.parse(input),
+        parameters: input,
         result: normalized.data,
         rawResult: resolution?.rawResult ?? null,
         confidence: "derived",

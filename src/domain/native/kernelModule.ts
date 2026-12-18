@@ -1,51 +1,69 @@
 import { z } from "zod";
+import { parameterBudgetSchema } from "../parameterBudget.js";
+import { knownCoverageStatusSchema } from "../coverage.js";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { fixedTupleSchema } from "../fixedTupleSchema.js";
-import { localPathStringSchema } from "../localPath.js";
+import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { ELF_OBJECT_TYPE_NAMES } from "./elfNotes.js";
+import {
+  DEFAULT_ELF_READ_FILE_BYTES,
+  MINIMUM_ELF_READ_FILE_BYTES,
+  type ElfReadBudgets,
+} from "./elfReadBudgets.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const uint8 = z.number().int().min(0).max(255);
 const range = z.strictObject({ offset: uint, bytes: uint });
 const hex = z.string().regex(/^[0-9a-f]*$/u);
+const crc32Hex = z.string().regex(/^[0-9a-f]{8}$/u);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_KERNEL_MODULE_FILE_BYTES = 536870912;
-/**
- * Hard ceiling on decoded .modinfo and __versions entries plus listed
- * file-backed __ksymtab* sections combined.
- */
 export const MAX_INSPECT_KERNEL_MODULE_ENTRIES = 65536;
-/**
- * Retained .modinfo key length. Longer keys stay malformed per entry and are
- * not copied into the result.
- */
-export const MAX_KERNEL_MODULE_KEY_BYTES = 256;
-/**
- * Retained .modinfo value length. Longer values stay malformed per entry and
- * are not copied into the result.
- */
-export const MAX_KERNEL_MODULE_VALUE_BYTES = 4096;
-/**
- * Retained __ksymtab* section-name length. Longer names stay listed with a
- * null name and are not copied into the result.
- */
+
+export const KERNEL_MODULE_READ_BUDGETS: ElfReadBudgets = {
+  max_file_bytes: {
+    unit: "bytes",
+    minimum: MINIMUM_ELF_READ_FILE_BYTES,
+    maximum: MAX_INSPECT_KERNEL_MODULE_FILE_BYTES,
+    default_value: DEFAULT_ELF_READ_FILE_BYTES,
+  },
+  max_entries: {
+    unit: "count",
+    minimum: 1,
+    maximum: MAX_INSPECT_KERNEL_MODULE_ENTRIES,
+    default_value: 8192,
+  },
+};
+export const DEFAULT_KERNEL_MODULE_KEY_BYTES = 256;
+export const DEFAULT_KERNEL_MODULE_VALUE_BYTES = 4096;
+
+export const kernelModuleModinfoLimit = (
+  field: "key" | "value",
+  selectedBytes: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: `max_modinfo_${field}_bytes`,
+  effective_value: selectedBytes,
+  unit: "bytes",
+  minimum: 1,
+  maximum: MAX_INSPECT_KERNEL_MODULE_FILE_BYTES,
+  default_value:
+    field === "key"
+      ? DEFAULT_KERNEL_MODULE_KEY_BYTES
+      : DEFAULT_KERNEL_MODULE_VALUE_BYTES,
+  applies_at: "next_call",
+});
 export const MAX_KERNEL_MODULE_SECTION_NAME_BYTES = 256;
-/** Inline raw-entry hex ceiling. Longer entries keep only their SHA-256. */
 export const MAX_KERNEL_MODULE_RAW_BYTES = 4096;
-/**
- * `struct modversion_info` is `unsigned long crc` plus
- * `char name[64 - sizeof(unsigned long)]`, so every entry is 64 bytes.
- * ELF32 stores a u32 CRC and a 60-byte name. ELF64 stores a u64
- * unsigned long and a 56-byte name.
- */
 export const KERNEL_MODULE_VERSION_ENTRY_BYTES = 64;
-/** `struct module_signature` is 12 bytes, with sig_len big-endian. */
+export const KERNEL_MODULE_CRC32_ENTRY_BYTES = 4;
 export const MODULE_SIGNATURE_INFO_BYTES = 12;
-/** Trailer magic, including the trailing newline, from MODULE_SIG_STRING. */
 export const MODULE_SIGNATURE_MAGIC = "~Module signature appended~\n";
-/** `PKEY_ID_PKCS7` from the kernel public-key identifier enum. */
 export const MODULE_SIGNATURE_PKCS7_ID_TYPE = 2;
 
 export const KERNEL_MODULE_APPLICABILITY = [
@@ -58,7 +76,6 @@ export const KERNEL_MODULE_MODINFO_ENTRY_REASONS = [
   "unterminated_modinfo_entry",
   "modinfo_missing_separator",
   "modinfo_empty_key",
-  "modinfo_field_exceeds_limit",
 ] as const;
 
 export const KERNEL_MODULE_MODINFO_SECTION_REASONS = [
@@ -78,6 +95,41 @@ export const KERNEL_MODULE_VERSION_SECTION_REASONS = [
 
 export const KERNEL_MODULE_KSYMTAB_SECTION_REASONS = [
   "ksymtab_name_exceeds_limit",
+] as const;
+
+export const KERNEL_MODULE_KSYMTAB_STRINGS_SECTION_REASONS = [
+  "ksymtab_strings_section_compressed",
+  "ksymtab_strings_section_not_file_backed",
+] as const;
+
+export const KERNEL_MODULE_KSYMTAB_STRING_ENTRY_REASONS = [
+  "ksymtab_string_unterminated",
+] as const;
+
+export const KERNEL_MODULE_KCRCTAB_SECTION_REASONS = [
+  "kcrctab_layout_unsupported",
+  "kcrctab_section_compressed",
+  "kcrctab_section_not_file_backed",
+] as const;
+
+export const KERNEL_MODULE_EXTENDED_VERSION_SECTION_META_REASONS = [
+  "version_ext_names_compressed",
+  "version_ext_names_not_file_backed",
+  "version_ext_crcs_compressed",
+  "version_ext_crcs_not_file_backed",
+  "version_ext_crcs_size_not_multiple",
+] as const;
+
+export const KERNEL_MODULE_EXTENDED_VERSIONS_REASONS = [
+  ...KERNEL_MODULE_EXTENDED_VERSION_SECTION_META_REASONS,
+  "version_ext_names_missing",
+  "version_ext_crcs_missing",
+  "version_ext_count_mismatch",
+] as const;
+
+export const KERNEL_MODULE_EXTENDED_VERSION_ENTRY_REASONS = [
+  "version_ext_name_unterminated",
+  "version_ext_empty_name",
 ] as const;
 
 export const KERNEL_MODULE_SIGNATURE_REASONS = [
@@ -111,6 +163,13 @@ const modinfoEntrySchema = z.strictObject({
   raw_hex: hex.nullable(),
   status: entryStatus,
   reason: z.enum(KERNEL_MODULE_MODINFO_ENTRY_REASONS).nullable(),
+  omitted_fields: z
+    .array(z.enum(["key", "value"]))
+    .max(2)
+    .default([])
+    .describe(
+      "Fields omitted by retention policy, independently of structural status/reason",
+    ),
 });
 
 const modinfoSchema = z.strictObject({
@@ -119,6 +178,11 @@ const modinfoSchema = z.strictObject({
   sha256: digestSchema.nullable(),
   entries: z.array(modinfoEntrySchema),
   reason: z.enum(KERNEL_MODULE_MODINFO_SECTION_REASONS).nullable(),
+  omission_limits: z
+    .array(analysisParameterLimitSchema)
+    .min(1)
+    .max(2)
+    .exactOptional(),
 });
 
 const versionEntrySchema = z.strictObject({
@@ -140,19 +204,91 @@ const versionsSchema = z.strictObject({
   reason: z.enum(KERNEL_MODULE_VERSION_SECTION_REASONS).nullable(),
 });
 
+const extendedVersionSectionMetaSchema = z.strictObject({
+  status: sectionStatus,
+  location: range.nullable(),
+  sha256: digestSchema.nullable(),
+  count: uint.nullable(),
+  reason: z
+    .enum(KERNEL_MODULE_EXTENDED_VERSION_SECTION_META_REASONS)
+    .nullable(),
+});
+
+const extendedVersionEntrySchema = z.strictObject({
+  index: uint,
+  crc_hex: crc32Hex,
+  crc_location: range,
+  name: z.string().nullable(),
+  name_location: range,
+  name_sha256: digestSchema,
+  name_raw_hex: hex.nullable(),
+  status: entryStatus,
+  reason: z.enum(KERNEL_MODULE_EXTENDED_VERSION_ENTRY_REASONS).nullable(),
+  omitted: z
+    .boolean()
+    .describe(
+      "Whether name was omitted because it exceeded the inline byte retention limit, independently of structural status/reason",
+    ),
+});
+
+const extendedVersionsSchema = z.strictObject({
+  status: sectionStatus,
+  entry_crc_bytes: z.literal(KERNEL_MODULE_CRC32_ENTRY_BYTES),
+  names_section: extendedVersionSectionMetaSchema,
+  crcs_section: extendedVersionSectionMetaSchema,
+  entries: z.array(extendedVersionEntrySchema),
+  reason: z.enum(KERNEL_MODULE_EXTENDED_VERSIONS_REASONS).nullable(),
+});
+
 const thisModuleSchema = z.strictObject({
   status: z.enum(["present", "absent", "unknown", "unsupported"]),
   location: range.nullable(),
-  /** `struct module` changes with the kernel version and is not decoded. */
   layout: z.literal("unknown"),
 });
 
 const sizedSectionSchema = z.strictObject({
   status: z.enum(["present", "absent", "unknown"]),
   location: range.nullable(),
-  /** Observed file-backed size. Null when the section is not file-backed. */
   bytes: uint.nullable(),
   compressed: z.boolean().nullable(),
+});
+
+const ksymtabStringEntrySchema = z.strictObject({
+  index: uint,
+  location: range,
+  value: z.string().nullable(),
+  raw_sha256: digestSchema,
+  raw_hex: hex.nullable(),
+  status: entryStatus,
+  reason: z.enum(KERNEL_MODULE_KSYMTAB_STRING_ENTRY_REASONS).nullable(),
+  omitted: z
+    .boolean()
+    .describe(
+      "Whether value was omitted because it exceeded the inline byte retention limit, independently of structural status/reason",
+    ),
+});
+
+const ksymtabStringsSchema = z.strictObject({
+  status: sectionStatus,
+  location: range.nullable(),
+  sha256: digestSchema.nullable(),
+  entries: z.array(ksymtabStringEntrySchema),
+  reason: z.enum(KERNEL_MODULE_KSYMTAB_STRINGS_SECTION_REASONS).nullable(),
+});
+
+const kcrctabEntrySchema = z.strictObject({
+  index: uint,
+  location: range,
+  crc_hex: crc32Hex,
+});
+
+const kcrctabSectionSchema = z.strictObject({
+  status: sectionStatus,
+  entry_bytes: z.literal(KERNEL_MODULE_CRC32_ENTRY_BYTES).nullable(),
+  location: range.nullable(),
+  sha256: digestSchema.nullable(),
+  entries: z.array(kcrctabEntrySchema),
+  reason: z.enum(KERNEL_MODULE_KCRCTAB_SECTION_REASONS).nullable(),
 });
 
 const ksymtabSchema = z.strictObject({
@@ -169,6 +305,9 @@ const ksymtabSchema = z.strictObject({
       reason: z.enum(KERNEL_MODULE_KSYMTAB_SECTION_REASONS).nullable(),
     }),
   ),
+  strings: ksymtabStringsSchema.exactOptional(),
+  kcrctab: kcrctabSectionSchema.exactOptional(),
+  kcrctab_gpl: kcrctabSectionSchema.exactOptional(),
 });
 
 const signatureInfoSchema = z.strictObject({
@@ -195,39 +334,39 @@ const signatureSchema = z.strictObject({
   reason: z.enum(KERNEL_MODULE_SIGNATURE_REASONS).nullable(),
 });
 
-/** Complete bounded inspection of one relocatable Linux kernel module. */
 export const inspectKernelModuleInputSchema = z.strictObject({
-  path: localPathStringSchema.describe(
+  path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF kernel module or a compressed .ko container",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(64)
-    .max(MAX_INSPECT_KERNEL_MODULE_FILE_BYTES)
-    .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
+  max_structure_bytes: maxStructureBytesSchema,
+  max_file_bytes: parameterBudgetSchema(
+    KERNEL_MODULE_READ_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_entries: parameterBudgetSchema(
+    KERNEL_MODULE_READ_BUDGETS.max_entries,
+  ).describe(
+    "Maximum decoded .modinfo, __versions, extended modversions and __ksymtab_strings entries plus file-backed __ksymtab* sections; exceeding the budget fails without partial success",
+  ),
+  max_modinfo_key_bytes: z
     .int()
     .min(1)
-    .max(MAX_INSPECT_KERNEL_MODULE_ENTRIES)
-    .default(8192)
+    .max(MAX_INSPECT_KERNEL_MODULE_FILE_BYTES)
+    .default(DEFAULT_KERNEL_MODULE_KEY_BYTES)
     .describe(
-      "Maximum .modinfo and __versions entries plus file-backed __ksymtab* sections to examine; exceeding the budget fails without partial success",
+      "Maximum bytes retained per .modinfo key (default 256). Larger keys stay valid when their syntax is valid, with key null and omitted_fields naming key. Raise on the next call to retain them; no restart. Does not raise input, entry or raw-hex budgets.",
+    ),
+  max_modinfo_value_bytes: z
+    .int()
+    .min(1)
+    .max(MAX_INSPECT_KERNEL_MODULE_FILE_BYTES)
+    .default(DEFAULT_KERNEL_MODULE_VALUE_BYTES)
+    .describe(
+      "Maximum bytes retained per .modinfo value (default 4096). Larger values stay valid when their syntax is valid, with value null and omitted_fields naming value. Raise on the next call to retain them; no restart. Does not raise input, entry or raw-hex budgets.",
     ),
 });
 
-/**
- * Observed kernel-module metadata. ET_REL images are applicable. Other ELF
- * types are not applicable. gzip, xz, and zstd containers are unsupported.
- */
 export const kernelModuleSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]).nullable(),
   byte_order: z.enum(["little", "big"]).nullable(),
   machine: uint.nullable(),
@@ -252,13 +391,22 @@ export const kernelModuleSchema = z.strictObject({
     .nullable(),
   modinfo: modinfoSchema.nullable(),
   versions: versionsSchema.nullable(),
+  extended_versions: extendedVersionsSchema.nullable().exactOptional(),
   this_module: thisModuleSchema.nullable(),
   ksymtab: ksymtabSchema.nullable(),
   init_text: sizedSectionSchema.nullable(),
   exit_text: sizedSectionSchema.nullable(),
   signature: signatureSchema.nullable(),
   coverage: z.strictObject({
-    status: z.enum(["complete", "not_applicable", "unsupported"]),
+    status: z
+      .enum([
+        ...knownCoverageStatusSchema.options,
+        "not_applicable",
+        "unsupported",
+      ])
+      .describe(
+        "Whether the supported inspection examined the declared facts; omitted or undecodable facts make coverage partial.",
+      ),
     examined_entries: uint,
   }),
   limitations: z.array(z.string()),

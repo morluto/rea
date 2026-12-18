@@ -3,14 +3,12 @@ import { z } from "zod";
 import {
   functionDossierSchema,
   functionInstructionWindowSchema,
-  type ContainingProcedureResolution,
-} from "../domain/hopperValues.js";
+} from "../domain/native/functionDossier.js";
+import type { ContainingProcedureResolution } from "../domain/native/nativeObservation.js";
 import { jsonObjectSchema, jsonValueSchema } from "../domain/jsonValue.js";
 
-/** Canonical lowercase address text the bridge emits for every coordinate. */
 export const bridgeAddressSchema = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/** Facts the bridge reports once its interpreter imported the Binary Ninja API. */
 export const bridgeReadyFrameSchema = z.object({
   event: z.literal("ready"),
   core_version: z.string().min(1),
@@ -29,7 +27,6 @@ export type BinaryNinjaBridgeReadyFrame = z.infer<
   typeof bridgeReadyFrameSchema
 >;
 
-/** The interpreter started but the Binary Ninja API could not be imported. */
 export const bridgeFatalFrameSchema = z.object({
   event: z.literal("fatal"),
   code: z.string(),
@@ -54,7 +51,6 @@ export const bridgeReplySchema = z.discriminatedUnion("ok", [
   }),
 ]);
 
-/** Every line the bridge writes to stdout. */
 export const bridgeFrameSchema = z.union([
   bridgeReadyFrameSchema,
   bridgeFatalFrameSchema,
@@ -80,7 +76,6 @@ const bridgeBodySchema = z.object({
   contains_entry: z.boolean(),
 });
 
-/** One function as the bridge reports it; projections below shape it for REA. */
 export const bridgeFunctionIdentitySchema = z.object({
   address: bridgeAddressSchema,
   name: z.string(),
@@ -167,7 +162,6 @@ const bridgeReferenceEdgeSchema = z.object({
   target_function: bridgeFunctionIdentitySchema.nullable(),
 });
 
-/** Function facets; each is present only when the request named it. */
 export const bridgeFunctionResultSchema = z.object({
   procedure: bridgeFunctionIdentitySchema,
   signature: z.string().nullable().optional(),
@@ -249,7 +243,6 @@ const projectSymbol = (symbol: z.infer<typeof bridgeSymbolSchema> | null) =>
         source: symbol.source,
       };
 
-/** Shared REA procedure identity with complete inclusive body ranges. */
 export const projectProcedureIdentity = (
   identity: BinaryNinjaBridgeFunctionIdentity,
 ) => ({
@@ -273,7 +266,6 @@ export const projectProcedureIdentity = (
   },
 });
 
-/** A resolved call target that is a symbol or bare address rather than a function. */
 const projectCalleeTarget = (
   target: z.infer<typeof bridgeCalleeTargetSchema>,
 ) => {
@@ -297,7 +289,6 @@ const projectCalleeTarget = (
   };
 };
 
-/** Procedure inventory row shared by list and search operations. */
 export const projectProcedureRow = (
   identity: BinaryNinjaBridgeFunctionIdentity,
 ) => {
@@ -314,7 +305,6 @@ export const projectProcedureRow = (
   };
 };
 
-/** Typed string evidence; an undecodable value keeps its Latin-1 rendering explicit. */
 export const projectAnalysisString = (item: BinaryNinjaBridgeString) => ({
   address: item.address,
   value: item.value,
@@ -343,7 +333,6 @@ export const formatInstruction = (instruction: {
   readonly text: string;
 }): string => `${instruction.address}: ${instruction.text}`;
 
-/** Lowest-entry containing function wins; absence distinguishes segments from gaps. */
 export const projectContainingProcedure = (
   result: z.infer<typeof bridgeContainingSchema>,
 ): ContainingProcedureResolution => {
@@ -379,7 +368,6 @@ const projectEdge = (edge: z.infer<typeof bridgeReferenceEdgeSchema>) => ({
   },
 });
 
-/** Complete raw-instruction list for one function. */
 export const projectInstructionWindow = (
   result: BinaryNinjaBridgeFunctionResult,
   limitations: readonly string[],
@@ -390,7 +378,6 @@ export const projectInstructionWindow = (
     limitations: [...limitations],
   });
 
-/** Strict shared dossier built from every requested facet. */
 export const projectFunctionDossier = (
   result: BinaryNinjaBridgeFunctionResult,
   limitations: readonly string[],

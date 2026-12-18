@@ -1,5 +1,1820 @@
 # Changelog
 
+## Unreleased
+
+- Skip native MCP registration runs for changes confined to the Vitest project inventory.
+
+### Features
+
+- Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
+
+- Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102. Retry cache storage creation after a temporary failure. [#19822](https://github.com/morluto/rea/pull/19822). Thanks @ShuaixinHuang.
+
+- Reduce hashing overhead for small structured Evidence values while preserving existing digests.
+
+- Inspect and extract Linux ROMFS images offline, preserving file identity and recognizing valid images whose data resembles a tar header. [#15138](https://github.com/morluto/rea/pull/15138). Thanks @mvanhorn. Accept verified zero-filled image alignment padding while retaining other coverage failures. Retain malformed hardlink offsets with unknown coverage and keep unrelated entries.
+
+- Reduce repeated property-key encoding overhead when computing canonical Evidence digests.
+
+- Reuse matching row key order when hashing and saving Evidence and snapshots.
+
+- Show the category each Gradle dependency requests, including platform and enforced-platform, alongside its containing variant. [#15818](https://github.com/morluto/rea/pull/15818). Thanks @WoWHellgarve-HolyDeeW.
+
+- Inspect Amiga Hunk load files and extract stored code/data offline, preserving later hunks across file-level debug records. [#14932](https://github.com/morluto/rea/pull/14932). Thanks @mvanhorn.
+
+- Report inline Rock Ridge alternate names in the primary ISO 9660 tree alongside the original ISO identifiers. [#15848](https://github.com/morluto/rea/pull/15848). Thanks @WoWHellgarve-HolyDeeW.
+
+- Preserve unknown kernel export-CRC layouts as raw section evidence and honor cancellation during long symbol-name scans. [#14394](https://github.com/morluto/rea/pull/14394). Thanks @saariuslystoned. Bound section and long-name digest work between cancellation checks.
+
+- Identify Fortran toolchains from corroborating GNU, Intel and LLVM Flang markers, preserving unknown versions and ambiguous language evidence. [#16822](https://github.com/morluto/rea/pull/16822). Thanks @thehobbit85.
+
+- Request an artifact comparison summary while keeping the full comparison Evidence available.
+
+- Accept Wireshark 5 alongside Wireshark 4 for recorded packet analysis, retaining the existing capability and version checks. [#16699](https://github.com/morluto/rea/pull/16699). Thanks @anant8140.
+
+- Inspect and extract classic Mac PEF containers while keeping loader strings distinct from occupied tables and preserving ignored size fields on non-instantiated sections. [#15140](https://github.com/morluto/rea/pull/15140). Thanks @mvanhorn. Honor the selected expanded-byte allowance for every readable section occurrence.
+
+- Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.
+
+- Match literal path prefixes followed by `/**` with fewer allocations in artifact inventory and extraction views.
+
+- Reduce sorting work for small pages of artifact members ordered by size and JavaScript facts grouped by property.
+
+- Inspect printable strings in local files with exact byte windows, encoding-aware counts and retained result pages; dense mixed-encoding windows return a usable retry length. [#17010](https://github.com/morluto/rea/pull/17010). Thanks @anant8140.
+
+- Retain source byte ranges and original timestamp strings for sampled Kubernetes audit stages, with explicit omissions when timestamp text exceeds the retention budget. [#19309](https://github.com/morluto/rea/pull/19309). Thanks @2SinceJuly.
+
+- Recognize Supabase SDK endpoints and serve captured PostgREST filters with SQL escape and Unicode matching. [#18766](https://github.com/morluto/rea/pull/18766). Preserve marker-backed RPC inference without treating known local exports as clients. Thanks @1yash0804. Keep module namespaces distinct from exported clients. Learn PostgREST filters only from successful list responses and preserve recorded errors. Derive SDK HTTP methods from call-time options, preserving proven nullish defaults. Preserve client provenance through simple synchronous helper returns. Respect opaque helper rebinding and primitive receiver values. Prefer successful checked requests when a recorded list recovers. Preserve configured Supabase URL prefixes through local and cross-file client bindings. Decline unsupported PostgREST filter values and unobserved text collation instead of synthesizing successful list responses. Require Boolean or decimal evidence before generalizing type-specific filter syntax. Retain captured filter type evidence when mutable collections become empty, so deleted rows do not return through recorded replay.
+
+- Request MCP bundle-comparison summaries and exact change pages without replaying complete results.
+
+- Analyze ARMv7-A ELF32 executables with Ghidra, preserving AEABI declarations and pinned ARM/Thumb decoding through CLI, MCP and snapshots. Accept valid padded ELF section headers without allocating their full table. [#1922](https://github.com/morluto/rea/pull/1922). Thanks @BaaRai.
+
+- Reduce small physical reads when processing adjacent members in ZIP archives.
+
+- Group changed screenshot pixels into bounded regions and optionally return a diff PNG, alongside caller-selected region metrics and replayable Evidence. [#17033](https://github.com/morluto/rea/pull/17033). Thanks @anant8140.
+
+- Inspect Python wheel metadata and compare members with the wheel's RECORD digests. [#19493](https://github.com/morluto/rea/pull/19493). Thanks @UzairKhalid-crypto.
+
+- Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
+
+- Identify desktop crash reporting, analytics and update markers from shipped paths, with runtime presence kept unknown. [#16821](https://github.com/morluto/rea/pull/16821). Thanks @thehobbit85.
+
+- Use YARA-X for local artifact scans when classic YARA is unavailable, while honoring explicit command selection. [#19531](https://github.com/morluto/rea/pull/19531). Thanks @cameronaaron.
+
+- Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
+
+- Analyze MIPS32 Release 1 o32 relocatable objects in Ghidra when a GNU attribute declares soft-float and no ABI flags record is present. [#19544](https://github.com/morluto/rea/pull/19544). Thanks @EiNSTeiN-.
+
+- Add the per-call max_table_entries control to binary-hardening inspection, preserving partial findings when a table exceeds its selected budget. The default is 65,536 entries. [#14772](https://github.com/morluto/rea/pull/14772). Thanks @Plastic-time.
+
+- Find guide titles and section headings in the current website language. [#19629](https://github.com/morluto/rea/pull/19629). Thanks @mvanhorn.
+
+- Use GNU floating-point ABI attributes for recordless MIPS32 o32 ELF analysis in Ghidra, preserving unknown ISA revisions and the effective compiler. [#18760](https://github.com/morluto/rea/pull/18760). Thanks @EiNSTeiN-.
+
+- Copy a guide section as Markdown with its source link. [#19628](https://github.com/morluto/rea/pull/19628). Thanks @mvanhorn.
+
+- Report Ghidra parameter-list provenance and variadic prototypes, preserving fixed-parameter storage and unknown recovered prefixes. [#14931](https://github.com/morluto/rea/pull/14931). Thanks @RishTheFish21 and @kaoru0822-kitauji.
+
+- Report static CarPlay scene declarations from Apple property lists and CarPlay capability declarations from inspected signature entitlements. [#19381](https://github.com/morluto/rea/pull/19381). Thanks @laichm1219-design.
+
+### ⚠ BREAKING CHANGES
+
+- Expose IL2CPP file, output, native-image, structure and linking budgets as per-call parameters. Refusals now identify the controlling parameter and retain available source Evidence; existing defaults are preserved. [#14872](https://github.com/morluto/rea/pull/14872). Thanks @Plastic-time.
+
+- Add the per-call max_candidate_bytes budget for ELF debug-link inspection. Candidates above that budget now return a typed refusal with retained image Evidence instead of an unreadable-candidate success. The default remains 4,294,967,295 bytes. [#14863](https://github.com/morluto/rea/pull/14863). Thanks @Plastic-time.
+
+- Report unknown release exposure as `null` in `summary.no_exposure_observed_in_assessed_checks` when no check was assessed. Consumers must accept the nullable value. [#15133](https://github.com/morluto/rea/pull/15133). Thanks @lennartorlando.
+
+- List Objective-C classes decoded from the selected Mach-O class list, and report unresolved slots in `class_list_coverage`. File-declared addresses stay separate when the provider mapping is unproven. Update strict validators for `inspect_native_dispatch_metadata` to accept `list_membership` on Objective-C class and protocol rows. Regenerate affected analysis snapshots with the new reader and workflow revision. [#15176](https://github.com/morluto/rea/pull/15176). Thanks @lennartorlando.
+
+- Recognize React Native JavaScript bundles and report Hermes bytecode as unanalyzed JavaScript with partial coverage. Consumers with a fixed artifact-format list must accept `hermes-bytecode` or regenerate from the updated tool schema. [#15135](https://github.com/morluto/rea/pull/15135). Thanks @lennartorlando.
+
+- Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
+
+- Report cut-off DDS, KTX, KTX2 and GLB headers as truncated, with the available and required byte counts. [#20519](https://github.com/morluto/rea/pull/20519). Thanks @mvanhorn.
+
+- Use plain decimal slice bounds in `--filter-output`. Replace hexadecimal, exponent, and plus-signed bounds with decimal equivalents. Omit the end bound instead of writing `Infinity`. [#19715](https://github.com/morluto/rea/pull/19715). Thanks @SwintexD.
+
+### Changes
+
+- MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
+
+- Speed up MCP prompt completion for long lists of retained Evidence IDs.
+
+### Fixes
+
+- Avoid allocating escaped JSON text beyond the remaining byte budget when measuring long strings in reports and Evidence.
+
+- Run the full portable suite for changes to shared JSON sizing and serialization so indirect provider regressions are exercised before merge.
+
+- Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
+
+- Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
+
+- Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
+
+- Follow the visual direction of the homepage showcase when moving between tabs with the arrow keys on right-to-left pages. [#20343](https://github.com/morluto/rea/issues/20343). Thanks @Zarl-prog.
+
+- Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
+
+- Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
+
+- In model checkpoints, report the surviving value when equal numeric dictionary keys are written more than once. [#20522](https://github.com/morluto/rea/pull/20522). Thanks @mvanhorn.
+
+- Retry failed downloads of the Node.js container image before starting native client checks.
+
+- Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
+
+- Reduce CLI filtering work when multiple fields in `--filter-output` select the same array slice. [#20665](https://github.com/morluto/rea/pull/20665).
+
+- Measure complete Evidence once when deciding whether it fits the agent result budget.
+
+- Format JSON numbers, booleans and null directly when hashing canonical Evidence.
+
+- Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
+
+- Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
+
+- Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
+
+- Run the real agentenv environment bundle check on GitHub-hosted Linux ARM64 to reduce runner waits.
+
+- Preload the pinned AgentEnv bundle Node base through the runner's Docker mirror, with the Docker Official Images ECR Public mirror as a fallback.
+
+- Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
+
+- Skip pull request label routing for canceled title runs. Keep the scheduled repair pass for recent pull requests.
+
+- Preserve the complete text and line order of long unclassified YARA-X diagnostics. [#20087](https://github.com/morluto/rea/pull/20087). Thanks @xu91102.
+
+- Preserve empty rows in single-column CSV and TSV exports. [#20511](https://github.com/morluto/rea/pull/20511). Thanks @WoWHellgarve-HolyDeeW and @xu91102, who reported the same bug in [#10296](https://github.com/morluto/rea/pull/10296).
+
+- Report Debian and Ubuntu adb build versions that include an epoch or a tilde. [#20550](https://github.com/morluto/rea/pull/20550). Thanks @mvanhorn.
+
+- Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
+
+- Report each missing NuGet manifest target even when another relationship points to a valid manifest. [#20648](https://github.com/morluto/rea/pull/20648).
+
+- Inspect OCI images with a null runtime config without marking the image malformed. [#20339](https://github.com/morluto/rea/pull/20339). Thanks @mvanhorn.
+
+- Report unreached tail objects in truncated systemd journals and preserve overflow diagnostics for oversized offsets. [#20231](https://github.com/morluto/rea/pull/20231). Thanks @751836594.
+
+- Include PyTorch tensors used as dictionary keys and preserve a tensor's unique value path when it also appears as a key. [#20464](https://github.com/morluto/rea/pull/20464). Thanks @mvanhorn.
+
+- Keep IL2CPP version 108 string samples readable when the byte limit splits a UTF-8 character. [#20556](https://github.com/morluto/rea/pull/20556). Thanks @mvanhorn.
+
+- Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
+
+- Reuse Shannon entropy terms across fixed-size blocks in byte entropy scans.
+
+- Allow cancellation while reporting GraphQL definitions supplied in the wrong schema or operations file. [#20655](https://github.com/morluto/rea/pull/20655).
+
+- Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
+
+- Preserve CLI exit status 130 for SIGINT and 143 for SIGTERM when reporting cancelled commands, including commands with CSV or TSV output. Thanks @r1shabhsharma05 for the [original exit-status fix](https://github.com/morluto/rea/pull/14028/commits/60b8715a04c57d5fdf92fe1e9887fb09b98d519b).
+
+- Compare Python wheel RECORD byte counts through the supported numeric range and report out-of-range declarations as size mismatches. [#20048](https://github.com/morluto/rea/pull/20048).
+
+- Ignore padding-only Python wheel RECORD digests so a valid row can verify the same member. [#20620](https://github.com/morluto/rea/pull/20620). Thanks @2SinceJuly.
+
+- Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
+
+- Keep malformed header lines and their continuations out of the preceding Python wheel metadata field. [#20480](https://github.com/morluto/rea/pull/20480). Thanks @2SinceJuly.
+
+- Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
+
+- Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
+
+- Speed up package verification by fetching locked platform archives in one npm command and checking every digest before extraction.
+
+- Distinguish foreign files from damaged SQLite databases, including files shorter than the SQLite header. [#19811](https://github.com/morluto/rea/pull/19811). Thanks @SwintexD.
+
+- Reduce buffer allocation when calculating directory tree digests.
+
+- Report bytes outside .NET resource value encodings as unknown coverage while retaining member bytes and opaque serialized values. [#20190](https://github.com/morluto/rea/pull/20190) Thanks @Plastic-time.
+
+- Speed up reference-field inference for wide lists and stop when an item lists different fields. [#19889](https://github.com/morluto/rea/pull/19889). Thanks @ShuaixinHuang.
+
+- Reuse exact stream lookups when paging retained qlog contributions, ranges, or final sizes.
+
+- Give Hopper callers recovery steps for unreadable replies and operations cancelled before sending a request. [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
+
+- Avoid repeated view projection lookups when identifying sortable environment array fields. [#20094](https://github.com/morluto/rea/pull/20094). Thanks @xu91102.
+
+- Report nonzero unaccounted bytes and overlapping ranges inside the Android vbmeta auxiliary block as unknown coverage while preserving verified NUL padding, parsed descriptors, and stored children. [#20363](https://github.com/morluto/rea/pull/20363). Thanks @PCTEJA.
+
+- Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
+
+- Retry MinGW downloads against the canonical Ubuntu archive after a timeout on the Azure mirror.
+
+- Validate, decode, and sum Intel HEX and Motorola S-record bytes in one pass while preserving malformed-record diagnostics.
+
+- Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
+
+- Parse native value-flow metadata only for Evidence summary rows that are returned.
+
+- Reuse encoded JSON keys across records during Evidence bundle authentication while recomputing each record's Evidence ID.
+
+- Validate freshly decoded Evidence bundle payloads without copying their JSON trees.
+
+- Reuse SQLite column positions for desktop task checks with 64 or more conditions. [#20109](https://github.com/morluto/rea/pull/20109) Thanks @Plastic-time.
+- Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
+
+- Browse small retained Evidence link closures without scanning every retained record.
+
+- Serve direct Evidence link pages with a single scan of the retained records.
+
+- Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
+
+- Compare scalar fields directly when borrowing immutable Evidence to reduce temporary work on large parsed results.
+
+- Stop active reverse-engineering commands and version probes when the caller cancels. [#19747](https://github.com/morluto/rea/pull/19747). Thanks @ShuaixinHuang01.
+
+- Save analysis snapshots faster by reusing validation while preserving their canonical bytes.
+
+- Point Objective-C class-label refusals to dispatch metadata when the current session has an available reader. [#8185](https://github.com/morluto/rea/issues/8185).
+
+- Avoid copying Kubernetes audit log text that will only contribute to aggregate counts, keeping sampled fields and source ranges intact.
+
+- Evaluate large OpenCode policy files during setup and doctor, and show which file denies access to REA. [#19788](https://github.com/morluto/rea/pull/19788). Thanks @ShuaixinHuang01.
+
+- Reduce read calls when inspecting Unix ar archives with closely spaced member headers.
+
+- Report unexplained bytes in XAR headers and compressed tables of contents in macOS package coverage. Flag a declared TOC size that disagrees with the decoded data. [#19865](https://github.com/morluto/rea/pull/19865). Thanks @PCTEJA.
+
+- Speed up ISO 9660 directory padding checks while preserving malformed-byte offsets.
+
+- Check macOS installer cpio headers against their stored bytes and preserve earlier entries when a later header is invalid. [#20078](https://github.com/morluto/rea/pull/20078). Thanks @xu91102.
+
+- Reduce ASAR inventory work for ordinary decimal member sizes while preserving size limitations for invalid declarations.
+
+- Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
+
+- Remove authorized duplicate client registrations in JSON files faster while preserving unrelated settings. [#20274](https://github.com/morluto/rea/pull/20274). Thanks @ShuaixinHuang.
+
+- Refresh REA in large JSON launcher configurations faster while preserving unrelated settings and their original formatting. [#19823](https://github.com/morluto/rea/pull/19823). Thanks @ShuaixinHuang.
+
+- Read unfiltered Evidence record pages directly from the retained ID order while preserving totals and missing links.
+
+- Reuse link totals across unfiltered Evidence summary pages until the session’s retained records change.
+
+- Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
+
+- Speed up octal metadata parsing for tar archives and Debian package members while preserving exact values.
+
+- Report when a GBA entry branch points before the start of the ROM.
+
+- Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
+
+- Report non-NUL bytes outside MQL resource slots as unknown coverage while preserving zero-filled gaps and stored resources. [#20196](https://github.com/morluto/rea/pull/20196) Thanks @Plastic-time.
+
+- Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
+
+- Skip asynchronous buffer lookups for already buffered Godot PCK directory fields.
+
+- Report KTX2 gaps and overlapping regions as unknown coverage while preserving the listed regions and recognizing verified alignment padding. [#19867](https://github.com/morluto/rea/pull/19867). Thanks @PCTEJA.
+
+- Account for required zero-filled mip padding in uncompressed KTX2 textures with a supported data format descriptor, including UASTC. [#20379](https://github.com/morluto/rea/pull/20379). Thanks @pedrocormann.
+
+- Preserve complete Android vbmeta coverage for verified NUL padding. Report unexplained or unexamined trailing bytes with their count and starting offset while retaining parsed descriptors and stored children. [#20058](https://github.com/morluto/rea/pull/20058) Thanks @Plastic-time.
+
+- Reuse the session lookup for retained Evidence link inspection.
+
+- Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
+
+- Report invalid MCP arguments under their exact field names, including names with whitespace, and preserve tool errors after execution starts. [#19722](https://github.com/morluto/rea/pull/19722). Thanks @WoWHellgarve-HolyDeeW.
+
+- Return an MCP Invalid Params error for malformed percent-encoding in retained Evidence resource URIs. [#20320](https://github.com/morluto/rea/pull/20320). Thanks @2SinceJuly.
+
+- Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
+
+- Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
+
+- Start all three CodeQL analyses on main pushes, schedules and manual runs without a separate language selection job.
+
+- Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
+- Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
+
+- Speed up desktop draft guard generation by reusing sibling pairings across checks on the same XML list. [#20608](https://github.com/morluto/rea/pull/20608). Thanks @2SinceJuly.
+
+- Keep authenticated Evidence when a target snapshot includes the entire retained bundle, saving repeated validation during export.
+
+- Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
+
+- Speed up inventory and extraction views that filter paths with a single `*` in a segment.
+
+- Speed up desktop task drafts by reusing selector matches when multiple pointers name the same member. [#20603](https://github.com/morluto/rea/pull/20603). Thanks @2SinceJuly.
+
+- Reuse member pairings within each desktop task draft to avoid repeating the same pairing work. [#20666](https://github.com/morluto/rea/pull/20666). Thanks @2SinceJuly.
+
+- Match withheld files against one path index per desktop task draft or export. [#20127](https://github.com/morluto/rea/pull/20127) Thanks @Plastic-time.
+- Reuse line membership for large desktop text checks while preserving the first failing request and incomplete-view results. [#19888](https://github.com/morluto/rea/pull/19888). Thanks @ShuaixinHuang.
+- Speed up line-count checks on large desktop text views and reduce temporary allocations. [#20629](https://github.com/morluto/rea/pull/20629). Thanks @2SinceJuly.
+- Check desktop draft guard attribute numbering once per sibling list instead of once per sibling attribute.
+
+- Speed up desktop task drafting by reusing repeated pointer lookups within each draft pass. [#20481](https://github.com/morluto/rea/pull/20481). Thanks @2SinceJuly.
+
+- Speed up desktop task drafts when many XML siblings are renamed by reusing their matches between the starting and final snapshots. [#20596](https://github.com/morluto/rea/pull/20596). Thanks @2SinceJuly.
+
+- Cancel queued binary-session calls promptly while a session transition is still in progress. [#19748](https://github.com/morluto/rea/pull/19748). Thanks @ShuaixinHuang01.
+
+- Reduce temporary allocations when decoding binary property lists with large arrays and dictionaries.
+
+- Preserve captured binary stdout when a producer reuses its write buffer. [#19462](https://github.com/morluto/rea/pull/19462). Thanks @ShuaixinHuang.
+
+- Reuse file-decoded snapshot entry payloads during validation and authentication.
+
+- Keep oversized input schemas within the advertised limit while preserving required fields and their types. [#19793](https://github.com/morluto/rea/pull/19793). Thanks @ShuaixinHuang.
+
+- Disclose ar symbol and name table members outside their leading positions instead of omitting them from the inventory with complete coverage. [#20360](https://github.com/morluto/rea/issues/20360).
+
+- Name unavailable sides and their diagnostics in managed member comparisons. [#4516](https://github.com/morluto/rea/pull/4516). Thanks @Wendy-hub.
+
+- Index native symbol names once for P/Invoke verification instead of rescanning every symbol for each import, preserving candidate order and platform-specific matching. [#20069](https://github.com/morluto/rea/pull/20069) Thanks @Plastic-time.
+
+- Report unindexed bytes after the last GGUF tensor and preserve complete range coverage for the writer’s final alignment padding. [#19862](https://github.com/morluto/rea/pull/19862). Thanks @SwintexD.
+
+- Reuse a single parse when restoring streamed analysis snapshots with sufficient heap headroom, and verify the file bytes on reread.
+
+- Report unknown coverage for UBI images containing corrupt physical eraseblocks, preserving complete volumes and existing diagnostics. [#20060](https://github.com/morluto/rea/pull/20060) Thanks @Plastic-time.
+
+- Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
+
+- Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
+
+- Reuse validated devicetree node lookups and unresolved-reference counts across retained Evidence pages.
+
+- Reject malformed PE signer attributes, including missing required signed attributes and a content type that disagrees with the enclosing data. [#9006](https://github.com/morluto/rea/pull/9006). Thanks @Plastic-time.
+
+- Report partial managed Protobuf descriptor coverage when the same file name has different decoded bytes, preserving the first definition and identical repeats. [#20070](https://github.com/morluto/rea/pull/20070) Thanks @Plastic-time.
+
+- Finish empty stored archive members directly, preserving carrier identity verification and cancellation ordering.
+
+- Allocate fragmented control-line storage based on bytes received. [#19437](https://github.com/morluto/rea/pull/19437). Thanks @ShuaixinHuang01.
+
+- Keep Supabase endpoint findings and payload field names when analyzing large generated bulk inserts. [#19789](https://github.com/morluto/rea/pull/19789). Thanks @ShuaixinHuang01.
+
+- Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
+
+- Defer SHA-256 and format probe allocation until artifact streams yield bytes, preserving empty stream digests and classification.
+
+- Report unexplained NSO bytes after all stored segments as unknown coverage, preserving segment bytes and digests. [#20061](https://github.com/morluto/rea/pull/20061) Thanks @Plastic-time.
+
+- Resolve SDK endpoints faster in bundles with many wildcard re-exports. [#19875](https://github.com/morluto/rea/pull/19875). Thanks @ShuaixinHuang.
+
+- Classify fields in generated create-result objects with one membership index. [#19949](https://github.com/morluto/rea/pull/19949). Thanks @ShuaixinHuang.
+
+- Reuse parsed byte-entropy pages when creating retained Evidence to reduce copies on large results.
+
+- Render wide recorded environment write responses with indexed field membership while preserving field order, blanks and clock spelling. [#20074](https://github.com/morluto/rea/pull/20074). Thanks @ShuaixinHuang01.
+
+- Avoid inferring environment list references when the same type and ID identify entities in more than one collection. [#20245](https://github.com/morluto/rea/issues/20245).
+
+- Keep counters independent when replaying captured creates whose field names contain slashes or collection paths. [#20032](https://github.com/morluto/rea/pull/20032). Thanks @ShuaixinHuang01.
+
+- Avoid filtering the same analysis view twice when its first row exceeds the page budget.
+
+- Skip sorting analysis view indices already supplied in source order.
+
+- Skip character-by-character sizing for text pages guaranteed to fit the response budget.
+
+- Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
+
+- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
+
+- Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
+
+- Speed up historical-source comparisons when many bundle modules share the same source, while preserving their Evidence. [#19840](https://github.com/morluto/rea/pull/19840). Thanks @ShuaixinHuang.
+
+- Keep weekly CodeQL scans queued when new changes push to main.
+
+- Run reconstruction readiness on GitHub-hosted Linux ARM64 to reduce runner waits.
+
+- Let active Scorecard scans publish while replacing superseded pending push runs and keeping weekly scans independent.
+
+- Reuse the matching Unknown heads when paging the same filters.
+
+- Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
+
+- Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
+
+- Recover CI run attribution through bounded exact-head lookups when the open pull request scan is incomplete.
+
+- Run Go binary verification on GitHub-hosted Linux ARM64 to reduce runner waits.
+- Run full qualification's deep static checks on Linux ARM64 and retain that runner's validated snapshots.
+
+- Keep the forced daily full qualification in its own Actions concurrency group so routine sweeps cannot replace it while it waits.
+
+- Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
+
+- Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
+
+- Keep PR CI health reports uncertain when a workflow association supplies a malformed repository ID. [#20612](https://github.com/morluto/rea/issues/20612).
+
+- Publish the reconstruction readiness transcript as `readiness.log` alongside its JSON report.
+
+- Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
+
+- Read existing pull request labels and linked-issue labels together to speed up automatic triage.
+
+- Read changed paths with pull request labels during triage and keep paginated file lookup for incomplete results.
+
+- Require complete qualification job history and known rerun attempts before resuming release recovery. [#19927](https://github.com/morluto/rea/pull/19927). Thanks @ShuaixinHuang01.
+
+- Run Static checks on Linux ARM64 to reduce waits for x64 runners.
+
+- Ignore non-string workflow timestamps before selecting recent CI runs. [#19595](https://github.com/morluto/rea/pull/19595). Thanks @ShuaixinHuang01.
+
+- Run pull-request title validation on Linux ARM64 to reduce time waiting for a runner.
+
+- Avoid a redundant hdiutil checksum command when setting up the caller-owned image in the macOS DMG recovery test.
+
+- Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
+
+- Include older failed CI attempts in failure diagnostics when the timing sample has filled with newer runs.
+
+- Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
+
+- Run the documentation CI job on Linux ARM64 to reduce runner queue time.
+
+- Run the final CI gate on GitHub's ubuntu-slim runner to reduce scheduling delays.
+
+- Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
+
+- Run historical web network capture verification on GitHub-hosted Linux ARM64 to reduce runner waits.
+
+- Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
+
+- Run both nightly reverse tools mutation sweeps on Linux ARM64.
+- Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
+- Keep the macOS ARM64 npm download cache scoped to the current lockfile.
+
+- Run the affected tests on macOS for test-only pull requests, keeping both full Apple verification jobs for broader changes.
+
+- Run native provenance and dyld environment verification concurrently in the macOS bundle check.
+
+- Verify both packaged Python bridges in one archive pass.
+- Run the Windows CI application typecheck with four CPUs and the scripts check with two.
+- Run the reverse tools coverage and mutation preflight job on Linux ARM64.
+
+- Run rolling Node.js SQLite compatibility checks on Linux ARM64 and keep the pinned Node.js check on Linux x64.
+
+- Reduce packaged MCP startup work by omitting unused code from its runtime bundles.
+
+- Build and verify source-owned conformance fixtures once per CI run as part of reconstruction readiness.
+
+- Skip duplicate npm audits on portable test shards that use the same platform as the package build.
+- Limit Windows cross-build checkouts for OpenCode, Cutter and Ghidra to the files needed to build their native artifacts.
+- Build the Windows OpenCode test package once through npm's packaging hook.
+
+- Run installed-package and portable Windows CI checks in parallel.
+
+- Run the pull request title check on GitHub's lightweight Ubuntu runner.
+
+- Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
+
+- Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history. Give the full coverage merge more Node.js heap space to reduce garbage collection.
+
+- Coalesce pending triage label runs for repeated title checks on the same pull request revision.
+
+- Run real packet capture and signal recording checks on GitHub-hosted Linux ARM64 to reduce runner waits.
+
+- Cancel superseded native MCP registration runs for the same pull request.
+
+- Reduce per-member ZIP expansion accounting while preserving exact byte limits.
+
+- Run CI change classification and the final gate on GitHub-hosted Linux ARM64 to reduce Linux x64 queue contention.
+
+- Run production CodeQL analyses on GitHub-hosted Linux ARM64 to reduce runner waits.
+
+- Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
+
+- Retry a failed GitHub connection once while reading pull request and issue data for triage labels.
+
+- Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
+
+- Report unaccounted bytes between the FIT devicetree and its external images, including incomplete reads of expected padding. [#19859](https://github.com/morluto/rea/pull/19859). Thanks @SwintexD.
+
+- Scan devicetree string properties once before decoding, keeping the same strings and allocation limits.
+
+- Observe shared-signal cancellation even when another listener stops propagation. [#19606](https://github.com/morluto/rea/pull/19606). Thanks @ShuaixinHuang.
+
+- Retire stalled Windows process sampling probes when the caller cancels, and preserve the cancellation reason. [#19791](https://github.com/morluto/rea/pull/19791). Thanks @ShuaixinHuang01.
+
+- Keep caller cancellation distinct from unrelated inspection failures during process sampling. [#19662](https://github.com/morluto/rea/pull/19662). Thanks @ShuaixinHuang01.
+
+- Stop active Flutter APK digest reads even when another abort listener stops propagation. [#19928](https://github.com/morluto/rea/pull/19928). Thanks @ShuaixinHuang.
+
+- Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion. [#19477](https://github.com/morluto/rea/pull/19477). Thanks @xu91102.
+
+- Cancel queued firmware inspections promptly while an earlier request is still running. [#19767](https://github.com/morluto/rea/pull/19767). Thanks @xu91102 and @ShuaixinHuang.
+
+- Warn when UF2 numbering cannot establish which captured blocks belong to the same image. [#20525](https://github.com/morluto/rea/pull/20525). Thanks @Entrpi.
+
+- Speed up ESP image inspection when large ranges contain only erased flash.
+
+- Settle pending reads when the UEFI LZMA frame reader closes. [#19654](https://github.com/morluto/rea/pull/19654). Thanks @ShuaixinHuang01.
+
+- Honor cancellation of queued and active UEFI analysis when another listener stops abort propagation.
+
+- Give unreadable results and cancelled analysis a separate recovery action. [#4815](https://github.com/morluto/rea/issues/4815), [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
+
+- Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
+
+- Reuse parsed extents and numeric member coordinates when checking Godot PCK byte coverage.
+
+- Overlap independent PowerShell input probes during Windows portable package verification and retain each case's diagnostics.
+
+- **Evidence publication:** Preserve hard-link publication refusals and their system codes, with destination-specific recovery and overwrite guidance only for operations that support it. ([#19508](https://github.com/morluto/rea/pull/19508)) Keep refusal recovery and retry policy with the publishing writer through cleanup and redaction.
+
+- Run every JavaScript loader ownership regression through MCP and exercise each result shape through the CLI, reducing repeated CI analyzer calls.
+
+- Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
+
+- Speed up large atomic text writes, including Evidence and snapshot exports, by reusing their encoded UTF-8 bytes.
+
+- Reuse the current cleanup attempt when a worker shutdown callback calls stop or close again. [#19936](https://github.com/morluto/rea/pull/19936). Thanks @ShuaixinHuang01.
+
+- Release timed-out MCP HTTP drain attempts while keeping unfinished requests tracked for the next drain. [#19620](https://github.com/morluto/rea/pull/19620). Thanks @ShuaixinHuang.
+
+- Keep HTTP server startup cancellation working when another abort listener stops propagation and dispose the startup abort listener after startup completes or fails. [#19505](https://github.com/morluto/rea/pull/19505). Thanks @xu91102.
+
+- Speed up MCP reply budget checks for both plain text and heavily escaped JSON fragments.
+
+- Keep MCP stdin detached when the transport closes during startup. [#19665](https://github.com/morluto/rea/pull/19665). Thanks @ShuaixinHuang.
+
+- Settle pending MCP sends when an owned child exits and preserve pipe errors during explicit close. [#19941](https://github.com/morluto/rea/pull/19941). Thanks @ShuaixinHuang01.
+
+- Speed up MCP resource reads for retained Evidence with long plain text fields.
+
+- Show MCP agents how to retrieve complete retained Evidence in one resource read.
+
+- Measure both MCP Evidence resource response limits with one bounded JSON escape per chunk.
+
+- Settle pending MCP responses and detach stdin when stdout closes before acknowledging the writes. [#19837](https://github.com/morluto/rea/pull/19837). Thanks @ShuaixinHuang01.
+
+- Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
+
+- Defer loading retained-analysis views until the MCP runtime starts, reducing startup work for catalog-only connections.
+
+- Honor outer owner cancellation during MCP startup and close a transport handle that arrives after cancellation.
+
+- Finish closing other MCP runtime resources when a shutdown hook throws synchronously. [#19813](https://github.com/morluto/rea/pull/19813). Thanks @ShuaixinHuang01.
+
+- Save analysis snapshots in bounded chunks while preserving their canonical bytes.
+
+- Reuse verified output directories without repeated filesystem setup while preserving identity and collision checks. [#19367](https://github.com/morluto/rea/pull/19367). Thanks @Plyxen and @kanchanbishtt.
+
+- Include development dependencies in the source-build recovery command, even when npm is configured to omit them. [#19682](https://github.com/morluto/rea/pull/19682). Thanks @Zarl-prog.
+
+- Reject installed direct packages whose manifest version differs from the lockfile before a source build or cache restore. [#19916](https://github.com/morluto/rea/pull/19916). Thanks @Zarl-prog.
+
+- Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
+
+- Skip the timing history lookup and download when all selected portable tests run in one shard.
+
+- Run affected workflow-policy tests in one shard for pull request title workflow changes.
+
+- Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
+- Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
+
+- Refuse duplicate collection templates when loading served environment state so each collection has one type definition. [#20082](https://github.com/morluto/rea/pull/20082). Thanks @sx4im.
+
+- Merge blank defaults faster for environment create contracts with many members, preserving record order. [#20256](https://github.com/morluto/rea/pull/20256). Thanks @ShuaixinHuang.
+
+- Check for duplicate target IDs once per new pair when comparing list responses in the same collection. [#20041](https://github.com/morluto/rea/pull/20041) Thanks @Plastic-time.
+- Try the Google Artifact Registry cache for the pinned Node image in native client checks, and fall back to the Docker Official Images mirror on Amazon ECR Public.
+
+- Reuse eligible GET records across lookup paths between the same two writes when classifying recorded POST requests. [#20146](https://github.com/morluto/rea/pull/20146) Thanks @Plastic-time.
+- Defer loading analysis views on basic CLI and environment paths. Honor cancellation during asynchronous Evidence resolution and preserve earlier typed failures. [#14759](https://github.com/morluto/rea/pull/14759). Thanks @Plastic-time.
+
+- Check the most recent unplanned write before adopting an unseen entity during environment replay. [#20118](https://github.com/morluto/rea/pull/20118) Thanks @Plastic-time.
+
+- Avoid inferring an environment scalar reference when distinct member and type pairs are ambiguous. [#20239](https://github.com/morluto/rea/pull/20239). Thanks @ShuaixinHuang01.
+- Initialize write simulations faster for large recorded collections while retaining the order in Evidence. [#19845](https://github.com/morluto/rea/pull/19845). Thanks @ShuaixinHuang01.
+
+- Skip peer scans when an environment write cannot qualify as a UUID renewal, preserving ownership checks for possible renewals. [#20075](https://github.com/morluto/rea/pull/20075). Thanks @ShuaixinHuang01.
+
+- Speed up printable string scans when UTF-16 is selected.
+
+- Bound retained analysis-view text pages by serialized size across unbounded text views while keeping UTF-16 offsets, surrogate-pair boundaries, single-character continuation on oversized envelopes, and complete text reconstruction. [#19375](https://github.com/morluto/rea/pull/19375). Thanks @xu91102.
+
+- Return structured provider connection failures when a local socket cannot be created. [#19423](https://github.com/morluto/rea/pull/19423). Thanks @ShuaixinHuang01.
+
+- Keep wide output schemas available when building tool definitions. [#19792](https://github.com/morluto/rea/pull/19792). Thanks @ShuaixinHuang01.
+
+- Keep cleanup attribution accurate by collecting each live owner's resource labels once per report. [#19426](https://github.com/morluto/rea/pull/19426). Thanks @ShuaixinHuang.
+
+- Keep unfinished peer cleanup visible when another doctor check fails. [#19852](https://github.com/morluto/rea/pull/19852). Thanks @ShuaixinHuang.
+
+- Reuse JSON object keys that are already in canonical order when hashing large analysis results.
+
+- Release oversized backing buffers while waiting for the rest of a worker's NDJSON line. [#19424](https://github.com/morluto/rea/pull/19424). Thanks @ShuaixinHuang01.
+
+- Preserve unread NDJSON bytes when iteration stops early or a malformed frame ends decoding. [#19597](https://github.com/morluto/rea/pull/19597). Thanks @ShuaixinHuang01.
+
+- Preserve partial NDJSON records when a producer reuses its input buffer. [#19653](https://github.com/morluto/rea/pull/19653). Thanks @ShuaixinHuang.
+
+- Reuse JSON property sizes when measuring rows for analysis-view pages.
+
+- Reduce retained memory when worker and bridge NDJSON lines arrive in small chunks. [#19838](https://github.com/morluto/rea/pull/19838). Thanks @ShuaixinHuang01.
+
+- Track CommonJS module-wrapper exposure through getter reads and external property stores while preserving local member-write precision. [#15021](https://github.com/morluto/rea/pull/15021). Thanks @cyanseek.
+
+- Release interruption waiters after each completed or rejected filesystem step. [#19490](https://github.com/morluto/rea/pull/19490). Thanks @ShuaixinHuang01.
+
+- Keep all equally shallow launch candidates when inspecting releases with many executables. [#19780](https://github.com/morluto/rea/pull/19780). Thanks @ShuaixinHuang01.
+
+- Speed up page sizing for multiline Evidence and tab-separated text.
+
+- Size long escaped JSON strings faster while preserving bounded budget checks and exact UTF-8 lengths.
+
+- Speed up JSON storage estimates for Evidence with long plain or escaped strings.
+
+- Reduce repeated JSON sizing work for source-map URLs and identifiers.
+
+- Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
+
+- Scan long ASCII spans in batches when file string inspection selects UTF-8 only.
+
+- Run pull-request native MCP catalog checks on Linux ARM64 to reduce runner waits.
+
+- Reuse exact schema sizes when assembling MCP tool catalog pages.
+
+- Return a delivery error when structured CLI output closes before acknowledging the write. [#19835](https://github.com/morluto/rea/pull/19835). Thanks @ShuaixinHuang01.
+
+- Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
+
+- Batch reads outside selected byte windows in entropy and printable string scans.
+
+- Reject process event waits outside Node’s timer range before registering them. [#19655](https://github.com/morluto/rea/pull/19655). Thanks @ShuaixinHuang01.
+
+- Reject command timeouts beyond the supported timer range before launching a child process. [#19483](https://github.com/morluto/rea/pull/19483). Thanks @ShuaixinHuang01.
+
+- Include the terminating signal in owned command errors alongside retained diagnostic output. [#19907](https://github.com/morluto/rea/issues/19907).
+
+- Report startup timeouts using the elapsed time at the first observation of expiry. [#19605](https://github.com/morluto/rea/pull/19605). Thanks @ShuaixinHuang.
+
+- Preserve the caller’s cancellation reason when a lease owner accepts a connection but does not answer. [#19671](https://github.com/morluto/rea/pull/19671). Thanks @ShuaixinHuang.
+
+- Compare an Image4 manifest `DGST` with the digest of the encoded IM4P element and report a mismatch, or a digest length with no known algorithm, as unknown coverage instead of complete. [#20362](https://github.com/morluto/rea/issues/20362).
+
+- Skip Image4 header decoding for prefixes that cannot contain its magic, reducing work when inventorying small archive members.
+
+- Validate shared dynamic symbol names once, bound failed ELF placement attempts and retained relocations, and preserve unscanned-range uncertainty during firmware scans. [#17026](https://github.com/morluto/rea/pull/17026). Thanks @anant8140. Keep completed instruction findings on cancellation and report unread RELR tables. Reuse bounded dynamic-table recognition windows, preserve full-file string ranges in prefix scans, and observe cancellation after table jumps. Skip materializing counted-only tables and avoid copying recognition windows.
+
+- Cancel GDB startup and pending commands reliably when an earlier listener stops abort propagation. [#19786](https://github.com/morluto/rea/pull/19786). Thanks @ShuaixinHuang.
+
+- Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
+
+- Retry failed recorded-crash APT acquisition on the Ubuntu Azure archive and reuse packages already downloaded.
+
+- Report AgentEnv guest-file admission as launch-derived host capacity, preserving heap restart recovery and change-first retry semantics. [#19497](https://github.com/morluto/rea/pull/19497). Thanks @mertkayacs.
+
+- Use supplied, packaged Swift helpers for macOS process and UI observation while preserving compiler fallback, explicit cache choices, cleanup and actionable helper-launch failures. [#19319](https://github.com/morluto/rea/pull/19319). Thanks @IanHollow.
+
+- Keep the Swift compiler or SDK lookup error and its diagnostic when a macOS process prerequisite check is cancelled after the failure.
+
+- Preserve macOS process environment restrictions when the kernel rejects the initial token read.
+
+- Retire an abandoned macOS process-helper compilation even when another listener stops abort propagation.
+
+- Name the native tool when a macOS native command reaches its configured deadline. [#5315](https://github.com/morluto/rea/issues/5315).
+
+- Report malformed Gradle metadata when the Gradle version, variant category, usage or available-at URL is present with a non-string value. Omitted fields remain valid. [#19355](https://github.com/morluto/rea/pull/19355).
+
+- Speed up SQLite reply sizing for small rows while preserving the byte limit.
+
+- Derive recovery from typed refusals while preserving launch environment guidance, measured capacity and partial report counts. Keep bridge-ceiling alignment separate from budget exhaustion and retain measured Apple metadata retry sizes. Preserve browser deadline and reference-source guidance, point CLI recovery at the command the caller ran, and report observed file-size exhaustion without claiming an unverified cap. [#15553](https://github.com/morluto/rea/pull/15553). Thanks @aakash1552005. Preserve recovery guidance in partial WebAssembly interfaces. Preserve browser deadline guidance when declared secrets are redacted.
+
+- Point unavailable analysis tools at the provider and target reasons already recorded for an unbound binary session. [#8402](https://github.com/morluto/rea/issues/8402).
+
+- Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
+
+- Reduce temporary allocations when clustering artifact inventories.
+
+- Avoid building duplicate occurrence indexes during artifact inventory finalization.
+
+- Reuse validation of immutable artifact inspection payloads when reading their sources and inventories.
+
+- Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
+
+- Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
+
+- Reduce the size of the parent-artifact lookup during inventory graph finalization.
+
+- Index only possible parents when assigning artifact inventory relationships.
+
+- Retain archive member bindings only for inventory consumers that read original members.
+
+- Reduce memory used to retain bounded process diagnostics when output arrives in small chunks. [#19604](https://github.com/morluto/rea/pull/19604). Thanks @ShuaixinHuang.
+
+- Preserve replacement requests registered during a failed provider batch, so immediate retries are not failed with the original requests. [#19421](https://github.com/morluto/rea/pull/19421). Thanks @ShuaixinHuang.
+
+- Reject out-of-range provider reply timers before they can expire immediately. [#19599](https://github.com/morluto/rea/pull/19599). Thanks @ShuaixinHuang. Validate Ghidra request timeouts before transferring admission and reply-limit ownership.
+
+- Balance full CI test shards using median file timings from up to three verified portable test reports, including successful reports from workflows that failed elsewhere or were canceled.
+
+- Point JSON authentication heap failures to the REA process heap and its Node.js launch options. [#10153](https://github.com/morluto/rea/pull/10153). Thanks @box-grok.
+
+- Skip JSON text sizing for retained investigation storage and when conservative bounds prove Evidence authentication fits memory and serialization limits.
+
+- Bound the number of rejected Gradle versions in dependency reports and show the per-call allowance when it stops a report. [#19457](https://github.com/morluto/rea/pull/19457). Thanks @ShuaixinHuang.
+
+- Capture explicitly allowed file-page screenshots and report a separate REA-local companion-file digest, retaining failed file cleanup through shutdown. [#17041](https://github.com/morluto/rea/pull/17041). Thanks @anant8140. Retry retained page-file cleanup before admitting another capture. Preserve cancellation alongside retained-file cleanup failures.
+
+- Report storage seeding coverage as unknown when browser scenario capture discovers a popup during final cleanup. [#5421](https://github.com/morluto/rea/issues/5421).
+
+- Speed up combined filters on retained Playwright traces by starting with the smallest available indexed selection.
+
+- Keep caller cancellation from being lost during a capture delay or replaced by a late Playwright result. [#19650](https://github.com/morluto/rea/pull/19650). Thanks @ShuaixinHuang01.
+
+- Exclude jobs with no observed runner start from CI queue and execution timing aggregates, while retaining their original timestamps.
+
+- Preserve browser network completions and reported durations when the request start is outside the supported timestamp range.
+
+- Run real browser, runtime, and source-map verification on Linux ARM64 using Google's signed Chrome package.
+- Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
+
+- Remove URL credentials from scheme-relative JavaScript endpoints while preserving explicit ports and retaining ambiguous references as unresolved. [#19327](https://github.com/morluto/rea/pull/19327). Thanks @pedrocormann.
+
+- Redact declared browser-scenario secrets in the URL query spelling browsers report and preserve unrelated recorded evidence. [#19727](https://github.com/morluto/rea/pull/19727). Thanks @mvanhorn.
+- Remove URL usernames and passwords from JavaScript source-map observations while preserving the declared path, port, query, and fragment. [#19540](https://github.com/morluto/rea/pull/19540). Thanks @pedrocormann.
+
+- Offer complete Evidence resource links without rescanning records whose escaped upper bound fits the response.
+
+- Follow retained JavaScript application summaries to their full Evidence when tracing, comparing, or matching recorded endpoints.
+
+- Resolve inventory summaries to their retained source Evidence in Android, Apple, and Harmony application graphs. [#19456](https://github.com/morluto/rea/pull/19456). Thanks @Plastic-time.
+
+- Report missing APK version fields as null when reading Apktool 2.9 through 2.11 metadata. [#20555](https://github.com/morluto/rea/pull/20555). Thanks @mvanhorn.
+
+- Reuse canonical path order to validate duplicate ordinals in artifact inventories.
+
+- Speed up creation detection when captured imports return many IDs and prior reads are available. [#19876](https://github.com/morluto/rea/pull/19876). Thanks @ShuaixinHuang.
+
+- Open typed analysis views directly from a retained summary ID while preserving exact JSON access to the summary. [#19463](https://github.com/morluto/rea/pull/19463). Thanks @ambujone.
+
+- Clarify that ESP-IDF NVS entry limits apply to inline rows and that summaries and retained Evidence cover the full decode. [#15327](https://github.com/morluto/rea/issues/15327).
+
+- Use less memory for leaf paths in artifact inventory and extraction.
+
+- Preserve literal percent escapes in ISO 9660 and Joliet filenames during inventory and extraction. [#19325](https://github.com/morluto/rea/pull/19325). Thanks @pedrocormann.
+
+- Refuse Linux process capture before loading its native PTY when the Node.js runtime does not report a glibc build and runtime. Doctor and capture share the same host requirement. [#7046](https://github.com/morluto/rea/pull/7046). Thanks @innotelinc.
+
+- Let Windows setup update a client configuration through a symbolic link when the current user owns both the link and its target. Thanks @twotnguyen and @vincentkoc. [#19502](https://github.com/morluto/rea/pull/19502)
+
+- Recover release proposal notes after transient GitHub errors by checking the recorded file and branch before retrying.
+
+- Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
+
+- Keep file-deadline waits cancellable when another listener stops abort propagation. Dispose abort listeners when the deadline expires. [#19473](https://github.com/morluto/rea/pull/19473). Thanks @xu91102.
+
+- Keep worker frame and output-close waits cancellable when another listener has stopped propagation on the shared signal. [#19443](https://github.com/morluto/rea/pull/19443). Thanks @ShuaixinHuang.
+
+- Cancel stalled UEFI LZMA worker frame writes even when another listener stops abort propagation.
+
+- Reuse validated sealed inventories across repeated artifact comparisons and retained path lookups.
+
+- Reuse inventory container readers and the retained root descriptor during release-exposure inspection, preserving selected-file identity and retryable cleanup. [#19314](https://github.com/morluto/rea/pull/19314). Thanks @xu91102.
+
+- Avoid keeping an index of file bodies during Debian package data inventory. [#19868](https://github.com/morluto/rea/pull/19868). Thanks @ShuaixinHuang01.
+
+- Preserve UTF-8 user and group names in Debian package reports, including fixed tar headers and PAX overrides. [#20079](https://github.com/morluto/rea/pull/20079). Thanks @xu91102.
+
+- Share one shutdown attempt during release audits so overlapping cleanup calls see the same outcome and a later call can retry after failure. [#19828](https://github.com/morluto/rea/pull/19828). Thanks @ShuaixinHuang01.
+
+- Reduce path collision analysis overhead in large artifact inventories.
+
+- Preserve build paths from large Go linker argument lists in release-exposure audits. [#19805](https://github.com/morluto/rea/pull/19805). Thanks @ShuaixinHuang01.
+
+- Skip cancelled APK signature requests at queue handoff so the next live request can use the scan slot. [#19461](https://github.com/morluto/rea/pull/19461). Thanks @ShuaixinHuang.
+
+- Add reading progress, section links and optional contents to new reading-page scaffolds, with shared print styles. [#3258](https://github.com/morluto/rea/pull/3258). Thanks @ShreyanshJain105.
+
+- Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
+
+- Release oversized read buffers when a file shrinks before the read reaches EOF. [#19600](https://github.com/morluto/rea/pull/19600). Thanks @ShuaixinHuang01.
+
+- Use less memory when paging large artifact inventories by path glob or artifact kind in inventory order.
+
+- Bound default read_bytes delivery by the agent result budget. Oversized reads return a compact preview and retain every byte for paging; select detail: complete for full inline delivery. [#15457](https://github.com/morluto/rea/pull/15457). Thanks @theshubh77.
+
+- Avoid unnecessary fragment arrays when reading streamed JSON scalars. [#17905](https://github.com/morluto/rea/pull/17905).
+
+- Explain screenshot scope refusals using the document type and caller-approved origins. [#16732](https://github.com/morluto/rea/pull/16732). Thanks @Abhaii11.
+
+- Preserve large sets of repeated DNS questions and addresses in packet inspection when raw DNS bytes are missing, and report attribution as incomplete. [#19787](https://github.com/morluto/rea/pull/19787). Thanks @ShuaixinHuang.
+
+- Reuse clean TShark field glossary dumps across pages and retain the warnings from each dump that reports diagnostics. [#11342](https://github.com/morluto/rea/pull/11342). Thanks @mshzy.
+
+- Avoid extra promises during ZIP descriptor verification and buffered writes.
+
+- Preserve JSON input when a stdin stream reuses its read buffer. [#19441](https://github.com/morluto/rea/pull/19441). Thanks @ShuaixinHuang.
+
+- Cancel paused streamed JSON reads even when an earlier abort listener stops propagation, while retaining independent read and consumer failures.
+
+- Bound the number of buffers held while reading CLI JSON input in small chunks. [#19984](https://github.com/morluto/rea/pull/19984). Thanks @Plastic-time.
+
+- Refuse Evidence and snapshot overwrites when the destination changes during staging. [#19407](https://github.com/morluto/rea/issues/19407). Thanks @PCTEJA.
+
+- Report `none` as the source when `rea config --get` has no provider setting value. [#14040](https://github.com/morluto/rea/pull/14040). Thanks @KrishPatel1905.
+
+- Forward caller cancellation to pending Windows snapshot copies and preserve native error details. [#19790](https://github.com/morluto/rea/pull/19790). Thanks @ShuaixinHuang.
+
+- Reduce archive member path validation overhead in artifact inspection and extraction.
+
+- Resolve Windows Git executables on PATH before MCP registration, skipping relative search entries and batch launchers. [#15129](https://github.com/morluto/rea/pull/15129). Thanks @Adolanium.
+
+- Quote the setup command printed by the installer so it works when the install path contains spaces or shell punctuation. [#19579](https://github.com/morluto/rea/pull/19579). Thanks @Zarl-prog.
+
+- Allow pinned installs from an already-downloaded installer when curl is unavailable. [#20185](https://github.com/morluto/rea/issues/20185). Thanks @Zarl-prog and @jhuang-tw.
+
+- Run child cleanup only once when setup shutdown calls cleanup again before the first call returns. [#19839](https://github.com/morluto/rea/pull/19839). Thanks @ShuaixinHuang01.
+
+- Print the manual setup command after a successful installation when automatic setup cannot open a terminal. Thanks @Zarl-prog. [#19684](https://github.com/morluto/rea/pull/19684)
+
+- Classify Electron `protocol.handle` calls for `http` and `https` as interception of built-in schemes. [#19329](https://github.com/morluto/rea/pull/19329). Thanks @pedrocormann.
+
+- Report TorchScript tensor and storage coverage as partial when the archive contains a constants stream that REA skips. [#20281](https://github.com/morluto/rea/pull/20281). Thanks @pedrocormann.
+
+- Report Cutter's fixed descriptor discovery cap and confirm when it blocked a command before dispatch. [#14234](https://github.com/morluto/rea/issues/14234).
+
+- Import the selected slice of universal Mach-O binaries in Ghidra and report file offsets in the original container. [#6392](https://github.com/morluto/rea/pull/6392). Thanks @cpruijsen.
+
+- Trace arm64 dylib loads using the process platform. When platform metadata is missing and the supported slice rankings disagree, report the load as undetermined. [#11839](https://github.com/morluto/rea/pull/11839). Thanks @djrk935.
+
+- Resolve Apple dylib dependencies through symlink targets with many path segments. [#19827](https://github.com/morluto/rea/pull/19827). Thanks @ShuaixinHuang01.
+
+- Reject invalid file ranges before slicing a cached prefix, using the same validation as direct reads. [#19431](https://github.com/morluto/rea/pull/19431). Thanks @ShuaixinHuang.
+
+- Reuse authenticated content digests when binding replay from a saved analysis snapshot.
+
+- Reuse authenticated Evidence payloads when sealing restored analysis snapshots.
+
+- Report external Objective-C protocol-list bindings with their affected slots and preserve independently decoded local entries.
+
+- Report partial coverage for an EVTX file header that is dirty, fails its checksum, or states chunk numbers or a next record identifier that contradict the records present, and name a full header in limitations. Report checksum-disabled chunks as unchecked. [#19759](https://github.com/morluto/rea/issues/19759). Thanks @PCTEJA.
+
+- Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
+
+- Format only the reported EVTX record IDs and timestamps while keeping full-log validation and chunk facts.
+
+- Report Bun standalone inventory coverage as unknown when declared module-graph bytes are not referenced by any module, the module table, or `compile_exec_argv`, while keeping referenced modules available. [#20354](https://github.com/morluto/rea/issues/20354). Thanks @PCTEJA.
+
+- Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.
+
+- Size automatically budgeted Evidence JSON pages before computing their view and Evidence digests.
+
+- Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
+
+- Reuse observations from renamed or relocated copies when repeating a native function match. [#20754](https://github.com/morluto/rea/pull/20754). Thanks @sx4im and @Entrpi.
+
+- Reject duplicate or descending GNU property types before deriving ELF hardening facts. [#10208](https://github.com/morluto/rea/pull/10208). Thanks @wunianze666-netizen.
+
+- Report stack protector and Fortify imports correctly on 64-bit s390 and Alpha with eight-byte ELF `DT_HASH` entries. [#20451](https://github.com/morluto/rea/pull/20451). Thanks @mvanhorn.
+
+- Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
+
+- Skip packaged schema engine setup and validation on fast pull requests that change only test files excluded from the runtime build.
+
+- Report the last observed analysis phase when a JavaScript source reaches its timeout. [#7510](https://github.com/morluto/rea/issues/7510).
+
+- Stop reporting Node.js timer schedules when a regular expression is passed as the callback. [#19812](https://github.com/morluto/rea/pull/19812). Thanks @SwintexD.
+
+- Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
+
+- Avoid queuing literal values while tracing references in wide JavaScript return arrays. [#19869](https://github.com/morluto/rea/pull/19869). Thanks @ShuaixinHuang.
+
+- Run Apple artifact verification and macOS-gated tests in parallel when runners are available.
+
+- Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
+
+- Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
+- Run fast CI package builds on Linux ARM64 to reduce runner wait time and separate Knip caches by architecture.
+- Build warm package outputs on Linux ARM64 so main can populate the same build caches used by fast CI.
+
+
+- Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
+
+- Reuse sorted endpoint positions when building ELF unwind interval indexes.
+
+- Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
+
+- Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
+
+- Reduce browser scenario comparison time by selecting applicable normalization rules once per artifact. [#20273](https://github.com/morluto/rea/pull/20273). Thanks @ShuaixinHuang01.
+
+- Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
+
+- Fetch PR mergeability details concurrently within the existing CI health scan limits.
+
+- Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
+
+- Run fast portable test files on Linux ARM64 and preserve x64-only cases in a Linux x64 shard.
+
+- Include macOS-only test cases in CI when their platform checks use module constants or reverse the comparison. [#19851](https://github.com/morluto/rea/pull/19851). Thanks @2SinceJuly.
+
+- Run scheduled CI timing and failure reports on Linux ARM64 to reduce waits for an x64 runner.
+
+- Preserve unrelated files when rebuilding conformance fixtures and clear the previous manifest before a rebuild. [#19698](https://github.com/morluto/rea/issues/19698).
+
+- Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.
+
+- Report unexposed heap ranges declared by macOS package directories, symlinks and special entries. [#19408](https://github.com/morluto/rea/issues/19408). Thanks @PCTEJA.
+
+- Reduce directory graph construction work on large artifact inventories.
+
+- Stop marking directories as executable in Linux and macOS folder inventories. [#20558](https://github.com/morluto/rea/pull/20558). Thanks @mvanhorn.
+
+- Resolve Node Worker filenames anchored to the source module in JavaScript artifact analysis, and keep bare or working-directory-relative filenames unresolved. [#9539](https://github.com/morluto/rea/pull/9539). Thanks @pedrocormann.
+
+- Default keyed-archive inspection to 256 objects per page and return the next offset when more objects are available. [#19393](https://github.com/morluto/rea/pull/19393). Thanks @FrosterDL.
+
+- Read trailing GCC debug symbol groups in Amiga Hunk load files without attributing them to a load hunk. [#19470](https://github.com/morluto/rea/pull/19470). Thanks @Plastic-time.
+
+- Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
+
+- Report inconsistent Ogg Opus channel maps and header order, and flag XMA2 playback ranges beyond the encoded samples. Thanks @Afloat16. [#19623](https://github.com/morluto/rea/pull/19623)
+
+- Recognize explicitly dispatched Webpack startup entries in split-chunk bootstraps. [#19383](https://github.com/morluto/rea/pull/19383). Thanks @pedrocormann.
+
+- Encode artifact node and manifest IDs from fixed-order JSON records.
+
+- Preserve task-draft record identity when an `_id` record changes its relationship fields, keeping field changes and generated checks stable across array reordering. [#19364](https://github.com/morluto/rea/pull/19364). Thanks @Afloat16.
+
+- Recognize equivalent JavaScript template literals and concatenations when resolving Electron file paths. [#19326](https://github.com/morluto/rea/pull/19326). Thanks @pedrocormann.
+
+- Use registered CLI commands in selector-recovery guidance while preserving MCP tool names, provider context, and explicitly excluded values. [#14162](https://github.com/morluto/rea/issues/14162).
+
+- Accept spaces or tabs between CLI output selectors while preserving exact field names with leading whitespace. [#20489](https://github.com/morluto/rea/issues/20489).
+
+- Report the actual shape of a refused JSON Lines output selection that crosses an array. [#20625](https://github.com/morluto/rea/pull/20625). Thanks @2SinceJuly.
+
+- Preserve matching dSYM symbols when Ghidra stages a universal Mach-O slice, including big-endian companion headers and larger FAT tables. [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992.
+
+- Assign canonical inventory edge ordinals without copying every edge.
+
+- Preserve the artifact type and classifier selected by Gradle dependencies, including multiple classifiers of the same module. [#19054](https://github.com/morluto/rea/pull/19054). Thanks @Lew1sWong and @rekcilyssup.
+
+- Deduplicate overlapping writes within one desktop capture so identical bytes share one file and one budget charge. [#19825](https://github.com/morluto/rea/pull/19825). Thanks @ShuaixinHuang.
+
+- Limit exact desktop state queries to the requested file histories and their SQLite sidecars.
+
+- Use the Microsoft Store Claude Desktop configuration after the app moves its data to Claude-Data. [#19237](https://github.com/morluto/rea/pull/19237). Thanks @hwangsihu.
+
+- Report successful `rea capabilities` and `rea providers` results with exit code 0 when their status data includes an error report. [#19802](https://github.com/morluto/rea/pull/19802). Thanks @2SinceJuly.
+
+- Honor the selected CLI output stream for terminal presentation, including agent-only results and formatted errors.
+
+- Advertise `--timings` as an optional CLI global with a default of `false` in command schemas and manifests. [#20432](https://github.com/morluto/rea/pull/20432). Thanks @mvanhorn.
+- Read embedded artifact inventory provenance only when a linked record is unavailable in the supplied sources.
+
+- Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
+
+- Defer ISO descriptor and FAT slice state in artifact classification.
+
+- Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
+
+- Reduce temporary data for containment relationships during artifact comparison.
+
+- Explain which endpoint forms each browser and Node.js Inspector tool accepts when validation refuses an endpoint. [#19397](https://github.com/morluto/rea/pull/19397). Thanks @FrosterDL.
+
+- Bound ELF unwind section and CIE lookups to the returned page.
+
+- Exclude shadowed browser network calls from web bundle endpoint candidates. Keep receiverless `navigator.sendBeacon` calls as unverified candidates. [#19871](https://github.com/morluto/rea/pull/19871). Thanks @ShuaixinHuang.
+
+- Cancel CDP discovery and its HTTP request when another listener stops the abort event. [#19656](https://github.com/morluto/rea/pull/19656). Thanks @ShuaixinHuang.
+
+- Cancel source-map requests when a fetch host stops the abort event, and release responses that arrive after cancellation. [#19918](https://github.com/morluto/rea/pull/19918). Thanks @ShuaixinHuang01.
+
+- Accept loopback browser socket URLs in Electron target listing and page inspection. Redact socket identifiers and report incomplete transport cleanup when a listing is cancelled. [#19909](https://github.com/morluto/rea/pull/19909). Thanks @Ali-Raza-Arain.
+- Reuse encoded property names when sizing retained Evidence for authentication.
+
+- Accept a loopback browser socket when attaching a browser scenario and redact its identifier in recorded Evidence. [#19945](https://github.com/morluto/rea/pull/19945). Thanks @Ali-Raza-Arain.
+
+- Keep shared browser connections usable after screenshots and observations by skipping cleanup commands for domains the session never tried to enable. [#18956](https://github.com/morluto/rea/issues/18956).
+
+- Run website checks on Linux ARM64 to reduce waits for x64 runners.
+
+- Classify JavaScript parent result-budget refusals as observed exhaustion so callers can distinguish them from adjustable budgets. [#19412](https://github.com/morluto/rea/pull/19412). Thanks @sx4im.
+
+- Avoid validating and hashing freshly created file-window Evidence twice.
+
+- Explain hidden-window throttling limits in passive browser observations and use a foreground control before drawing timing conclusions. [#3124](https://github.com/morluto/rea/pull/3124). Thanks @lumatic2.
+
+- Preserve caller cancellation in the CDP execution window when another listener stops the abort event. [#19659](https://github.com/morluto/rea/pull/19659). Thanks @ShuaixinHuang.
+
+- Keep update notices in ordinary full-output envelopes on terminals while preserving explicitly selected results.
+
+- Require npm to report the running copy’s global package directory before `rea update` installs anything. Update a known custom-prefix installation by selecting that prefix explicitly. [#5061](https://github.com/morluto/rea/pull/5061). Thanks @xeropresence.
+
+- Release update progress listeners when an output write throws, preserving the original error. [#19836](https://github.com/morluto/rea/pull/19836). Thanks @ShuaixinHuang.
+
+- Prepare portable PowerShell launcher arguments without a cmdlet pipeline and identify when argument preparation finishes in the launcher trace. [#18778](https://github.com/morluto/rea/issues/18778).
+
+- Show the new REA executable path when the installer finds that bare `rea` is missing from PATH or points to an earlier installation. [#7473](https://github.com/morluto/rea/pull/7473). Thanks @DeryFerd.
+
+- Keep Cursor Marketplace analysis commands pinned through release updates, while setup retains the latest release channel. [#17050](https://github.com/morluto/rea/pull/17050). Thanks @DeryFerd.
+
+- Reduce encoding work when assigning artifact occurrence and edge IDs.
+
+- Preserve Unicode spaces at the edges of Markdown headings and paragraphs in CLI reports. [#19939](https://github.com/morluto/rea/pull/19939). Thanks @Plastic-time.
+
+- Preserve leading and trailing form feeds in CLI Markdown output so distinct keys and values stay distinguishable. [#20630](https://github.com/morluto/rea/pull/20630). Thanks @2SinceJuly.
+
+- Keep Markdown tables compact when records contain long values or have few fields in common, while preserving the displayed values. [#19318](https://github.com/morluto/rea/pull/19318). Thanks @ArianFouladfar.
+
+- Preserve exact decimal values for large integers in nested Markdown cells and mixed arrays. [#20076](https://github.com/morluto/rea/pull/20076). Thanks @ShuaixinHuang.
+
+- Render nested Markdown sections without exhausting the formatter's call stack, preserving heading order and paths. [#20040](https://github.com/morluto/rea/pull/20040). Thanks @ShuaixinHuang.
+
+- Avoid repeated XML run lookups when drafting desktop text checks. [#19934](https://github.com/morluto/rea/pull/19934). Thanks @ShuaixinHuang01.
+
+- Read and authenticate one Evidence file when both artifact comparison inputs select records from it.
+
+- Reuse CLI summaries for retained Evidence and avoid hashing records that exceed cache capacity. [#17898](https://github.com/morluto/rea/pull/17898).
+
+- Report Kuna output overflows with the fixed capture ceiling while keeping project-export recovery available. [#14234](https://github.com/morluto/rea/issues/14234).
+
+- Preserve Kuna run-slot cancellation during suppressed abort delivery and synchronous handoff, without changing queue order or capacity. [#19465](https://github.com/morluto/rea/pull/19465).
+
+- Reuse the session ledger's operation index for filtered Evidence summaries and record pages.
+
+- Suggest an available provider when the selected provider cannot perform an operation. Recovery preserves explicit raw-load choices and uses each adapter's command names. [#17439](https://github.com/morluto/rea/pull/17439). Thanks @2SinceJuly.
+
+- Keep IDA requests responsive to cancellation while REA waits for a reply or reads a diagnostic. [#19772](https://github.com/morluto/rea/pull/19772). Thanks @ShuaixinHuang01.
+
+- Explain how to recover when a headless IDA supervisor rejects decompile pagination while retaining its original diagnostic. [#8094](https://github.com/morluto/rea/pull/8094). Thanks @orangehaired.
+
+- Use one operating-system check for doctor and Hopper guidance, and stop recommending Windows x64 analysis tools on incompatible hosts.
+
+- Report the regex worker's limits in Hopper and Kuna search results only when the request uses regex mode.
+
+- Limit unauthenticated Hopper bridge requests and release rejected connections so the owner can connect. [#19333](https://github.com/morluto/rea/pull/19333). Thanks @RafuCyberSec.
+
+- Scan trailing TAR and gzip padding faster while preserving exact nonzero byte counts and offsets.
+
+- Point invalid config edits back to the `rea config` command and identify settings requested for both saving and removal. [#19452](https://github.com/morluto/rea/pull/19452). Thanks @Plastic-time.
+
+- Bound desktop application pages by serialized size while retaining oversized selected rows, IDs, filters and continuation. [#18565](https://github.com/morluto/rea/pull/18565). Thanks @ShuaixinHuang.
+
+- Report a temporary busy-file refusal as retryable when reading an analysis target or inspecting its resources. [#3468](https://github.com/morluto/rea/pull/3468).
+
+- Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
+
+- Limit setup’s optional analysis-tool suggestions to compatible hosts and offer Hopper only where setup can install it.
+
+- Stop CI reports from repeating GitHub API requests after a rate-limit response. Retain collected observations and record incomplete lookups.
+
+- Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
+
+- Settle cancelled Hopper requests even when another listener stops abort propagation, while preserving the bridge request order. [#19468](https://github.com/morluto/rea/pull/19468). Thanks @ShuaixinHuang01.
+
+- Keep queued Hopper requests in order when bridge writes fail synchronously. Thanks @ShuaixinHuang. [#19667](https://github.com/morluto/rea/pull/19667)
+
+- Warn in doctor when a Claude Desktop registration may block Hopper automation on macOS. [#11685](https://github.com/morluto/rea/pull/11685). Thanks @Diego-9612.
+
+- Report unsupported Ghidra hosts before suggesting installation when Ghidra is absent. Keep explicit path errors actionable.
+
+- Check that the Windows native self-test can write inside its private runtime directory before reporting native controls ready. [#5225](https://github.com/morluto/rea/issues/5225).
+
+- Direct Windows Ghidra users who select an ELF executable or shared library to the WSL2 and Linux recovery instructions. Thanks @Tapraj-Pathak.
+
+- Use the sorted class index for small exact top-class filters in Android reference views.
+
+- Keep the default Android class-search page size out of MCP Evidence unless the caller sets it. An explicit limit of 256 stays visible, matching the CLI.
+
+- Add an optional arm64 CLI and MCP check for Android analysis on Linux and macOS and built-in APK inspection on Windows 11.
+
+- Reuse PE icon candidate indexes across icon group entries.
+
+- Check the real Android metadata bridge with native Node.js and Java on Linux and Windows x64 and arm64, and on Apple silicon.
+
+- Declare a local-only build cache for on-demand Android verification so its CI audit passes. [#19720](https://github.com/morluto/rea/issues/19720).
+
+- Report DSA and encrypted PKCS#8 PEM private-key markers in release-exposure audits, preserving the file and line without including the matched text. [#19726](https://github.com/morluto/rea/pull/19726). Thanks @mvanhorn.
+- Normalize Nintendo 64 ROM byte order with native swaps and reuse each owned reader buffer.
+
+- Keep JADX Java launches from leaving JVM performance data in REA's runtime temporary directory. [#3772](https://github.com/morluto/rea/pull/3772). Thanks @FabioLima77.
+
+- Report observed Ghidra startup time in timeout diagnostics, before finalization and cleanup. [#6142](https://github.com/morluto/rea/pull/6142). Thanks @KaronLabs.
+
+- Deliver Ghidra request and read-ahead cancellation even when another listener stops abort propagation. [#19471](https://github.com/morluto/rea/pull/19471). Thanks @ShuaixinHuang.
+
+- Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
+
+- Bound ranking and distinct value counting in managed feature summaries.
+
+- Report enums and their argument sites when a managed assembly defines its own `System.Enum`. [#19415](https://github.com/morluto/rea/pull/19415). Thanks @pedrocormann.
+
+- Read fewer bytes to detect ZIP64 metadata in ZIP archives with short comments.
+
+- Preserve complete tar members when data follows a gzip stream, and report the trailing bytes separately. [#19024](https://github.com/morluto/rea/pull/19024). Thanks @RickyYii.
+
+- Preserve plain and gzip tar positions when a read or skip is cancelled. [#19661](https://github.com/morluto/rea/pull/19661). Thanks @ShuaixinHuang.
+
+- Keep oversized retained GraphQL rows accessible with stable IDs and page continuation. [#18608](https://github.com/morluto/rea/pull/18608). Thanks @ShuaixinHuang.
+
+- Show the same command help, including all global options, after a terminal validation error. [#19454](https://github.com/morluto/rea/pull/19454). Thanks @Plastic-time.
+
+- Describe the browser target origin filter as applying to HTTP(S) pages when the same result also lists allowed local files. [#20359](https://github.com/morluto/rea/issues/20359).
+
+- Keep Electron IPC wrapper traces when Webpack exports the wrapper through a proven export getter. [#9546](https://github.com/morluto/rea/pull/9546). Thanks @pedrocormann.
+
+- Recover Electron IPC channels from bound methods, including prebound arguments and registrations reached through guard wrappers. [#7268](https://github.com/morluto/rea/pull/7268). Thanks @patrunks.
+
+- Bound retained BEAM table pages by their serialized size while keeping oversized selected rows, source indices and continuation. [#18564](https://github.com/morluto/rea/pull/18564). Thanks @ShuaixinHuang.
+
+- Include callers that reach a Ghidra function through thunks such as ELF PLT entries, and report the thunk's target when traversing callees. [#4891](https://github.com/morluto/rea/pull/4891). Thanks @robotaro.
+
+- Page retained Playwright trace events during projection while preserving cached selectors, complete oversized events and continuation. [#18610](https://github.com/morluto/rea/pull/18610). Thanks @ShuaixinHuang01.
+
+- Preserve ELF library lookup order when a desktop application has a large RPATH list. [#19783](https://github.com/morluto/rea/pull/19783). Thanks @ShuaixinHuang.
+
+- Reuse the committed Evidence bundle for the first export after importing Unknown history.
+
+- Verify that desktop seed archive entries can be scanned before exporting a bundle with declared secrets. [#15242](https://github.com/morluto/rea/pull/15242). Thanks @Adolanium.
+
+- Count overlapping desktop checkpoint paths once and honor cancellation during file-only checkpoints. [#19814](https://github.com/morluto/rea/pull/19814). Thanks @ShuaixinHuang.
+
+- Avoid hashing temporary occurrence keys and retain only referenced parent IDs during artifact inventory.
+
+- Reduce repeated selected-path scans when reporting changed files at a desktop checkpoint. [#19933](https://github.com/morluto/rea/pull/19933). Thanks @ShuaixinHuang.
+
+- Keep checkpoint progress ranking bounded to the ten displayed changes while counting every other changed file.
+
+- Finish desktop checkpoint comparisons for uncovered relative paths and report their changes as unconfirmed. [#19853](https://github.com/morluto/rea/pull/19853). Thanks @ShuaixinHuang01.
+
+- Skip native executable checks for nonmatching Mega Drive and Qualcomm MBN candidates, and reject unsupported MBN versions before decoding the header.
+
+- Index coverage gaps once for retained SQLite database and sidecar lookups across desktop checkpoints. Preserve explicit observations recorded during incomplete walks. [#19887](https://github.com/morluto/rea/pull/19887). Thanks @ShuaixinHuang.
+
+- Keep oversized decoded Android strings available through retained pages, including the final selected string, with accurate byte-limit and continuation facts. [#18609](https://github.com/morluto/rea/pull/18609). Thanks @ShuaixinHuang01.
+
+- Check complete Android reference Evidence through the CLI and MCP when the default result budget would return a summary.
+
+- Resolve TypeScript ambient namespace and global declarations, and preserve writes through qualified import aliases in JavaScript application analysis. [#19012](https://github.com/morluto/rea/pull/19012). Thanks @rekcilyssup.
+
+- Bound model-artifact pages by their serialized size while preserving every selected row, including isolated oversized rows and subsequent pages. [#18523](https://github.com/morluto/rea/pull/18523). Thanks @xu91102.
+
+- Compare artifact occurrences by merging their ordered logical paths.
+
+- Report missing Linux, macOS and Windows process helpers in MCP session status for JavaScript analysis and terminal capture. Windows checks for the worker's required native controls and reuses the native inspection between status calls. Saved comparisons and built-in readers remain usable.
+
+- Check the native terminal module without opening a shell during MCP discovery. Give the same repair advice when a live terminal capture cannot load the module.
+
+- Point JavaScript recovery refusals on unsupported hosts to the manual workflow for analyzing recovered modules. [#11750](https://github.com/morluto/rea/pull/11750). Thanks @ID-VerNe.
+
+- Bound retained Interface Builder pages by serialized size while preserving document filters, decoder truncation, oversized rows and continuation. [#18601](https://github.com/morluto/rea/pull/18601). Thanks @ShuaixinHuang01.
+
+- Preserve distinct binary integers in Interface Builder attributes, including values referenced through a UID. [#20205](https://github.com/morluto/rea/issues/20205).
+
+- Retry a silent Interface Builder fixture compiler exit once within the existing compile budget.
+
+- Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong. Split long property attributes in one pass, count the names that coverage reasons copy before joining them, and read each failed string once. [#20006](https://github.com/morluto/rea/pull/20006).
+
+- Reuse validated inventory page metadata when assembling fragmented Evidence.
+
+- Use PE and ELF export Evidence to verify managed native declaration names and report incomplete inventory coverage. [#15422](https://github.com/morluto/rea/pull/15422). Thanks @Jackzigen.
+
+- Keep P/Invoke module identity unresolved when the observed path has no filename, even when the Evidence has a display name. [#20072](https://github.com/morluto/rea/issues/20072).
+
+- Bound retained Python code-object pages by serialized size while preserving oversized rows, selected fields, source indices and continuation. [#18599](https://github.com/morluto/rea/pull/18599). Thanks @ShuaixinHuang.
+
+- Preserve wireless ADB serials that contain spaces when listing and selecting devices. [#19334](https://github.com/morluto/rea/pull/19334). Thanks @dagnarf.
+
+- Parse long generated output filters, including key paths after an array selector. [#19781](https://github.com/morluto/rea/pull/19781). Thanks @ShuaixinHuang.
+
+- Preserve tensor names and JSON pointers in Python 2 OrderedDict model checkpoints while retaining key identity and bounded inspection. [#18637](https://github.com/morluto/rea/pull/18637). Thanks @Plastic-time.
+
+- Speed up source-map position lookups in JavaScript scripts with many lines.
+
+- Identify ciphertext file ranges in Mach-O analysis results and report virtual addresses only when the provider mapping is established. [#15175](https://github.com/morluto/rea/pull/15175). Thanks @lennartorlando.
+
+- Bound native load-image pages by their serialized size while retaining oversized observations, selected fields and source-order continuation. [#18566](https://github.com/morluto/rea/pull/18566). Thanks @ShuaixinHuang01.
+
+- Identify network endpoints called through proven Electron `net.fetch` and `net.request` methods, preserving uncertainty for unproven receivers. [#9534](https://github.com/morluto/rea/pull/9534). Thanks @pedrocormann.
+
+- Bound UF2 numbering diagnostics while preserving every group, count and payload. [#17914](https://github.com/morluto/rea/pull/17914). Thanks @Afloat16.
+
+- Report oversized JavaScript package wildcard substitutions as unavailable before allocation, preserving the selected target and source evidence. [#18589](https://github.com/morluto/rea/issues/18589).
+
+- Decode TAR names and PAX metadata directly from their existing byte spans.
+
+- Update ws to patched 8.23.2 and refresh Knip and development minimatch dependencies. [#16907](https://github.com/morluto/rea/pull/16907).
+
+- Update Release Please's CSS selector parser to a version that fixes [GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4).
+
+- Preserve explicitly filtered CLI results and complete error details on terminal destinations. [#18586](https://github.com/morluto/rea/pull/18586). Thanks @ShuaixinHuang.
+
+- Report invalid `rea mcp add` options before checking whether Amp supports the requested scope. [#19453](https://github.com/morluto/rea/pull/19453). Thanks @Plastic-time.
+
+- Report the enforced control and effective value when MCP stdio input or result delivery exceeds a budget. [#19293](https://github.com/morluto/rea/pull/19293). Thanks @RanaZaid26194.
+
+- Share MCP server cleanup across protocol and runtime shutdown, and retain failed cleanup for retry. [#19824](https://github.com/morluto/rea/pull/19824). Thanks @ShuaixinHuang01.
+
+- Keep Debian package reports readable when a version epoch is invalid and flag the affected field. [#19317](https://github.com/morluto/rea/pull/19317). Thanks @ArianFouladfar.
+
+- Report invalid UTF-8 in Debian package control files and retain metadata from readable sibling files. [#20624](https://github.com/morluto/rea/pull/20624). Thanks @2SinceJuly.
+
+- Report case mismatches for VSIX entry points selected by a nested `package.json`. [#20641](https://github.com/morluto/rea/pull/20641). Thanks @2SinceJuly.
+
+- Count a single VS Code extension configuration or keybinding as one contribution in VSIX reports. [#20750](https://github.com/morluto/rea/pull/20750). Thanks @Anurag-5ingh.
+
+- Reuse verified suffixes in ELF section-name strings.
+
+- Bound retained ELF dependency pages by serialized size while preserving filters, source indices, oversized rows and continuation. [#18553](https://github.com/morluto/rea/pull/18553). Thanks @ShuaixinHuang01.
+
+- Preserve provider-reported pseudocode language and representation in bulk decompile exports, and resume matching files written by older versions. [#19365](https://github.com/morluto/rea/pull/19365). Thanks @imawais004.
+
+- Improve Bengali website translations while preserving current source messages, links, commands and Evidence placeholders. [#2142](https://github.com/morluto/rea/pull/2142). Thanks @SahinurDEV.
+
+- Try the next browser language preference when a website edition is unavailable in the requested script. [#19645](https://github.com/morluto/rea/pull/19645). Thanks @Zarl-prog.
+
+- Return focus to the language picker after keyboard dismissal of the website language suggestion. [#20697](https://github.com/morluto/rea/pull/20697). Thanks @Zarl-prog.
+
+- Save the parent Evidence when a source-location page exceeds its CLI byte limit so the page can be retried from the bundle. [#20764](https://github.com/morluto/rea/issues/20764). Thanks @2SinceJuly.
+
+- Preserve `Vary: Accept` on conditional HTML responses for pages with a Markdown sidecar. [#19676](https://github.com/morluto/rea/pull/19676). Thanks @Zarl-prog.
+
+- Preserve combining marks when checking website links to GitHub-style Markdown headings. [#19687](https://github.com/morluto/rea/pull/19687). Thanks @Zarl-prog.
+
+- Attribute Objective-C methods to the class object that owns their method list, including when multiple classes share a runtime name. [#18652](https://github.com/morluto/rea/pull/18652). Thanks @lennartorlando.
+
+- Let npm retry registry connection timeouts during packaged update verification while preserving failures from the verifier itself.
+
+- Report unsupported localhost UNC package paths with hostname or local-drive recovery. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
+
+- Update the optional Frida binding to 17.31.1 with a newer Go runtime. [#19002](https://github.com/morluto/rea/pull/19002). Thanks @Zhong-fan.
+
+- Cancel desktop build checks promptly while the agentenv helper is still starting. [#19782](https://github.com/morluto/rea/pull/19782). Thanks @ShuaixinHuang01.
+
+- Wait for active desktop build work before shutdown and finish cleaning up other helpers when one stop fails. [#19819](https://github.com/morluto/rea/pull/19819). Thanks @ShuaixinHuang01.
+
+- Keep distinct withheld files under separate settings and secret handles when shortened names collide. [#19847](https://github.com/morluto/rea/pull/19847). Thanks @ShuaixinHuang01.
+
+- Skip auditd header decoding for files without an audit record prefix.
+
+- Report the build computer’s Linux command argument limits as typed fixed allowances with recovery guidance. [#15258](https://github.com/morluto/rea/pull/15258). Thanks @Shelden-Hao.
+
+- Retain managed data when a cache-location lookup fails without an error code. [#17897](https://github.com/morluto/rea/pull/17897).
+
+- Launch caller-selected ordinary UNC executable paths through the Windows process owner while preserving explicit path and Job Object handling. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
+
+- Run fast CI source tests on Linux ARM64 to reduce wait time for x64 runners.
+
+- Add a manual Linux arm64 run of the Ghidra bridge checks with a native decompiler and real CLI and MCP analysis.
+
+- Accept registered Ghidra analyzer names containing parentheses in `REA_GHIDRA_DISABLED_ANALYZERS`. [#16074](https://github.com/morluto/rea/pull/16074). Thanks @dennev.
+
+- Report the fixed 8 MiB JSON stdin ceiling and show how to pass a larger request as a file. [#14234](https://github.com/morluto/rea/issues/14234).
+
+- Report live terminal capture as unavailable outside Linux and macOS, including when a custom MCP policy enables capture. Saved captures remain comparable.
+
+- Preserve Windows portable raw stdin and MCP bytes without retaining reads in the calling PowerShell session, and keep verifier child processes under their command owner. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
+
+- Update the pinned Node and Go setup actions used by CI while retaining verification and cache settings. [#16908](https://github.com/morluto/rea/pull/16908).
+
+- Run the automatic release proposal job on Linux ARM64 to reduce runner wait time.
+
+- Skip automatic release proposals on pushes to forks. [#19313](https://github.com/morluto/rea/pull/19313). Thanks @Maxx444.
+
+- Reuse authenticated Unknown histories when importing an Evidence bundle into an empty session.
+
+- Report WOW64 modules using their mapped backing-file paths instead of redirected System32 aliases, preserving distinct module identities, directory classification under drive aliases, and explicit unknown paths. [#18622](https://github.com/morluto/rea/pull/18622). Thanks @Plastic-time.
+
+- Index collection templates once per state document when validating environment entities. [#20052](https://github.com/morluto/rea/pull/20052) Thanks @Plastic-time.
+- Save the Kuna executable path with `rea config --set REA_KUNA_COMMAND=/absolute/path/to/kuna`. An environment value still takes precedence. [#19151](https://github.com/morluto/rea/pull/19151). Thanks @SlappeHaring.
+
+- Report partial Debian package coverage when non-zero bytes follow the control or data tar end marker, and preserve that limitation if a later member fails to parse. [#19322](https://github.com/morluto/rea/pull/19322). Thanks @PCTEJA.
+
+- Report invalid numeric padding in Unix ar member sizes, including Debian packages. Leave optional numeric fields with invalid padding unknown. [#20084](https://github.com/morluto/rea/pull/20084). Thanks @xu91102.
+
+- Read TAR dialect signatures and checksums directly from header bytes.
+
+- Batch nearby header reads when inventorying uncompressed tar archives and keep large payload skips positional. [#19585](https://github.com/morluto/rea/pull/19585).
+
+- Report a per-file tar extension with no following member as malformed in tar and Debian inventories, preserving entries already read. [#18373](https://github.com/morluto/rea/pull/18373). Thanks @Kazumi565.
+
+- Honor cancellation during provider startup and polling even when another abort listener stops event propagation. [#19598](https://github.com/morluto/rea/pull/19598). Thanks @ShuaixinHuang.
+
+- Stop process-ownership inspection backoff when the caller cancels, even when another listener stops the abort event. [#19649](https://github.com/morluto/rea/pull/19649). Thanks @ShuaixinHuang.
+
+- Verify retained CLI Evidence before reusing it or refreshing its age. Report a digest mismatch and keep the rerun instructions available. [#19323](https://github.com/morluto/rea/pull/19323). Thanks @PCTEJA.
+
+- Honor cancellation of pending provider requests when another listener stops abort propagation. [#19602](https://github.com/morluto/rea/pull/19602). Thanks @ShuaixinHuang.
+
+- Keep later work and drain behind the active task when a queued reservation is cancelled. [#19663](https://github.com/morluto/rea/pull/19663). Thanks @ShuaixinHuang.
+
+- Speed up budgeted Evidence JSON paging by sizing Unicode characters within their serialized chunks.
+
+- Stream canonical Evidence bundle hashes during comparisons while preserving existing digests and Unicode handling. [#18374](https://github.com/morluto/rea/pull/18374). Thanks @Kazumi565.
+
+- Wake idle file reads when another listener stops propagation on the shared cancellation signal. [#19601](https://github.com/morluto/rea/pull/19601). Thanks @ShuaixinHuang01.
+
+- Build Windows x64 native controls on Ubuntu 26.04 ARM64 with a MinGW toolchain that supports PE delay imports.
+
+- Keep JavaScript member-mutation analysis working when a stored value has many possible sources. [#20033](https://github.com/morluto/rea/pull/20033). Thanks @ShuaixinHuang01.
+
+- Reuse numbered attribute checks within each desktop draft sibling pairing to speed up large lists of renamed rows. [#20445](https://github.com/morluto/rea/pull/20445). Thanks @2SinceJuly.
+
+- List modules in PyInstaller archives built with Python 3.15 using bytecode magic 3666. [#20440](https://github.com/morluto/rea/pull/20440).
+- Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
+
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
+
+### Highlights
+
+- Large results fit what the agent can read. PE imports and resources and Debian package inventories return a summary when the complete result is too large, and many more views page within their byte budget. An over-budget summary and its delivery facts arrive together in both the structured result and the text, so the agent sees them whichever one its client forwards.
+- Failures tell the agent what to do next. Each error has one `retry_class`, codes follow the actual cause, and limit refusals state how much the request needs.
+- Analyze raw firmware further. Rank likely CPUs, byte orders, and load addresses for an unknown blob. Find memory-mapped I/O accesses across nine instruction sets and classify privileged hardware instructions. Read more vector tables, MCUboot images, and ESP32 images.
+- Look inside .NET applications: embedded resources, WPF BAML documents, protobuf schemas compiled into the assembly, and enums and GUID literals.
+- Search analyzed instructions in Ghidra and tune its analyzer options. Identify Nim, Zig, Haskell, OCaml, and D builds, and recover UniFFI interfaces from Rust libraries. On Windows, observe an app's UI and sample a running process without changing it.
+- Inspect more formats offline, including Unix `ar` archives, Flash SWF files, Android super images, Windows event logs, PyTorch checkpoints (without unpickling), Game Boy and PlayStation executables, and MetaTrader programs.
+- Setup is easier to follow. It explains its changes in plain words, preselects the agents it finds, names the next step, and suggests the analysis tool to add when none is ready. `npx rea-agents@latest setup` repairs a registration after npm clears its npx cache.
+
+### Changes
+
+- Set Ghidra analyzer sub-options with `REA_GHIDRA_ANALYZER_OPTIONS`, a JSON object keyed by analyzer and option name. Every value is checked against the options Ghidra registered for the program before any is set. [#18432](https://github.com/morluto/rea/pull/18432) [morluto/rea#18239](https://github.com/morluto/rea/issues/18239). Thanks @gensokyo-dev, @N0zoM1z0.
+- Search analyzed instructions by mnemonic, operand text, or immediate value with `search_instructions`, scoped to a procedure or address range. Ghidra instruction references now name the Cortex-M memory-mapped region they point into. [#17094](https://github.com/morluto/rea/pull/17094) [#17386](https://github.com/morluto/rea/pull/17386). Thanks @GeneralTony007, @hakarrr, @mvanhorn.
+- Identify Nim, Zig, Haskell (GHC), OCaml, and D toolchains in ELF, PE, and Mach-O images, including stripped ones, with `identify_native_toolchain`. Recover UniFFI objects, functions, and callback interfaces from a library's exports with `inspect_uniffi_library`, without calling them. [#16252](https://github.com/morluto/rea/pull/16252) [#17215](https://github.com/morluto/rea/pull/17215). Thanks @gensokyo-dev, @N0zoM1z0, @thehobbit85.
+- On Windows, `observe_native_ui` reads an app's UI Automation tree and captures windows with PrintWindow, and the read-only `sample_windows_process` reports memory, CPU, thread, handle, and module changes of a running process over time. [#17457](https://github.com/morluto/rea/pull/17457) [#17483](https://github.com/morluto/rea/pull/17483). Thanks @gensokyo-dev, @N0zoM1z0.
+- Rank CPU, byte-order, and load-base candidates for a raw firmware blob with `inspect_firmware_architecture_candidates`. Classify system-register, CSR, and port-I/O instructions in a function with `inspect_procedure_hardware_instructions`. [#14419](https://github.com/morluto/rea/pull/14419) [morluto/rea#4245](https://github.com/morluto/rea/issues/4245) [#14422](https://github.com/morluto/rea/pull/14422). Thanks @coygeek, @gensokyo-dev, @liziye627-design.
+- Find memory-mapped I/O accesses with `inspect_firmware_mmio`, which decodes ARM and Xtensa literal-pool loads and RISC-V, MIPS32, PowerPC, and ARM64 split-immediate addresses with one architecture vocabulary. Decode ARM A/R, Atmel AVR, and Motorola 68000 vector tables. [#14447](https://github.com/morluto/rea/pull/14447) [#15413](https://github.com/morluto/rea/pull/15413) [#16337](https://github.com/morluto/rea/pull/16337) [#15404](https://github.com/morluto/rea/pull/15404). Thanks @gensokyo-dev, @liziye627-design, @N0zoM1z0.
+- Inspect and extract MCUboot images and ESP32-family app and bootloader images, including signature blocks, which are reported but not verified. ESP8266 images are read when you name the chip. [#15414](https://github.com/morluto/rea/pull/15414) [#16662](https://github.com/morluto/rea/pull/16662). Thanks @Entrpi, @gensokyo-dev, @liziye627-design.
+- Inventory and extract .NET resource sets and resources embedded in assemblies, read WPF BAML with `inspect_baml`, recover protobuf descriptors from generated classes with `recover_protobuf_descriptors`, and list enums, enum arguments, and GUID literals with `inventory_managed_features`. Desktop inspection suggests these readers when it finds their inputs. [#17072](https://github.com/morluto/rea/pull/17072) [#17105](https://github.com/morluto/rea/pull/17105) [#17167](https://github.com/morluto/rea/pull/17167) [#17287](https://github.com/morluto/rea/pull/17287) [#17366](https://github.com/morluto/rea/pull/17366) [#17338](https://github.com/morluto/rea/pull/17338). Thanks @gensokyo-dev, @N0zoM1z0.
+- Inventory standalone Unix `ar` archives and extract their stored members. Inventory Android super image metadata, inspect SWF files and extract their embedded binary data, and stream ISO 9660 files whose extents are separated. [#15224](https://github.com/morluto/rea/pull/15224) [#15248](https://github.com/morluto/rea/pull/15248) [#14928](https://github.com/morluto/rea/pull/14928) [#15264](https://github.com/morluto/rea/pull/15264) [#15190](https://github.com/morluto/rea/pull/15190). Thanks @gensokyo-dev, @m4r1glen, @N0zoM1z0, @ShuaixinHuang, @vincentkoc.
+- Inspect Game Boy, Game Boy Color, and GBA ROM headers, PlayStation PS-X EXE headers, and MetaTrader EX4 and EX5 program headers and resources. Inventory precompiled Lua 5.1 to 5.4 chunks with one member per function prototype. [#16249](https://github.com/morluto/rea/pull/16249) [#16251](https://github.com/morluto/rea/pull/16251) [#16501](https://github.com/morluto/rea/pull/16501) [#18416](https://github.com/morluto/rea/pull/18416). Thanks @bot, @GeneralTony007, @hakarrr, @thehobbit85.
+- Inspect PyTorch checkpoints and pickle streams with `inspect_model_artifact` without unpickling. Every imported callable is listed with its offset. [#16257](https://github.com/morluto/rea/pull/16257). Thanks @thehobbit85.
+- Inventory Windows event log (EVTX) records offline with `inspect_evtx_archive`, and page past the first 20,000 records with `offset`. [#9186](https://github.com/morluto/rea/pull/9186) [#15636](https://github.com/morluto/rea/pull/15636) [morluto/rea#15612](https://github.com/morluto/rea/issues/15612). Thanks @2SinceJuly, @Plastic-time.
+- Resolve same-document OpenAPI path item references. Page retained procedure aliases. [#15966](https://github.com/morluto/rea/pull/15966) [#9325](https://github.com/morluto/rea/pull/9325). Thanks @chessing234, @gensokyo-dev, @ShuaixinHuang, @vincentkoc.
+- Register REA with Mistral Vibe CLI; Mistral Vibe 3.2.0 on Linux loaded the registration and listed REA's tools. Save `REA_WABT_BIN_DIRECTORY` with `rea config --set`, and build from source on FreeBSD without Turborepo. MCP `tools/list` entries name each tool's family in `_meta`. [#15278](https://github.com/morluto/rea/pull/15278) [morluto/rea#13136](https://github.com/morluto/rea/issues/13136) [#15727](https://github.com/morluto/rea/pull/15727) [morluto/rea#15658](https://github.com/morluto/rea/issues/15658) [#15247](https://github.com/morluto/rea/pull/15247) [morluto/rea#13139](https://github.com/morluto/rea/issues/13139) [#7154](https://github.com/morluto/rea/pull/7154) [morluto/rea#6870](https://github.com/morluto/rea/issues/6870). Thanks @2SinceJuly, @definitelynotchirag, @gensokyo-dev, @kirkchinese, @N0zoM1z0, @SomSamantray, @vincentkoc, @youheng-alan-liu.
+- Retained Evidence is reused rather than rebuilt: duplicate imports share snapshots, exact selections use ledger lookups, oversized JSON pages resume across requests, and one pass measures and serializes retained results. [#15186](https://github.com/morluto/rea/pull/15186) [#15189](https://github.com/morluto/rea/pull/15189) [#15193](https://github.com/morluto/rea/pull/15193) [#15219](https://github.com/morluto/rea/pull/15219) [#15221](https://github.com/morluto/rea/pull/15221) [#15210](https://github.com/morluto/rea/pull/15210) [#15749](https://github.com/morluto/rea/pull/15749) [#15752](https://github.com/morluto/rea/pull/15752) [#15747](https://github.com/morluto/rea/pull/15747) [#16933](https://github.com/morluto/rea/pull/16933) [#16844](https://github.com/morluto/rea/pull/16844). Thanks @CassieFox23, @ShuaixinHuang, @vincentkoc.
+- JavaScript fact views count, sort, and stream matches with less memory and reuse the sealed result. CLI and offline sessions load fewer modules at startup, and the shared `detail` description is shorter in every schema. [#15261](https://github.com/morluto/rea/pull/15261) [#15265](https://github.com/morluto/rea/pull/15265) [#15267](https://github.com/morluto/rea/pull/15267) [#16864](https://github.com/morluto/rea/pull/16864) [#15194](https://github.com/morluto/rea/pull/15194) [#15268](https://github.com/morluto/rea/pull/15268) [#15209](https://github.com/morluto/rea/pull/15209) [#16823](https://github.com/morluto/rea/pull/16823). Thanks @CassieFox23, @ShuaixinHuang, @thehobbit85, @vincentkoc.
+- Faster readers for asset catalogs, systemd journals, audit logs, N64 ROMs, PNG comparisons, source maps, tar PAX headers, small ZIP members, Go build info, and Markdown tables. [#14032](https://github.com/morluto/rea/pull/14032) [#15835](https://github.com/morluto/rea/pull/15835) [#15184](https://github.com/morluto/rea/pull/15184) [#15179](https://github.com/morluto/rea/pull/15179) [#11818](https://github.com/morluto/rea/pull/11818) [#15215](https://github.com/morluto/rea/pull/15215) [#15748](https://github.com/morluto/rea/pull/15748) [#18055](https://github.com/morluto/rea/pull/18055) [#15753](https://github.com/morluto/rea/pull/15753) [#15445](https://github.com/morluto/rea/pull/15445) [#16326](https://github.com/morluto/rea/pull/16326). Thanks @Afloat16, @ShuaixinHuang, @vincentkoc, @xu91102.
+
+### Fixes
+
+- More views page within their byte budget instead of overrunning it: GPU and PTX, pcap, qlog, Playwright traces, captures, GraphQL, protobuf, devicetree, Android JNI, batch decompilation, managed members, OpenAPI, WASM, Go and Rust binaries, binary layouts, artifact inventories, and `evidence-json`. Indexed batch and web bundle paging keep their position, and JSON paging no longer has to retain each page. [#15206](https://github.com/morluto/rea/pull/15206) [#15222](https://github.com/morluto/rea/pull/15222) [#15226](https://github.com/morluto/rea/pull/15226) [#15228](https://github.com/morluto/rea/pull/15228) [#15231](https://github.com/morluto/rea/pull/15231) [#15237](https://github.com/morluto/rea/pull/15237) [#15240](https://github.com/morluto/rea/pull/15240) [#15241](https://github.com/morluto/rea/pull/15241) [#15269](https://github.com/morluto/rea/pull/15269) [#15276](https://github.com/morluto/rea/pull/15276) [#15557](https://github.com/morluto/rea/pull/15557) [#15564](https://github.com/morluto/rea/pull/15564) [#15852](https://github.com/morluto/rea/pull/15852) [#15855](https://github.com/morluto/rea/pull/15855) [#17803](https://github.com/morluto/rea/pull/17803) [#17814](https://github.com/morluto/rea/pull/17814) [#18073](https://github.com/morluto/rea/pull/18073) [#18074](https://github.com/morluto/rea/pull/18074) [#18183](https://github.com/morluto/rea/pull/18183) [#18187](https://github.com/morluto/rea/pull/18187) [#17812](https://github.com/morluto/rea/pull/17812) [#15638](https://github.com/morluto/rea/pull/15638) [#17805](https://github.com/morluto/rea/pull/17805). Thanks @ShuaixinHuang, @ShuaixinHuang01, @vincentkoc, @xu91102.
+- Over-budget results stay bounded when their summary cannot be retained, and a refusal stays within budget when even the summary is too large. [#17807](https://github.com/morluto/rea/pull/17807) [#15591](https://github.com/morluto/rea/pull/15591). Thanks @ShuaixinHuang01.
+- Limit refusals state recovery from the measured requirement and report the limit only when the reader knows it, including pyc, VSIX, ZIP entry counts, guide files, PNG comparisons, JSON input, UEFI extraction, and devicetree. [#15407](https://github.com/morluto/rea/pull/15407) [#15447](https://github.com/morluto/rea/pull/15447) [#15685](https://github.com/morluto/rea/pull/15685) [morluto/rea#15647](https://github.com/morluto/rea/issues/15647) [#14386](https://github.com/morluto/rea/pull/14386) [#15634](https://github.com/morluto/rea/pull/15634) [morluto/rea#15608](https://github.com/morluto/rea/issues/15608) [#15568](https://github.com/morluto/rea/pull/15568) [#15217](https://github.com/morluto/rea/pull/15217) [#14949](https://github.com/morluto/rea/pull/14949) [#15434](https://github.com/morluto/rea/pull/15434) [#15443](https://github.com/morluto/rea/pull/15443) [#15183](https://github.com/morluto/rea/pull/15183) [#15256](https://github.com/morluto/rea/pull/15256). Thanks @liziye627-design, @Plastic-time, @ShuaixinHuang, @sx4im, @trism-prism, @vincentkoc, @WoWHellgarve-HolyDeeW.
+- Refusals name the next step: the matching argument set, missing files, malformed decimals, unrecognized leading bytes with working fallbacks, raw-binary loading, invalid Apktool 3 escapes, stale Windows native artifacts, jadx engine mismatches, Hopper version mismatches, unknown Hopper documents (`list_documents`), CDP fields that reject a WebSocket URL (`inspect_web_page`), unresolved xrefs names, which now point to data inventories, `cutter_command` recovery (`list_cutter_sessions`), and Windows private-root DACL inheritance. [#15435](https://github.com/morluto/rea/pull/15435) [#15527](https://github.com/morluto/rea/pull/15527) [#15532](https://github.com/morluto/rea/pull/15532) [#14123](https://github.com/morluto/rea/pull/14123) [#16354](https://github.com/morluto/rea/pull/16354) [#17385](https://github.com/morluto/rea/pull/17385) [#16508](https://github.com/morluto/rea/pull/16508) [#15533](https://github.com/morluto/rea/pull/15533) [#15530](https://github.com/morluto/rea/pull/15530) [#16741](https://github.com/morluto/rea/pull/16741) [#16901](https://github.com/morluto/rea/pull/16901) [morluto/rea#16842](https://github.com/morluto/rea/issues/16842) [#5275](https://github.com/morluto/rea/pull/5275) [#17130](https://github.com/morluto/rea/pull/17130) [#15880](https://github.com/morluto/rea/pull/15880) [#17127](https://github.com/morluto/rea/pull/17127) [#15796](https://github.com/morluto/rea/pull/15796) [#18182](https://github.com/morluto/rea/pull/18182). Thanks @1cbyc, @BeqaKs, @DeryFerd, @GeneralTony007, @gensokyo-dev, @gietabhi10, @hakarrr, @hasibdefault, @insisong, @liziye627-design, @N0zoM1z0, @ShuaixinHuang, @thehobbit85, @vincentkoc.
+- Ghidra explains Windows P0 edit limits, reports a project owned by another user as a configuration error, states the JVM heap in startup-timeout guidance, closes a rejected shared startup once, and uses host transport defaults for direct clients. [#15225](https://github.com/morluto/rea/pull/15225) [morluto/rea#15153](https://github.com/morluto/rea/issues/15153) [#18300](https://github.com/morluto/rea/pull/18300) [morluto/rea#18240](https://github.com/morluto/rea/issues/18240) [#18427](https://github.com/morluto/rea/pull/18427) [morluto/rea#18238](https://github.com/morluto/rea/issues/18238) [#15399](https://github.com/morluto/rea/pull/15399) [morluto/rea#15383](https://github.com/morluto/rea/issues/15383) [#6410](https://github.com/morluto/rea/pull/6410). Thanks @agnaylor, @Anurag-5ingh, @cstrikelonghorn, @gensokyo-dev, @N0zoM1z0, @sx4im, @vincentkoc.
+- Setup recognizes path-qualified `cmd.exe` and npm `rea.cmd` shims, owns bare `rea` only when PATH resolves to this package, honors OpenCode system and managed configuration, follows the registrations Copilot, Codex, and Kiro actually load, and owns REA scripts whose registered Node path is gone. [#15045](https://github.com/morluto/rea/pull/15045) [morluto/rea#15025](https://github.com/morluto/rea/issues/15025) [#15046](https://github.com/morluto/rea/pull/15046) [morluto/rea#15026](https://github.com/morluto/rea/issues/15026) [#15081](https://github.com/morluto/rea/pull/15081) [morluto/rea#15036](https://github.com/morluto/rea/issues/15036) [#15230](https://github.com/morluto/rea/pull/15230) [morluto/rea#15032](https://github.com/morluto/rea/issues/15032) [morluto/rea#15034](https://github.com/morluto/rea/issues/15034) [#15281](https://github.com/morluto/rea/pull/15281) [morluto/rea#15024](https://github.com/morluto/rea/issues/15024) [#15371](https://github.com/morluto/rea/pull/15371). Thanks @akshad-exe, @ambujone, @BeqaKs, @gensokyo-dev, @N0zoM1z0, @vincentkoc.
+- Setup and doctor offer Hopper only where its installer can run, omit package-runner cache shims, and doctor reports the configured WABT directory and where it was set. The update notice suggests `npx rea-agents@latest setup` under npx. Client configuration paths resolve for the target platform, and registrations are validated before printing. [#15249](https://github.com/morluto/rea/pull/15249) [#17237](https://github.com/morluto/rea/pull/17237) [morluto/rea#17236](https://github.com/morluto/rea/issues/17236) [#17241](https://github.com/morluto/rea/pull/17241) [#17297](https://github.com/morluto/rea/pull/17297) [morluto/rea#17292](https://github.com/morluto/rea/issues/17292) [#15635](https://github.com/morluto/rea/pull/15635) [morluto/rea#15614](https://github.com/morluto/rea/issues/15614) [#14449](https://github.com/morluto/rea/pull/14449) [#15633](https://github.com/morluto/rea/pull/15633) [#15059](https://github.com/morluto/rea/pull/15059) [morluto/rea#15027](https://github.com/morluto/rea/issues/15027) [#18189](https://github.com/morluto/rea/pull/18189) [morluto/rea#15658](https://github.com/morluto/rea/issues/15658) [#15251](https://github.com/morluto/rea/pull/15251) [#17850](https://github.com/morluto/rea/pull/17850) [#9279](https://github.com/morluto/rea/pull/9279). Thanks @2SinceJuly, @Aditya-kumar-yadav, @Afloat16, @liziye627-design, @Plastic-time, @ShuaixinHuang01, @vincentkoc, @youheng-alan-liu.
+- Windows server paths compare by native real path, batch paths accept all legal characters, update output drains after its progress display closes, and update reports Frida native module readiness. [#15044](https://github.com/morluto/rea/pull/15044) [morluto/rea#15028](https://github.com/morluto/rea/issues/15028) [#15128](https://github.com/morluto/rea/pull/15128) [4904619](https://github.com/morluto/rea/commit/490461938bd92cea88a8e17c48c7dde2a76f67cb) [#7216](https://github.com/morluto/rea/pull/7216) [morluto/rea#3556](https://github.com/morluto/rea/issues/3556). Thanks @Adolanium, @dakjdakd, @sx4im, @vincentkoc.
+- MCP serves the input rules agents need within every client's schema budget and before the first call, admits declared hosts on a loopback HTTP bind, and finishes in-flight stdio requests on stdin EOF. IDA MCP HTTP replies are bounded like stdio frames. [#15393](https://github.com/morluto/rea/pull/15393) [morluto/rea#15310](https://github.com/morluto/rea/issues/15310) [#15437](https://github.com/morluto/rea/pull/15437) [#15439](https://github.com/morluto/rea/pull/15439) [#17846](https://github.com/morluto/rea/pull/17846) [morluto/rea#17839](https://github.com/morluto/rea/issues/17839) [#15436](https://github.com/morluto/rea/pull/15436). Thanks @AayushPandey2, @vincentkoc.
+- The open target is declared, admitted, and advertised through one owner and is never overwritten by a snapshot or bundle. Duplicate unknown refusals include the current revision and `existing_unknown_id`, and `record_unknown` defaults its omitted guidance fields. [#15356](https://github.com/morluto/rea/pull/15356) [morluto/rea#15309](https://github.com/morluto/rea/issues/15309) [morluto/rea#15318](https://github.com/morluto/rea/issues/15318) [#15421](https://github.com/morluto/rea/pull/15421) [#15449](https://github.com/morluto/rea/pull/15449) [a25558c](https://github.com/morluto/rea/commit/a25558c24e47dd2ea316058436d339df6277f471) [#17121](https://github.com/morluto/rea/pull/17121) [#15814](https://github.com/morluto/rea/pull/15814). Thanks @BeqaKs, @vincentkoc.
+- Extraction refuses Windows console device names, `COM0` and `LPT0`, bare NUL segments, and names Windows cannot represent. ADB refuses device directories before pulling and validates the resolved launcher before starting apps. [#14972](https://github.com/morluto/rea/pull/14972) [#15220](https://github.com/morluto/rea/pull/15220) [#14971](https://github.com/morluto/rea/pull/14971) [#16216](https://github.com/morluto/rea/pull/16216) [morluto/rea#16208](https://github.com/morluto/rea/issues/16208) [#15246](https://github.com/morluto/rea/pull/15246) [#15433](https://github.com/morluto/rea/pull/15433) [#15420](https://github.com/morluto/rea/pull/15420). Thanks @Afloat16, @Plyxen, @Shelden-Hao, @sx4im, @vincentkoc, @WoWHellgarve-HolyDeeW.
+- Coverage stays unknown when bytes lie outside what a format declares: universal Mach-O and FAT slices, bFLT loader images, ASAR, XAR heaps, UnityFS, FIT, Android OTA, DTBO, and conflicting UBI volume tables. Comparisons distinguish content from containment changes and keep deep source chains. [#15536](https://github.com/morluto/rea/pull/15536) [morluto/rea#15534](https://github.com/morluto/rea/issues/15534) [#15802](https://github.com/morluto/rea/pull/15802) [#15981](https://github.com/morluto/rea/pull/15981) [morluto/rea#15859](https://github.com/morluto/rea/issues/15859) [#16589](https://github.com/morluto/rea/pull/16589) [morluto/rea#16588](https://github.com/morluto/rea/issues/16588) [#17780](https://github.com/morluto/rea/pull/17780) [morluto/rea#17773](https://github.com/morluto/rea/issues/17773) [#17720](https://github.com/morluto/rea/pull/17720) [morluto/rea#17718](https://github.com/morluto/rea/issues/17718) [#16674](https://github.com/morluto/rea/pull/16674) [morluto/rea#16230](https://github.com/morluto/rea/issues/16230) [#15113](https://github.com/morluto/rea/pull/15113) [#15182](https://github.com/morluto/rea/pull/15182) [a143031](https://github.com/morluto/rea/commit/a143031b8f5c22472e737bf05c35a6d0bc0167e0) [#15200](https://github.com/morluto/rea/pull/15200) [#15165](https://github.com/morluto/rea/pull/15165) [#15191](https://github.com/morluto/rea/pull/15191). Thanks @amyanger, @Anurag-5ingh, @gensokyo-dev, @N0zoM1z0, @ShuaixinHuang, @ShuaixinHuang01, @vincentkoc.
+- `ar` archives keep Microsoft, GNU, and llvm-lib long names, pre-epoch timestamps, absolute member paths, and COFF EC symbol tables. Tar and Debian inventories handle PAX owner names and deletions, binary extended attributes, long gzip comments, and the triggers file. [#15453](https://github.com/morluto/rea/pull/15453) [morluto/rea#15452](https://github.com/morluto/rea/issues/15452) [#15502](https://github.com/morluto/rea/pull/15502) [morluto/rea#15518](https://github.com/morluto/rea/issues/15518) [#16686](https://github.com/morluto/rea/pull/16686) [#15631](https://github.com/morluto/rea/pull/15631) [morluto/rea#15618](https://github.com/morluto/rea/issues/15618) [#16274](https://github.com/morluto/rea/pull/16274) [morluto/rea#16273](https://github.com/morluto/rea/issues/16273) [#16467](https://github.com/morluto/rea/pull/16467) [morluto/rea#15953](https://github.com/morluto/rea/issues/15953) [#15195](https://github.com/morluto/rea/pull/15195) [#15431](https://github.com/morluto/rea/pull/15431) [#16188](https://github.com/morluto/rea/pull/16188) [#17816](https://github.com/morluto/rea/pull/17816) [#15694](https://github.com/morluto/rea/pull/15694) [morluto/rea#15673](https://github.com/morluto/rea/issues/15673). Thanks @2SinceJuly, @Anurag-5ingh, @gensokyo-dev, @Halvanhelv, @N0zoM1z0, @Plastic-time, @rodricksz4h5, @ShuaixinHuang, @ShuaixinHuang01, @vincentkoc, @xu91102.
+- Texture and media readers check DDS payload extents for every fixed-size format, bound and embed GLB images correctly, read paletted KTX mip chains, and validate Ogg Opus headers, channel mappings, and comment pages. [#15208](https://github.com/morluto/rea/pull/15208) [#15706](https://github.com/morluto/rea/pull/15706) [morluto/rea#15674](https://github.com/morluto/rea/issues/15674) [#15731](https://github.com/morluto/rea/pull/15731) [#15207](https://github.com/morluto/rea/pull/15207) [#15654](https://github.com/morluto/rea/pull/15654) [morluto/rea#15649](https://github.com/morluto/rea/issues/15649) [#15181](https://github.com/morluto/rea/pull/15181) [#16000](https://github.com/morluto/rea/pull/16000) [morluto/rea#15999](https://github.com/morluto/rea/issues/15999) [#14975](https://github.com/morluto/rea/pull/14975) [#15972](https://github.com/morluto/rea/pull/15972) [#16009](https://github.com/morluto/rea/pull/16009) [morluto/rea#16008](https://github.com/morluto/rea/issues/16008) [#17725](https://github.com/morluto/rea/pull/17725). Thanks @gensokyo-dev, @N0zoM1z0, @Plastic-time, @ShuaixinHuang, @sx4im, @vincentkoc, @xu91102.
+- Firmware and filesystem readers handle little-endian ISO 9660 lengths and non-zero padding, MCUboot SHA-384 and SHA-512 key hashes, later devicetree versions and duplicate phandles, arm64 SRAM globals, decoded member sources, shared UEFI schemas, `expanded_bytes` for FIT images, and UBI probe memory. [#14801](https://github.com/morluto/rea/pull/14801) [morluto/rea#14800](https://github.com/morluto/rea/issues/14800) [#15020](https://github.com/morluto/rea/pull/15020) [morluto/rea#15019](https://github.com/morluto/rea/issues/15019) [#16715](https://github.com/morluto/rea/pull/16715) [morluto/rea#16713](https://github.com/morluto/rea/issues/16713) [#16721](https://github.com/morluto/rea/pull/16721) [morluto/rea#16719](https://github.com/morluto/rea/issues/16719) [#14136](https://github.com/morluto/rea/pull/14136) [morluto/rea#14134](https://github.com/morluto/rea/issues/14134) [#14119](https://github.com/morluto/rea/pull/14119) [morluto/rea#14118](https://github.com/morluto/rea/issues/14118) [#16918](https://github.com/morluto/rea/pull/16918) [morluto/rea#16909](https://github.com/morluto/rea/issues/16909) [#15211](https://github.com/morluto/rea/pull/15211) [#18372](https://github.com/morluto/rea/pull/18372) [#16517](https://github.com/morluto/rea/pull/16517) [#15168](https://github.com/morluto/rea/pull/15168). Thanks @gensokyo-dev, @N0zoM1z0, @ShuaixinHuang, @sx4im, @vincentkoc, @viniciusdsandrade, @virzak, @XiaoBinGan.
+- Format readers keep complete bFLT text and reject overlapping relocations, bind Nintendo DS file names to their tables, exclude NRO asset headers, retain Godot PCK patches and normalize their paths, report macOS package versions and hard links, recognize Docker foreign layers, and skip zero-filled EVTX slots. [#15160](https://github.com/morluto/rea/pull/15160) [#15188](https://github.com/morluto/rea/pull/15188) [#15178](https://github.com/morluto/rea/pull/15178) [#15192](https://github.com/morluto/rea/pull/15192) [#15185](https://github.com/morluto/rea/pull/15185) [#15180](https://github.com/morluto/rea/pull/15180) [#8810](https://github.com/morluto/rea/pull/8810) [#14860](https://github.com/morluto/rea/pull/14860) [#15157](https://github.com/morluto/rea/pull/15157) [morluto/rea#15154](https://github.com/morluto/rea/issues/15154) [#15676](https://github.com/morluto/rea/pull/15676) [morluto/rea#15665](https://github.com/morluto/rea/issues/15665) [#15621](https://github.com/morluto/rea/pull/15621) [morluto/rea#15611](https://github.com/morluto/rea/issues/15611). Thanks @highmachs, @Plastic-time, @ShuaixinHuang, @sx4im, @vincentkoc, @xu91102.
+- Readers handle unsigned glibc utmp timestamps, LabVIEW LIBN, RTSG, and PICC sections, Bun bytecode payloads and PE section lengths, POM encodings, non-model files, pickle extension codes, unmaterialized Git LFS pointers, default localized VSIX command titles, Mach-O chained fixups, unusable delay-import tables, and cancellation during PE alias expansion. [#16683](https://github.com/morluto/rea/pull/16683) [morluto/rea#16632](https://github.com/morluto/rea/issues/16632) [#17511](https://github.com/morluto/rea/pull/17511) [morluto/rea#17510](https://github.com/morluto/rea/issues/17510) [#16980](https://github.com/morluto/rea/pull/16980) [morluto/rea#16979](https://github.com/morluto/rea/issues/16979) [#16996](https://github.com/morluto/rea/pull/16996) [morluto/rea#16995](https://github.com/morluto/rea/issues/16995) [#15712](https://github.com/morluto/rea/pull/15712) [morluto/rea#15664](https://github.com/morluto/rea/issues/15664) [#15444](https://github.com/morluto/rea/pull/15444) [#18095](https://github.com/morluto/rea/pull/18095) [morluto/rea#18093](https://github.com/morluto/rea/issues/18093) [#18195](https://github.com/morluto/rea/pull/18195) [morluto/rea#15660](https://github.com/morluto/rea/issues/15660) [#18194](https://github.com/morluto/rea/pull/18194) [morluto/rea#15663](https://github.com/morluto/rea/issues/15663) [#15147](https://github.com/morluto/rea/pull/15147) [morluto/rea#15146](https://github.com/morluto/rea/issues/15146) [#15216](https://github.com/morluto/rea/pull/15216) [#9063](https://github.com/morluto/rea/pull/9063). Thanks @Afloat16, @Anurag-5ingh, @chordpli, @gensokyo-dev, @N0zoM1z0, @Plastic-time, @rodricksz4h5, @ShuaixinHuang, @ShuaixinHuang01, @vincentkoc.
+- JavaScript analysis recovers webpack array module tables, keeps import edges through cyclic aliases, names static-property callables, scopes event-listener rules to proven emitters, and respects Node HTTP path validation, and widens growing getters on unowned object literals. [#13829](https://github.com/morluto/rea/pull/13829) [#15279](https://github.com/morluto/rea/pull/15279) [#15295](https://github.com/morluto/rea/pull/15295) [morluto/rea#15292](https://github.com/morluto/rea/issues/15292) [#15297](https://github.com/morluto/rea/pull/15297) [#4656](https://github.com/morluto/rea/pull/4656) [#8663](https://github.com/morluto/rea/pull/8663) [#9508](https://github.com/morluto/rea/pull/9508) [#9540](https://github.com/morluto/rea/pull/9540) [#9684](https://github.com/morluto/rea/pull/9684) [#17672](https://github.com/morluto/rea/pull/17672). Thanks @1c0d3r, @faruheaisha, @gongfpp, @pedrocormann, @ShuaixinHuang, @thejesh23, @vincentkoc, @XiaoBinGan, @Xinglan233.
+- Frida recovers detached sessions and says why, Rizin reports a close during shutdown as owner-closed, IDA lists each xref source once, YARA resolves its command before copying the file, and denied process inspection is a typed cleanup failure. [#15357](https://github.com/morluto/rea/pull/15357) [#15440](https://github.com/morluto/rea/pull/15440) [#15441](https://github.com/morluto/rea/pull/15441) [#15386](https://github.com/morluto/rea/pull/15386) [#9261](https://github.com/morluto/rea/pull/9261) [morluto/rea#9198](https://github.com/morluto/rea/issues/9198) [#14450](https://github.com/morluto/rea/pull/14450) [morluto/rea#5237](https://github.com/morluto/rea/issues/5237) [morluto/rea#9182](https://github.com/morluto/rea/issues/9182). Thanks @lbchs5343, @liziye627-design, @newsdayads, @saariuslystoned, @sandivd, @vincentkoc.
+- Browser scenarios redact literal credentials unless retained, and saved captures compare without a CDP provider. Desktop inspection recognizes unpacked Electron apps, probes extensionless executables under `bin/` and `usr/bin/`, and installs packages for virtual dependencies. HTML analysis applies a base href only to the scripts after it. [#15347](https://github.com/morluto/rea/pull/15347) [#16756](https://github.com/morluto/rea/pull/16756) [#15571](https://github.com/morluto/rea/pull/15571) [#15632](https://github.com/morluto/rea/pull/15632) [morluto/rea#15615](https://github.com/morluto/rea/issues/15615) [#15779](https://github.com/morluto/rea/pull/15779) [morluto/rea#15682](https://github.com/morluto/rea/issues/15682) [#16349](https://github.com/morluto/rea/pull/16349) [#15675](https://github.com/morluto/rea/pull/15675) [morluto/rea#15666](https://github.com/morluto/rea/issues/15666) [#17789](https://github.com/morluto/rea/pull/17789) [morluto/rea#17782](https://github.com/morluto/rea/issues/17782). Thanks @Anurag-5ingh, @hari-107, @liziye627-design, @Plastic-time, @ShuaixinHuang, @sx4im, @vincentkoc.
+- The CLI honors index and open-ended output selectors, rejects non-integer indices, explains repeated array options, and accepts kebab-case flags on nine commands. Analysis settings and enhanced selectors refuse unknown operations and empty strings. [#15417](https://github.com/morluto/rea/pull/15417) [#15491](https://github.com/morluto/rea/pull/15491) [#16568](https://github.com/morluto/rea/pull/16568) [morluto/rea#16562](https://github.com/morluto/rea/issues/16562) [#18186](https://github.com/morluto/rea/pull/18186) [morluto/rea#15625](https://github.com/morluto/rea/issues/15625) [#15717](https://github.com/morluto/rea/pull/15717) [#15589](https://github.com/morluto/rea/pull/15589). Thanks @Afloat16, @BeqaKs, @gensokyo-dev, @HenryVantieghem, @Plastic-time, @ShuaixinHuang01, @sx4im, @xu91102.
+- Managed reconstruction refuses contradictory imports up front, Android DEX descriptor patterns are portable, function CFG entries keep their identity, audited `env` shebangs keep their arguments, dry-run tarball reads stop on cancellation, web script export and WASM comparison use shared Evidence inputs, analysis-view summaries resolve for retained managed Evidence, and GUID formatting checks all 16 bytes. [#15438](https://github.com/morluto/rea/pull/15438) [#15392](https://github.com/morluto/rea/pull/15392) [morluto/rea#15376](https://github.com/morluto/rea/issues/15376) [#14082](https://github.com/morluto/rea/pull/14082) [#14075](https://github.com/morluto/rea/pull/14075) [#15205](https://github.com/morluto/rea/pull/15205) [#15385](https://github.com/morluto/rea/pull/15385) [#17125](https://github.com/morluto/rea/pull/17125) [#18347](https://github.com/morluto/rea/pull/18347). Thanks @Afloat16, @Aryan9891, @BeqaKs, @nessus-glitch, @ShuaixinHuang, @sx4im, @vincentkoc.
+
+### ⚠ BREAKING CHANGES
+
+- Ghidra refuses an Xtensa ELF file unless its `.xtensa.info` declares PC-relative literals; absolute (LITBASE) literals, other values, or a missing section are refused. No setting restores the old behavior. [#16664](https://github.com/morluto/rea/pull/16664). Thanks @Entrpi.
+- `inspect_firmware_mmio` (CLI `inspect-firmware-mmio`, view kind `firmware-mmio`) replaces the unreleased `inspect_firmware_literal_pools` and `inspect_firmware_mmio_synthesis`. `isa` becomes `architecture`, `max_svd_nodes` becomes `max_svd_xml_nodes`, and `max_references` and `max_syntheses` are removed. [#16337](https://github.com/morluto/rea/pull/16337) [766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a). Thanks @gensokyo-dev.
+- On Windows, `extract_artifact` and other output-tree writers refuse a path segment ending in a dot or space. Select `occurrence_ids` that leave those members out, or extract on a non-Windows host. [#15653](https://github.com/morluto/rea/pull/15653) [morluto/rea#15613](https://github.com/morluto/rea/issues/15613). Thanks @Plastic-time.
+- `inspect_pe_imports`, `inspect_pe_resources`, and `inspect_deb_package` return the retained summary when complete Evidence exceeds the agent result budget and `detail` is omitted. Pass `detail: "complete"` (CLI `--detail complete`) or follow `delivery.next`. [#15687](https://github.com/morluto/rea/pull/15687) [morluto/rea#15619](https://github.com/morluto/rea/issues/15619) [#15432](https://github.com/morluto/rea/pull/15432). Thanks @Plastic-time.
+- When an omitted `detail` returns a retained summary, `structuredContent` is `{"summary": ..., "delivery": ...}`, the second text block is gone, and `_meta["rea/agent-budget-delivery"]` is no longer set. Read `structuredContent.summary` and `structuredContent.delivery`, or pass `detail` to get Evidence at the root. [#15396](https://github.com/morluto/rea/pull/15396).
+- `read_bytes` refuses `length` above 1,048,576. Read longer ranges in consecutive calls starting at the previous address plus `returned_bytes`. [#15583](https://github.com/morluto/rea/pull/15583).
+- `inspect_evtx_archive` results require `page`. `inspect_analysis_view` refuses Evidence saved before this change; re-run `inspect_evtx_archive` on the log. [#15636](https://github.com/morluto/rea/pull/15636) [morluto/rea#15612](https://github.com/morluto/rea/issues/15612).
+- Target failures no longer include `retry`; read `retry_class` (`backoff` is `same_call`, `after_change` is `change_first`, `none` is `never`). Some refusals now report `retryable: false`; follow their remediation before retrying. [#15450](https://github.com/morluto/rea/pull/15450) [#15372](https://github.com/morluto/rea/pull/15372).
+- Error codes follow the cause. A non-LabVIEW file is `unsupported_target`; a missing file for GPU, model, or Apktool readers is `invalid_request`; a missing retained Evidence reference is `invalid_request` with category `invalid_input`; artifact reader-limit refusals are `resource_constraint` instead of `partial`. [#15581](https://github.com/morluto/rea/pull/15581) [#15588](https://github.com/morluto/rea/pull/15588).
+- `inspect_analysis_view` refuses a view kind the parent has no projector for as `invalid_request` with a `view.kind` issue, and names `evidence-json`. [#15535](https://github.com/morluto/rea/pull/15535). Thanks @gensokyo-dev, @N0zoM1z0.
+- `extract_artifact` reports an unusable `output_root` as `invalid_request` with an issue at `output_root` before scanning. Extraction destination refusals no longer carry `recovery.kind` `inspect_input_contract`; read `remediation.action` and `details.issues`. [#15387](https://github.com/morluto/rea/pull/15387).
+- ADB listings report `page.next_offset` and `page.total` instead of partial coverage and a paging limitation. `get_call_graph` node `limitations` no longer repeat `relationship_coverage`. [#15620](https://github.com/morluto/rea/pull/15620) [#15582](https://github.com/morluto/rea/pull/15582).
+- `binary_session` Hopper `caller_state` can be `timed_out`; `cancelled` now means only explicit cancellation. `close_gdb_session` and `close_rizin_debug_session` `target_state` is one of `none_observed`, `detached`, `exited`, or `unknown`. [#15354](https://github.com/morluto/rea/pull/15354) [#15353](https://github.com/morluto/rea/pull/15353).
+- `inspect_managed_*` tools no longer reuse a path from an earlier call. Pass `path` on each call, or open the managed PE with `open_binary`. OCI layout Evidence reports an unknown subject; the selected path and layout digest are in `normalized_result.artifact`. [#15345](https://github.com/morluto/rea/pull/15345) [morluto/rea#15314](https://github.com/morluto/rea/issues/15314) [#15164](https://github.com/morluto/rea/pull/15164). Thanks @ShuaixinHuang, @vincentkoc.
+- `execute_rizin_command` accepts `asm_bits` of only 4, 8, 16, 32, or 64, the widths Rizin's architecture plugins declare. `asm_bits` was added after 7.0.0, so no released call changes. [#10005](https://github.com/morluto/rea/pull/10005). Thanks @Entrpi, @rea-bot.
+
+Full contribution record: [2849 commits and 2800 merged PRs](https://github.com/morluto/rea/blob/rea-agents-7.1.0/docs/releases/7.1.0.contributions.json).
+
+## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
+
+### Highlights
+
+- Large analyses stay usable in agent sessions. REA can return a compact answer and keep the complete Evidence available to page, including partial observations from failed calls.
+- Focused CLI commands and MCP sessions load less at startup. Native readers use bounded file reads, and JavaScript analysis reuses indexing work across passes.
+- Inspect more shipped software and acquired data offline, including macOS installers, Debian packages, VS Code extensions, OCI image layouts, console ROMs, and system audit logs.
+- Inspect firmware offline. Read Apple Image4 and Qualcomm MBN images, extract UBI volumes and Android DTBO blobs, and decode ARM M-profile and RISC-V interrupt vectors, ESP-IDF NVS partitions, and EDK2 UEFI variable stores.
+- Analyze more embedded CPU targets in Ghidra. Open raw 8051 images, set a load address for ARM M-profile firmware, and analyze RISC-V `ilp32f` ELF or supported MIPS32 `o32` images with missing section tables.
+- Use the official Hex-Rays IDA MCP headlessly or select Kuna to analyze x86-64 PE binaries.
+- Compare two release directories directly and see which members changed. Each complete tree gets a reproducible content digest.
+- Define Ghidra function signatures and data types in the analysis project. Long batches can decompile ahead, and an acknowledged read cancellation can leave the session open.
+- Automate recovery with structured target errors, retry hints, and the exact control to adjust when an analysis hits a configurable budget.
+- Set provider preferences once for the CLI and MCP. Doctor can find project-level registrations and read more clients' native configuration.
+
+### Changes
+
+- Resolve single-wildcard package exports and imports during static JavaScript analysis while retaining exact target identity, conditions and unresolved outcomes. [#2018](https://github.com/morluto/rea/pull/2018). Thanks @AWUQAQ.
+
+- Use the official Hex-Rays IDA MCP server via a headless stdio registration with `"protocol": "hexrays"`. REA opens a private database from the selected input and releases that lease when the session closes. The feature PR records real Linux x64 verification with x86-64 and AArch64 ELF fixtures. [#4813](https://github.com/morluto/rea/pull/4813). Thanks @kaoru0822-kitauji, @NaiJii.
+- Analyze x86-64 PE files with Kuna. A source-built engine can receive its selected `KUNA_SPECS` or `SLEIGHHOME` tree, whose identity is recorded for analysis reuse. [#15058](https://github.com/morluto/rea/pull/15058). Thanks @sharifhsn.
+- Open raw 8051 images in Ghidra, load ARM M-profile images at an explicit address, and analyze RISC-V `ilp32f` ELF with its derived calling convention. [#15057](https://github.com/morluto/rea/pull/15057) [#7951](https://github.com/morluto/rea/pull/7951) [#8401](https://github.com/morluto/rea/pull/8401) [morluto/rea#7477](https://github.com/morluto/rea/issues/7477). Thanks @Entrpi, @jgranie, @petrochen.
+- Set Ghidra function signatures and define structs, typedefs, and function-pointer members in REA's analysis project. Windows P0 remains read-only. [#14859](https://github.com/morluto/rea/pull/14859) [#14889](https://github.com/morluto/rea/pull/14889) [morluto/rea#14887](https://github.com/morluto/rea/issues/14887).
+- Inventory macOS flat installers, Debian packages, VS Code extensions, and OCI image layouts offline. VSIX inspection reports manifest and package identity, entry points, activation events, and native members. [#11377](https://github.com/morluto/rea/pull/11377) [#10689](https://github.com/morluto/rea/pull/10689) [#12469](https://github.com/morluto/rea/pull/12469) [#12470](https://github.com/morluto/rea/pull/12470). Thanks @mvanhorn.
+- Inventory and extract ISO 9660 disc images and stored or gzip-compressed tar archives. Inspect Zip64 archives with leading bytes and decode UnityFS LZMA blocks, keeping the member directory available when a block exceeds its decode budget. [#13290](https://github.com/morluto/rea/pull/13290) [#14245](https://github.com/morluto/rea/pull/14245) [morluto/rea#14177](https://github.com/morluto/rea/issues/14177) [#14105](https://github.com/morluto/rea/pull/14105) [#14699](https://github.com/morluto/rea/pull/14699) [morluto/rea#14176](https://github.com/morluto/rea/issues/14176). Thanks @Afloat16, @BeqaKs, @mvanhorn.
+- Set the default archive member budget for an MCP session with `artifact.member_count`. [#14650](https://github.com/morluto/rea/pull/14650).
+- Inspect and compare local directories by a versioned content digest, with exact stored names and symlink targets. Pass a path directly to `inspect_artifact` or use a path on either side of `compare_artifacts`. [#14270](https://github.com/morluto/rea/pull/14270) [morluto/rea#14159](https://github.com/morluto/rea/issues/14159).
+- Inspect Apple Image4 containers, Qualcomm MBN image headers and hash segments, and uClinux bFLT executables. Inventory and extract volumes from UBI images. [#14907](https://github.com/morluto/rea/pull/14907) [#14649](https://github.com/morluto/rea/pull/14649) [#14663](https://github.com/morluto/rea/pull/14663) [#13333](https://github.com/morluto/rea/pull/13333). Thanks @mvanhorn.
+- Decode ARM M-profile and RISC-V interrupt vector tables, read ESP-IDF NVS partitions, and inspect TianoCore EDK2 NVRAM variable stores alongside AMI NVAR stores. UEFI extraction now identifies the owning FFS file for extracted payloads. [#14421](https://github.com/morluto/rea/pull/14421) [#14436](https://github.com/morluto/rea/pull/14436) [#14701](https://github.com/morluto/rea/pull/14701) [morluto/rea#13229](https://github.com/morluto/rea/issues/13229) [465079c](https://github.com/morluto/rea/commit/465079cb41d9cb4a6aa992c6533b8e6d617db440). Thanks @BeqaKs, @fp2s92d5pd-bit, @gensokyo-dev, @liziye627-design.
+- Expand Android sparse images, inspect Android Verified Boot metadata, and inventory or extract devicetree blobs from DTBO partitions. [#13244](https://github.com/morluto/rea/pull/13244) [#13239](https://github.com/morluto/rea/pull/13239) [#14398](https://github.com/morluto/rea/pull/14398). Thanks @iamcipherdev, @mvanhorn, @saariuslystoned, @vincentkoc.
+- Inspect Nintendo 64 and Nintendo DS ROMs, Mega Drive and Genesis ROM headers, Nintendo Switch NSO and NRO executables, and LabVIEW RSRC containers with embedded VI trees. [#14911](https://github.com/morluto/rea/pull/14911) [#14664](https://github.com/morluto/rea/pull/14664) [#14895](https://github.com/morluto/rea/pull/14895) [#14655](https://github.com/morluto/rea/pull/14655) [#13337](https://github.com/morluto/rea/pull/13337). Thanks @Antruly, @mvanhorn.
+- Read Kubernetes audit logs, Linux auditd logs, systemd journal headers and object tables, and utmp, wtmp, and btmp login records from acquired files. Kubernetes inventory groups events by audit ID while preserving the stages actually recorded. [#14952](https://github.com/morluto/rea/pull/14952) [#12062](https://github.com/morluto/rea/pull/12062) [morluto/rea#11345](https://github.com/morluto/rea/issues/11345) [#10151](https://github.com/morluto/rea/pull/10151) [morluto/rea#10123](https://github.com/morluto/rea/issues/10123) [#11853](https://github.com/morluto/rea/pull/11853) [morluto/rea#11351](https://github.com/morluto/rea/issues/11351). Thanks @2SinceJuly, @jayykernel, @XiaoBinGan.
+- Inspect declared headers and regions in DDS, GLB, KTX, KTX2, Ogg Opus, RIFF/XMA2, Bink 2, and Vulkan pipeline caches. Scan a local file with installed YARA and caller-supplied rule files, with digests for the target and rules. [#14248](https://github.com/morluto/rea/pull/14248) [#14700](https://github.com/morluto/rea/pull/14700) [morluto/rea#14155](https://github.com/morluto/rea/issues/14155) [#14688](https://github.com/morluto/rea/pull/14688). Thanks @BeqaKs, @mvanhorn.
+- Read Mach-O function starts and data-in-code entries, PE overlays and x64 unwind ranges, and ELF exports in images without section headers. PE export rows include the stored RVA. [#14897](https://github.com/morluto/rea/pull/14897) [#13245](https://github.com/morluto/rea/pull/13245) [#14254](https://github.com/morluto/rea/pull/14254) [#9083](https://github.com/morluto/rea/pull/9083) [bf8448c](https://github.com/morluto/rea/commit/bf8448cdfc90c4c077f03b877cf09ea150509092). Thanks @Afloat16, @gensokyo-dev, @mvanhorn.
+- Read ELF note, dependency, debug-link, unwind, and kernel metadata through bounded file reads, making those inspections practical on larger images. [#13904](https://github.com/morluto/rea/pull/13904) [morluto/rea#13903](https://github.com/morluto/rea/issues/13903) [#13915](https://github.com/morluto/rea/pull/13915) [morluto/rea#13914](https://github.com/morluto/rea/issues/13914) [#13980](https://github.com/morluto/rea/pull/13980) [#13931](https://github.com/morluto/rea/pull/13931) [morluto/rea#13930](https://github.com/morluto/rea/issues/13930) [#13942](https://github.com/morluto/rea/pull/13942) [morluto/rea#13941](https://github.com/morluto/rea/issues/13941) [#13917](https://github.com/morluto/rea/pull/13917) [morluto/rea#13916](https://github.com/morluto/rea/issues/13916).
+- Inspect PE imports, resources, load config, and certificates through bounded file reads. [#13924](https://github.com/morluto/rea/pull/13924) [morluto/rea#13923](https://github.com/morluto/rea/issues/13923) [#13899](https://github.com/morluto/rea/pull/13899) [morluto/rea#13898](https://github.com/morluto/rea/issues/13898) [#13901](https://github.com/morluto/rea/pull/13901) [morluto/rea#13900](https://github.com/morluto/rea/issues/13900) [#13884](https://github.com/morluto/rea/pull/13884) [morluto/rea#13883](https://github.com/morluto/rea/issues/13883).
+- Load focused CLI commands on demand. MCP can serve compact output schemas from the build-recorded catalog and defer more startup work until the first tool call. [#13435](https://github.com/morluto/rea/pull/13435) [#13254](https://github.com/morluto/rea/pull/13254) [#14121](https://github.com/morluto/rea/pull/14121) [#13039](https://github.com/morluto/rea/pull/13039). Thanks @kaoru0822-kitauji.
+- Reuse completed JavaScript static work and share a lexical index across compatible passes. Browser source-map loading overlaps the next fetch with decoding while preserving request order, and Playwright trace parsing can skip unrequested values. [#14098](https://github.com/morluto/rea/pull/14098) [#14148](https://github.com/morluto/rea/pull/14148) [#14115](https://github.com/morluto/rea/pull/14115) [morluto/rea#14109](https://github.com/morluto/rea/issues/14109) [#13427](https://github.com/morluto/rea/pull/13427). Thanks @gensokyo-dev, @N0zoM1z0.
+- Recognize native Qt, SDL, wxWidgets, and GTK desktop releases. Desktop inspection prioritizes .NET application assemblies, counts deferred runtime facades, and offers a follow-up probe for Godot pack carriers. [#14264](https://github.com/morluto/rea/pull/14264) [morluto/rea#14173](https://github.com/morluto/rea/issues/14173).
+- Use `semantic_analysis: "structure-only"` for JavaScript application graphs when semantic effects are unnecessary. Expo Router analysis inventories route keys from `require.context`. [#14117](https://github.com/morluto/rea/pull/14117) [morluto/rea#14116](https://github.com/morluto/rea/issues/14116) [#10624](https://github.com/morluto/rea/pull/10624). Thanks @Davmunrey, @gensokyo-dev.
+- Compare web captures by retained Evidence ID without exporting complete observations first. API-surface views report header names without values, HAR inspection counts credential-named members, and web-bundle analysis groups the same finding across scripts. [#14671](https://github.com/morluto/rea/pull/14671) [#9504](https://github.com/morluto/rea/pull/9504) [morluto/rea#3592](https://github.com/morluto/rea/issues/3592) [#8708](https://github.com/morluto/rea/pull/8708) [#11354](https://github.com/morluto/rea/pull/11354). Thanks @2SinceJuly, @abhisheksharma001, @gensokyo-dev, @mshzy, @N0zoM1z0, @Y0UW1SH.
+- Use jadx-headless-mcp 0.8.0 for the Android bridge and mitmdump 12.3.1 for native mitmproxy capture decoding. [#7772](https://github.com/morluto/rea/pull/7772) [#8088](https://github.com/morluto/rea/pull/8088) [morluto/rea#8078](https://github.com/morluto/rea/issues/8078). Thanks @cainiao1992, @gensokyo-dev, @gyanu2507, @ristoxy.
+- Filter retained inventories by path glob or artifact kind and sort by size before paging. Filter native exports and ELF dependencies by prefix, and count or select retained JavaScript facts by value. [#14135](https://github.com/morluto/rea/pull/14135) [#14037](https://github.com/morluto/rea/pull/14037) [#14099](https://github.com/morluto/rea/pull/14099). Thanks @gensokyo-dev, @N0zoM1z0.
+- Page ADB package, process, directory, feature, and service discovery, Frida process lists, and named cross-references. Set `max_depth` and `max_nodes` for call graphs and call-path traces. [#13873](https://github.com/morluto/rea/pull/13873) [morluto/rea#13872](https://github.com/morluto/rea/issues/13872) [#13858](https://github.com/morluto/rea/pull/13858) [morluto/rea#13857](https://github.com/morluto/rea/issues/13857) [#13854](https://github.com/morluto/rea/pull/13854) [morluto/rea#13853](https://github.com/morluto/rea/issues/13853) [#13843](https://github.com/morluto/rea/pull/13843) [morluto/rea#13842](https://github.com/morluto/rea/issues/13842) [#13828](https://github.com/morluto/rea/pull/13828) [morluto/rea#13827](https://github.com/morluto/rea/issues/13827).
+- Search and page retained Evidence summaries and find records that directly reference a given Evidence ID. Native Evidence can record the selected provider, evaluated candidates, and the executable selected from an Apple bundle. [#9084](https://github.com/morluto/rea/pull/9084) [#11709](https://github.com/morluto/rea/pull/11709) [#9668](https://github.com/morluto/rea/pull/9668) [#12744](https://github.com/morluto/rea/pull/12744) [b8995f8](https://github.com/morluto/rea/commit/b8995f81489dda3e7f8be61317f366b7fabd97c7). Thanks @2SinceJuly, @Afloat16, @g1at, @gensokyo-dev, @vincentkoc, @xu91102.
+- Persist provider settings with `rea config` for use by both the CLI and MCP. Environment overrides still take precedence. Doctor and uninstall can discover project-scoped MCP registrations for supported clients. [#3023](https://github.com/morluto/rea/pull/3023) [morluto/rea#3016](https://github.com/morluto/rea/issues/3016) [#7283](https://github.com/morluto/rea/pull/7283) [morluto/rea#7181](https://github.com/morluto/rea/issues/7181). Thanks @HarsH-1877, @Jackzigen, @jonidimo, @Selene0623, @zigenhan-sketch.
+- Use `rea list-procedures` to produce a native procedure inventory for matching, and read terminal failures in a compact human-readable format. [#14241](https://github.com/morluto/rea/pull/14241) [morluto/rea#14185](https://github.com/morluto/rea/issues/14185) [#14355](https://github.com/morluto/rea/pull/14355) [morluto/rea#14348](https://github.com/morluto/rea/issues/14348).
+
+### Fixes
+
+- Report unknown Mach-O slice coverage when lipo and FAT metadata disagree, while retaining the observed slice ranges.
+
+- Ghidra keeps its session open when it acknowledges cancellation of an active read. Sessions can open private copies of the same checkpoint, and publication detects competing edits. Decompilation can reuse completed work, read ahead for batches, and inspect mapped code outside known functions. [#14857](https://github.com/morluto/rea/pull/14857) [#14856](https://github.com/morluto/rea/pull/14856) [#14843](https://github.com/morluto/rea/pull/14843) [morluto/rea#14826](https://github.com/morluto/rea/issues/14826) [#14898](https://github.com/morluto/rea/pull/14898) [morluto/rea#14836](https://github.com/morluto/rea/issues/14836) [#15072](https://github.com/morluto/rea/pull/15072). Thanks @ShuaixinHuang.
+- Recognize supported MIPS32 ELF files without section tables, point stripped Mach-O recovery to `LC_MAIN` when known, and list compatible installed JDKs in Ghidra doctor remediation. [#4532](https://github.com/morluto/rea/pull/4532) [morluto/rea#3155](https://github.com/morluto/rea/issues/3155) [#14423](https://github.com/morluto/rea/pull/14423) [#12966](https://github.com/morluto/rea/pull/12966) [#15099](https://github.com/morluto/rea/pull/15099). Thanks @akushonkamen, @AshritVerma, @bqw371, @CyberVerve07, @deepujain.
+- Read native MCP settings for VS Code Copilot, Devin projects, Amp workspaces, and Antigravity workspaces. Write Windsurf Cascade registrations to its native config. Respect Claude Code's managed MCP policy, Qwen Code's settings precedence, and Mastra Code's project registrations and disable flag. Preserve native Codex registration settings and honor Kiro's `KIRO_HOME` for user configuration. [#15056](https://github.com/morluto/rea/pull/15056) [23666ff](https://github.com/morluto/rea/commit/23666ff3ca2ad267dbb6b791e4466d9e961a20d8) [#15098](https://github.com/morluto/rea/pull/15098) [morluto/rea#15031](https://github.com/morluto/rea/issues/15031) [#15101](https://github.com/morluto/rea/pull/15101) [morluto/rea#15041](https://github.com/morluto/rea/issues/15041) [#15102](https://github.com/morluto/rea/pull/15102) [morluto/rea#15037](https://github.com/morluto/rea/issues/15037) [#15125](https://github.com/morluto/rea/pull/15125) [morluto/rea#15033](https://github.com/morluto/rea/issues/15033) [#15132](https://github.com/morluto/rea/pull/15132) [morluto/rea#15030](https://github.com/morluto/rea/issues/15030) [#15127](https://github.com/morluto/rea/pull/15127) [#15131](https://github.com/morluto/rea/pull/15131) [morluto/rea#15040](https://github.com/morluto/rea/issues/15040) [#15122](https://github.com/morluto/rea/pull/15122) [morluto/rea#15038](https://github.com/morluto/rea/issues/15038) [#15126](https://github.com/morluto/rea/pull/15126) [#15119](https://github.com/morluto/rea/pull/15119) [morluto/rea#15116](https://github.com/morluto/rea/issues/15116) [morluto/rea#15117](https://github.com/morluto/rea/issues/15117) [morluto/rea#15118](https://github.com/morluto/rea/issues/15118). Thanks @2SinceJuly, @Abotboot, @Iyanuoluwa007, @JayDev-27, @SomSamantray, @sx4im, @theshubh77.
+- Keep configured launchers usable after setup exits, recognize Aube's stable bin shim, validate the effective OpenCode project launcher, and check restored files before reporting a successful rollback. [#13185](https://github.com/morluto/rea/pull/13185) [morluto/rea#13176](https://github.com/morluto/rea/issues/13176) [#5311](https://github.com/morluto/rea/pull/5311) [#13538](https://github.com/morluto/rea/pull/13538) [#13491](https://github.com/morluto/rea/pull/13491). Thanks @PedroMglo, @yamz8.
+- Page MCP catalogs under the FastMCP SSE limit, rank discovery by matched search terms, suggest advertised tools on unknown calls, and reject stale sessions during initialization handovers. [#9142](https://github.com/morluto/rea/pull/9142) [morluto/rea#9093](https://github.com/morluto/rea/issues/9093) [#14584](https://github.com/morluto/rea/pull/14584) [morluto/rea#11707](https://github.com/morluto/rea/issues/11707) [#14305](https://github.com/morluto/rea/pull/14305) [#13195](https://github.com/morluto/rea/pull/13195). Thanks @Adolanium, @axet, @Plastic-time, @sx4im, @thejesh23, @vincentkoc.
+- Admit Android ZIP packages by their root manifest or DEX entries even without an `.apk` suffix, recover package identity from Apktool metadata, and allow filtering references from the unnamed package. [#14399](https://github.com/morluto/rea/pull/14399) [morluto/rea#14389](https://github.com/morluto/rea/issues/14389) [#14767](https://github.com/morluto/rea/pull/14767) [morluto/rea#14744](https://github.com/morluto/rea/issues/14744) [#14752](https://github.com/morluto/rea/pull/14752). Thanks @Anandumv, @saariuslystoned, @ShuaixinHuang, @vincentkoc.
+- Read Joliet images whose parent records describe the current directory, preserve non-UTF-8 tar and Debian PAX values, and keep ZIP inventories when one member uses an unsupported compression method. [#14817](https://github.com/morluto/rea/pull/14817) [#14923](https://github.com/morluto/rea/pull/14923) [#14958](https://github.com/morluto/rea/pull/14958) [#13026](https://github.com/morluto/rea/pull/13026) [morluto/rea#13022](https://github.com/morluto/rea/issues/13022). Thanks @cvas22, @Dev-next-gen, @Lew1sWong, @ShuaixinHuang.
+- Read VSIX manifest fields in their package namespace, retain metadata when the identity element is missing, and resolve the declared web extension entry point exactly. [#14851](https://github.com/morluto/rea/pull/14851) [#14941](https://github.com/morluto/rea/pull/14941) [#14862](https://github.com/morluto/rea/pull/14862). Thanks @ShuaixinHuang, @vincentkoc.
+- Report incomplete or unknown coverage when Android sparse, Android boot, ESP flash, U-Boot uImage, or wxapkg readers leave parts of the input unaccounted for. [#14883](https://github.com/morluto/rea/pull/14883) [#14370](https://github.com/morluto/rea/pull/14370) [morluto/rea#14369](https://github.com/morluto/rea/issues/14369) [#14285](https://github.com/morluto/rea/pull/14285) [morluto/rea#14284](https://github.com/morluto/rea/issues/14284) [#14896](https://github.com/morluto/rea/pull/14896) [morluto/rea#14893](https://github.com/morluto/rea/issues/14893) [#14922](https://github.com/morluto/rea/pull/14922) [morluto/rea#14921](https://github.com/morluto/rea/issues/14921). Thanks @Anurag-5ingh, @Plastic-time, @ShuaixinHuang.
+- Decode Intel HEX records across linear address boundaries and summarize RISC-V interrupt vectors from decoded jumps. Retain valid UEFI output through input finalization. [#15074](https://github.com/morluto/rea/pull/15074) [#15014](https://github.com/morluto/rea/pull/15014) [#14073](https://github.com/morluto/rea/pull/14073). Thanks @ShuaixinHuang.
+- Resolve Mach-O chained-bind names without folding in addends, preserve unresolved MIPS64 initializers, and keep Objective-C runtime ivar offsets unknown when Swift assigns them at load time. ELF version reads are bounded by mapped bytes, and SysV hash readers recognize eight-byte entries on 64-bit s390x and Alpha. [#14900](https://github.com/morluto/rea/pull/14900) [#15106](https://github.com/morluto/rea/pull/15106) [#15095](https://github.com/morluto/rea/pull/15095) [morluto/rea#15094](https://github.com/morluto/rea/issues/15094) [#13446](https://github.com/morluto/rea/pull/13446) [#14630](https://github.com/morluto/rea/pull/14630). Thanks @akshatgg, @Dev-next-gen, @gensokyo-dev, @Lew1sWong, @ShuaixinHuang.
+- Keep completed browser scenario Evidence when cleanup is unconfirmed, retain peer observations if one page attachment fails, and reject partial HTTP source-map responses. [#6381](https://github.com/morluto/rea/pull/6381) [morluto/rea#6166](https://github.com/morluto/rea/issues/6166) [#13841](https://github.com/morluto/rea/pull/13841) [#13236](https://github.com/morluto/rea/pull/13236) [#14786](https://github.com/morluto/rea/pull/14786). Thanks @cyanseek, @debavelaerel, @sx4im, @vincentkoc.
+- Trace Electron IPC channels written as exact JavaScript templates and preserve CommonJS exports through TypeScript wrappers. Recognize minified receiverless calls by their final callee. [#9538](https://github.com/morluto/rea/pull/9538) [#4784](https://github.com/morluto/rea/pull/4784) [#9095](https://github.com/morluto/rea/pull/9095) [morluto/rea#14388](https://github.com/morluto/rea/issues/14388). Thanks @2SinceJuly, @aadheel, @Adolanium, @Afloat16, @Antruly, @Anurag-5ingh, @aoli0919, @ashp15205, @benjaminkincses, @BeqaKs, @Davmunrey, @deepujain, @DeryFerd, @Dev-next-gen, @devreddy1015, @gensokyo-dev, @iamcipherdev, @jeromeskiii, @kaoru0822-kitauji, @Lew1sWong, @liziye627-design, @musaraza004, @mvanhorn, @N0zoM1z0, @pedrocormann, @Plastic-time, @RealThanhNguyxn, @rodricksz4h5, @saariuslystoned, @ShuaixinHuang, @sueun-dev, @sx4im, @vincentkoc, @WoWHellgarve-HolyDeeW, @XiaoBinGan, @xu91102, @YunzhouLi-hub.
+- Keep desktop state reads bound to the admitted capture and recover an acknowledged checkpoint after screenshot cancellation. Retain ownership of scratch files through reader cleanup. [#13418](https://github.com/morluto/rea/pull/13418) [#13390](https://github.com/morluto/rea/pull/13390) [#9775](https://github.com/morluto/rea/pull/9775). Thanks @xu91102.
+- The GitHub Actions example now installs the exact package version for this release. [#15144](https://github.com/morluto/rea/pull/15144).
+
+### ⚠ BREAKING CHANGES
+
+- On tools with a `detail` selector, omitting it can return a summary above the default 32 KiB delivery budget when REA can retain the complete result. Pass `detail: "complete"` (CLI `--detail complete`) for complete inline Evidence, or follow `delivery.next`. This includes native inventories, traces, xrefs, NuGet, and artifact extraction. Managed `type_names` also narrows member references and exported types. [#14252](https://github.com/morluto/rea/pull/14252) [morluto/rea#14172](https://github.com/morluto/rea/issues/14172) [morluto/rea#14180](https://github.com/morluto/rea/issues/14180) [#14328](https://github.com/morluto/rea/pull/14328) [morluto/rea#14295](https://github.com/morluto/rea/issues/14295) [59a7999](https://github.com/morluto/rea/commit/59a799931c13c9a8d89e490c20298882497d50d8) [#14599](https://github.com/morluto/rea/pull/14599) [#14789](https://github.com/morluto/rea/pull/14789) [981dd11](https://github.com/morluto/rea/commit/981dd11ec4cd8ea7d54840550a5214acf420eb38) [#14603](https://github.com/morluto/rea/pull/14603). Thanks @gensokyo-dev, @N0zoM1z0.
+- Browser page and execution captures can return retained summaries with omitted `detail`. Page their capture views, pass a retained capture reference to `compare_web_captures`, or request `detail: "complete"` for inline captures. [#14368](https://github.com/morluto/rea/pull/14368) [#14662](https://github.com/morluto/rea/pull/14662) [42ce0ea](https://github.com/morluto/rea/commit/42ce0ea2310e310d07794955cc254e8ced3446b7). Thanks @gensokyo-dev, @N0zoM1z0.
+- On the CLI, over-budget results without an explicit output path can write complete Evidence to REA's private cache. Use `--no-retain` or `REA_CLI_RETAINED_EVIDENCE_BYTES=0` to opt out. For over-budget failed operations, read `details.partial_observation_delivery` to retrieve the complete observation, or request complete detail. [#14610](https://github.com/morluto/rea/pull/14610) [morluto/rea#14594](https://github.com/morluto/rea/issues/14594) [#14607](https://github.com/morluto/rea/pull/14607) [morluto/rea#14595](https://github.com/morluto/rea/issues/14595) [#14693](https://github.com/morluto/rea/pull/14693) [morluto/rea#14618](https://github.com/morluto/rea/issues/14618). Thanks @Plastic-time, @vincentkoc.
+- Android package and class summaries replace declaration lists with counts. Page components with the `android` view's `components` facet and class members with the `android-class` view, or request complete detail. Android reference traces and Apktool resource decodes can also return retained summaries when detail is omitted. [#14697](https://github.com/morluto/rea/pull/14697) [e731ca7](https://github.com/morluto/rea/commit/e731ca7bbe4242ca76870f7beac160a420413dee) [5257f40](https://github.com/morluto/rea/commit/5257f40ffbaa655f0d5f6a6308bc566257ce5815) [3228011](https://github.com/morluto/rea/commit/32280113a72538b3663158dc0e3bfc9ac1875b72) [a16facb](https://github.com/morluto/rea/commit/a16facbd9f2b323f9bd575e251af6cba7b62e48f) [#9095 migration trailers](https://github.com/morluto/rea/pull/9095). Thanks @gensokyo-dev, @N0zoM1z0.
+- `search_android_classes` defaults to 256 matches and `inspect_elf_unwind_ranges` to 64 ranges. Follow `next_offset` or pass an explicit `limit`. Packet-field and sigrok discovery can return short pages at the record budget. Continue at `offset + returned` when `has_more` is true. [#13846](https://github.com/morluto/rea/pull/13846) [morluto/rea#13845](https://github.com/morluto/rea/issues/13845) [2b69ddd](https://github.com/morluto/rea/commit/2b69ddd368160556cfcc436c5e1c76130ab83738) [17eef93](https://github.com/morluto/rea/commit/17eef93a0a794e3bf943af0539be562959928133) [#14621](https://github.com/morluto/rea/pull/14621). Thanks @gensokyo-dev.
+- For UEFI inspection or extraction over MCP, pass `detail: "complete"` to get every volume, file, section, or extraction entry inline. The retained views page the full maps and manifests. [#13959](https://github.com/morluto/rea/pull/13959) [11ac37a](https://github.com/morluto/rea/commit/11ac37a42ffd9f4036d422f66a369302c7154a60) [#14019](https://github.com/morluto/rea/pull/14019) [e617a55](https://github.com/morluto/rea/commit/e617a55385daf3dea0243e340a8bf3c33232b42a) [#8134 migration trailers](https://github.com/morluto/rea/pull/8134). Thanks @Anurag-5ingh, @Axyl1410, @gensokyo-dev, @N0zoM1z0, @Plastic-time, @ShuaixinHuang, @vincentkoc, @XiaoBinGan, @xu91102.
+- For target failures, migrate from `details.format_failure` to `details.failure_kind` and read top-level `retry`. A malformed or truncated selected file now commonly reports `unsupported_target`. Use `failure_kind` to distinguish the two. Read `details.path` and `details.reason` for the selected file and its diagnosis. Handle `partial` for work that stopped at a result limit and `host_io_failed` for host I/O failures. CLI remediation names CLI commands and options. [#14247](https://github.com/morluto/rea/pull/14247) [#14416](https://github.com/morluto/rea/pull/14416) [#14289](https://github.com/morluto/rea/pull/14289) [#14281](https://github.com/morluto/rea/pull/14281) [#14277](https://github.com/morluto/rea/pull/14277) [#14268](https://github.com/morluto/rea/pull/14268) [#14265](https://github.com/morluto/rea/pull/14265) [#14225](https://github.com/morluto/rea/pull/14225) [#14224](https://github.com/morluto/rea/pull/14224). Thanks @akushonkamen, @Anurag-5ingh, @Axyl1410, @bqw371, @Entrpi, @gensokyo-dev, @jgranie, @N0zoM1z0, @Plastic-time, @ShuaixinHuang, @vincentkoc, @XiaoBinGan, @xu91102.
+- Treat a file that changed during a read as `artifact_changed` with `retry: "backoff"`. A failed admission identity check is non-retryable until the target is reopened. Use `details.integrity_check` to identify the failed check, and accept `target_integrity_mismatch` for declared checksum or digest mismatches. [b7f662b](https://github.com/morluto/rea/commit/b7f662bd1935378559d240f17b3ff5a8e81ef544).
+- A mismatched IL2CPP metadata and binary pair reports `input_conflict` with `details.inputs`. Malformed method definition tokens are target failures of the metadata file. Managed readers that stop on a recognized but unsupported signature report partial metadata and keep the managed classification. [#14272](https://github.com/morluto/rea/pull/14272) [#14230](https://github.com/morluto/rea/pull/14230).
+- Read parameter-budget failures from `details.limit` and `details.refusal`. Use the reported parameter, effective value, and `required_value` when present to retry. Fixed ceilings still require narrowing or another supported route. [#14625](https://github.com/morluto/rea/pull/14625).
+- Native readers expose per-call allowances for structure, export rows and text, PE directories, DWARF decompression, Rust dependency data and Wasm sections, and IL2CPP pointer indexing. Use `max_structure_bytes` for PE COFF long section names and Android APS2 packed relocations, `max_decoded_bytes` for the decoded devicetree budget, and `max_table_rows` for BEAM tables. Read the parameter named by `details.limit` where a client previously expected a fixed ceiling or old boundary name. [#14787](https://github.com/morluto/rea/pull/14787) [#14788](https://github.com/morluto/rea/pull/14788) [#14666](https://github.com/morluto/rea/pull/14666) [#14661](https://github.com/morluto/rea/pull/14661) [#14659](https://github.com/morluto/rea/pull/14659) [#14658](https://github.com/morluto/rea/pull/14658) [#14660](https://github.com/morluto/rea/pull/14660) [#14631](https://github.com/morluto/rea/pull/14631) [#14622](https://github.com/morluto/rea/pull/14622) [#14626](https://github.com/morluto/rea/pull/14626) [#14243](https://github.com/morluto/rea/pull/14243) [morluto/rea#14175](https://github.com/morluto/rea/issues/14175). Thanks @Plastic-time.
+- GPU inspection reports adjustable per-call limits for object size, work, report size, metadata, structure, and parser budgets. Read the binding parameter from `details.limit`. For AMDGPU results, accept `os_abi` and `abi` in target metadata and nullable `amd_pal_metadata`. PAL objects can report complete, partial, or unsupported coverage. [#14882](https://github.com/morluto/rea/pull/14882) [#14244](https://github.com/morluto/rea/pull/14244) [morluto/rea#14154](https://github.com/morluto/rea/issues/14154). Thanks @Plastic-time.
+- For SQLite and PCAP snapshots and TShark, Apktool, assetutil, signal, and pwntools output or input ceilings, handle `details.limit` for the reported `producer_limits` field when available. On packet and signal tools, `producer.output_bytes` supplies the session default when the call omits its output limit. For SQLite fixed column or reply ceilings, follow `details.refusal`. [#14624](https://github.com/morluto/rea/pull/14624) [#14648](https://github.com/morluto/rea/pull/14648) [#14627](https://github.com/morluto/rea/pull/14627) [#14280](https://github.com/morluto/rea/pull/14280) [#14208](https://github.com/morluto/rea/pull/14208).
+- Use `trace_limits` for Playwright archive allowances and the reported per-call controls for Flutter APKs, NTFS, Maven, and NuGet. To preserve the previous default input cutoff, pass 256 MiB explicitly to the SQLite, Go, and Rust inspectors, or 64 MiB to NuGet. [#14628](https://github.com/morluto/rea/pull/14628) [#14623](https://github.com/morluto/rea/pull/14623) [#14629](https://github.com/morluto/rea/pull/14629) [#14653](https://github.com/morluto/rea/pull/14653).
+- Re-inspect older inventory Evidence if `effective_limits` lacks the required Deno, wxapkg, tar, or ISO 9660 groups. Accept directory subjects with a `rea-directory-tree` digest, unknown subjects for incomplete walks, and symlink rows with `link_target`. [#14620](https://github.com/morluto/rea/pull/14620) [#13290](https://github.com/morluto/rea/pull/13290) [#14270](https://github.com/morluto/rea/pull/14270).
+- PE static readers now charge `max_file_bytes` against reads. Handle a spent read allowance as a capacity refusal, distinct from the fixed file-size ceiling. Import walks can continue past an undersized directory declaration to a null descriptor. PE resource inspection reports an unsupported optional-header magic as `unsupported_target`. [#14262](https://github.com/morluto/rea/pull/14262) [morluto/rea#14167](https://github.com/morluto/rea/issues/14167) [#14253](https://github.com/morluto/rea/pull/14253) [morluto/rea#14168](https://github.com/morluto/rea/issues/14168) [morluto/rea#14169](https://github.com/morluto/rea/issues/14169).
+- Select `arm64e` or `arm64e.x1` explicitly for universal Mach-O reads. Decode an incomplete FAT header, table, or selected slice as truncated, with the available and required extents when known. [#14881](https://github.com/morluto/rea/pull/14881) [morluto/rea#14880](https://github.com/morluto/rea/issues/14880) [#14233](https://github.com/morluto/rea/pull/14233). Thanks @Lew1sWong.
+- For ESP-IDF RISC-V images with supported flash overlays, update saved Ghidra selectors to use the ELF virtual address without the `.flash.text:` prefix. Recheck scripts that assume the old address space. Other executable section overlaps can be refused with the overlapping sections named. [#8464](https://github.com/morluto/rea/pull/8464) [morluto/rea#8461](https://github.com/morluto/rea/issues/8461). Thanks @Entrpi.
+- Read Ghidra session-scoped limitations from the linked health Evidence via `get_evidence_bundle`. For native references, accept addresses outside procedures with null classification and an unavailable body, and read named cross-reference resolution from `resolved_name` and `candidates`. [#14267](https://github.com/morluto/rea/pull/14267) [morluto/rea#14158](https://github.com/morluto/rea/issues/14158) [morluto/rea#14183](https://github.com/morluto/rea/issues/14183) [#14250](https://github.com/morluto/rea/pull/14250) [morluto/rea#14160](https://github.com/morluto/rea/issues/14160) [morluto/rea#14184](https://github.com/morluto/rea/issues/14184).
+- `execute_rizin_command` reports the observed tool name and version, with the executable path, digest, and version banner when available. Accept an unknown version if the probe cannot establish it. [#7487](https://github.com/morluto/rea/pull/7487). Thanks @Entrpi.
+- For audit-wide doctor JSON, read `checks` and accept `healthy` as the classification of a passing provider inspection. In release exposure results, get checks that cannot apply from `coverage.inapplicable_checks` instead of expecting `not_applicable` rows or counts. [#14251](https://github.com/morluto/rea/pull/14251) [morluto/rea#14166](https://github.com/morluto/rea/issues/14166) [morluto/rea#14200](https://github.com/morluto/rea/issues/14200) [#14240](https://github.com/morluto/rea/pull/14240) [morluto/rea#14163](https://github.com/morluto/rea/issues/14163).
+- Update desktop inspection decoders to accept the `native` family, `ui-framework` and `runtime-library` component categories, new probe operations, and the required `priority` and `deferred_probes` fields. [#14264](https://github.com/morluto/rea/pull/14264).
+- Expect devicetree coverage to be `partial` when supported inspection leaves properties undecoded. Use the reported gaps before relying on the decoded tree as complete. [#14966](https://github.com/morluto/rea/pull/14966) [morluto/rea#14965](https://github.com/morluto/rea/issues/14965). Thanks @XiaoBinGan.
+- Use the documented kebab-case CLI options, such as `--max-rows` and `--dry-run`. CamelCase spellings now fail argument validation. [#14204](https://github.com/morluto/rea/pull/14204).
+
+Full contribution record: [1900 commits and 1697 merged PRs](https://github.com/morluto/rea/blob/rea-agents-7.0.0/docs/releases/7.0.0.contributions.json).
+
+## [6.10.1](https://github.com/morluto/rea/compare/rea-agents-6.10.0...rea-agents-6.10.1) (2026-11-20)
+
+
+### Bug Fixes
+
+* **kuna:** use one constant for the serial job count ([#12735](https://github.com/morluto/rea/issues/12735)) ([3e3faf2](https://github.com/morluto/rea/commit/3e3faf2fc32dbadc96a45f51f4361eb64ce6ed32))
+
+## [6.10.0](https://github.com/morluto/rea/compare/rea-agents-6.9.0...rea-agents-6.10.0) (2026-11-20)
+
+### Highlights
+
+- Inspect and extract UEFI firmware volumes, files, and AMI NVRAM with three offline CLI and MCP tools. [#12342](https://github.com/morluto/rea/pull/12342). Thanks @bartman081523.
+- Inspect Android boot images and OTA payloads, NES 2.0 containers, and Maven, Gradle, and NuGet package metadata. [a88c0a5](https://github.com/morluto/rea/commit/a88c0a55544e16a710ddaad2feb5a2c6e7011f4e) [#9487](https://github.com/morluto/rea/pull/9487) [#11378](https://github.com/morluto/rea/pull/11378) [#10674](https://github.com/morluto/rea/pull/10674) [05be423](https://github.com/morluto/rea/commit/05be423acbdf3a56673bdbd3004e4b500c0f5217) [#10353](https://github.com/morluto/rea/pull/10353) [43b9fa8](https://github.com/morluto/rea/commit/43b9fa87fbbaa74224731a1fe3a8e67a2d336ae3) [#10351](https://github.com/morluto/rea/pull/10351) [#8144](https://github.com/morluto/rea/issues/8144). Thanks @Davmunrey, @gensokyo-dev, @jayykernel, @mvanhorn.
+- Evidence revision 2 gives file, process, debugger, and browser observations explicit subject identities. See the migration details below.
+- The verified Ghidra 12.2 lane opens recognized DOS COM files and supports more RISC-V, MIPS32, and PowerPC64 ELF targets. [#4811](https://github.com/morluto/rea/pull/4811) [#4487](https://github.com/morluto/rea/issues/4487) [#2362](https://github.com/morluto/rea/pull/2362) [#2338](https://github.com/morluto/rea/issues/2338) [#12517](https://github.com/morluto/rea/pull/12517) [#12085](https://github.com/morluto/rea/issues/12085). Thanks @abhay-2108, @AurelioB, @Davmunrey, @kaoru0822-kitauji, @Rinkia.
+
+### Changes
+
+- JavaScript semantic indexing uses fixed object shapes for nested evaluation contexts to reduce allocation overhead. [#9007](https://github.com/morluto/rea/pull/9007). Thanks @mshzy.
+- Inspect ELF dynamic dependencies and required symbol versions, resolve separate debug-file linkage, inspect DWARF compilation units offline, and decode FDO packaging and dlopen notes. [e9c72db](https://github.com/morluto/rea/commit/e9c72dbd1fa6b318cb3e455c92df064eed62333a) [#7868](https://github.com/morluto/rea/pull/7868) [54e3918](https://github.com/morluto/rea/commit/54e3918d1c09991970aadf8f0eb1ab6bcf6f83fb) [#9560](https://github.com/morluto/rea/pull/9560) [637e4cb](https://github.com/morluto/rea/commit/637e4cb60c99b1b17026855297cb03e299c3ba89) [#8523](https://github.com/morluto/rea/pull/8523) [#7237](https://github.com/morluto/rea/pull/7237) [#7235](https://github.com/morluto/rea/issues/7235). Thanks @AniketR10, @gensokyo-dev, @mvanhorn.
+- Read cargo-auditable dependencies from WebAssembly and export Go and Rust dependency Evidence as CycloneDX. [#5069](https://github.com/morluto/rea/pull/5069) [237b1ea](https://github.com/morluto/rea/commit/237b1ea5b39ea9fc5373aa08a9f54d25715c4873) [#8445](https://github.com/morluto/rea/pull/8445). Thanks @gensokyo-dev, @kaoru0822-kitauji, @mvanhorn, @yu0809.
+- Decode CPython 3.14 and 3.15 bytecode and use Kuna 1.1000. [1d08253](https://github.com/morluto/rea/commit/1d08253ff2cb68838b93cf9275000c39bf1f507a) [#10518](https://github.com/morluto/rea/pull/10518) [#12107](https://github.com/morluto/rea/pull/12107). Thanks @abhisheksharma001, @gensokyo-dev, @N0zoM1z0.
+- Managed member inspection retains `unresolved_definitions` and summarizes unresolved definition coordinates. Native inspection surfaces prototype instruction conflicts, resolves RISC-V initializer pointers, and identifies which Mach-O slices a signature covers. [#12462](https://github.com/morluto/rea/pull/12462) [#8161](https://github.com/morluto/rea/pull/8161) [#1244](https://github.com/morluto/rea/issues/1244) [#12109](https://github.com/morluto/rea/pull/12109) [#11620](https://github.com/morluto/rea/pull/11620). Thanks @akshad-exe, @N0zoM1z0, @ShuaixinHuang.
+- GDB and Rizin explain why stopped sessions reject commands and why a debugger stop or close could not finish. [#11652](https://github.com/morluto/rea/pull/11652) [#11517](https://github.com/morluto/rea/pull/11517) [#11185](https://github.com/morluto/rea/pull/11185).
+- Setup manages fx, Junie, Goose, and Kilo registrations, supports explicit MCP catalog profile selection, and flags a shared `enable: false` as a manual conflict. Compact MCP input schemas use a portable advertised dialect. [#10709](https://github.com/morluto/rea/pull/10709) [#9354](https://github.com/morluto/rea/pull/9354) [#11019](https://github.com/morluto/rea/pull/11019) [#10632](https://github.com/morluto/rea/pull/10632). Thanks @kaoru0822-kitauji.
+- Reader errors name failed integrity checks and enforced limits. Bridge refusals identify whether the request was sent, and recovery names the relevant control or the next operation for an oversized MCP result. [#11052](https://github.com/morluto/rea/pull/11052) [#11056](https://github.com/morluto/rea/pull/11056) [#11021](https://github.com/morluto/rea/pull/11021) [#11119](https://github.com/morluto/rea/pull/11119) [#11125](https://github.com/morluto/rea/pull/11125) [#11129](https://github.com/morluto/rea/pull/11129) [#11505](https://github.com/morluto/rea/pull/11505) [#11634](https://github.com/morluto/rea/pull/11634) [#11623](https://github.com/morluto/rea/pull/11623) [#11133](https://github.com/morluto/rea/pull/11133) [#11172](https://github.com/morluto/rea/pull/11172) [#11015](https://github.com/morluto/rea/pull/11015) [#11777](https://github.com/morluto/rea/pull/11777).
+
+### Fixes
+
+- Desktop Evidence retains dconf failures with empty stderr. APT inspection honors disabled deb822 stanzas, uses ASCII separators, preserves tokens and effective identities for one-line sources, and verifies single-stanza identities. Desktop application lookup honors hidden overrides and rejects malformed overrides or desktop group padding before masking IDs. [#10230](https://github.com/morluto/rea/pull/10230) [#10223](https://github.com/morluto/rea/issues/10223) [#12501](https://github.com/morluto/rea/pull/12501) [#12498](https://github.com/morluto/rea/issues/12498) [#12680](https://github.com/morluto/rea/pull/12680) [#12692](https://github.com/morluto/rea/pull/12692) [#12711](https://github.com/morluto/rea/pull/12711) [#12694](https://github.com/morluto/rea/issues/12694) [#12363](https://github.com/morluto/rea/pull/12363) [#12675](https://github.com/morluto/rea/pull/12675) [#12671](https://github.com/morluto/rea/issues/12671) [#12686](https://github.com/morluto/rea/pull/12686) [#12708](https://github.com/morluto/rea/pull/12708). Thanks @kaoru0822-kitauji, @Plastic-time, @ShuaixinHuang.
+- Windows shortcut inspection handles pre-epoch timestamps and validates LinkInfo offsets and fixed-size ExtraData blocks. Windows executable discovery uses PATH/PATHEXT, continues past malformed entries, and refuses unresolved objdump or Rizin commands. Headless IDA stdio bounds executable discovery, handles Windows launchers, and retains failed-launch cleanup for retry. [#10305](https://github.com/morluto/rea/pull/10305) [#10303](https://github.com/morluto/rea/issues/10303) [#12403](https://github.com/morluto/rea/pull/12403) [#10361](https://github.com/morluto/rea/pull/10361) [422cff0](https://github.com/morluto/rea/commit/422cff00ab989e5c5eecbcf50ebb65ca271c8b87) [#10891](https://github.com/morluto/rea/pull/10891) [998faa4](https://github.com/morluto/rea/commit/998faa41189c6924bdb42d18dc584ec5a8775d71) [#10739](https://github.com/morluto/rea/pull/10739). Thanks @kaoru0822-kitauji, @wunianze666-netizen.
+- Setup refresh preserves or repairs Hermes and Goose YAML aliases and merge-inherited settings, including inherited stdio transport. MCP records deferred schemas before protocol framing. [b138f52](https://github.com/morluto/rea/commit/b138f52e12fdda3942855232a2a5bb3ed50d0943) [#10430](https://github.com/morluto/rea/pull/10430) [#9351](https://github.com/morluto/rea/pull/9351). Thanks @kaoru0822-kitauji.
+- Finalization keeps cancellation as the primary error when appropriate, captures cancellation during recovered-value publication, and preserves the initial failure after close. Cleanup reports live resources independently of failed closes, retains composite provider clients for retry, and combines provider cleanup failures while retaining their causes. Artifact readers also retain member stream failures during shutdown. [2e1e659](https://github.com/morluto/rea/commit/2e1e6593f266b859d2f0fc858d51ed2f280b6849) [#10645](https://github.com/morluto/rea/pull/10645) [#12589](https://github.com/morluto/rea/pull/12589) [#12599](https://github.com/morluto/rea/pull/12599) [#12591](https://github.com/morluto/rea/issues/12591) [#12002](https://github.com/morluto/rea/pull/12002) [#12489](https://github.com/morluto/rea/pull/12489) [#12487](https://github.com/morluto/rea/issues/12487). Thanks @anant8140, @Plastic-time.
+- Browser capture admits relative Playwright trace paths through the CLI, validates large scenario reference lists, retains wide native numeric exclusions, reports capture-script semantic limits, keeps invalid CDP and Playwright response statuses unknown while preserving the trace’s reported status and error, bounds retained network-body verification memory, and speeds up script export conflict detection. [4822082](https://github.com/morluto/rea/commit/48220827c484ae0ecb82d3122ff74aa3e23859c8) [#10575](https://github.com/morluto/rea/pull/10575) [#10359](https://github.com/morluto/rea/pull/10359) [#10343](https://github.com/morluto/rea/pull/10343) [#10341](https://github.com/morluto/rea/issues/10341) [#11755](https://github.com/morluto/rea/pull/11755) [#11565](https://github.com/morluto/rea/issues/11565) [#12296](https://github.com/morluto/rea/pull/12296) [#12292](https://github.com/morluto/rea/issues/12292) [#12231](https://github.com/morluto/rea/pull/12231) [#12225](https://github.com/morluto/rea/pull/12225) [#12724](https://github.com/morluto/rea/pull/12724). Thanks @chessing234, @kaoru0822-kitauji, @ShuaixinHuang.
+- JavaScript analysis retains large async chunk collections, proven property presence at reads, shared array-iterator prototype effects, projected array dependencies, and lexical ordering across standalone blocks. It preserves uncertainty before initialization and after immutable pattern targets, and fixes V8 code-cache header handling. CommonJS wrapper redeclarations no longer invent application owners. Destructuring retains dependencies across const aliases, inactive defaults, and nested numeric properties. [#10362](https://github.com/morluto/rea/pull/10362) [#12477](https://github.com/morluto/rea/pull/12477) [#7559](https://github.com/morluto/rea/issues/7559) [#12493](https://github.com/morluto/rea/pull/12493) [#12490](https://github.com/morluto/rea/issues/12490) [#12519](https://github.com/morluto/rea/pull/12519) [#12558](https://github.com/morluto/rea/pull/12558) [#12701](https://github.com/morluto/rea/pull/12701) [#12682](https://github.com/morluto/rea/pull/12682) [#12673](https://github.com/morluto/rea/pull/12673) [#10279](https://github.com/morluto/rea/pull/10279) [#12084](https://github.com/morluto/rea/pull/12084) [#12513](https://github.com/morluto/rea/pull/12513) [#12613](https://github.com/morluto/rea/pull/12613) [#12595](https://github.com/morluto/rea/pull/12595). Thanks @coygeek, @kaoru0822-kitauji, @SII-YDD, @XiaoBinGan.
+- ELF readers preserve literal directories in origin expansion, decode 32-bit PRPSINFO values correctly, and retain readable build IDs beside compressed notes. They preserve GNU version slots and dynamic-string diagnostics and distinguish an exhausted string table from a capped scan. ELF admission validates dynamic table framing, section and zlib declarations, interpreter sizes, and dependency table extents, and preserves unwind budget facts. [#10215](https://github.com/morluto/rea/pull/10215) [#10189](https://github.com/morluto/rea/pull/10189) [#12674](https://github.com/morluto/rea/pull/12674) [#12685](https://github.com/morluto/rea/pull/12685) [#12678](https://github.com/morluto/rea/pull/12678) [#12693](https://github.com/morluto/rea/pull/12693) [#12445](https://github.com/morluto/rea/pull/12445) [#12193](https://github.com/morluto/rea/pull/12193) [#12113](https://github.com/morluto/rea/pull/12113) [#12344](https://github.com/morluto/rea/pull/12344) [#12308](https://github.com/morluto/rea/pull/12308). Thanks @kaoru0822-kitauji, @wunianze666-netizen, @XiaoBinGan.
+- PE readers reject out-of-file resource directories before applying the entry budget, validate certificate framing before capacity checks, and bound TLS and export reads to declared section content. GGUF readers reserve framing for fields following metadata values. UEFI extraction accepts the same `max_volumes` and `max_files` scan controls as inspection. [#10375](https://github.com/morluto/rea/pull/10375) [#12336](https://github.com/morluto/rea/pull/12336) [#12432](https://github.com/morluto/rea/pull/12432) [#12338](https://github.com/morluto/rea/pull/12338) [#12538](https://github.com/morluto/rea/pull/12538).
+- Gradle recognizes metadata via the root version marker, reports unfamiliar format versions, and preserves variant identity. Maven preserves qualified property keys and non-ASCII whitespace in POM version values, and matches declarations in the project namespace. NuGet handles OPC part-name equivalence and rejects invalid manifest relationship target modes. [#12488](https://github.com/morluto/rea/pull/12488) [#12648](https://github.com/morluto/rea/pull/12648) [#12677](https://github.com/morluto/rea/pull/12677) [#11860](https://github.com/morluto/rea/pull/11860) [#12672](https://github.com/morluto/rea/pull/12672) [#12691](https://github.com/morluto/rea/pull/12691) [#12684](https://github.com/morluto/rea/pull/12684) [#12714](https://github.com/morluto/rea/pull/12714). Thanks @ShuaixinHuang, @xu91102.
+- Android mapping inspection reports residual signatures without a mapping member. Boot and OTA readers validate boot headers, vendor ramdisk tables, and OTA manifest and signature extents before capacity checks. MIPS inspection identifies unsupported Android relocation declarations. Harmony inspection matches manifests at exact archive-root paths. Deno lockfile inspection retains valid specifiers alongside undecodable rows. [#12494](https://github.com/morluto/rea/pull/12494) [#12396](https://github.com/morluto/rea/pull/12396) [#12395](https://github.com/morluto/rea/pull/12395) [#12431](https://github.com/morluto/rea/pull/12431) [#12397](https://github.com/morluto/rea/pull/12397) [#12700](https://github.com/morluto/rea/pull/12700) [#12667](https://github.com/morluto/rea/pull/12667).
+
+- Mach-O parsing validates symbol extents before the hardening scan limit and maps high-backed segments in their declared virtual range. Hopper verifies the Mach-O profile signature before loader selection. ELF and Android OTA share exact-frame Zstandard decoding. [#12465](https://github.com/morluto/rea/pull/12465) [#12479](https://github.com/morluto/rea/pull/12479) [#12485](https://github.com/morluto/rea/pull/12485) [#12416](https://github.com/morluto/rea/pull/12416) [#12398](https://github.com/morluto/rea/issues/12398).
+- GPU inspection reports malformed containers as `invalid_format` and validates standalone PTX encoding during discovery. Core-note reads respect the recorded source range, and PyInstaller and Swift readers check entry framing and vtable bounds before applying capacity ceilings. [#10644](https://github.com/morluto/rea/pull/10644) [#12707](https://github.com/morluto/rea/pull/12707) [#12634](https://github.com/morluto/rea/pull/12634) [#12622](https://github.com/morluto/rea/pull/12622) [#12627](https://github.com/morluto/rea/pull/12627).
+- Go SBOM export retains local modules without Package URL namespaces. Managed inspection retains module identity when its name is unreadable. The reference-source importer preserves cancellation during policy-file cleanup, and process capture handles Darwin-helper exit without crashing the host. [#12293](https://github.com/morluto/rea/pull/12293) [#12441](https://github.com/morluto/rea/pull/12441) [#12323](https://github.com/morluto/rea/pull/12323) [#11714](https://github.com/morluto/rea/pull/11714). Thanks @IvenKooLab.
+- MCP doctor honors output choices on argument errors. Capture image readers validate PNG headers, and trace and keyed-archive errors expose the enforced parser limit. Sigrok catalog scans retain selected decoder rows only. The documentation site resolves authored links to their published routes. [#2693](https://github.com/morluto/rea/pull/2693) [#12310](https://github.com/morluto/rea/pull/12310) [#12335](https://github.com/morluto/rea/pull/12335) [#12324](https://github.com/morluto/rea/pull/12324) [#12284](https://github.com/morluto/rea/pull/12284) [#12453](https://github.com/morluto/rea/pull/12453). Thanks @jasonchen505.
+
+### ⚠ BREAKING CHANGES
+
+- Evidence records and hand-built bundles require `evidence_format: 2`. Recreate older observations, bundles, and snapshots with 6.10. Re-exporting old observations does not update their identities. Read `subject.identity` in place of `subject.digest`, `subject.format`, and `subject.architecture` (file identities use `sha256`). Every record has a subject, using an explicit unknown identity when appropriate. Identity, including an artifact's selection, participates in Evidence IDs. Recreate 6.7-era artifact summaries before using `compare_artifacts`. [#11416](https://github.com/morluto/rea/pull/11416) [#10861](https://github.com/morluto/rea/pull/10861).
+- Snapshots use `target: {kind, identity}` and a non-null `execution.subject: {identity, name, local_path}`. Binding errors use the same target shape. Universal Mach-O Evidence IDs include the selected slice. Live page tools and their views use a `{kind: "url", url, origin}` identity with credentials removed, null origin for opaque URLs, and null subject name and local path. Withheld or unreadable URLs retain an unknown identity. Recreate affected Evidence and snapshots. [#11551](https://github.com/morluto/rea/pull/11551) [PR 11559](https://github.com/morluto/rea/pull/11559/files).
+- Process captures require `manifest.root_process`. Their subject identity is `{kind: "process", pid, start_time, executable_sha256}` when observed, `{kind: "unknown", reason: "not-observed"}` when the start identity could not be read, and `{kind: "unknown", reason: "withheld-by-caller"}` when PID normalization is enabled. Accept `cleanup_outcome: "cleaned"` on quiesced settlements. Recreate saved process Evidence. Existing omission semantics still apply: `raw_data` is omitted when it equals `data`, and `residual_unknowns` is omitted when there are none. [#11568](https://github.com/morluto/rea/pull/11568) [#10481](https://github.com/morluto/rea/pull/10481) [#8032](https://github.com/morluto/rea/issues/8032) [#10956](https://github.com/morluto/rea/pull/10956). Thanks @gensokyo-dev, @N0zoM1z0, @Rinkia, @wunianze666-netizen.
+- Rizin command Evidence and GDB startup and console Evidence use `{kind: "session", session_kind, id, target}`. The session target identifies the initial launch file when REA can observe it. GDB accepts an optional executable. Without one, or when the file identity could not be observed, the target is unknown with reason `not-observed`. The binding describes the launch file only. The current inferior's identity requires a separate observation. Recreate debugger Evidence because its IDs change. [PR 11570](https://github.com/morluto/rea/pull/11570/files) [PR 11572](https://github.com/morluto/rea/pull/11572/files) [230db70](https://github.com/morluto/rea/commit/230db70fb473dd15928ae6c1a885f7e8a5507dae) [#11710](https://github.com/morluto/rea/pull/11710) [#11581](https://github.com/morluto/rea/issues/11581). Thanks @gensokyo-dev, @N0zoM1z0.
+- Ghidra and Hopper profiles replace hand-bumped markers with `analysis_profile.parameters.producer` containing `rea_version` and `sources_sha256`. Ghidra drops `bridge_sources_sha256` and version suffixes on selection values. Hopper drops `function_dossier_coverage`. Profiles and Evidence IDs change. Open the target and save a fresh snapshot. [#11320](https://github.com/morluto/rea/pull/11320).
+- Ghidra requires a supported 12.x build starting at 12.2 and a JDK within that build's declared range (25 or newer for the verified 12.2 build). For a DOS COM file accepted by ComLoader, read the reported `load_address` (now linear `0x100`). The BinaryLoader fallback still uses `1000:0100`. [#12081](https://github.com/morluto/rea/pull/12081) [#12086](https://github.com/morluto/rea/pull/12086).
+- IDA attached registrations must explicitly set `"protocol": "native"` and use the native plugin endpoint for an open GUI database. Migrate legacy 1.4 proxy registrations to that mode or to an ida-pro-mcp 2.x supervisor in headless mode. `procedure_callers` is removed from IDA profiles, and IDA assembly/instruction tools drop the `may_show_ui` annotation. [#10846](https://github.com/morluto/rea/pull/10846) [#11546](https://github.com/morluto/rea/pull/11546) [#10516](https://github.com/morluto/rea/issues/10516).
+- Use `rea mcp` or `rea --mcp` in place of `rea <command> --mcp`. Regenerate shell hooks with `rea completions <shell>` and update Markdown argument-diagnostic snapshots for the new rendering. Flag-shaped unknown MCP subcommands honor the selected output format. [7d502dd](https://github.com/morluto/rea/commit/7d502ddb0d8d80d0e16a80b0edc813f704e3ac31) [#11724](https://github.com/morluto/rea/pull/11724) [62014b5](https://github.com/morluto/rea/commit/62014b566d79c563933e32182c4e7515fd9a54e2) [#11742](https://github.com/morluto/rea/pull/11742) [#10583](https://github.com/morluto/rea/issues/10583) [#11654](https://github.com/morluto/rea/issues/11654). Thanks @gensokyo-dev, @N0zoM1z0.
+- MCP rejects `full` input and output schema profiles. Remove those settings or select `compact`. An unset `REA_MCP_OUTPUT_SCHEMA_PROFILE` now means `off`; set it to `compact` to receive `tools/list[].outputSchema`. MCP limit errors omit `details.limit.cli_flag`; the CLI still supplies its own flag when applicable. [#10693](https://github.com/morluto/rea/pull/10693) [#11413](https://github.com/morluto/rea/pull/11413).
+- Use absolute local paths in MCP calls to `inspect_pcap_capture`, `start_rizin_debug_session`, `start_gdb_session` (including `inferior_tty`), `load_frida_script`, and `instrument_with_frida`. CLI `--script-file` still accepts a relative path and records the resolved absolute `source_path`. [#11508](https://github.com/morluto/rea/pull/11508) [#11079](https://github.com/morluto/rea/issues/11079) [#11580](https://github.com/morluto/rea/pull/11580) [#11506](https://github.com/morluto/rea/issues/11506).
+- Native `rea analyze` rejects JavaScript-only options such as `--integrity-policy` with `invalid_request` naming the flag. Pass those options only for JavaScript targets. For `inspect-managed-members --detail summary`, rename `--evidence-bundle <path>` to `--evidence_output <path>` and read `.summary` and `.evidence_bundle` in stdout. Publication failures use the shared error shape. Composite CLI failures such as those from `compare-managed-members` can carry completed inputs as `details.argument_observations[]` entries with `{argument, observation}`. [PR 10808](https://github.com/morluto/rea/pull/10808/files) [PR 10845](https://github.com/morluto/rea/pull/10845/files) [PR 10961](https://github.com/morluto/rea/pull/10961/files).
+- For a missing, unreadable, or non-regular target-selected plist, decode `target_unavailable` with `details.path` and `reason` in place of `invalid_request` with input issues. Open a plist outside the current app bundle or resource root as a separate target. [#9754](https://github.com/morluto/rea/pull/9754) [#10798](https://github.com/morluto/rea/pull/10798). Thanks @Anandumv.
+- In Cutter JSON command output, integers beyond JavaScript's safe range are decimal strings. Parse them with a lossless integer type. Cutter's `output_truncated` and `document_generation` may be null. Treat truncation as unknown and list sessions again before choosing `expected_generation`. GDB MI decodes `\e` to ESC instead of rejecting the record. [#12457](https://github.com/morluto/rea/pull/12457) [#10726](https://github.com/morluto/rea/pull/10726).
+- ADB package output preserves whitespace in `version_name`. Decode `numeric_issues` and `coverage`; malformed `versionCode` and `user_id` declarations make coverage partial. For a malformed version token such as `45abc`, expect a `version_code` issue with reason `invalid_format`, an increased issue total, and a null version code unless a later valid declaration supplies it. [1adc3fa](https://github.com/morluto/rea/commit/1adc3fa5532c9ac96fe44620c051e943af45504c) [#10519](https://github.com/morluto/rea/pull/10519) [#7123](https://github.com/morluto/rea/issues/7123) [#7271](https://github.com/morluto/rea/issues/7271) [#7281](https://github.com/morluto/rea/issues/7281) [#7388](https://github.com/morluto/rea/issues/7388) [#7409](https://github.com/morluto/rea/issues/7409) [#7534](https://github.com/morluto/rea/issues/7534) [#7692](https://github.com/morluto/rea/issues/7692) [#8067](https://github.com/morluto/rea/issues/8067) [#8141](https://github.com/morluto/rea/issues/8141) [#8302](https://github.com/morluto/rea/issues/8302) [#9195](https://github.com/morluto/rea/issues/9195) [#10172](https://github.com/morluto/rea/issues/10172) [#10389](https://github.com/morluto/rea/issues/10389). Thanks @1052326311, @2SinceJuly, @carcraze, @coygeek, @deepakrakshit, @Eldergenix, @gensokyo-dev, @HeadmasterEggy, @Hiba-Malik, @kittimzhe, @mawahnnie, @N0zoM1z0, @Rinkia, @saariuslystoned, @ShuaixinHuang, @sx4im, @theo-73, @wunianze666-netizen.
+- Update coverage decoders for native initializers and kernel build configs to accept `partial` for observed but incomplete coverage and `unknown` when completeness could not be established. ELF unwind ranges use `partial` in place of `incomplete`, and capped model metadata arrays use `partial` in place of `preview`. [#11483](https://github.com/morluto/rea/pull/11483) [#11486](https://github.com/morluto/rea/pull/11486) [#11463](https://github.com/morluto/rea/pull/11463) [#11469](https://github.com/morluto/rea/pull/11469).
+- Managed member comparison uses tagged objects in `limitations[]`; read `code` and `side` in place of `limitation_reasons` or message prefixes. Recreate managed observations. Supply explicit nullable `assembly`, boolean `nesting_read`, and `signature_resolution` as `"type-names-v2"` or null. Null is only valid without examined members, references, call edges, or field accesses. The historical bare-name comparison mode is removed. Call edges and field accesses require `target_row_resolved`. [#11177](https://github.com/morluto/rea/pull/11177) [#10952](https://github.com/morluto/rea/pull/10952) [#11334](https://github.com/morluto/rea/pull/11334) [PR 10992](https://github.com/morluto/rea/pull/10992/files).
+- Recreate JavaScript and Electron captures missing runtime `scripts.parse_failed_total` or active Electron `parameters.resolved_paths`. Application analysis requires `statistics.skipped_javascript_files` and `summary.protocol_registrations`. Original-source and module-edge links require `source_index` and `declaration_index`. [#10958](https://github.com/morluto/rea/pull/10958) [#10990](https://github.com/morluto/rea/pull/10990).
+- Recreate browser captures using the current producers. Source-map items require `effective_url`, invalid maps require `response_identity`, and mapping rows require `source_index` and `declaration_index`. WebMCP declarations require `schema_property_names_coverage`. Storage results require `content_fingerprints`, `fingerprint_algorithm`, and `fingerprints_complete`; IndexedDB schema fingerprints require `projection_version: 2`. Link rows require `context_url` and `context_scope`. [PR 10991](https://github.com/morluto/rea/pull/10991/files) [PR 11002](https://github.com/morluto/rea/pull/11002/files).
+- Browser page inspections require accessibility states, script `frame_id`, and worker `opener_target_id` and `parent_frame_id`. Web-bundle captures require `capture.target_origin`. Scenario network rows with a null redirect predecessor require `redirected_from_transaction_state`. In page network requests, include `redirects: []` when there are no redirects. DOM snapshots require `node_value_length_unit`, and redirect timeline rows require `redirect_response`. Recreate captures before comparing them, including inline inspections. Re-import reference sources so every `exclusions[]` row carries `entry_kind`, using the explicit unknown kind where applicable. [#11344](https://github.com/morluto/rea/pull/11344) [PR 11014](https://github.com/morluto/rea/pull/11014/files) [PR 10897](https://github.com/morluto/rea/pull/10897/files).
+- Recreate PCAP Evidence with `dns_queries[].query_labels_hex` and explicit tshark/capinfos identity fields. Recreate desktop state Evidence with `effective_view_policy.sqlite_view_bytes`, SQLite Evidence with `worker_timeout_ms`, and Dart AOT Evidence with `string_pool.policy`. [PR 10879](https://github.com/morluto/rea/pull/10879/files) [PR 10886](https://github.com/morluto/rea/pull/10886/files).
+- Recreate Android packages, component views, and reference observations with component declaration facets, `target_definition`, and `direct_invokes_coverage`. Declaration coverage and counts drop `unknown`; manifest views declare `facet: "manifest"`. JNI failures with kind `integrity` require `integrity_check`. [#11624](https://github.com/morluto/rea/pull/11624) [PR 10904](https://github.com/morluto/rea/pull/10904/files).
+- Recreate native Evidence for Mach-O encryption, malformed slice causes, import facts and symbol `runtime_name`; ELF import/export encoding and export visibility; value-flow `limits`; load-image permissions and relocation symbols; Swift `type_reference_kind`; and GPU `amd_target_metadata`. Update strict readers for removed legacy values such as unknown ELF export visibility and `modinfo_field_exceeds_limit`. [PR 10946](https://github.com/morluto/rea/pull/10946/files).
+- Recreate inventory Evidence missing ESP `format_metadata.flash_dump`, PE signer observations missing `unsigned_attribute_oids`, and firmware inspection or extraction results missing `analysis_timeout_ms`. [#11595](https://github.com/morluto/rea/pull/11595).
+
+Full contribution record: [1589 commits and 1383 merged PRs](https://github.com/morluto/rea/blob/rea-agents-6.10.0/docs/releases/6.10.0.contributions.json).
+
+## [6.9.0](https://github.com/morluto/rea/compare/rea-agents-6.8.0...rea-agents-6.9.0) (2026-11-11)
+
+### Highlights
+
+- Build and test desktop tasks from recorded application state, including downloaded Linux apps, reusable build computers and multiple tasks per capture.
+- Inspect more shipped artifacts offline: standalone application bundles, embedded firmware, NTFS acquisitions, API contracts and V8 code-cache containers.
+- Keep native and runtime investigations grounded in retained Evidence, with paged results, explicit coverage and recoverable resource limits.
+
+### Changes
+
+- Analyze targets and create private runtimes on fixed local ReFS volumes as well as NTFS, preserving persistent ACL, file identity, snapshot and cleanup checks. [#10086](https://github.com/morluto/rea/pull/10086). Thanks @QianNangong.
+- Capture, export and witness desktop tasks inside a build computer; keep an agentenv computer available through MCP and prepare a build host from one command. [#8954](https://github.com/morluto/rea/pull/8954), [#9041](https://github.com/morluto/rea/pull/9041), [#9045](https://github.com/morluto/rea/pull/9045), [#9049](https://github.com/morluto/rea/pull/9049), [#9199](https://github.com/morluto/rea/pull/9199). Thanks @earakely-scale.
+- Install desktop apps from SHA-256-pinned AppImages or upstream archives, retain selected package dependencies, and isolate explicitly declared build secrets. [#9215](https://github.com/morluto/rea/pull/9215), [#9112](https://github.com/morluto/rea/pull/9112), [#9225](https://github.com/morluto/rea/pull/9225). Thanks @earakely-scale.
+- Choose seed/end checkpoints, open seed documents at launch, build several tasks from one capture, and evaluate unreadable app state through headless checks or a screen judge. [#9037](https://github.com/morluto/rea/pull/9037), [#9054](https://github.com/morluto/rea/pull/9054), [#9216](https://github.com/morluto/rea/pull/9216), [#9217](https://github.com/morluto/rea/pull/9217), [issue morluto/rea#9676](https://github.com/morluto/rea/issues/9676). Thanks @earakely-scale.
+- Read gzip and XML desktop documents and draft assertions for nested fields, attribute text, child text and member counts. [#9050](https://github.com/morluto/rea/pull/9050), [#9111](https://github.com/morluto/rea/pull/9111), [#9114](https://github.com/morluto/rea/pull/9114), [#9132](https://github.com/morluto/rea/pull/9132), [#9185](https://github.com/morluto/rea/pull/9185). Thanks @earakely-scale.
+- Inventory and extract .NET single-file, Bun standalone and Deno compile executables, with caller-selected entries and output destinations. [#3787](https://github.com/morluto/rea/pull/3787), [#4031](https://github.com/morluto/rea/pull/4031), [#6998](https://github.com/morluto/rea/pull/6998), [#8527](https://github.com/morluto/rea/pull/8527), [issue morluto/rea#2352](https://github.com/morluto/rea/issues/2352), [issue morluto/rea#3490](https://github.com/morluto/rea/issues/3490). Thanks @gensokyo-dev, @jsk1004ha, @matbrgz, @mvanhorn, @Rinkia, @Zhong-fan.
+- Read UnityFS bundles, Godot 3 PCK archives, WeChat mini-program packages, Zstandard ZIP members and classic iNES regions. [#7699](https://github.com/morluto/rea/pull/7699), [#7781](https://github.com/morluto/rea/pull/7781), [#8148](https://github.com/morluto/rea/pull/8148), [#7780](https://github.com/morluto/rea/pull/7780), [#2816](https://github.com/morluto/rea/pull/2816). Thanks @blankym, @gensokyo-dev, @ShuaixinHuang, @XiaoBinGan, @Zhong-fan.
+- Inspect and extract Intel HEX, Motorola S-record, U-Boot uImage/FIT, ESP flash, UF2 and DfuSe firmware regions while retaining their container declarations. [#7136](https://github.com/morluto/rea/pull/7136), [#7234](https://github.com/morluto/rea/pull/7234), [#7771](https://github.com/morluto/rea/pull/7771), [#7498](https://github.com/morluto/rea/pull/7498), [#8228](https://github.com/morluto/rea/pull/8228), [#8230](https://github.com/morluto/rea/pull/8230). Thanks @555aaditya, @Entrpi, @gensokyo-dev, @iamcipherdev.
+- Inventory offline NTFS MFT records and paired USN journal acquisitions; retain source names, journal-version coverage and verified extension-attribute ownership. [#9911](https://github.com/morluto/rea/pull/9911), [#9914](https://github.com/morluto/rea/pull/9914), [#9957](https://github.com/morluto/rea/pull/9957), [#10006](https://github.com/morluto/rea/pull/10006), [issue morluto/rea#9867](https://github.com/morluto/rea/issues/9867). Thanks @2SinceJuly, @gensokyo-dev, @jayykernel, @N0zoM1z0.
+- Inspect V8 code-cache headers and retained byte patterns without executing the cache; report Electron cachedData boundaries and custom URL protocol registrations. [#8993](https://github.com/morluto/rea/pull/8993), [#9501](https://github.com/morluto/rea/pull/9501), [#2978](https://github.com/morluto/rea/pull/2978). Thanks @2SinceJuly, @gensokyo-dev, @UnknownHacker1, @XiaoBinGan.
+- Inventory local OpenAPI operations and GraphQL SDL fields/references; compare static JavaScript endpoints with HAR observations. [#9104](https://github.com/morluto/rea/pull/9104), [#9140](https://github.com/morluto/rea/pull/9140), [#9090](https://github.com/morluto/rea/pull/9090), [issue morluto/rea#3591](https://github.com/morluto/rea/issues/3591). Thanks @gensokyo-dev, @Y0UW1SH.
+- Import saved Playwright v10 trace Evidence, page scenario summaries, reuse saved response values across steps, and validate browser scenarios offline. [#9127](https://github.com/morluto/rea/pull/9127), [#7120](https://github.com/morluto/rea/pull/7120), [#7267](https://github.com/morluto/rea/pull/7267), [#7343](https://github.com/morluto/rea/pull/7343), [issue morluto/rea#5488](https://github.com/morluto/rea/issues/5488), [issue morluto/rea#6167](https://github.com/morluto/rea/issues/6167). Thanks @debavelaerel, @earakely-scale, @gensokyo-dev, @jayykernel, @kaoru0822-kitauji, @z2Ace0107.
+- Replay captured environment writes, including variable member sets, sorted creates, references, toggles and subsequent reads that explain the resulting state. [#7260](https://github.com/morluto/rea/pull/7260), [#7274](https://github.com/morluto/rea/pull/7274), [#7332](https://github.com/morluto/rea/pull/7332), [#7539](https://github.com/morluto/rea/pull/7539), [#7600](https://github.com/morluto/rea/pull/7600). Thanks @earakely-scale.
+- Apply selected R8 mappings, inspect Android manifest component declarations, link static JNI candidates and trace callers of external DEX methods. [#7456](https://github.com/morluto/rea/pull/7456), [#7379](https://github.com/morluto/rea/pull/7379), [#7472](https://github.com/morluto/rea/pull/7472), [#8154](https://github.com/morluto/rea/pull/8154), [issue morluto/rea#4448](https://github.com/morluto/rea/issues/4448), [issue morluto/rea#6329](https://github.com/morluto/rea/issues/6329), [issue morluto/rea#6403](https://github.com/morluto/rea/issues/6403), [issue morluto/rea#7811](https://github.com/morluto/rea/issues/7811). Thanks @555aaditya, @coygeek, @gensokyo-dev, @harshjohiya, @jayykernel, @Rinkia, @xu91102.
+- Expose managed field defaults, project retained member views, suggest Unity managed members and retain IL2CPP v108 header/string Evidence. [#8015](https://github.com/morluto/rea/pull/8015), [#7968](https://github.com/morluto/rea/pull/7968), [#5511](https://github.com/morluto/rea/pull/5511), [#9925](https://github.com/morluto/rea/pull/9925), [issue morluto/rea#7282](https://github.com/morluto/rea/issues/7282). Thanks @379061296, @8rulerstar, @dhruvac29, @Entrpi, @gensokyo-dev, @Henglie, @kaoru0822-kitauji, @ShuaixinHuang, @XiaoBinGan, @xu91102.
+- Report ELF/PE/Mach-O hardening, per-slice Mach-O encryption, initializer/finalizer functions and ELF function ranges recovered from unwind tables. [#8524](https://github.com/morluto/rea/pull/8524), [#5359](https://github.com/morluto/rea/pull/5359), [#9574](https://github.com/morluto/rea/pull/9574), [#9585](https://github.com/morluto/rea/pull/9585), [issue morluto/rea#4306](https://github.com/morluto/rea/issues/4306). Thanks @chordpli, @coygeek, @gensokyo-dev, @mvanhorn.
+- Read Linux core-dump process/mapping notes, kernel version/configuration data and Android ELF identity notes; join Apple IPS images to admitted Mach-O slices. [#8830](https://github.com/morluto/rea/pull/8830), [#9573](https://github.com/morluto/rea/pull/9573), [#9502](https://github.com/morluto/rea/pull/9502), [#9570](https://github.com/morluto/rea/pull/9570). Thanks @2SinceJuly, @mvanhorn, @rishikeshgowdakk, @saariuslystoned.
+- Open native extension/framework/XPC/plugin bundles, retain LLDB source coordinates and recover bounded Go string literals from pointer/length headers. [#8117](https://github.com/morluto/rea/pull/8117), [#2800](https://github.com/morluto/rea/pull/2800), [#9206](https://github.com/morluto/rea/pull/9206). Thanks @kaoru0822-kitauji, @matbrgz, @saariuslystoned.
+- Reuse Ghidra projects through verified copies and checkpoint owned Programs across sessions; add Windows P0 DOS MZ and RISC-V ilp32 admission. [#7236](https://github.com/morluto/rea/pull/7236), [#9236](https://github.com/morluto/rea/pull/9236), [#7144](https://github.com/morluto/rea/pull/7144), [#8229](https://github.com/morluto/rea/pull/8229), [issue morluto/rea#1048](https://github.com/morluto/rea/issues/1048). Thanks @akushonkamen, @corysutyak, @dark13b, @Entrpi, @gensokyo-dev.
+- Retry failed Kuna or directory decompiles independently and preserve stored pointer references and decompile-export source facts. [#8793](https://github.com/morluto/rea/pull/8793), [#8811](https://github.com/morluto/rea/pull/8811), [#8851](https://github.com/morluto/rea/pull/8851), [#8805](https://github.com/morluto/rea/pull/8805).
+- Read selected Evidence records and discover missing links without transferring whole bundles; aggregate retained comparison references and compare artifact inventories. [#8528](https://github.com/morluto/rea/pull/8528), [#8633](https://github.com/morluto/rea/pull/8633), [#8267](https://github.com/morluto/rea/pull/8267), [#7869](https://github.com/morluto/rea/pull/7869), [issue morluto/rea#7678](https://github.com/morluto/rea/issues/7678), [issue morluto/rea#8214](https://github.com/morluto/rea/issues/8214), [issue morluto/rea#8307](https://github.com/morluto/rea/issues/8307), [issue morluto/rea#8454](https://github.com/morluto/rea/issues/8454). Thanks @Entrpi, @gensokyo-dev, @kaoru0822-kitauji.
+- Page retained native observations, procedure/instruction references, feature traces and batch decompile summaries instead of repeating complete results. [#7134](https://github.com/morluto/rea/pull/7134), [#7146](https://github.com/morluto/rea/pull/7146), [#8585](https://github.com/morluto/rea/pull/8585), [#8588](https://github.com/morluto/rea/pull/8588), [#8591](https://github.com/morluto/rea/pull/8591), [#8594](https://github.com/morluto/rea/pull/8594), [#8629](https://github.com/morluto/rea/pull/8629), [#8631](https://github.com/morluto/rea/pull/8631), [issue morluto/rea#8498](https://github.com/morluto/rea/issues/8498), [issue morluto/rea#8510](https://github.com/morluto/rea/issues/8510). Thanks @gensokyo-dev, @kaoru0822-kitauji.
+- Expose guided workflows and installed guidance search through CLI/MCP, recover from common argument-name mistakes, and support CSV/TSV analysis views. [#6995](https://github.com/morluto/rea/pull/6995), [#6996](https://github.com/morluto/rea/pull/6996), [#8305](https://github.com/morluto/rea/pull/8305), [#8649](https://github.com/morluto/rea/pull/8649), [#7254](https://github.com/morluto/rea/pull/7254), [issue morluto/rea#2146](https://github.com/morluto/rea/issues/2146), [issue morluto/rea#5482](https://github.com/morluto/rea/issues/5482), [issue morluto/rea#6916](https://github.com/morluto/rea/issues/6916), [issue morluto/rea#6918](https://github.com/morluto/rea/issues/6918), [issue morluto/rea#8290](https://github.com/morluto/rea/issues/8290). Thanks @coygeek, @Deepak-Kambala, @gensokyo-dev, @HarsH-1877, @jayykernel, @kaoru0822-kitauji, @pablodiazjorge, @Tapraj-Pathak.
+- Select MCP tool families and compact output schemas; refresh provider candidates without switching and inspect provider-selection/release-verification diagnostics. [#7228](https://github.com/morluto/rea/pull/7228), [#7218](https://github.com/morluto/rea/pull/7218), [#8487](https://github.com/morluto/rea/pull/8487), [#8485](https://github.com/morluto/rea/pull/8485), [#9171](https://github.com/morluto/rea/pull/9171), [#9603](https://github.com/morluto/rea/pull/9603), [issue morluto/rea#2512](https://github.com/morluto/rea/issues/2512), [issue morluto/rea#3246](https://github.com/morluto/rea/issues/3246), [issue morluto/rea#8403](https://github.com/morluto/rea/issues/8403), [issue morluto/rea#9134](https://github.com/morluto/rea/issues/9134), [issue morluto/rea#9136](https://github.com/morluto/rea/issues/9136). Thanks @0xLLVEL, @2SinceJuly, @akshad-exe, @codebuff-team, @gensokyo-dev, @Henglie, @phucicb-hub, @wu546526.
+- Add non-executing process-scenario dry runs, opt-in command timings and caller-selected reference-source exclusions. [#8469](https://github.com/morluto/rea/pull/8469), [#7042](https://github.com/morluto/rea/pull/7042), [#2630](https://github.com/morluto/rea/pull/2630), [issue morluto/rea#2443](https://github.com/morluto/rea/issues/2443), [issue morluto/rea#5484](https://github.com/morluto/rea/issues/5484), [issue morluto/rea#8398](https://github.com/morluto/rea/issues/8398). Thanks @2SinceJuly, @dhruvac29, @gensokyo-dev, @jayykernel, @matbrgz, @trackoor, @YunzhouLi-hub.
+- Make resource-budget failures actionable across CLI/MCP and read per-call limits from the selected operation snapshot. [#9706](https://github.com/morluto/rea/pull/9706), [#9889](https://github.com/morluto/rea/pull/9889), [issue morluto/rea#9881](https://github.com/morluto/rea/issues/9881).
+- Ship self-contained Claude Code/Codex plugin installs and a Cursor Marketplace plugin; add CodeBuddy and LM Studio setup registration. [#7514](https://github.com/morluto/rea/pull/7514), [#9878](https://github.com/morluto/rea/pull/9878), [#2492](https://github.com/morluto/rea/pull/2492), [#8611](https://github.com/morluto/rea/pull/8611), [issue morluto/rea#2490](https://github.com/morluto/rea/issues/2490). Thanks @cainiao1992, @cpruijsen, @GamerDubz, @gensokyo-dev.
+- Inspect Windows Shell Link files and qualify recognized Python 3.14/3.15 pyc headers; choose Rizin decoder and map address for one-shot commands. [#7859](https://github.com/morluto/rea/pull/7859), [#8927](https://github.com/morluto/rea/pull/8927), [#8991](https://github.com/morluto/rea/pull/8991), [issue morluto/rea#8206](https://github.com/morluto/rea/issues/8206). Thanks @Entrpi, @mvanhorn, @XiaoBinGan, @xuanhieu.
+- Register REA with Cline through its native MCP client settings during setup. [#10128](https://github.com/morluto/rea/pull/10128), [issue morluto/rea#10127](https://github.com/morluto/rea/issues/10127). Thanks @bramrahmadi.
+
+### Fixes
+
+- Keep UnityFS directory and payload reads within the declared bundle, reject undersized declarations, and prevent appended bytes from replacing the inventory or increasing its work budget. [58a0511660](https://github.com/morluto/rea/commit/58a051166047442b947c604c3f7ccde6707ee9df).
+- Validate runtime configuration before doctor reports readiness or registration writes files; preserve the source of malformed stored settings and proposed overrides. [#10102](https://github.com/morluto/rea/pull/10102).
+- Retry owned inspection descriptors before fresh process queries, preserve physical failures alongside cancellation, and retain cleanup authority until release succeeds. [#10113](https://github.com/morluto/rea/pull/10113), [#10141](https://github.com/morluto/rea/pull/10141), [#10109](https://github.com/morluto/rea/pull/10109).
+- Keep distinct linker-map occurrences when source-map declarations overlap, including path spellings that normalize to the same location. [aa017c61ff](https://github.com/morluto/rea/commit/aa017c61ff3803dea3b823664ae255c4059c19d4), [f668c86271](https://github.com/morluto/rea/commit/f668c862717fd1c63c649a04709191bbe86e4479).
+- Preserve remote OpenCode registrations and Hermes YAML anchor consumers instead of treating REA-like text as proof of local ownership. [#5152](https://github.com/morluto/rea/pull/5152), [issue morluto/rea#3325](https://github.com/morluto/rea/issues/3325). Thanks @coygeek, @gensokyo-dev, @xu91102.
+- Reject malformed UTF-8 CDP discovery replies, preserve partial Playwright-import Evidence, and retain initial child scope when replaying WebMCP scripts. [#4524](https://github.com/morluto/rea/pull/4524), [#9543](https://github.com/morluto/rea/pull/9543). Thanks @Afloat16, @Plastic-time.
+- Report unsupported filesystem paths and host-capacity failures at the responsible adb input boundary; retain local filesystem error provenance. [#6188](https://github.com/morluto/rea/pull/6188). Thanks @chordpli.
+- Preserve uncertainty when JavaScript alias walks exhaust their budget, keep unisolated program-var routes unknown, and analyze first-party code before dependencies. [#9387](https://github.com/morluto/rea/pull/9387), [#6778](https://github.com/morluto/rea/pull/6778), [#9341](https://github.com/morluto/rea/pull/9341), [issue morluto/rea#8201](https://github.com/morluto/rea/issues/8201), [issue morluto/rea#9321](https://github.com/morluto/rea/issues/9321). Thanks @gongfpp, @mvanhorn, @Rfxan, @xuanhieu, @yaneyba.
+- Resolve relative ESM backslash paths and exported/computed initializers; reject TLS versions and child-process literals Node itself refuses. [#4323](https://github.com/morluto/rea/pull/4323), [#5387](https://github.com/morluto/rea/pull/5387), [#9557](https://github.com/morluto/rea/pull/9557), [#9594](https://github.com/morluto/rea/pull/9594), [issue morluto/rea#4269](https://github.com/morluto/rea/issues/4269). Thanks @6eanut, @ahmed-husssain, @coygeek, @XiaoBinGan.
+- Validate PE certificate alignment, name structures and RDN grouping, and distinguish legacy Windows targets before PE header admission. [#9276](https://github.com/morluto/rea/pull/9276), [#9625](https://github.com/morluto/rea/pull/9625), [#10048](https://github.com/morluto/rea/pull/10048), [#10070](https://github.com/morluto/rea/pull/10070), [issue morluto/rea#10003](https://github.com/morluto/rea/issues/10003), [issue morluto/rea#9946](https://github.com/morluto/rea/issues/9946). Thanks @AixSxT, @coygeek, @gensokyo-dev, @N0zoM1z0, @ShuaixinHuang, @wunianze666-netizen.
+- Retain UTF-8 ZIP names in desktop exports, resolve nested desktop-entry IDs, and preserve reader inspection failures. [#9431](https://github.com/morluto/rea/pull/9431), [#9563](https://github.com/morluto/rea/pull/9563), [#9773](https://github.com/morluto/rea/pull/9773), [issue morluto/rea#9449](https://github.com/morluto/rea/issues/9449), [issue morluto/rea#9558](https://github.com/morluto/rea/issues/9558), [issue morluto/rea#9766](https://github.com/morluto/rea/issues/9766). Thanks @2SinceJuly, @ShuaixinHuang, @xu91102.
+- Report the actual link-time kernel banner, list ELF initializers in images with COPY relocations, and leave cross-code-page shortcut-icon comparisons unknown. [#9690](https://github.com/morluto/rea/pull/9690), [#10084](https://github.com/morluto/rea/pull/10084), [#9691](https://github.com/morluto/rea/pull/9691), [issue morluto/rea#9688](https://github.com/morluto/rea/issues/9688), [issue morluto/rea#9689](https://github.com/morluto/rea/issues/9689). Thanks @Plastic-time, @thunderq10.
+- Retain actionable debugger/provider failures: reconnect stale JEB MCP sessions, preserve GDB inferior-TTY checks, and report invalid IDA regex syntax. [#3754](https://github.com/morluto/rea/pull/3754), [#5539](https://github.com/morluto/rea/pull/5539), [#9544](https://github.com/morluto/rea/pull/9544), [issue morluto/rea#5099](https://github.com/morluto/rea/issues/5099). Thanks @akushonkamen, @coygeek, @flitzrrr, @Plastic-time.
+- Keep missing native call-input bindings and exhausted MCP discovery pages distinct from absence. [#10088](https://github.com/morluto/rea/pull/10088), [#10017](https://github.com/morluto/rea/pull/10017), [issue morluto/rea#8358](https://github.com/morluto/rea/issues/8358), [issue morluto/rea#9995](https://github.com/morluto/rea/issues/9995). Thanks @coygeek, @gensokyo-dev, @N0zoM1z0.
+- Preserve admitted EVM and pwntools replies and completed SQLite member facts through acquisition/finalization failures. [d77cf61](https://github.com/morluto/rea/commit/d77cf6186631743025a1bafb8c5a27262da6128e), [e813c4c](https://github.com/morluto/rea/commit/e813c4c344d2414d1b8dfe42a421792d91b01dcc), [669e617](https://github.com/morluto/rea/commit/669e617eec5422ebce1ab271af0fc7b51e90dc11).
+- Attribute keyed-archive errors to the archive argument, distinguish launcher failures from registry errors, and validate capture limiters before starting work. [#7731](https://github.com/morluto/rea/pull/7731), [#7843](https://github.com/morluto/rea/pull/7843), [#7947](https://github.com/morluto/rea/pull/7947), [issue morluto/rea#7292](https://github.com/morluto/rea/issues/7292), [issue morluto/rea#7597](https://github.com/morluto/rea/issues/7597), [issue morluto/rea#7630](https://github.com/morluto/rea/issues/7630), [issue morluto/rea#7638](https://github.com/morluto/rea/issues/7638). Thanks @coygeek, @gensokyo-dev.
+- Preserve unknown CDP coordinates and prior-hop response facts, deduplicate scenario guidance and recognize AppKit cell ownership. [#7842](https://github.com/morluto/rea/pull/7842), [#7807](https://github.com/morluto/rea/pull/7807), [#7933](https://github.com/morluto/rea/pull/7933), [#7916](https://github.com/morluto/rea/pull/7916), [issue morluto/rea#7342](https://github.com/morluto/rea/issues/7342), [issue morluto/rea#7426](https://github.com/morluto/rea/issues/7426), [issue morluto/rea#7434](https://github.com/morluto/rea/issues/7434), [issue morluto/rea#7681](https://github.com/morluto/rea/issues/7681). Thanks @coygeek, @gensokyo-dev.
+- Read legacy Erlang atom tables correctly, exclude Harmony symlinks from unavailable files, and preserve uncertain JavaScript with-scope member writes. [#7844](https://github.com/morluto/rea/pull/7844), [#7886](https://github.com/morluto/rea/pull/7886), [#7914](https://github.com/morluto/rea/pull/7914), [issue morluto/rea#7418](https://github.com/morluto/rea/issues/7418), [issue morluto/rea#7545](https://github.com/morluto/rea/issues/7545), [issue morluto/rea#7602](https://github.com/morluto/rea/issues/7602). Thanks @coygeek.
+- Preserve known artifact metadata without hashes, report missing Ghidra project programs as configuration errors, and retain unbacked file-offset diagnostics. [#7932](https://github.com/morluto/rea/pull/7932), [#8222](https://github.com/morluto/rea/pull/8222), [#8308](https://github.com/morluto/rea/pull/8308), [issue morluto/rea#7341](https://github.com/morluto/rea/issues/7341), [issue morluto/rea#8216](https://github.com/morluto/rea/issues/8216), [issue morluto/rea#8244](https://github.com/morluto/rea/issues/8244). Thanks @coygeek, @kaoru0822-kitauji, @macjayz.
+- Scope Hopper recovery to the caller lifetime and preserve Mach-O host-slice, Godot digest, browser-resource and selected-slice distinctions. [#9905](https://github.com/morluto/rea/pull/9905), [#10016](https://github.com/morluto/rea/pull/10016).
+- Retain partial OpenAPI Evidence, reject unrepresentable adb activity arguments, and preserve worker, Frida and owned-command failure/cancellation facts through cleanup. [#9908](https://github.com/morluto/rea/pull/9908), [#9918](https://github.com/morluto/rea/pull/9918), [#10055](https://github.com/morluto/rea/pull/10055), [#9963](https://github.com/morluto/rea/pull/9963), [#9964](https://github.com/morluto/rea/pull/9964).
+- Decode escaped HAR, qlog and Playwright JSON strings without retaining the fragmented strings that inflated decoder heap usage. [#10139](https://github.com/morluto/rea/pull/10139), [issue morluto/rea#10132](https://github.com/morluto/rea/issues/10132). Thanks @fcumaoglu, @mecrimino.
+- Preserve physical web-worker launch failures as the primary error when cancellation overlaps; retain cancellation separately from the exact launcher observation. [#10145](https://github.com/morluto/rea/pull/10145).
+- Classify adb wireless-debugging mDNS serials as TCP while preserving USB precedence and unknown device kind. [#10134](https://github.com/morluto/rea/pull/10134). Thanks @rudycelekli.
+- Normalize lipo’s i386 CPU spelling before Mach-O slice selection and recognize the `__chk_fail` FORTIFY handler import. [#10136](https://github.com/morluto/rea/pull/10136), [#10036](https://github.com/morluto/rea/pull/10036), [issue morluto/rea#10025](https://github.com/morluto/rea/issues/10025). Thanks @2SinceJuly, @coygeek, @rudycelekli.
+- Retain process CLI cleanup owners until delivery, preserve known local retry leases alongside unknown prior cleanup, and align lifecycle boundaries with tagged cancellation facts. [#10147](https://github.com/morluto/rea/pull/10147). Thanks @wunianze666-netizen.
+- Count only syntactically valid CSP nonce/hash sources when reporting browser policy. [#10135](https://github.com/morluto/rea/pull/10135). Thanks @rudycelekli.
+- Reject ELF tables inside the declared header and unmatched NT_FILE mapping pathnames; keep PE imports within their declared directory bounds. [#10133](https://github.com/morluto/rea/pull/10133), [#10138](https://github.com/morluto/rea/pull/10138), [#10044](https://github.com/morluto/rea/pull/10044). Thanks @rudycelekli, @ShuaixinHuang, @wunianze666-netizen.
+- Classify private nested Swift types by their own kind rather than their enclosing declaration. [#10085](https://github.com/morluto/rea/pull/10085), [issue morluto/rea#7501](https://github.com/morluto/rea/issues/7501). Thanks @BeqaKs, @Rinkia.
+
+### ⚠ BREAKING CHANGES
+
+- Settings clients must replace `effect`, `rea_restart_required`, `restart_required` and `restartRequired` with `update_mode` (`runtime`, `restart`, `parameter`) and `pending_restart`. Parameter-supplied limits cannot be changed by the runtime setter; restart-mode values retain their startup value until restart. [#9885](https://github.com/morluto/rea/pull/9885), [be20bdfb26f7](https://github.com/morluto/rea/commit/be20bdfb26f75a573a9cad49d091f5a27f8fc745), [aee1178839dd](https://github.com/morluto/rea/commit/aee1178839dddcc54de42cce6d5d91b7a913034b). Thanks @gensokyo-dev, @N0zoM1z0.
+- Process and desktop callers must inspect `details.secondary_failures`/`secondaryFailures`: mixed batches keep physical/provider failures primary and retain typed cancellation with its original cause. Retained descriptors can produce `cleanup_incomplete`; follow the returned recovery instead of treating it as ordinary cancellation. Custom adapters must consume owner-issued inspection/sampling facts and retain their cleanup scopes until release succeeds. [#10141](https://github.com/morluto/rea/pull/10141), [#10113](https://github.com/morluto/rea/pull/10113), [#10109](https://github.com/morluto/rea/pull/10109).
+- `rea mcp add --command` now accepts a local stdio launcher only: HTTP(S) executable URLs are rejected before settings writes, and package acquisition is removed. Configure remote transports in each client’s native settings and install/select the local launcher before registration. [#10102](https://github.com/morluto/rea/pull/10102).
+- Runtime-instance graph identities now require `identity.capture_evidence_id` in addition to the capture digest and runtime key. Node IDs digest that identity, so regenerate reconciliation Evidence and rebuild node-keyed lookups even when the digest and runtime key are unchanged. [#10063](https://github.com/morluto/rea/pull/10063).
+- Retained process symlinks require their stored target bytes; recapture legacy observations that only described a link without retaining its target. [#10082](https://github.com/morluto/rea/pull/10082).
+- Function dossiers must record Swift literal inventory and its omissions together. Regenerate one-sided observations through a canonical provider; both-absent unsupported observations remain valid. [#10068](https://github.com/morluto/rea/pull/10068).
+- Conformance manifest schema v2 separates exact string markers from fragments and rejects the old ambiguous `strings` field. Regenerate unversioned fixtures with `npm run build:fixtures`. [#9977](https://github.com/morluto/rea/pull/9977).
+- Unavailable native/BEAM/Go/Rust view collections return `items.rows: null`, `coverage.status: "unavailable"`, `coverage.total: null` and `coverage.exhausted: false`; recorded empty collections still return `rows: []`. Refresh schemas, stop paging unavailable data and inspect `unknowns`; older saved views retain their recorded facts. [#9893](https://github.com/morluto/rea/pull/9893), [#8291](https://github.com/morluto/rea/pull/8291), [issue morluto/rea#8276](https://github.com/morluto/rea/issues/8276). Thanks @Xinglan233.
+- Desktop witnessing requires the current generated verifier: re-export old bundles using their original Evidence/task inputs. Pre-6.9 captures missing required `state.baseline_non_files` are rejected before state inspection, drafting or export; capture the application again to obtain contemporaneous SQLite member facts. [#9898](https://github.com/morluto/rea/pull/9898), [#9470](https://github.com/morluto/rea/pull/9470).
+- New browser captures record `save: []` for request actions that save nothing, changing scenario/Evidence digests. Keep historical digests with historical captures and use freshly recorded digests for new ones. [#9896](https://github.com/morluto/rea/pull/9896).
+- Selected SQLite rows require `row_offset` and `next_row_offset`; `rows.order` is `rowid`, `primary_key` or `unspecified`. A null next offset means either no continuation or no stated order: an unordered sample can still have `truncated: true`. Inspect both `order` and `truncated` before concluding the sample is complete. [#9331](https://github.com/morluto/rea/pull/9331), [issue morluto/rea#8234](https://github.com/morluto/rea/issues/8234). Thanks @2SinceJuly, @555aaditya.
+- Windows entropy Evidence now uses the admitted filesystem path spelling, so fresh analysis of a differently cased caller path can change `evidence_id`. Invalidate or re-key cached associations against the fresh Evidence, retaining old IDs only for their original observations. [#9393](https://github.com/morluto/rea/pull/9393). Thanks @HusnainMaroof.
+- `caller_input_paths` values may be ordered arrays of strings as well as strings. Update strict consumers to preserve repeated selections. [#9626](https://github.com/morluto/rea/pull/9626), [#9624](https://github.com/morluto/rea/pull/9624).
+- `observe_javascript_runtime` adds required `execution_context_id` fields to scripts and contexts. `context_key` is an opaque capture-local lifetime identity, not a reusable protocol ID, and Evidence identities change. Refresh schemas and recapture when new lifetime associations are needed. [#9471](https://github.com/morluto/rea/pull/9471), [issue morluto/rea#3382](https://github.com/morluto/rea/issues/3382). Thanks @coygeek.
+- Refresh cached `inspect_address_context` schemas: unavailable facets may carry typed input or resource-constraint errors while successful sibling facets remain available. [#8444](https://github.com/morluto/rea/pull/8444), [#8424](https://github.com/morluto/rea/pull/8424), [#8419](https://github.com/morluto/rea/pull/8419).
+- `analyze_function`/`trace_native_values` require `native_value_flow.limitations` on available and unavailable variants. Ghidra memory effects cover explicit high-p-code `LOAD`/`STORE` operations only; empty effects do not prove no memory access. The `value_flow_effect_scope` profile commitment invalidates older snapshots: retain embedded historical Evidence, reopen without the snapshot and save a fresh one. [#8651](https://github.com/morluto/rea/pull/8651).
+- Ghidra byte searches require `skipped_overlays`; loaded overlays no longer count as not loaded, and adjacent initialized blocks are searched with explicit coverage. Reopen targets and save fresh analysis snapshots after the profile/search-policy changes; historical Evidence stays importable. [#8608](https://github.com/morluto/rea/pull/8608), [#8376](https://github.com/morluto/rea/pull/8376), [#8840](https://github.com/morluto/rea/pull/8840), [issue morluto/rea#8374](https://github.com/morluto/rea/issues/8374), [issue morluto/rea#8563](https://github.com/morluto/rea/issues/8563), [issue morluto/rea#8607](https://github.com/morluto/rea/issues/8607).
+- `compare_functions` adds `function_match.method: "same-evidence"` when both inputs authenticate to one Evidence ID and entry comparison is unavailable. Accept the new matched variant, retain unknown dimensions and do not infer complete equivalence; one observation cannot have contradictory changed dimensions or hashes. [#8442](https://github.com/morluto/rea/pull/8442), [issue morluto/rea#8367](https://github.com/morluto/rea/issues/8367).
+- Kuna `analyze_function` can return `native_value_flow: {available: false, reason, limitations}` instead of null. Check `available` and preserve the provider reason; null means procedure-scoped unrecorded unknown, not confirmed absence. The workflow-profile digest changes: older trace Evidence remains history but must be rerun to satisfy current replay. [#8785](https://github.com/morluto/rea/pull/8785), [issue morluto/rea#8783](https://github.com/morluto/rea/issues/8783).
+- The opt-in hot/cold MCP catalog no longer preloads `inspect_analysis_view`. Discover it before use or batch it with its producer; the default full catalog remains available. [#9151](https://github.com/morluto/rea/pull/9151). Thanks @gensokyo-dev.
+- `batch_decompile` and retained batch views now use `items[].status: "unavailable"` with `reason: "no_pseudocode"` for null pseudocode, replacing the former `error`/`capability_unavailable` item. Empty or non-text values remain `status: "error"` with `unreadable_output`. Both count toward `failed`; preserve item limitations and accept historical error items. [#8737](https://github.com/morluto/rea/pull/8737), [issue morluto/rea#8736](https://github.com/morluto/rea/issues/8736).
+- `import_evidence_bundle`/CLI `evidence-import` now reject snapshot-shaped JSON with `invalid_request` instead of `evidence_integrity_mismatch`. Restore it with `open_binary.snapshot_path` or a compatible CLI `--snapshot`; bundle imports require a canonical bundle from `export_evidence_bundle`. [#8867](https://github.com/morluto/rea/pull/8867).
+- REA-launched Chromium keeps its sandbox. If launch fails on root/container hosts, first enable host sandbox support, such as a suitable non-root user or namespace/setuid facilities. The explicit `REA_BROWSER_NO_SANDBOX=true` fallback disables Chromium’s sandbox and does not establish an REA isolation boundary. [#8738](https://github.com/morluto/rea/pull/8738), [issue morluto/rea#8722](https://github.com/morluto/rea/issues/8722). Thanks @chordpli, @hkeysai.
+- Fresh objdump Evidence changes provider identity from `gnu.objdump`/`GNU objdump` to `{id: "objdump.command", name: "objdump command", version: null}`; launch errors use the same ID and architecture-list subjects may be null. Update provider-keyed caches/readers and retain the selected executable parameters without assuming GNU semantics; historical Evidence stays readable. [#8824](https://github.com/morluto/rea/pull/8824), [issue morluto/rea#8823](https://github.com/morluto/rea/issues/8823).
+- Kuna verification policy is separate from analysis identity. Earlier snapshots and resumable directory exports are incompatible even with the same executable. Preserve old files, reopen without the snapshot and save a fresh one or choose a new export directory; the [Kuna guide](https://github.com/morluto/rea/blob/main/docs/kuna-provider.md) explains extracting/importing embedded Evidence as history. [#8699](https://github.com/morluto/rea/pull/8699).
+- `inspect_analysis_view` rejects mismatched native parent predicates with `invalid_request` at `source.predicate_type`: function/inventory/observation views require `rea.analysis`, and matching views require `rea.native-function-matching`. Select the original correctly typed Evidence or rerun its producer; patching an existing predicate invalidates its identity. [#8451](https://github.com/morluto/rea/pull/8451).
+- `trace_feature` can succeed when xrefs exist but owner lookup is unavailable. Accept `references[].containing_procedure.status: "unavailable"` with provider/reason fields instead of requiring a `found` member, and inspect `residual_unknowns`; `truncated: false` does not establish resolved ownership. [#8368](https://github.com/morluto/rea/pull/8368).
+- `close_binary` retains investigation records; use `reset_investigation` to clear them. Cross-process recovery requires an explicitly acknowledged Evidence-bundle checkpoint. [#8361](https://github.com/morluto/rea/pull/8361), [issue morluto/rea#8347](https://github.com/morluto/rea/issues/8347). Thanks @gensokyo-dev.
+- `compare_functions` adds the matched `function_match.method: "same-entry"` variant with required `entry_address` when authenticated artifact, architecture, mapping, slice and entry commitments agree despite a rename. Refresh schemas and keep name/identity changes separate from entry correspondence. [#8263](https://github.com/morluto/rea/pull/8263), [issue morluto/rea#8213](https://github.com/morluto/rea/issues/8213). Thanks @gensokyo-dev.
+- `inspect_native_load_image` NativeAOT `metadata_recovery` uses a status-discriminated union: complete reports require `reason: null`; partial/not-applicable reports carry `{code, ...}` instead of prose reasons. Branch on codes and their fields while preserving historical/optional-extension strings. Invalid budgets now produce typed input/resource errors. [#8053](https://github.com/morluto/rea/pull/8053).
+- `trace_javascript_semantics` adds `influences` edges and moves direct literal-argument seeds from call-site to expression nodes. Relevant unknown dependencies can change `found` to `partial`: handle that status and inspect unknowns. Reanalyze retained application graphs to obtain the new edges; old graphs stay readable. [#7939](https://github.com/morluto/rea/pull/7939), [issue morluto/rea#7500](https://github.com/morluto/rea/issues/7500). Thanks @Rinkia.
+- `inspect_managed_members` changes `signature_resolution` from `type-names-v1` to `type-names-v2` and appends readable names to signature operands, such as `class:4 (Fixture.Program)`. Branch on the resolution version, accept annotated v2 strings and preserve historical v1/null displays. Signature digests are unchanged; `InternalCall` methods remain runtime-provided boundaries. [#5309](https://github.com/morluto/rea/pull/5309), [#9547](https://github.com/morluto/rea/pull/9547), [issue morluto/rea#5149](https://github.com/morluto/rea/issues/5149). Thanks @elricfd, @gensokyo-dev, @ln-bodicherla, @Plastic-time.
+- MCP calls default to 1,024 combined array elements/object members; excess input is rejected before dispatch with nonretryable `resource_constraint`, `resource: "transport"` and `reported_limits.max_input_elements`. For larger inline calls, set `REA_MCP_MAX_INPUT_ELEMENTS` to a digit-only positive decimal safe integer (1–9007199254740991) and restart, or select retained/file inputs. Fractional/exponent spellings are invalid; inputs are never truncated. [#7905](https://github.com/morluto/rea/pull/7905), [issue morluto/rea#7882](https://github.com/morluto/rea/issues/7882). Thanks @gensokyo-dev.
+- `inspect_macho` text names/paths can be null for non-UTF-8 bytes, with `name_bytes_hex`, `segment_bytes_hex` and `path_bytes_hex` alternatives; unsafe numeric sizes/offsets/alignments can be null with exact companion fields, and delayed-init `options` are numeric. Refresh schemas and preserve these facts; absent byte fields in older Evidence remain unrecorded. [#7952](https://github.com/morluto/rea/pull/7952), [issue morluto/rea#7391](https://github.com/morluto/rea/issues/7391). Thanks @coygeek.
+- Environment file-source errors move from the generic `evidence` issue path to `capture` for `environment-build` and `source.path` for environment bundle build/export. Missing/non-file/invalid UTF-8/JSON sources return `invalid_request` with `invalid_value`/`invalid_format` issues and `inspect_input_contract` recovery; repair the selected file. [#7900](https://github.com/morluto/rea/pull/7900), [issue morluto/rea#7523](https://github.com/morluto/rea/issues/7523). Thanks @coygeek.
+- Selected unpaired UTF-16 surrogates now make TOON, Markdown, CSV and TSV output fail with `invalid_request` and a nonzero exit even after a successful operation; Markdown also refuses NUL. Use `--format json` or `--format yaml` to preserve these values rather than accepting substituted text. [#7852](https://github.com/morluto/rea/pull/7852), [issue morluto/rea#7592](https://github.com/morluto/rea/issues/7592), [issue morluto/rea#7593](https://github.com/morluto/rea/issues/7593). Thanks @coygeek.
+- Reconstruction `evidence_bundle` inputs reject authenticated standalone records as `invalid_request` with field-level issues instead of accepting/misclassifying them as damaged bundles. Bundle-file import/export/comparison reports `invalid_request`/`invalid_input` with `details.reason: "wrong-kind"`. Supply a canonical bundle from `export_evidence_bundle`; tampered data remains an integrity failure. [#7895](https://github.com/morluto/rea/pull/7895), [issue morluto/rea#7562](https://github.com/morluto/rea/issues/7562). Thanks @coygeek.
+- Environment coverage can use `method-replay` for non-GET safe reads. Clock-generating write plans without a global clock anchor now return `served: false`, `reason: "unknown-clock"` instead of being served. Extend reason handling and recapture usable start times/completed durations before replaying those writes. [#7834](https://github.com/morluto/rea/pull/7834), [63220edcc3b4](https://github.com/morluto/rea/commit/63220edcc3b47d44e72a7d77518172d81961e67a), [issue morluto/rea#7387](https://github.com/morluto/rea/issues/7387). Thanks @coygeek.
+- Ghidra returns `not-in-listing` for in-memory addresses lacking listed instructions or defined data, replacing the former `undecodable` interpretation. Accept the new status and recreate snapshots after the raw-profile change; retain old embedded Evidence as history. [#7823](https://github.com/morluto/rea/pull/7823), [issue morluto/rea#7490](https://github.com/morluto/rea/issues/7490). Thanks @Entrpi.
+- `capture_process_scenario`/CLI process capture rejects `columns: 1` before target launch; update both initial terminal widths and every resize to at least 2. Sensitive interaction `data` is empty with `sensitive`/`input_bytes`, and raw echoes are redacted. Recapture both sides before comparing older private-input Evidence. [#7848](https://github.com/morluto/rea/pull/7848), [#7804](https://github.com/morluto/rea/pull/7804), [issue morluto/rea#7582](https://github.com/morluto/rea/issues/7582), [issue morluto/rea#7782](https://github.com/morluto/rea/issues/7782). Thanks @coygeek, @gensokyo-dev.
+- Managed setup registrations bind the selected absolute runtime and REA entry script, including package-runner cache paths. Keep that installation available; unknown registrations need confirmed manual repair. Setup no longer returns `prewarm` or emits its progress events. [c77735fa83a6](https://github.com/morluto/rea/commit/c77735fa83a66552ec45eef435ab3bb36026ecfe). Thanks @gensokyo-dev.
+- macOS Hopper launch paths/arguments reject double quotes, backslashes and line breaks before handoff. Select literal-safe prepared paths/loader arguments or a compatible provider. [#7732](https://github.com/morluto/rea/pull/7732), [issue morluto/rea#7727](https://github.com/morluto/rea/issues/7727). Thanks @gensokyo-dev.
+- New JavaScript application graphs omit the derived package `renderer` property. Use `renderer_declarations` for source fields and package-load edges for the selected candidate; historical Evidence remains readable. [5cf7133f823b](https://github.com/morluto/rea/commit/5cf7133f823bce2a3e42a6e1d0c8418e5ff9908d).
+- Replace Cutter `--json=true/false` with `--json-output=true/false`; bare `--json` still selects CLI result formatting. Replace `rea compare-bundles` with `rea compare`; MCP `compare_bundles` is unchanged. [567ea4b1e8bb](https://github.com/morluto/rea/commit/567ea4b1e8bb7dda67563d06f1b4977c2d92995a), [3515b262218f](https://github.com/morluto/rea/commit/3515b262218f2d4ba94ce6a7bda9766747b3d84d).
+- JEB engine refusals report `execution_failure` rather than `unsupported_target`; inspect retained upstream diagnostics for recovery. [c4cdb7658b0e](https://github.com/morluto/rea/commit/c4cdb7658b0eb5ef16b30bd8127479bce8c21233).
+- ASAR file occurrences may contain `unpacked: false`. Accept an optional boolean; absent historical fields remain unknown. [60834e391c3f](https://github.com/morluto/rea/commit/60834e391c3f81eb2343eba288b735c3bf3bde61).
+- Non-loopback MCP HTTP binds require `MCP_ALLOWED_HOSTS` or `rea mcp --http --allowed-hosts`. Bundle names must be unchanged HTTP hostnames within the 63-octet DNS-label limit. [#7172](https://github.com/morluto/rea/pull/7172). Thanks @DeryFerd, @gensokyo-dev.
+- `binary_session {}` is compact by default and omits provider availability diagnostics/remediation, target-support diagnostics/capabilities and tool-group surface/effects/annotations. Request `{"detail":"complete"}` for these facts and recovery guidance. [#7127](https://github.com/morluto/rea/pull/7127), [issue morluto/rea#7109](https://github.com/morluto/rea/issues/7109). Thanks @kaoru0822-kitauji.
+- Native input errors now include `details.operation` and field-level `details.issues`. Supply a nonempty `trace_native_values.procedure`; CLI `trace-native-values` rejects an empty procedure before opening the target as `VALIDATION_ERROR` with `fieldErrors`, while MCP reports `invalid_request` at `procedure`. [#7889](https://github.com/morluto/rea/pull/7889), [issue morluto/rea#7572](https://github.com/morluto/rea/issues/7572). Thanks @coygeek.
+- Readable JavaScript members that normalize to one logical path now stop `analyze_javascript_application` with `artifact_operation_failed`, `details.reason: "path"` and a partial inventory instead of selecting one occurrence. Inspect the inventory and analyze a copy without collisions; all-unavailable colliding sources remain unknown. [#7864](https://github.com/morluto/rea/pull/7864), [issue morluto/rea#7626](https://github.com/morluto/rea/issues/7626). Thanks @coygeek.
+- `trace_web_module_imports` with an empty/relative `REA_BROWSER_EXECUTABLE` now reports `capability_unavailable` with `invalid_browser_executable` instead of `missing_browser_executable`, retaining `details.diagnostics.executable`. Set an absolute Chromium path; an unset selection still means missing. [#7903](https://github.com/morluto/rea/pull/7903), [issue morluto/rea#7639](https://github.com/morluto/rea/issues/7639). Thanks @coygeek.
+- Unresolvable `import-reference-source` roots, capture scenario files and web-network capture/Protobuf descriptor paths (`ELOOP`/`ENAMETOOLONG`) now report `invalid_request`/`invalid_input` with responsible field/host-code issues rather than generic execution/unreadable-output failures. Repair the symlink chain or choose a shorter path. [#7847](https://github.com/morluto/rea/pull/7847), [#7814](https://github.com/morluto/rea/pull/7814), [issue morluto/rea#7607](https://github.com/morluto/rea/issues/7607), [issue morluto/rea#7636](https://github.com/morluto/rea/issues/7636). Thanks @Abelo9996, @coygeek.
+- `close_binary` with `snapshot_path` on a profileless/archive target now returns nonretryable `capability_unavailable` instead of `evidence_integrity_mismatch`, writes no snapshot and leaves the session open. Export needed Evidence, then close again without `snapshot_path`. [#7837](https://github.com/morluto/rea/pull/7837), [issue morluto/rea#7311](https://github.com/morluto/rea/issues/7311). Thanks @coygeek.
+- adb local-file refusals occur before device commands: missing/non-file/uninspectable `local_path`/`apk_path` and file-blocked `output_directory` return `invalid_request` with field issues/host codes; output-producing calls formerly used `unreadable_output`. Supply regular source files and a directory path whose parents are directories. [#7885](https://github.com/morluto/rea/pull/7885), [issue morluto/rea#7549](https://github.com/morluto/rea/issues/7549), [issue morluto/rea#7550](https://github.com/morluto/rea/issues/7550). Thanks @coygeek.
+- Evidence writes failing with `EFBIG`, `ENOSPC` or `EDQUOT` now report nonretryable `resource_constraint`, `details.reason: "storage-limit"`, path and optional `system_code` instead of `execution_failure`/`io`. Raise file-size allowance or free space/quota before retrying; a failed staged-file cleanup remains `cleanup_incomplete`. [#7887](https://github.com/morluto/rea/pull/7887), [issue morluto/rea#7573](https://github.com/morluto/rea/issues/7573). Thanks @coygeek.
+- PE signers add optional nullable `unsigned_attribute_oids`: fresh null means absent, an OID array means present, and omission in old Evidence is unrecorded. Unsigned attributes produce `coverage.status: "partial"` because nested signatures/timestamp contents remain undecoded; accept the new field and limitations. [#7920](https://github.com/morluto/rea/pull/7920), [issue morluto/rea#7767](https://github.com/morluto/rea/issues/7767). Thanks @Rinkia.
+- Valid ASN.1 exceeding certificate nesting/OID allowances now returns nonretryable `resource_constraint` rather than `invalid_request`/`invalid_input`, with `max_asn1_depth`/`max_oid_bytes`. These format/resource bounds have no runtime override; retain the diagnostics and use an independently suitable parser when necessary. [#9932](https://github.com/morluto/rea/pull/9932).
+- `trace_call_path`/`build_call_path` require discovery and observed-result fields in `search_scope`. An exhausted observed graph can still yield `goal_status: "unknown"` when provider discovery is incomplete. Refresh result schemas and workflow-profile expectations instead of equating graph exhaustion with complete discovery. [#8443](https://github.com/morluto/rea/pull/8443).
+- `inspect_native_instruction` adds `containing_instruction` for `not-instruction-boundary` and `containing_data` for `data`, with address/extent/identity/provenance. Accept these facts; omission in old Evidence is unrecorded. The Ghidra profile changes: reopen and save a fresh snapshot. [#8777](https://github.com/morluto/rea/pull/8777).
+- `trace_native_values` adds required `page_truncated` and tagged `traversal` coverage. `truncated` combines page omission with traversal truncation; exactly filling a budget alone no longer proves truncation. Inspect page coverage before fetching another page and traversal reason before raising budgets. [#8309](https://github.com/morluto/rea/pull/8309), [issue morluto/rea#8283](https://github.com/morluto/rea/issues/8283). Thanks @kaoru0822-kitauji.
+- `batch_decompile.addresses` has a separate hard ceiling of 20,000 entries. Split larger batches into calls of at most that size; increasing the configurable MCP transport allowance cannot remove this operation limit. [#5937](https://github.com/morluto/rea/pull/5937), [issue morluto/rea#5930](https://github.com/morluto/rea/issues/5930). Thanks @dakjdakd.
+- `close_binary` can retire the target while retaining cleanup owners: `cleanup_incomplete` may have `recovery.kind: "retry_cleanup"` despite `retryable: false`. Keep the same connection open and call `close_binary` again without `snapshot_path` to retry owned cleanup. [#8329](https://github.com/morluto/rea/pull/8329), [issue morluto/rea#8211](https://github.com/morluto/rea/issues/8211). Thanks @kaoru0822-kitauji.
+- Unconfirmed cleanup in `inspect_address_context`, `get_call_graph` or `trace_call_path` now produces tool-level `cleanup_incomplete` rather than a successful partial result or cancellation. Keep admitted partial Evidence and follow the returned same-session cleanup recovery. [#8417](https://github.com/morluto/rea/pull/8417), [#8516](https://github.com/morluto/rea/pull/8516), [issue morluto/rea#8369](https://github.com/morluto/rea/issues/8369), [issue morluto/rea#8416](https://github.com/morluto/rea/issues/8416). Thanks @kaoru0822-kitauji.
+- `inspect_ntfs_journal` omits detailed `mftMetadata.record_headers` by default and leaves continuation at the first omitted record. Select `mft_record_limit` from 1 to 32 when those details are needed; inventory counts and explicit coverage remain inline. [1a8a9b749a](https://github.com/morluto/rea/commit/1a8a9b749a86e4b065a6b3ee6b8bad3b2761bac6). Thanks @gensokyo-dev, @N0zoM1z0.
+- Desktop state directories now use `application.state_directories[].exists_at_start: null` plus `existence_error` when inspection fails (for example, access denial). Accept the tri-state field and preserve unknown instead of treating it as absence. [#9899](https://github.com/morluto/rea/pull/9899).
+
+Full contribution record: [1848 commits and 1073 merged PRs](https://github.com/morluto/rea/blob/rea-agents-6.9.0/docs/releases/6.9.0.contributions.json).
+
+## [6.8.0](https://github.com/morluto/rea/compare/rea-agents-6.7.0...rea-agents-6.8.0) (2026-10-25)
+
+### Highlights
+
+- Build local agent environments from network captures, browser scenarios, or a prompt, then serve derived reads and evidence-gated writes and compare them with fresh application captures.
+- Inspect more shipped formats, including GPU code objects, BEAM, Python bytecode, Unity IL2CPP metadata, Godot PCK, PyInstaller, Node.js SEA, devicetree, and additional PE/ELF tables.
+- Keep large investigations focused with retained summaries, selected fact queries, configurable recovery limits, and row-oriented CLI exports. Complete Evidence remains available.
+
+### ⚠ BREAKING CHANGES
+
+- **Function analysis:** `analyze_function` now defaults to a retained summary. Set `detail: "complete"` for the previous inline dossier; the CLI retains its complete default and requires `--evidence_output` when selecting a summary. [#5660](https://github.com/morluto/rea/pull/5660). Thanks @CryptoJones, @gensokyo-dev, @RishTheFish21.
+- **Accessibility:** Accept JSON numbers and booleans in node `value`, alongside strings and null. Update consumers that previously assumed text-only values. [cc90771](https://github.com/morluto/rea/commit/cc90771af14f045538651615147d8bf86b576549), [#6759](https://github.com/morluto/rea/pull/6759), [#6467](https://github.com/morluto/rea/issues/6467). Thanks @coygeek, @gensokyo-dev, @mvanhorn.
+- **JSON Lines:** `--format jsonl` now emits object-collection rows followed by a `$rea: "jsonl/v1"`, `type: "metadata"` record; scalar selections and unsupported reports are refused. Parse control records separately, select a single supported collection when necessary, and use `--format json` for the previous whole-document output. See [JSON Lines framing](https://github.com/morluto/rea/blob/rea-agents-6.8.0/docs/cli.md#json-lines-record-output). [#5629](https://github.com/morluto/rea/pull/5629), [#5487](https://github.com/morluto/rea/issues/5487). Thanks @gensokyo-dev, @jayykernel, @vijaykiran06.
+- **Interface Builder:** Keyed-archive graph identities use decimal table UIDs instead of authored `objectID`/`object-id`. Treat authored IDs as attributes and update persisted graph lookups; ibtool and native NIBArchive identities keep their source semantics. [6fbe67d](https://github.com/morluto/rea/commit/6fbe67d66e3d716db69929503a3a232a7ada0860).
+- **Frida:** `instrument-with-frida` JSON returns the canonical Evidence directly. Read `normalized_result.cleanup_error` instead of the former top-level wrapper field. [48f700e](https://github.com/morluto/rea/commit/48f700ee35e0988ed973e5486dc9db33f2a5d944).
+- **Reconstruction proof:** ID-array proof records no longer establish verified or ready ledgers. Supply implementation/revision bindings and individual claim outcomes; handle inapplicable, unavailable, and failed proof diagnostics. [f8b65e7](https://github.com/morluto/rea/commit/f8b65e78723b1e2169f94dd1226198ea3139707e).
+- **Mach-O imports:** Handle a null import `name` when identity is ambiguous; use `raw_name` and `name_status` to distinguish observed expressions from exact symbols. [5d0d243](https://github.com/morluto/rea/commit/5d0d243a45c9132e1aff75d454ab53d86a74cc31), [169512a](https://github.com/morluto/rea/commit/169512a35bb015ff209168fb8bc1c9b31a2c678b).
+- **Node.js:** Use a runtime satisfying `^22.23.4 || ^24.22.1 || >=26.12.1`; Node 23 and 25 are unsupported. Upgrade Node before installing or updating REA; the installer does not upgrade it. [#6315](https://github.com/morluto/rea/pull/6315), [#6283](https://github.com/morluto/rea/issues/6283). Thanks @GamerDubz, @gensokyo-dev, @ShikamaruNaaraa.
+- **Browser storage:** Historical hashed storage remains readable, but comparisons stay unknown until both captures are recaptured in the new representation. [#6341](https://github.com/morluto/rea/pull/6341), [#6289](https://github.com/morluto/rea/issues/6289). Thanks @coygeek, @gongfpp.
+- **Environment serving:** `environment-serve` serves derived state by default, including write tools whose effects are confirmed by recorded evidence. Use `--replay-only` for stateless replay of manifest tools. Read stop-summary `state` instead of `state_evidence_id`. [#5351](https://github.com/morluto/rea/pull/5351), [#6158](https://github.com/morluto/rea/pull/6158). Thanks @earakely-scale, @gensokyo-dev, @kaoru0822-kitauji.
+- **MCP schemas:** Input advertisements default to compact. Set `REA_MCP_INPUT_SCHEMA_PROFILE=full` for complete advertised guidance and nested constraints. [#5975](https://github.com/morluto/rea/pull/5975). Thanks @gensokyo-dev.
+- **Browser console arguments:** Accept null `argument_types` and `text_capture.status: "unavailable"` when the protocol argument inventory is omitted or malformed; preserve that uncertainty. [#6016](https://github.com/morluto/rea/pull/6016), [#5934](https://github.com/morluto/rea/issues/5934). Thanks @coygeek, @kaoru0822-kitauji.
+- **Reconstruction summaries:** `summary.by_evidence_authority` is keyed by Evidence authority; read the former source-state counts from required `summary.by_source_state`. Regenerate ledgers whose closure digests depended on the old projection. [#5875](https://github.com/morluto/rea/pull/5875), [#5838](https://github.com/morluto/rea/issues/5838). Thanks @coygeek, @kaoru0822-kitauji.
+- **Swift bindings:** Conformance `type_name` and `protocol_name` may be null; consume typed `type_binding`/`protocol_binding` evidence. Replace the former Objective-C-specific import-binding type/schema with `MachoImportBinding`. [d0067ba](https://github.com/morluto/rea/commit/d0067ba34a39ea47dd7e11bb2e6169bc0938cc3f).
+- **WebSocket frames:** Accept null opcodes and preserve unknown frame facts; numeric opcodes are restricted to the four-bit protocol range. [0bc2b42](https://github.com/morluto/rea/commit/0bc2b42001f684beffcf47b70e507443b1a5d320).
+- **Resource-only inspection:** Evidence subjects and executable digests may be null. Use `resource_root` and each resource's reported provenance instead of requiring an executable target. [6a6adf7](https://github.com/morluto/rea/commit/6a6adf703fa44100643947d20fbc670f86260b1b).
+- **Browser timestamps:** Console and session-timeline timestamps may be null when the protocol supplies no finite/comparable time. Keep unknown time explicit in sorting and comparisons. [690fc51](https://github.com/morluto/rea/commit/690fc518540bae982038a74f47ef7781201785aa), [2a0410f](https://github.com/morluto/rea/commit/2a0410f1717b3126e8a95063d77dea66a597010a).
+- **Reference sources:** Read failed root enumeration from `rootFailure` rather than a synthetic failed child at `"."`; preserve the top-level source-graph limitation. [6296fdf](https://github.com/morluto/rea/commit/6296fdf560f1ac4aa55985558edaa98300aacdbc).
+- **Filesystem capture:** Accept `entry_unavailable` and `identity_changed` enumeration omission reasons in addition to the previous reason literals. [c85b44e](https://github.com/morluto/rea/commit/c85b44e1b14851c54e65327a4807f79ad5cd5a61). Thanks @rudrakshagarwal4200-ai.
+- **APK locales:** Replace numeric legacy selectors such as `es-r419` with `es-419` or `b+es+419`. Two-letter regions remain supported. [29910d1](https://github.com/morluto/rea/commit/29910d16b98fe4b607a7aa15928789a73614b0b9). Thanks @mertkayacs.
+- **XML plist scalars:** Recognize `$plist_type: "unknown"` and read `element`, `literal`, and `reason`; unresolved XML scalars use this wrapper instead of the former real/null unknown marker or malformed scalar prefixes. Supported extended UTC years preserve their timestamp. [3537e58](https://github.com/morluto/rea/commit/3537e58c1ab29309f06eabf50bc52adba9817a0c).
+
+### Changes
+
+- **Binary layouts:** Inspect ELF32 i386, little-endian ARM, and little- or big-endian MIPS `EXEC`/`DYN`/`REL` layouts on Linux x64 using a caller-supplied pwntools environment. [#7052](https://github.com/morluto/rea/pull/7052), [#6934](https://github.com/morluto/rea/issues/6934). Thanks @roblennon, @salmanalmutairi1.
+- **Agent environments:** Project network captures and Evidence files into manifests, preserve template path pairs and positions, export AgentEnv bundles, and serve manifests as replay environments. [#4954](https://github.com/morluto/rea/pull/4954), [#5293](https://github.com/morluto/rea/pull/5293), [#5664](https://github.com/morluto/rea/pull/5664), [#4999](https://github.com/morluto/rea/pull/4999), [#4975](https://github.com/morluto/rea/pull/4975). Thanks @earakely-scale, @gensokyo-dev, @kaoru0822-kitauji.
+- **Capture to environment:** Build environments from browser scenarios or a prompt, extract the initial observed state, and compare the environment with application probe captures. [#5182](https://github.com/morluto/rea/pull/5182), [#6946](https://github.com/morluto/rea/pull/6946), [#5319](https://github.com/morluto/rea/pull/5319), [#5699](https://github.com/morluto/rea/pull/5699). Thanks @earakely-scale, @gensokyo-dev, @kaoru0822-kitauji.
+- **State-backed tools:** Render read filters, search, sorting and paging from state; apply confirmed write effects with broader state targets and recording-based write admission. [#5352](https://github.com/morluto/rea/pull/5352), [293832b](https://github.com/morluto/rea/commit/293832bafc9a054914ec514fe906dd4936c7a372), [#5800](https://github.com/morluto/rea/pull/5800), [#5787](https://github.com/morluto/rea/pull/5787), [#5600](https://github.com/morluto/rea/pull/5600), [5375ff0](https://github.com/morluto/rea/commit/5375ff0f9aadb4fd0d46333815aa0431e3df1010), [#6169](https://github.com/morluto/rea/pull/6169), [#6385](https://github.com/morluto/rea/pull/6385), [#6897](https://github.com/morluto/rea/pull/6897). Thanks @earakely-scale, @gensokyo-dev, @kaoru0822-kitauji.
+- **State learning:** Model application-assigned values, preserve view-specific clock spellings, learn write clocks from scenario timing, derive fields, and learn creates across sorted arrays and referenced entities. [7ec9b6e](https://github.com/morluto/rea/commit/7ec9b6e56e1b3762285dca881db6d900a389ab9c), [#6136](https://github.com/morluto/rea/pull/6136), [957bcfa](https://github.com/morluto/rea/commit/957bcfa149c1a0593bb0aa2466cc56d1d4f62e7d), [#6138](https://github.com/morluto/rea/pull/6138), [#6967](https://github.com/morluto/rea/pull/6967), [#7025](https://github.com/morluto/rea/pull/7025), [#7034](https://github.com/morluto/rea/pull/7034). Thanks @earakely-scale.
+- **Recorded writes:** Serve creates whose compatible read-backs add omitted fields or express timestamps at a different precision, and whole-object updates that regenerate observed slugs or modification times. Conflicting observations still withhold writes. State views and bundles carrying the new read-back data need REA 6.8.0 or later to serve. [#7080](https://github.com/morluto/rea/pull/7080). Thanks @earakely-scale.
+- **Native investigations:** Page native inventory summaries, match functions across builds, export pseudocode to resumable directories, and select objdump disassembly by symbol. [#5378](https://github.com/morluto/rea/pull/5378), [#5390](https://github.com/morluto/rea/pull/5390), [#6170](https://github.com/morluto/rea/pull/6170), [#5171](https://github.com/morluto/rea/pull/5171), [#4249](https://github.com/morluto/rea/issues/4249), [#5343](https://github.com/morluto/rea/issues/5343), [#5159](https://github.com/morluto/rea/issues/5159). Thanks @coygeek, @CryptoJones, @gensokyo-dev, @kaoru0822-kitauji.
+- **Engine workflows:** Bound a single Ghidra decompilation without closing its session, analyze GameCube/Wii DOL executables, and inspect static CUDA/HIP code objects. [#5662](https://github.com/morluto/rea/pull/5662), [#6240](https://github.com/morluto/rea/pull/6240), [#5813](https://github.com/morluto/rea/pull/5813), [#5340](https://github.com/morluto/rea/issues/5340), [#5345](https://github.com/morluto/rea/issues/5345). Thanks @arielfikru, @coygeek, @gensokyo-dev, @RishTheFish21.
+- **PE/ELF:** Inspect export tables without an engine, PE imports/delay-loads, Authenticode certificates, TLS callbacks/load configuration, ELF notes, Linux kernel module metadata, and Zstandard section-name tables. [#6278](https://github.com/morluto/rea/pull/6278), [#6509](https://github.com/morluto/rea/pull/6509), [#4830](https://github.com/morluto/rea/pull/4830), [#7008](https://github.com/morluto/rea/pull/7008), [#4837](https://github.com/morluto/rea/pull/4837), [#7010](https://github.com/morluto/rea/pull/7010), [#6987](https://github.com/morluto/rea/pull/6987), [#4057](https://github.com/morluto/rea/issues/4057). Thanks @gensokyo-dev, @kaoru0822-kitauji, @mvanhorn, @Rinkia, @ShuaixinHuang.
+- **Apple/native metadata:** Inspect IPS crash reports, decode Swift nominal declarations, and select universal Mach-O slices in Go/Rust metadata readers. [#6511](https://github.com/morluto/rea/pull/6511), [#6257](https://github.com/morluto/rea/pull/6257), [#6219](https://github.com/morluto/rea/pull/6219), [#5341](https://github.com/morluto/rea/issues/5341), [#4102](https://github.com/morluto/rea/issues/4102). Thanks @coygeek, @gensokyo-dev, @kaoru0822-kitauji, @mvanhorn, @Rinkia.
+- **Packaged applications:** Triage desktop installation directories and inspect/extract Godot PCK, PyInstaller archives, and Node.js single-executable application blobs. [#5207](https://github.com/morluto/rea/pull/5207), [#3634](https://github.com/morluto/rea/pull/3634), [afa5da7](https://github.com/morluto/rea/commit/afa5da745e0b139e68029a96b776ae30e48ea2b2), [#2433](https://github.com/morluto/rea/pull/2433), [#7000](https://github.com/morluto/rea/pull/7000), [#4399](https://github.com/morluto/rea/issues/4399). Thanks @0xthearchitect, @coygeek, @gensokyo-dev, @mvanhorn.
+- **Unity and managed code:** Inventory IL2CPP images/types/methods and metadata versions 24/27; read member names and literals, link native methods and generic instances, and export Ghidra seeds. Project managed call/field-access edges and page managed member summaries. [#3807](https://github.com/morluto/rea/pull/3807), [#5326](https://github.com/morluto/rea/pull/5326), [52d1a72](https://github.com/morluto/rea/commit/52d1a72af047a73b787b8935b032786a34966036), [#5327](https://github.com/morluto/rea/pull/5327), [#5785](https://github.com/morluto/rea/pull/5785), [#6260](https://github.com/morluto/rea/pull/6260), [#5167](https://github.com/morluto/rea/pull/5167), [#3784](https://github.com/morluto/rea/issues/3784), [#5112](https://github.com/morluto/rea/issues/5112), [#4056](https://github.com/morluto/rea/issues/4056), [#5148](https://github.com/morluto/rea/issues/5148). Thanks @8rulerstar, @alexlanghart, @elricfd, @gensokyo-dev, @jaelliot, @kaoru0822-kitauji, @Rinkia.
+- **Android:** Inspect APK signing declarations and structured manifest components; report static-final DEX field values. [e93e3b1](https://github.com/morluto/rea/commit/e93e3b1e7d6e7e4f49c2de24b92452ec29e853f8), [#4158](https://github.com/morluto/rea/pull/4158), [#5025](https://github.com/morluto/rea/pull/5025), [#6981](https://github.com/morluto/rea/pull/6981), [#4537](https://github.com/morluto/rea/issues/4537), [#6397](https://github.com/morluto/rea/issues/6397). Thanks @Abelo9996, @BaaRai, @FerroLx, @gensokyo-dev, @sserrgo12.
+- **Bytecode and firmware:** Inspect and query CPython pyc and BEAM facts, inspect flattened devicetrees, and attribute MMIO peripheral regions in native disassembly. [#4826](https://github.com/morluto/rea/pull/4826), [#6928](https://github.com/morluto/rea/pull/6928), [#4833](https://github.com/morluto/rea/pull/4833), [#6943](https://github.com/morluto/rea/pull/6943), [#7009](https://github.com/morluto/rea/pull/7009), [#5348](https://github.com/morluto/rea/pull/5348), [#6922](https://github.com/morluto/rea/issues/6922), [#6938](https://github.com/morluto/rea/issues/6938). Thanks @gensokyo-dev, @liziye627-design, @mvanhorn.
+- **JavaScript:** Retain queryable static route inventories, link assignment values to writes, and accept source selections as a JSON array or file. [#6019](https://github.com/morluto/rea/pull/6019), [#6206](https://github.com/morluto/rea/pull/6206), [#5029](https://github.com/morluto/rea/pull/5029), [#4772](https://github.com/morluto/rea/issues/4772), [#6193](https://github.com/morluto/rea/issues/6193). Thanks @gensokyo-dev, @IvenKooLab, @jacobmalibiran, @JoshOsullivan-au, @kaoru0822-kitauji, @KJLavender.
+- **Data inspection:** Decode selected protobuf/gRPC bodies, inspect GGUF/safetensors declarations, and produce byte-entropy profiles. [#5031](https://github.com/morluto/rea/pull/5031), [#5603](https://github.com/morluto/rea/pull/5603), [#2331](https://github.com/morluto/rea/pull/2331), [#4986](https://github.com/morluto/rea/issues/4986), [#3323](https://github.com/morluto/rea/issues/3323). Thanks @AayushJB03, @gensokyo-dev, @kaoru0822-kitauji, @KJLavender, @michaelkillgta, @mvanhorn.
+- **CLI input/output:** Accept structured request documents on stdin and expose version/runtime output formats. Row-oriented JSONL exports use the migration above. [#7040](https://github.com/morluto/rea/pull/7040), [#5486](https://github.com/morluto/rea/issues/5486), [#6530](https://github.com/morluto/rea/pull/6530), [169512a](https://github.com/morluto/rea/commit/169512a35bb015ff209168fb8bc1c9b31a2c678b), [#5483](https://github.com/morluto/rea/issues/5483). Thanks @Abelo9996, @ahmed-husssain, @CassieFox23, @DeryFerd, @eco-null, @ezrabrilliant, @GamerDubz, @gensokyo-dev, @gongfpp, @hifzabuildsai, @jayykernel, @mhamzasakhi, @pablodiazjorge, @Plastic-time, @raidnouredden-ux, @SandstromPL, @ShuaixinHuang, @Sriram-PR, @XiaoBinGan.
+- **MCP and setup:** Add opt-in Streamable HTTP and FreeBuff setup registration. FreeBuff support first appears in 6.8.0; installed native FreeBuff loading and skill discovery remain unverified. [#4955](https://github.com/morluto/rea/pull/4955), [#2736](https://github.com/morluto/rea/pull/2736), [#3243](https://github.com/morluto/rea/issues/3243). Thanks @0xLLVEL, @codebuff-team, @earakely-scale, @gensokyo-dev, @kaoru0822-kitauji.
+- **Recovery controls:** Adjust per-call WASM/SQLite/firmware deadlines, MCP startup budgets, regex matching deadlines/worker heap, capture decoder heap, ASAR header admission, Apple dispatch input, and the bridge request ceiling. MCP runtime limit recovery reports actionable settings. [#5798](https://github.com/morluto/rea/pull/5798), [#5818](https://github.com/morluto/rea/pull/5818), [aa53c06](https://github.com/morluto/rea/commit/aa53c065387c58b4189d82c47f1f3445fc505e30), [#5863](https://github.com/morluto/rea/pull/5863), [#6304](https://github.com/morluto/rea/pull/6304), [#6267](https://github.com/morluto/rea/pull/6267), [#6301](https://github.com/morluto/rea/pull/6301), [#6299](https://github.com/morluto/rea/pull/6299), [#6209](https://github.com/morluto/rea/pull/6209), [#6233](https://github.com/morluto/rea/pull/6233), [#6376](https://github.com/morluto/rea/pull/6376), [#7049](https://github.com/morluto/rea/pull/7049), [#5797](https://github.com/morluto/rea/issues/5797), [#5812](https://github.com/morluto/rea/issues/5812), [#5851](https://github.com/morluto/rea/issues/5851), [#6176](https://github.com/morluto/rea/issues/6176), [#3917](https://github.com/morluto/rea/issues/3917). Thanks @gensokyo-dev, @jaychou813, @kaoru0822-kitauji.
+- **APK output:** Set `string_tables_only` or CLI `--string-tables-only` to omit duplicate primary strings and avoid their output-capacity charge. [7c458f0](https://github.com/morluto/rea/commit/7c458f04b9155707c8ba406f8b455b10016f1b99), [#4990](https://github.com/morluto/rea/pull/4990), [#4982](https://github.com/morluto/rea/issues/4982). Thanks @gensokyo-dev, @kaoru0822-kitauji, @N0zoM1z0.
+- **Retained analysis:** Reuse successful validation of authenticated immutable native/imported-JavaScript parents and captures. Query retained Go build identity, Rust dependencies, JavaScript source-to-bundle mappings, and native export facts without repeating full output. [8f7d12e](https://github.com/morluto/rea/commit/8f7d12e30d63f3d3b4cfe2a90336362841438f56), [#4962](https://github.com/morluto/rea/pull/4962), [#5349](https://github.com/morluto/rea/pull/5349), [#5524](https://github.com/morluto/rea/pull/5524), [#5815](https://github.com/morluto/rea/pull/5815), [#6128](https://github.com/morluto/rea/pull/6128), [#6907](https://github.com/morluto/rea/pull/6907), [#4810](https://github.com/morluto/rea/issues/4810), [#5499](https://github.com/morluto/rea/issues/5499), [#5802](https://github.com/morluto/rea/issues/5802), [#6112](https://github.com/morluto/rea/issues/6112), [#6900](https://github.com/morluto/rea/issues/6900). Thanks @gensokyo-dev, @kaoru0822-kitauji, @N0zoM1z0.
+- **Compact results:** Use retained Frida/GDB/objdump summaries, omit redundant Ghidra raw results, and defer the analysis runtime during MCP catalog discovery. [#5661](https://github.com/morluto/rea/pull/5661), [#5614](https://github.com/morluto/rea/pull/5614), [#5355](https://github.com/morluto/rea/pull/5355), [#4424](https://github.com/morluto/rea/pull/4424), [#5640](https://github.com/morluto/rea/issues/5640), [#5584](https://github.com/morluto/rea/issues/5584), [#5337](https://github.com/morluto/rea/issues/5337). Thanks @coygeek, @gensokyo-dev, @kaoru0822-kitauji, @leeguooooo.
+- **Analysis work:** Reuse Hopper literal-string records, JavaScript workers and captured prefix selections, Interface Builder validation and plist scalar schemas; bound stable reads to one snapshot buffer and avoid decoding omitted GGUF strings. [#5017](https://github.com/morluto/rea/pull/5017), [#5819](https://github.com/morluto/rea/pull/5819), [31de177](https://github.com/morluto/rea/commit/31de177404461d122761d8243abe4fd24564f4da), [#5885](https://github.com/morluto/rea/pull/5885), [85e38ac](https://github.com/morluto/rea/commit/85e38ac199dff15e8c43343d9170db7e0e46d284), [#6966](https://github.com/morluto/rea/pull/6966), [#5781](https://github.com/morluto/rea/pull/5781), [#5010](https://github.com/morluto/rea/issues/5010), [#5855](https://github.com/morluto/rea/issues/5855), [#6954](https://github.com/morluto/rea/issues/6954), [#5774](https://github.com/morluto/rea/issues/5774). Thanks @gensokyo-dev, @kaoru0822-kitauji.
+- **Native scheduling:** Batch modern IDA callee lookups, schedule decompilation reads on demand, index NativeAOT type closure, and retain call-path ancestry once per visited node. [0c6fed9](https://github.com/morluto/rea/commit/0c6fed90b74c75a9fd23d1ec1b510a7274f85887), [06fe7ee](https://github.com/morluto/rea/commit/06fe7eecbc8c387414b4c1aa0d88ad6314f54f0c), [ce61680](https://github.com/morluto/rea/commit/ce61680c04c95a9cdfad5335632a99542af26d37), [5e4ec0f](https://github.com/morluto/rea/commit/5e4ec0fa1b678aa3bf20704ec9110224ba8c1676).
+- **Selected processing:** Prepare CLI positional schemas only for the selected command, separate entropy reads from report resolution, prune typed-array reference escapes, index state-write cutoffs, decode only selected replay query values, and skip payload text during WAT framing. [315b234](https://github.com/morluto/rea/commit/315b23403f0819967878cee418c3f9cb4b1a69d9), [#6950](https://github.com/morluto/rea/pull/6950), [#5139](https://github.com/morluto/rea/pull/5139), [#5350](https://github.com/morluto/rea/pull/5350), [96ea32b](https://github.com/morluto/rea/commit/96ea32b7e4e28d3c9cd79a1de4b8e1ba3b4244e9), [70835d3](https://github.com/morluto/rea/commit/70835d3d5f030deadf606e1c79c70a60883e50c9), [#5766](https://github.com/morluto/rea/pull/5766), [#6947](https://github.com/morluto/rea/issues/6947), [#5760](https://github.com/morluto/rea/issues/5760). Thanks @galleonli, @gensokyo-dev, @kaoru0822-kitauji.
+
+### Fixes
+
+- **IPS report fields:** Preserve the recorded terminating process and PID, termination flags, parent PID, and build/platform metadata. [#7079](https://github.com/morluto/rea/pull/7079), [#7078](https://github.com/morluto/rea/issues/7078). Thanks @rodricksz4h5.
+- **Ghidra language selection:** Accept stock language IDs containing `LEBE` or slash-separated processor names, and report conflicting DOL language overrides as configuration errors naming `REA_GHIDRA_LANGUAGE_ID`. [#7070](https://github.com/morluto/rea/pull/7070), [#7072](https://github.com/morluto/rea/issues/7072), [#7081](https://github.com/morluto/rea/pull/7081), [#7082](https://github.com/morluto/rea/issues/7082). Thanks @Adolanium.
+- **Setup and Hopper:** Preserve the Linux embedding runtime, supported x86_64 host restriction, readiness-based provider choices, orderly demo-helper shutdown, and installed apt dependency versions. Keep cleanup and skill publication ownership through retries. [#5041](https://github.com/morluto/rea/pull/5041), [#3422](https://github.com/morluto/rea/pull/3422), [f5d1012](https://github.com/morluto/rea/commit/f5d1012fabfe99af82523c3078ce9d93eb3780c1), [#4966](https://github.com/morluto/rea/pull/4966), [#6974](https://github.com/morluto/rea/pull/6974), [211e353](https://github.com/morluto/rea/commit/211e3533b34f81ae0910ad4f53f2a3d3c8587d3e), [#6920](https://github.com/morluto/rea/pull/6920), [#5015](https://github.com/morluto/rea/issues/5015), [#3419](https://github.com/morluto/rea/issues/3419), [#4921](https://github.com/morluto/rea/issues/4921), [#6975](https://github.com/morluto/rea/issues/6975). Thanks @Abel-I-Akhigbe, @Adolanium, @DavidFB-creator, @DeryFerd, @gensokyo-dev, @kaoru0822-kitauji, @sx4im.
+- **Client setup:** Treat empty APPDATA as unset, distinguish MSIX Claude Desktop process views, preserve aliased Hermes server tables, reuse client dialect/alias bindings, and materialize the pinned package-runner cache before the first start. [#5126](https://github.com/morluto/rea/pull/5126), [#4903](https://github.com/morluto/rea/pull/4903), [#3785](https://github.com/morluto/rea/pull/3785), [b7eeded](https://github.com/morluto/rea/commit/b7eededf5af5061a834f93f57f2c888acf870344), [#7032](https://github.com/morluto/rea/pull/7032), [#5104](https://github.com/morluto/rea/issues/5104), [#4278](https://github.com/morluto/rea/issues/4278), [#3320](https://github.com/morluto/rea/issues/3320), [#7027](https://github.com/morluto/rea/issues/7027). Thanks @CmsChase, @coygeek, @myso-kr, @pablodiazjorge, @vaidehi-snk, @wxj006007.
+- **Target admission:** Preserve thin arm64_32 Mach-O support, distinguish JVM identity before FAT admission, validate FAT format/CPU identity, preserve original DOS header padding, and reject NULs in local objdump/rizin paths. [#5788](https://github.com/morluto/rea/pull/5788), [6843dbe](https://github.com/morluto/rea/commit/6843dbea9bce4709ee2e8bf46c38f0bbf640716b), [497037e](https://github.com/morluto/rea/commit/497037e6e3975cbb37cfd89ea0ad300faa2a4769), [#7013](https://github.com/morluto/rea/pull/7013), [#3600](https://github.com/morluto/rea/pull/3600), [#5713](https://github.com/morluto/rea/issues/5713), [#6510](https://github.com/morluto/rea/issues/6510). Thanks @coygeek, @dhruvac29, @kaoru0822-kitauji, @Lew1sWong, @qorvr.
+- **Mach-O and dylibs:** Preserve container framing, facts when dyld rejects a missing UUID, verified-signature snapshot identity, unsigned diagnostics, absolute paths inside the selected root, legacy platform rules, lazy-load payloads, and reasons for rejecting present dylibs. [cf3288d](https://github.com/morluto/rea/commit/cf3288d8cf7a09685acf89103b36c32359be56fa), [2b263a7](https://github.com/morluto/rea/commit/2b263a7fe9e9d4c185c7d6af6b4e67b21a73af30), [eb7acc7](https://github.com/morluto/rea/commit/eb7acc70bf06f119e8639e30a78081d5ba82b0bf), [1502cfb](https://github.com/morluto/rea/commit/1502cfbc8ca0d1d1d86eebf334018dfb418bbac0), [90062c0](https://github.com/morluto/rea/commit/90062c092228dea9d33fadc0d7e1b968105b8b2c), [#5650](https://github.com/morluto/rea/pull/5650), [3b67b36](https://github.com/morluto/rea/commit/3b67b362aa2cd79eac5af57d0965e81a7d0b8c2b), [#5551](https://github.com/morluto/rea/issues/5551). Thanks @coygeek.
+- **Native facts:** Admit direct dispatch-metadata providers; preserve record-local Objective-C omissions, snapshot profiles, class-import binding identity, stripped class labels, version-like names, and qualified Swift protocol identities. [50b6975](https://github.com/morluto/rea/commit/50b6975d861069e2c6cfa202780621449f863802), [9eec57b](https://github.com/morluto/rea/commit/9eec57b469087fe9bff3d29dcc02f47074159e91), [0ba4d6f](https://github.com/morluto/rea/commit/0ba4d6f43ad610dacc861a1548be1a5c4712cd61), [4d7de00](https://github.com/morluto/rea/commit/4d7de00d4cc9a95ec2b7a3123b04e01db2daafa0), [22c84ce](https://github.com/morluto/rea/commit/22c84ce64aa6c7601aa81af86d4117b5a4c2feac), [4852c83](https://github.com/morluto/rea/commit/4852c830af1e3b9df437235b7a8fa8970a6d1c59), [aa9043f](https://github.com/morluto/rea/commit/aa9043f6b61c453e4735795cfe6a559bf6b6cc16).
+- **Apple resources:** Preserve independent plist scalars, processing instructions, nonstandard table widths, unsupported NIB connector coverage, and strict IPS JSON surrogate validation; classify Interface Builder objects by their declared superclass chains. [fd728f2](https://github.com/morluto/rea/commit/fd728f271e7de7bcfa63890b573715720d5f948c), [#5806](https://github.com/morluto/rea/pull/5806), [4526862](https://github.com/morluto/rea/commit/4526862728af01f1135714079c0d8a8c754eb364), [14cd78c](https://github.com/morluto/rea/commit/14cd78c3224edcf79fca152915077112f547b9ed), [#6990](https://github.com/morluto/rea/pull/6990), [#5805](https://github.com/morluto/rea/issues/5805), [#5228](https://github.com/morluto/rea/pull/5228), [#5218](https://github.com/morluto/rea/issues/5218). Thanks @coygeek, @DeryFerd, @kaoru0822-kitauji, @Mangolycheematcha, @mhamzasakhi, @Shreyash021104.
+- **Archives and files:** Complete positional ZIP reads, preserve bounded ASAR signatures, report stable symlink loops as resolution failures, retain target applicability, and report unknown traversal coverage. Retain reported integrity contradictions for members present in only one compared artifact. [#4414](https://github.com/morluto/rea/pull/4414), [e8da7e1](https://github.com/morluto/rea/commit/e8da7e1edd075feec0e6beedec93d5645fed8125), [#5571](https://github.com/morluto/rea/pull/5571), [#5763](https://github.com/morluto/rea/pull/5763), [#5867](https://github.com/morluto/rea/pull/5867), [#5521](https://github.com/morluto/rea/issues/5521), [#5731](https://github.com/morluto/rea/issues/5731), [#5837](https://github.com/morluto/rea/issues/5837), [#7076](https://github.com/morluto/rea/pull/7076). Thanks @Afloat16, @coygeek, @jdotc1, @kaoru0822-kitauji, @WenyuChiou.
+- **Extraction and file ownership:** Restrict destination-case recovery to owned collisions, retain physical-read failures through late cancellation/cleanup, preserve cleanup capabilities for retry, and retain independent firmware extraction failures. [932fbb7](https://github.com/morluto/rea/commit/932fbb7d84a9a995b9aee3c1be7da05a8c4d7bbb), [9499667](https://github.com/morluto/rea/commit/949966712e68d8857a50a165ecddf04c2d7e6d3b), [56679dd](https://github.com/morluto/rea/commit/56679dd2ae31dda58e181f8bf99775014f7bb82b), [b3c912a](https://github.com/morluto/rea/commit/b3c912ab79ad147a37b6cfbe1552a1a5eecec629), [7298bd0](https://github.com/morluto/rea/commit/7298bd08d134860b84b4073f6703021916a5a4c5).
+- **Processes and cancellation:** Retain partial samples and shutdown gaps, unresolved descendants and caller abort reasons; bind cleanup errors to their owners, propagate comparison contradictions, and report no normal exit code for signalled targets. [ba866a2](https://github.com/morluto/rea/commit/ba866a26ecbe179a717e746cbc0d1605ae616ad5), [#5270](https://github.com/morluto/rea/pull/5270), [#6144](https://github.com/morluto/rea/pull/6144), [a721c42](https://github.com/morluto/rea/commit/a721c42c07dc674c32ab939627355b8a1bee97a5), [#6298](https://github.com/morluto/rea/pull/6298), [#6486](https://github.com/morluto/rea/pull/6486), [#5935](https://github.com/morluto/rea/issues/5935), [#5944](https://github.com/morluto/rea/issues/5944), [#6100](https://github.com/morluto/rea/issues/6100), [#6101](https://github.com/morluto/rea/issues/6101), [#6110](https://github.com/morluto/rea/issues/6110), [#6113](https://github.com/morluto/rea/issues/6113), [#6121](https://github.com/morluto/rea/issues/6121), [#6131](https://github.com/morluto/rea/issues/6131), [#6132](https://github.com/morluto/rea/issues/6132), [#6218](https://github.com/morluto/rea/issues/6218), [#6445](https://github.com/morluto/rea/issues/6445). Thanks @agorevski, @coygeek, @gongfpp, @kwakhyun, @mhamzasakhi.
+- **Provider cleanup:** Preserve Windows native handles until close is confirmed, native/Inspector/Electron cleanup ownership, Kuna probe identity and cleanup, IDA registration configuration, and Hopper preparation ownership. [#5772](https://github.com/morluto/rea/pull/5772), [87ab054](https://github.com/morluto/rea/commit/87ab054ea384b3fcbae2998b1f94685edcd5f624), [ff78165](https://github.com/morluto/rea/commit/ff78165978de9dbcf9fa16c2acf74bf85a69dc44), [04ae07a](https://github.com/morluto/rea/commit/04ae07ab8c9ae1a6697b6ad15489bbde515da8b5), [dd0015a](https://github.com/morluto/rea/commit/dd0015aaf156c5701ef9598bcc6c885e6b8da803), [b231c28](https://github.com/morluto/rea/commit/b231c28cf64c2f799ada99343f8f21e0e6acb15e), [#4505](https://github.com/morluto/rea/issues/4505), [#5616](https://github.com/morluto/rea/issues/5616).
+- **Provider diagnostics:** Give Ghidra restart recovery, stable Homebrew aliases, unsupported-host results for Linux-only integrations, correct IDA regex/readiness handling, and clear diagnostics when Windows refuses a verified native addon. [#5356](https://github.com/morluto/rea/pull/5356), [7c6142e](https://github.com/morluto/rea/commit/7c6142efdc19a42c148d0e8c96b69d18e63c7f87), [#5793](https://github.com/morluto/rea/pull/5793), [#4862](https://github.com/morluto/rea/pull/4862), [99ccfb6](https://github.com/morluto/rea/commit/99ccfb6e709ac4bc0afe176315280abde9ebcb9f), [#6832](https://github.com/morluto/rea/pull/6832), [#5730](https://github.com/morluto/rea/issues/5730), [#4860](https://github.com/morluto/rea/issues/4860), [#5723](https://github.com/morluto/rea/issues/5723). Thanks @coygeek, @dark13b, @gensokyo-dev, @jgt87, @jpmorris41488, @Lew1sWong.
+- **MCP results:** Preserve protocol envelopes on oversized errors, enforce and advertise absolute Evidence paths, retain typed output-filter errors and selected JSON paths, and give client/provider timeout recovery. Compact advertisements now normalize reported enum and union shapes for strict gateway translation. [562dab0](https://github.com/morluto/rea/commit/562dab00c5cbf76a9b2695bad93792eccdc9a49d), [3cf6206](https://github.com/morluto/rea/commit/3cf6206614e65b5ebb6284a5709090dfb8f9aaee), [0e83d92](https://github.com/morluto/rea/commit/0e83d92c583ae36afe00b2c23dd2a0f1d025cbca), [4714c7e](https://github.com/morluto/rea/commit/4714c7eaa3d1d8b6a5df0aff586e844b9d9ab06d), [1bfa60a](https://github.com/morluto/rea/commit/1bfa60ac20e1a344bcf3132c08d15b6860b05c61), [#5608](https://github.com/morluto/rea/pull/5608), [#3806](https://github.com/morluto/rea/pull/3806), [#5598](https://github.com/morluto/rea/issues/5598), [#3800](https://github.com/morluto/rea/issues/3800). Thanks @gensokyo-dev, @Hahaa909, @wang1xiang.
+- **Browser lifecycles:** Retain historical outcomes through cleanup, stop late navigation before session release, stop expired work, observe aborted fetch settlement, and mark later scenario actions skipped after failure or cancellation. [2e5171e](https://github.com/morluto/rea/commit/2e5171e391b83f8a467d0861fd452c1f78621fd8), [599fdac](https://github.com/morluto/rea/commit/599fdac029912f96c511f859660483405d2de26f), [b2fad36](https://github.com/morluto/rea/commit/b2fad362f2b37f81dc9a6f784f4521e4ca24d41e), [13a8640](https://github.com/morluto/rea/commit/13a864020414577006dce58d7fdaa877ddd0cb52), [#6023](https://github.com/morluto/rea/pull/6023), [#5943](https://github.com/morluto/rea/issues/5943). Thanks @coygeek, @kaoru0822-kitauji.
+- **Browser comparisons:** Preserve frame identity, default origin scope, unknown body/shape coverage, correspondence and uncertainty, and independent retained-observation budgets. [#4040](https://github.com/morluto/rea/pull/4040), [#4413](https://github.com/morluto/rea/pull/4413), [#4476](https://github.com/morluto/rea/pull/4476), [a0c22ff](https://github.com/morluto/rea/commit/a0c22ff0125b8af7612db54d3708413e2bfecb25), [a0fcc60](https://github.com/morluto/rea/commit/a0fcc60d89eb0cc09b08181eb9f961acfd07d8e9), [#3878](https://github.com/morluto/rea/issues/3878), [#3910](https://github.com/morluto/rea/issues/3910), [#3941](https://github.com/morluto/rea/issues/3941), [#4385](https://github.com/morluto/rea/issues/4385), [#4477](https://github.com/morluto/rea/issues/4477). Thanks @Adolanium, @coygeek, @eco-null, @gensokyo-dev, @kaoru0822-kitauji, @XY-code1.
+- **Electron observations:** Preserve listener callback ownership and count registrations by source callsite; block trash calls in the active hook, retain window handles through cancelled selection, and preserve cancellation during finalization. [dfe8378](https://github.com/morluto/rea/commit/dfe8378cf5a727e3d93d47a5986233175c6ef898), [5064007](https://github.com/morluto/rea/commit/506400748eb1d6c674f0cf51330073929c45f939), [816a9dc](https://github.com/morluto/rea/commit/816a9dc98886e6d824cd8ae88b68731b161d5dda), [1707d17](https://github.com/morluto/rea/commit/1707d171d750955bf6387e028e378183b360ffe3), [4e2a566](https://github.com/morluto/rea/commit/4e2a566d6c7e053ecbbee1b684311ed31ea163bf).
+- **JavaScript source maps:** Keep unmapped and missing mappings unknown, preserve partial indexed-map facts and section paths, propagate preparation capability errors, and retain observed worker failures through cancellation. [a4dbb36](https://github.com/morluto/rea/commit/a4dbb36d8ea83e9f94dd289ac1a2d220d2c72c9b), [2b2e362](https://github.com/morluto/rea/commit/2b2e362a00fc5ba2f93fa6c62e2d8780072d1b4b), [498a667](https://github.com/morluto/rea/commit/498a667234b0140c1cfa43c819b35454ab11d14e), [#6149](https://github.com/morluto/rea/pull/6149), [#6214](https://github.com/morluto/rea/pull/6214), [f01dcca](https://github.com/morluto/rea/commit/f01dccab77f712fb4ac936d0a6e92a70d12f0789), [#6082](https://github.com/morluto/rea/issues/6082), [#6061](https://github.com/morluto/rea/issues/6061). Thanks @coygeek, @diyasharma05, @kaoru0822-kitauji.
+- **JavaScript semantics:** Preserve overflowing timer uncertainty, unavailable-scope comparisons, directory-form URL/ESM path intent, and artifact confinement. Replaced globals lose built-in effects; erased imports no longer become runtime bindings. Treat a known truthy `fork()` `silent` option as piped stdio unless a string/array `stdio` override takes precedence; unresolved options stay dynamic. [#3456](https://github.com/morluto/rea/pull/3456), [8d198d6](https://github.com/morluto/rea/commit/8d198d6ec707402d75276f516e0090d71767b7e4), [#4646](https://github.com/morluto/rea/pull/4646), [#2700](https://github.com/morluto/rea/pull/2700), [#4565](https://github.com/morluto/rea/pull/4565), [#6994](https://github.com/morluto/rea/pull/6994), [#3400](https://github.com/morluto/rea/issues/3400), [#3882](https://github.com/morluto/rea/issues/3882), [#3367](https://github.com/morluto/rea/issues/3367), [#7083](https://github.com/morluto/rea/pull/7083), [#7084](https://github.com/morluto/rea/issues/7084). Thanks @Adolanium, @amyanger, @coygeek, @gensokyo-dev, @HawkForge, @rohitg00, @viniciusdsandrade.
+- **JavaScript routes and imports:** Treat path data as route candidates, preserve route flag and lexical RPC identities, package-main trailing-slash selection, catch aliases, and factory parameter ownership. [#6360](https://github.com/morluto/rea/pull/6360), [38ecc02](https://github.com/morluto/rea/commit/38ecc0248e1993d25a2f7dd350024484cce797bb), [#4219](https://github.com/morluto/rea/pull/4219), [21097b1](https://github.com/morluto/rea/commit/21097b192b1ab94647e3446b1a2a4dd00e924d5e), [f774dc4](https://github.com/morluto/rea/commit/f774dc420b3befe2b8e68971b4116da2d62fc800), [#6349](https://github.com/morluto/rea/issues/6349), [#4189](https://github.com/morluto/rea/issues/4189). Thanks @coygeek, @hemv-857, @kaoru0822-kitauji, @Nikhi00718.
+- **Managed/IL2CPP:** Preserve extension-only scope uncertainty and type discovery after member limits, nested names, ReadyToRun/declaration facts, selected type scope, valid shared-suffix strings, and truncated IL2CPP metadata prefixes. [#5674](https://github.com/morluto/rea/pull/5674), [#5312](https://github.com/morluto/rea/pull/5312), [87fa1b6](https://github.com/morluto/rea/commit/87fa1b613d2b6bda1722855a00f1390f27731b64), [bc2d494](https://github.com/morluto/rea/commit/bc2d494030efd1ccabaeaa0bd49226aa87c378a2), [1f0eb22](https://github.com/morluto/rea/commit/1f0eb228e50908ee2a2aaa72d329178ae1a2cdbd), [4c5fae5](https://github.com/morluto/rea/commit/4c5fae5179dd54c4a0d427cd2a115b9c887e3841), [b3aadaf](https://github.com/morluto/rea/commit/b3aadaf474e59b33e5ff465236008a67eccefb87), [#5467](https://github.com/morluto/rea/issues/5467), [#5146](https://github.com/morluto/rea/issues/5146). Thanks @coygeek, @eco-null, @elricfd, @umi008.
+- **Format boundaries:** Preserve independent facts across malformed inputs in model, GPU, WASM, Rust, Android, and SQLite inspection; report optional metadata warnings without discarding core results. [eb41f35](https://github.com/morluto/rea/commit/eb41f358cf83d5626f09de68332f9718f9aa6482), [#5789](https://github.com/morluto/rea/pull/5789), [00a9e95](https://github.com/morluto/rea/commit/00a9e95de91a4bd4d2a41f8aee704a53fa575750), [fc63fe8](https://github.com/morluto/rea/commit/fc63fe8682654086261540dcf3c59afc36c7d58f), [39a91d4](https://github.com/morluto/rea/commit/39a91d4db96ca13224c25936330ea84fe78970e5), [6c6e2ad](https://github.com/morluto/rea/commit/6c6e2ad62b20f810b54f5a567e66fc55241514b2), [929a0a7](https://github.com/morluto/rea/commit/929a0a76c870d9991e015dde58308fd9df0280b8), [d137a4c](https://github.com/morluto/rea/commit/d137a4cdde0049de967f1d5cd429ed9e1f7d0a10), [ef475fc](https://github.com/morluto/rea/commit/ef475fcf8b0601c61052b7091568ba574546417d), [#5749](https://github.com/morluto/rea/issues/5749). Thanks @coygeek, @gensokyo-dev.
+- **Capture decoding:** Preserve malformed protobuf trailer facts and wire/schema identity, HTTP/2 URI and UTF-8 failure facts, WebMCP property coverage, and offline capture availability without a browser provider. Report invalid record ordinals as selection errors with actual bounds where available, and trim surrounding SP/HTAB from gRPC-web trailer values while preserving internal whitespace. [9cf7a7c](https://github.com/morluto/rea/commit/9cf7a7cb0d3c72a1121fde280cb11bf911af8055), [b3c3b21](https://github.com/morluto/rea/commit/b3c3b21e43cab4e71b460d08829d8c6e4e9b9c21), [4cb1f1d](https://github.com/morluto/rea/commit/4cb1f1d820df4498ee464bcf72a5f47d40cf8dab), [51e5938](https://github.com/morluto/rea/commit/51e593877642ab42fb5bf25812f4a4110ee7ac26), [d23be5c](https://github.com/morluto/rea/commit/d23be5c0898c39c9f0c54e2e0b43ee746d92d316), [#6725](https://github.com/morluto/rea/pull/6725), [#3947](https://github.com/morluto/rea/issues/3947), [#7067](https://github.com/morluto/rea/pull/7067), [#7068](https://github.com/morluto/rea/issues/7068), [#7069](https://github.com/morluto/rea/pull/7069), [#7071](https://github.com/morluto/rea/issues/7071). Thanks @Adolanium, @coygeek, @Sriram-PR.
+- **Evidence and errors:** Authenticate ledger Evidence before committing; preserve parent-schema diagnostics, canonical correction details and owned cleanup outcomes; identify the rejected function-Evidence side/kind. Fixed allowances now name their actual limits. [0407bbf](https://github.com/morluto/rea/commit/0407bbfbe65e8fa475e8bb0c78c30170e2c2f55e), [#6361](https://github.com/morluto/rea/pull/6361), [1629266](https://github.com/morluto/rea/commit/1629266e3c08c90fed6bba5383528af7986a12b7), [#6969](https://github.com/morluto/rea/pull/6969), [#5860](https://github.com/morluto/rea/pull/5860), [#6034](https://github.com/morluto/rea/issues/6034), [#5932](https://github.com/morluto/rea/issues/5932), [#5847](https://github.com/morluto/rea/issues/5847). Thanks @AyoubElleuch, @coygeek, @dhruvac29, @kaoru0822-kitauji.
+- **ADB and firmware recovery:** Report an unparsed push checksum as unverified, normalize absent installer-package sentinels, describe extraction-relative Unblob links, and avoid recommending a budget increase at its fixed ceiling. [#6010](https://github.com/morluto/rea/pull/6010), [#4073](https://github.com/morluto/rea/pull/4073), [#4573](https://github.com/morluto/rea/pull/4573), [#6971](https://github.com/morluto/rea/pull/6971), [#5924](https://github.com/morluto/rea/issues/5924), [#4175](https://github.com/morluto/rea/issues/4175). Thanks @coygeek, @Ganesh2325, @kaoru0822-kitauji, @Rinkia, @XiaoBinGan, @yankikucuk.
+- **CLI formatting:** Share Markdown report formatting, exclude inherited row values, and preserve arrays of empty objects as JSON. Render Markdown table headers and cells literally while keeping intraword underscores readable. [b784912](https://github.com/morluto/rea/commit/b784912811fd10ac9dc425696dc0e9af632afa34), [#6984](https://github.com/morluto/rea/pull/6984), [#7058](https://github.com/morluto/rea/pull/7058), [#7057](https://github.com/morluto/rea/issues/7057), [#7073](https://github.com/morluto/rea/pull/7073). Thanks @Plastic-time, @ShuaixinHuang, @viniciusdsandrade.
+- **Format identity:** Preserve Python marshal scalar/decode limits, empty optional BEAM chunks, PE resource branch identities and certificate alignment, unsupported compressed ELF notes, and codec-framed GPU bundle extents. [0603223](https://github.com/morluto/rea/commit/06032237c6755e3dd5f9a8db732c89958b238cc7), [c46064c](https://github.com/morluto/rea/commit/c46064c3f6eaba121c5de7b17390bfdecdd132ef), [66671e8](https://github.com/morluto/rea/commit/66671e874888e98f7e2b27e68a7c6fb320bbb827), [03077d5](https://github.com/morluto/rea/commit/03077d54afc49613db4e38f70c506bc60f5223aa), [#6721](https://github.com/morluto/rea/pull/6721), [9fb8c11](https://github.com/morluto/rea/commit/9fb8c114a03ad60e57c11586967c6df845a3f97e), [f6a1e2c](https://github.com/morluto/rea/commit/f6a1e2c892dc23c7583c3d03af9edb01632ff5a5), [#6694](https://github.com/morluto/rea/issues/6694). Thanks @coygeek, @Deepak-Kambala.
+- **WASM and APK metadata:** Preserve ambiguous WASM identity and partial facts, glue URL query/fragment text across line terminators, APK signer identity, and raw issuer identity when comparison rules are unknown. [af8f0ba](https://github.com/morluto/rea/commit/af8f0badf64fd3546392b6aa4625777904b2f051), [#6802](https://github.com/morluto/rea/pull/6802), [f783f0f](https://github.com/morluto/rea/commit/f783f0f1e82472cdddd4de2156d974f729e332a6), [115a78f](https://github.com/morluto/rea/commit/115a78fe241276c34917b496621954c5f29bfc15), [#6639](https://github.com/morluto/rea/issues/6639). Thanks @coygeek, @gensokyo-dev, @gongfpp.
+- **Source identity:** Preserve Next route spelling, module grammar and loader request identity, directory package-main behavior, accessor effects, exact source targets, and resolver-discovery versus module-loading distinctions. [ddd7ac7](https://github.com/morluto/rea/commit/ddd7ac7b846b48191ead1f7dcd0e3bd735468fa8), [9974512](https://github.com/morluto/rea/commit/99745126009b15060d71c38809418858a07d5afa), [f2e5fd1](https://github.com/morluto/rea/commit/f2e5fd148a85fa737302dd194a33172c4561093e), [baf1678](https://github.com/morluto/rea/commit/baf16784af3592534687052431c145daef55cfd1), [6e324b2](https://github.com/morluto/rea/commit/6e324b224405f2befd953234f6dc210cf72ad50a), [75daf0c](https://github.com/morluto/rea/commit/75daf0c7df108f04ab41f34aec1a31d4a7ceb322), [f91b7f8](https://github.com/morluto/rea/commit/f91b7f8009c9af27a5e0148e3b07d20bfe3b7a2a).
+- **Graphs and selected facts:** Preserve JavaScript graph omissions/version facts, Electron native-loader facts, web JSON identity/coverage, module-path selection, feature-trace qualifications, selected native paths, endpoint context, and mixed Swift demangler outcomes. [30db499](https://github.com/morluto/rea/commit/30db499db310f073d9bf3d3acfd77985e1cb7e2e), [5a7bddb](https://github.com/morluto/rea/commit/5a7bddb3aeb0345854e76b79d529aed1c40e2054), [79805f2](https://github.com/morluto/rea/commit/79805f244a1ec0850f3109929168a9c8ebb1b908), [f719dc4](https://github.com/morluto/rea/commit/f719dc46c51a55b3926eec9659d06e7dfb95132b), [7784fdb](https://github.com/morluto/rea/commit/7784fdbad78f8b384d513f0e7dae8e983cd48ef8), [76500f1](https://github.com/morluto/rea/commit/76500f12b54e07b1ea700a403b2593890d63b42a), [676d29f](https://github.com/morluto/rea/commit/676d29f9eef794cea668f5f09f0ff510c848a513), [edf7b3d](https://github.com/morluto/rea/commit/edf7b3d32c3248f221e27f7ce5a3d34e8590285b), [93de7bc](https://github.com/morluto/rea/commit/93de7bc7e324a761162a31625b838ba0d4e3824d).
+- **Managed boundaries:** Honor native platform symbol lookup, consume resolved IL2CPP ELF declarations, and attribute malformed comparison inputs to the supplied argument. [64fa1db](https://github.com/morluto/rea/commit/64fa1db1309218283df19f3ee4dba61f5fbd2a67), [87745af](https://github.com/morluto/rea/commit/87745af52ab0ccd3a172c2534c516d41b0095035), [96ad94f](https://github.com/morluto/rea/commit/96ad94f69eda5d68c7335ff775b6927b1376fd2b).
+- **Provider and worker recovery:** Preserve output loss after successful command exit, physical refusal diagnostics, bounded worker control framing, JavaScript worker-phase/budget attribution, admitted ambiguity choices, and selected EVM limiter availability. Scope objdump debug-link limitations to DWARF requests and keep process-capture preparation nonexecuting. [e639edf](https://github.com/morluto/rea/commit/e639edf6204c05285d96840478926592daf95876), [171b33b](https://github.com/morluto/rea/commit/171b33b2c4defc6cbea49545bedf4272b72d1ea2), [34563fc](https://github.com/morluto/rea/commit/34563fcc9bd92af30668820dcac5635e27181094), [3f9357b](https://github.com/morluto/rea/commit/3f9357b5990d166a38440f56f439452266650093), [cec8f1e](https://github.com/morluto/rea/commit/cec8f1e8f305d6332272457a6ee419d3c5fb6359), [a74d859](https://github.com/morluto/rea/commit/a74d859a19122fb8f1282b3632d320997b1caae0), [c284168](https://github.com/morluto/rea/commit/c284168c4b1cd214ce7f504d43da28528d82d603), [4fb936f](https://github.com/morluto/rea/commit/4fb936fe86bb7a07f94f819ae8510301f2ef69c9).
+- **Setup and limits:** Retain unknown environment-budget facts, selected-skill/maintenance uncertainty, Hopper URL admission and bookmark verification, and listener failure recovery that matches the system cause. [a718037](https://github.com/morluto/rea/commit/a7180370332350bc0f998fbd643888221759570e), [d1fbebb](https://github.com/morluto/rea/commit/d1fbebb578538dc94fd5e376e6e1959218efa835), [60accad](https://github.com/morluto/rea/commit/60accad2de8f2862fe91901502fe26cc5390fb36), [fd7da77](https://github.com/morluto/rea/commit/fd7da77fc02dcfaf7d1bc9f2fb240d71cdd27c59), [0c440bf](https://github.com/morluto/rea/commit/0c440bfc07f3cb343e2e836d27cccaed539cfe9c).
+- **State and Evidence:** Retain export tarball ownership and SQLite primary outcomes through cleanup retry, count emitted SQLite schema names across encodings, scope display refresh to matching snapshot bindings, and report retained-result validation failures consistently. Reconstruction uses one effective completion scope and kind-based labels when names are blank. [ab58edc](https://github.com/morluto/rea/commit/ab58edcdf50b4bd687900ee2dc362ecc5c3dce15), [1006714](https://github.com/morluto/rea/commit/100671427105791a5c5913a918b63a394f6bc83e), [a47788a](https://github.com/morluto/rea/commit/a47788a6a4abb067273f954275a9d0a269adf1e7), [8aa40e9](https://github.com/morluto/rea/commit/8aa40e9a61155cff8b6f3c138c601bf805b20653), [b8c1b45](https://github.com/morluto/rea/commit/b8c1b45316882beeab4a9de49381d94e131fab0f), [a35b933](https://github.com/morluto/rea/commit/a35b9335a0124674ee5e3abe8c075f1fff6b4fa6), [#6137](https://github.com/morluto/rea/pull/6137), [#6126](https://github.com/morluto/rea/issues/6126). Thanks @carlogiovannineri-rgb, @mohithhhh.
+- **Capture coverage:** Name browser bundle budgets and deadline recovery, separate domain readiness from worker attribution, attribute rendered-frame omissions to their producing stage, share offline-capture host admission with discovery, preserve selected signal-file semantics, and retain short Flutter GNU build IDs. [#6036](https://github.com/morluto/rea/pull/6036), [ba78133](https://github.com/morluto/rea/commit/ba781330d6d28b22d15498e63c144fb40e086156), [5934387](https://github.com/morluto/rea/commit/5934387f4185129efe9dc8b7338d8bc3fa5b25bd), [ad629b2](https://github.com/morluto/rea/commit/ad629b2e31c3a9495b27179360b508fa021fe86a), [928ba76](https://github.com/morluto/rea/commit/928ba76882bfd216dde8ed79118789b2c3aad4f9), [678c4cf](https://github.com/morluto/rea/commit/678c4cfa68e2fee12f620075e12dc87d9b1195b0).
+- **Additional boundary facts:** Retain parser format/query occurrence identity and independent malformed-input facts, unresolved nested Swift identifiers, and completed signing-capture coverage; describe crash documents without assuming a provider. [5f702dd](https://github.com/morluto/rea/commit/5f702dd6ccd9e8e505e224854b91678439c3b41f), [99d2d7a](https://github.com/morluto/rea/commit/99d2d7ad22bcbd780919760008aba6a88e7d1077), [90e433d](https://github.com/morluto/rea/commit/90e433df06b3f83417176b8db1b0a905f9df1d3a), [#5548](https://github.com/morluto/rea/pull/5548), [ee12d51](https://github.com/morluto/rea/commit/ee12d517a25d34853d40e31fc039c7d1576c60e1), [#5538](https://github.com/morluto/rea/issues/5538). Thanks @coygeek, @ShuaixinHuang.
+- **Documentation:** Add the Romanian README. [#7026](https://github.com/morluto/rea/pull/7026). Thanks @An3treiu.
+
+Full contribution record: [1740 commits and 497 merged PRs](https://github.com/morluto/rea/blob/rea-agents-6.8.0/docs/releases/6.8.0.contributions.json).
+
 ## [6.7.0](https://github.com/morluto/rea/compare/rea-agents-6.6.0...rea-agents-6.7.0) (2026-10-18)
 
 ### Highlights
@@ -30,8 +1845,8 @@ Full contribution record: [4 commits and 1 merged PR](https://github.com/morluto
 - **Kuna analysis:** Use a caller-installed Kuna for procedure listings, pseudocode, assembly, call relationships, exact-address xrefs and cached string searches. Project exports retain source spans and digests; repeated requests reuse completed work. Recorded real-provider coverage uses Kuna 1.833 on Linux; Windows, PE and universal Mach-O are unsupported. See [the provider guide](docs/kuna-provider.md). ([#3832](https://github.com/morluto/rea/pull/3832), [#3854](https://github.com/morluto/rea/pull/3854), [#4071](https://github.com/morluto/rea/pull/4071), [#4095](https://github.com/morluto/rea/pull/4095)). Thanks @gensokyo-dev, @kaoru0822-kitauji, @N0zoM1z0.
 - **Retained JavaScript facts:** Query exact application paths, selected properties and filtered module references through `inspect_analysis_view`, with paging and complete row Evidence. These views reuse completed analysis and preserve source selection and unknown coverage. ([#4265](https://github.com/morluto/rea/pull/4265), [morluto/rea#4190](https://github.com/morluto/rea/issues/4190), [#4097](https://github.com/morluto/rea/pull/4097), [morluto/rea#4092](https://github.com/morluto/rea/issues/4092)). Thanks @kaoru0822-kitauji, @N0zoM1z0.
 - **APK locale tables:** Request several resource locales in one decode with repeatable CLI `--locales` or MCP `locales`. Each table reports its status and coverage; existing single-locale fields remain available. ([#4804](https://github.com/morluto/rea/pull/4804), [morluto/rea#4777](https://github.com/morluto/rea/issues/4777)). Thanks @abhay-2108, @N0zoM1z0.
-- **Windows ARM binaries:** Ghidra admits ARMNT/Thumb-2 and ARM64 PE applications and DLLs on the Windows x64 host lane. Recorded Ghidra 12.1.4 verification uses `WindowsResourceReference` disabled and raised startup budgets; default-analyzer completion, ARM64EC/ARM64X and Windows-on-Arm hosts remain unverified or unsupported. See [the exact scope](docs/windows-ghidra-p0.md#native-authority-and-target-identity). ([#3965](https://github.com/morluto/rea/pull/3965), [morluto/rea#2186](https://github.com/morluto/rea/issues/2186)). Thanks @N0zoM1z0, @WestLabsAI.
-- **Raw m68k images:** Analyze explicitly selected big-endian m68k raw binaries using Ghidra’s fixed 68000 profile and a caller-supplied aligned entry. Real CLI/MCP verification used Ghidra 12.1.4 on macOS arm64; Linux is unverified and Windows P0 does not admit m68k. See [mapping requirements](docs/raw-binary.md). ([#4018](https://github.com/morluto/rea/pull/4018)). Thanks @icedac.
+- **Windows ARM binaries:** Ghidra admits ARMNT/Thumb-2 and ARM64 PE applications and DLLs on the Windows x64 host lane. Recorded Ghidra 12.1.4 verification uses `WindowsResourceReference` disabled and raised startup budgets; default-analyzer completion, ARM64EC/ARM64X and Windows-on-Arm hosts remain unverified or unsupported. See [the exact scope](docs/providers/windows-ghidra-p0.md#native-authority-and-target-identity). ([#3965](https://github.com/morluto/rea/pull/3965), [morluto/rea#2186](https://github.com/morluto/rea/issues/2186)). Thanks @N0zoM1z0, @WestLabsAI.
+- **Raw m68k images:** Analyze explicitly selected big-endian m68k raw binaries using Ghidra’s fixed 68000 profile and a caller-supplied aligned entry. Real CLI/MCP verification used Ghidra 12.1.4 on macOS arm64; Linux is unverified and Windows P0 does not admit m68k. See [mapping requirements](docs/providers/raw-binary.md). ([#4018](https://github.com/morluto/rea/pull/4018)). Thanks @icedac.
 - **JADX deadlines:** Set `REA_JADX_OPERATION_TIMEOUT_MS` to extend APK loading and upstream operation deadlines together. Doctor reports the effective value and setup forwards an explicit selection. ([#4466](https://github.com/morluto/rea/pull/4466), [morluto/rea#3918](https://github.com/morluto/rea/issues/3918)). Thanks @jaychou813, @SandstromPL.
 - **Electron window options:** Resolve stable local constant `BrowserWindow` options while retaining source provenance. Relevant writes and escapes keep the result unknown. ([#4400](https://github.com/morluto/rea/pull/4400), [morluto/rea#4366](https://github.com/morluto/rea/issues/4366)). Thanks @kaoru0822-kitauji, @N0zoM1z0.
 - **Language editions:** Add the Greek website edition and Malayalam documentation, with Korean typography and translation corrections across the site. ([#3520](https://github.com/morluto/rea/pull/3520), [#4792](https://github.com/morluto/rea/pull/4792), [#3821](https://github.com/morluto/rea/pull/3821), [morluto/rea#3820](https://github.com/morluto/rea/issues/3820), [#3799](https://github.com/morluto/rea/pull/3799), [morluto/rea#3798](https://github.com/morluto/rea/issues/3798), [#4344](https://github.com/morluto/rea/pull/4344), [#3856](https://github.com/morluto/rea/pull/3856), [#4166](https://github.com/morluto/rea/pull/4166)). Thanks @gensokyo-dev, @hi2242, @kalayciburak, @kaoru0822-kitauji, @kraken-503, @kukinghan, @N0zoM1z0, @yeseong0412.
@@ -57,7 +1872,7 @@ Full contribution record: [4 commits and 1 merged PR](https://github.com/morluto
 - **APK resource accuracy:** Retain completed tables and decode facts after interrupted or failed reads. Derive locale limits from resource configuration fields, disclose unselectable qualified tables, distinguish document failures from omitted entries, and bind Evidence to the decoded snapshot. ([34a88d6](https://github.com/morluto/rea/commit/34a88d6c1674710953e2c94bd0a17332cd69ca6f), [f5fcf52](https://github.com/morluto/rea/commit/f5fcf5216ffb3a266b8c00f6d9a0943051084ab5), [6385ef4](https://github.com/morluto/rea/commit/6385ef4355d7a794b3154ee38529cbddee583336), [98886ad](https://github.com/morluto/rea/commit/98886adddfcbd7b4f4236b3a9825f91878c3cb11), [dc2e811](https://github.com/morluto/rea/commit/dc2e8117b60c4481372ed89b077e6c1cf81ee653), [#4771](https://github.com/morluto/rea/pull/4771), [morluto/rea#4768](https://github.com/morluto/rea/issues/4768)). Thanks @abhay-2108, @gensokyo-dev, @Iyanuoluwa007, @kaoru0822-kitauji, @N0zoM1z0.
 - **Apktool guidance:** Retain the observed version and disclose the matching platform/release advisory windows without treating a version string as proof of decoder safety. Missing prerequisites and decode refusals identify the selected APK or launcher. ([d38f099](https://github.com/morluto/rea/commit/d38f099692394ec90c582f9f0a14b036b421b160), [63696d2](https://github.com/morluto/rea/commit/63696d277328f556c971d1fc9f81ae83128d468b), [cc038da](https://github.com/morluto/rea/commit/cc038da218cada68c87700477aba3db4739791ff)). Thanks @GovinduSasanka, @peter-research.
 - **Android method bodies:** Recover original bytecode bodies when Java source is omitted while preserving genuine native/abstract body absence and primary failures during retryable cleanup. ([63c65a2](https://github.com/morluto/rea/commit/63c65a22430a4bbc0c1807a0298edb867775001f), [742b6f5](https://github.com/morluto/rea/commit/742b6f587f3c4ef1b8212e7376d6f3a305b194dc), [9fa6d2b](https://github.com/morluto/rea/commit/9fa6d2b254cc390665974efb52463386a029e9fc)). Thanks @balkan16, @Chessing234.
-- **ADB observations and transfers:** Preserve display-scoped focus, distinguish missing declarations from absent focus, retain numeric physical density and mark unknown permission coverage partial. Transfers use consumed snapshot identity and refuse unknown destination existence; uninstall requests explicitly select user zero. ([7086768](https://github.com/morluto/rea/commit/7086768a27242a15daa93486aefbaacc3c891e78), [3d028db](https://github.com/morluto/rea/commit/3d028dbc74a465f6f8df1813a931fbb5362e7dc3), [#4074](https://github.com/morluto/rea/pull/4074), [morluto/rea#3942](https://github.com/morluto/rea/issues/3942), [#4663](https://github.com/morluto/rea/pull/4663), [#4665](https://github.com/morluto/rea/pull/4665), [1342127](https://github.com/morluto/rea/commit/1342127e91d4db8b4113a7a4e85be909bc96e1db), [61e6880](https://github.com/morluto/rea/commit/61e688070f48016b6d178cd04c02fcc2f33e19ad), [be0b2d1](https://github.com/morluto/rea/commit/be0b2d138c46bb951fc3c8ee57ef7b0d57fed312)). Thanks @Copilot, @coygeek, @gongfpp, @Tapraj-Pathak, @yankikucuk.
+- **ADB observations and transfers:** Preserve display-scoped focus, distinguish missing declarations from absent focus, retain numeric physical density and mark unknown permission coverage partial. Transfers use consumed snapshot identity and refuse unknown destination existence; uninstall requests explicitly select user zero. ([7086768](https://github.com/morluto/rea/commit/7086768a27242a15daa93486aefbaacc3c891e78), [3d028db](https://github.com/morluto/rea/commit/3d028dbc74a465f6f8df1813a931fbb5362e7dc3), [#4074](https://github.com/morluto/rea/pull/4074), [morluto/rea#3942](https://github.com/morluto/rea/issues/3942), [#4663](https://github.com/morluto/rea/pull/4663), [#4665](https://github.com/morluto/rea/pull/4665), [1342127](https://github.com/morluto/rea/commit/1342127e91d4db8b4113a7a4e85be909bc96e1db), [61e6880](https://github.com/morluto/rea/commit/61e688070f48016b6d178cd04c02fcc2f33e19ad), [be0b2d1](https://github.com/morluto/rea/commit/be0b2d138c46bb951fc3c8ee57ef7b0d57fed312)). Thanks @coygeek, @gongfpp, @Tapraj-Pathak, @yankikucuk.
 - **Apple metadata:** Preserve exact plist/keyed-archive integers, negative zero, non-finite real identity and dictionary keys. Reject malformed XML before value decoding, retain undecodable dates as unknown and report unsupported OpenStep entries explicitly. ([#4324](https://github.com/morluto/rea/pull/4324), [morluto/rea#4292](https://github.com/morluto/rea/issues/4292), [2cf9c28](https://github.com/morluto/rea/commit/2cf9c28f27261b7e64af2ba7ecb4e23ea7714aee), [#4839](https://github.com/morluto/rea/pull/4839), [morluto/rea#4834](https://github.com/morluto/rea/issues/4834), [f2b7bbb](https://github.com/morluto/rea/commit/f2b7bbb31279a820f4cf32d439570f8e5381d010), [6c98708](https://github.com/morluto/rea/commit/6c98708793c23615de8053b2cd14d9f164b960c5), [78cf610](https://github.com/morluto/rea/commit/78cf6100f33ad2412c0a3d60b83f8a44a43fbbb5), [c7e9e09](https://github.com/morluto/rea/commit/c7e9e096d3e2444e4c251123b8e914e9c0941f4e), [#3793](https://github.com/morluto/rea/pull/3793), [#4105](https://github.com/morluto/rea/pull/4105), [morluto/rea#3892](https://github.com/morluto/rea/issues/3892)). Thanks @coygeek, @kaoru0822-kitauji, @mertkayacs, @pablodiazjorge, @pollychen-lab, @xu91102.
 - **Apple application structure:** Derive bundle components and launchd domains from their owning directories, retain unavailable components, and select only exact `Assets.car` names as asset catalogs. Interface Builder keeps unresolved classes and counts hierarchy records beyond the returned object page. ([149a0fc](https://github.com/morluto/rea/commit/149a0fc06c3c67ee45624e6da14dfb0754473758), [5d6029e](https://github.com/morluto/rea/commit/5d6029ea62a65ec34fd739ee40223c77c6fdb63b), [c192c58](https://github.com/morluto/rea/commit/c192c58815ddeaf5cf30159e7082c742c0bc36b7), [#4094](https://github.com/morluto/rea/pull/4094), [morluto/rea#3914](https://github.com/morluto/rea/issues/3914), [#4118](https://github.com/morluto/rea/pull/4118), [morluto/rea#3958](https://github.com/morluto/rea/issues/3958), [#4162](https://github.com/morluto/rea/pull/4162), [morluto/rea#3950](https://github.com/morluto/rea/issues/3950)). Thanks @coygeek, @kaoru0822-kitauji.
 - **Native names and layout:** Keep valid Objective-C records beside malformed neighbors, preserve leading U+FEFF and repeated load-command fields, and select exact arm64e.x1 slices. PE resource ownership and NativeAOT reads stay within declared image/header ranges. ([#3833](https://github.com/morluto/rea/pull/3833), [morluto/rea#3336](https://github.com/morluto/rea/issues/3336), [#4549](https://github.com/morluto/rea/pull/4549), [morluto/rea#4540](https://github.com/morluto/rea/issues/4540), [morluto/rea#4541](https://github.com/morluto/rea/issues/4541), [#4730](https://github.com/morluto/rea/pull/4730), [#4048](https://github.com/morluto/rea/pull/4048), [morluto/rea#4008](https://github.com/morluto/rea/issues/4008), [#3500](https://github.com/morluto/rea/pull/3500), [morluto/rea#3389](https://github.com/morluto/rea/issues/3389), [#4463](https://github.com/morluto/rea/pull/4463), [morluto/rea#4373](https://github.com/morluto/rea/issues/4373), [morluto/rea#4455](https://github.com/morluto/rea/issues/4455), [3fc0075](https://github.com/morluto/rea/commit/3fc007534bb2104d662b43cc712281f9d1d6a7d3), [4a076f3](https://github.com/morluto/rea/commit/4a076f368c62bdfb19415accad342e03a38d1005)). Thanks @coygeek, @Iyanuoluwa007, @jayinvers, @kaoru0822-kitauji, @kevinjosh10, @maxazure, @ShuaixinHuang.
@@ -90,7 +1905,7 @@ Full contribution record: [571 commits and 236 merged PRs](https://github.com/mo
 
 ## [6.5.0](https://github.com/morluto/rea/compare/rea-agents-6.4.0...rea-agents-6.5.0) (2026-10-13)
 
-Provider prerequisites and recorded verification scope are listed in [the testing guide](docs/testing.md).
+Provider prerequisites and recorded verification scope are listed in [the testing guide](docs/development/testing.md).
 
 ### Highlights
 
@@ -118,7 +1933,7 @@ Provider prerequisites and recorded verification scope are listed in [the testin
 - **HarmonyOS packages:** inventory HAP/HSP/App Pack structures without executing code. The recorded real workflow covers one pinned HAP through repository-built CLI/MCP; installed-package and real HSP/App Pack coverage remain unverified. ([#1447](https://github.com/morluto/rea/pull/1447)). Thanks @BaaRai.
 - **Ghidra raw inputs and references:** compatible Linux/macOS Ghidra profiles accept caller-selected raw architecture/entry information and expose typed incoming references at exact addresses. Windows Ghidra P0 admits the raw NMOS 6502 profile described below; other raw targets and the incoming-reference facet remain outside Windows P0. ([#1868](https://github.com/morluto/rea/pull/1868), [issue morluto/rea#1836](https://github.com/morluto/rea/issues/1836), [#1715](https://github.com/morluto/rea/pull/1715), [issue morluto/rea#1245](https://github.com/morluto/rea/issues/1245)). Thanks @bugstan, @casesolved-co-uk, @mvanhorn, @N0zoM1z0.
 - **Ghidra MIPS:** Add bounded MIPS32r2/o32 relocatable objects, soft-float integer-register storage, admitted MIPS16 shared ELF, and a narrowly admitted recordless legacy MIPS32 executable profile. The latter pins an endian-matched 32-bit language and records inferred o32 as an analysis assumption. Admission follows each documented ABI/flag/relocation boundary. ([#1949](https://github.com/morluto/rea/pull/1949), [issue morluto/rea#1937](https://github.com/morluto/rea/issues/1937), [#1950](https://github.com/morluto/rea/pull/1950), [issue morluto/rea#1938](https://github.com/morluto/rea/issues/1938), [#1991](https://github.com/morluto/rea/pull/1991), [issue morluto/rea#1851](https://github.com/morluto/rea/issues/1851), [#1898](https://github.com/morluto/rea/pull/1898), [issue morluto/rea#1620](https://github.com/morluto/rea/issues/1620)). Thanks @AurelioB, @BaaRai, @bqw371, @kaoru0822-kitauji, @N0zoM1z0.
-- **Ghidra RISC-V:** admit little-endian RV32/RV64 `ET_EXEC` ELF declaring the supported double-float ABI. Relocatable/shared, big-endian and other ABI profiles remain refused; see [the profile and recorded lane](docs/ghidra-riscv.md). ([#2151](https://github.com/morluto/rea/pull/2151)). Thanks @NIU-123370.
+- **Ghidra RISC-V:** admit little-endian RV32/RV64 `ET_EXEC` ELF declaring the supported double-float ABI. Relocatable/shared, big-endian and other ABI profiles remain refused; see [the profile and recorded lane](docs/providers/ghidra-riscv.md). ([#2151](https://github.com/morluto/rea/pull/2151)). Thanks @NIU-123370.
 - **PSP static ELF profile:** the Ghidra profile is Linux x64, bounded little-endian ELF32 `ET_EXEC` with the documented PSP/ABI declarations and a compatible caller-installed Allegrex extension. PRX, shared/relocatable images, PBP/ISO/CSO and runtime emulation are outside scope. Historical extension experiments are separate from public-provider verification; real public Ghidra PSP coverage remains unverified. ([#1599](https://github.com/morluto/rea/pull/1599)). Thanks @jaelliot.
 - **Ghidra analysis settings:** apply validated analyzer overrides before analysis while retaining the selected analysis profile. ([#1913](https://github.com/morluto/rea/pull/1913)). Thanks @akushonkamen, @kaoru0822-kitauji, @N0zoM1z0.
 - **Attached native IDA MCP:** add an optional native bridge alongside existing legacy/headless profiles. Recorded native runs use Linux IDA Free 9.4 with a navigation correction and Windows IDA Pro 9.3 with a loopback-listener change; stock native switching, native macOS and Windows IDA Free remain unverified. Attached databases remain read-only and are never saved or closed. ([#1544](https://github.com/morluto/rea/pull/1544)). Thanks @imissapixel, @N0zoM1z0.
@@ -190,7 +2005,7 @@ Provider prerequisites and recorded verification scope are listed in [the testin
 - **Source maps:** original-source and mapping rows preserve a null source name when unavailable. Handle null explicitly instead of expecting an invented unknown-source string; new index fields remain optional when reading older Evidence. ([ee50ed1](https://github.com/morluto/rea/commit/ee50ed121e38cc6e1a2ff0dc8b789f15f71c5402)).
 - **Streamed filtered JSON:** `--filter-output` now emits JSON `null` instead of `{}` when the selected value is null; consumers must distinguish a present null from a missing selection. Use `--full-output` when an object envelope is required. ([#2333](https://github.com/morluto/rea/pull/2333)). Thanks @Jackmeson1.
 - **Call graphs:** `get_call_graph.normalized_result` is now `{ graph, limitations }`; read traversal-depth groups under `graph` and retain relationship-specific caveats. Contract/fixture validation does not establish new Ghidra or IDA engine coverage. ([5dfb9d0](https://github.com/morluto/rea/commit/5dfb9d050c2cc44a61b183dae765bef4d22a53b7)).
-- **MCP discovery:** `binary_session` no longer repeats `server_identity.catalog.tools`. Use the connected server tool list, grouped `tool_availability` and provider capabilities; see [MCP contracts](docs/mcp-contracts.md). Origin: [6395e8d](https://github.com/morluto/rea/commit/6395e8d3007d5ee453477460e7ee1c51cff76be0). ([#1988](https://github.com/morluto/rea/pull/1988)). Thanks @kaoru0822-kitauji, @N0zoM1z0.
+- **MCP discovery:** `binary_session` no longer repeats `server_identity.catalog.tools`. Use the connected server tool list, grouped `tool_availability` and provider capabilities; see [MCP contracts](docs/reference/mcp-contracts.md). Origin: [6395e8d](https://github.com/morluto/rea/commit/6395e8d3007d5ee453477460e7ee1c51cff76be0). ([#1988](https://github.com/morluto/rea/pull/1988)). Thanks @kaoru0822-kitauji, @N0zoM1z0.
 
 - **Provider admission:** MIPS targets with unresolved GNU ABI attributes are refused. Supply supported ABI declarations. Saved Hopper databases on macOS are unavailable because the launcher cannot run the analysis bridge when opening a database; select an executable target instead. Database support requires a script-capable database launch route. ([d4bd65c](https://github.com/morluto/rea/commit/d4bd65c53c0254d0195cc7ab8da163dcadfd3b9b)).
 - **Segment extents:** `binary_overview` segment length may be null when Hopper coordinates cannot establish a finite extent in one address space. Preserve unknown rather than converting it to zero or a saturated value. ([36db19c](https://github.com/morluto/rea/commit/36db19c59)).
@@ -270,7 +2085,7 @@ Full contribution record: [336 commits and 163 merged PRs](https://github.com/mo
 
 ### ⚠ BREAKING CHANGES
 
-* **captures:** Historical captures without current producer accounting or transaction identity, and web diffs missing accessibility or storage dimensions, are rejected. Preserve original captures and recapture with the current producer; update comparison consumers to include every dimension rather than synthesizing missing observations. See the [process capture guide](docs/process-capture.md) and [browser scenario contract](docs/browser-scenario-contract.md). ([3283a45](https://github.com/morluto/rea/commit/3283a45d09457c79e3adadb50a48620926d4bc5b))
+* **captures:** Historical captures without current producer accounting or transaction identity, and web diffs missing accessibility or storage dimensions, are rejected. Preserve original captures and recapture with the current producer; update comparison consumers to include every dimension rather than synthesizing missing observations. See the [process capture guide](docs/guides/runtime/process-capture.md) and [browser scenario contract](docs/guides/web/browser-scenario-contract.md). ([3283a45](https://github.com/morluto/rea/commit/3283a45d09457c79e3adadb50a48620926d4bc5b))
 * **browser:** JSON shape paths now contain typed property and array-element segments. WebMCP input_schema_shape is replaced by input_schema and input_schema_sha256, retaining declared examples and defaults.
 * **process:** Filesystem digest omission entries now require system_code; budget and changed-file omissions use null, and unavailable-file omissions preserve the operating-system error code.
 * **contracts:** Provider analysis outputs must explicitly supply metadata previously repaired with defaults; unsupported nullable facets must be reported as null.
@@ -280,6 +2095,8 @@ Full contribution record: [336 commits and 163 merged PRs](https://github.com/mo
 * **native:** Objective-C attribute tokens now contain only name and value. Properties report nullable atomicity and readonly facts; class flags, ivar counts, and method requirement flags are nullable when unobserved.
 
 ### Features
+
+- Apply Ghidra's call0 prototype to Xtensa ELF declarations, preserve caller conventions across checkpoints, and give new callback types the active call0 default. [#16940](https://github.com/morluto/rea/pull/16940). Thanks @Entrpi. Verify edited callback conventions through the owned Program checkpoint and reject overwritten-input pseudocode.
 
 * **setup:** register OMP during setup ([#1301](https://github.com/morluto/rea/pull/1301)) ([8b4c359](https://github.com/morluto/rea/commit/8b4c3591358ee59297d8298ede1b63d08459d817))
 * **javascript:** record Electron integrity mismatches ([7915ee5](https://github.com/morluto/rea/commit/7915ee51781878ed67e094259924b6e6f3093b3f))
@@ -438,7 +2255,7 @@ Full contribution record: [336 commits and 163 merged PRs](https://github.com/mo
 
 ### ⚠ BREAKING CHANGES
 
-Read the [6.1 to 6.2 migration guide](docs/migration-6.2.md) before upgrading. REA's `always-bump-minor` policy includes breaking changes; 6.2 is not a backward-compatibility promise. Preserve original saved files and regenerate missing observations rather than fabricating identities or facts.
+Read the [6.1 to 6.2 migration guide](docs/migrations/migration-6.2.md) before upgrading. REA's `always-bump-minor` policy includes breaking changes; 6.2 is not a backward-compatibility promise. Preserve original saved files and regenerate missing observations rather than fabricating identities or facts.
 
 * **MCP / Evidence / snapshots / artifacts:** Success results are direct canonical Evidence; read `normalized_result` rather than the old `result`/`evidence` wrapper. Evidence requires nullable `analysis_profile`, session provider aliases are removed, snapshots require complete profile-bound query records, and artifact roles/permissions belong to occurrences. Recreate incompatible saved data; adding fields without recomputing their semantic identity is invalid. ([63bf914](https://github.com/morluto/rea/commit/63bf91405cf97b114a84f337fb1272d98a267999))
 * **Process captures:** Legacy v3 conversion is removed. Explicit executable identity and `event_journal` are required; retain old captures and recapture when current comparisons are needed instead of inventing launch identity or event order. ([2a77469](https://github.com/morluto/rea/commit/2a7746998d47446c4db6d4f524e0f183d6803f3f))
@@ -2581,7 +4398,7 @@ Read the [6.1 to 6.2 migration guide](docs/migration-6.2.md) before upgrading. R
 * enforce conventional pull request titles ([3a21f16](https://github.com/morluto/rea/commit/3a21f16c1832430765083636511a8c12dbccf2dd))
 * verify installed package with Linux Hopper ([4f97f69](https://github.com/morluto/rea/commit/4f97f699e4d5471557d1ce0ff91e144065d06a61))
 
-## [0.3.0](https://github.com/morluto/rea/compare/rea-agents-0.2.1...rea-agents-0.3.0) (2026-07-12)
+## [0.3.0](https://github.com/morluto/rea/compare/rea-0.2.1...rea-agents-0.3.0) (2026-07-12)
 
 
 ### Features
@@ -2634,7 +4451,7 @@ Read the [6.1 to 6.2 migration guide](docs/migration-6.2.md) before upgrading. R
 * redesign and localize README ([051b6db](https://github.com/morluto/rea/commit/051b6db65687fd14826b6462cd623feb2504f123))
 * redesign and localize README ([910eda6](https://github.com/morluto/rea/commit/910eda6f323ba1151b0771fe5de6c60a91e3d46d))
 
-## [0.2.0](https://github.com/morluto/rea/compare/rea-0.1.0...rea-0.2.0) (2026-07-12)
+## [0.2.0](https://github.com/morluto/rea/releases/tag/rea-0.2.0) (2026-07-12)
 
 
 ### Features

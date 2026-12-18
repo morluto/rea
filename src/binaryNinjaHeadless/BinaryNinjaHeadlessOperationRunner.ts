@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { RegexMatchingDeadline } from "../config/regexMatchingDeadline.js";
 import type { RegexWorkerHeapRequest } from "../config/regexWorkerHeapRequest.js";
 import { toolContract } from "../contracts/toolContracts.js";
@@ -46,7 +46,6 @@ import {
   type BinaryNinjaHeadlessOperation,
 } from "./BinaryNinjaHeadlessProviderCapabilities.js";
 
-/** One operation's normalized result plus the Evidence facts it established. */
 export interface BinaryNinjaOperationOutcome {
   readonly result: JsonValue;
   readonly rawResult?: JsonValue;
@@ -69,7 +68,6 @@ type FunctionOperation =
   | "read_function_instructions"
   | "analyze_function";
 
-/** Bridge facets each function operation needs; nothing more is computed. */
 const FUNCTION_FACETS: Record<FunctionOperation, readonly string[]> = {
   procedure_address: [],
   procedure_pseudo_code: ["pseudocode"],
@@ -127,7 +125,6 @@ const calleeCoverage = (
       };
 };
 
-/** Apply the public contract and this adapter's explicit-address boundary before startup. */
 export const parseBinaryNinjaHeadlessInput = (
   operation: BinaryNinjaHeadlessOperation,
   parameters: Readonly<Record<string, JsonValue>>,
@@ -201,7 +198,6 @@ export const parseBinaryNinjaHeadlessInput = (
   return ok(value);
 };
 
-/** Attribute a bridge request failure: caller selector mistakes stay input errors. */
 export const binaryNinjaRequestFailure = (
   operation: string,
   cause: BinaryNinjaBridgeRequestError,
@@ -223,7 +219,6 @@ export const binaryNinjaRequestFailure = (
         diagnostics: { bridge_code: cause.code, bridge_details: cause.details },
       },
     );
-  // A provider-derived selector that fails to resolve is a producer fault.
   if (options?.selectorOrigin === "provider")
     return new AnalysisProtocolError(
       `Binary Ninja could not resolve a provider-reported selector: ${cause.message}`,
@@ -242,7 +237,6 @@ export const binaryNinjaRequestFailure = (
   ]);
 };
 
-/** Translate validated analyst questions into bridge requests and REA observations. */
 export class BinaryNinjaHeadlessOperationRunner {
   constructor(
     private readonly bridge: BinaryNinjaHeadlessBridgeProcess,

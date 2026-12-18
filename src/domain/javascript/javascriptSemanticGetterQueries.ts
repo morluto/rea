@@ -1,8 +1,7 @@
 import type * as t from "@babel/types";
-import type { JavaScriptSemanticObjectReference as Reference } from "./javascriptSemanticObjectReferences.js";
+import type { JavaScriptSemanticObjectReference as Reference } from "./javascriptSemanticObjectReference.js";
 import type { JavaScriptSemanticPropertyPath as PropertyPath } from "./javascriptSemanticPropertyPaths.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
-import { SEMANTIC_GETTER_EXPANSION_LIMIT } from "./javascriptSemanticResourceLimits.js";
 
 export interface GetterInvocation {
   readonly getter: t.ObjectMethod | t.ClassMethod;
@@ -34,7 +33,6 @@ export class SemanticObjectReferenceSet {
     const owner = reference.ownerInitializer;
     if (owner !== undefined && !this.#owners.has(owner))
       this.#owners.set(owner, ++this.#ownerCount);
-    // Escaping a primitive cannot cover a write to its slot; retain both effects.
     const key = JSON.stringify([
       reference.path,
       owner === undefined ? null : this.#owners.get(owner),
@@ -52,7 +50,6 @@ export class SemanticObjectReferenceSet {
   }
 }
 
-/** One syntax query owns its memo and worklist; no receiver evaluation is cached across mutations. */
 export class SemanticGetterQuery {
   #memo = new WeakMap<t.Node, WeakMap<t.Node, Set<string>>>();
   #references = new SemanticObjectReferenceSet();
@@ -68,10 +65,12 @@ export class SemanticGetterQuery {
     return this.#fallback;
   }
 
-  /** Charge retained local work and getter jobs to the same precise query. */
   reserveResult(): boolean {
     if (this.#limited) return false;
-    if (!this.#fallback && this.#visits >= SEMANTIC_GETTER_EXPANSION_LIMIT) {
+    if (
+      !this.#fallback &&
+      this.#visits >= this.state.precision.getter_expansions
+    ) {
       this.#limited = true;
       return false;
     }
@@ -80,7 +79,6 @@ export class SemanticGetterQuery {
   }
 
   retain(reference: Reference, escapes = false): void {
-    // Direct fields keep their write suffix; only getter jobs widen omitted paths.
     this.#references.add({
       ...reference,
       ...(escapes ? { escapes: true } : {}),
@@ -125,8 +123,6 @@ export class SemanticGetterQuery {
     if (this.#fallback) return false;
     const previous = this.#ancestor(invocation);
     if (previous === undefined || previous.length >= path.length) return false;
-    // Pruning by ancestry would make memo results depend on the first caller.
-    // Widen growing cycles; identical finite cycles are handled by the memo alone.
     this.#limited = true;
     return true;
   }
@@ -181,9 +177,7 @@ export class SemanticGetterQuery {
   ): readonly Reference[] {
     this.#collect(root, expand);
     if (this.#limited) {
-      this.state.getterResourceLimits.add("getter-expansion");
-      // Escaping each selected getter's result covers every omitted suffix.
-      // Canonical empty suffixes make the retry finite in receiver/getter pairs.
+      this.state.observations.getterResourceLimits.add("getter-expansion");
       this.#fallback = true;
       this.#limited = false;
       this.#memo = new WeakMap();

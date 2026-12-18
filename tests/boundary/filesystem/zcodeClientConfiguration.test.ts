@@ -1,12 +1,14 @@
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { npxRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
+
 import {
   configureClientConfiguration,
   inspectClientConfiguration,
@@ -20,11 +22,9 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
-/**
- * The registration command setup writes on the host running the tests. Windows
- * wraps it in `cmd.exe /d /c`, so the expected entry follows the host too.
- */
-const command = npxRegistrationCommand(process.platform);
+const command = currentClientRegistrationCommand({
+  platform: process.platform,
+});
 
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
@@ -37,11 +37,12 @@ const zcodePath = (
 
 describe("ZCode configuration paths", () => {
   it("resolves the user config file and marker directory", () => {
-    expect(zcodePath("/home/a")).toEqual({
+    expect(zcodePath("/home/a")).toMatchObject({
       name: "zcode",
       displayName: "ZCode",
       configPath: join("/home/a", ".zcode", "cli", "config.json"),
       markerPath: join("/home/a", ".zcode", "cli"),
+      discoveryPaths: [join("/home/a", ".zcode", "cli")],
       format: "zcode",
       zcodeFallbackPath: join("/home/a", ".agents", "mcp.json"),
     });
@@ -55,7 +56,9 @@ describe("ZCode configuration paths", () => {
 
   it("resolves the personal skills directory beside the config root", () => {
     expect(
-      skillDestinations("/home/a", ["zcode"]).map(({ path }) => path),
+      skillDestinations("/home/a", ["zcode"], {}, process.platform).map(
+        ({ path }) => path,
+      ),
     ).toEqual([
       join("/home/a", ".zcode", "skills", "reverse-engineer-anything"),
     ]);
@@ -69,6 +72,14 @@ const zcodeClient = async () => {
   await mkdir(client.markerPath, { recursive: true });
   return { home, client };
 };
+
+const readZcodeStatus = async (home: string) =>
+  (
+    await readClientRegistrationStatuses(home, undefined, {
+      platform: process.platform,
+      environment: {},
+    })
+  ).find(({ client }) => client === "zcode");
 
 describe("ZCode JSON registration", () => {
   it("upserts rea into mcp.servers while preserving unrelated settings", async () => {
@@ -99,14 +110,10 @@ describe("ZCode JSON registration", () => {
     expect(await configureClientConfiguration(client, {}, command)).toEqual({
       status: "unchanged",
     });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({ state: "aligned", command });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      state: "aligned",
+      command,
+    });
   });
 
   it("creates the mcp.servers table in an existing config without servers", async () => {
@@ -176,8 +183,8 @@ describe("ZCode .agents fallback preservation", () => {
             mcpServers: {
               other: { command: "other-server", env: { TOKEN: "x" } },
               rea: {
-                command: "old-rea",
-                args: ["mcp"],
+                command: "npx",
+                args: ["-y", "rea-agents@6.6.0", "mcp"],
                 env: {
                   REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
                   GHIDRA_INSTALL_DIR: "/caller/ghidra",
@@ -215,7 +222,6 @@ describe("ZCode .agents fallback preservation", () => {
         if (JSON.parse(original).ui !== undefined)
           expect(parsed.ui).toEqual({ theme: "dark" });
       }
-      // The fallback file stays in place; ZCode ignores it from now on.
       expect(
         JSON.parse(await readFile(fallbackPath(home), "utf8")).mcpServers.other,
       ).toEqual({ command: "other-server", env: { TOKEN: "x" } });
@@ -270,7 +276,7 @@ describe("ZCode fallback uninstall", () => {
   };
 
   it.each(["comment", "trailing-comma", "bom"])(
-    "fails closed on strict fallback syntax: %s",
+    "edits the owner's dialect instead of ZCode's strict fallback syntax: %s",
     async (mode) => {
       const { home } = await zcodeClient();
       const valid = await writeFallback(home, {
@@ -285,13 +291,21 @@ describe("ZCode fallback uninstall", () => {
             : valid.replace(/\}\s*$/u, ",}");
       await writeFile(fallbackPath(home), original);
       const result = await runUninstall(false, systemUninstallHost(home));
+      expect(result.status).toBe("complete");
       expect(result.items).toContainEqual(
-        expect.objectContaining({ name: "zcode", status: "failed" }),
+        expect.objectContaining({ name: "freebuff", status: "removed" }),
       );
-      expect(await readFile(fallbackPath(home), "utf8")).toBe(original);
-      await expect(
-        readFile(`${fallbackPath(home)}.rea.backup`),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        result.items
+          .find(({ name }) => name === "zcode")
+          ?.actions?.map(({ status }) => status),
+      ).toContain("removed");
+      const edited = await readFile(fallbackPath(home), "utf8");
+      expect(edited).not.toContain('"rea"');
+      expect(edited).toContain("other-server");
+      expect(await readFile(`${fallbackPath(home)}.rea.backup`, "utf8")).toBe(
+        original,
+      );
     },
   );
 
@@ -303,7 +317,6 @@ describe("ZCode fallback uninstall", () => {
     );
     const original = await writeFallback(home, {
       rea: owned,
-      other: { command: "other-server" },
     });
 
     const result = await runUninstall(false, systemUninstallHost(home));
@@ -317,11 +330,72 @@ describe("ZCode fallback uninstall", () => {
     const fallback = JSON.parse(await readFile(fallbackPath(home), "utf8"));
     expect(fallback).toEqual({
       ui: { keep: true },
-      mcpServers: { other: { command: "other-server" } },
+      mcpServers: {},
     });
     expect(await readFile(`${fallbackPath(home)}.rea.backup`, "utf8")).toBe(
       original,
     );
+  });
+
+  it.each([
+    { rea: { command: "/usr/bin/false" } },
+    { rea: owned, other: { command: "other-server" } },
+  ])("refuses to activate retained fallback servers: %j", async (servers) => {
+    const { home, client } = await zcodeClient();
+    const native = JSON.stringify({ mcp: { servers: { rea: owned } } });
+    await writeFile(client.configPath, native);
+    const fallback = await writeFallback(home, servers);
+    const cursor = supportedClients(home, HOST_PLATFORM.platform).find(
+      ({ name }) => name === "cursor",
+    );
+    if (cursor === undefined) throw new Error("missing Cursor client");
+    await mkdir(dirname(cursor.configPath), { recursive: true });
+    const otherClient = JSON.stringify({ mcpServers: { rea: owned } });
+    await writeFile(cursor.configPath, otherClient);
+    const result = await runUninstall(false, systemUninstallHost(home));
+    expect(result.status).toBe("failed");
+    expect(await readFile(client.configPath, "utf8")).toBe(native);
+    expect(await readFile(fallbackPath(home), "utf8")).toBe(fallback);
+    expect(await readFile(cursor.configPath, "utf8")).toBe(otherClient);
+    await expect(
+      readFile(`${client.configPath}.rea.backup`),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(
+      readFile(`${cursor.configPath}.rea.backup`),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses last-native removal when the fallback cannot be interpreted", async () => {
+    const { home, client } = await zcodeClient();
+    const native = JSON.stringify({ mcp: { servers: { rea: owned } } });
+    await writeFile(client.configPath, native);
+    await mkdir(join(home, ".agents"), { recursive: true });
+    await writeFile(fallbackPath(home), "{invalid");
+    const result = await runUninstall(false, systemUninstallHost(home));
+    expect(result.status).toBe("failed");
+    expect(await readFile(client.configPath, "utf8")).toBe(native);
+    expect(await readFile(fallbackPath(home), "utf8")).toBe("{invalid");
+  });
+
+  it("removes the owned server when another native server keeps the fallback inactive", async () => {
+    const { home, client } = await zcodeClient();
+    await writeFile(
+      client.configPath,
+      JSON.stringify({
+        mcp: { servers: { rea: owned, other: { command: "other-server" } } },
+      }),
+    );
+    const fallback = await writeFallback(home, {
+      rea: { command: "/usr/bin/false" },
+    });
+    const result = await runUninstall(false, systemUninstallHost(home));
+    expect(result.status).toBe("complete");
+    expect(
+      JSON.parse(await readFile(client.configPath, "utf8")).mcp.servers,
+    ).toEqual({
+      other: { command: "other-server" },
+    });
+    expect(await readFile(fallbackPath(home), "utf8")).toBe(fallback);
   });
 
   it("removes a fallback-only REA entry and keeps a foreign rea entry", async () => {
@@ -352,7 +426,9 @@ describe("ZCode fallback admission", () => {
       const { home, client } = await zcodeClient();
       await mkdir(join(home, ".agents"), { recursive: true });
       const original = JSON.stringify({
-        mcpServers: { rea: { command: "old-rea", env } },
+        mcpServers: {
+          rea: { command: "npx", args: ["-y", "rea-agents@6.6.0", "mcp"], env },
+        },
       });
       await writeFile(fallbackPath(home), original);
       expect(
@@ -383,7 +459,9 @@ describe("ZCode fallback admission", () => {
       status: "failed",
       reason: "readback",
     });
-    await expect(readFile(client.configPath, "utf8")).rejects.toThrow();
+    await expect(readFile(client.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
       { status: "invalid" },
     );
@@ -397,7 +475,9 @@ describe("ZCode fallback admission", () => {
       status: "failed",
       reason: "readback",
     });
-    await expect(readFile(client.configPath, "utf8")).rejects.toThrow();
+    await expect(readFile(client.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
       { status: "invalid" },
     );
@@ -414,7 +494,9 @@ describe("ZCode fallback admission", () => {
         status: "failed",
         reason: "readback",
       });
-      await expect(readFile(client.configPath, "utf8")).rejects.toThrow();
+      await expect(readFile(client.configPath, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(
         await inspectClientConfiguration(client, {}, command),
       ).toMatchObject({ status: "invalid" });
@@ -423,6 +505,15 @@ describe("ZCode fallback admission", () => {
 });
 
 describe("ZCode disabled registrations", () => {
+  const zcodeClientWithFallback = async (contents: string) => {
+    const { home, client } = await zcodeClient();
+    const fallback = client.zcodeFallbackPath;
+    if (fallback === undefined) throw new Error("missing ZCode fallback path");
+    await mkdir(join(home, ".agents"), { recursive: true });
+    await writeFile(fallback, contents);
+    return { home, client, fallback };
+  };
+
   it("reports enable: false as stale and repairs it on setup", async () => {
     const { home, client } = await zcodeClient();
     await writeFile(
@@ -443,28 +534,23 @@ describe("ZCode disabled registrations", () => {
         2,
       ),
     );
-    const statusFor = async () =>
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode");
-    expect(await statusFor()).toMatchObject({ state: "stale" });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      state: "stale",
+      remediation: expect.stringContaining("rea setup"),
+    });
+    expect(await readZcodeStatus(home)).not.toHaveProperty("manual_conflict");
 
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
     ).toBe("configured");
-    expect(await statusFor()).toMatchObject({ state: "aligned", command });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      state: "aligned",
+      command,
+    });
   });
 
   it("reports the effective same-scope fallback registration and source path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, fallback } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: command[0], args: command.slice(1) },
@@ -472,14 +558,7 @@ describe("ZCode disabled registrations", () => {
       }),
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       config_path: fallback,
       command,
       state: "aligned",
@@ -487,29 +566,16 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports a selected fallback parse failure as invalid at its source path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(fallback, "{ malformed");
+    const { home, fallback } = await zcodeClientWithFallback("{ malformed");
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({ config_path: fallback, state: "invalid" });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      config_path: fallback,
+      state: "invalid",
+    });
   });
 
   it("reports disabled fallback registrations as stale at the fallback path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, fallback } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: command[0], args: command.slice(1), enable: false },
@@ -517,27 +583,16 @@ describe("ZCode disabled registrations", () => {
       }),
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       config_path: fallback,
       command,
       state: "stale",
+      manual_conflict: "shared_disabled_activation",
     });
   });
 
   it("prefers a nonempty native server table over the fallback", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, client } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: "fallback-command", args: ["mcp"] },
@@ -553,14 +608,7 @@ describe("ZCode disabled registrations", () => {
       }),
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       config_path: client.configPath,
       command,
       state: "aligned",
@@ -585,14 +633,7 @@ describe("ZCode strict native JSON", () => {
       await expect(
         readFile(`${client.configPath}.rea.backup`),
       ).rejects.toMatchObject({ code: "ENOENT" });
-      expect(
-        (
-          await readClientRegistrationStatuses(home, undefined, {
-            platform: process.platform,
-            environment: {},
-          })
-        ).find(({ client }) => client === "zcode"),
-      ).toMatchObject({ state: "invalid" });
+      expect(await readZcodeStatus(home)).toMatchObject({ state: "invalid" });
     },
   );
 });

@@ -1,11 +1,17 @@
 import type { Locator, Page } from "playwright-core";
 
-import type {
-  BrowserScenarioAction,
-  BrowserScenarioValue,
+import {
+  SAVED_URL_PLACEHOLDER,
+  type BrowserScenarioAction,
+  type BrowserScenarioValue,
 } from "../domain/browserScenarioValues.js";
 import type { BrowserScenarioSecrets } from "./BrowserScenarioSecrets.js";
-import { performScenarioRequest } from "./PlaywrightScenarioRequest.js";
+import {
+  awaitSavedResponse,
+  performScenarioRequest,
+  withSavedPlaceholders,
+  type SavedResponseWait,
+} from "./PlaywrightScenarioRequest.js";
 
 type ScenarioLocator = Extract<
   BrowserScenarioAction,
@@ -35,13 +41,27 @@ interface PerformActionInput {
   readonly page: Page;
   readonly action: BrowserScenarioAction;
   readonly secrets: BrowserScenarioSecrets;
-  /** Origin of the scenario's start URL, the only origin a request step may address. */
   readonly startOrigin: string;
-  /** Cancellation of the step; a request step that sees it before sending sends nothing. */
   readonly signal?: AbortSignal | undefined;
+  readonly onOpaqueRedirect?: () => void;
 }
 
-/** Execute one admitted declarative action; a request step sends one declared request through the page's own fetch, and no action runs caller-supplied code. */
+const savingResponse = (
+  input: PerformActionInput,
+  action: Extract<BrowserScenarioAction, { action: "click" | "press" }>,
+  timeout: number | undefined,
+): SavedResponseWait | undefined =>
+  action.save_response === undefined
+    ? undefined
+    : awaitSavedResponse(input.page, {
+        stepId: action.step_id,
+        spec: action.save_response,
+        startOrigin: input.startOrigin,
+        timeout,
+        secrets: input.secrets,
+        signal: input.signal,
+      });
+
 export const performPlaywrightScenarioAction = async (
   input: PerformActionInput,
 ): Promise<void> => {
@@ -50,27 +70,48 @@ export const performPlaywrightScenarioAction = async (
   const options = timeout === undefined ? {} : { timeout };
   switch (action.action) {
     case "goto":
-      await page.goto(secrets.url(action.destination), {
-        ...options,
-        waitUntil: action.wait_until,
-      });
+      await page.goto(
+        secrets.url({
+          ...action.destination,
+          url: withSavedPlaceholders(
+            action.destination.url,
+            secrets,
+            SAVED_URL_PLACEHOLDER,
+          ),
+        }),
+        { ...options, waitUntil: action.wait_until },
+      );
       return;
-    case "click":
-      await resolveLocator(page, action.locator).click({
-        ...options,
-        button: action.button,
-        clickCount: action.click_count,
-      });
+    case "click": {
+      const saving = savingResponse(input, action, timeout);
+      try {
+        await resolveLocator(page, action.locator).click({
+          ...options,
+          button: action.button,
+          clickCount: action.click_count,
+        });
+        await saving?.saved();
+      } finally {
+        saving?.stop();
+      }
       return;
+    }
     case "fill":
       await resolveLocator(page, action.locator).fill(
         resolveValue(action.value, secrets),
         options,
       );
       return;
-    case "press":
-      await resolveLocator(page, action.locator).press(action.key, options);
+    case "press": {
+      const saving = savingResponse(input, action, timeout);
+      try {
+        await resolveLocator(page, action.locator).press(action.key, options);
+        await saving?.saved();
+      } finally {
+        saving?.stop();
+      }
       return;
+    }
     case "select_option":
       await resolveLocator(page, action.locator).selectOption(
         resolveValue(action.value, secrets),
@@ -99,6 +140,7 @@ export const performPlaywrightScenarioAction = async (
         secrets,
         startOrigin,
         signal,
+        onOpaqueRedirect: input.onOpaqueRedirect,
       });
       return;
     default: {

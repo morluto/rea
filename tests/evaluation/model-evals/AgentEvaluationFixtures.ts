@@ -27,7 +27,11 @@ import type {
   FixtureClaimExpectation,
 } from "./KnownAnswerEvaluation.js";
 
-/** Source-owned artifact paths used by the configured known-answer benchmarks. */
+export const completedMessage = (text: string) => ({
+  type: "item.completed",
+  item: { type: "agent_message", text },
+});
+
 export interface AgentEvaluationFixtureTargets {
   readonly javascript: string;
   readonly javascriptSha256: string;
@@ -48,7 +52,6 @@ const desktopFixtureFiles = {
   "renderer/app.js": 'globalThis.profileApi.read("fixture");\n',
 };
 
-/** Materialize the exact packaged and source-owned parser targets used by the runner. */
 export const createAgentEvaluationFixtures = async (
   root: string,
   repositoryRoot: string,
@@ -257,8 +260,6 @@ const notesClaims = (
     FixtureClaimExpectation["source"],
     "authority" | "confidence" | "linkedSubjects"
   >;
-  // Fixture source establishes bridge/module facts; the semantic claim checks
-  // the bounded static-query contract, not execution or CSV formatter behavior.
   return [
     ...bridgeClaims(subject, "notes", ["exportCsv"], "notes:export"),
     {
@@ -398,12 +399,12 @@ const parserClaims = (
     {
       id: "comparison_coverage",
       expectedValue: {
-        status: "complete-within-inputs",
+        status: "partial",
         paired_variants: 3,
         added: 1,
         removed: 0,
         changed: 0,
-        unknown: 0,
+        unknown: 3,
       },
       source: { ...source, select: comparisonCoverage },
     },
@@ -484,7 +485,7 @@ const managedClaims = (
               evidence.authority === source.authority &&
               evidence.confidence === source.confidence &&
               evidence.subject?.local_path === source.subject.path &&
-              evidence.subject.digest.sha256 === source.subject.sha256,
+              evidence.subject.identity.sha256 === source.subject.sha256,
           );
           if (artifacts.length !== 1) return undefined;
           const parsedArtifact = readManagedInspectionEvidence(
@@ -521,7 +522,6 @@ const managedClaims = (
   ];
 };
 
-/** Return the closed known-answer rubric, or undefined for routing-only scenarios. */
 export const agentFixtureClaims = (
   scenarioId: string,
   targets: AgentEvaluationFixtureTargets,
@@ -558,7 +558,6 @@ const answerValueDescriptions: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** Describe the strict answer contract without revealing any golden fixture values. */
 export const agentFixtureAnswerInstructions = (scenarioId: string): string => {
   const descriptions = answerValueDescriptions[scenarioId];
   if (descriptions === undefined) return "";

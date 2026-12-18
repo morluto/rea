@@ -1,15 +1,33 @@
+import { addToMapSet } from "./addToMapSet.js";
+import { appendToMapList } from "./appendToMapList.js";
+import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
+import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
+import { digestSchema } from "./digests.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import {
+  AnalysisInputError,
+  type AnalysisInputIssue,
+} from "./analysisErrorCore.js";
 import { err, ok, type Result } from "./result.js";
 import { describeValidationFailure } from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
-import canonicalize from "canonicalize";
+import {
+  canonicalJsonSerializer,
+  createCanonicalKeyEncoder,
+} from "./canonicalDigest.js";
+import { sortByStringKey, uniqueSortedBy } from "./canonicalOrdering.js";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
 import {
+  authenticateParsedEvidence,
+  detachedEvidenceSchema,
+  evidenceFileTarget,
   evidenceSchema,
   immutableEvidence,
+  indexEvidenceById,
+  ownedEvidenceSchema,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -19,18 +37,21 @@ import {
   type ResidualUnknown,
 } from "./residualUnknown.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
+import {
+  admitEvidenceBundleFormat,
+  EVIDENCE_FORMAT_REVISION,
+  evidenceFormatSchema,
+  RECREATE_EVIDENCE_GUIDANCE,
+  isUnsupportedEvidenceFormat,
+  type UnsupportedEvidenceFormat,
+} from "./evidenceFormat.js";
 
-const [detectedSubjectSchema, rawSubjectSchema] =
-  evidenceSchema.shape.subject.unwrap().options;
-const manifestFields = {
-  digest: true,
-  format: true,
-  architecture: true,
-} as const;
-const artifactManifestSchema = z.discriminatedUnion("format", [
-  detectedSubjectSchema.pick(manifestFields),
-  rawSubjectSchema.pick(manifestFields),
-]);
+const artifactManifestBaseSchema = z.strictObject({
+  digest: z.strictObject({ sha256: digestSchema }),
+});
+const artifactManifestSchema = withEvidenceSubjectDeclaration(
+  artifactManifestBaseSchema,
+);
 const providerManifestSchema = providerSchema;
 const environmentManifestSchema = evidenceSchema.shape.environment.unwrap();
 const scenarioManifestSchema = z.strictObject({
@@ -44,6 +65,7 @@ const captureManifestSchema = z.strictObject({
 });
 
 export const evidenceBundleSchema = z.strictObject({
+  evidence_format: evidenceFormatSchema,
   artifacts: z.array(artifactManifestSchema),
   providers: z.array(providerManifestSchema),
   environments: z.array(environmentManifestSchema),
@@ -53,34 +75,36 @@ export const evidenceBundleSchema = z.strictObject({
   records: z.array(evidenceSchema),
 });
 
+export const detachedEvidenceBundleSchema = evidenceBundleSchema.extend({
+  records: z.array(detachedEvidenceSchema),
+});
+
+const ownedEvidenceBundleSchema = evidenceBundleSchema.extend({
+  records: z.array(ownedEvidenceSchema),
+});
+
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
 const immutableBundles = new WeakMap<object, EvidenceBundle>();
 
-/** Caller input has valid shape but is not in authenticated canonical form. */
-export class NonCanonicalEvidenceBundleError extends TypeError {
-  constructor() {
-    super("Evidence bundle manifests are not canonical");
+export const isImmutableEvidenceBundle = (
+  input: unknown,
+): input is EvidenceBundle =>
+  typeof input === "object" && input !== null && immutableBundles.has(input);
+
+class NonCanonicalEvidenceBundleError extends TypeError {
+  constructor(readonly sections: readonly string[]) {
+    super(`Evidence bundle sections are not canonical: ${sections.join(", ")}`);
     this.name = "NonCanonicalEvidenceBundleError";
   }
 }
 
-/** Caller input lists the same Evidence record more than once. */
-export class DuplicateEvidenceRecordError extends TypeError {
+class DuplicateEvidenceRecordError extends TypeError {
   constructor() {
     super("Evidence bundle contains duplicate record IDs");
     this.name = "DuplicateEvidenceRecordError";
   }
 }
 
-/** Caller input violates a residual-unknown reference or history constraint. */
-export class InvalidResidualUnknownGraphError extends TypeError {
-  constructor(message: string) {
-    super(message);
-    this.name = "InvalidResidualUnknownGraphError";
-  }
-}
-
-/** Build and authenticate a sealed bundle while reusing immutable Evidence records. */
 export const createImmutableEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
@@ -102,33 +126,37 @@ export const createImmutableEvidenceBundle = (
   return bundle;
 };
 
-/** Project records into a deterministic bundle whose order has no semantics. */
 export const createEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
 ): EvidenceBundle => {
-  const sortedRecords = [...records].sort((left, right) =>
-    compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-  );
+  const sortedRecords = sortByStringKey([...records], "evidence_id");
   return {
-    artifacts: uniqueSorted(
-      sortedRecords.flatMap(({ subject }) =>
-        subject === null
+    evidence_format: EVIDENCE_FORMAT_REVISION,
+    artifacts: uniqueSortedBy(
+      sortedRecords.flatMap((record) => {
+        const file = evidenceFileTarget(record);
+        return file === undefined
           ? []
           : [
               artifactManifestSchema.parse({
-                digest: subject.digest,
-                format: subject.format,
-                architecture: subject.architecture,
+                digest: { sha256: file.sha256 },
+                format: file.format,
+                architecture: file.architecture,
               }),
-            ],
-      ),
+            ];
+      }),
+      JSON.stringify,
     ),
-    providers: uniqueSorted(sortedRecords.map(({ provider }) => provider)),
-    environments: uniqueSorted(
+    providers: uniqueSortedBy(
+      sortedRecords.map(({ provider }) => provider),
+      JSON.stringify,
+    ),
+    environments: uniqueSortedBy(
       sortedRecords.flatMap(({ environment }) =>
         environment === null ? [] : [environment],
       ),
+      JSON.stringify,
     ),
     scenarios: sortedRecords.flatMap((evidence) =>
       evidence.authority === "controlled-replay"
@@ -160,20 +188,20 @@ export const createEvidenceBundle = (
   };
 };
 
-/** Retain target records and eligible complete unknown histories with their mutation evidence. */
+export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
+  const groups = new Map<string, ResidualUnknown[]>();
+  for (const unknown of unknowns)
+    appendToMapList(groups, unknown.unknown_id, unknown);
+  return groups;
+};
+
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
+  ownership?: "immutable",
 ): EvidenceBundle => {
-  const recordsById = new Map(
-    bundle.records.map((record) => [record.evidence_id, record]),
-  );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of bundle.unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const recordsById = indexEvidenceById(bundle.records);
+  const histories = groupUnknownHistories(bundle.unknowns);
   const retained = new Set<string>();
   const dependents = new Map<string, Set<string>>();
   const relationships = new Map<string, Set<string>>();
@@ -183,10 +211,9 @@ export const evidenceBundleForTarget = (
       const mutationEvidenceIds = new Set(unknown.mutation_evidence_ids);
       return referencedEvidenceIds(unknown).every((evidenceId) => {
         const record = recordsById.get(evidenceId);
-        // Mutation subjects record the target active at the time of an edit,
-        // which need not be the question's immutable investigation scope.
         return (
-          record?.subject?.digest.sha256 === sha256 ||
+          (record !== undefined &&
+            evidenceFileTarget(record)?.sha256 === sha256) ||
           (mutationEvidenceIds.has(evidenceId) &&
             record?.predicate_type === "rea.residual-unknown-mutation")
         );
@@ -200,11 +227,7 @@ export const evidenceBundleForTarget = (
       ),
     );
     relationships.set(id, relatedIds);
-    for (const relatedId of relatedIds) {
-      const references = dependents.get(relatedId) ?? new Set<string>();
-      references.add(id);
-      dependents.set(relatedId, references);
-    }
+    for (const relatedId of relatedIds) addToMapSet(dependents, relatedId, id);
   }
   const pending: string[] = [];
   for (const [id, relatedIds] of relationships)
@@ -221,17 +244,41 @@ export const evidenceBundleForTarget = (
   const mutationIds = new Set(
     unknowns.flatMap(({ mutation_evidence_ids: ids }) => ids),
   );
+  const selectedIds = new Set(
+    bundle.records
+      .filter(
+        (record) =>
+          evidenceFileTarget(record)?.sha256 === sha256 ||
+          mutationIds.has(record.evidence_id),
+      )
+      .map((record) => record.evidence_id),
+  );
+  const pendingEvidence = [...selectedIds];
+  for (let index = 0; index < pendingEvidence.length; index += 1) {
+    const record = recordsById.get(pendingEvidence[index] ?? "");
+    for (const id of record?.evidence_links ?? []) {
+      if (!selectedIds.has(id) && recordsById.has(id)) {
+        selectedIds.add(id);
+        pendingEvidence.push(id);
+      }
+    }
+  }
+  if (
+    ownership === "immutable" &&
+    isImmutableEvidenceBundle(bundle) &&
+    selectedIds.size === bundle.records.length &&
+    unknowns.length === bundle.unknowns.length
+  )
+    return bundle;
   return createEvidenceBundle(
-    bundle.records.filter(
-      (record) =>
-        record.subject?.digest.sha256 === sha256 ||
-        mutationIds.has(record.evidence_id),
-    ),
+    bundle.records.filter((record) => selectedIds.has(record.evidence_id)),
     unknowns,
   );
 };
 
-const referencedEvidenceIds = (unknown: ResidualUnknown): readonly string[] => [
+export const referencedEvidenceIds = (
+  unknown: ResidualUnknown,
+): readonly string[] => [
   ...unknown.supporting_evidence_ids,
   ...unknown.contradicting_evidence_ids,
   ...unknown.mutation_evidence_ids,
@@ -239,14 +286,14 @@ const referencedEvidenceIds = (unknown: ResidualUnknown): readonly string[] => [
 ];
 
 type EvidenceBundleValidationFailure =
+  | UnsupportedEvidenceFormat
   | z.ZodError
   | DuplicateEvidenceRecordError
   | InvalidResidualUnknownGraphError
   | NonCanonicalEvidenceBundleError;
 
-/** Expected source rejection, including authenticated standalone Evidence. */
 export type EvidenceBundleFailure = {
-  readonly kind: "single-record" | "invalid-bundle";
+  readonly kind: "single-record" | "unsupported-format" | "invalid-bundle";
   readonly message: string;
   readonly cause: EvidenceBundleValidationFailure;
 };
@@ -263,56 +310,90 @@ const describeEvidenceBundleFailure = (
       message: `Expected an Evidence bundle with records and manifest arrays, but this JSON is one Evidence record (${record.evidence_id}). Export a session bundle with the MCP export_evidence_bundle tool and supply that file.`,
     };
   } catch (recordFailure: unknown) {
-    if (!(recordFailure instanceof z.ZodError)) throw recordFailure;
+    if (
+      !(recordFailure instanceof z.ZodError) &&
+      !isUnsupportedEvidenceFormat(recordFailure)
+    )
+      throw recordFailure;
+    if (isUnsupportedEvidenceFormat(cause))
+      return { kind: "unsupported-format", cause, message: cause.message };
     return {
       kind: "invalid-bundle",
       cause,
       message:
         cause instanceof z.ZodError
-          ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. Supply an unmodified bundle produced by this REA identity format. Recreate observations from earlier formats; re-exporting an old bundle does not update its identities.`
+          ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. Supply an unmodified bundle produced by this REA release. ${RECREATE_EVIDENCE_GUIDANCE}`
           : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. Recreate or re-export the bundle, then try again.`,
     };
   }
 };
 
-/** Parse records, verify semantic IDs, and reject inconsistent manifests. */
 export const parseEvidenceBundle = (input: unknown): EvidenceBundle => {
   return parseBundle(input, false);
 };
 
-/** Authenticate and seal snapshot-owned payloads, throwing validation failures. */
 export const parseImmutableEvidenceBundle = (input: unknown): EvidenceBundle =>
   parseBundle(input, true);
 
-/** Read expected source failures as facts; implementation failures still throw. */
 export const safeParseEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, false);
 
-/** Authenticate and seal file-owned payloads once for downstream zero-copy reuse. */
 export const safeParseImmutableEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, true);
 
-const parseBundle = (input: unknown, seal: boolean): EvidenceBundle => {
+export const safeParseOwnedEvidenceBundle = (
+  input: unknown,
+  seal: boolean,
+): Result<EvidenceBundle, EvidenceBundleFailure> =>
+  readBundle(input, seal, ownedEvidenceBundleSchema);
+
+const parseBundle = (
+  input: unknown,
+  seal: boolean,
+  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
+): EvidenceBundle => {
   if (typeof input === "object" && input !== null) {
     const owned = immutableBundles.get(input);
     if (owned !== undefined) return owned;
   }
-  return authenticateBundle(evidenceBundleSchema.parse(input), seal);
+  admitEvidenceBundleFormat(input);
+  return authenticateBundle(schema.parse(input), seal);
 };
 
-/** Read a source bundle while preserving unexpected implementation failures. */
+export const singleEvidenceRecordIssue = (
+  path: readonly (string | number)[],
+  message: string,
+): AnalysisInputIssue => ({
+  path,
+  reason: "invalid_value",
+  message,
+  observed: { detected_kind: "evidence-record" },
+});
+
 export const readEvidenceBundle = (
   input: unknown,
-): Result<EvidenceBundle, EvidenceIntegrityError> => {
+  context: {
+    readonly operation: string;
+    readonly path: readonly (string | number)[];
+  },
+): Result<EvidenceBundle, AnalysisInputError | EvidenceIntegrityError> => {
   const parsed = safeParseEvidenceBundle(input);
   if (parsed.ok) return parsed;
-  const { cause } = parsed.error;
+  const { cause, kind, message } = parsed.error;
+  if (kind === "single-record")
+    return err(
+      new AnalysisInputError(
+        context.operation,
+        { cause, userMessage: message, remediationAction: message },
+        [singleEvidenceRecordIssue(context.path, message)],
+      ),
+    );
   return err(
     new EvidenceIntegrityError(cause.message, {
       cause,
-      userMessage: cause.message,
+      userMessage: message,
     }),
   );
 };
@@ -320,13 +401,13 @@ export const readEvidenceBundle = (
 const readBundle = (
   input: unknown,
   seal: boolean,
+  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => {
   try {
-    return ok(
-      seal ? parseImmutableEvidenceBundle(input) : parseEvidenceBundle(input),
-    );
+    return ok(parseBundle(input, seal, schema));
   } catch (cause: unknown) {
     if (
+      !isUnsupportedEvidenceFormat(cause) &&
       !(cause instanceof z.ZodError) &&
       !(cause instanceof DuplicateEvidenceRecordError) &&
       !(cause instanceof InvalidResidualUnknownGraphError) &&
@@ -337,7 +418,6 @@ const readBundle = (
   }
 };
 
-/** Authenticate evidence and bundle invariants after the bundle shape is parsed. */
 export const authenticateParsedEvidenceBundle = (
   parsed: EvidenceBundle,
 ): EvidenceBundle => authenticateBundle(parsed, false);
@@ -350,15 +430,12 @@ const authenticateBundle = (
   if (new Set(recordIds).size !== recordIds.length)
     throw new DuplicateEvidenceRecordError();
   validateUnknownGraph(parsed.unknowns, parsed.records);
+  const keys =
+    parsed.records.length > 1 ? createCanonicalKeyEncoder() : undefined;
   const canonical = createEvidenceBundle(
     parsed.records.map((record, index) => {
       try {
-        if (!seal) return parseEvidence(record);
-        // Schema parsing gave this boundary exclusive ownership. Register only
-        // validated payloads before authenticating the complete record envelope.
-        record.normalized_result = freezeJsonSnapshot(record.normalized_result);
-        record.raw_result = freezeJsonSnapshot(record.raw_result);
-        return immutableEvidence(record);
+        return authenticateParsedEvidence(record, seal, keys);
       } catch (cause: unknown) {
         if (cause instanceof z.ZodError)
           throw new z.ZodError(
@@ -372,8 +449,26 @@ const authenticateBundle = (
     }),
     parsed.unknowns,
   );
-  if (!equalJsonText(parsed, canonical))
-    throw new NonCanonicalEvidenceBundleError();
+  const differingSections: (keyof EvidenceBundle)[] = [];
+  for (const section of Object.keys(canonical) as (keyof EvidenceBundle)[]) {
+    if (section === "records") {
+      let sameOrder = parsed.records.length === canonical.records.length;
+      if (sameOrder) {
+        for (let index = 0; index < parsed.records.length; index += 1) {
+          if (parsed.records[index] !== canonical.records[index]) {
+            sameOrder = false;
+            break;
+          }
+        }
+      }
+      if (!sameOrder && !equalJsonText(parsed.records, canonical.records))
+        differingSections.push("records");
+    } else if (!equalJsonText(parsed[section], canonical[section])) {
+      differingSections.push(section);
+    }
+  }
+  if (differingSections.length > 0)
+    throw new NonCanonicalEvidenceBundleError(differingSections);
   if (seal) {
     freezeJsonSnapshot(canonical);
     immutableBundles.set(canonical, canonical);
@@ -385,15 +480,8 @@ const validateUnknownGraph = (
   unknowns: readonly ResidualUnknown[],
   records: readonly Evidence[],
 ): void => {
-  const evidenceById = new Map(
-    records.map((record) => [record.evidence_id, record]),
-  );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const evidenceById = indexEvidenceById(records);
+  const histories = groupUnknownHistories(unknowns);
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {
     const history = [...unordered].sort(
@@ -401,43 +489,27 @@ const validateUnknownGraph = (
     );
     for (const [index, revision] of history.entries()) {
       if (revision.revision !== index + 1)
-        throw new InvalidResidualUnknownGraphError(
-          `Residual unknown ${id} revision history has a gap`,
-        );
+        throw new InvalidResidualUnknownGraphError({
+          kind: "history_gap",
+          unknown_id: id,
+        });
       if (
         index > 0 &&
         revision.previous_revision_digest !==
           history[index - 1]?.revision_digest
       )
-        throw new InvalidResidualUnknownGraphError(
-          `Residual unknown ${id} revision chain is broken`,
-        );
+        throw new InvalidResidualUnknownGraphError({
+          kind: "revision_chain",
+          unknown_id: id,
+        });
     }
     const head = history.at(-1);
     if (head === undefined)
       throw new TypeError("Residual unknown revision history is empty");
     unknownById.set(id, head);
   }
-  for (const unknown of unknowns) {
-    const referencedEvidence = [
-      ...unknown.supporting_evidence_ids,
-      ...unknown.contradicting_evidence_ids,
-      ...unknown.mutation_evidence_ids,
-      ...(unknown.resolution?.evidence_ids ?? []),
-    ];
-    for (const evidenceId of referencedEvidence)
-      if (!evidenceById.has(evidenceId))
-        throw new InvalidResidualUnknownGraphError(
-          `Residual unknown references missing evidence ${evidenceId}`,
-        );
-    for (const relationship of unknown.relationships)
-      if (!unknownById.has(relationship.unknown_id))
-        throw new InvalidResidualUnknownGraphError(
-          `Residual unknown references missing unknown ${relationship.unknown_id}`,
-        );
-    if (unknown.resolution?.disposition === "verified")
-      validateVerifiedResolution(unknown, evidenceById);
-  }
+  for (const unknown of unknowns)
+    validateUnknownReferences(unknown, evidenceById, unknownById);
   rejectDependencyCycles(unknownById);
 };
 
@@ -446,9 +518,10 @@ const validateVerifiedResolution = (
   evidenceById: Pick<ReadonlyMap<string, Evidence>, "get">,
 ): void => {
   if (unknown.contradicting_evidence_ids.length > 0)
-    throw new InvalidResidualUnknownGraphError(
-      `Residual unknown ${unknown.unknown_id} retains contradicting evidence`,
-    );
+    throw new InvalidResidualUnknownGraphError({
+      kind: "contradicting_evidence",
+      unknown_id: unknown.unknown_id,
+    });
   const qualifies = unknown.resolution?.evidence_ids.some((evidenceId) => {
     const evidence = evidenceById.get(evidenceId);
     return (
@@ -459,16 +532,38 @@ const validateVerifiedResolution = (
     );
   });
   if (qualifies !== true)
-    throw new InvalidResidualUnknownGraphError(
-      `Residual unknown ${unknown.unknown_id} has no qualifying resolution evidence`,
-    );
+    throw new InvalidResidualUnknownGraphError({
+      kind: "resolution_unproven",
+      unknown_id: unknown.unknown_id,
+    });
 };
 
-/**
- * Validate one new residual-unknown revision against an already valid ledger.
- * This keeps ordinary mutations proportional to the affected revision while
- * full bundle imports continue to validate the complete graph.
- */
+const validateUnknownReferences = (
+  unknown: ResidualUnknown,
+  evidenceById: Pick<ReadonlyMap<string, Evidence>, "get" | "has">,
+  knownUnknowns: ReadonlyMap<string, ResidualUnknown>,
+): void => {
+  for (const evidenceId of referencedEvidenceIds(unknown))
+    if (!evidenceById.has(evidenceId))
+      throw new InvalidResidualUnknownGraphError({
+        kind: "missing_evidence",
+        unknown_id: unknown.unknown_id,
+        evidence_id: evidenceId,
+      });
+  for (const relationship of unknown.relationships)
+    if (
+      relationship.unknown_id !== unknown.unknown_id &&
+      !knownUnknowns.has(relationship.unknown_id)
+    )
+      throw new InvalidResidualUnknownGraphError({
+        kind: "missing_unknown",
+        unknown_id: unknown.unknown_id,
+        related_unknown_id: relationship.unknown_id,
+      });
+  if (unknown.resolution?.disposition === "verified")
+    validateVerifiedResolution(unknown, evidenceById);
+};
+
 export const validateResidualUnknownAddition = (
   unknown: ResidualUnknown,
   evidenceById: Pick<ReadonlyMap<string, Evidence>, "get" | "has">,
@@ -481,27 +576,11 @@ export const validateResidualUnknownAddition = (
       : unknown.revision !== current.revision + 1 ||
         unknown.previous_revision_digest !== current.revision_digest
   )
-    throw new InvalidResidualUnknownGraphError(
-      `Residual unknown ${unknown.unknown_id} revision chain is broken`,
-    );
-  for (const evidenceId of referencedEvidenceIds(unknown))
-    if (!evidenceById.has(evidenceId))
-      throw new InvalidResidualUnknownGraphError(
-        `Residual unknown references missing evidence ${evidenceId}`,
-      );
-  for (const relationship of unknown.relationships)
-    if (
-      relationship.unknown_id !== unknown.unknown_id &&
-      !currentHeads.has(relationship.unknown_id)
-    )
-      throw new InvalidResidualUnknownGraphError(
-        `Residual unknown references missing unknown ${relationship.unknown_id}`,
-      );
-  if (unknown.resolution?.disposition === "verified")
-    validateVerifiedResolution(unknown, evidenceById);
-  // In a valid graph, no existing node can point to an absent ID. Since the
-  // schema rejects self-relations, a new node's outgoing edges cannot close a
-  // cycle; keep graph traversal for revisions of existing nodes only.
+    throw new InvalidResidualUnknownGraphError({
+      kind: "revision_chain",
+      unknown_id: unknown.unknown_id,
+    });
+  validateUnknownReferences(unknown, evidenceById, currentHeads);
   if (current !== undefined) {
     const dependencies = unknown.relationships
       .filter((relationship) => relationship.type === "depends-on")
@@ -510,9 +589,10 @@ export const validateResidualUnknownAddition = (
       dependencies.length > 0 &&
       reachesUnknown(dependencies, unknown.unknown_id, currentHeads, unknown)
     )
-      throw new InvalidResidualUnknownGraphError(
-        "Residual unknown dependency graph contains a cycle",
-      );
+      throw new InvalidResidualUnknownGraphError({
+        kind: "dependency_cycle",
+        unknown_id: unknown.unknown_id,
+      });
   }
 };
 
@@ -600,9 +680,10 @@ const rejectDependencyCycles = (
         if (relationship?.type !== "depends-on") continue;
         const dependency = relationship.unknown_id;
         if (active.has(dependency))
-          throw new InvalidResidualUnknownGraphError(
-            "Residual unknown dependency graph contains a cycle",
-          );
+          throw new InvalidResidualUnknownGraphError({
+            kind: "dependency_cycle",
+            unknown_id: dependency,
+          });
         if (visited.has(dependency)) continue;
         const unknown = unknownById.get(dependency);
         if (unknown === undefined)
@@ -626,18 +707,12 @@ const rejectDependencyCycles = (
   }
 };
 
-/** Encode a validated bundle as byte-stable RFC 8785 canonical JSON. */
-export const serializeEvidenceBundle = (bundle: EvidenceBundle): string => {
-  const serialized = canonicalize(parseEvidenceBundle(bundle));
-  if (serialized === undefined)
-    throw new TypeError("Evidence bundle canonicalization failed");
-  return serialized;
-};
+/** Encode an already-authenticated bundle as byte-stable RFC 8785 canonical JSON. */
+export const serializeValidatedEvidenceBundle =
+  canonicalJsonSerializer<EvidenceBundle>(
+    "Evidence bundle canonicalization failed",
+  );
 
-const uniqueSorted = <Value>(values: readonly Value[]): Value[] => {
-  const unique = new Map<string, Value>();
-  for (const value of values) unique.set(JSON.stringify(value), value);
-  return [...unique.entries()]
-    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
-    .map(([, value]) => value);
-};
+/** Encode a validated bundle as byte-stable RFC 8785 canonical JSON. */
+export const serializeEvidenceBundle = (bundle: EvidenceBundle): string =>
+  serializeValidatedEvidenceBundle(parseEvidenceBundle(bundle));

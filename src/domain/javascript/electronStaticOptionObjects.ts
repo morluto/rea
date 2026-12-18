@@ -6,7 +6,6 @@ import {
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
 
-/** Lexical candidates alone do not establish that object contents are intact. */
 const optionObjectCandidate = (
   input: t.Node | undefined,
   index: JavaScriptBindingIndex,
@@ -32,7 +31,7 @@ const optionObjectCandidate = (
       !binding.declarationKinds.has("const") ||
       initializer === undefined ||
       initializer.projection.length !== 0 ||
-      !semanticBindingAtRead(binding, node, index.bindings.parentsByNode)
+      !semanticBindingAtRead(binding, node, index.bindings)
         .hasDefiniteInitializer
     )
       return undefined;
@@ -42,13 +41,11 @@ const optionObjectCandidate = (
   return t.isObjectExpression(node) ? { object: node, references } : undefined;
 };
 
-/** Avoid building mutation facts for parameters, missing or unresolved objects. */
 export const hasElectronOptionObjectCandidate = (
   input: t.Node | undefined,
   index: JavaScriptBindingIndex,
 ): boolean => optionObjectCandidate(input, index) !== undefined;
 
-/** Select an inert const object using the shared lexical and mutation owner. */
 export const resolveElectronOptionObject = (
   input: t.Node | undefined,
   site: t.Node,
@@ -58,8 +55,7 @@ export const resolveElectronOptionObject = (
   const candidate = optionObjectCandidate(input, index);
   if (candidate === undefined) return undefined;
   for (const reference of candidate.references) {
-    if (index.referenceMayHaveChangedAt(site, reference, propertyPath))
-      return undefined;
+    if (index.mayObserve(site, reference, propertyPath)) return undefined;
   }
   return candidate.object;
 };

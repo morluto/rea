@@ -10,6 +10,7 @@ import {
   environmentStateServeFixture,
 } from "../../../tests/fixtures/environmentServe.js";
 import { compareEnvironment } from "./environmentCompare.js";
+import { requestBody } from "./environmentCompareProbe.js";
 import { REPLAY_BODY_LIMIT_BYTES } from "./environmentSource.js";
 
 const responseCapture = (
@@ -48,12 +49,12 @@ const responseCapture = (
   return analysisViewCaptureEvidence(capture);
 };
 
-const compare = (
+const compare = async (
   recorded: ReturnType<typeof analysisViewCaptureEvidence>,
   probe: ReturnType<typeof analysisViewCaptureEvidence>,
 ) => {
   const fixture = environmentStateServeFixture(recorded);
-  const report = compareEnvironment({
+  const report = await compareEnvironment({
     source: environmentServeSource(fixture),
     captureValue: recorded,
     probes: [{ label: "probe", value: probe }],
@@ -64,22 +65,30 @@ const compare = (
 };
 
 describe("environment comparison response representation", () => {
-  it("distinguishes binary byte ff from its base64 spelling as literal text", () => {
+  it("distinguishes binary byte ff from its base64 spelling as literal text", async () => {
     const binary = responseCapture("/w==", "/w==");
     const literal = responseCapture("/w==");
-    const result = compare(binary, literal);
+    const result = await compare(binary, literal);
     expect(result.probes[0]?.results[0]?.equal).toBe(false);
     expect(result.probes[0]?.results[0]?.categories).toEqual(["value"]);
   });
 
-  it("compares equal retained binary bytes and valid UTF-8 base64 as text", () => {
+  it("compares equal retained binary bytes and valid UTF-8 base64 as text", async () => {
     expect(
-      compare(responseCapture("/w==", "/w=="), responseCapture("/w==", "/w=="))
-        .probes[0]?.results[0]?.equal,
+      (
+        await compare(
+          responseCapture("/w==", "/w=="),
+          responseCapture("/w==", "/w=="),
+        )
+      ).probes[0]?.results[0]?.equal,
     ).toBe(true);
     expect(
-      compare(responseCapture("aGVsbG8=", "aGVsbG8="), responseCapture("hello"))
-        .probes[0]?.results[0]?.equal,
+      (
+        await compare(
+          responseCapture("aGVsbG8=", "aGVsbG8="),
+          responseCapture("hello"),
+        )
+      ).probes[0]?.results[0]?.equal,
     ).toBe(true);
   });
 
@@ -90,7 +99,7 @@ describe("environment comparison response representation", () => {
     { representation: "text", status: 503 },
   ] as const)(
     "compares a retained $representation body beyond the replay limit by status only ($status)",
-    ({ representation, status }) => {
+    async ({ representation, status }) => {
       const recorded = responseCapture("different recorded body");
       const text =
         representation === "binary"
@@ -102,7 +111,7 @@ describe("environment comparison response representation", () => {
         representation === "binary" ? "application/octet-stream" : "text/plain",
         status,
       );
-      const result = compare(recorded, probe);
+      const result = await compare(recorded, probe);
       const equal = status === 200;
       expect(result.probes).toMatchObject([
         {
@@ -138,9 +147,54 @@ describe("environment comparison response representation", () => {
     },
   );
 
-  it("does not conflate a JSON string value with identical plain text", () => {
+  it("does not conflate a JSON string value with identical plain text", async () => {
     const json = responseCapture('"hello"', undefined, "application/json");
     const text = responseCapture("hello");
-    expect(compare(json, text).probes[0]?.results[0]?.equal).toBe(false);
+    expect((await compare(json, text)).probes[0]?.results[0]?.equal).toBe(
+      false,
+    );
   });
 });
+
+it.each([
+  { mimeType: " TEXT/PLAIN ; charset=utf-8", expected: { value: 1 } },
+  { mimeType: "application/problem+json", expected: { value: 1 } },
+  { mimeType: "text/problem+json", expected: '{"value":1}' },
+])(
+  "reads probe request arguments independently of body-size and parameter admission: $mimeType",
+  ({ mimeType, expected }) => {
+    const capture = environmentManifestCaptureFixture([
+      {
+        request: {
+          method: "POST",
+          url: "http://app.example/api/value",
+          bodySize: "not-a-size",
+          postData: { mimeType, text: '{"value":1}', params: 7 },
+        },
+      },
+    ]);
+    expect(requestBody(capture.records[0]!)).toEqual(expected);
+  },
+);
+
+it.each([
+  ["null", null],
+  ["false", false],
+  ["0", 0],
+  ['""', ""],
+  ["not-json", "not-json"],
+] as const)(
+  "preserves the recorded request JSON value %s",
+  (text, expected) => {
+    const capture = environmentManifestCaptureFixture([
+      {
+        request: {
+          method: "POST",
+          url: "http://app.example/api/value",
+          postData: { mimeType: "application/json", text },
+        },
+      },
+    ]);
+    expect(requestBody(capture.records[0]!)).toEqual(expected);
+  },
+);

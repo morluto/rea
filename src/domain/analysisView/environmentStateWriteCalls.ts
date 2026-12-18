@@ -1,38 +1,45 @@
 import { jsonTextCodeUnits } from "../jsonSerialization.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import type { JsonValue } from "../jsonValue.js";
-import { same, type JsonObject } from "./environmentStateRules.js";
+import { ownMember, same, type JsonObject } from "./environmentStateRules.js";
 import { storedKinds } from "./environmentStateWriteApply.js";
+import { composedValue } from "./environmentStateWriteComposed.js";
+import {
+  ampersandSpelled,
+  type AmpersandSpelling,
+} from "./environmentStateWriteCreateCalls.js";
 import type { explainUpdate } from "./environmentStateWriteExplain.js";
-import type {
-  FieldRule,
-  StateWritePlan,
-  WriteBody,
+import {
+  alikeRules,
+  type FieldRule,
+  type StateWritePlan,
+  type WriteBody,
 } from "./environmentStateWriteRules.js";
-import { integerOf, slugOf } from "./environmentStateWriteValues.js";
+import {
+  integerOf,
+  slugOf,
+} from "../environment/environmentStateWriteValues.js";
 
-/** Whether a rule changes its field on calls that do not send it: serving applies it to every call that could. */
 export const unsentChange = (rule: FieldRule): boolean =>
   rule.rule === "increment" ||
   rule.rule === "slug" ||
+  rule.rule === "composed" ||
   rule.rule === "stamp" ||
   rule.rule === "derived" ||
-  rule.rule === "set";
+  rule.rule === "set" ||
+  rule.rule === "toggle";
 
-/** Whether serving gives a rule's field a new value on every call, so no call may have kept it. */
 export const regenerates = (rule: FieldRule): boolean =>
   rule.rule === "unique" ||
   rule.rule === "renewed" ||
   rule.rule === "nested-clock";
 
-/** The fields a call showed as they were before it. */
 export const keptFields = (before: JsonObject, after: JsonObject): string[] =>
   Object.keys(after).filter(
     (field) =>
       Object.hasOwn(before, field) && same(before[field], after[field]),
   );
 
-/** Whether a plan's rules give a recorded call another value than it showed, or one of them regenerates a field the call kept. */
 export const disagreesWithCall = (
   rules: readonly FieldRule[],
   call: {
@@ -40,16 +47,53 @@ export const disagreesWithCall = (
     readonly after: JsonObject;
     readonly kept: readonly string[];
   },
-): boolean =>
-  rules.some(
+): boolean => {
+  let checkedKept = false;
+  let kept: Set<string> | undefined;
+  const hasKeptField = (field: string): boolean => {
+    if (checkedKept) return (kept ??= new Set(call.kept)).has(field);
+    checkedKept = true;
+    return call.kept.includes(field);
+  };
+  return rules.some(
     (rule) =>
       (unsentChange(rule) &&
         Object.hasOwn(call.after, rule.field) &&
-        !same(call.written[rule.field], call.after[rule.field])) ||
-      (regenerates(rule) && call.kept.includes(rule.field)),
+        !same(ownMember(call.written, rule.field), call.after[rule.field])) ||
+      (regenerates(rule) && hasKeptField(rule.field)),
   );
+};
 
-/** The fields a call found already at the value a set rule gives them: the action sets them rather than toggling them. */
+export const toggledRules = (
+  rules: readonly FieldRule[],
+  later: readonly FieldRule[],
+  before: JsonObject,
+  steady: ReadonlySet<string>,
+  earlier: readonly { readonly startedBoolean: ReadonlySet<string> }[],
+): { readonly rules: FieldRule[]; readonly later: FieldRule[] } => {
+  const byField = new Map<string, FieldRule>();
+  for (const rule of rules)
+    if (!byField.has(rule.field)) byField.set(rule.field, rule);
+  const flipped = new Set(
+    later.flatMap((rule) => {
+      const was = ownMember(before, rule.field);
+      const held = byField.get(rule.field);
+      return rule.rule === "set" &&
+        typeof was === "boolean" &&
+        rule.value === !was &&
+        !steady.has(rule.field) &&
+        earlier.every((call) => call.startedBoolean.has(rule.field)) &&
+        ((held?.rule === "set" && held.value === was) ||
+          held?.rule === "toggle")
+        ? [rule.field]
+        : [];
+    }),
+  );
+  const toggle = (rule: FieldRule): FieldRule =>
+    flipped.has(rule.field) ? { field: rule.field, rule: "toggle" } : rule;
+  return { rules: rules.map(toggle), later: later.map(toggle) };
+};
+
 export const steadyFields = (
   rules: readonly FieldRule[],
   before: JsonObject,
@@ -57,13 +101,12 @@ export const steadyFields = (
 ): string[] =>
   rules.flatMap((rule) =>
     rule.rule === "set" &&
-    same(before[rule.field], rule.value) &&
-    same(after[rule.field], rule.value)
+    same(ownMember(before, rule.field), rule.value) &&
+    same(ownMember(after, rule.field), rule.value)
       ? [rule.field]
       : [],
   );
 
-/** A call's scalar members by name, as much of it as later rules are checked against. */
 const scalars = (object: JsonObject): Map<string, JsonValue> =>
   new Map(
     Object.entries(object).filter(
@@ -75,25 +118,73 @@ type ObservedValue =
   | { readonly kind: "scalar"; readonly value: JsonValue }
   | { readonly kind: "structured"; readonly digest: string };
 
-/** Keep structured equality facts without retaining another copy of each response body. */
 const observedValue = (value: JsonValue): ObservedValue =>
   value !== null && typeof value === "object"
     ? { kind: "structured", digest: digestCanonicalValue(value) }
     : { kind: "scalar", value };
+
+const shownScalars = (shown: ReadonlyMap<string, ObservedValue>): JsonObject =>
+  Object.fromEntries(
+    [...shown].flatMap(([field, observed]) =>
+      observed.kind === "scalar" ? [[field, observed.value]] : [],
+    ),
+  );
 
 const sameObserved = (left: ObservedValue, right: ObservedValue): boolean =>
   left.kind === "structured"
     ? right.kind === "structured" && left.digest === right.digest
     : right.kind === "scalar" && same(left.value, right.value);
 
-/** The equality facts a modelled update showed, scalar inputs it sent, and fields it kept, which later rules must reproduce. */
 export interface UpdateCall {
   readonly shown: ReadonlyMap<string, ObservedValue>;
+  readonly read: ReadonlyMap<string, ObservedValue>;
   readonly sent: ReadonlyMap<string, JsonValue>;
+  readonly sentMembers: ReadonlySet<string>;
   readonly kept: readonly string[];
+  readonly startedBoolean: ReadonlySet<string>;
 }
 
-/** Whether a rule a later call showed gives an earlier call a value other than the one it showed for a field it did not send. */
+export interface UpdateSpelling {
+  readonly entity: JsonObject;
+  readonly ampersands: ReadonlyMap<string, AmpersandSpelling>;
+}
+
+export const reconciledUpdateRule = (
+  held: FieldRule,
+  later: FieldRule,
+  kept: ReadonlySet<string>,
+  spelling?: UpdateSpelling,
+): FieldRule | undefined => {
+  const alike = alikeRules(held, later, kept);
+  if (alike !== undefined) return alike;
+  if (spelling !== undefined) {
+    const spelled = ampersandSpelled(
+      held,
+      { rule: later, entity: spelling.entity },
+      spelling.ampersands.get(held.field),
+    );
+    if (spelled !== undefined) return spelled;
+  }
+  for (const [derived, ambiguous] of [
+    [held, later],
+    [later, held],
+  ] as const) {
+    if (
+      derived.rule === "slug" &&
+      ambiguous.rule === "echo" &&
+      ambiguous.sorted !== true
+    )
+      return derived;
+    if (
+      derived.rule === "clock" &&
+      ambiguous.rule === "held-clock" &&
+      same(derived.format, ambiguous.format)
+    )
+      return derived;
+  }
+  return undefined;
+};
+
 export const contradictsEarlierCalls = (
   draft: {
     readonly plan: { readonly rules: readonly FieldRule[] };
@@ -101,21 +192,27 @@ export const contradictsEarlierCalls = (
   },
   rules: readonly FieldRule[],
 ): boolean => {
-  const ruled = new Set(draft.plan.rules.map((rule) => rule.field));
+  const ruled = new Map(draft.plan.rules.map((rule) => [rule.field, rule]));
   return rules.some((rule) => {
+    const held = ruled.get(rule.field);
     if (
       !(unsentChange(rule) || regenerates(rule) || rule.rule === "clock") ||
-      ruled.has(rule.field)
+      (held !== undefined &&
+        !(
+          rule.rule === "slug" &&
+          (held.rule === "echo" ||
+            (held.rule === "slug" &&
+              held.ampersand === undefined &&
+              rule.ampersand !== undefined))
+        ))
     )
       return false;
-    // Compute a structured rule's digest once, rather than once per earlier call.
     const expected =
       rule.rule === "set" || rule.rule === "stamp" || rule.rule === "derived"
         ? observedValue(rule.value)
         : undefined;
     return draft.updates.some(({ shown, sent, kept }) => {
       if (regenerates(rule)) return kept.includes(rule.field);
-      // An unruled field an earlier call showed is one it left as it was.
       const observation = shown.get(rule.field);
       if (observation === undefined) return false;
       if (rule.rule === "increment")
@@ -124,21 +221,31 @@ export const contradictsEarlierCalls = (
           integerOf(observation.value) !== undefined
         );
       if (rule.rule === "set") return !sameObserved(observation, expected!);
-      // Serving stamps a clock on every call, so a field an earlier call kept contradicts it.
-      if (rule.rule === "clock") return true;
+      if (rule.rule === "clock" || rule.rule === "toggle") return true;
       if (rule.rule === "stamp") return !sameObserved(observation, expected!);
       if (rule.rule === "derived")
         return sent.has(rule.member) && !sameObserved(observation, expected!);
+      if (rule.rule === "composed") {
+        const value = composedValue(rule.parts, shownScalars(shown));
+        return (
+          value === undefined ||
+          !sameObserved(observation, observedValue(value))
+        );
+      }
       const from = rule.rule === "slug" ? sent.get(rule.from) : undefined;
       return (
-        typeof from === "string" &&
-        !sameObserved(observation, observedValue(slugOf(from)))
+        rule.rule === "slug" &&
+        (typeof from === "string"
+          ? !sameObserved(
+              observation,
+              observedValue(slugOf(from, rule.ampersand)),
+            )
+          : !kept.includes(rule.field))
       );
     });
   });
 };
 
-/** A plan's body with the members and fixed values a later call's body adds, and the JSON types it stored those members as when the observation shows none. */
 export const refinedBody = (
   body: WriteBody,
   later: WriteBody,
@@ -148,16 +255,23 @@ export const refinedBody = (
   const accepted = later.accepted.filter(
     (member) => !body.accepted.includes(member),
   );
+  const held = body.defaults ?? [];
+  const defaults = [
+    ...held,
+    ...(later.defaults ?? []).filter(
+      (entry) => !held.some((kept) => kept.member === entry.member),
+    ),
+  ];
   return {
     ...body,
-    // A later call may be the first to show the body repeating the path's id.
+    ...(defaults.length === 0 ? {} : { defaults }),
     identity: body.identity ?? later.identity,
     accepted: [...body.accepted, ...accepted],
+    required: body.required.filter((member) => later.required.includes(member)),
     fixed: [
       ...body.fixed,
       ...later.fixed.filter((entry) => !fixed.has(entry.member)),
     ],
-    // Serving reads member types from the observation, which may not show a member a later call stored.
     kinds: [
       ...body.kinds,
       ...storedKinds(accepted, values.observed, values.stored),
@@ -165,16 +279,16 @@ export const refinedBody = (
   };
 };
 
-/** Whether a later call explains a member or field otherwise than the plan: echoed by one and stored as something else by the other, or ruled differently. */
 export const conflictsWithPlan = (
   plan: Pick<StateWritePlan, "body" | "rules">,
   explained: ReturnType<typeof explainUpdate>,
+  kept: ReadonlySet<string>,
+  spelling?: UpdateSpelling,
 ): boolean => {
   const body = plan.body!;
   const fixed = new Map(body.fixed.map((entry) => [entry.member, entry.sent]));
   const rules = new Map(plan.rules.map((rule) => [rule.field, rule]));
   const { identity } = explained.body;
-  // Serving checks a call's identity member before its fixed values, so a member both cannot take every recorded call.
   return (
     explained.body.accepted.some((member) => fixed.has(member)) ||
     explained.body.fixed.some(
@@ -186,12 +300,14 @@ export const conflictsWithPlan = (
     (identity !== null && fixed.has(identity)) ||
     explained.rules.some((rule) => {
       const held = rules.get(rule.field);
-      return held !== undefined && !same(held, rule);
+      return (
+        held !== undefined &&
+        reconciledUpdateRule(held, rule, kept, spelling) === undefined
+      );
     })
   );
 };
 
-/** A modelled update's result: a later read that also shows an unmodelled change checks only the members it sent. */
 export const appliedUpdate = (
   plan: Pick<StateWritePlan, "body" | "rules">,
   at: {
@@ -211,7 +327,8 @@ export const appliedUpdate = (
   );
   const derived = Object.keys(written).filter(
     (field) =>
-      !Object.hasOwn(before, field) || !same(written[field], before[field]),
+      !Object.hasOwn(before, field) ||
+      !same(written[field], ownMember(before, field)),
   );
   const changed = {
     fields: [...new Set([...sent, ...derived])],
@@ -228,7 +345,40 @@ export const appliedUpdate = (
   };
 };
 
-/** Keep what a modelled update call showed, which later calls' rules must reproduce, and the fields it found already set. */
+export const defaultsDisagree = (
+  defaults: WriteBody["defaults"],
+  calls: {
+    readonly earlier: readonly UpdateCall[];
+    readonly sent?: JsonObject;
+    readonly after?: JsonObject;
+  },
+  rules: readonly FieldRule[],
+): boolean => {
+  const sources = new Map(
+    rules.flatMap((rule) =>
+      rule.rule === "reference" ? [[rule.field, rule.member] as const] : [],
+    ),
+  );
+  const supplied = (sent: (member: string) => boolean, member: string) =>
+    sent(member) || (sources.has(member) && sent(sources.get(member)!));
+  return (defaults ?? []).some(
+    ({ member, value }) =>
+      calls.earlier.some((call) => {
+        const stored = call.shown.get(member) ?? call.read.get(member);
+        return (
+          !supplied((name) => call.sentMembers.has(name), member) &&
+          stored !== undefined &&
+          !same(stored, observedValue(value))
+        );
+      }) ||
+      (calls.sent !== undefined &&
+        calls.after !== undefined &&
+        !supplied((name) => Object.hasOwn(calls.sent!, name), member) &&
+        Object.hasOwn(calls.after, member) &&
+        !same(calls.after[member], value)),
+  );
+};
+
 export const rememberCall = (
   retain: (bytes: number) => void,
   draft: {
@@ -242,8 +392,8 @@ export const rememberCall = (
     readonly after: JsonObject;
     readonly sent: JsonObject;
     readonly kept: readonly string[];
+    readonly read?: JsonObject | undefined;
   },
-  /** Clocks the call left as they were in its own second, which show neither a stamp nor a kept value. */
   sameSecond: readonly string[],
 ): void => {
   const unstamped = new Set(sameSecond);
@@ -256,8 +406,35 @@ export const rememberCall = (
     ]),
   );
   for (const field of unstamped) shown.delete(field);
-  const facts = { shown, sent: scalars(call.sent), kept };
-  retain(64 + jsonTextCodeUnits([...facts.shown, ...facts.sent, kept]) * 2);
+  const read = new Map(
+    Object.entries(call.read ?? {})
+      .filter(([field]) => !Object.hasOwn(call.after, field))
+      .map(([field, value]) => [field, observedValue(value)]),
+  );
+  const facts = {
+    shown,
+    read,
+    sent: scalars(call.sent),
+    sentMembers: new Set(Object.keys(call.sent)),
+    kept,
+    startedBoolean: new Set(
+      Object.entries(call.before).flatMap(([field, value]) =>
+        typeof value === "boolean" ? [field] : [],
+      ),
+    ),
+  };
+  retain(
+    64 +
+      jsonTextCodeUnits([
+        ...facts.shown,
+        ...facts.read,
+        ...facts.sent,
+        [...facts.sentMembers],
+        kept,
+        [...facts.startedBoolean],
+      ]) *
+        2,
+  );
   draft.updates.push(facts);
   for (const field of steadyFields(draft.plan.rules, call.before, call.after))
     draft.steady.add(field);

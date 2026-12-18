@@ -6,26 +6,30 @@ import { ok as resultOk } from "../../src/domain/result.js";
 import { createTestBinarySession } from "./binarySession.js";
 import type { BinarySession } from "../../src/application/binary/BinarySession.js";
 import { observed } from "./analysisExecution.js";
+import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../scripts/lib/mcp-verification-environment.mjs";
 import { createServer } from "../../src/server/createServer.js";
 import {
   createTestMcp,
   type McpClientIdentity,
+  type TestMcp,
 } from "../support/mcp/mcpFixture.js";
+import type { TestDelivery } from "../support/completeEvidenceByDefault.js";
+import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 
-/** Owned MCP SDK session shared by application workflow scenarios. */
 export interface ApplicationMcpHarness {
   readonly client: Client;
   readonly session: BinarySession;
   readonly close: () => Promise<void>;
 }
 
-/** Connect application workflows through the production MCP registration. */
 export async function createApplicationMcpHarness(
   options: {
     readonly session?: BinarySession;
     readonly serverOptions?: Parameters<typeof createServer>[1];
     readonly clientIdentity?: McpClientIdentity;
+    readonly schemaValidator?: Parameters<TestMcp["connect"]>[2];
     readonly registerCleanup?: (close: ApplicationMcpHarness["close"]) => void;
+    readonly testDelivery?: TestDelivery;
   } = {},
 ): Promise<ApplicationMcpHarness> {
   const session =
@@ -60,7 +64,16 @@ export async function createApplicationMcpHarness(
     options.registerCleanup?.(close);
     const server = createServer(
       { kind: "session", session },
-      options.serverOptions,
+      {
+        ...options.serverOptions,
+        environment: testDeliveryEnvironment(
+          {
+            ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
+            ...(options.serverOptions?.environment ?? process.env),
+          },
+          options.testDelivery,
+        ),
+      },
     );
     const client = await mcp.connect(
       server,
@@ -68,6 +81,8 @@ export async function createApplicationMcpHarness(
         name: "application-workflow-test",
         version: "1",
       },
+      options.schemaValidator,
+      options.testDelivery,
     );
     return { client, session, close };
   } catch (cause) {
@@ -83,3 +98,13 @@ export async function createApplicationMcpHarness(
     throw cause;
   }
 }
+
+export const connectRetainedFacts = async () => {
+  const harness = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("Reading retained facts must not start a deep provider");
+    }),
+  });
+  onTestFinished(() => harness.close());
+  return harness;
+};

@@ -1,9 +1,7 @@
-import { AnalysisUnsupportedTargetError } from "../analysisErrorCore.js";
+import { unsupportedTarget } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import type {
-  BrowserNetworkBody,
-  BrowserNetworkHeaders,
-} from "../browserNetworkEvidence.js";
+import type { BrowserNetworkBody } from "../browserNetworkEvidence.js";
+import { retainedNetworkMediaType } from "../browserNetworkMediaType.js";
 import {
   retainedBrowserScenarioCaptureSchema,
   type RetainedBrowserScenarioCapture,
@@ -16,19 +14,18 @@ import {
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import type { WebNetworkCaptureRecord } from "../webNetworkCapture.js";
-import { analysisViewResultInputError } from "./analysisViewParent.js";
-import type { AnalysisViewParent } from "./analysisView.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 
 type RequestEvent = Extract<BrowserScenarioEvent, { kind: "request" }>;
 type ContentEvent = Extract<BrowserScenarioEvent, { kind: "network-content" }>;
 type CapturedBody = Extract<BrowserNetworkBody, { state: "captured" }>;
 
-/** Response-byte retention, independent of whether the transaction has a usable request line. */
 export type ScenarioResponseBodyRetention = "absent" | "retained" | "redacted";
 
-/** A scenario capture's network transactions in the record shape HAR captures project from. */
 export interface ScenarioCaptureRecords {
   readonly records: readonly WebNetworkCaptureRecord[];
   readonly totalRecords: number;
@@ -36,7 +33,6 @@ export interface ScenarioCaptureRecords {
   readonly limitations: readonly string[];
 }
 
-/** The one content event of an exchange phase, or undefined when absent or ambiguous. */
 const onlyContent = (
   index: BrowserScenarioTransactionIndex,
   sequence: number | undefined,
@@ -46,23 +42,11 @@ const onlyContent = (
   return found?.length === 1 ? found[0] : undefined;
 };
 
-const headerValue = (
-  headers: BrowserNetworkHeaders | undefined,
-  name: string,
-): string | undefined => {
-  if (headers?.state !== "captured") return undefined;
-  const item = headers.items.find(
-    (candidate) => candidate.name.toLowerCase() === name,
-  );
-  return item?.value ?? undefined;
-};
-
 const captured = (
   content: ContentEvent | undefined,
 ): CapturedBody | undefined =>
   content?.body.state === "captured" ? content.body : undefined;
 
-/** A captured response body, unless redaction emptied it because a secret could not be cut out. */
 const retainedBody = (
   content: ContentEvent | undefined,
 ): CapturedBody | undefined => {
@@ -70,25 +54,26 @@ const retainedBody = (
   return body?.redacted === true && body.bytes === 0 ? undefined : body;
 };
 
-/** Strictly decoded text, keeping a byte-order mark; undefined for bytes that are not UTF-8. */
 const utf8Text = (body: CapturedBody): string | undefined => {
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      Buffer.from(body.content, "base64"),
-    );
+    return decodeStrictUtf8(Buffer.from(body.content, "base64"), "preserve");
   } catch {
     return undefined;
   }
 };
 
-/** A content event's media type: its captured body's, else its retained Content-Type value. */
 export const scenarioContentMediaType = (
   content: ContentEvent | undefined,
 ): string | undefined =>
-  captured(content)?.media_type ??
-  headerValue(content?.headers, "content-type");
+  retainedNetworkMediaType(content?.body, content?.headers);
 
-/** The request object HAR readers expect; a redacted URL is withheld so no path is templated from it. */
+const unsentBody = (
+  request: RequestEvent,
+  content: ContentEvent | undefined,
+): boolean =>
+  content?.body.state === "not_exposed" &&
+  !request.header_names.some((name) => name.toLowerCase() === "content-type");
+
 const reportedRequest = (
   request: RequestEvent,
   content: ContentEvent | undefined,
@@ -97,9 +82,15 @@ const reportedRequest = (
   const body = purpose === "manifest" ? captured(content) : undefined;
   const text = body === undefined ? undefined : utf8Text(body);
   const mimeType = scenarioContentMediaType(content);
+  const size =
+    body !== undefined && !body.redacted
+      ? body.bytes
+      : purpose === "manifest" && unsentBody(request, content)
+        ? 0
+        : -1;
   return {
     method: request.method,
-    bodySize: body !== undefined && !body.redacted ? body.bytes : -1,
+    bodySize: size,
     url: request.url.redacted ? null : request.url.url,
     ...(text === undefined || mimeType === undefined
       ? {}
@@ -112,7 +103,6 @@ interface BrowserTiming {
   readonly elapsed_ms?: number | undefined;
 }
 
-/** Each transaction's browser-reported start and duration, from its single finished or failed event. */
 const timingByTransaction = (
   events: RetainedBrowserScenarioCapture["events"]["items"],
 ): ReadonlyMap<string, BrowserTiming> => {
@@ -120,7 +110,6 @@ const timingByTransaction = (
   for (const event of events) {
     if (event.kind !== "request-finished" && event.kind !== "request-failed")
       continue;
-    // A transaction ending twice has no single start or duration.
     timing.set(
       event.transaction_id,
       timing.has(event.transaction_id)
@@ -131,19 +120,22 @@ const timingByTransaction = (
   return timing;
 };
 
-/**
- * HAR timing for a record: the browser's start when it reported one, else when the request was observed, and the
- * browser's duration (0 when it reported none).
- */
 const recordTiming = (
   request: RequestEvent,
   timing: ReadonlyMap<string, BrowserTiming>,
-): { readonly startedDateTime: string; readonly time: number } | undefined => {
+):
+  | { readonly startedDateTime?: string; readonly time?: number }
+  | undefined => {
   const browser = timing.get(request.transaction_id);
   const started = browser?.started_at ?? request.observed_at;
-  return started === undefined
+  return started === undefined && browser?.elapsed_ms === undefined
     ? undefined
-    : { startedDateTime: started, time: browser?.elapsed_ms ?? 0 };
+    : {
+        ...(started === undefined ? {} : { startedDateTime: started }),
+        ...(browser?.elapsed_ms === undefined
+          ? {}
+          : { time: browser.elapsed_ms }),
+      };
 };
 
 const record = (
@@ -169,8 +161,6 @@ const record = (
   };
   const responses = index.responses.get(request.transaction_id) ?? [];
   const response = responses.length === 1 ? responses[0] : undefined;
-  // One request, at most one response and one content event per phase: otherwise the
-  // transaction cannot be attributed and is left unrepresented.
   if (
     index.requestCounts.get(request.transaction_id) !== 1 ||
     responses.length > 1 ||
@@ -225,7 +215,6 @@ const record = (
   };
 };
 
-/** Project each network transaction, in request order, as one record; the ordinal is its zero-based position. */
 export const scenarioCaptureRecords = (
   capture: RetainedBrowserScenarioCapture,
   purpose: "manifest" | "replay",
@@ -235,9 +224,11 @@ export const scenarioCaptureRecords = (
   const records: WebNetworkCaptureRecord[] = [];
   const responseBodies = new Map<number, ScenarioResponseBodyRetention>();
   let timed = false;
+  let unknownDurations = 0;
   for (const [item, event] of capture.events.items.entries()) {
     if (event.kind !== "request") continue;
     const timing = recordTiming(event, timings);
+    if (timing?.time === undefined) unknownDurations += 1;
     timed ||= timing !== undefined;
     const projected = record(
       records.length,
@@ -258,9 +249,14 @@ export const scenarioCaptureRecords = (
       "Scenario records are the capture's network transactions in request order; each record ordinal is the transaction's zero-based position.",
       ...(timed
         ? [
-            "Scenario record start times are the browser's own, from when the request ended, or when the provider observed the request where the browser reported none; durations are the browser's own, or 0 where it reported none.",
+            "Scenario record start times, when available, are the browser's own from a unique terminal event, or when the provider observed the request where the browser reported none; durations retain only values reported by a unique terminal event.",
           ]
         : []),
+      ...(unknownDurations === 0
+        ? []
+        : [
+            `${String(unknownDurations)} scenario request(s) had no unique reported duration; their duration is omitted and does not establish zero-length execution.`,
+          ]),
       ...(capture.events.dropped > 0
         ? [
             `The scenario capture omitted ${String(capture.events.dropped)} events; the manifest covers only retained transactions.`,
@@ -270,24 +266,16 @@ export const scenarioCaptureRecords = (
   };
 };
 
-/** An own data member of admitted parent data; the clone admission already refused accessors. */
 const member = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null && Object.hasOwn(value, key)
     ? (value as Readonly<Record<string, unknown>>)[key]
     : undefined;
 
-/**
- * Bytes the manifest derives from a borrowed scenario: validation decodes and re-encodes one body at
- * a time (two bytes per base64 character), and projection keeps the decoded text of every request
- * body. Response bodies stay borrowed, as HAR response text does; retention metadata is keyed
- * by each request ordinal.
- */
 const derivedTextBytes = (value: unknown): number => {
   const items = member(member(value, "events"), "items");
   let largestBody = 0;
   let requestText = 0;
   let responseBodyEntries = 0;
-  // Each event is read on its own, so a body without content leaves the others counted.
   for (const event of Array.isArray(items) ? items : []) {
     if (member(event, "kind") === "request") responseBodyEntries += 1;
     const content = member(member(event, "body"), "content");
@@ -303,7 +291,10 @@ const derivedTextBytes = (value: unknown): number => {
   return 64 + largestBody * 2 + requestText + responseBodyEntries * ENTRY_BYTES;
 };
 
-/** Admit a capture_browser_scenario parent whose network content identifies response media types; state also needs bodies. */
+const readScenarioCapture = createAnalysisViewResultReader(
+  retainedBrowserScenarioCaptureSchema,
+);
+
 export const admitScenarioCaptureParent = (
   parent: AnalysisViewParent,
   viewKind: "environment-manifest" | "environment-state",
@@ -311,34 +302,27 @@ export const admitScenarioCaptureParent = (
 ): Result<ScenarioCaptureRecords, AnalysisError> => {
   const admitted = accumulator.admitCaptureClone(parent.normalizedResult);
   if (!admitted.ok) return admitted;
-  // Reserve body validation and request text before either allocation, even for a parent read from
-  // a file, without charging the borrowed response bodies a large capture is made of.
   const derived = accumulator.admitDerivedBytes(
     derivedTextBytes(parent.normalizedResult),
   );
   if (!derived.ok) return derived;
-  const parsed = retainedBrowserScenarioCaptureSchema.safeParse(
-    parent.normalizedResult,
-  );
-  if (!parsed.success)
-    return err(
-      analysisViewResultInputError(parent.normalizedResult, parsed.error),
-    );
-  const content = parsed.data.scenario.network_content;
-  // Tools are chosen by response media type, which only bodies or header values carry; state is read from bodies.
+  const parsed = readScenarioCapture(parent);
+  if (!parsed.ok) return parsed;
+  const content = parsed.value.scenario.network_content;
   if (
     viewKind === "environment-state"
       ? !content.response_body
       : !content.response_body && !content.header_values
   )
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         "inspect_analysis_view",
         parent.evidenceId,
+        "evidence",
         viewKind === "environment-state"
           ? "environment-state needs a capture_browser_scenario capture with capture.network.response_body selected."
           : "environment-manifest needs a capture_browser_scenario capture with capture.network.response_body or header_values selected.",
       ),
     );
-  return ok(scenarioCaptureRecords(parsed.data, "manifest"));
+  return ok(scenarioCaptureRecords(parsed.value, "manifest"));
 };

@@ -34,7 +34,7 @@ const evidence = (
     turboVersion: "2.11.7",
     platform: "linux",
     architecture: "x64",
-    taskHashes: { "lint:built": "a".repeat(16) },
+    taskHashes: { lint: "a".repeat(16) },
   },
   diagnostics,
 });
@@ -352,6 +352,27 @@ it("keeps unavailable job inventories at run scope", async () => {
   ]);
 });
 
+it("records failed jobs without fetching artifacts when the PR base is missing", async () => {
+  const input = fixture([20], 1);
+  const getRun = input.api.getRun;
+  input.api.getRun = async (...args) => ({
+    ...(await getRun(...args)),
+    pull_requests: [],
+  });
+
+  const result = await report(input);
+  expect(result.boundedInput.mainCandidateRuns).toBe(1);
+  expect(result.failures).toMatchObject([
+    {
+      runId: 100,
+      job: "Static checks",
+      classification: "unknown",
+      reason: "no_matching_verified_main_failure",
+    },
+  ]);
+  expect(input.artifacts).toEqual([]);
+});
+
 it.each([
   ["request", "github_api_temporarily_unavailable"],
   ["budget", "github_api_request_budget_exhausted"],
@@ -374,7 +395,8 @@ it.each([
       },
     });
     if (failure === "budget") {
-      for (let id = 1; id <= 250; id++) await contentApi.getRun(repository, id);
+      for (let id = 1; id <= 250; id++)
+        await contentApi.getRun(repository, id, 1);
     }
     input.api.getBlobIdentity = contentApi.getBlobIdentity;
     const result = await report(input);
@@ -405,5 +427,51 @@ it.each([true, false])(
     expect(
       await api.getBlobIdentity(repository, mainSha, prSha, ["src/example.ts"]),
     ).toEqual({ "src/example.ts": equal });
+  },
+);
+
+it.each([20, 100])(
+  "does not assign a shared artifact to ambiguous job names on run %i",
+  async (id) => {
+    const input = fixture([20], 1);
+    const load = input.api.getJobs;
+    input.api.getJobs = async (...args) => {
+      const jobs = await load(...args);
+      return Number(args[1]) === id
+        ? [...jobs, ...jobs.map((job) => ({ ...job, conclusion: "success" }))]
+        : jobs;
+    };
+    const result = await report(input);
+    expect(result.counts.unknown).toBe(1);
+    expect(input.artifacts).not.toContain(id);
+  },
+);
+
+it.each([
+  { duplicateName: "Other checks", mainIds: [20], matchedRun: 20 },
+  { duplicateName: "Static checks", mainIds: [20, 21], matchedRun: 21 },
+])(
+  "keeps usable main evidence when $duplicateName is ambiguous",
+  async ({ duplicateName, mainIds, matchedRun }) => {
+    const input = fixture(mainIds, 1);
+    const load = input.api.getJobs;
+    input.api.getJobs = async (...args) => {
+      const jobs = await load(...args);
+      if (Number(args[1]) !== 20) return jobs;
+      const duplicates = jobs.map((job) => ({
+        ...job,
+        name: duplicateName,
+        conclusion: "success",
+      }));
+      return duplicateName === "Static checks"
+        ? [...jobs, ...duplicates]
+        : [...jobs, ...duplicates, ...duplicates];
+    };
+
+    const result = await report(input);
+    expect(result.failures).toMatchObject([
+      { runId: 100, classification: "matching-main-diagnostics" },
+    ]);
+    expect(input.artifacts).toEqual([100, matchedRun]);
   },
 );

@@ -1,215 +1,122 @@
-import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
+import { inspectBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
+import { PYTHON_PYC_PROVIDER_IDENTITY } from "./PythonPycProviderIdentity.js";
 import {
-  artifactFileCancellationCause,
-  artifactFilePrimaryFacts,
-  type ArtifactFilePrimaryFacts,
-  bindArtifactFileCleanup,
-} from "../artifacts/ArtifactFileOperation.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { readStableArtifact } from "../artifacts/readStableArtifact.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
-import type { PythonPycPort } from "../application/python/PythonPycPort.js";
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
+  closeArtifactScope,
+  type StableArtifactSnapshot,
+  ArtifactResourceScope,
+} from "../resources/index.js";
+import type { PythonPycPort } from "../ports/python/PythonPycPort.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
-  AnalysisAccessDeniedError,
-  AnalysisArtifactChangedError,
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
-} from "../domain/analysisErrorCore.js";
-import {
-  PYTHON_PYC_LIMIT_MAXIMA,
+  PYTHON_PYC_READ_BUDGETS,
+  pythonPycBudgetLimit,
   type InspectPythonPycInput,
+  type PythonPycLimits,
 } from "../domain/python/pythonPyc.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { err, ok } from "../domain/result.js";
 import {
-  PythonPycFormatFailure,
-  PythonPycResourceFailure,
+  PYTHON_PYC_FORMAT,
+  pythonPycLimitControls,
 } from "./PythonPyc.errors.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
 import { parsePythonPyc } from "./PythonPycParser.js";
-
-/** Bundled reader identity. Header python_version is a separate observed mapping. */
-export const PYTHON_PYC_PROVIDER_IDENTITY = {
-  id: "rea-python-pyc",
-  name: "REA CPython pyc parser",
-  version: "1",
-} as const;
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_python_pyc";
 
 const parserLimitRecovery = (
-  limits: PythonPycResourceFailure["reported_limits"],
+  input: InspectPythonPycInput,
+  fields: readonly (keyof PythonPycLimits)[],
+  required?: number | bigint,
 ) => {
-  const actions = (
-    Object.keys(
-      PYTHON_PYC_LIMIT_MAXIMA,
-    ) as (keyof typeof PYTHON_PYC_LIMIT_MAXIMA)[]
-  ).flatMap((field) => {
-    const selected = limits[field];
-    if (selected === undefined) return [];
-    const maximum = PYTHON_PYC_LIMIT_MAXIMA[field];
-    const option = `--${field.replaceAll("_", "-")}`;
-    return [
-      selected < maximum
-        ? `Raise ${field} (${option}) above ${selected}, up to ${maximum}, on the next call.`
-        : `${field} (${option}) is at this operation's maximum of ${maximum}; select a complete artifact within that bound.`,
-    ];
+  const [only] = fields;
+  if (fields.length === 1 && only !== undefined)
+    return {
+      retryable: false as const,
+      limit: {
+        ...pythonPycBudgetLimit(only, input[only]),
+        ...(typeof required === "number" ? { required_value: required } : {}),
+      },
+    };
+  const actions = fields.map((field) => {
+    const selected = input[field];
+    const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
+    return selected < maximum
+      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
+      : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
   });
   return {
     retryable: false as const,
+    ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
     remediationAction: `${actions.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
   };
 };
 
-const failureForPrimary = (
-  facts: ArtifactFilePrimaryFacts,
+const failureFor = (
+  cause: unknown,
   input: InspectPythonPycInput,
+  snapshot?: StableArtifactSnapshot,
 ) => {
-  const { cause, origin } = facts;
-  if (origin === "owned-or-classified" && cause instanceof AnalysisError)
-    return cause;
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure &&
-    cause.reason === "integrity"
-  )
-    return new AnalysisArtifactChangedError(
-      OPERATION,
-      input.path,
-      cause.message,
-      { cause },
-    );
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure &&
-    cause.reason === "cancelled"
-  )
-    return new AnalysisCancelledError(OPERATION, {
-      cause: artifactFileCancellationCause(cause),
-    });
-  if (cause instanceof PythonPycResourceFailure)
-    return new AnalysisResourceConstraintError(
-      OPERATION,
-      cause.boundary === "depth" ? "capacity" : "memory",
-      cause.message,
-      cause.reported_limits,
-      { cause, ...parserLimitRecovery(cause.reported_limits) },
-    );
-  if (cause instanceof PythonPycFormatFailure)
-    return cause.kind === "unsupported"
-      ? new AnalysisUnsupportedTargetError(
-          OPERATION,
-          input.path,
-          cause.message,
-          { cause },
-        )
-      : new AnalysisInputError(OPERATION, { cause }, [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: `Selected pyc ${input.path}: ${cause.message}`,
-          },
-        ]);
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure
-  ) {
-    if (cause.reason === "limit")
-      return new AnalysisResourceConstraintError(
-        OPERATION,
-        "file-size",
-        cause.message,
-        { max_file_bytes: input.max_file_bytes },
-        {
-          cause,
-          ...parserLimitRecovery({ max_file_bytes: input.max_file_bytes }),
-        },
-      );
-    if (cause.reason === "path" || cause.reason === "format")
-      return new AnalysisInputError(OPERATION, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_format",
-          message: cause.message,
-        },
-      ]);
-  }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(OPERATION, input.path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return new AnalysisInputError(OPERATION, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `Selected pyc could not be read (${String(cause.code)}): ${input.path}.`,
-        },
-      ]);
-  }
-  return new ProviderAdapterError(PYTHON_PYC_PROVIDER_IDENTITY.id, OPERATION, {
+  return projectOfflineArtifactFailure(
     cause,
-    diagnostics: {
+    {
+      operation: OPERATION,
+      providerId: PYTHON_PYC_PROVIDER_IDENTITY.id,
       path: input.path,
-      reason: cause instanceof Error ? cause.message : String(cause),
+      description: "pyc",
+      recognise: (failure) => {
+        if (!isParseLimit(failure, PYTHON_PYC_FORMAT)) return undefined;
+        const { name } = failure.failure.limit;
+        return parseLimitConstraint(
+          OPERATION,
+          name === "max_depth" ? "capacity" : "memory",
+          failure,
+          parserLimitRecovery(
+            input,
+            pythonPycLimitControls(name),
+            failure.failure.limit.required,
+          ),
+        );
+      },
+      fileSize: (failure) =>
+        new AnalysisResourceConstraintError(
+          OPERATION,
+          "file-size",
+          failure.message,
+          { max_file_bytes: input.max_file_bytes },
+          {
+            cause: failure,
+            ...parserLimitRecovery(input, ["max_file_bytes"]),
+          },
+        ),
     },
-  });
-};
-
-const failureFor = (cause: unknown, input: InspectPythonPycInput) => {
-  const primary = failureForPrimary(artifactFilePrimaryFacts(cause), input);
-  if (!(cause instanceof ArtifactReaderFailure) || cause.cleanup === undefined)
-    return primary;
-  const cleanup = new ProviderCleanupError(
-    PYTHON_PYC_PROVIDER_IDENTITY.id,
-    cause.cleanup.resources,
-    { reason: cause.cleanup.reason },
-    { operation: OPERATION, cause },
+    snapshot,
   );
-  const error = analysisErrorWithCleanupFailure(primary, cleanup, OPERATION);
-  bindArtifactFileCleanup(cause, error);
-  return error;
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class PythonPycProvider implements PythonPycPort {
   readonly identity = PYTHON_PYC_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return this.#resources.close();
+    return closeArtifactScope(
+      this.#resources,
+      PYTHON_PYC_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
-  async inspect(input: InspectPythonPycInput, options?: ExecutionOptions) {
-    try {
-      const snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        parsePythonPyc(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input));
-    }
+  inspect(input: InspectPythonPycInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) => selected.max_file_bytes,
+      parsePythonPyc,
+      failureFor,
+    );
   }
 }

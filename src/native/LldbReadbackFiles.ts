@@ -1,16 +1,14 @@
 import type { FileHandle } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import {
+  ArtifactResourceScope,
   ArtifactFileCleanupFailure,
   withArtifactRegularFile,
-} from "../artifacts/ArtifactFileOperation.js";
-import type { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
+  type AnalysisCleanupLease,
+} from "../resources/index.js";
 
-/** PID publication is decimal; allow the largest safe PID and a CRLF ending. */
 const TARGET_PID_FILE_MAX_BYTES = String(Number.MAX_SAFE_INTEGER).length + 2;
 
-/** One trace's readback descriptors, separate from the facts already read. */
 export class LldbReadbackFiles {
   readonly #resources = new ArtifactResourceScope();
   readonly #targetPids = new Map<string, number>();
@@ -45,7 +43,6 @@ export class LldbReadbackFiles {
         );
   }
 
-  /** Preserve a completed value even if final close transfers its owner here. */
   async read<Value>(
     path: string,
     read: (handle: FileHandle) => Promise<Value>,
@@ -61,7 +58,7 @@ export class LldbReadbackFiles {
           path,
           this.#resources,
           undefined,
-          async (handle) => {
+          async ({ handle }) => {
             const value = await read(handle);
             completed = { value };
             return value;
@@ -75,7 +72,6 @@ export class LldbReadbackFiles {
     }
   }
 
-  /** The producer publishes one target PID per runtime; retain its parsed fact. */
   async readTargetPid(path: string): Promise<number | undefined> {
     const known = this.#targetPids.get(path);
     if (known !== undefined) return known;

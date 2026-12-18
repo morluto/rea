@@ -13,7 +13,6 @@ import {
   type RecordedCrashArchitecture,
 } from "../../../src/domain/native/recordedCrash.js";
 
-/** Header-only metadata carrier; no thread, unwind, or MTE payload is decoded. */
 const auxiliaryHeader = (
   architecture: RecordedCrashArchitecture,
   rawType: number,
@@ -37,7 +36,6 @@ const auxiliaryHeader = (
 it.each([
   ["aarch64-little-endian", 0x70000000, "PT_AARCH64_ARCHEXT"],
   ["aarch64-little-endian", 0x70000001, "PT_AARCH64_UNWIND"],
-  // The ABI names MTE, but pinned pyelftools still reports its numeric type.
   ["aarch64-little-endian", 0x70000002, 0x70000002],
   ["aarch64-little-endian", 0x70000003, 0x70000003],
   ["x86_64-little-endian", 0x70000000, 0x70000000],
@@ -60,7 +58,7 @@ it.each([
         report.decoder_diagnostics,
       ),
     ).not.toThrow();
-    expect(snapshot).toEqual(original);
+    expect(Buffer.compare(snapshot, original)).toBe(0);
     expect(report.note_interpretation_completeness).toBe("unknown");
     expect(report.live_process_identity).toBe("unknown");
   },
@@ -178,6 +176,6 @@ it.each(["/usr/bin/fixture", "../../fixture", "/a/../fixture"])(
     expect(validateCoreFileMappingAuthority(report, snapshot).ok).toBe(
       path === "/usr/bin/fixture",
     );
-    expect(snapshot).toEqual(original);
+    expect(Buffer.compare(snapshot, original)).toBe(0);
   },
 );

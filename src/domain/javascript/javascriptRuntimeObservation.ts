@@ -1,15 +1,14 @@
 import { z } from "zod";
 
-import { browserEndpointSchema } from "../browserObservation.js";
+import { inspectorEndpointSchema } from "../browserObservation.js";
 import { prefixedDigestSchema } from "../digests.js";
 
 const observationTextSchema = z.string().min(1);
 
 const runtimeEndpoint = {
-  inspector_endpoint: browserEndpointSchema,
+  inspector_endpoint: inspectorEndpointSchema,
 };
 
-/** Input for listing targets exposed by an explicit Node/Electron Inspector endpoint. */
 export const listJavaScriptRuntimeTargetsInputSchema = z.strictObject({
   ...runtimeEndpoint,
 });
@@ -27,10 +26,9 @@ const observedJavaScriptRuntimeKindSchema = javascriptRuntimeKindSchema.or(
   z.literal("unknown"),
 );
 
-/** Input for one passive attach-only V8 Inspector observation. */
 export const observeJavaScriptRuntimeInputSchema = z.strictObject({
   ...runtimeEndpoint,
-  target_id: z.string().trim().min(1),
+  target_id: z.string().min(1),
   runtime_kind: javascriptRuntimeKindSchema.optional(),
   observation_ms: z.int().min(0).default(100),
 });
@@ -63,7 +61,6 @@ export type JavaScriptRuntimeLocation = z.infer<
   typeof javascriptRuntimeLocationSchema
 >;
 
-/** Discovery metadata can identify an endpoint target without verifying its file location. */
 export const javascriptRuntimeUnresolvedLocationSchema = z.strictObject({
   kind: z.literal("unresolved"),
   reported_url: z
@@ -77,7 +74,6 @@ export const javascriptRuntimeUnresolvedLocationSchema = z.strictObject({
   ]),
 });
 
-/** Verified locations and explicitly unresolved discovery metadata. */
 export const javascriptRuntimeTargetLocationSchema = z.union([
   javascriptRuntimeLocationSchema,
   javascriptRuntimeUnresolvedLocationSchema,
@@ -98,7 +94,6 @@ const javascriptRuntimeTargetSchema = z.strictObject({
   location: javascriptRuntimeTargetLocationSchema,
 });
 
-/** Complete V8 Inspector target inventory exposed by the selected endpoint. */
 export const javascriptRuntimeTargetListSchema = z.strictObject({
   runtime: javascriptRuntimeVersionSchema,
   targets: z.array(javascriptRuntimeTargetSchema),
@@ -121,7 +116,18 @@ const javascriptRuntimeScriptSchema = z.strictObject({
     .describe(
       "Exact Inspector URL for an authorized file script, retained separately from its verified filesystem path.",
     ),
-  execution_context_key: z.string().nullable(),
+  execution_context_key: z
+    .string()
+    .nullable()
+    .describe(
+      "Capture-local observed context lifetime associated with this script; null when no context creation was observed.",
+    ),
+  execution_context_id: z
+    .int()
+    .nullable()
+    .describe(
+      "Numeric execution-context ID reported for the script, independent of whether its lifetime was observed.",
+    ),
   cdp_hash: z.string().nullable(),
   length: z
     .int()
@@ -138,13 +144,22 @@ const javascriptRuntimeScriptSchema = z.strictObject({
 });
 
 const javascriptRuntimeContextSchema = z.strictObject({
-  context_key: z.string().min(1),
+  context_key: z
+    .string()
+    .min(1)
+    .describe(
+      "Capture-local context lifetime key used to associate scripts with this observed context.",
+    ),
+  execution_context_id: z
+    .int()
+    .describe(
+      "Numeric execution-context ID reported by the protocol; IDs can be reused across lifetimes.",
+    ),
   state: z.enum(["created", "destroyed", "cleared"]),
   name: z.string().nullable(),
   origin: z.string().nullable(),
 });
 
-/** Deterministic passive script/context snapshot from one bounded window. */
 export const javascriptRuntimeObservationSchema = z.strictObject({
   runtime: javascriptRuntimeVersionSchema,
   target: javascriptRuntimeTargetSchema.extend({
@@ -169,10 +184,7 @@ export const javascriptRuntimeObservationSchema = z.strictObject({
     parse_failed_total: z
       .int()
       .min(0)
-      .optional()
-      .describe(
-        "Valid scriptFailedToParse events observed; absent in legacy snapshots.",
-      ),
+      .describe("Valid scriptFailedToParse events observed."),
     excluded: z.strictObject({
       unsupported_location: z.int().min(0),
       invalid_protocol_value: z.int().min(0),

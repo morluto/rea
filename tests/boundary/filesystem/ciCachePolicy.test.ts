@@ -9,13 +9,92 @@ import {
   readdir,
   writeFile,
 } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { runInNewContext } from "node:vm";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { stepConditionValue } from "../../support/workflowSteps.js";
+
+const policyExpression = (expression: string) =>
+  expression
+    .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
+    .replace(
+      /\b(steps|outputs)\.([a-z][a-z0-9]*(?:-[a-z0-9]+)+)/gu,
+      (_reference, parent: string, key: string) =>
+        `${parent}[${JSON.stringify(key)}]`,
+    );
+
+const evaluatePolicy = (
+  expression: string,
+  context: Record<string, unknown>,
+): unknown =>
+  runInNewContext(
+    policyExpression(expression),
+    {
+      ...context,
+      format: (template: string, value: string) =>
+        template.replace("{0}", value),
+    },
+    { timeout: 100 },
+  );
+
+const assertRetentionPolicy = (expression: string): void => {
+  for (const [currentRepository, defaultBranch] of [
+    ["owner/repo", "main"],
+    ["another/project", "stable"],
+  ]) {
+    for (const conclusion of [
+      "success",
+      "failure",
+      "timed_out",
+      "cancelled",
+      "skipped",
+      "action_required",
+    ]) {
+      for (const event of [
+        "push",
+        "schedule",
+        "workflow_dispatch",
+        "pull_request",
+        "workflow_call",
+        "deployment",
+      ]) {
+        for (const [repositoryName, branch] of [
+          [currentRepository, defaultBranch],
+          ["untrusted/fork", defaultBranch],
+          [currentRepository, "feature"],
+        ]) {
+          const permitted =
+            repositoryName === currentRepository &&
+            branch === defaultBranch &&
+            ["push", "schedule", "workflow_dispatch"].includes(event) &&
+            ["success", "failure", "timed_out"].includes(conclusion);
+          expect(
+            evaluatePolicy(expression, {
+              github: {
+                repository: currentRepository,
+                event: {
+                  repository: { default_branch: defaultBranch },
+                  workflow_run: {
+                    conclusion,
+                    event,
+                    head_repository: { full_name: repositoryName },
+                    head_branch: branch,
+                  },
+                },
+              },
+            }),
+            `${currentRepository}:${defaultBranch}:${repositoryName}:${branch}:${event}:${conclusion}`,
+          ).toBe(permitted);
+        }
+      }
+    }
+  }
+};
 
 const repository = process.cwd();
 const actionPath = join(repository, ".github/actions/npm-cache/action.yml");
@@ -54,21 +133,38 @@ const readWorkflows = async () => {
       file,
       workflow: z
         .object({
+          env: z.record(z.string(), z.unknown()).optional(),
           jobs: z
             .record(
               z.string(),
               z
                 .object({
-                  steps: z.array(z.record(z.string(), z.unknown())).optional(),
+                  env: z.record(z.string(), z.unknown()).optional(),
+                  steps: z
+                    .array(
+                      z
+                        .object({
+                          uses: z.string().optional(),
+                          with: z.record(z.string(), z.unknown()).optional(),
+                        })
+                        .passthrough(),
+                    )
+                    .optional(),
                 })
                 .passthrough(),
             )
             .optional(),
         })
+        .passthrough()
         .parse(parse(await readFile(join(directory, file), "utf8"))),
     })),
   );
 };
+
+let workflows: Awaited<ReturnType<typeof readWorkflows>>;
+beforeAll(async () => {
+  workflows = await readWorkflows();
+});
 
 function aggregateHashFilesContent(contents: Buffer[]) {
   const aggregate = createHash("sha256");
@@ -86,6 +182,7 @@ async function verifyPrefixedHashFiles(
     retentionEnv.CACHE_KEEP_KEY,
     retentionEnv.CACHE_DEEP_KEEP_KEY,
     retentionEnv.CACHE_KNIP_KEEP_KEY,
+    retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY,
   ];
   let targetHash: string | undefined;
   for (const expression of keyExpressions) {
@@ -100,6 +197,7 @@ async function verifyPrefixedHashFiles(
     const fileNames = targetPaths.map((path) =>
       path.slice("triggering-source/".length),
     );
+    expect(fileNames.every((name) => !name.includes("/"))).toBe(true);
     const nestedHash = aggregateHashFilesContent(
       await Promise.all(
         targetPaths.map((path) => readFile(join(runnerWorkspace, path))),
@@ -117,9 +215,19 @@ async function verifyPrefixedHashFiles(
   return targetHash!;
 }
 
+const retentionKeyFiles = [
+  ".npmrc",
+  ".nvmrc",
+  "knip.json",
+  "package-lock.json",
+  "package.json",
+  "tsconfig.json",
+];
+
 async function exerciseTrustedRetentionWithLegacyTarget(
   retentionRun: unknown,
   retentionEnv: Record<string, string>,
+  trustedSparseCheckout: string,
 ) {
   const runnerWorkspace = await createTestTempDirectory(
     "rea-ci-retention-trusted-checkout-",
@@ -127,18 +235,10 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   const legacyTarget = join(runnerWorkspace, "triggering-source");
   const legacyRoot = join(runnerWorkspace, "legacy-root");
   const trustedSource = join(runnerWorkspace, "trusted-retention");
-  const inputNames = [
-    ".nvmrc",
-    ".npmrc",
-    "package-lock.json",
-    "knip.json",
-    "tsconfig.json",
-    "package.json",
-  ];
   const targetSha = "0123456789abcdef0123456789abcdef01234567";
   await mkdir(legacyTarget, { recursive: true });
   await mkdir(legacyRoot, { recursive: true });
-  for (const name of inputNames) {
+  for (const name of retentionKeyFiles) {
     const contents = `target-source:${name}\n`;
     await writeFile(join(legacyTarget, name), contents);
     await writeFile(join(legacyRoot, name), contents);
@@ -147,27 +247,29 @@ async function exerciseTrustedRetentionWithLegacyTarget(
     trustedSource,
     "scripts/ci/cache-retention.mjs",
   );
-  await mkdir(join(trustedSource, "scripts/ci"), { recursive: true });
-  await copyFile(
-    join(repository, "scripts/ci/cache-retention.mjs"),
-    trustedHelperPath,
-  );
+  for (const pattern of trustedSparseCheckout.trim().split("\n")) {
+    expect(pattern).toMatch(/^\/(?:\.nvmrc|scripts\/ci\/[\w-]+\.mjs)$/u);
+    const filename = pattern.slice(1);
+    const destination = join(trustedSource, filename);
+    await mkdir(dirname(destination), { recursive: true });
+    await copyFile(join(repository, filename), destination);
+  }
+  await expect(access(join(trustedSource, ".nvmrc"))).resolves.toBeUndefined();
   await expect(
     access(join(legacyTarget, "scripts/ci/cache-retention.mjs")),
   ).rejects.toMatchObject({ code: "ENOENT" });
   await expect(access(trustedHelperPath)).resolves.toBeUndefined();
 
-  // Actions hashFiles hashes file bytes, then the ordered per-file digests.
-  // A common checkout-directory prefix preserves both file contents and order.
   const targetHash = await verifyPrefixedHashFiles(
     retentionEnv,
     runnerWorkspace,
     legacyRoot,
   );
 
-  const prefix = "rea-static-v1-Linux-X64-";
+  const prefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
   const keepKey = `${prefix}${targetHash}-${targetSha}`;
   const cacheFixture = {
+    total_count: 4,
     actions_caches: [
       {
         id: 1,
@@ -243,10 +345,68 @@ async function exerciseTrustedRetentionWithLegacyTarget(
     npmDuplicateDeleteCount: 0,
     npmDuplicateDeleteBytes: 0,
   });
-  expect(requests.trim().split("\n")).toEqual([
-    "GET repos/morluto/rea/actions/caches?per_page=100&page=1&key=rea-static-v1-Linux-X64-",
-    "DELETE repos/morluto/rea/actions/caches/1",
-  ]);
+  const calls = requests.trim().split("\n");
+  expect(calls).toHaveLength(2);
+  const [listing, deletion] = calls;
+  expect(listing).toMatch(/^GET /u);
+  const endpoint = new URL(
+    listing!.slice("GET ".length),
+    "https://example.test",
+  );
+  expect(endpoint.pathname).toBe("/repos/morluto/rea/actions/caches");
+  expect(Object.fromEntries(endpoint.searchParams)).toEqual({
+    per_page: "100",
+    page: "1",
+    sort: "created_at",
+    direction: "desc",
+    key: prefix,
+  });
+  expect(deletion).toBe("DELETE repos/morluto/rea/actions/caches/1");
+}
+
+function expectNpmCacheRouting(action: Awaited<ReturnType<typeof readAction>>) {
+  const { steps } = action.runs;
+  const policy = steps.find((step) => step.id === "context");
+  if (!policy) throw new Error("Missing npm cache context");
+  expect(stepConditionValue(policy.if ?? "true", {})).toBe(true);
+  const caches = steps.filter(
+    ({ uses }) =>
+      uses?.startsWith("actions/cache@") || uses?.startsWith("actions/cache/"),
+  );
+  expect(caches).toHaveLength(2);
+  for (const cache of caches) {
+    expect(steps.indexOf(cache)).toBeGreaterThan(steps.indexOf(policy));
+    expect(cache.with).toMatchObject({
+      path: "${{ steps.context.outputs.path }}",
+      key: "${{ steps.context.outputs.key }}",
+      "restore-keys": "${{ steps.context.outputs.restore-key }}",
+    });
+  }
+  const writer = caches.find(({ uses }) => uses?.startsWith("actions/cache@"));
+  const revision = writer?.uses?.split("@")[1];
+  expect(revision).toMatch(/^[0-9a-f]{40}$/u);
+
+  for (const allowed of ["true", "false", ""]) {
+    for (const save of ["true", "false", "", "yes"]) {
+      const selected = (success: boolean) =>
+        caches
+          .filter((step) =>
+            stepConditionValue(policyExpression(step.if ?? "true"), {
+              steps: { context: { outputs: { "can-save": allowed } } },
+              inputs: { save },
+              success: () => success,
+              always: () => true,
+            }),
+          )
+          .map((step) => step.uses);
+      const write = allowed === "true" && save === "true";
+      const expected = write ? "actions/cache" : "actions/cache/restore";
+      const label = `can-save=${allowed}, save=${save}`;
+      expect(selected(true), label).toEqual([`${expected}@${revision}`]);
+      expect(selected(false), label).toEqual([]);
+    }
+  }
+  return policy;
 }
 
 describe("hosted npm download-cache policy", () => {
@@ -295,30 +455,79 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
           RUNNER_OS: "Windows",
         },
       });
-      const output = await readFile(outputPath, "utf8");
-      expect(output).toContain(`can-save=${expected}\n`);
-      expect(output).toContain(
-        `path=${String.raw`C:\Users\runner with spaces\AppData\Local\npm-cache`}\n`,
-      );
-      expect(output).toContain(
-        `key=npm-download-Windows-${process.arch}-lock-hash\n`,
-      );
-      expect(output).toContain(
-        `restore-key=npm-download-Windows-${process.arch}-\n`,
-      );
+      const lines = (await readFile(outputPath, "utf8")).split(/\r?\n/u);
+      for (const [name, value] of Object.entries({
+        "can-save": expected,
+        path: String.raw`C:\Users\runner with spaces\AppData\Local\npm-cache`,
+        key: `npm-download-Windows-${process.arch}-lock-hash`,
+        "restore-key": `npm-download-Windows-${process.arch}-`,
+      })) {
+        expect(lines.filter((line) => line.startsWith(`${name}=`))).toEqual([
+          `${name}=${value}`,
+        ]);
+      }
+    }
+  });
+
+  it("uses an exact lock cache for the macOS ARM64 downloader", async () => {
+    const action = await readAction();
+    const command = z
+      .string()
+      .parse(action.runs.steps.find((step) => step.id === "context")?.run);
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-cache-platform-",
+    );
+    const npmStub = join(outputDirectory, "npm");
+    const nodeStub = join(outputDirectory, "node");
+    await writeFile(npmStub, "#!/bin/sh\nprintf '%s\\n' /npm-cache\n");
+    await writeFile(
+      nodeStub,
+      "#!/bin/sh\nprintf '%s\\n' \"$TEST_CACHE_ARCH\"\n",
+    );
+    await chmod(npmStub, 0o755);
+    await chmod(nodeStub, 0o755);
+    for (const [platform, arch, key, restoreKey] of [
+      ["macOS", "arm64", "npm-download-macOS-arm64-locked-v1-lock-hash", ""],
+      [
+        "macOS",
+        "x64",
+        "npm-download-macOS-x64-lock-hash",
+        "npm-download-macOS-x64-",
+      ],
+      [
+        "Linux",
+        "arm64",
+        "npm-download-Linux-arm64-lock-hash",
+        "npm-download-Linux-arm64-",
+      ],
+    ]) {
+      const output = join(outputDirectory, platform + "-" + arch);
+      execFileSync("bash", ["-euo", "pipefail", "-c", command], {
+        env: {
+          ...process.env,
+          PATH: outputDirectory + delimiter + (process.env.PATH ?? ""),
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_REF: "refs/pull/1/merge",
+          GITHUB_OUTPUT: output,
+          DEFAULT_BRANCH: "main",
+          LOCKFILES_HASH: "lock-hash",
+          RUNNER_OS: platform,
+          TEST_CACHE_ARCH: arch,
+        },
+      });
+      const lines = (await readFile(output, "utf8")).trimEnd().split(/\r?\n/u);
+      expect(lines).toEqual([
+        "can-save=false",
+        "path=/npm-cache",
+        "key=" + key,
+        "restore-key=" + restoreKey,
+      ]);
     }
   });
 
   it("uses a lockfile-, npmrc-, OS-, and runtime-architecture-scoped download cache", async () => {
     const action = await readAction();
-    const policy = action.runs.steps.find((step) => step.id === "context");
-    const restoreAndSave = action.runs.steps.find((step) =>
-      step.uses?.startsWith("actions/cache@"),
-    );
-    const restoreOnly = action.runs.steps.find((step) =>
-      step.uses?.startsWith("actions/cache/restore@"),
-    );
-
+    const policy = expectNpmCacheRouting(action);
     expect(action.inputs?.save?.default).toBe("false");
     expect(action.outputs["can-save"]?.value).toBe(
       "${{ steps.context.outputs.can-save }}",
@@ -326,68 +535,50 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
     expect(action.outputs.path?.value).toBe(
       "${{ steps.context.outputs.path }}",
     );
-    expect(policy?.env?.DEFAULT_BRANCH).toBe(
+    expect(policy.env?.DEFAULT_BRANCH).toBe(
       "${{ github.event.repository.default_branch }}",
     );
-    expect(policy?.env?.LOCKFILES_HASH).toBe(
+    expect(policy.env?.LOCKFILES_HASH).toBe(
       "${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json', '.npmrc') }}",
-    );
-    expect(policy?.run).toContain(
-      'cache_key="npm-download-${RUNNER_OS}-${runtime_arch}-${LOCKFILES_HASH}"',
-    );
-    expect(restoreAndSave?.uses).toBe(
-      "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830",
-    );
-    expect(restoreAndSave?.if).toBe(
-      "steps.context.outputs.can-save == 'true' && inputs.save == 'true'",
-    );
-    expect(restoreOnly?.uses).toBe(
-      "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
-    );
-    expect(restoreOnly?.if).toBe(
-      "steps.context.outputs.can-save != 'true' || inputs.save != 'true'",
-    );
-    expect(restoreAndSave?.with?.path).toBe(
-      "${{ steps.context.outputs.path }}",
-    );
-    expect(restoreOnly?.with?.path).toBe(restoreAndSave?.with?.path);
-    expect(restoreAndSave?.with?.key).toBe("${{ steps.context.outputs.key }}");
-    expect(restoreOnly?.with?.key).toBe(restoreAndSave?.with?.key);
-    expect(restoreAndSave?.with?.["restore-keys"]).toBe(
-      "${{ steps.context.outputs.restore-key }}",
-    );
-    expect(restoreOnly?.with?.["restore-keys"]).toBe(
-      restoreAndSave?.with?.["restore-keys"],
     );
   });
 
-  it("replaces every inline setup-node npm cache immediately and preserves conditions", async () => {
-    const workflows = await readWorkflows();
+  it("pairs npm caches with preceding Node setup and preserves conditions", async () => {
     let npmCacheSteps = 0;
 
     for (const { file, workflow } of workflows) {
-      const source = await readFile(
-        join(repository, ".github/workflows", file),
-        "utf8",
-      );
-      expect(source).not.toMatch(/^\s+cache:\s*npm\s*$/mu);
       for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
         const steps = job.steps ?? [];
         for (let index = 0; index < steps.length; index++) {
           const step = steps[index];
+          if (
+            typeof step?.uses === "string" &&
+            step.uses.startsWith("actions/setup-node@")
+          ) {
+            expect(step.with).not.toHaveProperty("cache", "npm");
+            expect(step.with).toMatchObject({ "package-manager-cache": false });
+          }
           if (step?.uses !== "./.github/actions/npm-cache") continue;
           npmCacheSteps++;
-          const setup = steps[index - 1];
+          const setup = steps
+            .slice(0, index)
+            .findLast(
+              (candidate) =>
+                typeof candidate.uses === "string" &&
+                candidate.uses.startsWith("actions/setup-node@"),
+            );
           expect(
-            typeof setup?.uses === "string" &&
-              setup.uses.startsWith("actions/setup-node@"),
-            `${file}:${jobName} npm cache action must immediately follow setup-node`,
-          ).toBe(true);
+            setup,
+            `${file}:${jobName} npm cache action requires preceding setup-node`,
+          ).toBeDefined();
           expect(step.if).toBe(setup?.if);
-          expect(setup?.with).not.toHaveProperty("cache", "npm");
+          const installCommand =
+            file === "ci-timings.yml" && jobName === "report"
+              ? "npm ci --omit=dev --ignore-scripts"
+              : "npm ci";
           const npmCiIndex = steps.findIndex(
             (candidate, candidateIndex) =>
-              candidateIndex > index && candidate.run === "npm ci",
+              candidateIndex > index && candidate.run === installCommand,
           );
           expect(
             npmCiIndex,
@@ -401,75 +592,137 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
-it("shares static task snapshots only after validation using the npm cache owner's write authority", async () => {
-  const workflows = await readWorkflows();
-  const ci = workflows.find(({ file }) => file === "ci.yml");
-  const steps = ci?.workflow.jobs?.static?.steps ?? [];
-  expect(
-    steps.find((step) => step.uses === "./.github/actions/npm-cache")?.id,
-  ).toBe("npm-cache");
-  const restore = steps.find((step) => step.id === "static-cache");
-  const save = steps.find(
-    (step) => step.name === "Save validated static task cache",
-  );
-  expect(restore?.uses).toBe(
-    "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
-  );
-  expect(restore?.if).toBe("needs.changes.outputs.code == 'true'");
-  expect(restore?.with).toMatchObject({ path: ".turbo/cache/" });
-  expect(save?.uses).toBe(
-    "actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830",
-  );
-  expect(save?.if).toContain("success()");
-  expect(save?.if).toContain("steps.npm-cache.outputs.can-save == 'true'");
-  expect(save?.with).toEqual({
-    path: ".turbo/cache/",
-    key: "${{ steps.static-cache.outputs.cache-primary-key }}",
-  });
-  expect(steps.indexOf(save!)).toBeGreaterThan(
-    steps.findIndex((step) => step.run === "npm run check:ci:fast"),
-  );
-  const deep = ci?.workflow.jobs?.["static-deep"]?.steps ?? [];
-  const deepSave = deep.find(
-    (step) => step.name === "Save validated deep static task cache",
-  );
-  const knipRestore = deep.find((step) => step.id === "knip-cache");
-  const knipSave = deep.find(
-    (step) => step.name === "Save Knip analysis cache",
-  );
-  expect(deepSave?.uses).toBe(
-    "actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830",
-  );
-  expect(deepSave?.if).toContain("success()");
-  expect(deepSave?.if).toContain("steps.npm-cache.outputs.can-save == 'true'");
-  expect(deepSave?.if).toContain(
-    "steps.static-cache.outputs.cache-hit != 'true'",
-  );
-  expect(deep.indexOf(deepSave!)).toBeGreaterThan(
-    deep.findIndex((step) => step.run === "npm run check:ci:deep"),
-  );
-  const knipWith = z
-    .object({
-      path: z.string(),
-      key: z.string(),
-      "restore-keys": z.string(),
-    })
-    .parse(knipRestore?.with);
-  expect(knipWith.path).toBe("node_modules/.cache/knip");
-  expect(knipWith.key).toContain("${{ github.sha }}");
-  expect(knipWith["restore-keys"]).not.toContain("github.sha");
-  expect(knipWith["restore-keys"].startsWith("knip-meta-v1-")).toBe(true);
-  expect(knipSave?.if).toContain(
-    "steps.knip-cache.outputs.cache-hit != 'true'",
-  );
-  expect(knipSave?.with).toEqual({
-    path: "node_modules/.cache/knip",
-    key: "${{ steps.knip-cache.outputs.cache-primary-key }}",
-  });
-  expect(
-    steps.find((step) => step.run === "node scripts/ci/cache-retention.mjs"),
-  ).toBeUndefined();
+it("keeps npm audits on the build and shards on other platforms", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
+  const jobs = ci?.jobs;
+  const build = jobs?.build;
+  const install = build?.steps?.find((step) => step.run === "npm ci");
+  expect(install).toBeDefined();
+  expect(install).not.toHaveProperty("env.npm_config_audit");
+  const outputs = z
+    .object({ npm_os: z.string(), npm_arch: z.string() })
+    .parse(build?.outputs);
+  const runner = { os: "Linux", arch: "ARM64" };
+  const platform = {
+    npm_os: evaluatePolicy(outputs.npm_os, { runner }),
+    npm_arch: evaluatePolicy(outputs.npm_arch, { runner }),
+  };
+  for (const name of ["test-shard", "test-shard-broad"]) {
+    const shard = jobs?.[name];
+    expect(shard?.needs).toContain("build");
+    const step = shard?.steps?.find((entry) => entry.run === "npm ci");
+    const { npm_config_audit: audit } = z
+      .object({ npm_config_audit: z.string() })
+      .parse(step?.env);
+    const enabled = (os: string, arch: string, buildOutputs = platform) =>
+      evaluatePolicy(audit, {
+        runner: { os, arch },
+        needs: { build: { outputs: buildOutputs } },
+      });
+    expect(enabled("Linux", "ARM64")).toBe(false);
+    expect(enabled("Linux", "X64")).toBe(true);
+    expect(enabled("Windows", "ARM64")).toBe(true);
+    expect(enabled("Linux", "ARM64", { npm_os: "", npm_arch: "" })).toBe(true);
+  }
 });
+
+const expectSnapshotPolicy = (
+  job: string,
+  id: string,
+  conditions: { restore: unknown; check: unknown; save: unknown },
+) => {
+  const save = z.string().parse(conditions.save);
+  for (const [tier, code] of [
+    ["full", true],
+    ["fast", true],
+    ["fast", false],
+    ["warm", true],
+  ] as const) {
+    if (job === "static-deep" && tier !== "full") continue;
+    const needs = { changes: { outputs: { tier, code: String(code) } } };
+    for (const step of ["restore", "check"] as const) {
+      const condition = z.string().parse(conditions[step] ?? "true");
+      expect(
+        evaluatePolicy(condition, { needs, success: () => true }),
+        `${step} with tier=${tier}, code=${code}`,
+      ).toBe(code);
+    }
+    for (const [success, allowed] of [
+      [true, true],
+      [false, true],
+      [true, false],
+    ] as const) {
+      for (const hit of ["", "false", "true"]) {
+        expect(
+          evaluatePolicy(save, {
+            success: () => success,
+            needs,
+            steps: {
+              "npm-cache": { outputs: { "can-save": String(allowed) } },
+              [id]: { outputs: { "cache-hit": hit } },
+            },
+          }),
+          `save with tier=${tier}, code=${code}, success=${success}, allowed=${allowed}, hit=${JSON.stringify(hit)}`,
+        ).toBe(code && success && allowed && hit !== "true");
+      }
+    }
+  }
+};
+
+it.each([
+  ["static", "static-cache", "npm run check:ci:fast"],
+  ["static-deep", "static-cache", "npm run check:ci:deep:job"],
+  ["build", "knip-cache", "node scripts/run-turbo.mjs run knip"],
+] as const)(
+  "shares static task snapshots in %s only after successful validation",
+  (job, id, command) => {
+    const ci = workflows.find(({ file }) => file === "ci.yml");
+    const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
+    const path =
+      id === "knip-cache" ? "node_modules/.cache/knip" : ".turbo/cache/";
+    const restore = steps.find((step) => step.id === id);
+    if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
+    expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
+    expect(restore.with?.path).toBe(path);
+    const prefix = z.string().min(1).parse(restore.with?.["restore-keys"]);
+    expect(prefix).not.toContain("github.sha");
+    expect(restore.with?.key).toBe(prefix + "${{ github.sha }}");
+
+    const saves = steps.filter(
+      (step) =>
+        step.uses?.startsWith("actions/cache/save@") &&
+        step.with?.path === path,
+    );
+    expect(saves).toHaveLength(1);
+    const save = saves[0]!;
+    expect(save.with?.key).toBe(
+      `\${{ steps.${id}.outputs.cache-primary-key }}`,
+    );
+    expect(
+      steps.find((step) => step.uses === "./.github/actions/npm-cache")?.id,
+    ).toBe("npm-cache");
+
+    const check = steps.findIndex((step) => step.run === command);
+    expect(check).toBeGreaterThan(steps.indexOf(restore));
+    expect(check).toBeLessThan(steps.indexOf(save));
+    expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
+    expectSnapshotPolicy(job, id, {
+      restore: restore.if,
+      check: steps[check]?.if,
+      save: save.if,
+    });
+    if (job === "build") {
+      const prepare = steps.findIndex(
+        (step) => step.run === "npm run test:prepare",
+      );
+      expect(prepare).toBeGreaterThanOrEqual(0);
+      expect(prepare).toBeLessThan(check);
+    }
+    expect(
+      steps.find((step) => step.run === "node scripts/ci/cache-retention.mjs"),
+    ).toBeUndefined();
+  },
+);
 
 it("deletes superseded caches only from the trusted follow-up workflow", async () => {
   const workflow = z
@@ -478,6 +731,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
         workflow_run: z.object({
           workflows: z.array(z.literal("CI")),
           types: z.array(z.literal("completed")),
+          branches: z.array(z.literal("main")),
         }),
         workflow_call: z.unknown().optional(),
         pull_request: z.unknown().optional(),
@@ -493,12 +747,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       ),
     })
     .parse(
-      parse(
-        await readFile(
-          join(repository, ".github/workflows/cache-retention.yml"),
-          "utf8",
-        ),
-      ),
+      workflows.find(({ file }) => file === "cache-retention.yml")?.workflow,
     );
   expect(workflow.on.workflow_call).toBeUndefined();
   expect(workflow.on.pull_request).toBeUndefined();
@@ -507,54 +756,34 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     actions: "write",
   });
   const job = workflow.jobs.retain;
-  expect(job?.if).toContain(
-    "github.event.workflow_run.conclusion == 'success'",
-  );
-  expect(job?.if).toContain(
-    "github.event.workflow_run.conclusion == 'failure'",
-  );
-  expect(job?.if).toContain(
-    "github.event.workflow_run.conclusion == 'timed_out'",
-  );
-  expect(job?.if).toContain(
-    "github.event.workflow_run.conclusion == 'cancelled'",
-  );
-  expect(job?.if).toContain(
-    "github.event.workflow_run.head_repository.full_name == github.repository",
-  );
-  expect(job?.if).toContain(
-    "github.event.workflow_run.head_branch == github.event.repository.default_branch",
-  );
-  expect(job?.if).toContain("github.event.workflow_run.event == 'push'");
-  expect(job?.if).toContain("github.event.workflow_run.event == 'schedule'");
-  expect(job?.if).toContain(
-    "github.event.workflow_run.event == 'workflow_dispatch'",
-  );
-  expect(job?.if).not.toContain("pull_request");
+  assertRetentionPolicy(z.string().parse(job?.if));
   const steps = job?.steps ?? [];
   expect(steps.some((step) => step.run === "npm ci")).toBe(false);
   const checkouts = steps.filter(
     (step) =>
-      step.uses === "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      typeof step.uses === "string" &&
+      step.uses.startsWith("actions/checkout@"),
   );
   const trustedCheckout = checkouts[0];
   expect(trustedCheckout?.with).toMatchObject({
     ref: "${{ github.workflow_sha }}",
     path: "trusted-retention",
     "persist-credentials": false,
+    "sparse-checkout-cone-mode": false,
   });
   const targetCheckout = checkouts[1];
   expect(targetCheckout?.with).toMatchObject({
     ref: "${{ github.event.workflow_run.head_sha }}",
     path: "triggering-source",
     "persist-credentials": false,
+    "sparse-checkout-cone-mode": false,
+    "sparse-checkout": retentionKeyFiles.map((name) => `/${name}\n`).join(""),
   });
   expect(checkouts).toHaveLength(2);
-  expect(steps.some((step) => step.run === "npm ci")).toBe(false);
   const setupNode = steps.find(
     (step) =>
-      step.uses ===
-      "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+      typeof step.uses === "string" &&
+      step.uses.startsWith("actions/setup-node@"),
   );
   expect(setupNode?.with).toMatchObject({
     "node-version-file": "trusted-retention/.nvmrc",
@@ -565,57 +794,173 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
   expect(retention).toBeDefined();
   const retentionEnv = z.record(z.string(), z.string()).parse(retention?.env);
-  expect(retentionEnv.CACHE_PREFIX).toBe(
-    "rea-static-v1-${{ runner.os }}-${{ runner.arch }}-",
-  );
-  expect(retentionEnv.CACHE_KEEP_KEY).toBe(
-    "rea-static-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}",
-  );
-  expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toContain(
-    "hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json')",
-  );
-  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toContain(
-    "hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json')",
-  );
+  expect(retentionEnv.CACHE_PREFIX).toBe("rea-static-v1-Linux-ARM64-");
   expect(retentionEnv.CACHE_PORTABLE_PREFIX).toBe(
     "rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-",
+  );
+  expect(retentionEnv.CACHE_PORTABLE_ARM64_PREFIX).toBe(
+    "rea-portable-build-v2-${{ runner.os }}-ARM64-",
+  );
+  expect(retentionEnv.CACHE_WINDOWS_BUILD_PREFIX).toBe(
+    "rea-windows-build-v1-Windows-X64-",
   );
   expect(retentionEnv.DEDUPE_NPM_DOWNLOADS).toBe("true");
   expect(retentionEnv.GH_TOKEN).toBe("${{ github.token }}");
 
-  // Exercise the selected trusted helper against a legacy target tree.
-  await exerciseTrustedRetentionWithLegacyTarget(retention?.run, retentionEnv);
-  const ci = (await readWorkflows()).find(({ file }) => file === "ci.yml");
-  expect(JSON.stringify(ci?.workflow)).not.toContain('"actions":"write"');
-  const deepSteps = ci?.workflow.jobs?.["static-deep"]?.steps ?? [];
-  const publishedKey = (id: string) =>
+  const trustedInputs = z
+    .object({ "sparse-checkout": z.string() })
+    .parse(trustedCheckout?.with);
+  await exerciseTrustedRetentionWithLegacyTarget(
+    retention?.run,
+    retentionEnv,
+    trustedInputs["sparse-checkout"],
+  );
+  const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
+  if (ci === undefined) throw new Error("Missing CI workflow");
+  expect(ci.permissions).toMatchObject({ contents: "read" });
+  for (const permissions of [
+    ci.permissions,
+    ...Object.values(ci.jobs ?? {}).map((job) => job.permissions),
+  ]) {
+    expect(permissions).not.toBe("write-all");
+    expect(permissions ?? {}).not.toHaveProperty("actions", "write");
+  }
+  const staticSteps = ci.jobs?.static?.steps ?? [];
+  const deepSteps = ci.jobs?.["static-deep"]?.steps ?? [];
+  const buildSteps = ci.jobs?.build?.steps ?? [];
+  const publishedKey = (steps: typeof deepSteps, id: string) =>
     z
       .string()
       .parse(
         z
           .record(z.string(), z.unknown())
-          .parse(deepSteps.find((step) => step.id === id)?.with).key,
+          .parse(steps.find((step) => step.id === id)?.with).key,
       );
   const savedOnThisRun = "${{ github.event.workflow_run.head_sha }}";
   const deepPrefix = "rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-";
-  const knipPrefix = "knip-meta-v1-${{ runner.os }}-";
-  const targetSourceKey = (id: string) =>
-    publishedKey(id)
+  const knipPrefix = "knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-";
+  const targetSourceKey = (steps: typeof deepSteps, id: string) =>
+    publishedKey(steps, id)
       .replaceAll("${{ github.sha }}", savedOnThisRun)
       .replaceAll("hashFiles('", "hashFiles('triggering-source/")
       .replaceAll(", '", ", 'triggering-source/");
+  const fastStaticKey = targetSourceKey(staticSteps, "static-cache").replace(
+    "${{ runner.os }}-${{ runner.arch }}",
+    "Linux-ARM64",
+  );
+  expect(retentionEnv.CACHE_KEEP_KEY).toBe(fastStaticKey);
+  const staticPrefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
+  expect(fastStaticKey.startsWith(staticPrefix)).toBe(true);
   expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
-    targetSourceKey("static-cache"),
+    targetSourceKey(deepSteps, "static-cache"),
   );
-  expect(publishedKey("static-cache").startsWith(deepPrefix)).toBe(true);
+  expect(publishedKey(deepSteps, "static-cache").startsWith(deepPrefix)).toBe(
+    true,
+  );
   expect(retentionEnv.CACHE_KNIP_PREFIX).toBe(knipPrefix);
-  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(targetSourceKey("knip-cache"));
-  expect(publishedKey("knip-cache").startsWith(knipPrefix)).toBe(true);
+  const knipKey = targetSourceKey(buildSteps, "knip-cache");
+  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(knipKey);
+  expect(retentionEnv.CACHE_KNIP_ARM64_PREFIX).toBe(
+    knipPrefix.replace("${{ runner.arch }}", "ARM64"),
+  );
+  expect(retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY).toBe(
+    knipKey.replace("${{ runner.arch }}", "ARM64"),
+  );
+  expect(publishedKey(buildSteps, "knip-cache").startsWith(knipPrefix)).toBe(
+    true,
+  );
+  const toolchain = "hashFiles('.nvmrc', '.npmrc', 'package-lock.json')";
+  for (const [steps, id, inputs] of [
+    [staticSteps, "static-cache", toolchain],
+    [deepSteps, "static-cache", toolchain],
+    [
+      buildSteps,
+      "knip-cache",
+      "hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json')",
+    ],
+  ] as const) {
+    const key = publishedKey(steps, id);
+    expect(key).toContain(inputs);
+    expect(key.endsWith("${{ github.sha }}")).toBe(true);
+  }
+  expect(ci.jobs?.["static-deep"]).toHaveProperty(
+    "runs-on",
+    "ubuntu-24.04-arm",
+  );
+  const onDeepRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  expect(retentionEnv.CACHE_DEEP_ARM64_PREFIX).toBe(onDeepRunner(deepPrefix));
+  expect(retentionEnv.CACHE_DEEP_ARM64_KEEP_KEY).toBe(
+    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
+  );
+  const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
+  const windowsNativeKey = windowsNativeSteps.find(
+    (step) => step.id === "windows-native-key",
+  );
+  expect(String(windowsNativeKey?.run)).toContain("ImageOS");
+  expect(String(windowsNativeKey?.run)).toContain("ImageVersion");
+  expect(String(windowsNativeKey?.run)).toContain("date -u +%Y-%m-%d");
+});
+
+it("publishes verified Windows artifacts under unique names used by downstream jobs", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml");
+  const jobs = ci?.workflow.jobs;
+  const producer = jobs?.["windows-native-build"]?.steps ?? [];
+  const verifiedAt = producer.findIndex(
+    (step) => step.name === "Verify cross-built Windows test fixtures",
+  );
+  expect(verifiedAt).toBeGreaterThanOrEqual(0);
+
+  const uploads = producer.flatMap((step, index) =>
+    step.uses?.startsWith("actions/upload-artifact@") ? [{ step, index }] : [],
+  );
+  const fixtures = new Set<string>();
+  for (const { step, index } of uploads) {
+    expect(index).toBeGreaterThan(verifiedAt);
+    expect(step.with).toMatchObject({
+      overwrite: true,
+      "if-no-files-found": "error",
+    });
+    fixtures.add(z.string().min(1).parse(step.with?.name));
+  }
+  expect(fixtures.size).toBe(uploads.length);
+  expect(fixtures).toEqual(
+    new Set([
+      "windows-native-inspection-fixture",
+      "windows-process-boundary-fixture",
+      "windows-native-controls",
+    ]),
+  );
+
+  for (const [job, packageScope] of [
+    ["package-e2e", "false"],
+    ["windows-curated", "true"],
+  ] as const) {
+    const context = {
+      needs: {
+        changes: { outputs: { runtime: "true", package: packageScope } },
+      },
+    };
+    const published = uploads
+      .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
+      .map(({ step }) => step.with?.name);
+    const expected =
+      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+    expect(published.sort()).toEqual(expected.sort());
+    const downloads = jobs?.[job]?.steps?.flatMap((step) => {
+      const name = step.with?.name;
+      return step.uses?.startsWith("actions/download-artifact@") &&
+        typeof name === "string" &&
+        fixtures.has(name)
+        ? [name]
+        : [];
+    });
+    expect(downloads?.sort()).toEqual(expected);
+  }
 });
 
 it("publishes each hosted npm download cache from one writer", async () => {
-  const workflows = await readWorkflows();
   const writers: { file: string; job: string; save: string }[] = [];
   for (const { file, workflow } of workflows)
     for (const [job, definition] of Object.entries(workflow.jobs ?? {}))
@@ -629,14 +974,31 @@ it("publishes each hosted npm download cache from one writer", async () => {
       }
   expect(writers).toEqual([
     { file: "ci.yml", job: "static", save: "true" },
+    { file: "ci.yml", job: "build", save: expect.any(String) },
     {
       file: "ci.yml",
       job: "package-e2e",
-      save: "${{ matrix.os != 'ubuntu-latest' }}",
+      save: "${{ matrix.platform == 'darwin' }}",
     },
-    { file: "ci.yml", job: "windows-curated", save: "true" },
+    {
+      file: "ci.yml",
+      job: "windows-curated",
+      save: "${{ matrix.suite == 'capabilities' }}",
+    },
   ]);
   const ci = workflows.find(({ file }) => file === "ci.yml");
+  expect(ci?.workflow.jobs?.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  const buildWriter = writers.find(({ job }) => job === "build");
+  for (const [os, arch, saves] of [
+    ["Linux", "X64", true],
+    ["Linux", "ARM64", false],
+    ["macOS", "X64", false],
+    ["Windows", "X64", false],
+  ] as const) {
+    expect(
+      stepConditionValue(buildWriter?.save, { runner: { os, arch } }),
+    ).toBe(saves);
+  }
   expect(ci?.workflow.jobs?.static?.permissions).toBeUndefined();
   expect(ci?.workflow.jobs?.build?.permissions).toEqual({
     contents: "read",
@@ -645,7 +1007,6 @@ it("publishes each hosted npm download cache from one writer", async () => {
 });
 
 it("passes the npm cache owner's selected path to package installation", async () => {
-  const workflows = await readWorkflows();
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.["package-e2e"]?.steps ?? [];
   const cacheIndex = steps.findIndex(
@@ -662,69 +1023,105 @@ it("passes the npm cache owner's selected path to package installation", async (
   ).toBe("${{ steps.npm-cache.outputs.path }}");
 });
 
-it("exports turbo remote-cache credentials wherever a workflow runs turbo", async () => {
-  const directory = join(repository, ".github/workflows");
-  const files = (await readdir(directory)).filter((file) =>
-    /\.ya?ml$/u.test(file),
-  );
-  const turboCommand =
-    /\bturbo\b|build:cached|check:ci|docs:check|docs:generate|docs:prepare|test:prepare/u;
-  const workflowSchema = z.object({
-    env: z.record(z.string(), z.unknown()).optional(),
-    jobs: z.record(
-      z.string(),
-      z
-        .object({
-          env: z.record(z.string(), z.unknown()).optional(),
-          steps: z.array(z.object({ run: z.string().optional() })).optional(),
-        })
-        .passthrough(),
-    ),
+it("requires an explicit cache policy wherever a workflow runs Turbo", async () => {
+  const packageScripts = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
+    ).scripts;
+  const turboScripts = new Set<string>();
+  let discovered = true;
+  while (discovered) {
+    discovered = false;
+    for (const [scriptName, scriptCommand] of Object.entries(packageScripts)) {
+      if (turboScripts.has(scriptName)) continue;
+      if (/\bturbo\b|run-turbo\.mjs/u.test(scriptCommand)) {
+        turboScripts.add(scriptName);
+        discovered = true;
+        continue;
+      }
+      for (const match of scriptCommand.matchAll(/\bnpm run ([\w:-]+)/gu))
+        if (match[1] !== undefined && turboScripts.has(match[1])) {
+          turboScripts.add(scriptName);
+          discovered = true;
+          break;
+        }
+    }
+  }
+  const runsTurboCommand = (command: string): boolean => {
+    if (/\bturbo\b/u.test(command)) return true;
+    for (const match of command.matchAll(
+      /\bnpm run (?:--silent\s+)?(?!--)([\w:-]+)/gu,
+    ))
+      if (match[1] !== undefined && turboScripts.has(match[1])) return true;
+    return false;
+  };
+  const checkedPolicies = new Set<string>();
+  const explicitGrant = z.object({
+    workflow_call: z.object({
+      inputs: z.object({
+        remote_cache_write: z.object({ type: z.literal("boolean") }),
+      }),
+    }),
   });
-  for (const file of files) {
-    const workflow = workflowSchema.parse(
-      parse(await readFile(join(directory, file), "utf8")),
-    );
-    for (const [name, job] of Object.entries(workflow.jobs)) {
+  for (const { file, workflow } of workflows) {
+    const grantsReleaseWrite = explicitGrant.safeParse(workflow.on).success;
+    for (const [name, job] of Object.entries(workflow.jobs ?? {})) {
       const runsTurbo = job.steps?.some(
-        (step) => step.run !== undefined && turboCommand.test(step.run),
+        (step) => typeof step.run === "string" && runsTurboCommand(step.run),
       );
       if (!runsTurbo) continue;
       const env = { ...workflow.env, ...job.env };
       const token = z.string().parse(env.TURBO_TOKEN);
       const cache = z.string().parse(env.TURBO_CACHE);
-      expect(token, `${file}:${name}`).toContain("secrets.TURBO_TOKEN");
-      expect(token, `${file}:${name}`).toContain("|| ''");
-      expect(token, `${file}:${name}`).not.toBe("${{ secrets.TURBO_TOKEN }}");
-      const grantsReleaseWrite = token.includes(
-        "inputs.remote_cache_write == true",
-      );
-      const grantsCalledEvent = token.includes(
-        "github.event_name == 'workflow_call'",
-      );
-      expect(grantsReleaseWrite || grantsCalledEvent, `${file}:${name}`).toBe(
-        true,
-      );
-      if (grantsReleaseWrite)
-        expect(token, `${file}:${name}`).not.toContain(
-          "github.event_name == 'workflow_call'",
-        );
-      for (const event of ["push", "schedule", "workflow_dispatch"])
-        expect(token, `${file}:${name}`).toContain(
-          `github.event_name == '${event}'`,
-        );
-      expect(token, `${file}:${name}`).not.toContain(
-        "github.event_name == 'pull_request'",
-      );
-      if (grantsReleaseWrite) {
-        expect(cache, `${file}:${name}`).toContain(
-          "inputs.remote_cache_write == true",
-        );
-        expect(cache, `${file}:${name}`).toContain("|| 'local:rw'");
-        expect(cache, `${file}:${name}`).not.toContain("local:rw,remote:r'");
-      } else expect(cache, `${file}:${name}`).toContain("local:rw,remote:r'");
-      expect(cache, `${file}:${name}`).toContain("local:rw,remote:rw");
+      if (token === "" && cache === "local:rw" && !grantsReleaseWrite) continue;
       expect(env.TURBO_TEAM, `${file}:${name}`).toBe("${{ vars.TURBO_TEAM }}");
+      const policy = JSON.stringify([token, cache, grantsReleaseWrite]);
+      if (checkedPolicies.has(policy)) continue;
+      checkedPolicies.add(policy);
+      for (const defaultBranch of ["main", "stable"]) {
+        for (const event of [
+          "push",
+          "schedule",
+          "workflow_dispatch",
+          "pull_request",
+          "workflow_call",
+          "deployment",
+        ]) {
+          for (const ref of [
+            `refs/heads/${defaultBranch}`,
+            "refs/heads/feature",
+          ]) {
+            for (const grant of [false, true]) {
+              const permitted =
+                (grantsReleaseWrite && grant) ||
+                (ref === `refs/heads/${defaultBranch}` &&
+                  (["push", "schedule", "workflow_dispatch"].includes(event) ||
+                    (!grantsReleaseWrite && event === "workflow_call")));
+              const context = {
+                github: {
+                  ref,
+                  event_name: event,
+                  event: { repository: { default_branch: defaultBranch } },
+                },
+                inputs: { remote_cache_write: grant },
+                secrets: { TURBO_TOKEN: "recording-token" },
+              };
+              const label = `${file}:${name}:${defaultBranch}:${event}:${ref}:${grant}`;
+              expect(evaluatePolicy(token, context), label).toBe(
+                permitted ? "recording-token" : "",
+              );
+              expect(evaluatePolicy(cache, context), label).toBe(
+                permitted
+                  ? "local:rw,remote:rw"
+                  : grantsReleaseWrite
+                    ? "local:rw"
+                    : "local:rw,remote:r",
+              );
+            }
+          }
+        }
+      }
     }
   }
 });
@@ -736,12 +1133,7 @@ it("bounds the rolling static snapshot with Turbo age and size eviction", async 
       cacheMaxSize: z.string(),
     })
     .parse(JSON.parse(await readFile(join(repository, "turbo.json"), "utf8")));
-  // The static job restores the previous snapshot by prefix and saves the
-  // whole .turbo/cache directory again. Without local eviction every main
-  // commit carries all historical entries into a new immutable GitHub cache,
-  // growing transfers toward the 10 GB repository limit.
   expect(turbo.cacheMaxAge).toMatch(/^[1-9]\d*(s|m|h|d|w)$/u);
-  expect(turbo.cacheMaxAge).not.toBe("0");
   const size = /^(\d+(?:\.\d+)?)(MB|GB|TB)$/iu.exec(turbo.cacheMaxSize);
   expect(size, "cacheMaxSize must use an explicit MB/GB/TB budget").not.toBe(
     null,

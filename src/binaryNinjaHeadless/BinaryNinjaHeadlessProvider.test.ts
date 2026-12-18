@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { BinaryNinjaHeadlessInstallationHost } from "./BinaryNinjaHeadlessInstallation.js";
 import { BinaryNinjaHeadlessProvider } from "./BinaryNinjaHeadlessProvider.js";
@@ -18,7 +19,6 @@ const config = (environment: Record<string, string> = {}) => {
   return parsed.value;
 };
 
-/** A fake host whose only existing paths are the ones the test lists. */
 const host = (
   platform: NodeJS.Platform,
   files: readonly string[],
@@ -224,8 +224,7 @@ describe("Binary Ninja headless target support", () => {
         format: "raw-binary",
         architecture: "arm",
         availableArchitectures: ["arm"],
-        entryPoint: "0x8000000",
-        entryPointSource: "0x8000000",
+        rawLoad: rawLoadAtEntry("0x8000000"),
       }),
     ).toMatchObject({
       status: "unsupported",

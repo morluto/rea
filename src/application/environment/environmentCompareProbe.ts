@@ -1,11 +1,16 @@
 import { z } from "zod";
-import { isJsonLike } from "../../domain/analysisView/EnvironmentManifestAccumulator.js";
+
+import { readRecordedRequestBody } from "../../domain/analysisView/recordedExchangeBody.js";
 import {
+  isJsonLike,
+  mediaTypeEssence,
+} from "../../domain/analysisView/recordedMediaType.js";
+import {
+  countOriginRecord,
   primaryOrigin,
   type OriginStats,
 } from "../../domain/analysisView/environmentManifestOrigin.js";
 import {
-  mediaTypeEssence,
   readRecordedRequestLine,
   type RecordedRequestLine,
   type RequestLineExclusion,
@@ -14,8 +19,7 @@ import { parseExactJson } from "../../domain/exactJsonNumber.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   compareOffsetDateTimeInstants,
-  offsetDateTimeInstantFromEpochMilliseconds,
-  readRecordedDateTime,
+  readRecordedStart,
   type OffsetDateTimeInstant,
 } from "../../domain/offsetDateTime.js";
 import type { WebNetworkCaptureRecord } from "../../domain/webNetworkCapture.js";
@@ -27,78 +31,43 @@ import {
   type ReplayedBody,
 } from "./environmentSource.js";
 
-/** A probe record left uncompared: without a usable request line, or at another origin than the application's, it is not replayed either; without an answer it is replayed, so the state follows, but nothing is compared. */
 export interface UnobservedRecord {
   readonly ordinal: number;
   readonly reason: RequestLineExclusion | "other-origin" | "no-response";
 }
 
-/** One probe request with the application's answer, absent when the probe recorded none. */
 export interface ProbeStep {
   readonly ordinal: number;
   readonly request: ProbeRequest;
   readonly live?: Answer;
 }
 
-/** Statuses whose answers carry no body, so a missing body is known to be empty. */
 const BODYLESS_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 
 const startedSchema = z.object({ startedDateTime: z.string() });
-const postDataSchema = z.object({
-  request: z.object({
-    postData: z.object({ mimeType: z.string(), text: z.string() }),
-  }),
-});
-
-const methodSchema = z.object({ request: z.object({ method: z.string() }) });
 
 const startedInstant = (
   record: WebNetworkCaptureRecord,
 ): OffsetDateTimeInstant | undefined => {
   const started = startedSchema.safeParse(record.reported);
   if (!started.success) return undefined;
-  const reading = readRecordedDateTime(started.data.startedDateTime);
-  if (reading !== undefined) {
-    const { spelling } = reading;
-    const offsetTimestamp =
-      spelling.separator === "T" &&
-      (spelling.zone === "Z" || spelling.zone.includes(":"));
-    const clockTimestamp =
-      spelling.secondsPresent && spelling.fractionDigits <= 9;
-    if (offsetTimestamp || clockTimestamp) return reading.instant;
-  }
-  // Preserve native-Date admission for legacy spellings, at its original precision.
-  const ms = Date.parse(started.data.startedDateTime);
-  return Number.isFinite(ms)
-    ? offsetDateTimeInstantFromEpochMilliseconds(ms)
-    : undefined;
+  return readRecordedStart(started.data.startedDateTime)?.instant;
 };
 
-/** Whether a probe makes calls that carry a request body: a POST, PUT or PATCH. */
-export const sendsBodies = (
-  records: readonly WebNetworkCaptureRecord[],
-): boolean =>
-  records.some((record) => {
-    const parsed = methodSchema.safeParse(record.reported);
-    return (
-      parsed.success &&
-      ["POST", "PUT", "PATCH"].includes(parsed.data.request.method)
-    );
-  });
-
-/** The JSON a request body holds, its text when it is not JSON, or undefined without one. */
 export const requestBody = (
   record: WebNetworkCaptureRecord,
 ): JsonValue | undefined => {
-  const parsed = postDataSchema.safeParse(record.reported);
-  if (!parsed.success) return undefined;
-  const { mimeType, text } = parsed.data.request.postData;
-  return isJsonLike(mediaTypeEssence(mimeType))
-    ? (parseExactJson(text) ?? text)
-    : text;
+  const facts = readRecordedRequestBody(record.reported);
+  if (facts.kind !== "request" || facts.postData.kind !== "object")
+    return undefined;
+  const { mimeType, text } = facts.postData;
+  if (mimeType === undefined || text === undefined) return undefined;
+  const value = isJsonLike(mediaTypeEssence(mimeType))
+    ? parseExactJson(text)
+    : undefined;
+  return value === undefined ? text : value;
 };
 
-/** The application's answer as an environment answer carries it: JSON, text, or null when it is empty; a body the probe did not record is marked. */
 const liveAnswer = (
   method: string,
   status: number,
@@ -113,28 +82,26 @@ const liveAnswer = (
   return { status, body };
 };
 
-/** The origin a probe calls the application at, chosen as the manifest chooses its own. */
 const probeOrigin = (
   lines: ReadonlyMap<number, RecordedRequestLine | null>,
 ): string | null => {
   const origins = new Map<string, OriginStats>();
   for (const line of lines.values()) {
     if (line?.kind !== "line") continue;
-    const stats = origins.get(line.origin) ?? { records: 0, jsonLike: 0 };
-    stats.records += 1;
-    if (isJsonLike(mediaTypeEssence(line.rawMime))) stats.jsonLike += 1;
-    origins.set(line.origin, stats);
+    countOriginRecord(
+      origins,
+      line.origin,
+      isJsonLike(mediaTypeEssence(line.rawMime)),
+    );
   }
   return primaryOrigin(origins);
 };
 
-/** The probe's requests in the order they were made, each with the application's answer, and the records left uncompared. */
 export const probeRequests = (
   records: readonly WebNetworkCaptureRecord[],
 ): { steps: ProbeStep[]; unobserved: UnobservedRecord[] } => {
   const steps: ProbeStep[] = [];
   const unobserved: UnobservedRecord[] = [];
-  // Without a start time for every record the probe keeps its recorded order, as state extraction does.
   const starts = new Map(
     records.map((record) => [record.ordinal, startedInstant(record)]),
   );
@@ -154,7 +121,6 @@ export const probeRequests = (
       readRecordedRequestLine(record.reported, true, () => true),
     ]),
   );
-  // Another origin's request goes to some other server, so it neither calls nor changes the environment.
   const origin = probeOrigin(lines);
   for (const record of ordered) {
     const line = lines.get(record.ordinal);
@@ -174,7 +140,6 @@ export const probeRequests = (
         query: exchange.query,
         body: requestBody(record),
       };
-      // A request whose answer was lost may still have changed the application, so it is made but not compared.
       if (exchange.status === null) {
         unobserved.push({ ordinal, reason: "no-response" });
         steps.push({ ordinal, request });

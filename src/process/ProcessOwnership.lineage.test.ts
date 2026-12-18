@@ -43,6 +43,23 @@ const nativeIdentity = (
   },
 });
 
+const detachedRunTokens =
+  (
+    detached: ProcessTableEntry,
+  ): NonNullable<ProcessOwnershipHost["runTokens"]> =>
+  async (rows) =>
+    new Map(
+      rows.map(({ pid }) => [
+        pid,
+        pid === detached.pid
+          ? { state: "unavailable" as const, reason: "token denied" }
+          : {
+              state: "readable" as const,
+              runId: pid === launcher.pid ? "run" : "foreign",
+            },
+      ]),
+    );
+
 it.each(
   [false, true].flatMap((native) =>
     ([undefined, "foreign"] as const).map((runId) => ({ native, runId })),
@@ -58,8 +75,17 @@ it.each(
         runId === undefined ? {} : { REA_PROCESS_RUN_ID: runId },
       ...(native
         ? {
-            processIdentities: async (rows: readonly ProcessTableEntry[]) =>
-              new Map(rows.map((row) => [row.pid, nativeIdentity(row)])),
+            processIdentities: async (
+              rows: readonly Pick<ProcessTableEntry, "pid">[],
+            ) =>
+              new Map(
+                rows.map(({ pid }) => {
+                  const row = [launcher].find(
+                    (candidate) => candidate.pid === pid,
+                  )!;
+                  return [row.pid, nativeIdentity(row)];
+                }),
+              ),
           }
         : {}),
       signalGroup,
@@ -77,8 +103,8 @@ it.each(
       status: "unavailable",
       reason:
         runId === undefined
-          ? "REA_PROCESS_RUN_ID was absent from the readable environment for PID 100; process lineage ownership remains unverified"
-          : "process lineage contains an unowned or PID-reused process",
+          ? expect.stringMatching(/REA_PROCESS_RUN_ID.*PID 100.*unverified/iu)
+          : expect.stringMatching(/unowned.*PID.reused/iu),
     });
     await expect(
       cleanupOwnedProcessGroup(ownership, host),
@@ -152,7 +178,12 @@ it.each(
         ),
       processIdentities: async (rows) =>
         new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => {
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [
+              nativeLauncher,
+              observing ? foreign : { ...foreign, parentPid: 1 },
+              independentlyOwned,
+            ].find((candidate) => candidate.pid === pid)!;
             if (!observing && row.pid !== foreign.pid)
               return [row.pid, { state: "absent", reason: "not-in-snapshot" }];
             if (
@@ -179,8 +210,6 @@ it.each(
     const retained = evidenceOwner.candidates;
     observing = false;
 
-    // The child remains alive with readable foreign identity/token evidence
-    // after the reused launcher exits. Its stale relation must not block cleanup.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -217,7 +246,14 @@ it("preserves independently token-owned ancestry when the launcher identity mism
         ]),
       ),
     processIdentities: async (rows) =>
-      new Map(rows.map((row) => [row.pid, nativeIdentity(row)])),
+      new Map(
+        rows.map(({ pid }) => {
+          const row = [foreignLauncher, ownedParent, unreadableChild].find(
+            (candidate) => candidate.pid === pid,
+          )!;
+          return [row.pid, nativeIdentity(row)];
+        }),
+      ),
     signalGroup: vi.fn(),
   };
 
@@ -267,19 +303,24 @@ it.each(["parent", "group"] as const)(
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(
-          rows.map((row) => [
-            row.pid,
-            nativeIdentity(
-              row.pid === launcher.pid && identityReads > 1
-                ? {
-                    ...row,
-                    parentPid: mismatch === "parent" ? 999 : row.parentPid,
-                    processGroupId:
-                      mismatch === "group" ? 999 : row.processGroupId,
-                  }
-                : row,
-            ),
-          ]),
+          rows.map(({ pid }) => {
+            const row = [launcher, detached].find(
+              (candidate) => candidate.pid === pid,
+            )!;
+            return [
+              row.pid,
+              nativeIdentity(
+                row.pid === launcher.pid && identityReads > 1
+                  ? {
+                      ...row,
+                      parentPid: mismatch === "parent" ? 999 : row.parentPid,
+                      processGroupId:
+                        mismatch === "group" ? 999 : row.processGroupId,
+                    }
+                  : row,
+              ),
+            ];
+          }),
         );
       },
       signalGroup: vi.fn(),
@@ -348,7 +389,10 @@ it.each([
       processIdentities: async (rows) => {
         identityReads.push(rows.map(({ pid }) => pid));
         return new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => {
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [launcher, child, grandchild].find(
+              (candidate) => candidate.pid === pid,
+            )!;
             if (
               phase === "exited" ||
               (phase === "omitted" && row.pid !== child.pid)
@@ -439,12 +483,17 @@ it("retains a live native descendant behind an exited table ancestor", async () 
     },
     processIdentities: async (rows) =>
       new Map(
-        rows.map((row): [number, ProcessIdentityObservation] => [
-          row.pid,
-          row.pid === child.pid
-            ? { state: "absent", reason: "not-in-snapshot" }
-            : nativeIdentity(row),
-        ]),
+        rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+          const row = [launcher, child, grandchild].find(
+            (candidate) => candidate.pid === pid,
+          )!;
+          return [
+            row.pid,
+            row.pid === child.pid
+              ? { state: "absent", reason: "not-in-snapshot" }
+              : nativeIdentity(row),
+          ];
+        }),
       ),
     signalGroup: vi.fn(),
   };
@@ -493,21 +542,26 @@ it.each(["unavailable-relation", "absent"] as const)(
         ),
       processIdentities: async (rows) =>
         new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => [
-            row.pid,
-            (omitted && row.pid === launcher.pid) ||
-            (ancestor === "absent" && row.pid === child.pid)
-              ? { state: "absent", reason: "not-in-snapshot" }
-              : row.pid === child.pid
-                ? {
-                    ...nativeIdentity(row),
-                    relation: {
-                      state: "unavailable",
-                      reason: "relation denied",
-                    },
-                  }
-                : nativeIdentity(row),
-          ]),
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [launcher, child, detached].find(
+              (candidate) => candidate.pid === pid,
+            )!;
+            return [
+              row.pid,
+              (omitted && row.pid === launcher.pid) ||
+              (ancestor === "absent" && row.pid === child.pid)
+                ? { state: "absent", reason: "not-in-snapshot" }
+                : row.pid === child.pid
+                  ? {
+                      ...nativeIdentity(row),
+                      relation: {
+                        state: "unavailable",
+                        reason: "relation denied",
+                      },
+                    }
+                  : nativeIdentity(row),
+            ];
+          }),
         ),
       signalGroup: vi.fn(),
     };
@@ -547,12 +601,17 @@ it("retains a verified child before rejecting an unreadable launcher identity", 
     environment: async () => ({ REA_PROCESS_RUN_ID: "run" }),
     processIdentities: async (rows) =>
       new Map(
-        rows.map((row): [number, ProcessIdentityObservation] => [
-          row.pid,
-          row.pid === launcher.pid
-            ? { state: "unavailable", reason: "native identity denied" }
-            : nativeIdentity(row),
-        ]),
+        rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+          const row = [launcher, child].find(
+            (candidate) => candidate.pid === pid,
+          )!;
+          return [
+            row.pid,
+            row.pid === launcher.pid
+              ? { state: "unavailable", reason: "native identity denied" }
+              : nativeIdentity(row),
+          ];
+        }),
       ),
     signalGroup: vi.fn(),
   };
@@ -588,14 +647,19 @@ it("uses a readable native relation to exclude a stale table descendant", async 
     },
     processIdentities: async (rows) =>
       new Map(
-        rows.map((row) => [
-          row.pid,
-          nativeIdentity(
-            row.pid === child.pid
-              ? { ...row, parentPid: 1, processGroupId: 200 }
-              : row,
-          ),
-        ]),
+        rows.map(({ pid }) => {
+          const row = [launcher, child].find(
+            (candidate) => candidate.pid === pid,
+          )!;
+          return [
+            row.pid,
+            nativeIdentity(
+              row.pid === child.pid
+                ? { ...row, parentPid: 1, processGroupId: 200 }
+                : row,
+            ),
+          ];
+        }),
       ),
     signalGroup: vi.fn(),
   };
@@ -626,17 +690,25 @@ it("does not retain table scope after a native relation resolves as unrelated", 
     processIdentities: async (rows) => {
       identityReads += 1;
       return new Map(
-        rows.map((row): [number, ProcessIdentityObservation] => [
-          row.pid,
-          row.pid !== child.pid
-            ? nativeIdentity(row)
-            : identityReads === 1
-              ? {
-                  ...nativeIdentity(row),
-                  relation: { state: "unavailable", reason: "relation denied" },
-                }
-              : nativeIdentity({ ...row, parentPid: 1, processGroupId: 200 }),
-        ]),
+        rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+          const row = [launcher, child].find(
+            (candidate) => candidate.pid === pid,
+          )!;
+          return [
+            row.pid,
+            row.pid !== child.pid
+              ? nativeIdentity(row)
+              : identityReads === 1
+                ? {
+                    ...nativeIdentity(row),
+                    relation: {
+                      state: "unavailable",
+                      reason: "relation denied",
+                    },
+                  }
+                : nativeIdentity({ ...row, parentPid: 1, processGroupId: 200 }),
+          ];
+        }),
       );
     },
     signalGroup: vi.fn(),
@@ -678,7 +750,10 @@ it.each(["none", "unresolved", "known"] as const)(
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => {
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [launcher, child].find(
+              (candidate) => candidate.pid === pid,
+            )!;
             if (row.pid === launcher.pid)
               return [
                 row.pid,
@@ -699,7 +774,10 @@ it.each(["none", "unresolved", "known"] as const)(
                 row.pid,
                 {
                   ...nativeIdentity(row),
-                  relation: { state: "unavailable", reason: "relation denied" },
+                  relation: {
+                    state: "unavailable",
+                    reason: "relation denied",
+                  },
                 },
               ];
             return [
@@ -727,8 +805,6 @@ it.each(["none", "unresolved", "known"] as const)(
     const retained = evidenceOwner.candidates;
     phase = "cleanup";
 
-    // The unrelated replacement stays alive and listed. Its foreign token
-    // must not keep the exited generation's cleanup pending or authorize a signal.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -759,22 +835,14 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
       listProcesses: async () =>
         phase === "observing" ? [launcher, child, detached] : [],
       environment: async () => ({}),
-      runTokens: async (rows) =>
-        new Map(
-          rows.map(({ pid }) => [
-            pid,
-            pid === detached.pid
-              ? { state: "unavailable" as const, reason: "token denied" }
-              : {
-                  state: "readable" as const,
-                  runId: pid === launcher.pid ? "run" : "foreign",
-                },
-          ]),
-        ),
+      runTokens: detachedRunTokens(detached),
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => {
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [launcher, child, detached].find(
+              (candidate) => candidate.pid === pid,
+            )!;
             const replacedAncestor =
               row.pid === child.pid && ancestorGeneration !== "unavailable";
             if (
@@ -799,8 +867,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
                       }
                     : nativeIdentity(row),
               ];
-            // This unrelated relation belongs to a new or unproven generation.
-            // It cannot disprove the old ancestry of the surviving descendant.
             return [
               row.pid,
               {
@@ -821,9 +887,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
     const lineage = await observeOwnedProcessLineage(ownership, host);
     const retained = evidenceOwner.candidates;
     phase = "omitted";
-    // The original ancestor has exited, but its replacement and detached
-    // descendant stay alive. Only the descendant remains in this run's scope.
-    // Losing that descendant would falsely certify cleanup from an empty table.
     await expect(
       cleanupOwnedProcessGroup(ownership, host),
     ).resolves.toMatchObject({
@@ -886,19 +949,24 @@ it("keeps an exiting descendant whose termination cannot be confirmed", async ()
     processIdentities: async (rows) => {
       identityReads += 1;
       return new Map(
-        rows.map((row): [number, ProcessIdentityObservation] => [
-          row.pid,
-          row.pid === launcher.pid
-            ? omitted
-              ? { state: "absent", reason: "not-in-snapshot" }
-              : nativeIdentity(row)
-            : identityReads === 1
-              ? {
-                  ...nativeIdentity(row),
-                  lifecycle: { state: "observed", lifecycle: "exiting" },
-                }
-              : { state: "unavailable", reason: "identity denied" },
-        ]),
+        rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+          const row = [launcher, child].find(
+            (candidate) => candidate.pid === pid,
+          )!;
+          return [
+            row.pid,
+            row.pid === launcher.pid
+              ? omitted
+                ? { state: "absent", reason: "not-in-snapshot" }
+                : nativeIdentity(row)
+              : identityReads === 1
+                ? {
+                    ...nativeIdentity(row),
+                    lifecycle: { state: "observed", lifecycle: "exiting" },
+                  }
+                : { state: "unavailable", reason: "identity denied" },
+          ];
+        }),
       );
     },
     signalGroup,
@@ -970,7 +1038,10 @@ it.each(
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => {
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [launcher, child].find(
+              (candidate) => candidate.pid === pid,
+            )!;
             if (row.pid !== stale.pid)
               return [
                 row.pid,
@@ -1009,8 +1080,6 @@ it.each(
     const tokenReadsAfterAbsence = [...tokenReads];
     phase = "reused";
 
-    // The replacement remains alive with a foreign token after table omission.
-    // Cleanup must not wait for its exit or acquire authority from the stale row.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -1045,28 +1114,23 @@ it.each(["absent", "zombie", "dead"] as const)(
       listProcesses: async () =>
         phase === "observing" ? [launcher, child, detached] : [replacement],
       environment: async () => ({}),
-      runTokens: async (rows) =>
-        new Map(
-          rows.map(({ pid }) => [
-            pid,
-            pid === detached.pid
-              ? { state: "unavailable" as const, reason: "token denied" }
-              : {
-                  state: "readable" as const,
-                  runId: pid === launcher.pid ? "run" : "foreign",
-                },
-          ]),
-        ),
+      runTokens: detachedRunTokens(detached),
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(
-          rows.map((row): [number, ProcessIdentityObservation] => {
+          rows.map(({ pid }): [number, ProcessIdentityObservation] => {
+            const row = [launcher, child, detached].find(
+              (candidate) => candidate.pid === pid,
+            )!;
             if (row.pid === child.pid)
               return [
                 row.pid,
                 identityReads === 1
                   ? exitedIdentity(row, exit)
-                  : { ...nativeIdentity(replacement), identity: "replacement" },
+                  : {
+                      ...nativeIdentity(replacement),
+                      identity: "replacement",
+                    },
               ];
             if (
               phase === "exited" ||

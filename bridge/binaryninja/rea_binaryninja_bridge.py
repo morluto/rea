@@ -1,16 +1,3 @@
-"""REA adapter executed by a headless Binary Ninja Python interpreter.
-
-REA starts this script as an owned child process and speaks newline-delimited
-JSON over stdin/stdout: one request object per line in, one reply object per
-line out. Binary Ninja's own log output is redirected to stderr so stdout
-carries protocol frames only. The process serves exactly one BinaryView, opened
-read-only from the admitted file; it never creates or saves a database.
-
-Set ``BN_DISABLE_USER_PLUGINS``, ``BN_DISABLE_REPOSITORY_PLUGINS`` and
-``BN_DISABLE_USER_SETTINGS`` before starting the interpreter when analysis must
-not depend on the local user's Binary Ninja customizations; REA does so.
-"""
-
 import hashlib
 import json
 import os
@@ -19,18 +6,12 @@ import sys
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-# Request line budget in bytes, excluding the trailing LF. REA sends compact
-# selectors and addresses; a larger line is a protocol fault, not a request.
 MAX_REQUEST_BYTES = 1024 * 1024
-# Raw-view digest reads use bounded chunks so a large input never materializes.
 DIGEST_CHUNK_BYTES = 1024 * 1024
 PROVENANCE = "binaryninja-function"
 DEFAULT_NAME_PATTERN = re.compile(r"sub_[0-9a-f]+")
 HEX_ADDRESS_PATTERN = re.compile(r"0[xX][0-9a-fA-F]+")
 
-# REA target formats admitted by this bridge and the BinaryView types that
-# must load them. Anything else, including Binary Ninja's "Mapped" fallback
-# for unrecognized bytes, is a mismatch.
 VIEW_TYPES_BY_FORMAT = {
     "pe": ("PE",),
     "elf": ("ELF",),
@@ -58,7 +39,6 @@ FUNCTION_FACETS = (
 
 
 class BridgeError(Exception):
-    """An expected request failure reported to REA with a stable code."""
 
     def __init__(self, code: str, message: str, details: Optional[Dict[str, Any]] = None):
         super().__init__(message)
@@ -81,7 +61,6 @@ def parse_address(value: Any) -> int:
 
 
 def merge_ranges(ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
-    """Return ordered, disjoint, maximal [start, end) ranges."""
     merged: List[Tuple[int, int]] = []
     for start, end in sorted(ranges):
         if end <= start:
@@ -94,7 +73,6 @@ def merge_ranges(ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
 
 
 class ProtocolWriter:
-    """Own the original stdout for protocol frames; stray prints go to stderr."""
 
     def __init__(self) -> None:
         self._stream = os.fdopen(
@@ -109,7 +87,6 @@ class ProtocolWriter:
 
 
 class Session:
-    """One admitted BinaryView and the read-only observations REA requests."""
 
     def __init__(self, bn: Any) -> None:
         self.bn = bn
@@ -117,7 +94,6 @@ class Session:
         self.path: Optional[str] = None
         self.opened_at: Optional[float] = None
 
-    # -- lifecycle -----------------------------------------------------------
 
     def open(self, params: Dict[str, Any]) -> Dict[str, Any]:
         if self.view is not None:
@@ -137,7 +113,7 @@ class Session:
         started = time.monotonic()
         try:
             view = self.bn.load(path, update_analysis=False)
-        except Exception as cause:  # Binary Ninja raises plain Exception
+        except Exception as cause:
             raise BridgeError(
                 "load_failed",
                 "Binary Ninja could not create a BinaryView for the target: %s" % cause,
@@ -207,7 +183,6 @@ class Session:
             raise BridgeError("not_open", "No BinaryView is open; send open first")
         return self.view
 
-    # -- inventory -----------------------------------------------------------
 
     def overview(self) -> Dict[str, Any]:
         view = self.require_view()
@@ -319,7 +294,6 @@ class Session:
             "functions": [self._identity(function) for function in functions],
         }
 
-    # -- functions -----------------------------------------------------------
 
     def function(self, params: Dict[str, Any]) -> Dict[str, Any]:
         view = self.require_view()
@@ -333,7 +307,6 @@ class Session:
         wanted = set(facets)
         result: Dict[str, Any] = {"procedure": self._identity(function)}
         if "pseudocode" in wanted:
-            # The rendered function header is the only complete signature text.
             lines, header = self._pseudocode(function)
             result["signature"] = header
             result["pseudocode"] = lines
@@ -574,7 +547,6 @@ class Session:
         return comments
 
     def _references(self, function: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-        """Observed edges at the entry, block starts and each instruction."""
         view = self.require_view()
         ranges = merge_ranges((r.start, r.end) for r in function.address_ranges)
 
@@ -585,7 +557,6 @@ class Session:
         identities: Dict[int, Optional[Dict[str, Any]]] = {}
 
         def containing(address: int) -> Optional[Dict[str, Any]]:
-            """Lowest-entry function whose body contains the address, if any."""
             if address not in identities:
                 owners = sorted(view.get_functions_containing(address), key=lambda f: f.start)
                 identities[address] = self._identity(owners[0]) if owners else None
@@ -710,7 +681,6 @@ def _enum_name(value: Any) -> str:
 
 
 def _analysis_state_name(bn: Any, value: Any) -> str:
-    """AnalysisInfo.state is a bare integer; name it through the API enum."""
     try:
         return _enum_name(bn.enums.AnalysisState(value))
     except (ValueError, AttributeError):
@@ -820,7 +790,7 @@ def serve(bn: Any, api_dir: str, stdin: Any, writer: ProtocolWriter) -> int:
                     "error": {"code": failure.code, "message": str(failure), "details": failure.details},
                 }
             )
-        except Exception as cause:  # keep serving; REA attributes the failure
+        except Exception as cause:
             writer.send(
                 {
                     "id": request_id,
@@ -846,7 +816,7 @@ def main(argv: Sequence[str]) -> int:
     writer = ProtocolWriter()
     sys.path.insert(0, api_dir)
     try:
-        import binaryninja as bn  # noqa: WPS433  (deferred: path injected above)
+        import binaryninja as bn  # noqa: WPS433
     except Exception as cause:
         writer.send(
             {

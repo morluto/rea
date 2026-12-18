@@ -83,8 +83,8 @@ const setCoverage = (capture: Capture, coverage: Coverage): void => {
   });
 };
 
-const compare = async (cli: TestCli, before: Capture, after: Capture) =>
-  await cli.run({
+const compare = async (cli: TestCli, before: Capture, after: Capture) => {
+  const result = await cli.run({
     arguments: [
       "compare-web-captures",
       JSON.stringify({ inspection: before }),
@@ -93,6 +93,10 @@ const compare = async (cli: TestCli, before: Capture, after: Capture) =>
     ],
     environment: process.env,
   });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.signal).toBeNull();
+  return result.json;
+};
 
 cliTest.for([
   "truncated",
@@ -101,7 +105,6 @@ cliTest.for([
   "policy_filtered",
 ] as const)(
   "does not infer an accessibility change from a %s tree",
-  { timeout: 60_000 },
   async (coverage, { cli }) => {
     const before = accessibleCapture();
     const after = structuredClone(before);
@@ -110,11 +113,7 @@ cliTest.for([
     after.accessibility.text_capture.retained_bytes = 4;
     setCoverage(after, coverage);
 
-    const result = await compare(cli, before, after);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.signal).toBeNull();
-
-    expect(result.json).toMatchObject({
+    expect(await compare(cli, before, after)).toMatchObject({
       operation: "compare_web_captures",
       normalized_result: {
         dimensions: {
@@ -137,11 +136,7 @@ cliTest(
     const after = structuredClone(before);
     after.accessibility.total_nodes += 1;
 
-    const result = await compare(cli, before, after);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.signal).toBeNull();
-
-    expect(result.json).toMatchObject({
+    expect(await compare(cli, before, after)).toMatchObject({
       normalized_result: {
         dimensions: {
           accessibility: { status: "unknown", total_changes: 0, changes: [] },
@@ -158,18 +153,13 @@ cliTest.for([
   ["known roles differ", "button", "link", "changed"],
 ] as const)(
   "does not infer role equality or change when %s",
-  { timeout: 60_000 },
   async ([_label, beforeRole, afterRole, status], { cli }) => {
     const before = accessibleCapture();
     const after = structuredClone(before);
     before.accessibility.nodes[1]!.role = beforeRole;
     after.accessibility.nodes[1]!.role = afterRole;
 
-    const result = await compare(cli, before, after);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.signal).toBeNull();
-
-    expect(result.json).toMatchObject({
+    expect(await compare(cli, before, after)).toMatchObject({
       normalized_result: {
         dimensions: {
           accessibility: {
@@ -202,11 +192,7 @@ cliTest(
     after.accessibility.nodes[1]!.role = "button";
     after.accessibility.nodes[1]!.name = "Send";
 
-    const result = await compare(cli, before, after);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.signal).toBeNull();
-
-    expect(result.json).toMatchObject({
+    expect(await compare(cli, before, after)).toMatchObject({
       normalized_result: {
         dimensions: {
           accessibility: {
@@ -218,7 +204,6 @@ cliTest(
       },
     });
   },
-  60_000,
 );
 
 cliTest(
@@ -255,11 +240,7 @@ cliTest(
     });
     after.accessibility.nodes[1]!.role = "menuitem";
 
-    const result = await compare(cli, before, after);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.signal).toBeNull();
-
-    expect(result.json).toMatchObject({
+    expect(await compare(cli, before, after)).toMatchObject({
       normalized_result: {
         dimensions: {
           accessibility: {
@@ -290,11 +271,7 @@ cliTest(
       content_size: 10,
     });
 
-    const result = await compare(cli, before, after);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.signal).toBeNull();
-
-    expect(result.json).toMatchObject({
+    expect(await compare(cli, before, after)).toMatchObject({
       normalized_result: {
         overall_status: "changed",
         dimensions: {

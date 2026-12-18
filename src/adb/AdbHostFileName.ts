@@ -1,4 +1,3 @@
-/** Why a device-reported path cannot be used as a host file name. */
 export type AdbHostFileNameReason =
   | "empty_file_name"
   | "not_absolute_path"
@@ -21,7 +20,7 @@ const WINDOWS_RESERVED_BASENAME =
  */
 export const adbHostFileName = (
   devicePath: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): AdbHostFileNameResult => {
   if (devicePath === "" || devicePath.endsWith("/"))
     return { ok: false, reason: "empty_file_name" };

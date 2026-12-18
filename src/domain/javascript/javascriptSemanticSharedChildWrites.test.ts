@@ -1,12 +1,14 @@
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import * as t from "@babel/types";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
-import { indexJavaScriptBindingsWithReceiversSteps } from "./javascriptSemanticAnalysis.js";
+import {
+  indexJavaScriptBindingsWithReceiversSteps,
+  analyzeJavaScriptSemantics,
+} from "./javascriptSemanticAnalysis.js";
 import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import { onlyBinding } from "./javascriptSemanticAnalysis.fixture.js";
 
 it("excludes overwritten unknown-key sources from member mutations", () => {
@@ -121,8 +123,6 @@ it.each(
           .replaceAll("SLOT", value.slot)
           .replaceAll("READ", value.read),
         expression: shape.read.replaceAll("READ", value.read),
-        // The new local parent shares the same descendant. Its own slot write
-        // replaces the host value; an independent descendant keeps the old one.
         expected: shared ? !value.host : value.host,
         localCall: value.slot === "load",
       })),
@@ -183,8 +183,6 @@ it.each([
     expect(analysis.references).toContainEqual(
       expect.objectContaining({ kind: "require", specifier: null }),
     );
-    // Both executions fit the same unknown input: one retains the host loader,
-    // the other replaces it. Neither outcome can prove the static alternative absent.
     for (const preserveHost of [true, false]) {
       const calls: string[] = [];
       const module = {
@@ -200,12 +198,14 @@ it.each([
         : (child: { loader: unknown }) => {
             if (!preserveHost) child.loader = {};
           };
+      let thrown: unknown;
       try {
         runInNewContext(source, { module, external });
       } catch (error) {
-        expect(error).toMatchObject({ name: "TypeError" });
-        expect(preserveHost).toBe(false);
+        thrown = error;
       }
+      if (preserveHost) expect(thrown).toBeUndefined();
+      else expect(thrown).toMatchObject({ name: "TypeError" });
       expect(calls).toEqual(preserveHost ? ["./uncertain.cjs"] : []);
     }
   },

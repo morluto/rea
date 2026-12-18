@@ -1,3 +1,5 @@
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { expect, it } from "vitest";
 import { apkSignatureAdmission } from "./ApkSignatureAdmission.js";
 import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
@@ -11,6 +13,9 @@ it("bounds process-wide scans and waiting requests, cancels queued work and reco
     granted = true;
     return release;
   });
+  controller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
   const cancelled = apkSignatureAdmission.acquire(controller.signal);
   const rejection = expect(cancelled).rejects.toMatchObject({
     _tag: "AnalysisCancelledError",
@@ -21,9 +26,20 @@ it("bounds process-wide scans and waiting requests, cancels queued work and reco
     () => apkSignatureAdmission.acquire(),
   );
   try {
-    await expect(apkSignatureAdmission.acquire()).rejects.toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      resource: "capacity",
+    const refused = await apkSignatureAdmission
+      .acquire()
+      .catch((cause: unknown) => {
+        if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+        return projectAnalysisError(cause);
+      });
+    expect(refused).toMatchObject({
+      code: "resource_constraint",
+      retryable: true,
+      remediation: {
+        action: expect.stringMatching(
+          /wait.*active analysis.*complete.*retry/iu,
+        ),
+      },
     });
     expect(granted).toBe(false);
     controller.abort(reason);
@@ -40,3 +56,27 @@ it("bounds process-wide scans and waiting requests, cancels queued work and reco
     active();
   }
 });
+
+it.each(["stop", "release"] as const)(
+  "keeps cancellation ahead of an earlier %s listener",
+  async (mode) => {
+    const active = await apkSignatureAdmission.acquire();
+    const controller = new AbortController();
+    const reason = new Error("cancel queued scan");
+    controller.signal.addEventListener("abort", (event) => {
+      if (mode === "stop") event.stopImmediatePropagation();
+      else active();
+    });
+    const queued = apkSignatureAdmission.acquire(controller.signal);
+    const next = apkSignatureAdmission.acquire();
+    controller.abort(reason);
+    active();
+    const outcome = await queued.catch((error: unknown) => error);
+    if (typeof outcome === "function") outcome();
+    (await next)();
+    expect(outcome).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+  },
+);

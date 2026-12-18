@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 import type {
   WebModuleArtifacts,
   WebModuleResolutionPort,
-} from "../../src/application/WebModulePorts.js";
+} from "../../src/ports/WebModulePorts.js";
 import { webScriptExportManifestSchema } from "../../src/domain/webScriptExport.js";
 import { ok } from "../../src/domain/result.js";
 
-/** Pure source-owned artifact fixture; no runtime loading is asserted. */
 export const webModuleArtifactsFixture = (
   source = 'import "./dep.js"; import(name);',
 ): WebModuleArtifacts => {
@@ -64,7 +63,6 @@ export const webModuleArtifactsFixture = (
   };
 };
 
-/** Deterministic port seam for orchestration/schema tests, not native engine proof. */
 export const webModuleResolverFixture: WebModuleResolutionPort = {
   resolve: (input) =>
     Promise.resolve(
@@ -80,7 +78,6 @@ export const webModuleResolverFixture: WebModuleResolutionPort = {
     ),
 };
 
-/** Controlled SDK seam for provider finalization, not real Chromium qualification. */
 export const completedModuleResolverLauncher =
   (
     request: Parameters<WebModuleResolutionPort["resolve"]>[0],
@@ -101,7 +98,10 @@ export const completedModuleResolverLauncher =
     return {
       version: () => "controlled-browser",
       newContext: async () => ({
-        route: async () => {},
+        route: async () => ({
+          dispose: async () => undefined,
+          [Symbol.asyncDispose]: async () => undefined,
+        }),
         newPage: async () => ({
           on: () => {},
           goto: async () => null,

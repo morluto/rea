@@ -37,7 +37,6 @@ export type NextAppRouteContext =
     }
   | { readonly kind: "source-reference" };
 
-/** URL route syntax, independent of filesystem path normalization. */
 export const routePath = (
   value: string,
   options: { relative?: boolean; navigation?: boolean } = {},
@@ -55,24 +54,40 @@ export type NextAppRoutePath =
   | { readonly kind: "known"; readonly path: string }
   | { readonly kind: "unknown"; readonly reason: string };
 
-/** Classify a page filename without treating missing routing context as absence. */
+const isPageShapedPath = (value: string): boolean => {
+  const app = /(?:^|\/)app\//u.exec(value);
+  if (app === null) return false;
+  const tail = value.slice(app.index + app[0].length);
+  const lastLineStart =
+    Math.max(
+      tail.lastIndexOf("\n"),
+      tail.lastIndexOf("\r"),
+      tail.lastIndexOf("\u2028"),
+      tail.lastIndexOf("\u2029"),
+    ) + 1;
+  for (const page of tail.matchAll(
+    /(?:^|\/)page(?:\.[cm]?[jt]sx?|-[^/?#]+\.js|)(?=[?#]|$)/gu,
+  ))
+    if (page.index + page[0].length >= lastLineStart) return true;
+  return false;
+};
+
 export const classifyNextAppRoutePath = (
   raw: string,
   context: NextAppRouteContext,
 ): NextAppRoutePath | undefined => {
   if (raw.includes("\\") || context.kind === "source-reference") return;
   let value = raw;
-  if (
+  const urlPath =
     context.kind === "script-url" ||
-    (context.kind === "source-literal" && raw.includes("://"))
-  ) {
+    (context.kind === "source-literal" && raw.includes("://"));
+  if (urlPath) {
     try {
       value = new URL(raw).pathname;
     } catch {
       return;
     }
   }
-  // Ownership selects the routing root before page-segment conversion.
   let relative: string | undefined;
   let chunk = false;
   if (context.kind === "source-path") {
@@ -104,11 +119,7 @@ export const classifyNextAppRoutePath = (
     }
   }
   if (relative === undefined) {
-    if (
-      /(?:^|\/)app\/(?:.*\/)?page(?:\.[cm]?[jt]sx?|-[^/?#]+\.js|)(?:[?#].*)?$/u.test(
-        value,
-      )
-    )
+    if (isPageShapedPath(value))
       return {
         kind: "unknown",
         reason:
@@ -118,21 +129,43 @@ export const classifyNextAppRoutePath = (
       };
     return;
   }
+  if (urlPath) {
+    if (/%(?:2f|5c)/iu.test(relative))
+      return {
+        kind: "unknown",
+        reason: "A Next script URL contains an encoded path separator.",
+      };
+    try {
+      relative = decodeURIComponent(relative);
+    } catch (cause: unknown) {
+      if (!(cause instanceof URIError)) throw cause;
+      return {
+        kind: "unknown",
+        reason: "A Next script URL contains malformed percent encoding.",
+      };
+    }
+  }
   const match =
-    /^(?:(.*?)\/)?page(?:-([^/?#]+)\.js|\.(?:[cm]?jsx?|tsx?)|)(?:[?#].*)?$/u.exec(
+    /^(?:([\s\S]*?)\/)?page(?:-([^/?#]+)\.js|\.(?:[cm]?jsx?|tsx?)|)([?#].*)?$/u.exec(
       relative,
     );
-  if (match === null || (match[2] !== undefined && !chunk)) return;
+  if (
+    match === null ||
+    (match[2] !== undefined && !chunk) ||
+    (match[3] !== undefined && (urlPath || context.kind === "source-path"))
+  )
+    return;
+  if (/[\u0000-\u001f\u007f]/u.test(relative))
+    return {
+      kind: "unknown",
+      reason: "A Next page filename contains a control character.",
+    };
   const sourceSegments = (match[1] ?? "").split("/");
-  // A private folder excludes the whole page, including intercepted ancestors.
-  // Keep filesystem segment spelling: only Next's explicit %5F escape is
-  // normalized below; generic URI decoding merges distinct source filenames.
   if (sourceSegments.some((segment) => segment.startsWith("_"))) return;
   const segments: string[] = [];
   for (const sourceSegment of sourceSegments) {
     const segment = sourceSegment.replace(/%5F/gu, "_");
     if (/^\([^)]*\)$/u.test(segment) || segment.startsWith("@")) continue;
-    // Intercepted routes need a parent routing context that a filename does not establish.
     if (segment.startsWith("("))
       return {
         kind: "unknown",
@@ -153,8 +186,36 @@ export const classifyNextAppRoutePath = (
             : segment,
     );
   }
-  const path = routePath(`/${segments.filter(Boolean).join("/")}`);
-  return path === undefined ? undefined : { kind: "known", path };
+  return { kind: "known", path: `/${segments.filter(Boolean).join("/")}` };
+};
+
+export type ExpoRouterContextKey =
+  | { readonly kind: "route"; readonly path: string }
+  | { readonly kind: "convention-file" };
+
+export const classifyExpoRouterContextKey = (
+  key: string,
+): ExpoRouterContextKey | undefined => {
+  const file = /^\.\/([\s\S]+?)(?:\+api)?\.[jt]sx?$/u.exec(key)?.[1];
+  if (file === undefined) return;
+  const parts = file.replace(/\.(?:android|ios|native|web)$/u, "").split("/");
+  const name = parts.at(-1)!;
+  if (name === "_layout" || name.startsWith("+"))
+    return { kind: "convention-file" };
+  const segments: string[] = [];
+  for (const part of parts) {
+    if (/^[^\\()]*?\([^\\/]+\)/u.test(part)) continue;
+    const dynamic = /^\[([^[\]]+?)\]$/u.exec(part)?.[1];
+    segments.push(
+      dynamic === undefined
+        ? part
+        : dynamic.startsWith("...")
+          ? `:${dynamic.slice(3)}+`
+          : `:${dynamic}`,
+    );
+  }
+  if (segments.at(-1) === "index") segments.pop();
+  return { kind: "route", path: `/${segments.join("/")}` };
 };
 
 export const nextScriptBasePath = (source: string): string | undefined => {

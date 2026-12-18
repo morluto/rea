@@ -23,6 +23,7 @@ env/
 *~
 
 # Local agent tooling
+.claude/
 .codex/
 .devin/
 .factory/
@@ -50,13 +51,13 @@ Thumbs.db
 
 # Local reference sources and analysis artifacts
 /_reference/
-/experiments/analysis-efficiency/results/
+/experiments/analysis-efficiency/
 
 # Generated website download
 /website/public/examples/notes-example.zip
 /website/public/deployment.json
 /website/public/sitemap.xml
-/website/public/assets/social-card.png
+/website/public/assets/rea-social-card.png
 /website/.venv/
 
 # Local Cloudflare development state
@@ -77,3 +78,8 @@ Thumbs.db
 website/_site/
 # Temporary translation output prepared before replacing the complete site.
 website/.i18n-*/
+
+# Local design tool files (Impeccable).
+.impeccable/
+PRODUCT.md
+DESIGN.md

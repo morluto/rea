@@ -1,0 +1,168 @@
+"""Build public agent discovery and Markdown from their maintained sources."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+from urllib.parse import quote, urljoin
+from zipfile import ZipFile
+
+from bs4 import BeautifulSoup
+from markdownify import MarkdownConverter
+import yaml
+
+from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+class SectionMarkdown(MarkdownConverter):
+    def convert_pre(self, el, text, parent_tags):
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        fence = "`" * max(3, longest + 1)
+        code = text.removesuffix("\n")
+        return f"\n\n{fence}\n{code}\n{fence}\n\n"
+
+
+def section_payload(main, canonical):
+    """Reuse the reading page's cleaned markup and absolute resource URLs."""
+    converter = SectionMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    sections = {}
+    for section in main.select("section.article-section[id]"):
+        if not section.find("h2", recursive=False):
+            continue
+        for hidden in section.select("[hidden]"):
+            hidden.decompose()
+        source = canonical + "#" + quote(section["id"], safe="")
+        sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
+    if not sections:
+        return ""
+    payload = json.dumps(sections, ensure_ascii=False).replace("<", "\\u003c").replace("/", "\\/")
+    return f'<script type="application/json" id="section-markdown">{payload}</script>\n'
+
+
+def prepare_discovery(root, site):
+    """Publish the complete skill, including its relative reference documents."""
+    source = root / ".agents/skills/reverse-engineer-anything"
+    manifest = source / "SKILL.md"
+    skill = manifest.read_bytes()
+    reader = Path(__file__).with_name("read-authored-skill-manifest.mjs")
+    result = subprocess.run(["node", str(reader)], input=skill, capture_output=True)
+    if result.returncode != 0:
+        raise ValueError(result.stderr.decode("utf-8").strip())
+    metadata = json.loads(result.stdout)
+    name, description = metadata["name"], metadata["description"]
+    if name != source.name:
+        raise ValueError(f"Public skill name {name!r} must match its folder {source.name!r}")
+    discovery = site / ".well-known/agent-skills"
+    discovery.mkdir(parents=True, exist_ok=True)
+    artifact = discovery / f"{name}.zip"
+    with ZipFile(artifact, "w") as archive:
+        for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
+            relative = path.relative_to(source)
+            write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
+    artifact_url = f"{SITE_ORIGIN}/.well-known/agent-skills/{artifact.name}"
+    write_json(discovery / "index.json", {
+        "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+        "skills": [{
+            "name": name, "type": "archive", "description": description,
+            "url": artifact_url,
+            "digest": "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        }],
+    })
+    entry = {
+        "identifier": f"urn:air:rea.tools:skill:{name}",
+        "displayName": "REA reverse engineering skill",
+        "description": description,
+        "type": "application/zip",
+        "url": artifact_url,
+    }
+    write_json(site / ".well-known/ai-catalog.json", {
+        "specVersion": "1.0",
+        "host": {"displayName": "REA", "documentationUrl": f"{SITE_ORIGIN}/get-started/"},
+        "entries": [entry],
+    })
+    write_json(site / ".well-known/ard.json", {"entries": [{
+        **entry,
+        "representativeQueries": [
+            "Explain how a feature works in a shipped executable using REA.",
+            "Trace an Electron application's behavior back to its packaged JavaScript.",
+            "Build an AgentEnv bundle from a web application capture.",
+        ],
+    }]})
+    print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
+
+
+def index_guide(site, path, soup, main, indexes):
+    """Return the index URL relative to this guide, including on project Pages."""
+    parts = path.parent.relative_to(site).parts
+    language = soup.html.get("lang", "en") if soup.html else "en"
+    edition = site
+    if parts and language != "en" and parts[0] == language:
+        edition /= language
+        parts = parts[1:]
+    if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
+        return ""
+    title = main.find("h1")
+    if not title:
+        return ""
+    route = "/".join(quote(part, safe="") for part in parts) + "/"
+    sections = [
+        [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2") if heading.parent["id"]
+    ]
+    indexes.setdefault(edition, []).append({
+        "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
+    })
+    return "../" * len(parts) + "guide-search.json"
+
+
+def prepare_markdown(site):
+    """Convert rendered reading pages, keeping code and resolving resource URLs."""
+    converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
+    indexes = {}
+    count = 0
+    for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
+        soup = BeautifulSoup(source, "html.parser")
+        main = soup.find("main")
+        if main is None:
+            continue
+        for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
+            if node.parent is not None:
+                node.decompose()
+        index = index_guide(site, path, soup, main, indexes)
+        for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
+            node.name = "div"
+        canonical = page_url(site, path)
+        for node in main.select("[href], [src]"):
+            for attribute in ("href", "src"):
+                if node.has_attr(attribute):
+                    node[attribute] = urljoin(canonical, node[attribute])
+        title = metadata.titles[0] if metadata.titles else "REA"
+        header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
+        markdown = converter.convert_soup(main).strip()
+        path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        parts = path.relative_to(site).parts
+        if parts[0] == (soup.html or {}).get("lang"):
+            parts = parts[1:]
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            payload = section_payload(main, canonical)
+            source = source.replace("</body>", payload + "</body>", 1)
+        alternate = page_url(site, path.with_suffix(".md"))
+        links = (
+            f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
+            f'<link rel="ard" type="application/json" href="{SITE_ORIGIN}/.well-known/ard.json" />\n'
+            f'<link rel="ai-catalog" type="application/ai-catalog+json" href="{SITE_ORIGIN}/.well-known/ai-catalog.json" />\n'
+            f'<link rel="related" type="application/json" title="Agent skills index" href="{SITE_ORIGIN}/.well-known/agent-skills/index.json" />\n'
+        )
+        if index:
+            links += f'<meta name="guide-search" content="{index}" />\n'
+        path.write_text(source.replace("</head>", links + "</head>", 1), encoding="utf-8")
+        count += 1
+    for edition, guides in indexes.items():
+        write_json(edition / "guide-search.json", guides)
+    print(f"Prepared Markdown for {count} reading pages.")

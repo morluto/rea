@@ -6,12 +6,12 @@ import {
   connect as connectTool,
   jsonResult,
 } from "./enhancedToolsHarness.js";
-import type {
-  AnalysisExecution,
-  AnalysisOperationPort,
-} from "../../../src/application/AnalysisProvider.js";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
-import type { AnalysisOperation } from "../../../src/application/AnalysisProvider.js";
+import {
+  createAnalysisExecution,
+  type AnalysisExecution,
+  type AnalysisOperation,
+  type AnalysisOperationPort,
+} from "../../../src/ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -22,12 +22,12 @@ import {
   ok as resultOk,
   type Result,
 } from "../../../src/domain/result.js";
+import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
-// These fixtures exercise composition for providers without a native overview.
 const connect = (analysis: AnalysisOperationPort) =>
   connectTool({
     execute: (operation, parameters, options) =>
@@ -122,6 +122,37 @@ it("retains distinct class locations and excludes compiler bookkeeping", async (
   });
 });
 
+it("rejects extra protocol arguments before reading an empty name inventory", async () => {
+  const reads: string[] = [];
+  const client = await connect({
+    execute: async (name) => {
+      if (name !== "list_names") throw new Error(`Unexpected read: ${name}`);
+      reads.push(name);
+      return ok([]);
+    },
+  });
+
+  const invalid = await client.callTool({
+    name: "get_objc_protocols",
+    arguments: { unexpected: "benign" },
+  });
+  expect(invalid.isError).toBe(true);
+  expect(parseMcpToolError(invalid).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [{ path: ["unexpected"], reason: "unknown_argument" }],
+    },
+  });
+  expect(reads).toEqual([]);
+
+  const empty = await client.callTool({
+    name: "get_objc_protocols",
+    arguments: {},
+  });
+  expect(jsonResult(empty)).toEqual({ count: 0, protocols: [] });
+  expect(reads).toEqual(["list_names"]);
+});
+
 it("discovers stripped Hopper class labels through MCP with literal filtering", async () => {
   const names = [
     "__objc_class_HuntRoot_class",
@@ -184,101 +215,172 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
   });
 });
 
-it("reports exact selected-image class-import identity through MCP", async () => {
-  const hopper = { id: "hopper", name: "Hopper", version: "1" };
-  const native = { id: "native", name: "Native", version: "1" };
-  const subject = {
-    sha256: "a".repeat(64),
-    path: "/fixture",
-    format: "mach-o" as const,
-    architecture: "arm64" as const,
-  };
-  const targetSelection = {
-    kind: "macho-selected-image-v1" as const,
-    container: "thin" as const,
-    offset: 0,
-    byte_length: 4096,
-    cpu_type: 0x0100000c,
-    cpu_subtype: 0x80000002,
-    container_table_sha256: null,
-  };
-  const profile = createAnalysisProfile(hopper, {
-    target_selection: targetSelection,
-  });
-  const analysis: AnalysisOperationPort = {
-    execute: async (operation: AnalysisOperation) => {
-      if (operation === "list_names")
-        return resultOk(
-          createAnalysisExecution(
-            [
-              { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
-              { address: "0x2000", value: "OBJC_CLASS_$_Document" },
-            ],
-            hopper,
-            { subject, analysisProfile: profile },
-          ),
-        );
-      if (operation === "inspect_native_dispatch_metadata")
-        return resultOk(
-          createAnalysisExecution(
-            {
-              target_sha256: subject.sha256,
-              target_architecture: subject.architecture,
-              provider: native,
-              analysis_profile_digest: null,
-              result: {
-                db_save_result: null,
-                target_selection: targetSelection,
-                objc_class_import_bindings: [
-                  {
-                    requested_address: "0x1000",
-                    symbol: "_OBJC_CLASS_$_Document",
-                    binding_source: "chained",
-                    library_ordinal: 1,
-                    library:
-                      "/System/Library/Frameworks/AppKit.framework/AppKit",
-                    weak: false,
-                    addend: "0",
+it.each(["aligned", "name", "version"] as const)(
+  "reports selected-image class-import producer identity through MCP: %s",
+  async (mismatch) => {
+    const hopper = { id: "hopper", name: "Hopper", version: "1" };
+    const native = { id: "native", name: "Native", version: "1" };
+    const embeddedNative =
+      mismatch === "name"
+        ? { ...native, name: "Different native producer" }
+        : mismatch === "version"
+          ? { ...native, version: "2" }
+          : native;
+    const subject = {
+      sha256: "a".repeat(64),
+      path: "/fixture",
+      format: "mach-o" as const,
+      architecture: "arm64" as const,
+    };
+    const targetSelection = {
+      kind: "macho-selected-image-v1" as const,
+      container: "thin" as const,
+      offset: 0,
+      byte_length: 4096,
+      cpu_type: 0x0100000c,
+      cpu_subtype: 0x80000002,
+      container_table_sha256: null,
+    };
+    const profile = createAnalysisProfile(hopper, {
+      target_selection: targetSelection,
+    });
+    const analysis: AnalysisOperationPort = {
+      execute: async (operation: AnalysisOperation) => {
+        if (operation === "list_names")
+          return resultOk(
+            createAnalysisExecution(
+              [
+                { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
+                { address: "0x2000", value: "OBJC_CLASS_$_Document" },
+              ],
+              hopper,
+              { subject, analysisProfile: profile },
+            ),
+          );
+        if (operation === "inspect_native_dispatch_metadata")
+          return resultOk(
+            createAnalysisExecution(
+              {
+                target_sha256: subject.sha256,
+                target_architecture: subject.architecture,
+                provider: embeddedNative,
+                analysis_profile_digest: null,
+                result: {
+                  db_save_result: null,
+                  target_selection: targetSelection,
+                  objc_classes: [false, true].map((meta) => {
+                    const location = {
+                      address: meta ? "0x100008028" : "0x100008000",
+                      file_offset: null,
+                    };
+                    return {
+                      name: "Viewer",
+                      super_class: null,
+                      is_meta_class: meta,
+                      is_root_class: false,
+                      ivar_count: 0,
+                      instance_size: 16,
+                      location,
+                      list_membership: "established",
+                      evidence: [
+                        {
+                          kind: "binary_metadata",
+                          description:
+                            "Objective-C class and class_ro_t records",
+                          location,
+                          artifact_path: subject.path,
+                          artifact_sha256: subject.sha256,
+                        },
+                      ],
+                    };
+                  }),
+                  coverage: [
+                    {
+                      facet: "objc_class_list",
+                      status: "partial",
+                      reason: "max_records_reached",
+                      examined: 2,
+                      decoded: 2,
+                    },
+                  ],
+                  objc_class_import_bindings: [
+                    {
+                      requested_address: "0x1000",
+                      symbol: "_OBJC_CLASS_$_Document",
+                      binding_source: "chained",
+                      library_ordinal: 1,
+                      library:
+                        "/System/Library/Frameworks/AppKit.framework/AppKit",
+                      weak: false,
+                      addend: "0",
+                    },
+                  ],
+                  objc_class_import_binding_coverage: {
+                    facet: "objc_class_import_bindings",
+                    status: "complete",
+                    reason: null,
+                    examined: 2,
+                    decoded: 1,
                   },
-                ],
-                objc_class_import_binding_coverage: {
-                  facet: "objc_class_import_bindings",
-                  status: "complete",
-                  reason: null,
-                  examined: 2,
-                  decoded: 1,
                 },
               },
-            },
-            native,
-            { subject },
-          ),
-        );
-      throw new Error(`Unexpected operation: ${operation}`);
-    },
-  };
-  const client = await connect(analysis);
-  const result = jsonResult(
-    await client.callTool({ name: "get_objc_classes", arguments: {} }),
-  );
-  expect(result).toMatchObject({
-    count: 2,
-    classes: [
-      {
-        address: "0x1000",
-        name: "OBJC_CLASS_$_Document$GOT",
-        binding_identity: {
-          symbol: "_OBJC_CLASS_$_Document",
-          binding_source: "chained",
-          library_ordinal: 1,
-          slot_addresses: ["0x1000"],
-        },
+              native,
+              { subject },
+            ),
+          );
+        throw new Error(`Unexpected operation: ${operation}`);
       },
-      { address: "0x2000", name: "OBJC_CLASS_$_Document" },
-    ],
-    identity_coverage: { status: "complete", reason: null },
-  });
-});
+    };
+    const client = await connect(analysis);
+    const result = jsonResult(
+      await client.callTool({ name: "get_objc_classes", arguments: {} }),
+    );
+    if (mismatch !== "aligned") {
+      expect(result).toEqual({
+        count: 2,
+        classes: [
+          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+          { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+        ],
+        identity_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("producer identity"),
+        },
+        class_list_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("did not prove"),
+        },
+      });
+      return;
+    }
+    expect(result).toMatchObject({
+      count: 2,
+      classes: [
+        {
+          address: "0x1000",
+          name: "OBJC_CLASS_$_Document$GOT",
+          binding_identity: {
+            symbol: "_OBJC_CLASS_$_Document",
+            binding_source: "chained",
+            library_ordinal: 1,
+            slot_addresses: ["0x1000"],
+          },
+        },
+        { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+      ],
+      identity_coverage: { status: "complete", reason: null },
+      class_list_coverage: {
+        status: "partial",
+        reason: "max_records_reached",
+        examined: 2,
+        decoded: 2,
+      },
+      file_declared_classes: [
+        { name: "Viewer", file_declared_address: "0x100008000" },
+      ],
+    });
+  },
+);
 
 const completeOverviewPort: AnalysisOperationPort = {
   execute: (name) => {
@@ -364,6 +466,10 @@ describe("enhanced MCP binary overview", () => {
       segment_count: 2,
       procedure_count: 2,
       string_count: 700,
+      inventory_coverage: {
+        scope: "provider_inventory",
+        discovery_coverage: "unknown",
+      },
     });
   });
 
@@ -406,11 +512,55 @@ describe("enhanced MCP binary overview", () => {
       document: "/tmp/fixture.bin",
       procedure_count: 0,
       string_count: 0,
+      inventory_coverage: {
+        scope: "provider_inventory",
+        discovery_coverage: "unknown",
+      },
     });
   });
 });
 
 describe("enhanced MCP inventory validation", () => {
+  it.each(["list_procedures", "list_strings"] as const)(
+    "rejects malformed successful %s inventory without manufacturing overview counts",
+    async (operation) => {
+      let inventory: JsonValue = [];
+      const client = await connect({
+        execute: (name, parameters, options) =>
+          name === operation
+            ? Promise.resolve(ok(inventory))
+            : completeOverviewPort.execute(name, parameters, options),
+      });
+      for (const malformed of [
+        { error: "inventory unavailable" },
+        { "0x1000": "obsolete map" },
+        [{ address: "0x1000", value: 7 }],
+      ]) {
+        inventory = malformed;
+        const response = await client.callTool({
+          name: "binary_overview",
+          arguments: {},
+        });
+        expect(response.isError).toBe(true);
+        expect(parseMcpToolError(response).error).toMatchObject({
+          code: "unreadable_output",
+          details: { operation },
+        });
+      }
+      inventory = [{ address: "0x1000", value: "canonical control" }];
+      const response = await client.callTool({
+        name: "binary_overview",
+        arguments: {},
+      });
+      expect(response.isError).not.toBe(true);
+      expect(jsonResult(response)).toMatchObject({
+        document: "fixture",
+        procedure_count: operation === "list_procedures" ? 1 : 2,
+        string_count: operation === "list_strings" ? 1 : 700,
+      });
+    },
+  );
+
   it("rejects paginated provider output", async () => {
     const client = await connect({
       execute: () =>
@@ -676,14 +826,16 @@ it("forwards max_input_bytes from the MCP tool to the binary metadata operation"
       );
     },
   });
-  await client.callTool({
+  const withLimit = await client.callTool({
     name: "inspect_native_dispatch_metadata",
     arguments: { max_input_bytes: 134217728 },
   });
-  await client.callTool({
+  expect(withLimit.isError).toBe(true);
+  const withDefault = await client.callTool({
     name: "inspect_native_dispatch_metadata",
     arguments: {},
   });
+  expect(withDefault.isError).toBe(true);
   expect(received).toEqual([
     { max_records: 5000, max_input_bytes: 134217728 },
     { max_records: 5000 },

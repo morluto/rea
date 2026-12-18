@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 it("keeps the actual CommonJS module export separate from an ESM synthetic default", () => {
   const require = createRequire(import.meta.url);
@@ -15,7 +15,7 @@ it("keeps the actual CommonJS module export separate from an ESM synthetic defau
       "const load=require('node:module').default.createRequire(base);load('node:path');",
       { require, base: import.meta.url },
     ),
-  ).toThrow();
+  ).toThrow("Cannot read properties of undefined (reading 'createRequire')");
   const analysis = analyzeJavaScriptStaticSource(
     "const load=require('node:module').default.createRequire(import.meta.url);load('node:path');",
   );

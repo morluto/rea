@@ -34,7 +34,6 @@ const candidate = (
 describe("NativeAOT candidate work accounting", () => {
   it("rejects an unmapped declared body without spending its unexamined item count", () => {
     const bytes = nativeAotPeFixture();
-    // Gap between authored System.Object and its existing derived table.
     candidate(bytes, 0x850, 0xffff, 0xffff);
     const before = Buffer.from(bytes);
     const summary = parseNativeAotPe(
@@ -57,7 +56,7 @@ describe("NativeAOT candidate work accounting", () => {
       },
     });
     expect(summary.coverage.work_units_examined).toBeLessThan(64 * 1024);
-    expect(bytes).toEqual(before);
+    expect(Buffer.compare(bytes, before)).toBe(0);
   });
 
   it.each(["slots", "interfaces"] as const)(
@@ -85,7 +84,7 @@ describe("NativeAOT candidate work accounting", () => {
           scan_bytes_omitted: 0,
         },
       });
-      expect(bytes).toEqual(before);
+      expect(Buffer.compare(bytes, before)).toBe(0);
     },
   );
 
@@ -112,6 +111,6 @@ describe("NativeAOT candidate work accounting", () => {
       "0x1400022c0",
       "0x140002400",
     ]);
-    expect(bytes).toEqual(before);
+    expect(Buffer.compare(bytes, before)).toBe(0);
   });
 });

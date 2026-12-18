@@ -1,6 +1,14 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
-import { runtimeFunctionParameters } from "./javascriptAstValues.js";
+import {
+  readExactJavaScriptLiteral,
+  runtimeFunctionParameters,
+} from "./javascriptAstValues.js";
 import { JavaScriptSymbolicBindings } from "./javascriptSymbolicBindings.js";
+import {
+  referencesElectronModule,
+  referencesUnresolvedModule,
+} from "./javascriptElectronMemberWrites.js";
 import {
   symbolicVariants,
   symbolicTruth,
@@ -13,6 +21,7 @@ import {
   resolveSemanticBindingState,
   semanticResolutionBlocked,
   type JavaScriptSemanticAnalysisState,
+  type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { semanticIdentifierRole } from "./javascriptSemanticProjection.js";
 import type { JavaScriptElectronIdentity } from "./javascriptSemanticAnalysis.js";
@@ -33,57 +42,69 @@ import {
   boundedExpression,
   contextBridgeMemberPathDepth,
 } from "./electronStaticAnalysisValues.js";
-import { argumentNode } from "./javascriptStaticAnalysisHelpers.js";
+import {
+  argumentNode,
+  range,
+  calleeName,
+} from "./javascriptStaticAnalysisHelpers.js";
 import {
   childNodes,
   traverseJavaScriptValueAst,
+  traverseJavaScriptValueAstSteps,
 } from "./javascriptSemanticTraversal.js";
-import { range, calleeName } from "./javascriptStaticAnalysisHelpers.js";
 import { ipcDescriptor } from "./electronStaticAnalysisIpc.js";
+import { symbolicLogicalRight } from "./javascriptSymbolicControlFlow.js";
 import {
-  symbolicDefiniteExit,
-  symbolicLogicalRight,
-} from "./javascriptSymbolicControlFlow.js";
+  ElectronCallPathBlockPrefixes,
+  type ElectronStatementFallthrough,
+} from "./electronCallPathBlockPrefixes.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
+import { javascriptSourceRangeKey } from "./javascriptSourceCoordinates.js";
 
 const callLabel = (node: t.Node): string =>
   t.isSequenceExpression(node)
     ? callLabel(node.expressions.at(-1) ?? node)
     : calleeName(node) || "local call";
 
-const ipcEndpointKey = (value: ElectronIpcFinding): string =>
-  JSON.stringify([value.side, value.operation, value.channel, value.location]);
+const exactStringArgument = (
+  node: t.CallExpression | t.OptionalCallExpression,
+): boolean => {
+  const argument = node.arguments[0];
+  if (argument === undefined) return false;
+  const literal = readExactJavaScriptLiteral(argument);
+  return literal.found && typeof literal.value === "string";
+};
 
-/** Duplicate evidence already recorded for one endpoint and call site. */
+const ipcEndpointKey = (value: ElectronIpcFinding): string =>
+  JSON.stringify([
+    value.side,
+    value.operation,
+    value.channel,
+    value.loader_authority ?? "proven",
+    javascriptSourceRangeKey(value.location),
+  ]);
+
 interface IpcEndpointFacts {
-  // A directly observed transmission stays one fact however it is reached.
   observedTransmission: boolean;
-  // A bridge path to a directly observed renderer listener is provenance for
-  // that source registration, not another registration at the same callsite.
   observedRendererListener: boolean;
   readonly invocations: Set<string>;
-  // Call chains of substituted findings, by value and then by final call.
-  // Chains can only share a suffix when they end in the same call.
   readonly reached: Map<string, Map<string, ReachedChain[]>>;
 }
 
-/** One substituted finding's call chain and the slot holding its record. */
 interface ReachedChain {
   calls: readonly string[];
   readonly slot: number;
 }
 
-const ipcInvocationKey = (location: unknown): string =>
-  String(JSON.stringify(location));
+const ipcInvocationKey = (
+  location: ElectronIpcFinding["invocation_location"],
+): string =>
+  location === undefined ? "undefined" : javascriptSourceRangeKey(location);
 
-/** A finding's facts apart from which entry invoked it. */
 const ipcValueKey = (value: ElectronIpcFinding): string =>
   JSON.stringify({ ...value, invocation_location: undefined });
 
-/**
- * Whether two call chains end in the same calls, so one entry traced the same
- * physical call sequence with less enclosing context than the other.
- */
 const sharesCallSuffix = (
   left: readonly string[],
   right: readonly string[],
@@ -94,13 +115,6 @@ const sharesCallSuffix = (
   return shorter.every((call, index) => longer[offset + index] === call);
 };
 
-/**
- * How an identical finding was already reached through the same trailing
- * calls. A path with as much or more enclosing context makes this one a
- * repeat. A shorter path is a nested entry this path invokes, so this path's
- * fuller invocation supersedes its record, while other outer calls through the
- * same sequence stay distinct invocations.
- */
 const priorPath = (
   facts: IpcEndpointFacts,
   value: string,
@@ -108,7 +122,6 @@ const priorPath = (
 ): { readonly repeated: boolean; readonly shorter?: ReachedChain } => {
   const byLast = facts.reached.get(value);
   if (byLast === undefined) return { repeated: false };
-  // An empty chain is a suffix of every chain.
   const candidates =
     calls.length === 0
       ? [...byLast.values()].flat()
@@ -124,15 +137,18 @@ const priorPath = (
     : { repeated: false, shorter };
 };
 
-/** One physical IPC operation, independent of how its channel was resolved. */
-const ipcSiteKey = (value: ElectronIpcFinding): string =>
-  JSON.stringify([value.side, value.operation, value.location]);
+const ipcSiteKey = (
+  value: Pick<ElectronIpcFinding, "side" | "operation" | "location">,
+): string =>
+  JSON.stringify([
+    value.side,
+    value.operation,
+    javascriptSourceRangeKey(value.location),
+  ]);
 
 const indexIpcFinding = (
   index: Map<string, IpcEndpointFacts>,
   value: ElectronIpcFinding,
-  // A substitution that resolves a directly observed operation inherits its
-  // observation, so later paths to that operation stay duplicates.
   observed = value.resolution_basis === undefined,
   reached?: ReachedChain,
 ): void => {
@@ -158,45 +174,33 @@ const indexIpcFinding = (
       facts.reached.get(valueKey) ?? new Map<string, ReachedChain[]>();
     facts.reached.set(valueKey, byLast);
     const last = reached.calls.at(-1) ?? "";
-    const chains = byLast.get(last);
-    if (chains === undefined) byLast.set(last, [reached]);
-    else chains.push(reached);
+    appendToMapList(byLast, last, reached);
   }
 };
 
-/** Substituted contextBridge exposures at one exposure call site. */
 interface BridgeSite {
   readonly offset: number;
-  /** Source of the world id argument, shared by every invocation. */
   readonly worldExpression: string;
-  /** One exposure per world and key, the identity direct syntax uses. */
   readonly exposures: Map<string, BridgeExposure>;
-  /**
-   * A traced invocation reached this site without an unconditional literal
-   * key and API, so the site's syntax observation still stands for it.
-   */
   unresolved: boolean;
 }
 
-/** One exposure and the distinct invocation facts merged into it. */
 interface BridgeExposure {
   value: ElectronContextBridgeFinding;
   readonly contributions: Set<string>;
 }
 
 const bridgeExposureKey = (value: ElectronContextBridgeFinding): string =>
-  JSON.stringify([value.world, value.api_key, value.api_key_expression]);
+  JSON.stringify([
+    value.world,
+    value.api_key,
+    value.api_key_expression,
+    value.loader_authority ?? "proven",
+  ]);
 
 const bridgeContributionKey = (value: ElectronContextBridgeFinding): string =>
   JSON.stringify([value.world_id, value.members, value.unknown_members]);
 
-/**
- * Exposures of one key at one site from several invocations, or from an
- * invocation and the site's own syntax, describe one API whose object and
- * world are any of theirs: members of every alternative, and the unknown
- * members of the least resolved one, which also absorbs an alternative that
- * restates another's unresolved source.
- */
 const mergeBridgeExposures = (
   left: ElectronContextBridgeFinding,
   right: ElectronContextBridgeFinding,
@@ -207,15 +211,13 @@ const mergeBridgeExposures = (
     JSON.stringify(left.world_id) === JSON.stringify(right.world_id)
       ? left.world_id
       : { status: "dynamic", value: null, expression: worldExpression },
-  members: [...new Set([...left.members, ...right.members])].sort(
-    compareUnicodeCodePoints,
-  ),
+  members: uniqueSorted([...left.members, ...right.members]),
   unknown_members: Math.max(left.unknown_members, right.unknown_members),
 });
 
 interface PathContext {
+  readonly loader_authority?: "candidate";
   readonly entryNode: t.Node;
-  /** Source ranges of the local calls this path made since its entry. */
   readonly calls: string[];
   readonly entry: string;
   readonly entryPath?: readonly string[];
@@ -226,18 +228,27 @@ interface PathContext {
   readonly active: ReadonlySet<t.Function>;
 }
 
-/** Substitutes inert wrapper syntax; every emitted path remains a candidate. */
-export const collectElectronWrappedCallPaths = (
+export function* collectElectronWrappedCallPathsSteps(
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
   source: string,
   accumulator: JavaScriptAnalysisAccumulator,
   identity: JavaScriptElectronIdentity,
-): readonly ElectronCallPath[] => {
-  // Bounds repeated interprocedural expansion independently of bundle bytes.
-  // Exhaustion is reported as unknown coverage, never as a negative finding.
-  let remainingVisits = 1_000_000;
-  const resolver = new JavaScriptSymbolicBindings(state, program, identity);
+  indexMemberMutationFactsSteps: () => Generator<void, void>,
+): Generator<void, readonly ElectronCallPath[]> {
+  let remainingVisits = state.precision.wrapper_visits;
+  let unknownFindings = 0;
+  const prefixes = new ElectronCallPathBlockPrefixes(
+    () => --remainingVisits >= 0,
+    state.parentsByNode,
+  );
+  const resolver = new JavaScriptSymbolicBindings(
+    state,
+    program,
+    identity,
+    () => false,
+  );
+  yield* resolver.prepareSteps();
   const paths: ElectronCallPath[] = [];
   const seen = new Set<string>();
   const unconditionalRegistrations = new Set<string>();
@@ -281,29 +292,107 @@ export const collectElectronWrappedCallPaths = (
       ],
     };
   };
+  /** A case can be reached by its own selection or by fallthrough from an earlier case. */
+  const switchCaseContext = (
+    node: t.SwitchStatement,
+    index: number,
+    context: PathContext,
+  ): PathContext => {
+    const text = (part: t.Node): string | undefined =>
+      part.start == null || part.end == null || part.end - part.start > 512
+        ? undefined
+        : source.slice(part.start, part.end);
+    const discriminant = text(node.discriminant);
+    if (discriminant === undefined) {
+      unknownFindings += 1;
+      return context;
+    }
+    const choices: string[] = [];
+    let expressionBytes = 0;
+    let defaultBefore = false;
+    const compare = (test: t.Expression, operator: "===" | "!==") => {
+      if (
+        !t.isBigIntLiteral(test) &&
+        !t.isNumericLiteral(test) &&
+        !readExactJavaScriptLiteral(test).found
+      )
+        return undefined;
+      const label = text(test);
+      return label === undefined
+        ? undefined
+        : `(${discriminant}) ${operator} (${label})`;
+    };
+    const append = (output: string[], item: string): boolean => {
+      expressionBytes += item.length + 6;
+      if (expressionBytes > 512) return false;
+      output.push(item);
+      return true;
+    };
+    let fallthrough = false;
+    for (let i = 0; i <= index; i += 1) {
+      if (--remainingVisits < 0) return context;
+      const branch = node.cases[i];
+      if (!branch) continue;
+      if (i < index && branch.consequent.length > 0) fallthrough = true;
+      if (branch.test == null) {
+        defaultBefore = true;
+        continue;
+      }
+      const match = compare(branch.test, "===");
+      if (match === undefined || !append(choices, match)) {
+        unknownFindings += 1;
+        return context;
+      }
+    }
+    if (defaultBefore) {
+      const unmatched: string[] = [];
+      for (const branch of node.cases) {
+        if (--remainingVisits < 0) return context;
+        if (branch.test == null) continue;
+        const mismatch = compare(branch.test, "!==");
+        if (mismatch === undefined || !append(unmatched, mismatch)) {
+          unknownFindings += 1;
+          return context;
+        }
+      }
+      choices.push(unmatched.length === 0 ? "true" : unmatched.join(" && "));
+    }
+    if (fallthrough) unknownFindings += 1;
+    const expression = choices.map((choice) => `(${choice})`).join(" || ");
+    if (expression.length > 512) {
+      unknownFindings += 1;
+      return context;
+    }
+    if (expression === "") return context;
+    return {
+      ...context,
+      conditions: [
+        ...context.conditions,
+        { expression, location: range(node) },
+      ],
+    };
+  };
   const sequentialFallthrough = (
-    statement: t.Statement,
+    fact: ElectronStatementFallthrough | null,
     env: SymbolicEnvironment,
     context: PathContext,
   ): { readonly continues: boolean; readonly context: PathContext } => {
-    if (symbolicDefiniteExit(statement)) return { continues: false, context };
-    if (!t.isIfStatement(statement)) return { continues: true, context };
-    const truth = symbolicTruth(resolver.evaluate(statement.test, env));
+    if (fact === null) return { continues: true, context };
+    if (fact.kind === "exit") return { continues: false, context };
+    const truth = symbolicTruth(resolver.evaluate(fact.test, env));
     if (truth !== undefined)
-      return symbolicDefiniteExit(
-        truth ? statement.consequent : statement.alternate,
-      )
+      return (truth ? fact.consequentExits : fact.alternateExits)
         ? { continues: false, context }
         : { continues: true, context };
-    if (symbolicDefiniteExit(statement.consequent))
+    if (fact.consequentExits)
       return {
         continues: true,
-        context: condition(context, statement.test, false),
+        context: condition(context, fact.test, false),
       };
-    if (symbolicDefiniteExit(statement.alternate))
+    if (fact.alternateExits)
       return {
         continues: true,
-        context: condition(context, statement.test),
+        context: condition(context, fact.test),
       };
     return { continues: true, context };
   };
@@ -312,21 +401,114 @@ export const collectElectronWrappedCallPaths = (
     value: SymbolicValue,
   ): PathContext | null => {
     if (value.conditionUnresolved) {
-      accumulator.unknownFindings += 1;
+      unknownFindings += 1;
       return null;
     }
+    const authorityContext =
+      value.kind === "external" && value.loaderAuthority === "candidate"
+        ? { ...context, loader_authority: "candidate" as const }
+        : context;
     return (
       value.conditions?.reduce(
         (current, branch) => condition(current, branch.node, branch.positive),
-        context,
-      ) ?? context
+        authorityContext,
+      ) ?? authorityContext
     );
   };
-  // Duplicate checks consult only facts at the same endpoint and call site.
-  // Scanning every prior fact made bundles with many registrations quadratic.
   let ipcByEndpoint: Map<string, IpcEndpointFacts> | undefined;
-  // Direct operations whose channel the syntax pass left unresolved, by site.
   let unresolvedIpcSites: Map<string, number> | undefined;
+  const literalInvocationSites = new Map<
+    string,
+    {
+      readonly node: t.Node;
+      readonly calls: Set<string>;
+      readonly guardedChannels: Set<string>;
+    }
+  >();
+  const openInvocationSites = new Set<string>();
+  let directCalls:
+    | Map<JavaScriptSemanticBindingState, t.CallExpression[] | null>
+    | undefined;
+  const directCallsTo = (
+    binding: JavaScriptSemanticBindingState,
+  ): readonly t.CallExpression[] | null => {
+    if (directCalls === undefined) {
+      const references = new Map<
+        JavaScriptSemanticBindingState,
+        t.CallExpression[] | null
+      >();
+      traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
+        enter: (node, parent, readAncestors) => {
+          if (
+            !t.isIdentifier(node) ||
+            parent === null ||
+            semanticIdentifierRole(node, parent, readAncestors) === null
+          )
+            return;
+          const referenced = resolveSemanticBindingState(
+            state,
+            node,
+            node.name,
+          );
+          if (referenced === undefined) return;
+          const calls = references.get(referenced);
+          if (calls === null) return;
+          if (!t.isCallExpression(parent) || parent.callee !== node)
+            references.set(referenced, null);
+          else if (calls === undefined) references.set(referenced, [parent]);
+          else calls.push(parent);
+        },
+      });
+      directCalls = references;
+    }
+    return directCalls.get(binding) ?? [];
+  };
+  const tracedInvocationsOnly = (
+    node: t.Node,
+    traced: ReadonlySet<string>,
+    active: ReadonlySet<t.Node> = new Set(),
+  ): boolean => {
+    let fn = state.parentsByNode.get(node);
+    while (fn !== undefined && !t.isFunction(fn))
+      fn = state.parentsByNode.get(fn);
+    if (fn === undefined) return true;
+    if (active.has(fn)) return false;
+    const declarator = state.parentsByNode.get(fn);
+    const declaration = t.isFunctionDeclaration(fn)
+      ? fn
+      : t.isVariableDeclarator(declarator) && declarator.init === fn
+        ? state.parentsByNode.get(declarator)
+        : undefined;
+    const owner =
+      declaration === undefined
+        ? undefined
+        : state.parentsByNode.get(declaration);
+    if (
+      declaration === undefined ||
+      t.isExportNamedDeclaration(owner) ||
+      t.isExportDefaultDeclaration(owner)
+    )
+      return false;
+    const id = t.isFunctionDeclaration(fn)
+      ? fn.id
+      : t.isVariableDeclarator(declarator) && t.isIdentifier(declarator.id)
+        ? declarator.id
+        : undefined;
+    const binding =
+      id === undefined || id === null
+        ? undefined
+        : resolveSemanticBindingState(state, id, id.name);
+    const calls = binding === undefined ? null : directCallsTo(binding);
+    return (
+      calls !== null &&
+      calls.length > 0 &&
+      calls.every(
+        (call) =>
+          traced.has(ipcInvocationKey(range(call))) &&
+          tracedInvocationsOnly(call, traced, new Set([...active, fn])),
+      )
+    );
+  };
   const ipcAtEndpoint = (): Map<string, IpcEndpointFacts> => {
     if (ipcByEndpoint !== undefined) return ipcByEndpoint;
     ipcByEndpoint = new Map();
@@ -338,7 +520,6 @@ export const collectElectronWrappedCallPaths = (
     }
     return ipcByEndpoint;
   };
-  /** The literal channel at an IPC site independent of any invocation. */
   const siteDeterminedChannel = (
     node: t.CallExpression | t.OptionalCallExpression,
   ): string | undefined => {
@@ -355,13 +536,6 @@ export const collectElectronWrappedCallPaths = (
       : undefined;
   };
   const activationCaptures = new WeakMap<SymbolicFunction, boolean>();
-  /**
-   * Whether the handler closes over a binding of a function this trace
-   * activated, such as a wrapper parameter or a factory local. Each activation
-   * may bind a different value, so such a closure is not one fact the call
-   * site determines. Bindings of unactivated scopes, such as module or bundle
-   * factory scope, and the handler's own bindings are shared by every trace.
-   */
   const capturesActivationBindings = (
     fn: SymbolicFunction,
     context: PathContext,
@@ -372,12 +546,6 @@ export const collectElectronWrappedCallPaths = (
     if (!traceDependent) activationCaptures.set(fn, captures);
     return captures;
   };
-  /**
-   * Whether an activation was called outside every function except bundle
-   * module factories, such as a factory call in a module-level initializer.
-   * Unless the trace itself makes that call, it ran once per module load and
-   * its bindings are shared by every trace.
-   */
   const calledAtModuleScope = (env: SymbolicEnvironment): boolean => {
     const call = env.point;
     if (call === undefined || call === env.scopeNode) return false;
@@ -416,9 +584,6 @@ export const collectElectronWrappedCallPaths = (
         if (env.point !== undefined && traced(env.point))
           activated.add(env.scopeNode);
       }
-    // Scopes from the handler out to the outermost activated function, and
-    // whether the function owning an arrow handler's inherited context, such
-    // as `this` and `arguments`, lies within them.
     const enclosing: string[] = [];
     let activatedScopes = 0;
     let contextOwnerActivated = false;
@@ -432,7 +597,6 @@ export const collectElectronWrappedCallPaths = (
       if (scopeId !== undefined) enclosing.push(scopeId);
       if (t.isFunction(current) && !t.isArrowFunctionExpression(current))
         contextOwnerFound = true;
-      // An activated arrow inside the owner does not rebind its context.
       if (activated.has(current)) {
         activatedScopes = enclosing.length;
         contextOwnerActivated ||= contextOwnerFound;
@@ -471,10 +635,6 @@ export const collectElectronWrappedCallPaths = (
     });
     return { captures, traceDependent };
   };
-  /**
-   * Whether `this`, `arguments`, `super` or `new.target` at a node belongs to
-   * a function enclosing the handler, as it does through arrow functions.
-   */
   const inheritsFunctionContext = (node: t.Node, handler: t.Function) => {
     for (
       let current = state.parentsByNode.get(node);
@@ -487,12 +647,6 @@ export const collectElectronWrappedCallPaths = (
     }
     return false;
   };
-  /**
-   * Whether a registration's handler at an IPC site is this substituted
-   * handler independent of any invocation: the same function value in the
-   * site's lexical environment that closes over no traced activation's
-   * bindings, or no handler argument at all.
-   */
   const siteDeterminesHandler = (
     node: t.CallExpression | t.OptionalCallExpression,
     fn: SymbolicFunction | undefined,
@@ -515,8 +669,6 @@ export const collectElectronWrappedCallPaths = (
   const hasConditions = (value: SymbolicValue): boolean =>
     symbolicVariants(value).some((variant) => variant.conditions?.length);
   const bridgeSites = new Map<string, BridgeSite>();
-  // Sites whose direct syntax already observed every fact substitution could
-  // recover: a literal key and an object literal without unknown members.
   let completeBridgeSyntax: Set<string> | undefined;
   const bridgeSiteAt = (
     node: t.CallExpression | t.OptionalCallExpression,
@@ -528,7 +680,7 @@ export const collectElectronWrappedCallPaths = (
         value.api_key !== null &&
         value.api_status === "object-literal" &&
         value.unknown_members === 0
-          ? [JSON.stringify(value.location)]
+          ? [javascriptSourceRangeKey(value.location)]
           : [],
       ),
     );
@@ -545,11 +697,6 @@ export const collectElectronWrappedCallPaths = (
     }
     return site;
   };
-  /**
-   * Dotted member paths of one exposed API value, bounded like the direct
-   * syntax inventory. A nested value is enumerated when it resolves to an
-   * unconditional object; other values remain leaf members, as in syntax.
-   */
   const bridgeMemberInventory = (
     object: SymbolicValue,
   ): { readonly members: readonly string[]; readonly unknown: number } => {
@@ -597,9 +744,9 @@ export const collectElectronWrappedCallPaths = (
     readonly fn: SymbolicFunction;
   }> {
     if (active.has(value)) return;
-    if (active.size >= 128) {
-      accumulator.unknownFindings += 1;
-      accumulator.electronCallPathLimitReached = true;
+    if (active.size >= state.precision.wrapper_depth) {
+      unknownFindings += 1;
+      (accumulator.electronCallPathLimits ??= new Set()).add("wrapper_depth");
       return;
     }
     const nested = new Set(active);
@@ -661,6 +808,9 @@ export const collectElectronWrappedCallPaths = (
   ): void => {
     if (context.entryKind === null) return;
     const path: ElectronCallPath = {
+      ...(context.loader_authority === "candidate"
+        ? { loader_authority: "candidate" as const }
+        : {}),
       entry_kind: context.entryKind,
       entry: context.entry,
       ...(context.entryKind !== "bridge-member" ||
@@ -688,7 +838,7 @@ export const collectElectronWrappedCallPaths = (
     const body = resolver.callBody(fn);
     if (body === undefined || context.active.has(fn.node)) return;
     if (fn.conditionUnresolved === true) {
-      accumulator.unknownFindings += 1;
+      unknownFindings += 1;
       return;
     }
     const name =
@@ -719,24 +869,36 @@ export const collectElectronWrappedCallPaths = (
     context: PathContext,
     endpoint: string,
     guardedDispatch: boolean,
+    handlerNode = node.arguments[1],
   ): void => {
+    const location = range(node);
+    const invocationSite =
+      context.calls.length > 0
+        ? ipcSiteKey({ ...descriptor, location })
+        : undefined;
+    const open = (): void => {
+      if (invocationSite !== undefined) openInvocationSites.add(invocationSite);
+    };
     const first = args[0];
     if (first?.kind !== "literal" || typeof first.value !== "string") {
-      accumulator.unknownFindings += 1;
-      return;
+      unknownFindings += 1;
+      return open();
     }
     const channelContext = metadataContext(context, first);
-    if (!channelContext) return;
+    if (!channelContext) return open();
     const handlerValue = args[1] ?? symbolicUnknown("missing handler");
     const handlerContext = metadataContext(channelContext, handlerValue);
-    if (!handlerContext) return;
+    if (!handlerContext) return open();
     const channel = first.value;
-    const location = range(node);
     const invocationLocation =
-      JSON.stringify(range(context.entryNode)) === JSON.stringify(location)
+      javascriptSourceRangeKey(range(context.entryNode)) ===
+      javascriptSourceRangeKey(location)
         ? undefined
         : range(context.entryNode);
     const findingContext = {
+      ...(context.loader_authority === "candidate"
+        ? { loader_authority: "candidate" as const }
+        : {}),
       module_key: null,
       location,
       ...(invocationLocation === undefined
@@ -750,7 +912,6 @@ export const collectElectronWrappedCallPaths = (
       handlers.length === 1 && handlers[0]?.kind === "function"
         ? handlers[0]
         : undefined;
-    const handlerNode = node.arguments[1];
     const finding: ElectronIpcFinding =
       descriptor.mode === "send" || descriptor.mode === "invoke"
         ? {
@@ -787,10 +948,6 @@ export const collectElectronWrappedCallPaths = (
                 handler_location: null,
                 ...findingContext,
               };
-    // A fully observed transmission stays one source fact when its callback is
-    // traced. Registrations retain invocation identity because handlers compete.
-    // An entry nested in another entry's calls traces the same physical call
-    // sequence; an identical finding from it adds no invocation.
     const perInvocationHandler =
       fn !== undefined && capturesActivationBindings(fn, context);
     const recorded = ipcAtEndpoint().get(ipcEndpointKey(finding));
@@ -798,8 +955,6 @@ export const collectElectronWrappedCallPaths = (
       ...finding,
       resolution_basis: "wrapper-substitution",
     });
-    // A closure over this invocation's bindings is its own handler, even when
-    // another entry already traced the same calls.
     const prior =
       recorded === undefined || perInvocationHandler
         ? undefined
@@ -813,8 +968,6 @@ export const collectElectronWrappedCallPaths = (
         prior?.repeated === true);
     const findingGuarded =
       context.conditions.length > 0 || hasConditions(first) || guardedDispatch;
-    // Registry facts do not establish every bridge entry's reachability. Only
-    // this exact entry and provenance trace can discharge its guarded copy.
     const registrationKey =
       descriptor.side === "main"
         ? JSON.stringify([
@@ -830,6 +983,19 @@ export const collectElectronWrappedCallPaths = (
         : undefined;
     if (!findingGuarded && registrationKey !== undefined)
       unconditionalRegistrations.add(registrationKey);
+    const guardedOnly =
+      findingGuarded &&
+      (registrationKey === undefined ||
+        !unconditionalRegistrations.has(registrationKey));
+    if (invocationSite !== undefined) {
+      let traced = literalInvocationSites.get(invocationSite);
+      if (traced === undefined) {
+        traced = { node, calls: new Set(), guardedChannels: new Set() };
+        literalInvocationSites.set(invocationSite, traced);
+      }
+      for (const call of context.calls) traced.calls.add(call);
+      if (guardedOnly) traced.guardedChannels.add(channel);
+    }
     if (!duplicate && !findingGuarded) {
       const value: ElectronIpcFinding = {
         ...finding,
@@ -837,17 +1003,10 @@ export const collectElectronWrappedCallPaths = (
       };
       const shorter = prior?.shorter;
       if (shorter !== undefined && recorded !== undefined) {
-        // This path invokes the sequence a nested entry traced alone, so its
-        // fuller invocation takes over that record instead of adding another.
         accumulator.ipc[shorter.slot] = { offset: node.start ?? -1, value };
         shorter.calls = context.calls;
         recorded.invocations.add(ipcInvocationKey(invocationLocation));
       } else {
-        // A finding the site itself determines, such as one whose channel is a
-        // local constant, is the same physical operation the syntax pass left
-        // unresolved, so it resolves that observation. A channel or handler from
-        // an invocation argument is one candidate; other callers may pass
-        // values this pass never sees.
         const site = ipcSiteKey(value);
         const observed = unresolvedIpcSites?.get(site);
         const unresolved =
@@ -864,7 +1023,6 @@ export const collectElectronWrappedCallPaths = (
         else {
           accumulator.ipc[unresolved] = { offset: node.start ?? -1, value };
           unresolvedIpcSites?.delete(site);
-          // The syntax pass counted this channel as unknown; it is now known.
           accumulator.unknownFindings = Math.max(
             0,
             accumulator.unknownFindings - 1,
@@ -874,21 +1032,11 @@ export const collectElectronWrappedCallPaths = (
           ipcAtEndpoint(),
           value,
           unresolved !== undefined,
-          // Its call chain can never deduplicate a later path.
           perInvocationHandler ? undefined : { calls: context.calls, slot },
         );
-        if (descriptor.mode !== "send" && descriptor.mode !== "invoke" && !fn)
-          accumulator.unknownFindings += 1;
       }
-    } else if (
-      findingGuarded &&
-      (registrationKey === undefined ||
-        !unconditionalRegistrations.has(registrationKey))
-    ) {
-      accumulator.unknownFindings += 1;
-      // A guarded registration is a path candidate even when its callback has
-      // no observable body. Keep its predicate instead of promoting it to an
-      // unconditional IPC fact or dropping the registration entirely.
+    } else if (guardedOnly) {
+      unknownFindings += 1;
       if (descriptor.side === "main")
         emit(
           {
@@ -939,10 +1087,11 @@ export const collectElectronWrappedCallPaths = (
       exposure.worldIdIndex === null
         ? undefined
         : argumentNode(node.arguments[exposure.worldIdIndex]);
-    // Absent when complete direct syntax leaves substitution nothing to add.
-    const site = bridgeSiteAt(node, JSON.stringify(location), worldNode);
-    // The site evaluated in its own scope is not an invocation; a traced call
-    // that leaves this exposure unresolved keeps the syntax observation.
+    const site = bridgeSiteAt(
+      node,
+      javascriptSourceRangeKey(location),
+      worldNode,
+    );
     const unresolved = (): void => {
       if (site !== undefined && context.calls.length > 0)
         site.unresolved = true;
@@ -960,16 +1109,14 @@ export const collectElectronWrappedCallPaths = (
       worldValue === null
         ? null
         : electronStaticSymbolicValue(worldValue, worldNode);
-    if (worldId?.status === "dynamic") accumulator.unknownFindings += 1;
+    if (worldId?.status === "dynamic") unknownFindings += 1;
     if (key?.kind !== "literal" || typeof key.value !== "string" || !object) {
-      accumulator.unknownFindings += 1;
+      unknownFindings += 1;
       return unresolved();
     }
     const keyContext = metadataContext(worldContext, key);
     if (!keyContext || !metadataContext(keyContext, object))
       return unresolved();
-    // This report shape has no predicate field, so a guarded world or object
-    // cannot be recorded as an unconditional exposure fact.
     const guardedWorld = worldValue !== null && hasConditions(worldValue);
     const guardedKey = hasConditions(key);
     const guardedObject = hasConditions(object);
@@ -980,13 +1127,14 @@ export const collectElectronWrappedCallPaths = (
       guardedObject ||
       guardedDispatch;
     if (guarded) {
-      accumulator.unknownFindings += 1;
+      unknownFindings += 1;
       unresolved();
     } else if (site !== undefined) {
-      // Each invocation binds its own key and object, so one helper's exposure
-      // call contributes a separate API per key it is invoked with.
       const inventory = bridgeMemberInventory(object);
       const finding: ElectronContextBridgeFinding = {
+        ...(context.loader_authority === "candidate"
+          ? { loader_authority: "candidate" as const }
+          : {}),
         world: exposure.world,
         world_id: worldId,
         api_key: key.value,
@@ -1018,7 +1166,7 @@ export const collectElectronWrappedCallPaths = (
           prior.value.world_id?.status === "literal" &&
           worldId?.status === "literal"
         )
-          accumulator.unknownFindings += 1;
+          unknownFindings += 1;
         prior.value = merged;
       }
     }
@@ -1054,6 +1202,27 @@ export const collectElectronWrappedCallPaths = (
   ): void => {
     const value = evaluatedCallee ?? resolver.evaluate(node.callee, env);
     const args = resolver.arguments(node, env);
+    if (value.kind === "unknown" && context.calls.length > 0) {
+      const bound = identity.boundCallable(node.callee);
+      const descriptor = ipcDescriptor(bound?.path);
+      if (bound !== undefined && descriptor !== undefined) {
+        const prefix = bound.arguments.map((argument) =>
+          t.isExpression(argument)
+            ? resolver.evaluate(argument, env)
+            : symbolicUnknown("bound argument"),
+        );
+        ipc(
+          node,
+          descriptor,
+          [...prefix, ...args],
+          context,
+          ["electron", ...bound.path].join("."),
+          false,
+          [...bound.arguments, ...node.arguments][1],
+        );
+        return;
+      }
+    }
     for (const callee of symbolicVariants(value)) {
       const branchContext = metadataContext(context, callee);
       if (!branchContext) continue;
@@ -1101,12 +1270,6 @@ export const collectElectronWrappedCallPaths = (
       }
     }
   };
-  /**
-   * Replace each site's syntax observation with the exposures its invocations
-   * resolved. One a traced invocation left unresolved still stands for that
-   * invocation; when it names a resolved key, it is that exposure's
-   * unresolved alternative.
-   */
   function recordBridgeExposures(): void {
     if (bridgeSites.size === 0) return;
     const sites = new Map(bridgeSites);
@@ -1116,7 +1279,7 @@ export const collectElectronWrappedCallPaths = (
         value,
       }));
     const findings = accumulator.contextBridgeApis.flatMap((entry) => {
-      const siteKey = JSON.stringify(entry.value.location);
+      const siteKey = javascriptSourceRangeKey(entry.value.location);
       const site = sites.get(siteKey);
       if (site === undefined) return [entry];
       sites.delete(siteKey);
@@ -1131,7 +1294,6 @@ export const collectElectronWrappedCallPaths = (
       );
       return resolved(site);
     });
-    // Exposures direct syntax did not identify follow in source order.
     for (const site of [...sites.values()].sort((a, b) => a.offset - b.offset))
       for (const finding of resolved(site)) findings.push(finding);
     accumulator.contextBridgeApis.length = 0;
@@ -1148,7 +1310,12 @@ export const collectElectronWrappedCallPaths = (
       let next = context;
       for (const statement of node.body) {
         walk(statement, env, next);
-        const fallthrough = sequentialFallthrough(statement, env, next);
+        if (remainingVisits < 0) return;
+        const fallthrough = sequentialFallthrough(
+          prefixes.statement(statement, node) ?? null,
+          env,
+          next,
+        );
         if (!fallthrough.continues) break;
         next = fallthrough.context;
       }
@@ -1190,79 +1357,194 @@ export const collectElectronWrappedCallPaths = (
       );
       return;
     }
+    if (t.isSwitchStatement(node)) {
+      walk(node.discriminant, env, context);
+      for (let index = 0; index < node.cases.length; index += 1) {
+        if (remainingVisits < 0) return;
+        const branch = node.cases[index]!;
+        if (branch.test) walk(branch.test, env, context);
+        if (remainingVisits < 0) return;
+        let branchContext = switchCaseContext(node, index, context);
+        for (const statement of branch.consequent) {
+          if (remainingVisits < 0) return;
+          walk(statement, env, branchContext);
+          const fallthrough = sequentialFallthrough(
+            prefixes.statement(statement, branch) ?? null,
+            env,
+            branchContext,
+          );
+          if (!fallthrough.continues) break;
+          branchContext = fallthrough.context;
+        }
+      }
+      return;
+    }
     if (t.isCallExpression(node) || t.isOptionalCallExpression(node))
       call(node, env, context);
-    for (const child of childNodes(node)) walk(child, env, context);
+    for (const child of childNodes(node)) {
+      if (remainingVisits < 0) return;
+      walk(child, env, context);
+    }
   }
-  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
-    enter: (node) => {
-      if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
-        return;
-      const isolatedSeed = t.isStringLiteral(node.arguments[0])
-        ? undefined
-        : isolatedBridgeCall(node);
-      if (!t.isStringLiteral(node.arguments[0]) && isolatedSeed === undefined)
-        return;
-      const env = isolatedSeed?.env ?? resolver.environmentAt(node);
-      let context: PathContext = {
-        entryNode: node,
-        calls: [],
-        entry: "",
-        entryKind: null,
-        channel: null,
-        steps: [],
-        conditions: [],
-        active: new Set(),
-      };
-      for (
-        let child: t.Node = node, parent = state.parentsByNode.get(child);
-        parent && !t.isFunction(parent);
-        child = parent, parent = state.parentsByNode.get(child)
+  let prefixVisits = 0;
+  function* seed(
+    node: t.CallExpression | t.OptionalCallExpression,
+  ): Generator<void, void> {
+    if (remainingVisits < 0) return;
+    const literalSeed = exactStringArgument(node);
+    const isolatedSeed = literalSeed ? undefined : isolatedBridgeCall(node);
+    if (!literalSeed && isolatedSeed === undefined) return;
+    const env = isolatedSeed?.env ?? resolver.environmentAt(node);
+    let context: PathContext = {
+      entryNode: node,
+      calls: [],
+      entry: "",
+      entryKind: null,
+      channel: null,
+      steps: [],
+      conditions: [],
+      active: new Set(),
+    };
+    for (
+      let child: t.Node = node, parent = state.parentsByNode.get(child);
+      parent && !t.isFunction(parent);
+      child = parent, parent = state.parentsByNode.get(child)
+    ) {
+      if (--remainingVisits < 0) return;
+      if (++prefixVisits % 1024 === 0) yield;
+      if (t.isIfStatement(parent) || t.isConditionalExpression(parent)) {
+        if (child === parent.test) continue;
+        const truth = symbolicTruth(resolver.evaluate(parent.test, env));
+        const positive = child === parent.consequent;
+        if (truth !== undefined && truth !== positive) return;
+        if (truth === undefined)
+          context = condition(context, parent.test, positive);
+      } else if (t.isSwitchCase(parent) && child !== parent.test) {
+        const owner = state.parentsByNode.get(parent);
+        if (owner && t.isSwitchStatement(owner)) {
+          let index = 0;
+          while (index < owner.cases.length && owner.cases[index] !== parent) {
+            if (--remainingVisits < 0) return;
+            index += 1;
+          }
+          if (index < owner.cases.length)
+            context = switchCaseContext(owner, index, context);
+          else unknownFindings += 1;
+        } else unknownFindings += 1;
+      } else if (t.isLogicalExpression(parent) && child === parent.right) {
+        const right = symbolicLogicalRight(
+          parent.operator,
+          resolver.evaluate(parent.left, env),
+        );
+        if (right === false) return;
+        if (right === undefined)
+          context = condition(
+            context,
+            parent.left,
+            parent.operator === "??" ? "nullish" : parent.operator === "&&",
+          );
+      }
+      if (
+        t.isBlockStatement(parent) ||
+        (t.isSwitchCase(parent) && child !== parent.test)
       ) {
-        if (t.isIfStatement(parent) || t.isConditionalExpression(parent)) {
-          if (child === parent.test) continue;
-          const truth = symbolicTruth(resolver.evaluate(parent.test, env));
-          const positive = child === parent.consequent;
-          if (truth !== undefined && truth !== positive) return;
-          if (truth === undefined)
-            context = condition(context, parent.test, positive);
-        } else if (t.isLogicalExpression(parent) && child === parent.right) {
-          const right = symbolicLogicalRight(
-            parent.operator,
-            resolver.evaluate(parent.left, env),
-          );
-          if (right === false) return;
-          if (right === undefined)
-            context = condition(
-              context,
-              parent.left,
-              parent.operator === "??" ? "nullish" : parent.operator === "&&",
-            );
-        } else if (t.isBlockStatement(parent)) {
-          const index = parent.body.findIndex(
-            (statement) => statement === child,
-          );
-          if (index >= 0) {
-            for (const statement of parent.body.slice(0, index)) {
-              const fallthrough = sequentialFallthrough(
-                statement,
-                env,
-                context,
-              );
-              if (!fallthrough.continues) return;
-              context = fallthrough.context;
-            }
+        const prefix = yield* prefixes.before(parent, child);
+        if (remainingVisits < 0) return;
+        if (prefix !== undefined) {
+          for (const entry of prefix.entries) {
+            if (entry.position >= prefix.before) break;
+            if (--remainingVisits < 0) return;
+            if (++prefixVisits % 1024 === 0) yield;
+            const fallthrough = sequentialFallthrough(entry.fact, env, context);
+            if (!fallthrough.continues) return;
+            context = fallthrough.context;
           }
         }
       }
-      call(node, env, context, isolatedSeed?.callee);
+    }
+    call(node, env, context, isolatedSeed?.callee);
+  }
+  const seeds: (t.CallExpression | t.OptionalCallExpression)[] = [];
+  const traversal = traverseJavaScriptValueAstSteps(
+    program,
+    state.erasedSyntaxNodes,
+    {
+      enter: (node) => {
+        if (t.isCallExpression(node) || t.isOptionalCallExpression(node))
+          seeds.push(node);
+      },
     },
-  });
+  );
+  try {
+    for (;;) {
+      const batch = traversal.next();
+      for (const node of seeds) {
+        for (;;) {
+          const priorUnknownFindings = unknownFindings;
+          resolver.memberMutationFactsRequired = false;
+          yield* seed(node);
+          if (!resolver.memberMutationFactsRequired) break;
+          unknownFindings = priorUnknownFindings;
+          yield* indexMemberMutationFactsSteps();
+          resolver.memberMutationFactsIndexed();
+        }
+        if (remainingVisits < 0) break;
+      }
+      seeds.length = 0;
+      if (batch.done || remainingVisits < 0) break;
+      yield;
+    }
+  } finally {
+    traversal.return();
+  }
   recordBridgeExposures();
   if (remainingVisits < 0 || resolver.truncated) {
-    accumulator.unknownFindings += 1;
-    accumulator.electronCallPathLimitReached = true;
-  }
-  if (resolver.unresolved) accumulator.unknownFindings += 1;
+    unknownFindings += 1;
+    const limits = (accumulator.electronCallPathLimits ??= new Set());
+    if (remainingVisits < 0) limits.add("wrapper_visits");
+    for (const limit of resolver.resourceLimits) limits.add(limit);
+  } else
+    for (const [site, index] of unresolvedIpcSites ?? []) {
+      const entry = accumulator.ipc[index];
+      const traced = literalInvocationSites.get(site);
+      if (
+        entry?.value.channel === null &&
+        traced !== undefined &&
+        !openInvocationSites.has(site) &&
+        tracedInvocationsOnly(traced.node, traced.calls)
+      )
+        accumulator.ipc[index] = {
+          ...entry,
+          value: {
+            ...entry.value,
+            invocation_channels: "literal",
+            ...(traced.guardedChannels.size === 0
+              ? {}
+              : {
+                  guarded_invocation_channels: [...traced.guardedChannels].sort(
+                    compareUnicodeCodePoints,
+                  ),
+                }),
+          },
+        };
+    }
+  unknownFindings += accumulator.ipc.filter(
+    ({ value }) =>
+      value.resolution_basis === "wrapper-substitution" &&
+      value.mode !== "send" &&
+      value.mode !== "invoke" &&
+      value.handler_kind !== "inline-function",
+  ).length;
+  if (resolver.unresolved) unknownFindings += 1;
+  if (
+    identity.bindings.size > 0 ||
+    resolver.reachedElectron ||
+    resolver.unresolvedRequire ||
+    resolver.unresolvedLoader ||
+    (accumulator.electronCallPathLimits?.size ?? 0) > 0 ||
+    referencesElectronModule(accumulator.references) ||
+    referencesUnresolvedModule(accumulator.references)
+  )
+    accumulator.unknownFindings += unknownFindings;
   return paths;
-};
+}

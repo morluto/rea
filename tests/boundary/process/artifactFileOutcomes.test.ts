@@ -6,15 +6,17 @@ import { SigrokRecordingProvider } from "../../../src/signals/SigrokRecordingPro
 import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvider.js";
 import { SignalRecordingService } from "../../../src/application/signals/SignalRecordingService.js";
 import { PacketCaptureService } from "../../../src/application/captures/PacketCaptureService.js";
-import { ArtifactReaderFailure } from "../../../src/artifacts/ArtifactReader.js";
-import { withArtifactRegularFile } from "../../../src/artifacts/ArtifactFileOperation.js";
-import { readStableArtifact } from "../../../src/artifacts/readStableArtifact.js";
+import {
+  ArtifactReaderFailure,
+  malformedArtifact,
+} from "../../../src/resources/ArtifactReader.js";
+import { withArtifactRegularFile } from "../../../src/resources/ArtifactFileOperation.js";
+import { readStableArtifact } from "../../../src/resources/readStableArtifact.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real descriptors/owned Node commands; simulated Linux limits, no native tools.
 const fileOutcomeControls = (["signal", "capture"] as const).flatMap((kind) =>
   [
     {
@@ -61,6 +63,25 @@ const fileOutcomeControls = (["signal", "capture"] as const).flatMap((kind) =>
 
 type FileOutcomeControl = (typeof fileOutcomeControls)[number];
 
+const physicalFailure = (failure: FileOutcomeControl["failure"]): Error =>
+  failure === "denied"
+    ? Object.assign(new Error("controlled read denial"), { code: "EACCES" })
+    : failure === "format"
+      ? malformedArtifact("fixture", "controlled physical file failure")
+      : failure === "limit"
+        ? new ArtifactReaderFailure(
+            "limit",
+            "controlled physical file failure",
+            {
+              boundary: "file-size",
+            },
+          )
+        : new ArtifactReaderFailure(
+            "integrity",
+            "controlled physical file failure",
+            { integrityCheck: "container-identity" },
+          );
+
 const createFileOutcomeFixture = async ({
   kind,
   stage,
@@ -74,24 +95,25 @@ const createFileOutcomeFixture = async ({
   if (limiter !== command)
     await writeFile(limiter, "resource limiter", { mode: 0o700 });
   await writeFile(inputPath, "authored recording");
+  const version =
+    kind === "signal"
+      ? "sigrok-cli 0.7.2\nlibsigrokdecode 0.5.3"
+      : "TShark (Wireshark) 4.6.9 (fixture)";
+  const output = kind === "signal" ? "annotation" : "[]";
+  const limiterVersion = `${basename(limiter)} from util-linux 2.39.3`;
   await writeFile(
     command,
-    kind === "signal"
-      ? "if(process.argv.includes('--version')) console.log('sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3'); else console.log('annotation');"
-      : "if(process.argv.includes('--version')) console.log('TShark (Wireshark) 4.6.9 (fixture)'); else console.log('[]');",
+    `
+      const args = process.argv.slice(2);
+      if (!args.includes("--")) {
+        console.log(args.includes("--help") ? " --as --fsize --cpu --core" : ${JSON.stringify(limiterVersion)});
+      } else {
+        console.log(args.includes("--version") ? ${JSON.stringify(version)} : ${JSON.stringify(output)});
+      }
+    `,
     { mode: 0o700 },
   );
-  const physical =
-    failure === "denied"
-      ? Object.assign(new Error("controlled read denial"), { code: "EACCES" })
-      : new ArtifactReaderFailure(
-          failure === "format"
-            ? "format"
-            : failure === "limit"
-              ? "limit"
-              : "integrity",
-          "controlled physical file failure",
-        );
+  const physical = physicalFailure(failure);
   const selectedPath =
     resource === "limiter"
       ? limiter
@@ -154,17 +176,22 @@ const createFileOutcomeFixture = async ({
       const scope = args[4];
       if (scope === undefined)
         throw new Error("Expected retained artifact scope");
-      return withArtifactRegularFile(args[0], scope, args[2], async (file) => {
-        handle = file;
-        const close = file.close.bind(file);
-        file.close = async () => {
-          // A later abort must not replace the already observed physical failure.
-          caller.abort(cancellationReason);
-          if (!allowed) throw new Error("controlled descriptor close failure");
-          await close();
-        };
-        throw physical;
-      });
+      return withArtifactRegularFile(
+        args[0],
+        scope,
+        args[2],
+        async ({ handle: file }) => {
+          handle = file;
+          const close = file.close.bind(file);
+          file.close = async () => {
+            caller.abort(cancellationReason);
+            if (!allowed)
+              throw new Error("controlled descriptor close failure");
+            await close();
+          };
+          throw physical;
+        },
+      );
     },
     async (limits) => ({ ...limits, file_bytes: 1048576 }),
   );
@@ -264,7 +291,7 @@ it.each(fileOutcomeControls)(
         });
         expect(result.error).toMatchObject({ operation, capturedOutput });
         expect(fixture.caller.signal.reason).toBe(fixture.cancellationReason);
-        expect(fixture.launches).toBe(2);
+        expect(fixture.launches).toBe(4);
         expect(result.error.cleanupResources).toEqual([
           fixture.privateCopyPath,
           fixture.runtimeRoot.path,
@@ -294,7 +321,7 @@ it.each(fileOutcomeControls)(
         });
         expect(result.error).toMatchObject({ operation, capturedOutput });
         expect(fixture.caller.signal.reason).toBe(fixture.cancellationReason);
-        expect(fixture.launches).toBe(1);
+        expect(fixture.launches).toBe(3);
         expect(fixture.commandReads).toBe(2);
         expect(fixture.limiterReads).toBe(2);
         if (fixture.runtimeRoot === undefined)

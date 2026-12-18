@@ -7,6 +7,7 @@ import {
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { moduleResolutionModeForJavaScriptReference } from "./javascriptModuleResolutionMode.js";
 import {
+  bindingsNamed,
   origin,
   topLevelBinding,
 } from "./javascriptSemanticAnalysis.fixture.js";
@@ -196,8 +197,10 @@ describe("TypeScript type-only module links", () => {
       [null, "LocalInterface", "LocalInterface", null],
       [null, "hiddenFunction", "hiddenFunction", null],
     ]);
-    expect(ir.limitations).toContain(
-      "Compiler options are unavailable; inline type-only imports or re-exports may preserve a module side-effect dependency.",
+    expect(ir.limitations).toContainEqual(
+      expect.stringMatching(
+        /compiler options.*unavailable.*type.only.*side.effect/iu,
+      ),
     );
   });
 });
@@ -275,14 +278,19 @@ describe("CommonJS dependency links", () => {
   });
 
   it("keeps bindings and re-exports without extra dependency links", () => {
-    const ir = analyzeJavaScriptSemantics(`
+    const ir = analyzeParsedJavaScriptSemantics(
+      parseJavaScriptSource(
+        `
       const bound = (require("bound") as unknown);
       const { left, right } = require("destructured");
       module.exports = require("forwarded");
       exports = module.exports;
       exports.member = require("member").value;
       exports.first = exports.second = require("chained");
-    `);
+    `,
+        "entry.cts",
+      )!,
+    );
     expect(
       ir.moduleLinks.map(({ kind, specifier, localName, exportedName }) => ({
         kind,
@@ -340,31 +348,81 @@ describe("CommonJS dependency links", () => {
       { specifier: "bound", importedPath: [], resolutionMode: "require" },
     ]);
   });
+});
 
-  it.each([
-    'require("outer", require("inner"));',
-    'const bound = require("outer", require("inner"));',
-    'module.exports = require("outer", require("inner"));',
-  ])("retains a distinct nested call in %s", (source) => {
-    const links = analyzeJavaScriptSemantics(source).moduleLinks;
-    expect(links.map(({ specifier }) => specifier)).toEqual(["outer", "inner"]);
-    expect(links[1]).toMatchObject({
-      kind: "require",
-      importedName: null,
-      localName: null,
-      exportedName: null,
-    });
+it.each([
+  'require("outer", require("inner"));',
+  'const bound = require("outer", require("inner"));',
+  'module.exports = require("outer", require("inner"));',
+])("retains a distinct nested call in %s", (source) => {
+  const links = analyzeJavaScriptSemantics(source).moduleLinks;
+  expect(links.map(({ specifier }) => specifier)).toEqual(["outer", "inner"]);
+  expect(links[1]).toMatchObject({
+    kind: "require",
+    importedName: null,
+    localName: null,
+    exportedName: null,
   });
 });
 
+it("binds global augmentations inside ambient modules without a require link", () => {
+  const source = `declare module "host" {
+    global { const require: (specifier: string) => unknown; }
+  }
+  require("not-a-module");`;
+  const parsed = parseJavaScriptSource(source, "ambient.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect(ir.moduleLinks).toEqual([]);
+  const [binding] = bindingsNamed(ir, "require");
+  expect(binding).toBeDefined();
+  expect(
+    ir.scopes.find(({ scopeId }) => scopeId === binding?.scopeId)?.kind,
+  ).toBe("namespace");
+});
+
+it("binds ambient function declarations in global augmentations without a require link", () => {
+  const source = `declare module "host" {
+    global { function require(specifier: string): unknown; }
+  }
+  require("not-a-module");`;
+  const parsed = parseJavaScriptSource(source, "ambient.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect(ir.moduleLinks).toEqual([]);
+  const [binding] = bindingsNamed(ir, "require");
+  expect(binding).toBeDefined();
+  expect(
+    ir.scopes.find(({ scopeId }) => scopeId === binding?.scopeId)?.kind,
+  ).toBe("namespace");
+});
+
+it("resolves namespace export-import aliases in declaration files", () => {
+  const source = `namespace N { class C {} }
+namespace N { export import D = C; }
+void D;`;
+  const parsed = parseJavaScriptSource(source, "types.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  const aliasTarget = ir.references.find(
+    ({ name, location }) => name === "C" && location.start.line === 2,
+  );
+  expect(aliasTarget?.resolution).toBe("resolved");
+});
+
 it("preserves unshadowed require origins through aliases and assignments", () => {
-  const ir = analyzeJavaScriptSemantics(`
+  const ir = analyzeParsedJavaScriptSemantics(
+    parseJavaScriptSource(
+      `
     const { ipcMain: bus } = require("electron");
     const forwarded = bus;
     let assigned;
     assigned = require("electron").ipcMain;
     { const require = localLoader; require("./local.js"); }
-  `);
+  `,
+      "entry.cts",
+    )!,
+  );
   for (const name of ["bus", "forwarded"])
     expect(origin(topLevelBinding(ir, name))).toEqual({
       specifier: "electron",

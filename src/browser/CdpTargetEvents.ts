@@ -1,15 +1,25 @@
-import type { CdpEvent } from "./CdpConnection.js";
-import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
+import type {
+  CdpConnection,
+  CdpReceivedEvent,
+  CdpTransportEvent,
+} from "./CdpConnection.js";
 
-/** Match ordinary session envelopes and root detachment's parameter-scoped session identity. */
-export const cdpTargetEventMatches = (
-  event: CdpEvent,
+const targetEventMatches = (
+  event: CdpReceivedEvent,
   sessionId: string | undefined,
 ): boolean => {
-  if (event.method !== "Target.detachedFromTarget")
+  if (event.registered?.method !== "Target.detachedFromTarget")
     return event.sessionId === sessionId;
   return (
-    sessionId !== undefined &&
-    cdpStringValue(recordValue(event.params)?.sessionId) === sessionId
+    sessionId !== undefined && event.registered.payload.sessionId === sessionId
   );
 };
+
+export const onCdpTargetEvent = (
+  connection: Pick<CdpConnection, "onEvent">,
+  sessionId: string | undefined,
+  listener: (event: CdpTransportEvent) => void,
+): (() => void) =>
+  connection.onEvent((event) => {
+    if (targetEventMatches(event, sessionId)) listener(event);
+  });

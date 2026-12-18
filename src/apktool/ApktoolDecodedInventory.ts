@@ -1,10 +1,11 @@
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { ok, err, type Result } from "../domain/result.js";
-import type {
-  ArtifactEntry,
-  ArtifactTraversalOmission,
-} from "../artifacts/ArtifactReader.js";
-import { DirectoryArtifactTraversalLimit } from "../artifacts/DirectoryArtifactReader.js";
-import { assertArtifactReadActive } from "../artifacts/ArtifactFileOperation.js";
+import {
+  type ArtifactEntry,
+  type ArtifactTraversalOmission,
+  assertArtifactReadActive,
+  DirectoryArtifactTraversalLimit,
+} from "../resources/index.js";
 import { classifyAndroidStringsTable } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { ApktoolWorkspace } from "./ApktoolWorkspace.js";
 
@@ -22,7 +23,6 @@ interface DecodedInventory {
   unreadableStringsTables: readonly StringsTableOmission[];
 }
 
-/** Count files over bounded examined coverage, including omitted special entries. */
 export const countDecodedFiles = async (
   workspace: ApktoolWorkspace,
   root: string,
@@ -59,7 +59,7 @@ export const countDecodedFiles = async (
       locales: locales.sort(),
       otherStringsTables: otherStringsTables.sort(),
       unreadableStringsTables: unreadableStringsTables.sort((a, b) =>
-        a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+        compareUtf16Strings(a.path, b.path),
       ),
     };
   };

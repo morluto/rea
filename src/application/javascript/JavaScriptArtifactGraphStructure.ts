@@ -7,16 +7,20 @@ import {
   partialApplicationCoverage,
 } from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
 import type { JavaScriptArtifactAnalysis } from "./JavaScriptArtifactAnalysisTypes.js";
-import { javascriptArtifactAnalysisScopes } from "./JavaScriptArtifactAnalysisTypes.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import {
+  javascriptArtifactAnalysisScopes,
+  isSkippedJavaScriptAnalysis,
+} from "./JavaScriptArtifactAnalysisTypes.js";
+import { ownedJsonValueSchema } from "../../domain/jsonValue.js";
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
-import type {
-  JavaScriptArtifactContainer,
-  JavaScriptArtifactFile,
+import { unexaminedJavaScriptStaticCoverage } from "../../domain/javascript/javascriptStaticCoverage.js";
+import {
+  hermesBytecodeLimitation,
+  type JavaScriptArtifactContainer,
+  type JavaScriptArtifactFile,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
-import { isSkippedJavaScriptAnalysis } from "./JavaScriptArtifactAnalysisTypes.js";
 import {
   addArtifactContainsEdge,
   applicationManifestPath,
@@ -50,9 +54,9 @@ interface PackageRoleInput {
   readonly packageFile: JavaScriptArtifactFile;
   readonly kind: "electron-main" | "electron-renderer";
   readonly declaredPath: string | null;
+  readonly field: "main" | "renderer" | "browser" | "module";
 }
 
-/** Create the exact root artifact node from the inventory manifest. */
 export const createJavaScriptArtifactRootNode = (
   accumulator: JavaScriptArtifactGraphAccumulator,
   snapshot: ArtifactInventorySnapshot,
@@ -93,7 +97,6 @@ export const createJavaScriptArtifactRootNode = (
   });
 };
 
-/** Project nested ASAR containers inventoried inside a directory. */
 export const addJavaScriptArtifactContainers = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -134,7 +137,6 @@ export const addJavaScriptArtifactContainers = (
   }
 };
 
-/** Project relevant files, ASAR entries, and explicit unavailable parse scopes. */
 export const addJavaScriptArtifactFiles = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -152,6 +154,7 @@ export const addJavaScriptArtifactFiles = (
       file,
       analyzed.javascript,
       jsonValue,
+      packagesByPath.get(file.path),
       isSkippedJavaScriptAnalysis(analyzed),
     );
     if (
@@ -166,13 +169,13 @@ export const addJavaScriptArtifactFiles = (
             label: file.path,
             properties: {
               static_analysis: freezeJsonSnapshot(
-                jsonValueSchema.parse(analyzed.javascript),
+                ownedJsonValueSchema.parse(analyzed.javascript),
               ),
               semantic_module_analysis:
                 analyzed.semantic === null
                   ? null
                   : freezeJsonSnapshot(
-                      jsonValueSchema.parse(analyzed.semantic.ir),
+                      ownedJsonValueSchema.parse(analyzed.semantic.ir),
                     ),
               application_projection_failure:
                 analyzed.application_projection_failure.error,
@@ -359,6 +362,13 @@ export const addJavaScriptArtifactFiles = (
   addUnavailableArtifactEntries(context);
 };
 
+const containerEntryIdentity = (sha256: string, path: string) => ({
+  strategy: "canonical-path" as const,
+  stability: "artifact-version" as const,
+  artifact_sha256: sha256,
+  path,
+});
+
 const addUnavailableArtifactEntries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -371,14 +381,17 @@ const addUnavailableArtifactEntries = (
       ...(file.limitations ?? []),
       `The inventoried ${file.kind ?? "relevant"} entry has unavailable bytes; no content artifact identity can be established.`,
     ];
+    const observation = (operation: string) =>
+      artifactObservationEvidence({
+        sha256: file.container_sha256,
+        path: file.path,
+        operation,
+        coverage: partialApplicationCoverage([], null),
+        limitations,
+      });
     const entry = context.accumulator.addNode({
       kind: asar ? "asar-entry" : "artifact",
-      identity: {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: file.container_sha256,
-        path: file.path,
-      },
+      identity: containerEntryIdentity(file.container_sha256, file.path),
       observations: [
         {
           label: file.path,
@@ -399,13 +412,7 @@ const addUnavailableArtifactEntries = (
             ...(file.kind === undefined ? {} : { kind: file.kind }),
             content_available: false,
           },
-          evidence: artifactObservationEvidence({
-            sha256: file.container_sha256,
-            path: file.path,
-            operation,
-            coverage: partialApplicationCoverage([], null),
-            limitations,
-          }),
+          evidence: observation(operation),
         },
       ],
     });
@@ -422,13 +429,7 @@ const addUnavailableArtifactEntries = (
           ? {}
           : { hash_status: file.hash_status }),
       },
-      evidence: artifactObservationEvidence({
-        sha256: file.container_sha256,
-        path: file.path,
-        operation,
-        coverage: partialApplicationCoverage([], null),
-        limitations,
-      }),
+      evidence: observation(operation),
     });
     const scope =
       file.kind === undefined
@@ -451,12 +452,7 @@ const addUnavailableArtifactEntries = (
     if (file.kind === "native-addon" || file.artifact_kind === "native-addon") {
       const addon = context.accumulator.addNode({
         kind: "native-addon",
-        identity: {
-          strategy: "canonical-path",
-          stability: "artifact-version",
-          artifact_sha256: file.container_sha256,
-          path: file.path,
-        },
+        identity: containerEntryIdentity(file.container_sha256, file.path),
         observations: [
           {
             label: file.path,
@@ -474,13 +470,7 @@ const addUnavailableArtifactEntries = (
                 ? {}
                 : { inventory_occurrence_id: file.inventory_occurrence_id }),
             },
-            evidence: artifactObservationEvidence({
-              sha256: file.container_sha256,
-              path: file.path,
-              operation: "classify-unavailable-native-addon",
-              coverage: partialApplicationCoverage([], null),
-              limitations,
-            }),
+            evidence: observation("classify-unavailable-native-addon"),
           },
         ],
       });
@@ -492,13 +482,7 @@ const addUnavailableArtifactEntries = (
           classification: "native-addon",
           content_available: false,
         },
-        evidence: artifactObservationEvidence({
-          sha256: file.container_sha256,
-          path: file.path,
-          operation: "classify-unavailable-native-addon",
-          coverage: partialApplicationCoverage([], null),
-          limitations,
-        }),
+        evidence: observation("classify-unavailable-native-addon"),
       });
     }
   }
@@ -528,7 +512,6 @@ const sourceFileRange = (
   };
 };
 
-/** Project package metadata and its declared Electron roles. */
 export const addJavaScriptPackageNodes = (
   context: JavaScriptArtifactGraphContext,
 ): ApplicationNode[] => {
@@ -549,7 +532,7 @@ export const addJavaScriptPackageNodes = (
             version: packageValue.version,
             main: packageValue.main,
             main_status: packageValue.main_status,
-            renderer: packageValue.renderer,
+            renderer_declarations: packageValue.renderer_declarations,
             parse_status: packageValue.status,
           },
           evidence: artifactObservationEvidence({
@@ -609,13 +592,16 @@ export const addJavaScriptPackageNodes = (
       packageFile: file,
       kind: "electron-main",
       declaredPath: packageValue.main,
+      field: "main",
     });
-    addPackageRole(context, {
-      packageNode: node,
-      packageFile: file,
-      kind: "electron-renderer",
-      declaredPath: packageValue.renderer,
-    });
+    if (packageValue.renderer_entrypoint !== null)
+      addPackageRole(context, {
+        packageNode: node,
+        packageFile: file,
+        kind: "electron-renderer",
+        declaredPath: packageValue.renderer_entrypoint.path,
+        field: packageValue.renderer_entrypoint.field,
+      });
   }
   return roots;
 };
@@ -625,6 +611,7 @@ const createFileTarget = (
   file: JavaScriptArtifactFile,
   javascript: JavaScriptArtifactAnalysis["files"][number]["javascript"],
   json: JavaScriptArtifactAnalysis["json_modules"][number] | undefined,
+  packageValue: JavaScriptArtifactAnalysis["packages"][number] | undefined,
   skipped: boolean,
 ): ApplicationNode => {
   const kind = artifactFileNodeKind(file.kind);
@@ -648,7 +635,25 @@ const createFileTarget = (
           text_status: file.text.included ? "included" : file.text.reason,
           parse_status:
             javascript?.parse_status ?? (skipped ? "skipped" : null),
+          ...(javascript !== null
+            ? { analysis_coverage: javascript.analysis_coverage }
+            : javascript === null && file.kind === "javascript"
+              ? {
+                  analysis_coverage: unexaminedJavaScriptStaticCoverage(
+                    !file.text.included
+                      ? file.text.reason === "outside-analysis-scope"
+                        ? "Source is outside the caller-selected source_paths."
+                        : `JavaScript text was unavailable: ${file.text.reason}.`
+                      : skipped
+                        ? "JavaScript analysis did not complete."
+                        : "JavaScript source analysis was not performed.",
+                  ),
+                }
+              : {}),
           json_parse_status: json?.status ?? null,
+          ...(file.kind === "package-json"
+            ? { package_parse_status: packageValue?.status ?? null }
+            : {}),
           json_top_level_keys: json?.top_level_keys ?? [],
           omitted_json_top_level_keys:
             json === undefined
@@ -662,7 +667,18 @@ const createFileTarget = (
           sha256: file.sha256,
           path: file.path,
           operation: "inventory-relevant-file",
-          coverage: completeApplicationCoverage(),
+          ...(file.kind === "hermes-bytecode"
+            ? {
+                coverage: partialApplicationCoverage([], null),
+                limitations: [hermesBytecodeLimitation(file.path)],
+              }
+            : {
+                coverage: completeApplicationCoverage(),
+                limitations:
+                  javascript?.loaderCondition === undefined
+                    ? []
+                    : [javascript.loaderCondition],
+              }),
         }),
       },
     ],
@@ -686,12 +702,7 @@ const createAsarEntry = (
   if (!isAsarContainer(context, file.container_sha256)) return undefined;
   return context.accumulator.addNode({
     kind: "asar-entry",
-    identity: {
-      strategy: "canonical-path",
-      stability: "artifact-version",
-      artifact_sha256: file.container_sha256,
-      path: file.path,
-    },
+    identity: containerEntryIdentity(file.container_sha256, file.path),
     observations: [
       {
         label: file.path,
@@ -721,8 +732,6 @@ const addPackageRole = (
     declaredPath: input.declaredPath,
     sourcePath: input.packageFile.path,
     context: "package-entrypoint",
-    // Launch main uses Node's filesystem lookup, independently of renderer
-    // metadata. Literal percent bytes are filename bytes at this boundary.
     ...(input.kind === "electron-main"
       ? { runtimePathKind: "node-entrypoint" as const }
       : {}),
@@ -737,16 +746,14 @@ const addPackageRole = (
     kind: input.kind,
     anchor: input.packageFile,
     resolution,
-    mechanism:
-      input.kind === "electron-main"
-        ? "package.json:main"
-        : "package.json:renderer",
+    mechanism: `package.json:${input.field}`,
   });
   context.accumulator.addEdge({
     source_node_id: input.packageNode.node_id,
     target_node_id: role.node_id,
     relation: "loads",
     properties: {
+      source_field: input.field,
       declared_path: input.declaredPath,
       resolution_context: resolution.resolution_context,
       resolved_path: resolution.resolved_path,

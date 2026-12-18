@@ -1,20 +1,24 @@
 import { z } from "zod";
 
-import { webRuntimeCommandTimeoutSchema } from "./browserDeadline.js";
+import {
+  browserDiscoveryTimeoutSchema,
+  webRuntimeCommandTimeoutSchema,
+} from "./browserDeadline.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
 } from "./browserObservation.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
+import { cdpResourceColumnSchema } from "./cdpObservationSchemas.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
 
-/** Input for passive discovery of page-registered WebMCP tools. */
 export const discoverWebMcpToolsInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
-  target_id: z.string().trim().min(1),
+  discovery_timeout_ms: browserDiscoveryTimeoutSchema,
+  target_id: z.string().min(1),
   observation_ms: z.int().min(0).default(100),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 });
@@ -35,8 +39,6 @@ const webMcpToolSchema = z.object({
   annotations: z.object({
     read_only: z.boolean().nullable(),
     untrusted_content: z.boolean().nullable(),
-    // Absent when this annotation was not recorded or its protocol value was invalid; null
-    // distinguishes a declaration that omitted it from a declared false.
     consequential: z.boolean().nullable().optional(),
     autosubmit: z.boolean().nullable(),
   }),
@@ -44,13 +46,12 @@ const webMcpToolSchema = z.object({
     .object({
       url: z.string(),
       line: z.int().min(0).nullable(),
-      column: z.int().min(0).nullable(),
+      column: cdpResourceColumnSchema.nullable(),
     })
     .nullable(),
   trust: z.literal("page-declared-untrusted"),
 });
 
-/** Passive WebMCP inventory; it intentionally has no invocation surface. */
 export const webMcpDiscoverySchema = z.object({
   browser: browserVersionSchema,
   target: z.object({

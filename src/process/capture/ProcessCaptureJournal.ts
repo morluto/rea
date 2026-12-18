@@ -1,6 +1,9 @@
 import type { IPty } from "@lydell/node-pty";
 
-import type { ProcessScenario } from "../../domain/process/processScenario.js";
+import {
+  sensitiveProcessInputProjection,
+  type ProcessScenario,
+} from "../../domain/process/processScenario.js";
 import {
   normalizeProcessElapsedTime,
   normalizeProcessText,
@@ -14,13 +17,11 @@ import type {
   RecordProcessCaptureEvent,
 } from "../../domain/process/processCapture.js";
 import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
-/** Mutable observation-order ledger whose writer is shared by capture producers. */
 export interface ProcessCaptureJournal {
   readonly entries: readonly ProcessCaptureEventJournalEntry[];
   readonly recordEvent: RecordProcessCaptureEvent;
 }
 
-/** Create one monotonic event journal for a process capture. */
 export const createProcessCaptureJournal = (): ProcessCaptureJournal => {
   const entries: ProcessCaptureEventJournalEntry[] = [];
   const recordEvent: RecordProcessCaptureEvent = (
@@ -46,7 +47,6 @@ interface ScenarioInteractionOptions {
   readonly recordEvent: RecordProcessCaptureEvent;
 }
 
-/** Schedule scenario interactions and record each observed dispatch atomically. */
 export const scheduleScenarioInteractions = (
   options: ScenarioInteractionOptions,
 ): void => {
@@ -77,7 +77,6 @@ export const scheduleScenarioInteractions = (
             );
           } else terminal.kill(event.signal);
         } catch (cause: unknown) {
-          // Terminal dispatch failures are recorded as failed outcomes.
           void cause;
           outcome = "failed";
         }
@@ -88,19 +87,16 @@ export const scheduleScenarioInteractions = (
         scheduled_at_ms: event.at_ms,
         dispatched_at_ms: dispatchedAt,
         type: event.type,
-        data:
-          event.type === "input"
-            ? event.sensitive
-              ? `<redacted-input:${String(Buffer.byteLength(event.data))}-bytes>`
-              : normalizeProcessText(
-                  event.data,
-                  scenario,
-                  "<no-temporary-root>",
-                  -1,
-                )
-            : event.type === "resize"
-              ? `${String(event.columns)}x${String(event.rows)}`
-              : event.signal,
+        ...(event.type === "input" && event.sensitive
+          ? sensitiveProcessInputProjection(event.data)
+          : {
+              data:
+                event.type === "input"
+                  ? normalizeProcessText(event.data, scenario, undefined, -1)
+                  : event.type === "resize"
+                    ? `${String(event.columns)}x${String(event.rows)}`
+                    : event.signal,
+            }),
         outcome,
       });
       options.recordEvent("interaction_events", sequence);

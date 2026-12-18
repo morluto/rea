@@ -1,4 +1,4 @@
-export interface AppleIpsFixtureOptions {
+interface AppleIpsFixtureOptions {
   readonly bugType?: string;
   readonly procName?: string;
   readonly uuid?: string;
@@ -13,7 +13,6 @@ export interface AppleIpsFixtureOptions {
   readonly terminationIndicator?: string;
   readonly terminationReasons?: readonly string[];
   readonly registerValue?: string;
-  /** Emit the older string `osVersion` form instead of the producer dictionary. */
   readonly osVersionText?: string;
   readonly extraBody?: string;
   readonly truncateBody?: boolean;
@@ -21,7 +20,6 @@ export interface AppleIpsFixtureOptions {
 
 const defaultUuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
-/** First-line metadata object as macOS ReportCrash writes it. */
 export const appleIpsMetadataLine = (
   options: Pick<AppleIpsFixtureOptions, "bugType" | "procName"> = {},
 ): string =>
@@ -42,12 +40,6 @@ export const appleIpsMetadataLine = (
     name: options.procName ?? "rea-crash-fixture",
   });
 
-/**
- * Two-object Apple .ips crash report with a 309 metadata line, shaped like
- * ReportCrash output: dictionary `osVersion`, `threadState.flavor`, register
- * descriptions, a non-faulting thread with an inlined top frame, and unlisted
- * producer keys.
- */
 export const appleIpsReport = (
   options: AppleIpsFixtureOptions = {},
 ): string => {
@@ -166,3 +158,26 @@ export const appleIpsReport = (
 
 export const appleIpsBytes = (options: AppleIpsFixtureOptions = {}): Buffer =>
   Buffer.from(appleIpsReport(options), "utf8");
+
+export const appleIpsRosettaBytes = (tmp1: number | string = 532): Buffer =>
+  Buffer.from(
+    `${appleIpsMetadataLine()}\n{
+      "translated": true,
+      "cpuType": "X86-64",
+      "threads": [{
+        "threadState": {
+          "flavor": "x86_THREAD_STATE",
+          "rbp": { "value": 13029550560 },
+          "r12": { "value": 0 },
+          "rosetta": {
+            "tmp2": { "value": 140706223703876 },
+            "tmp1": { "value": ${JSON.stringify(tmp1)} },
+            "tmp0": { "value": 140703707485410 }
+          },
+          "rbx": { "value": 140703456658352 }
+        }
+      }],
+      "usedImages": []
+    }`,
+    "utf8",
+  );

@@ -84,7 +84,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       native_addon_bindings: 5,
       resolved_native_addon_bindings: 5,
     });
-    // Loading and assigning an addon are separate: compound stores keep their load edge.
     const dependencies = result.graph.edges.filter(
       (edge) =>
         (edge.relation === "imports" || edge.relation === "loads") &&
@@ -122,6 +121,24 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       }),
     ]);
+    for (const source of [
+      "ordinary.cjs",
+      "optional.cjs",
+      "arithmetic.cjs",
+      "logical.cjs",
+    ])
+      expect(dependencies).toContainEqual(
+        expect.objectContaining({
+          relation: "loads",
+          properties: expect.objectContaining({ operation: "load" }),
+          evidence: expect.objectContaining({
+            location: expect.objectContaining({
+              available: true,
+              value: expect.objectContaining({ source }),
+            }),
+          }),
+        }),
+      );
     for (const edge of dependencies)
       if (edge.properties.operation === "load")
         expect(edge.relation).toBe("loads");

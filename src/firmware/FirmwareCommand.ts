@@ -1,27 +1,39 @@
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
+import {
+  processInspectionCancellationError,
+  retainProcessInspectionCleanup,
+} from "../providers/OwnedCommandCleanup.js";
+import {
+  type ArtifactResourceScope,
+  ArtifactReaderFailure,
+} from "../resources/index.js";
+import {
+  selectArtifactCommandPath,
+  type ArtifactCommandPath,
+} from "../process/ArtifactCommandPath.js";
 import {
   FIRMWARE_TOOL_REQUIREMENTS,
   type FirmwareEngineName,
 } from "../contracts/firmware/firmwareToolRequirements.js";
 import { randomUUID } from "node:crypto";
-import { access, realpath, stat } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
+  AnalysisTimeoutError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type {
-  AnalysisCapturedOutput,
-  AnalysisError,
-} from "../domain/analysisErrorBase.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisErrorWithoutCapturedOutput } from "../domain/analysisErrorProjection.js";
 import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import {
-  firmwareCancellation,
-  firmwareFailure,
+  firmwareFailureDialect,
   firmwareLimitRecovery,
   firmwarePhaseInterruption,
   firmwareProcessLimitRecovery,
@@ -37,30 +49,47 @@ import {
   type SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
+import { FirmwareFileAccess } from "./FirmwareFiles.js";
 import {
-  FirmwareFileAccess,
-  inventoryFirmwareOutput,
-} from "./FirmwareFiles.js";
+  checkFirmwareStagingBudget,
+  type FirmwareStagingUsage,
+} from "./FirmwareStagingBudget.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Injectable owned launcher for production protocol and lifecycle tests. */
+const MIN_STAGING_POLL_MS = 100;
+const MAX_STAGING_POLL_MS = 1_000;
+
+const nextStagingPollDelayMs = (
+  currentMs: number,
+  checkElapsedMs: number,
+  observed: FirmwareStagingUsage,
+  previous: FirmwareStagingUsage | undefined,
+  budget: { readonly bytes: number; readonly entries: number },
+): number => {
+  const scanFloorMs = Math.ceil(checkElapsedMs * 4);
+  const highUtilization =
+    observed.bytes * 4 >= budget.bytes * 3 ||
+    observed.entries * 4 >= budget.entries * 3;
+  if (highUtilization)
+    return Math.min(
+      MAX_STAGING_POLL_MS,
+      Math.max(MIN_STAGING_POLL_MS, scanFloorMs),
+    );
+  const idle =
+    previous !== undefined &&
+    observed.bytes === previous.bytes &&
+    observed.entries === previous.entries;
+  const candidate = idle ? currentMs * 2 : Math.round(currentMs * 1.5);
+  return Math.min(
+    MAX_STAGING_POLL_MS,
+    Math.max(MIN_STAGING_POLL_MS, candidate, scanFloorMs),
+  );
+};
+
 export type FirmwareLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** Captured tool output for one finished firmware command. */
-const capturedFirmwareOutput = (
-  snapshot: ProviderProcessSnapshot,
-): AnalysisCapturedOutput => ({
-  stdout: snapshot.stdout.text,
-  stderr: snapshot.stderr.text,
-  stdout_bytes: snapshot.stdout.bytes,
-  stderr_bytes: snapshot.stderr.bytes,
-  exit_code: snapshot.exitCode ?? null,
-  signal: snapshot.signal ?? null,
-  truncated: snapshot.diagnosticTruncated === true,
-});
-
-/** Refuse an unmet host or tool requirement, which another target cannot satisfy. */
 export const firmwareToolUnavailable = (
   engine: string,
   operation: string,
@@ -70,50 +99,80 @@ export const firmwareToolUnavailable = (
     userMessage: reason,
   });
 
-/** Firmware engines run only on Linux; discovery and execution share this check. */
 export const firmwareHostSupported = (platform: NodeJS.Platform): boolean =>
   platform === "linux";
 
-/** Resolve explicitly supplied executable paths; never install or search for engines. */
+const executableRegularFileRefusal = async (
+  accessPath: string,
+  statPath: string,
+  mode: number,
+): Promise<string | undefined> => {
+  try {
+    await access(accessPath, mode);
+    return (await stat(statPath)).isFile()
+      ? undefined
+      : "Configured path is not a regular file";
+  } catch (cause: unknown) {
+    return errorMessage(cause);
+  }
+};
+
 export const resolveFirmwareCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
   engine: FirmwareEngineName,
   operation: string,
   files: FirmwareFileAccess,
+  platform: NodeJS.Platform,
   signal?: AbortSignal,
 ) => {
   const variable = FIRMWARE_TOOL_REQUIREMENTS[engine].commandEnvironment;
+  if (!firmwareHostSupported(platform)) {
+    const reason = `This firmware integration runs only on Linux; this host is ${platform}`;
+    throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
+      userMessage: `${reason}.`,
+      remediationAction: `Run ${operation} on a Linux host with ${variable} set; no setting enables it on this host.`,
+    });
+  }
   const configured = environment[variable];
-  if (
-    !firmwareHostSupported(process.platform) ||
-    configured === undefined ||
-    !isAbsolute(configured)
-  )
-    throw firmwareToolUnavailable(
+  if (configured === undefined || !isAbsolute(configured)) {
+    const reason = `This integration requires an absolute ${variable} path to the caller-supplied tool`;
+    throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
+      userMessage: reason,
+      remediationAction: toolSetupRemediation(
+        engine,
+        `Set ${variable} to the absolute path of ${FIRMWARE_TOOL_REQUIREMENTS[engine].requirement}.`,
+      ),
+    });
+  }
+  const selection = await selectArtifactCommandPath(configured, signal).catch(
+    (cause: unknown) => {
+      if (cause instanceof ArtifactReaderFailure) throw cause;
+      throw firmwareToolUnavailable(
+        engine,
+        operation,
+        `${variable} is unavailable: ${errorMessage(cause)}`,
+      );
+    },
+  );
+  const command = selection.invocationPath;
+  const engineUnavailable = (reason: string) =>
+    firmwareToolUnavailable(
       engine,
       operation,
-      `This integration requires Linux and an absolute ${variable} path to the caller-supplied tool`,
+      `${variable} is not a readable executable regular file: ${command}: ${reason}`,
     );
-  const command = await realpath(configured).catch((cause: unknown) => {
-    throw firmwareToolUnavailable(
-      engine,
-      operation,
-      `${variable} is unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-  });
+  const engineRefusal = await executableRegularFileRefusal(
+    command,
+    command,
+    constants.R_OK | constants.X_OK,
+  );
+  if (engineRefusal !== undefined) throw engineUnavailable(engineRefusal);
   let sha256: string;
   try {
-    await access(command, constants.R_OK | constants.X_OK);
-    if (!(await stat(command)).isFile())
-      throw new TypeError("Configured path is not a regular file");
-    sha256 = await files.hash(command, signal);
+    sha256 = await files.hash(selection.resolvedPath, signal);
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) throw cause;
-    throw firmwareToolUnavailable(
-      engine,
-      operation,
-      `${variable} is not a readable executable regular file: ${command}: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
+    throw engineUnavailable(errorMessage(cause));
   }
   const limiter =
     environment.REA_FIRMWARE_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
@@ -123,32 +182,59 @@ export const resolveFirmwareCommand = async (
       operation,
       "REA_FIRMWARE_PRLIMIT_COMMAND must be absolute",
     );
-  try {
-    await access(limiter, constants.X_OK);
-    if (!(await stat(limiter)).isFile())
-      throw new TypeError("Configured path is not a regular file");
-  } catch (cause: unknown) {
-    throw firmwareToolUnavailable(
+  const limiterUnavailable = (reason: string) =>
+    firmwareToolUnavailable(
       engine,
       operation,
-      `Resource limiter is not an executable regular file: ${limiter}: ${cause instanceof Error ? cause.message : String(cause)}; provide util-linux prlimit`,
+      `Resource limiter is not an executable regular file: ${limiter}: ${reason}; provide util-linux prlimit`,
     );
+  let limiterSelection: ArtifactCommandPath;
+  try {
+    limiterSelection = await selectArtifactCommandPath(limiter, signal);
+  } catch (cause: unknown) {
+    if (cause instanceof ArtifactReaderFailure) throw cause;
+    throw limiterUnavailable(errorMessage(cause));
   }
-  return {
-    command,
+  const limiterRefusal = await executableRegularFileRefusal(
+    limiterSelection.resolvedPath,
     limiter,
+    constants.X_OK,
+  );
+  if (limiterRefusal !== undefined) throw limiterUnavailable(limiterRefusal);
+  return {
+    command: selection,
+    limiter: limiterSelection,
     sha256,
     fileSizeCeiling: await files.fileSizeCeiling(signal),
   };
 };
 
-/** Execute one bounded provider command and verify its owned descendants have stopped. */
+export const firmwareFileSizeLimit = (
+  fileSizeCeiling: number,
+  stagingBytes?: number,
+): number =>
+  Math.min(
+    fileSizeCeiling,
+    Math.max(
+      stagingBytes ?? 0,
+      FIRMWARE_LIMITS.reportBytes,
+      FIRMWARE_LIMITS.diagnosticBytes,
+    ) + 1,
+  );
+
+const firmwareFileSizeAdjustable = (
+  fileSizeCeiling: number,
+  stagingBytes?: number,
+): boolean =>
+  stagingBytes !== undefined &&
+  firmwareFileSizeLimit(fileSizeCeiling, stagingBytes + 1) >
+    firmwareFileSizeLimit(fileSizeCeiling, stagingBytes);
+
 export const runFirmwareCommand = async (context: {
   engine: string;
   operation: string;
   command: string;
   limiter: string;
-  /** Observed inherited soft/hard file policy; never raised by metadata headroom. */
   fileSizeCeiling: number;
   args: readonly string[];
   cwd: string;
@@ -156,26 +242,25 @@ export const runFirmwareCommand = async (context: {
   signal: AbortSignal;
   deadline: FirmwareDeadline;
   launcher?: FirmwareLauncher;
+  resources: ArtifactResourceScope;
   outputBudget?: { root: string; bytes: number; entries: number };
   acceptReportedExtractionFailure?: boolean;
   retainCleanup(supervisor: ProviderProcessSupervisor): void;
 }) => {
   const { engine, operation, signal } = context;
-  // RLIMIT_FSIZE covers every producer file, including mandatory reports/logs.
-  // Aggregate extracted payload remains governed by outputBudget inventory.
-  const fileSizeBytes = Math.min(
+  const dialect = firmwareFailureDialect({
+    engine,
+    operation,
+    phase: { signal, deadline: context.deadline },
+  });
+  const fileSizeBytes = firmwareFileSizeLimit(
     context.fileSizeCeiling,
-    Math.max(
-      context.outputBudget?.bytes ?? 0,
-      FIRMWARE_LIMITS.reportBytes,
-      FIRMWARE_LIMITS.diagnosticBytes,
-    ),
+    context.outputBudget?.bytes,
   );
-  const fileSizeAdjustable =
-    context.outputBudget !== undefined &&
-    context.fileSizeCeiling > context.outputBudget.bytes &&
-    context.outputBudget.bytes >=
-      Math.max(FIRMWARE_LIMITS.reportBytes, FIRMWARE_LIMITS.diagnosticBytes);
+  const fileSizeAdjustable = firmwareFileSizeAdjustable(
+    context.fileSizeCeiling,
+    context.outputBudget?.bytes,
+  );
   const checkInterruption = () => {
     const failure = firmwarePhaseInterruption(
       operation,
@@ -212,20 +297,54 @@ export const runFirmwareCommand = async (context: {
       NO_COLOR: "1",
     },
   }).catch((cause: unknown) => {
-    // Owned admission can reject before a supervisor/child exists. Attribute
-    // only this signal's raw reason or a linked Node AbortError, never an
-    // unrelated failure merely because a timer also fired.
-    if (
-      signal.aborted &&
-      (cause === signal.reason ||
-        (cause instanceof Error &&
-          cause.name === "AbortError" &&
-          cause.cause === signal.reason))
-    )
-      throw firmwareCancellation(operation, signal.reason, context.deadline);
-    throw cause;
+    const cancellation = processInspectionCancellationError(cause, operation);
+    const interruption =
+      cancellation === undefined
+        ? undefined
+        : firmwarePhaseInterruption(operation, signal, context.deadline);
+    const primary =
+      cancellation === undefined
+        ? classifyProviderFailure(cause, dialect)
+        : interruption instanceof AnalysisTimeoutError
+          ? interruption
+          : cancellation;
+    throw retainProcessInspectionCleanup(
+      cause,
+      primary,
+      context.resources,
+      operation,
+    );
   });
+  let failure: AnalysisError | undefined;
+  const isFailedExit = (code: number | null | undefined) =>
+    code !== undefined &&
+    code !== 0 &&
+    !(context.acceptReportedExtractionFailure === true && code === 1);
+  const completedFailure = (snapshot: ProviderProcessSnapshot) => {
+    if (isFailedExit(snapshot.exitCode)) {
+      const signalLimit = firmwareSignalLimitError(
+        operation,
+        snapshot.signal,
+        fileSizeBytes,
+        fileSizeAdjustable,
+        capturedProviderOutput(snapshot),
+      );
+      if (signalLimit !== undefined) return signalLimit;
+      return new ProviderAdapterError(engine, operation, {
+        diagnostics: {
+          reason:
+            "Tool failed; inspect exit status and stderr for format, dependency, sandbox or resource-limit failures",
+          ...capturedProviderOutput(snapshot),
+        },
+        remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeAdjustable)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
+      });
+    }
+    return undefined;
+  };
+  let completedFailureObserved = false;
   let diagnosticTruncated = false;
+  const diagnosticController = new AbortController();
+  const waitSignal = AbortSignal.any([signal, diagnosticController.signal]);
   const supervisor = new ProviderProcessSupervisor(
     {
       ...spawned,
@@ -236,8 +355,24 @@ export const runFirmwareCommand = async (context: {
     {
       maxDiagnosticBytes: FIRMWARE_LIMITS.diagnosticBytes,
       onDiagnostic: (event) => {
-        if (event.type === "output" && event.truncated === true)
+        if (event.type === "output" && event.truncated === true) {
           diagnosticTruncated = true;
+          if (!isAborted(diagnosticController.signal))
+            diagnosticController.abort(
+              new DOMException(
+                "Firmware diagnostic capture budget exceeded",
+                "AbortError",
+              ),
+            );
+        }
+        if (
+          event.type === "exit" &&
+          failure === undefined &&
+          !diagnosticTruncated &&
+          firmwarePhaseInterruption(operation, signal, context.deadline) ===
+            undefined
+        )
+          completedFailureObserved = isFailedExit(event.code);
       },
     },
   );
@@ -248,11 +383,7 @@ export const runFirmwareCommand = async (context: {
         operation,
         `Tool diagnostics exceeded the ${FIRMWARE_LIMITS.diagnosticBytes}-byte capture budget`,
         {
-          capturedOutput: {
-            stdout: snapshot.stdout.text,
-            stderr: snapshot.stderr.text,
-            truncated: true,
-          },
+          capturedOutput: capturedProviderOutput(snapshot),
           userMessage: `Firmware diagnostics exceeded the ${String(FIRMWARE_LIMITS.diagnosticBytes)}-byte capture allowance. This release has no runtime override.`,
           remediationAction: firmwareLimitRecovery(
             `The firmware diagnostic capture allowance is ${String(FIRMWARE_LIMITS.diagnosticBytes)} bytes`,
@@ -261,37 +392,51 @@ export const runFirmwareCommand = async (context: {
       );
     }
   };
-  let failure: AnalysisError | undefined;
   try {
-    while (!(await supervisor.waitForOutputClose(100))) {
+    let pollMs = MIN_STAGING_POLL_MS;
+    let previousObserved: FirmwareStagingUsage | undefined;
+    while (!(await supervisor.waitForOutputClose(pollMs, waitSignal))) {
       checkDiagnostics();
       checkInterruption();
-      if (context.outputBudget !== undefined)
-        await inventoryFirmwareOutput(
-          context.outputBudget.root,
-          context.outputBudget.bytes,
-          context.outputBudget.entries,
-          operation,
-          signal,
-        );
+      if (context.outputBudget === undefined) {
+        pollMs = Math.min(MAX_STAGING_POLL_MS, pollMs * 2);
+        continue;
+      }
+      const checkStartedAt = performance.now();
+      const observed = await checkFirmwareStagingBudget({
+        root: context.outputBudget.root,
+        maxBytes: context.outputBudget.bytes,
+        maxEntries: context.outputBudget.entries,
+        fileSizeBytes,
+        operation,
+        signal,
+        deadline: context.deadline,
+      });
+      const checkElapsedMs = Math.max(0, performance.now() - checkStartedAt);
+      pollMs = nextStagingPollDelayMs(
+        pollMs,
+        checkElapsedMs,
+        observed,
+        previousObserved,
+        context.outputBudget,
+      );
+      previousObserved = observed;
     }
     checkDiagnostics();
     checkInterruption();
   } catch (cause: unknown) {
-    failure = firmwareFailure(cause, context);
+    failure ??= classifyProviderFailure(cause, dialect);
   }
   const stopped = await supervisor.stop();
-  // Cleanup is an awaited part of this phase. Preserve a prior observed failure,
-  // otherwise retain an interruption that arrived while stopping owned resources.
   failure ??= firmwarePhaseInterruption(operation, signal, context.deadline);
   const snapshot = supervisor.snapshot();
+  if (completedFailureObserved) failure = completedFailure(snapshot);
   if (stopped.status === "incomplete") {
     context.retainCleanup(supervisor);
     const previous =
       failure === undefined
         ? undefined
         : projectAnalysisErrorWithoutCapturedOutput(failure);
-    // Retain typed recovery history, but give captured output exactly one owner.
     throw new ProviderCleanupError(
       engine,
       [runId, context.cwd],
@@ -304,40 +449,11 @@ export const runFirmwareCommand = async (context: {
       {
         operation,
         cleanupPrimary: failure,
-        capturedOutput: capturedFirmwareOutput(snapshot),
+        capturedOutput: capturedProviderOutput(snapshot),
       },
     );
   }
   if (failure !== undefined) throw failure;
-  if (
-    snapshot.exitCode !== 0 &&
-    !(
-      context.acceptReportedExtractionFailure === true &&
-      snapshot.exitCode === 1
-    )
-  ) {
-    const signalLimit = firmwareSignalLimitError(
-      operation,
-      snapshot.signal,
-      fileSizeBytes,
-      fileSizeAdjustable,
-      capturedFirmwareOutput(snapshot),
-    );
-    if (signalLimit !== undefined) throw signalLimit;
-    throw new ProviderAdapterError(engine, operation, {
-      diagnostics: {
-        reason:
-          "Tool failed; inspect exit status and stderr for format, dependency, sandbox or resource-limit failures",
-        exit_code: snapshot.exitCode ?? null,
-        signal: snapshot.signal ?? null,
-        stdout: snapshot.stdout.text,
-        stderr: snapshot.stderr.text,
-        stdout_bytes: snapshot.stdout.bytes,
-        stderr_bytes: snapshot.stderr.bytes,
-      },
-      remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeAdjustable)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
-    });
-  }
   return {
     stdout: snapshot.stdout,
     stderr: snapshot.stderr,
@@ -349,12 +465,19 @@ export const runFirmwareCommand = async (context: {
   };
 };
 
-/**
- * Consume the report a completed command was asked to write. A successful exit
- * status is not analysis Evidence by itself: an absent, empty or malformed report
- * fails with the observed report state and command facts, without retrying or
- * substituting an empty result.
- */
+export const firmwareExecutionOutput = (
+  execution: Pick<
+    Awaited<ReturnType<typeof runFirmwareCommand>>,
+    "stdout" | "stderr" | "exit_code" | "signal"
+  >,
+) =>
+  capturedProviderOutput({
+    stdout: execution.stdout,
+    stderr: execution.stderr,
+    exitCode: execution.exit_code,
+    signal: execution.signal,
+  });
+
 export const readFirmwareCommandReport = async (context: {
   path: string;
   engine: string;
@@ -362,6 +485,7 @@ export const readFirmwareCommandReport = async (context: {
   execution: Awaited<ReturnType<typeof runFirmwareCommand>>;
   files: FirmwareFileAccess;
   signal?: AbortSignal;
+  deadline?: FirmwareDeadline;
 }): Promise<unknown> => {
   try {
     return await context.files.report(
@@ -370,12 +494,29 @@ export const readFirmwareCommandReport = async (context: {
       context.signal,
     );
   } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure) throw cause;
+    if (cause instanceof ArtifactReaderFailure) {
+      const { engine, operation, execution, deadline } = context;
+      const signal = context.signal ?? deadline?.signal;
+      const failure = classifyProviderFailure(
+        cause,
+        firmwareFailureDialect({
+          engine,
+          operation,
+          phase:
+            deadline === undefined || signal === undefined
+              ? undefined
+              : { signal, deadline },
+        }),
+      );
+      if (cause.partialObservation !== undefined)
+        failure.retainPartialObservation(cause.partialObservation);
+      throw failure.retainCapturedOutput(firmwareExecutionOutput(execution));
+    }
     const { engine, operation, execution } = context;
     const reportFailure =
       cause instanceof AnalysisOutputError
         ? cause.reason
-        : `Report could not be read: ${cause instanceof Error ? cause.message : String(cause)}`;
+        : `Report could not be read: ${errorMessage(cause)}`;
     const diagnostics = {
       ...(cause instanceof AnalysisOutputError ? cause.diagnostics : {}),
       report_path: context.path,
@@ -383,12 +524,7 @@ export const readFirmwareCommandReport = async (context: {
       command: execution.command,
       args: execution.args,
       resource_limiter: execution.resource_limiter,
-      exit_code: execution.exit_code ?? null,
-      signal: execution.signal,
-      stdout: execution.stdout.text,
-      stderr: execution.stderr.text,
-      stdout_bytes: execution.stdout.bytes,
-      stderr_bytes: execution.stderr.bytes,
+      ...firmwareExecutionOutput(execution),
     };
     if (execution.exit_code === 1)
       throw new ProviderAdapterError(engine, operation, {

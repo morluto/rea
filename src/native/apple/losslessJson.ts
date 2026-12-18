@@ -1,7 +1,8 @@
-/** JSON container type a projection declined to materialize. */
+import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
+import { parseJsonStringLiteral } from "../../domain/jsonDuplicateMember.js";
+
 export type JsonContainerType = "array" | "object";
 
-/** A JSON value that keeps integer literals as decimal text. */
 export type LosslessJson =
   | { readonly kind: "null" }
   | { readonly kind: "boolean"; readonly value: boolean }
@@ -12,19 +13,10 @@ export type LosslessJson =
   | {
       readonly kind: "object";
       readonly members: Readonly<Record<string, LosslessJson>>;
-      /** Names of members the projection did not select, in source order. */
       readonly unlisted: readonly string[];
     }
-  /** A container whose type did not match the projection; syntax was checked, content was not kept. */
   | { readonly kind: "omitted"; readonly type: JsonContainerType };
 
-/**
- * Projection that selects which parts of a JSON value are materialized.
- *
- * Values outside the projection are syntax-checked without being retained, so
- * callers can bound allocation by the facts they actually consume. Budget
- * callbacks run before the corresponding item is parsed and may throw.
- */
 export type JsonShape =
   | { readonly kind: "any" }
   | { readonly kind: "scalar" }
@@ -36,14 +28,11 @@ export type JsonShape =
   | {
       readonly kind: "object";
       readonly members: Readonly<Record<string, JsonShape>>;
-      /** Shape for members not listed in `members`; absent means they are skipped. */
       readonly rest?: JsonShape;
       readonly beforeRest?: () => void;
-      /** When present, names of skipped members are kept; called with the new count first. */
       readonly beforeUnlisted?: (count: number) => void;
     };
 
-/** JSON text could not be parsed as a single complete value. */
 export class LosslessJsonFailure extends Error {
   constructor(
     message: string,
@@ -143,6 +132,37 @@ class Parser {
     );
   }
 
+  private objectKey(): string {
+    this.skipWhitespace();
+    if (this.text[this.position] !== '"')
+      throw new LosslessJsonFailure(
+        `Expected a JSON object key at offset ${String(this.position)}`,
+      );
+    const key = this.parseString();
+    this.skipWhitespace();
+    this.expect(":");
+    return key;
+  }
+
+  private consumeContainerEnd(close: "}" | "]"): boolean {
+    this.skipWhitespace();
+    if (this.text[this.position] !== close) return false;
+    this.position += 1;
+    return true;
+  }
+
+  private moreContainerItems(close: "}" | "]"): boolean {
+    if (this.consumeContainerEnd(close)) return false;
+    if (this.text[this.position] !== ",") {
+      const container = close === "}" ? "object" : "array";
+      throw new LosslessJsonFailure(
+        `Expected ',' or '${close}' in JSON ${container} at offset ${String(this.position)}`,
+      );
+    }
+    this.position += 1;
+    return true;
+  }
+
   private parseObject(
     shape: Extract<JsonShape, { kind: "object" | "any" }>,
     depth: number,
@@ -155,20 +175,10 @@ class Parser {
     >;
     const unlisted: string[] = [];
     const unlistedSeen = new Set<string>();
-    this.skipWhitespace();
-    if (this.text[this.position] === "}") {
-      this.position += 1;
+    if (this.consumeContainerEnd("}"))
       return { kind: "object", members, unlisted };
-    }
-    for (;;) {
-      this.skipWhitespace();
-      if (this.text[this.position] !== '"')
-        throw new LosslessJsonFailure(
-          `Expected a JSON object key at offset ${String(this.position)}`,
-        );
-      const key = this.parseString();
-      this.skipWhitespace();
-      this.expect(":");
+    do {
+      const key = this.objectKey();
       const listed = shape.kind === "any" || Object.hasOwn(shape.members, key);
       const memberShape =
         shape.kind === "any" ? ANY : listed ? shape.members[key] : shape.rest;
@@ -191,18 +201,8 @@ class Parser {
         if (!listed && shape.kind === "object") shape.beforeRest?.();
         members[key] = this.parseValue(memberShape, depth);
       }
-      this.skipWhitespace();
-      const next = this.text[this.position];
-      if (next === "}") {
-        this.position += 1;
-        return { kind: "object", members, unlisted };
-      }
-      if (next !== ",")
-        throw new LosslessJsonFailure(
-          `Expected ',' or '}' in JSON object at offset ${String(this.position)}`,
-        );
-      this.position += 1;
-    }
+    } while (this.moreContainerItems("}"));
+    return { kind: "object", members, unlisted };
   }
 
   private parseArray(
@@ -214,88 +214,38 @@ class Parser {
     const items: LosslessJson[] = [];
     const itemShape = shape.kind === "any" ? ANY : shape.items;
     const beforeItem = shape.kind === "array" ? shape.beforeItem : undefined;
-    this.skipWhitespace();
-    if (this.text[this.position] === "]") {
-      this.position += 1;
-      return { kind: "array", items };
-    }
-    for (;;) {
+    if (this.consumeContainerEnd("]")) return { kind: "array", items };
+    do {
       beforeItem?.();
       items.push(this.parseValue(itemShape, depth));
-      this.skipWhitespace();
-      const next = this.text[this.position];
-      if (next === "]") {
-        this.position += 1;
-        return { kind: "array", items };
-      }
-      if (next !== ",")
-        throw new LosslessJsonFailure(
-          `Expected ',' or ']' in JSON array at offset ${String(this.position)}`,
-        );
-      this.position += 1;
-    }
+    } while (this.moreContainerItems("]"));
+    return { kind: "array", items };
   }
 
-  /** Validate one value's syntax without retaining it. */
   private skipValue(depth: number): void {
     this.skipWhitespace();
     const ch = this.text[this.position];
     if (ch === "{") {
       this.enter(depth + 1);
       this.position += 1;
-      this.skipWhitespace();
-      if (this.text[this.position] === "}") {
-        this.position += 1;
-        return;
-      }
-      for (;;) {
-        this.skipWhitespace();
-        if (this.text[this.position] !== '"')
-          throw new LosslessJsonFailure(
-            `Expected a JSON object key at offset ${String(this.position)}`,
-          );
-        this.skipString();
-        this.skipWhitespace();
-        this.expect(":");
+      if (this.consumeContainerEnd("}")) return;
+      do {
+        this.objectKey();
         this.skipValue(depth + 1);
-        this.skipWhitespace();
-        const next = this.text[this.position];
-        if (next === "}") {
-          this.position += 1;
-          return;
-        }
-        if (next !== ",")
-          throw new LosslessJsonFailure(
-            `Expected ',' or '}' in JSON object at offset ${String(this.position)}`,
-          );
-        this.position += 1;
-      }
+      } while (this.moreContainerItems("}"));
+      return;
     }
     if (ch === "[") {
       this.enter(depth + 1);
       this.position += 1;
-      this.skipWhitespace();
-      if (this.text[this.position] === "]") {
-        this.position += 1;
-        return;
-      }
-      for (;;) {
+      if (this.consumeContainerEnd("]")) return;
+      do {
         this.skipValue(depth + 1);
-        this.skipWhitespace();
-        const next = this.text[this.position];
-        if (next === "]") {
-          this.position += 1;
-          return;
-        }
-        if (next !== ",")
-          throw new LosslessJsonFailure(
-            `Expected ',' or ']' in JSON array at offset ${String(this.position)}`,
-          );
-        this.position += 1;
-      }
+      } while (this.moreContainerItems("]"));
+      return;
     }
     if (ch === '"') {
-      this.skipString();
+      this.parseString();
       return;
     }
     if (ch === "-" || (ch !== undefined && isDigit(ch.charCodeAt(0)))) {
@@ -305,16 +255,18 @@ class Parser {
     this.parseScalar();
   }
 
-  /** Validate once, then let V8 decode escapes without a per-escape fragment array. */
   private parseString(): string {
     const start = this.position;
     const escaped = this.skipString();
-    if (!escaped) return this.text.slice(start + 1, this.position - 1);
-    // A decoded JSON string cannot contain more code units than its literal.
-    // The input's byte allowance bounds this allocation, including dense escapes.
-    const decoded: unknown = JSON.parse(this.text.slice(start, this.position));
+    const decoded: unknown = escaped
+      ? parseJsonStringLiteral(this.text.slice(start, this.position))
+      : this.text.slice(start + 1, this.position - 1);
     if (typeof decoded !== "string")
       throw new LosslessJsonFailure("Expected a JSON string");
+    if (hasUnpairedSurrogate(decoded))
+      throw new LosslessJsonFailure(
+        "JSON string contains an unpaired surrogate",
+      );
     return decoded;
   }
 
@@ -373,7 +325,6 @@ class Parser {
     }
   }
 
-  /** Advance over one number; returns whether it has a fraction or exponent. */
   private scanNumber(): boolean {
     if (this.text[this.position] === "-") this.position += 1;
     if (this.text[this.position] === "0") this.position += 1;

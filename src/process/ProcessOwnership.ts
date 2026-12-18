@@ -1,14 +1,20 @@
+import { rethrowProcessInspectionFailure } from "./ProcessInspectionCleanup.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { execFile } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
-  errorMessage,
+  ProcessTableInspectionError,
   readNativeProcessIdentityMap,
   readProcessOwnershipFacts,
+  reobserveUnavailableTokenFacts,
   settleExitingProcessIdentities,
+  settleVanishedTokenFacts,
   systemProcessOwnershipHost as systemHost,
+  TOKEN_READ_RETRY_ATTEMPTS,
+  TOKEN_READ_RETRY_DELAY_MS,
 } from "./ProcessOwnershipObservation.js";
 import { launcherIdentityFailure } from "./ProcessOwnershipIdentity.js";
 import { descendantsOf, liveProcesses } from "./ProcessOwnershipProcessTree.js";
@@ -28,34 +34,23 @@ import {
   type ProcessLifecycleObservation,
   type ProcessExitSettlementBudget,
 } from "./ProcessLifecycle.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 const execFileAsync = promisify(execFile);
 
-/** Shared fields for a process group acquired by a resource owner. */
 interface OwnedProcessGroupFacts {
   readonly runId: string;
   readonly leaderPid: number;
   readonly processGroupId: number;
-  /** Expected launcher identity, checked only while the leader exists. */
   readonly expectedCommand?: string;
-  /** Expected launcher parent, checked only while the leader exists. */
   readonly expectedParentPid?: number;
-  /** Prelaunch process identities for this capture; absent on generic callers. */
   readonly captureBaseline?: ProcessOwnershipBaseline;
-  /**
-   * Groups observed in capture samples. Observation adds cleanup candidates but
-   * does not authorize signaling; every live member still needs token proof.
-   */
   readonly sampledProcessGroupIds?: readonly number[];
 }
 
-/** Identity proof required before REA may signal an owned process group.
- * Token-swept resources must carry one ledger for the whole resource lifetime.
- */
 export type OwnedProcessGroup = OwnedProcessGroupFacts &
   (
     | {
-        /** Scan all live processes for this run token during cleanup. */
         readonly sweepTokenOwnedProcesses: true;
         readonly evidenceOwner: ProcessOwnershipEvidenceOwner;
       }
@@ -65,23 +60,19 @@ export type OwnedProcessGroup = OwnedProcessGroupFacts &
       }
   );
 
-/** Process-group authority retained across retries and final verification. */
 export type PersistentOwnedProcessGroup = OwnedProcessGroup & {
   readonly evidenceOwner: ProcessOwnershipEvidenceOwner;
 };
 
-/** Capture-local baseline; null means the PID identity could not be established. */
 export type ProcessOwnershipBaseline = readonly {
   readonly pid: number;
   readonly identity: string | null;
 }[];
 
-/** One entry from an operating-system process-table snapshot. */
 export interface ProcessTableEntry {
   readonly pid: number;
   readonly parentPid: number;
   readonly processGroupId: number;
-  /** Effective owner when the process table reports it. */
   readonly uid?: number;
   readonly state: string;
   readonly command: string;
@@ -92,27 +83,19 @@ export type ProcessIdentityObservation =
   | {
       readonly state: "readable";
       readonly identity: string;
-      /** Effective UID from the same native observation, when that boundary reports it. */
       readonly effectiveUid?: number;
-      /** Linux procfs reason the kernel withholds this generation's environment from REA. */
       readonly environmentRestriction?: LinuxEnvironmentRestriction;
-      /** Kept separate from the start identity; optional for older/custom hosts. */
       readonly lifecycle?: ProcessLifecycleObservation;
-      /** Native relation facts read with this identity, never copied from a process-table row. */
       readonly relation?: ProcessNativeRelationObservation;
+      readonly name?: string;
+      readonly kernelThread?: true;
     }
   | {
       readonly state: "absent";
-      /**
-       * Bounded native evidence, not global liveness: Linux corroborates
-       * procfs absence with kill(pid, 0) in this PID namespace; Darwin reports
-       * absence from one successful KERN_PROC_ALL snapshot only.
-       */
       readonly reason: "not-found-in-caller-pid-namespace" | "not-in-snapshot";
     }
   | { readonly state: "unavailable"; readonly reason: string };
 
-/** Parent and process-group membership from the same native identity read. */
 export type ProcessNativeRelationObservation =
   | {
       readonly state: "observed";
@@ -121,25 +104,18 @@ export type ProcessNativeRelationObservation =
     }
   | { readonly state: "unavailable"; readonly reason: string };
 
-/** One caller-supplied process row validated across identity/token/identity reads. */
 interface ProcessOwnershipFactSnapshot {
-  /** Caller-supplied candidate row; its parent/group may predate this read. */
   readonly process: ProcessTableEntry;
-  /** Identity relation only; token ownership still requires matching readable runId. */
   readonly state: "same-generation" | "replaced" | "absent" | "unavailable";
   readonly identityBefore: ProcessIdentityObservation;
-  /** Preserve the raw token result; it is not attributable across a replaced generation. */
   readonly token: ProcessRunTokenObservation;
-  /** Current membership is only this read's native relation, when available. */
   readonly identityAfter: ProcessIdentityObservation;
 }
 
 export interface ProcessOwnershipFact extends ProcessOwnershipFactSnapshot {
-  /** Bracketed ownership proof before a later native exit observation. */
   readonly beforeExitSettlement?: ProcessOwnershipFactSnapshot;
 }
 
-/** Token-verified process lineage retained for one owned provider run. */
 export interface OwnedProcessLineage {
   readonly runId: string;
   readonly launcherPid: number;
@@ -152,7 +128,6 @@ export interface OwnedProcessLineage {
   }[];
 }
 
-/** Result of observing owned lineage without signaling any process. */
 export type ProcessLineageObservation =
   | {
       readonly status: "verified";
@@ -168,70 +143,64 @@ export type ProcessLineageObservation =
       readonly reason: string;
     };
 
-/** Narrow operating-system seam used to inspect processes and signal groups. */
+export type ProcessInspectionPurpose = "launch" | "discovery";
+
 export interface ProcessOwnershipHost {
   readonly platform?: NodeJS.Platform;
-  /** Prepare required native identity inspection before launching a child. */
-  prepare?(signal?: AbortSignal): Promise<void>;
-  /** Release owned native inspection helpers and their temporary files. */
+  prepare?(
+    signal?: AbortSignal,
+    purpose?: ProcessInspectionPurpose,
+  ): Promise<void>;
   close?(): Promise<void>;
-  /** List current processes; startup inspection may be cancelled by the caller. */
   listProcesses(signal?: AbortSignal): Promise<readonly ProcessTableEntry[]>;
   environment(
     pid: number,
     signal?: AbortSignal,
   ): Promise<Readonly<Record<string, string>>>;
-  /** Read only run-token values in one host operation when the OS supports it. */
   runTokens?(
-    processes: readonly ProcessTableEntry[],
+    processes: readonly Pick<ProcessTableEntry, "pid">[],
     signal?: AbortSignal,
   ): Promise<ReadonlyMap<number, ProcessRunTokenObservation>>;
-  /** Read stable identities; omit the signal during cleanup so it can finish. */
   processIdentities?(
-    processes: readonly ProcessTableEntry[],
+    processes: readonly Pick<ProcessTableEntry, "pid">[],
     signal?: AbortSignal,
-    /** Linux credential enrichment is selective; omitted means UID and environment restriction remain unknown. */
     credentialPids?: ReadonlySet<number>,
   ): Promise<ReadonlyMap<number, ProcessIdentityObservation>>;
-  /** Snapshot identities before launch, honoring startup cancellation. */
   captureBaseline?(signal?: AbortSignal): Promise<ProcessOwnershipBaseline>;
   signalGroup(processGroupId: number, signal: NodeJS.Signals): void;
 }
 
-/** Whether one live process exposed its ownership token to the host. */
 export type ProcessRunTokenObservation =
   | { readonly state: "readable"; readonly runId: string | undefined }
-  | { readonly state: "unavailable"; readonly reason: string };
+  | {
+      readonly state: "unavailable";
+      readonly reason: string;
+      readonly code?: string;
+    };
 
-/** Narrow Windows P0 seam for bounded process-tree termination. */
 export interface WindowsProcessTreeHost {
   terminateTree(rootPid: number): Promise<"terminated" | "missing">;
 }
 
-/** Per-member reason that token-verified cleanup failed closed. */
 interface ProcessOwnershipValidationFailure {
   readonly pid: number;
   readonly reason:
     | "environment-unreadable"
     | "run-token-mismatch"
     | "process-identity-unavailable";
+  readonly tokenAbsent?: true;
   readonly diagnostic?: string;
+  readonly identityAfter?: Extract<
+    ProcessIdentityObservation,
+    { readonly state: "readable" }
+  >;
 }
 
-/**
- * One live process the ownership sweep could not attribute or exonerate.
- * Recorded as evidence instead of failing the capture: the process is not
- * related to the owned tree, so cleanup cannot act on it and the operating
- * system withheld or removed its token (for example, macOS strips the
- * environment of Apple platform binaries, and foreign-uid processes return
- * EINVAL for KERN_PROCARGS2).
- */
 export interface OwnershipSweepUnverifiedProcess {
   readonly pid: number;
   readonly diagnostic: string;
 }
 
-/** Capture-owned process structures used to classify sweep candidates. */
 export interface OwnershipSweepRelation {
   readonly leaderPid: number;
   readonly processGroupId: number;
@@ -239,7 +208,6 @@ export interface OwnershipSweepRelation {
   readonly evidenceOwner: ProcessOwnershipEvidenceOwner;
 }
 
-/** Cleanup outcome with per-member diagnostics when ownership is uncertain. */
 export type ProcessCleanupResult =
   | {
       readonly cleaned: true;
@@ -248,27 +216,30 @@ export type ProcessCleanupResult =
     }
   | ProcessCleanupFailure;
 
-/** Retained verification failures for one cleanup attempt, without additional signaling authority. */
 export interface ProcessCleanupFailure {
   readonly cleaned: false;
   readonly reason: string;
+  readonly signaled?: boolean;
   readonly failures?: readonly ProcessOwnershipValidationFailure[];
   readonly unverified?: readonly OwnershipSweepUnverifiedProcess[];
+  readonly inspection?: ProcessInspectionDiagnostic;
 }
 
-/** Token-verified liveness result used by post-root-exit settlement. */
+export interface ProcessInspectionDiagnostic {
+  readonly capability: "process_table";
+  readonly command: string;
+  readonly arguments: readonly string[];
+  readonly system_code: string | number | null;
+  readonly syscall: string | null;
+  readonly reason: string;
+  readonly remediation_action: string;
+}
+
 export type ProcessGroupObservation =
   | { readonly state: "empty" }
   | { readonly state: "alive" }
   | { readonly state: "unverifiable"; readonly reason: string };
 
-/**
- * Terminate one Windows process tree through the platform utility.
- *
- * This is a bounded P0 cleanup mechanism, not Job Object ownership proof. The
- * caller-visible Windows capability report remains unavailable until a native
- * authority verifies Job Object creation, membership, and cleanup semantics.
- */
 export const cleanupWindowsProcessTree = async (
   rootPid: number,
   host: WindowsProcessTreeHost = systemWindowsProcessTreeHost,
@@ -307,7 +278,6 @@ const systemWindowsProcessTreeHost: WindowsProcessTreeHost = {
   },
 };
 
-/** Read the capture run token currently exposed by one live process. */
 export const readProcessRunId = async (
   pid: number,
   host: ProcessOwnershipHost = systemHost,
@@ -315,7 +285,6 @@ export const readProcessRunId = async (
 ): Promise<string | undefined> =>
   processRunIdFromEnvironment(await host.environment(pid, signal));
 
-/** Merge duplicate uncertainty rows from discovery and final verification. */
 const mergeUnverifiedObservations = (
   result: ProcessCleanupResult,
   unverified: readonly OwnershipSweepUnverifiedProcess[],
@@ -332,24 +301,54 @@ const mergeUnverifiedObservations = (
   return { ...result, unverified: merged };
 };
 
-/**
- * Times one group may be revalidated in a single cleanup. The second pass
- * covers a group that reappears after it was already processed. Another
- * appearance stays unresolved instead of reporting success.
- */
 const OWNED_GROUP_REVALIDATION_LIMIT = 2;
 
-/** Token-validate every rooted POSIX process group before signaling any. */
+const implicitEvidenceOwners = new WeakMap<
+  OwnedProcessGroup,
+  ProcessOwnershipEvidenceOwner
+>();
+
+const failuresAfterSignal = new WeakSet<object>();
+
+export const cleanupFailureFollowedSignal = (cause: unknown): boolean =>
+  typeof cause === "object" && cause !== null && failuresAfterSignal.has(cause);
+
 export const cleanupOwnedProcessGroup = async (
   ownership: OwnedProcessGroup,
   host: ProcessOwnershipHost = systemHost,
 ): Promise<ProcessCleanupResult> => {
+  const attempt = { signaled: false };
+  try {
+    return await cleanupOwnedProcessGroupAttempt(ownership, host, attempt);
+  } catch (cause: unknown) {
+    if (attempt.signaled && typeof cause === "object" && cause !== null)
+      failuresAfterSignal.add(cause);
+    throw cause;
+  }
+};
+
+const cleanupOwnedProcessGroupAttempt = async (
+  ownership: OwnedProcessGroup,
+  host: ProcessOwnershipHost,
+  attempt: { signaled: boolean },
+): Promise<ProcessCleanupResult> => {
+  if (ownership.evidenceOwner === undefined) {
+    let evidenceOwner = implicitEvidenceOwners.get(ownership);
+    if (evidenceOwner === undefined) {
+      evidenceOwner = new ProcessOwnershipEvidenceOwner();
+      implicitEvidenceOwners.set(ownership, evidenceOwner);
+    }
+    ownership = { ...ownership, evidenceOwner };
+  }
   const exitSettlement: ProcessExitSettlementBudget = { deadline: undefined };
   const processTable = await readLiveProcessTable(host);
   if (!processTable.available)
     return {
       cleaned: false,
       reason: `process table could not be inspected: ${processTable.reason}`,
+      ...(processTable.inspection === undefined
+        ? {}
+        : { inspection: processTable.inspection }),
     };
   const plan = await createOwnedCleanupPlan(
     ownership,
@@ -358,7 +357,14 @@ export const cleanupOwnedProcessGroup = async (
     exitSettlement,
   );
   if ("cleaned" in plan) return plan;
-  let signaled = false;
+  const finish = (
+    result: ProcessCleanupResult,
+    unverified: readonly OwnershipSweepUnverifiedProcess[] = plan.unverified,
+  ): ProcessCleanupResult =>
+    mergeUnverifiedObservations(
+      attempt.signaled ? { ...result, signaled: true } : result,
+      unverified,
+    );
   const pendingGroups = [...plan.signalOrder];
   const pending = new Set(pendingGroups);
   const passes = new Map<number, number>();
@@ -368,13 +374,10 @@ export const cleanupOwnedProcessGroup = async (
     pending.delete(processGroupId);
     const seen = passes.get(processGroupId) ?? 0;
     if (seen >= OWNED_GROUP_REVALIDATION_LIMIT)
-      return mergeUnverifiedObservations(
-        {
-          cleaned: false,
-          reason: `owned process group ${String(processGroupId)} reappeared after ${String(OWNED_GROUP_REVALIDATION_LIMIT)} revalidation passes. This release has no runtime override.`,
-        },
-        plan.unverified,
-      );
+      return finish({
+        cleaned: false,
+        reason: `owned process group ${String(processGroupId)} reappeared after ${String(OWNED_GROUP_REVALIDATION_LIMIT)} revalidation passes. This release has no runtime override.`,
+      });
     passes.set(processGroupId, seen + 1);
     const revalidation = await revalidateOwnedProcessGroup(
       processGroupId,
@@ -383,40 +386,48 @@ export const cleanupOwnedProcessGroup = async (
       plan.tokenOwnedIdentities,
       exitSettlement,
     );
-    if ("cleaned" in revalidation)
-      return mergeUnverifiedObservations(revalidation, plan.unverified);
+    if ("cleaned" in revalidation) return finish(revalidation);
     for (const groupId of revalidation.escapedProcessGroupIds) {
       if (groupId === processGroupId || pending.has(groupId)) continue;
       if ((passes.get(groupId) ?? 0) >= OWNED_GROUP_REVALIDATION_LIMIT)
-        return mergeUnverifiedObservations(
-          {
-            cleaned: false,
-            reason: `owned process group ${String(groupId)} reappeared after ${String(OWNED_GROUP_REVALIDATION_LIMIT)} revalidation passes. This release has no runtime override.`,
-          },
-          plan.unverified,
-        );
+        return finish({
+          cleaned: false,
+          reason: `owned process group ${String(groupId)} reappeared after ${String(OWNED_GROUP_REVALIDATION_LIMIT)} revalidation passes. This release has no runtime override.`,
+        });
       pending.add(groupId);
       pendingGroups.push(groupId);
     }
     if (revalidation.empty) continue;
     try {
       host.signalGroup(processGroupId, "SIGKILL");
-      signaled = true;
+      attempt.signaled = true;
     } catch (cause: unknown) {
       const code =
         cause instanceof Error && "code" in cause ? cause.code : undefined;
       if (code !== "ESRCH")
-        return mergeUnverifiedObservations(
-          {
-            cleaned: false,
-            reason: `owned process group signal failed: ${errorMessage(cause)}`,
-          },
-          plan.unverified,
-        );
+        return finish({
+          cleaned: false,
+          reason: `owned process group signal failed: ${errorMessage(cause)}`,
+        });
     }
   }
-  if (plan.unresolved.length > 0)
-    return cleanupValidationFailure(plan.unresolved, plan.unverified);
+  if (plan.unresolved.length > 0) {
+    const retainedGenerations = new Set(
+      ownership.evidenceOwner?.candidates
+        .filter(({ identity }) => identity !== undefined)
+        .map(({ pid }) => pid),
+    );
+    if (
+      ownership.sweepTokenOwnedProcesses !== true ||
+      !attempt.signaled ||
+      host.processIdentities === undefined ||
+      plan.unresolved.some(
+        ({ pid, reason }) =>
+          reason !== "run-token-mismatch" || !retainedGenerations.has(pid),
+      )
+    )
+      return finish(cleanupValidationFailure(plan.unresolved));
+  }
   if (ownership.sweepTokenOwnedProcesses === true) {
     let verification: ProcessCleanupResult;
     try {
@@ -452,29 +463,21 @@ export const cleanupOwnedProcessGroup = async (
         );
       }
     } catch (cause: unknown) {
-      return mergeUnverifiedObservations(
-        {
-          cleaned: false,
-          reason: `final process ownership verification failed: ${errorMessage(cause)}`,
-        },
-        plan.unverified,
-      );
+      rethrowProcessInspectionFailure(cause);
+      return finish({
+        cleaned: false,
+        reason: `final process ownership verification failed: ${errorMessage(cause)}`,
+      });
     }
-    if (!verification.cleaned)
-      return mergeUnverifiedObservations(verification, plan.unverified);
-    return mergeUnverifiedObservations({ cleaned: true, signaled }, [
+    if (!verification.cleaned) return finish(verification);
+    return finish({ cleaned: true, signaled: attempt.signaled }, [
       ...plan.unverified,
       ...(verification.unverified ?? []),
     ]);
   }
-  return {
-    cleaned: true,
-    signaled,
-    ...(plan.unverified.length === 0 ? {} : { unverified: plan.unverified }),
-  };
+  return finish({ cleaned: true, signaled: attempt.signaled });
 };
 
-/** Verify that no live process still carries an owned capture run token. */
 export const verifyNoTokenOwnedProcesses = async (
   runId: string,
   host: ProcessOwnershipHost = systemHost,
@@ -487,6 +490,9 @@ export const verifyNoTokenOwnedProcesses = async (
     return {
       cleaned: false,
       reason: `process table could not be inspected: ${processTable.reason}`,
+      ...(processTable.inspection === undefined
+        ? {}
+        : { inspection: processTable.inspection }),
     };
   const scan = await scanTokenOwnedProcesses(
     processTable.processes,
@@ -518,7 +524,11 @@ const readLiveProcessTable = async (
       readonly available: true;
       readonly processes: readonly ProcessTableEntry[];
     }
-  | { readonly available: false; readonly reason: string }
+  | {
+      readonly available: false;
+      readonly reason: string;
+      readonly inspection?: ProcessInspectionDiagnostic;
+    }
 > => {
   try {
     return {
@@ -526,7 +536,14 @@ const readLiveProcessTable = async (
       processes: liveProcesses(await host.listProcesses()),
     };
   } catch (cause: unknown) {
-    return { available: false, reason: errorMessage(cause) };
+    rethrowProcessInspectionFailure(cause);
+    return {
+      available: false,
+      reason: errorMessage(cause),
+      ...(cause instanceof ProcessTableInspectionError
+        ? { inspection: cause.inspection }
+        : {}),
+    };
   }
 };
 
@@ -537,7 +554,6 @@ interface OwnedCleanupPlan {
   readonly unverified: readonly OwnershipSweepUnverifiedProcess[];
 }
 
-/** Process table retained after launcher-exit settlement, plus groups proven by token. */
 interface SettledProcessTable {
   readonly processes: readonly ProcessTableEntry[];
   readonly escapedProcessGroupIds: readonly number[];
@@ -549,16 +565,11 @@ interface ProcessRelationSnapshot {
   readonly failures: readonly ProcessOwnershipValidationFailure[];
 }
 
-/**
- * Enrich cleanup candidates with same-snapshot native membership. Process-table
- * ancestry/group fields select only rows whose missing native facts need to
- * fail closed; they never authorize a group or descendant relation.
- */
 const readProcessRelationSnapshot = async (
   ownership: OwnedProcessGroup,
   processes: readonly ProcessTableEntry[],
   host: ProcessOwnershipHost,
-): Promise<ProcessRelationSnapshot> => {
+): Promise<ProcessRelationSnapshot | ProcessCleanupFailure> => {
   if (host.processIdentities === undefined)
     return {
       currentRelations: processes,
@@ -566,12 +577,17 @@ const readProcessRelationSnapshot = async (
       failures: [],
     };
 
-  const identities = await readNativeProcessIdentityMap(processes, host);
+  const retainedPids =
+    ownership.evidenceOwner?.candidates.map(({ pid }) => pid) ?? [];
+  const observationRows =
+    ownership.evidenceOwner?.rowsForObservation(processes) ?? processes;
+  const identities = await readNativeProcessIdentityMap(observationRows, host);
   const possibleDescendants = new Set(
     descendantsOf([ownership.leaderPid], processes).map(({ pid }) => pid),
   );
   const relevantPids = new Set([
     ownership.leaderPid,
+    ...retainedPids,
     ...possibleDescendants,
     ...processes
       .filter(
@@ -583,13 +599,25 @@ const readProcessRelationSnapshot = async (
   ]);
   const currentRelations: ProcessTableEntry[] = [];
   const failures: ProcessOwnershipValidationFailure[] = [];
-  for (const process of processes) {
+  const listedPids = new Set(processes.map(({ pid }) => pid));
+  const omittedFromListedTable = (pid: number): boolean =>
+    processes.length > 0 && !listedPids.has(pid);
+  for (const process of observationRows) {
     const identity = identities.get(process.pid);
     if (processIdentityHasExited(identity)) continue;
     if (
       identity?.state === "readable" &&
       identity.relation?.state === "observed"
     ) {
+      if (omittedFromListedTable(process.pid)) {
+        failures.push({
+          pid: process.pid,
+          reason: "process-identity-unavailable",
+          diagnostic:
+            "retained process was omitted from the current process table",
+        });
+        continue;
+      }
       currentRelations.push({
         ...process,
         parentPid: identity.relation.parentPid,
@@ -604,6 +632,25 @@ const readProcessRelationSnapshot = async (
         diagnostic: `native process membership could not be read${identity?.state === "unavailable" ? `: ${identity.reason}` : ""}`,
       });
   }
+  const launcher = currentRelations.find(
+    ({ pid }) => pid === ownership.leaderPid,
+  );
+  if (launcher !== undefined) {
+    const listedLauncher = processes.find(
+      ({ pid }) => pid === ownership.leaderPid,
+    );
+    const reason = launcherIdentityFailure(
+      {
+        parentPid: launcher.parentPid,
+        processGroupId: launcher.processGroupId,
+        ...(listedLauncher === undefined
+          ? {}
+          : { command: listedLauncher.command }),
+      },
+      ownership,
+    );
+    if (reason !== null) return { cleaned: false, reason };
+  }
   return { currentRelations, identities, failures };
 };
 
@@ -614,20 +661,13 @@ const settledProcessTable = (
   escapedProcessGroupIds: [],
 });
 
-/** Confirmation tables taken after an unreadable exit-refresh row disappears. */
 const EXIT_REFRESH_CONFIRMATION_LIMIT = 8;
 
-/** Parent and group recorded for a PID in the pre-exit process table. */
 interface InitialProcessRelation {
   readonly parentPid: number;
   readonly processGroupId: number;
 }
 
-/**
- * Newcomers are token-checked. A PID from the pre-exit table is checked only
- * when its parent or group changed, which is the identityless sign that the
- * PID may have been reused. An unchanged pre-existing row stays unread.
- */
 const isExitRefreshCandidate = (
   process: ProcessTableEntry,
   ownership: OwnedProcessGroup,
@@ -642,12 +682,6 @@ const isExitRefreshCandidate = (
   );
 };
 
-/**
- * Token-check rows that exist only in the post-exit table. A prior PID, group,
- * or ancestry link is handled by the caller; these rows have none of those.
- * Foreign tokens are not owned. A matching token authorizes only a group whose
- * leader also carries that token. An unreadable live row stays unresolved.
- */
 const classifyUnlinkedExitRows = async (
   ownership: OwnedProcessGroup,
   refreshed: readonly ProcessTableEntry[],
@@ -668,8 +702,6 @@ const classifyUnlinkedExitRows = async (
   let confirmations = 0;
   const matched: ProcessTableEntry[] = [];
   const inspected = new Set<number>();
-  // A readable token does not expire when the PID's parent and group return
-  // to the pre-exit values. Those PIDs are read again on the next table.
   const tokenRead = new Set<number>();
   while (pending.length > 0) {
     const due = pending.filter((process) => !inspected.has(process.pid));
@@ -692,7 +724,7 @@ const classifyUnlinkedExitRows = async (
     try {
       liveRows = liveProcesses(await host.listProcesses());
     } catch (cause: unknown) {
-      void cause;
+      rethrowProcessInspectionFailure(cause);
       liveRows = undefined;
     }
     const live =
@@ -722,11 +754,6 @@ const classifyUnlinkedExitRows = async (
         kind: "uncertain",
         reason: `process ownership could not be revalidated: the exit refresh confirmation limit of ${String(EXIT_REFRESH_CONFIRMATION_LIMIT)} reads was exceeded. This release has no runtime override.`,
       };
-    // The confirmation read is its own table. A PID classified on the previous
-    // table, including a readable foreign token, does not identify the process
-    // now using that PID. Read newcomers again, read a pre-exit PID again
-    // when its parent or group changed, and read a PID again when its token
-    // was already read even if that parent and group have returned.
     current = liveRows;
     inspected.clear();
     matched.length = 0;
@@ -736,18 +763,22 @@ const classifyUnlinkedExitRows = async (
         isExitRefreshCandidate(process, ownership, initialRelations),
     );
   }
-  const livePids = new Set(current.map(({ pid }) => pid));
-  const stillMatched = matched.filter((process) => livePids.has(process.pid));
+  const currentByPid = new Map(
+    current.map((process) => [process.pid, process]),
+  );
+  const stillMatched = matched.filter((process) =>
+    currentByPid.has(process.pid),
+  );
   if (stillMatched.length === 0) return { kind: "clear", processes: current };
   const matchedPids = new Set(stillMatched.map(({ pid }) => pid));
   const groupIds = new Set<number>();
   for (const process of stillMatched) {
-    const leader = current.find(
-      (candidate) =>
-        candidate.pid === process.processGroupId &&
-        candidate.processGroupId === process.processGroupId,
-    );
-    if (leader === undefined || !matchedPids.has(leader.pid))
+    const leader = currentByPid.get(process.processGroupId);
+    if (
+      leader === undefined ||
+      leader.processGroupId !== process.processGroupId ||
+      !matchedPids.has(leader.pid)
+    )
       return {
         kind: "uncertain",
         reason:
@@ -762,9 +793,6 @@ const classifyUnlinkedExitRows = async (
   };
 };
 
-// A process-table read can race exit and retain the old state with an altered
-// command. Native terminal facts can settle that mismatch; exit-in-progress
-// must be confirmed first. Surviving members still require normal token checks.
 const settleLauncherExit = async (
   ownership: OwnedProcessGroup,
   processes: readonly ProcessTableEntry[],
@@ -825,9 +853,6 @@ const settleLauncherExit = async (
   }
   const reason = launcherIdentityFailure(identityCheckedLauncher, ownership);
   if (reason === null) return settledProcessTable(processes);
-  // A native identity read already says that the launcher still exists and
-  // supplies its current parent/group relation. Refreshing the process table
-  // cannot repair a command or launch-relation mismatch for that generation.
   if (host.processIdentities !== undefined) return { cleaned: false, reason };
   const refreshed = await readLiveProcessTable(host);
   if (
@@ -888,7 +913,13 @@ const settleLauncherExit = async (
         classified.kind === "escaped" ? classified.groupIds : [],
     };
   }
-  return { cleaned: false, reason };
+  return {
+    cleaned: false,
+    reason,
+    ...(!refreshed.available && refreshed.inspection !== undefined
+      ? { inspection: refreshed.inspection }
+      : {}),
+  };
 };
 
 const createOwnedCleanupPlan = async (
@@ -911,32 +942,45 @@ const createOwnedCleanupPlan = async (
     processes,
     host,
   );
+  if ("cleaned" in relationSnapshot) return relationSnapshot;
   const sampledProcessGroupIds = new Set(
     (ownership.sampledProcessGroupIds ?? []).filter(
       (processGroupId) =>
         Number.isSafeInteger(processGroupId) && processGroupId > 0,
     ),
   );
+  const retainedPids = new Set(
+    ownership.evidenceOwner?.candidates.map(({ pid }) => pid) ?? [],
+  );
   const tokenOwned =
-    ownership.sweepTokenOwnedProcesses === true
+    ownership.sweepTokenOwnedProcesses === true || retainedPids.size > 0
       ? await scanTokenOwnedProcesses(
-          processes,
+          ownership.sweepTokenOwnedProcesses === true
+            ? processes
+            : processes.filter(({ pid }) => retainedPids.has(pid)),
           ownership.runId,
           host,
           ownership.captureBaseline,
           {
             leaderPid: ownership.leaderPid,
             processGroupId: ownership.processGroupId,
-            evidenceOwner: ownership.evidenceOwner,
+            evidenceOwner: ownership.evidenceOwner!,
             ...(sampledProcessGroupIds.size === 0
               ? {}
               : { sampledProcessGroupIds: [...sampledProcessGroupIds] }),
           },
           exitSettlement,
+          relationSnapshot.identities,
         )
       : { owned: [], failures: [], unverified: [], identities: new Map() };
+  const listedPids = new Set(processes.map(({ pid }) => pid));
+  const omittedFromListedTable = (pid: number): boolean =>
+    processes.length > 0 && !listedPids.has(pid);
+  const signalableOwned = tokenOwned.owned.filter(
+    ({ pid }) => !omittedFromListedTable(pid),
+  );
   const tokenOwnedGroupIds = new Set(
-    tokenOwned.owned.map(({ processGroupId }) => processGroupId),
+    signalableOwned.map(({ processGroupId }) => processGroupId),
   );
   const launcher = relationSnapshot.currentRelations.find(
     ({ pid }) => pid === ownership.leaderPid,
@@ -944,21 +988,34 @@ const createOwnedCleanupPlan = async (
   const rootMembers = relationSnapshot.currentRelations.filter(
     ({ processGroupId }) => processGroupId === ownership.processGroupId,
   );
+  const unresolved = new Map<number, ProcessOwnershipValidationFailure>();
+  for (const failure of tokenOwned.failures)
+    mergeProcessOwnershipFailure(unresolved, failure);
+  for (const failure of relationSnapshot.failures) {
+    if (!unresolved.has(failure.pid)) unresolved.set(failure.pid, failure);
+  }
+  for (const process of tokenOwned.owned)
+    if (omittedFromListedTable(process.pid))
+      mergeProcessOwnershipFailure(unresolved, {
+        pid: process.pid,
+        reason: "process-identity-unavailable",
+        diagnostic:
+          "retained process was omitted from the current process table",
+      });
   if (
     launcher === undefined &&
     rootMembers.length === 0 &&
-    tokenOwned.owned.length === 0 &&
+    signalableOwned.length === 0 &&
     escapedProcessGroupIds.size === 0 &&
     !relationSnapshot.currentRelations.some(({ processGroupId }) =>
       sampledProcessGroupIds.has(processGroupId),
     )
   )
-    return tokenOwned.failures.length > 0 ||
-      relationSnapshot.failures.length > 0
+    return unresolved.size > 0
       ? {
           signalOrder: [],
           tokenOwnedIdentities: tokenOwned.identities,
-          unresolved: [...tokenOwned.failures, ...relationSnapshot.failures],
+          unresolved: [...unresolved.values()],
           unverified: tokenOwned.unverified,
         }
       : {
@@ -979,21 +1036,25 @@ const createOwnedCleanupPlan = async (
   const processGroupIds = new Set<number>([ownership.processGroupId]);
   for (const descendant of descendants)
     processGroupIds.add(descendant.processGroupId);
-  for (const process of tokenOwned.owned)
+  for (const process of signalableOwned)
     processGroupIds.add(process.processGroupId);
   for (const processGroupId of sampledProcessGroupIds)
     processGroupIds.add(processGroupId);
   for (const processGroupId of escapedProcessGroupIds)
     processGroupIds.add(processGroupId);
+  const relationsByPid = new Map(
+    relationSnapshot.currentRelations.map((process) => [process.pid, process]),
+  );
   const signalableGroups = new Set<number>();
-  const unresolved = [...tokenOwned.failures, ...relationSnapshot.failures];
   const unverifiableSampledGroups = new Set<number>();
   for (const processGroupId of processGroupIds) {
     if (processGroupId === ownership.processGroupId) continue;
-    const groupLeader = relationSnapshot.currentRelations.find(
-      ({ pid, processGroupId: observedGroupId }) =>
-        pid === processGroupId && observedGroupId === processGroupId,
-    );
+    const candidateLeader = relationsByPid.get(processGroupId);
+    const groupLeader =
+      candidateLeader !== undefined &&
+      candidateLeader.processGroupId === processGroupId
+        ? candidateLeader
+        : undefined;
     const provenGroup =
       tokenOwnedGroupIds.has(processGroupId) ||
       escapedProcessGroupIds.has(processGroupId);
@@ -1013,45 +1074,66 @@ const createOwnedCleanupPlan = async (
     )
       unverifiableSampledGroups.add(processGroupId);
   }
-  const liveMembers = relationSnapshot.currentRelations.filter(
-    ({ processGroupId }) => processGroupIds.has(processGroupId),
-  );
+  const liveMembersByGroup = new Map<
+    number,
+    (typeof relationSnapshot.currentRelations)[number][]
+  >();
+  for (const relation of relationSnapshot.currentRelations) {
+    if (!processGroupIds.has(relation.processGroupId)) continue;
+    let bucket = liveMembersByGroup.get(relation.processGroupId);
+    if (bucket === undefined) {
+      bucket = [];
+      liveMembersByGroup.set(relation.processGroupId, bucket);
+    }
+    bucket.push(relation);
+  }
+  const tokenFailurePids = new Set(tokenOwned.failures.map(({ pid }) => pid));
   for (const processGroupId of processGroupIds) {
-    const members = liveMembers.filter(
-      ({ processGroupId: observedGroupId }) =>
-        observedGroupId === processGroupId,
-    );
-    if (members.length === 0) continue;
-    const failures = await processOwnershipFailures(
+    const members = liveMembersByGroup.get(processGroupId);
+    if (members === undefined || members.length === 0) continue;
+    const { failures, validatedMembers } = await processOwnershipFailures(
       members,
-      ownership.runId,
+      ownership,
       host,
       tokenOwned.identities,
       exitSettlement,
     );
-    if (failures.length === 0 && unverifiableSampledGroups.has(processGroupId))
-      unresolved.push(
-        ...members.map(({ pid }) => ({
-          pid,
-          reason: "process-identity-unavailable" as const,
-          diagnostic:
-            "sampled process-group leader identity could not be verified",
-        })),
-      );
-    const scanFailures = tokenOwned.failures.filter(({ pid }) =>
-      members.some((member) => member.pid === pid),
-    );
+    if (
+      failures.length === 0 &&
+      unverifiableSampledGroups.has(processGroupId)
+    ) {
+      for (const { pid } of validatedMembers) {
+        if (!unresolved.has(pid))
+          unresolved.set(pid, {
+            pid,
+            reason: "process-identity-unavailable",
+            diagnostic:
+              "sampled process-group leader identity could not be verified",
+          });
+      }
+    }
+    let hasScanFailure = false;
+    for (const member of members) {
+      if (tokenFailurePids.has(member.pid)) {
+        hasScanFailure = true;
+        break;
+      }
+    }
     for (const failure of failures)
       mergeProcessOwnershipFailure(unresolved, failure);
     if (
       failures.length === 0 &&
-      scanFailures.length === 0 &&
+      !hasScanFailure &&
       !unverifiableSampledGroups.has(processGroupId)
     )
       signalableGroups.add(processGroupId);
   }
-  if (ownership.sweepTokenOwnedProcesses !== true && unresolved.length > 0)
-    return cleanupValidationFailure(unresolved, tokenOwned.unverified);
+  const unresolvedFailures = [...unresolved.values()];
+  if (
+    ownership.sweepTokenOwnedProcesses !== true &&
+    unresolvedFailures.length > 0
+  )
+    return cleanupValidationFailure(unresolvedFailures, tokenOwned.unverified);
   return {
     signalOrder: [...signalableGroups]
       .filter((groupId) => processGroupIds.has(groupId))
@@ -1063,28 +1145,22 @@ const createOwnedCleanupPlan = async (
             : left - right,
       ),
     tokenOwnedIdentities: tokenOwned.identities,
-    unresolved,
+    unresolved: unresolvedFailures,
     unverified: tokenOwned.unverified,
   };
 };
 
-/** Keep one current, most useful ownership diagnosis for each live PID. */
 const mergeProcessOwnershipFailure = (
-  failures: ProcessOwnershipValidationFailure[],
+  failures: Map<number, ProcessOwnershipValidationFailure>,
   next: ProcessOwnershipValidationFailure,
 ): void => {
-  const index = failures.findIndex(({ pid }) => pid === next.pid);
-  if (index < 0) {
-    failures.push(next);
-    return;
-  }
-  const previous = failures[index];
+  const previous = failures.get(next.pid);
   if (
-    previous !== undefined &&
+    previous === undefined ||
     ownershipFailurePriority(next.reason) >=
       ownershipFailurePriority(previous.reason)
   )
-    failures[index] = next;
+    failures.set(next.pid, next);
 };
 
 const ownershipFailurePriority = (
@@ -1111,56 +1187,81 @@ const revalidateOwnedProcessGroup = async (
     }
   | ProcessCleanupResult
 > => {
-  let members: readonly ProcessTableEntry[];
-  let escapedProcessGroupIds: readonly number[] = [];
-  try {
-    const settled = await settleLauncherExit(
+  const escapedProcessGroupIds = new Set<number>();
+  for (let refresh = 0; ; refresh += 1) {
+    let members: readonly ProcessTableEntry[];
+    try {
+      const settled = await settleLauncherExit(
+        ownership,
+        liveProcesses(await host.listProcesses()),
+        host,
+        exitSettlement,
+      );
+      if ("cleaned" in settled) return settled;
+      for (const groupId of settled.escapedProcessGroupIds)
+        escapedProcessGroupIds.add(groupId);
+      const relationSnapshot = await readProcessRelationSnapshot(
+        ownership,
+        settled.processes,
+        host,
+      );
+      if ("cleaned" in relationSnapshot) return relationSnapshot;
+      if (relationSnapshot.failures.length > 0)
+        return cleanupValidationFailure(relationSnapshot.failures);
+      members = relationSnapshot.currentRelations.filter(
+        ({ processGroupId: observedGroupId }) =>
+          observedGroupId === processGroupId,
+      );
+    } catch (cause: unknown) {
+      rethrowProcessInspectionFailure(cause);
+      return {
+        cleaned: false,
+        reason: `process ownership could not be revalidated: ${errorMessage(cause)}`,
+        ...(cause instanceof ProcessTableInspectionError
+          ? { inspection: cause.inspection }
+          : {}),
+      };
+    }
+    const { failures, validatedMembers } = await processOwnershipFailures(
+      members,
       ownership,
-      liveProcesses(await host.listProcesses()),
       host,
+      expectedIdentities,
       exitSettlement,
     );
-    if ("cleaned" in settled) return settled;
-    escapedProcessGroupIds = settled.escapedProcessGroupIds;
-    const processes = settled.processes;
-    const relationSnapshot = await readProcessRelationSnapshot(
-      ownership,
-      processes,
-      host,
-    );
-    if (relationSnapshot.failures.length > 0)
-      return cleanupValidationFailure(relationSnapshot.failures);
-    members = relationSnapshot.currentRelations.filter(
-      ({ processGroupId: observedGroupId }) =>
-        observedGroupId === processGroupId,
-    );
-  } catch (cause: unknown) {
-    return {
-      cleaned: false,
-      reason: `process ownership could not be revalidated: ${errorMessage(cause)}`,
-    };
+    if (failures.length > 0) return cleanupValidationFailure(failures);
+    if (
+      processGroupId !== ownership.processGroupId &&
+      validatedMembers.length > 0 &&
+      !validatedMembers.some(({ pid }) => pid === processGroupId) &&
+      ownership.sweepTokenOwnedProcesses !== true
+    )
+      return {
+        cleaned: false,
+        reason:
+          "descendant process-group leader identity could not be revalidated",
+      };
+    if (validatedMembers.length > 0 || members.length === 0)
+      return {
+        empty: validatedMembers.length === 0,
+        escapedProcessGroupIds: [...escapedProcessGroupIds],
+      };
+    if (refresh >= OWNED_GROUP_REVALIDATION_LIMIT)
+      return {
+        cleaned: false,
+        reason: `owned process group ${String(processGroupId)} members exited during revalidation after ${String(OWNED_GROUP_REVALIDATION_LIMIT)} table refreshes. This release has no runtime override.`,
+      };
   }
-  const failures = await processOwnershipFailures(
-    members,
-    ownership.runId,
-    host,
-    expectedIdentities,
-    exitSettlement,
-  );
-  if (failures.length > 0) return cleanupValidationFailure(failures);
-  if (
-    processGroupId !== ownership.processGroupId &&
-    members.length > 0 &&
-    !members.some(({ pid }) => pid === processGroupId) &&
-    ownership.sweepTokenOwnedProcesses !== true
-  )
-    return {
-      cleaned: false,
-      reason:
-        "descendant process-group leader identity could not be revalidated",
-    };
-  return { empty: members.length === 0, escapedProcessGroupIds };
 };
+
+const runTokenFailure = (
+  pid: number,
+  observedRunId: string | undefined,
+): ProcessOwnershipValidationFailure => ({
+  pid,
+  reason: "run-token-mismatch",
+  ...(observedRunId === undefined ? { tokenAbsent: true } : {}),
+});
 
 const cleanupValidationFailure = (
   failures: readonly ProcessOwnershipValidationFailure[],
@@ -1170,21 +1271,31 @@ const cleanupValidationFailure = (
   const unreadable = failures.filter(
     ({ reason }) => reason === "environment-unreadable",
   );
-  if (failures.some(({ reason }) => reason === "run-token-mismatch"))
+  const absent = new Set<number>();
+  const mismatched = new Set<number>();
+  for (const failure of failures) {
+    if (failure.reason === "run-token-mismatch")
+      (failure.tokenAbsent ? absent : mismatched).add(failure.pid);
+  }
+  if (absent.size > 0 || mismatched.size > 0) {
+    const pidList = (pids: Set<number>) =>
+      [...pids].sort((left, right) => left - right).join(", ");
+    const diagnostics: string[] = [];
+    if (absent.size > 0)
+      diagnostics.push(
+        `REA_PROCESS_RUN_ID was absent from the readable environment for PID(s): ${pidList(absent)}`,
+      );
+    if (mismatched.size > 0)
+      diagnostics.push(
+        `process ownership token mismatch for PID(s): ${pidList(mismatched)}`,
+      );
     return {
       cleaned: false,
-      reason: `process ownership token mismatch for PID(s): ${[
-        ...new Set(
-          failures
-            .filter(({ reason }) => reason === "run-token-mismatch")
-            .map(({ pid }) => pid),
-        ),
-      ]
-        .sort((left, right) => left - right)
-        .join(", ")}`,
+      reason: diagnostics.join("; "),
       failures,
       ...unverifiedEntry,
     };
+  }
   if (failures.some(({ reason }) => reason === "process-identity-unavailable"))
     return {
       cleaned: false,
@@ -1204,8 +1315,8 @@ const cleanupValidationFailure = (
       .join(", ");
     const candidates = unreadable
       .map(
-        ({ pid, diagnostic }) =>
-          `${String(pid)}=${sanitizedTokenReadFailure(diagnostic)}`,
+        ({ pid, diagnostic, identityAfter }) =>
+          `${String(pid)}=${sanitizedTokenReadFailure(diagnostic)}${unreadableCandidateFacts(identityAfter)}`,
       )
       .sort((left, right) => compareUnicodeCodePoints(left, right));
     return {
@@ -1223,6 +1334,37 @@ const cleanupValidationFailure = (
   };
 };
 
+const unreadableTokenFailure = (
+  fact: ProcessOwnershipFact,
+  diagnostic: string,
+): ProcessOwnershipValidationFailure => ({
+  pid: fact.process.pid,
+  reason: "environment-unreadable",
+  diagnostic,
+  ...(fact.identityAfter.state === "readable"
+    ? { identityAfter: fact.identityAfter }
+    : {}),
+});
+
+const unreadableCandidateFacts = (
+  identity: ProcessOwnershipValidationFailure["identityAfter"],
+): string => {
+  if (identity === undefined) return "";
+  const facts = [
+    ...(identity.name === undefined
+      ? []
+      : [`name ${JSON.stringify(identity.name)}`]),
+    ...(identity.relation?.state === "observed"
+      ? [
+          `ppid ${String(identity.relation.parentPid)}`,
+          `pgid ${String(identity.relation.processGroupId)}`,
+        ]
+      : []),
+    `identity ${identity.identity}`,
+  ];
+  return ` (${facts.join(", ")})`;
+};
+
 const sanitizedTokenReadFailure = (diagnostic: string | undefined): string => {
   if (diagnostic === "environment_unavailable") return diagnostic;
   if (diagnostic === "platform_binary_environment_withheld") return diagnostic;
@@ -1236,6 +1378,17 @@ const sanitizedTokenReadFailure = (diagnostic: string | undefined): string => {
   if (diagnostic === "apple_vector_unavailable") return diagnostic;
   if (diagnostic === "ambiguous_environment_boundary") return diagnostic;
   if (diagnostic === "malformed_procargs") return diagnostic;
+  if (
+    diagnostic === "malformed_procargs_header" ||
+    diagnostic === "malformed_procargs_argument_count" ||
+    diagnostic === "malformed_procargs_executable_path" ||
+    diagnostic === "malformed_procargs_pointer_size" ||
+    diagnostic === "malformed_procargs_path_padding" ||
+    diagnostic === "malformed_procargs_arguments" ||
+    diagnostic === "malformed_procargs_terminator" ||
+    diagnostic === "malformed_procargs_trailing_entries"
+  )
+    return diagnostic;
   if (diagnostic === "process_identity_changed_during_token_read")
     return diagnostic;
   if (diagnostic === "process_not_in_snapshot") return diagnostic;
@@ -1255,16 +1408,32 @@ const sanitizedTokenReadFailure = (diagnostic: string | undefined): string => {
 
 const processOwnershipFailures = async (
   members: readonly ProcessTableEntry[],
-  runId: string,
+  ownership: OwnedProcessGroup,
   host: ProcessOwnershipHost,
-  expectedIdentities: ReadonlyMap<number, string | null> = new Map(),
-  exitSettlement: ProcessExitSettlementBudget = { deadline: undefined },
-): Promise<readonly ProcessOwnershipValidationFailure[]> => {
+  expectedIdentities: ReadonlyMap<number, string | null>,
+  exitSettlement: ProcessExitSettlementBudget,
+): Promise<{
+  readonly failures: readonly ProcessOwnershipValidationFailure[];
+  readonly validatedMembers: readonly ProcessTableEntry[];
+}> => {
+  const runId = ownership.runId;
   if (host.processIdentities !== undefined) {
-    const facts = await readProcessOwnershipFacts(members, host, undefined, {
+    // Re-read transiently unreadable tokens before signaling, as the sweep
+    // does; one exec-time read must not decide this group's cleanup.
+    const facts = await settleVanishedTokenFacts(
+      await reobserveUnavailableTokenFacts(
+        await readProcessOwnershipFacts(members, host, undefined, {
+          exitSettlement,
+        }),
+        host,
+        exitSettlement,
+        { generation: "first-observed", runId },
+      ),
+      host,
       exitSettlement,
-    });
+    );
     const failures: ProcessOwnershipValidationFailure[] = [];
+    const validatedMembers: ProcessTableEntry[] = [];
     for (const fact of facts) {
       if (processIdentityHasExited(fact.identityAfter)) continue;
       if (processIdentityIsExiting(fact.identityAfter)) {
@@ -1284,8 +1453,22 @@ const processOwnershipFailures = async (
       if (
         relation !== undefined &&
         relation.processGroupId !== fact.process.processGroupId
-      )
+      ) {
+        ownership.evidenceOwner?.reconcile([fact], {
+          runId,
+          listedRows: 1,
+          listedPids: new Set([fact.process.pid]),
+          leaderPid: ownership.leaderPid,
+          processGroupIds: new Set([fact.process.processGroupId]),
+          scopeFacts: [fact],
+        });
+        failures.push({
+          pid: fact.process.pid,
+          reason: "process-identity-unavailable",
+          diagnostic: "process group changed during ownership validation",
+        });
         continue;
+      }
       if (fact.state !== "same-generation") {
         failures.push({
           pid: fact.process.pid,
@@ -1313,19 +1496,20 @@ const processOwnershipFailures = async (
         continue;
       }
       if (fact.token.state === "unavailable") {
-        failures.push({
-          pid: fact.process.pid,
-          reason: "environment-unreadable",
-          diagnostic: fact.token.reason,
-        });
+        failures.push(unreadableTokenFailure(fact, fact.token.reason));
       } else if (fact.token.runId !== runId) {
-        failures.push({ pid: fact.process.pid, reason: "run-token-mismatch" });
+        failures.push(runTokenFailure(fact.process.pid, fact.token.runId));
+      } else {
+        validatedMembers.push(fact.process);
       }
     }
-    return failures;
+    return { failures, validatedMembers };
   }
 
-  return processRunTokenFailures(members, runId, host);
+  return {
+    failures: await processRunTokenFailures(members, runId, host),
+    validatedMembers: members,
+  };
 };
 
 const processRunTokenFailures = async (
@@ -1340,7 +1524,7 @@ const processRunTokenFailures = async (
   )) {
     if (observation.state === "readable") {
       if (observation.runId !== runId)
-        failures.push({ pid: member.pid, reason: "run-token-mismatch" });
+        failures.push(runTokenFailure(member.pid, observation.runId));
       continue;
     }
     failures.push({
@@ -1365,17 +1549,22 @@ const recheckOwnershipFailures = async (
     return failures;
   try {
     let processes = await host.listProcesses();
-    const isDarwin = (host.platform ?? process.platform) === "darwin";
+    const isDarwin = (host.platform ?? HOST_PLATFORM.platform) === "darwin";
+    const retryableFailurePids = isDarwin
+      ? new Set(
+          failures
+            .filter((failure) => failure.reason !== "run-token-mismatch")
+            .map((failure) => failure.pid),
+        )
+      : undefined;
     for (
       let attempt = 0;
-      isDarwin &&
+      retryableFailurePids !== undefined &&
+      retryableFailurePids.size > 0 &&
       attempt < TOKEN_READ_RETRY_ATTEMPTS &&
       processes.some(
         ({ pid, state }) =>
-          failures.some(
-            (failure) =>
-              failure.pid === pid && failure.reason !== "run-token-mismatch",
-          ) && state.slice(1).includes("E"),
+          retryableFailurePids.has(pid) && state.slice(1).includes("E"),
       );
       attempt += 1
     ) {
@@ -1387,6 +1576,7 @@ const recheckOwnershipFailures = async (
       ({ pid, reason }) => reason === "run-token-mismatch" || live.has(pid),
     );
   } catch (cause: unknown) {
+    rethrowProcessInspectionFailure(cause);
     return failures.map((failure) =>
       failure.reason === "run-token-mismatch"
         ? failure
@@ -1405,41 +1595,26 @@ interface TokenOwnedProcessScan {
   readonly identities: ReadonlyMap<number, string | null>;
 }
 
-/** One sweep candidate whose run token could not be read. */
 interface UnreadableTokenCandidate {
   readonly process: ProcessTableEntry;
   readonly diagnostic: string;
 }
 
-const TOKEN_READ_RETRY_ATTEMPTS = 3;
-const TOKEN_READ_RETRY_DELAY_MS = 40;
-
-/** Darwin reports this when the kernel withholds a platform binary's environment. */
 const PLATFORM_BINARY_ENVIRONMENT_WITHHELD =
   "platform_binary_environment_withheld";
-/** Darwin reports this when the kernel withholds a restricted process environment. */
 const RESTRICTED_PROCESS_ENVIRONMENT_WITHHELD =
   "restricted_process_environment_withheld";
 
 const currentProcessUid = (): number | undefined =>
   typeof process.getuid === "function" ? process.getuid() : undefined;
 
-/**
- * Whether the operating system provably withheld this candidate's run token:
- * current macOS omits the environment of Apple platform binaries and
- * CS_RESTRICT processes from KERN_PROCARGS2, and fails with EINVAL for
- * processes owned by another account. Linux denies `/proc/<pid>/environ` for
- * another account, mismatched real/saved IDs (setgid and setuid programs) and
- * non-dumpable processes. These classes cannot be token-verified by this
- * caller. An unrelated candidate is recorded as unverified instead of failing
- * an otherwise clean capture; every related or otherwise unreadable candidate
- * stays fail-closed.
- */
 const environmentWithheldFromInspection = (
   diagnostic: string,
   observedUid: number | undefined,
   restriction?: LinuxEnvironmentRestriction,
 ): boolean => {
+  if (restriction === "user-namespace")
+    return /^(?:environment_errno_)?(?:EACCES|EPERM)(?::|\b)/u.test(diagnostic);
   if (restriction !== undefined) return true;
   const uid = currentProcessUid();
   if (uid !== undefined && observedUid !== undefined && observedUid !== uid)
@@ -1454,9 +1629,10 @@ const scanTokenOwnedProcesses = async (
   processes: readonly ProcessTableEntry[],
   runId: string,
   host: ProcessOwnershipHost,
-  captureBaseline?: ProcessOwnershipBaseline,
-  relation?: OwnershipSweepRelation,
-  exitSettlement: ProcessExitSettlementBudget = { deadline: undefined },
+  captureBaseline: ProcessOwnershipBaseline | undefined,
+  relation: OwnershipSweepRelation | undefined,
+  exitSettlement: ProcessExitSettlementBudget,
+  initialIdentities?: ReadonlyMap<number, ProcessIdentityObservation>,
 ): Promise<TokenOwnedProcessScan> => {
   if (host.processIdentities !== undefined)
     return scanWithOwnershipEvidence(
@@ -1466,6 +1642,7 @@ const scanTokenOwnedProcesses = async (
       captureBaseline,
       relation,
       exitSettlement,
+      initialIdentities,
     );
 
   const candidates = processes;
@@ -1529,7 +1706,7 @@ const scanTokenOwnedProcesses = async (
       liveProcesses(await host.listProcesses()).map(({ pid }) => pid),
     );
   } catch (cause: unknown) {
-    void cause;
+    rethrowProcessInspectionFailure(cause);
     finalLive = undefined;
   }
   for (const candidate of strict) {
@@ -1559,6 +1736,7 @@ const scanWithOwnershipEvidence = async (
   captureBaseline: ProcessOwnershipBaseline | undefined,
   relation: OwnershipSweepRelation | undefined,
   exitSettlement: ProcessExitSettlementBudget,
+  initialIdentities?: ReadonlyMap<number, ProcessIdentityObservation>,
 ): Promise<TokenOwnedProcessScan> => {
   const evidenceOwner =
     relation === undefined
@@ -1584,25 +1762,33 @@ const scanWithOwnershipEvidence = async (
     (captureBaseline ?? []).map(({ pid, identity }) => [pid, identity]),
   );
   const retainedPids = new Set(evidenceOwner.candidates.map(({ pid }) => pid));
-  const firstIdentities = await readNativeProcessIdentityMap(
-    observationRows,
-    host,
-  );
+  let firstIdentities: ReadonlyMap<number, ProcessIdentityObservation>;
+  if (initialIdentities !== undefined && initialIdentities.size > 0) {
+    const missingRows = observationRows.filter(
+      ({ pid }) => !initialIdentities.has(pid),
+    );
+    if (missingRows.length === 0) {
+      firstIdentities = initialIdentities;
+    } else {
+      const fetched = await readNativeProcessIdentityMap(missingRows, host);
+      const merged = new Map(initialIdentities);
+      for (const [pid, observation] of fetched) merged.set(pid, observation);
+      firstIdentities = merged;
+    }
+  } else {
+    firstIdentities = await readNativeProcessIdentityMap(observationRows, host);
+  }
   const candidates = observationRows.filter((process) => {
     if (retainedPids.has(process.pid)) return true;
     if (!baseline.has(process.pid)) return true;
     const before = baseline.get(process.pid);
     const now = firstIdentities.get(process.pid);
     if (before === null || now?.state !== "readable") {
-      // The baseline selects candidates; current native facts and retained
-      // ownership evidence decide identity, liveness and applicability.
       return true;
     }
     return now.identity !== before;
   });
 
-  // Keep the first relation/token observation: bounded retries can see a
-  // reparented process and a different withheld-token diagnostic.
   const initialFacts = await readProcessOwnershipFacts(
     candidates,
     host,
@@ -1612,27 +1798,13 @@ const scanWithOwnershipEvidence = async (
       exitSettlement,
     },
   );
-  let facts = initialFacts;
-  for (let attempt = 0; attempt < TOKEN_READ_RETRY_ATTEMPTS; attempt += 1) {
-    const retryRows = facts
-      .filter(
-        ({ token, identityAfter }) =>
-          token.state === "unavailable" &&
-          !processIdentityHasExited(identityAfter) &&
-          !processIdentityIsExiting(identityAfter),
-      )
-      .map(({ process }) => process);
-    if (retryRows.length === 0) break;
-    await delay(TOKEN_READ_RETRY_DELAY_MS);
-    const retries = await readProcessOwnershipFacts(
-      retryRows,
-      host,
-      undefined,
-      { exitSettlement },
-    );
-    const retryByPid = new Map(retries.map((fact) => [fact.process.pid, fact]));
-    facts = facts.map((fact) => retryByPid.get(fact.process.pid) ?? fact);
-  }
+  const facts = await settleVanishedTokenFacts(
+    await reobserveUnavailableTokenFacts(initialFacts, host, exitSettlement, {
+      generation: "current",
+    }),
+    host,
+    exitSettlement,
+  );
 
   const processGroupIds = new Set<number>([
     ...(relation === undefined ? [] : [relation.processGroupId]),
@@ -1650,25 +1822,21 @@ const scanWithOwnershipEvidence = async (
   const retainedByPid = new Map(
     retained.map((candidate) => [candidate.pid, candidate]),
   );
-  const failures: ProcessOwnershipValidationFailure[] = [];
+  const failures = new Map<number, ProcessOwnershipValidationFailure>();
   const unverified: OwnershipSweepUnverifiedProcess[] = [];
   const owned: ProcessTableEntry[] = [];
   const identities = new Map<number, string | null>();
 
   for (const fact of facts) {
-    // The table row and baseline predate the final native observation. An
-    // exited candidate needs no ownership proof or signal, even when its
-    // token became unreadable while exiting. Unknown native state stays a
-    // cleanup failure; table omission alone is never proof of exit.
     if (processIdentityHasExited(fact.identityAfter)) continue;
     if (fact.state === "replaced")
-      failures.push({
+      mergeProcessOwnershipFailure(failures, {
         pid: fact.process.pid,
         reason: "process-identity-unavailable",
         diagnostic: "process identity changed during token validation",
       });
     else if (fact.state === "unavailable")
-      failures.push({
+      mergeProcessOwnershipFailure(failures, {
         pid: fact.process.pid,
         reason: "process-identity-unavailable",
         diagnostic: "process identity was unavailable during token validation",
@@ -1681,10 +1849,12 @@ const scanWithOwnershipEvidence = async (
       fact.token.runId !== runId &&
       retainedCandidate !== undefined
     )
-      failures.push({
-        pid: fact.process.pid,
-        reason: "run-token-mismatch",
-      });
+      mergeProcessOwnershipFailure(
+        failures,
+        retainedCandidate.applicability === "identity-unresolved"
+          ? { pid: fact.process.pid, reason: "process-identity-unavailable" }
+          : runTokenFailure(fact.process.pid, fact.token.runId),
+      );
     if (fact.token.state !== "unavailable") continue;
     const relationBefore =
       fact.identityBefore.state === "readable"
@@ -1709,11 +1879,12 @@ const scanWithOwnershipEvidence = async (
         : undefined;
     if (
       knownUnrelated &&
-      environmentWithheldFromInspection(
-        fact.token.reason,
-        observed?.effectiveUid,
-        observed?.environmentRestriction,
-      )
+      (observed?.kernelThread === true ||
+        environmentWithheldFromInspection(
+          fact.token.reason,
+          observed?.effectiveUid,
+          observed?.environmentRestriction,
+        ))
     ) {
       unverified.push({
         pid: fact.process.pid,
@@ -1727,11 +1898,10 @@ const scanWithOwnershipEvidence = async (
         fact.identityAfter.state === "readable" &&
         fact.identityAfter.identity === retainedCandidate.identity)
     )
-      failures.push({
-        pid: fact.process.pid,
-        reason: "environment-unreadable",
-        diagnostic: fact.token.reason,
-      });
+      mergeProcessOwnershipFailure(
+        failures,
+        unreadableTokenFailure(fact, fact.token.reason),
+      );
   }
 
   for (const candidate of retained) {
@@ -1739,9 +1909,9 @@ const scanWithOwnershipEvidence = async (
     if (fact?.state !== "same-generation") {
       if (
         fact?.identityAfter.state !== "absent" &&
-        !failures.some(({ pid }) => pid === candidate.pid)
+        !failures.has(candidate.pid)
       )
-        mergeProcessOwnershipFailure(failures, {
+        failures.set(candidate.pid, {
           pid: candidate.pid,
           reason: "process-identity-unavailable",
           diagnostic: "retained candidate identity is not currently verified",
@@ -1762,7 +1932,7 @@ const scanWithOwnershipEvidence = async (
     )
       continue;
     if (identity.relation?.state !== "observed") {
-      failures.push({
+      mergeProcessOwnershipFailure(failures, {
         pid: candidate.pid,
         reason: "process-identity-unavailable",
         diagnostic: "native process membership was unavailable",
@@ -1777,18 +1947,9 @@ const scanWithOwnershipEvidence = async (
     identities.set(candidate.pid, candidate.identity);
   }
 
-  const mergedFailures: ProcessOwnershipValidationFailure[] = [];
-  for (const failure of failures)
-    mergeProcessOwnershipFailure(mergedFailures, failure);
-  return { owned, failures: mergedFailures, unverified, identities };
+  return { owned, failures: [...failures.values()], unverified, identities };
 };
 
-/**
- * Re-read run tokens for unresolved sweep candidates so transient exec and
- * exit states settle before classification. Each attempt revalidates
- * liveness, refreshes the diagnostic, and is bounded by a fixed attempt
- * budget; a still-unreadable candidate keeps its latest diagnostic.
- */
 const settleUnreadableTokenCandidates = async (
   pending: readonly UnreadableTokenCandidate[],
   runId: string,
@@ -1808,7 +1969,7 @@ const settleUnreadableTokenCandidates = async (
         liveProcesses(await host.listProcesses()).map(({ pid }) => pid),
       );
     } catch (cause: unknown) {
-      void cause;
+      rethrowProcessInspectionFailure(cause);
       live = undefined;
     }
     const stillUnreadable: UnreadableTokenCandidate[] = [];

@@ -7,9 +7,11 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { conditionValue } from "../../support/workflowSteps.js";
 import {
   executeWorkflowFixture,
   workflowGit,
+  workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 
 const qualificationScript = fileURLToPath(
@@ -46,6 +48,7 @@ function run(overrides: Record<string, unknown> = {}) {
     conclusion: "success",
     path: ".github/workflows/ci.yml@main",
     event: "schedule",
+    run_attempt: 1,
     created_at: new Date(now - 120_000).toISOString(),
     head_sha: validSha,
     head_branch: "main",
@@ -57,7 +60,12 @@ function run(overrides: Record<string, unknown> = {}) {
 async function admissionFixture(
   candidate: Record<string, unknown> = artifact(),
   candidateRun: Record<string, unknown> = run(),
-  options: { apiError?: boolean; malformed?: boolean; force?: boolean } = {},
+  options: {
+    apiError?: boolean;
+    malformed?: boolean;
+    force?: boolean;
+    missingFirstRun?: boolean;
+  } = {},
 ) {
   const directory = await createTestTempDirectory("rea-ci-qualification-");
   const bin = join(directory, "bin");
@@ -67,7 +75,18 @@ async function admissionFixture(
     fixturePath,
     options.malformed
       ? "not-json"
-      : JSON.stringify({ artifacts: [candidate], run: candidateRun }),
+      : JSON.stringify({
+          artifacts: options.missingFirstRun
+            ? [
+                {
+                  ...artifact(),
+                  workflow_run: { ...artifact().workflow_run, id: 8 },
+                },
+                candidate,
+              ]
+            : [candidate],
+          run: candidateRun,
+        }),
   );
   const gh = join(bin, "gh");
   await writeFile(
@@ -87,7 +106,7 @@ async function admissionFixture(
   const output = join(directory, "github-output");
   await writeFile(output, "");
   const env = {
-    ...process.env,
+    ...workflowFixtureEnvironment(),
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     GH_FIXTURE_RESPONSE: fixturePath,
     GH_API_ERROR: String(options.apiError ?? false),
@@ -105,7 +124,12 @@ async function admissionFixture(
 async function decide(
   candidate?: Record<string, unknown>,
   candidateRun?: Record<string, unknown>,
-  options?: { apiError?: boolean; malformed?: boolean; force?: boolean },
+  options?: {
+    apiError?: boolean;
+    malformed?: boolean;
+    force?: boolean;
+    missingFirstRun?: boolean;
+  },
 ) {
   const fixture = await admissionFixture(candidate, candidateRun, options);
   const result = await executeWorkflowFixture(
@@ -126,7 +150,13 @@ async function decide(
 }
 
 it("reuses only a recent trusted full qualification for the exact default-branch SHA", async () => {
-  const { decision, outputText } = await decide();
+  const { decision, outputText } = await decide(
+    undefined,
+    run({
+      repository: { id: 1, full_name: "Example/REA" },
+      head_repository: { id: 1, full_name: repository },
+    }),
+  );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
   expect(Object.keys(decision).sort()).toEqual([
     "reason",
@@ -135,6 +165,13 @@ it("reuses only a recent trusted full qualification for the exact default-branch
   ]);
   expect(outputText).toContain("run_full=false\n");
   expect(outputText).toContain("run_id=7\n");
+});
+
+it("reuses the next verified qualification after a run disappears", async () => {
+  const { decision } = await decide(undefined, undefined, {
+    missingFirstRun: true,
+  });
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
 });
 
 const rejectedCandidates: Array<
@@ -154,6 +191,21 @@ const rejectedCandidates: Array<
     run,
   ],
   ["expired", () => artifact({ expired: true }), run],
+  [
+    "foreign run repository ID",
+    artifact,
+    () => run({ repository: { id: 2, full_name: repository } }),
+  ],
+  [
+    "foreign run repository name",
+    artifact,
+    () => run({ repository: { id: 1, full_name: "other/rea" } }),
+  ],
+  [
+    "foreign run head repository ID",
+    artifact,
+    () => run({ head_repository: { id: 2, full_name: repository } }),
+  ],
   [
     "foreign repository",
     () =>
@@ -182,6 +234,26 @@ const rejectedCandidates: Array<
     "untrusted workflow",
     artifact,
     () => run({ path: ".github/workflows/release.yml" }),
+  ],
+  [
+    "receipt older than the workflow",
+    () => artifact({ created_at: new Date(now - 180000).toISOString() }),
+    run,
+  ],
+  [
+    "receipt left over from a previous attempt",
+    artifact,
+    () =>
+      run({
+        run_attempt: 2,
+        run_started_at: new Date(now - 30000).toISOString(),
+      }),
+  ],
+  ["rerun without a verifiable start", artifact, () => run({ run_attempt: 2 })],
+  [
+    "receipt without a verified producer attempt",
+    artifact,
+    () => run({ run_attempt: undefined }),
   ],
   ["failed run", artifact, () => run({ conclusion: "failure" })],
   [
@@ -218,6 +290,77 @@ it("lets the daily force-full setting bypass the GitHub API", async () => {
   expect(decision.reason).toContain("Forced");
 });
 
+it("keeps the forced daily qualification out of the routine pending slot", async () => {
+  const { concurrency } = await workflowContract();
+  const ref = "refs/heads/main";
+  const routing = (
+    eventName: string,
+    schedule = "",
+    options: {
+      number?: number;
+      labelNames?: string[];
+      sourceSha?: string;
+    } = {},
+  ) => {
+    const evaluate = (part: string) =>
+      conditionValue(
+        part.replaceAll(
+          "github.event.pull_request.labels.*.name",
+          "pullRequestLabelNames",
+        ),
+        {
+          github: {
+            event_name: eventName,
+            event: { schedule, pull_request: { number: options.number } },
+            ref,
+          },
+          inputs: { source_sha: options.sourceSha ?? "" },
+          pullRequestLabelNames: options.labelNames ?? [],
+          contains: (labels: string[], label: string) => labels.includes(label),
+        },
+      );
+    return {
+      group: concurrency.group.replace(/\$\{\{[\s\S]*?\}\}/gu, (part) =>
+        String(evaluate(part)),
+      ),
+      cancel: evaluate(concurrency["cancel-in-progress"]),
+    };
+  };
+
+  expect(routing("schedule", "23 3 * * *")).toEqual({
+    group: `ci-qualification-daily-${ref}`,
+    cancel: false,
+  });
+  for (const schedule of [
+    "23 1,5,7,11,13,17,19,23 * * *",
+    "23 9,15,21 * * *",
+  ]) {
+    expect(routing("schedule", schedule)).toEqual({
+      group: `ci-qualification-${ref}`,
+      cancel: false,
+    });
+  }
+  expect(routing("workflow_dispatch", "23 3 * * *")).toEqual({
+    group: `ci-qualification-${ref}`,
+    cancel: false,
+  });
+  expect(routing("push")).toEqual({
+    group: `ci-feedback-${ref}`,
+    cancel: false,
+  });
+  expect(routing("pull_request", "", { number: 23 })).toEqual({
+    group: "ci-feedback-23",
+    cancel: true,
+  });
+  expect(
+    routing("pull_request", "", { number: 23, labelNames: ["ci:full"] }),
+  ).toEqual({ group: "ci-qualification-23", cancel: false });
+  expect(routing("push", "", { sourceSha: validSha })).toEqual({
+    group: `ci-qualification-${validSha}`,
+    cancel: false,
+  });
+});
+
 async function workflowContract() {
   const workflowPath = new URL(
     "../../../.github/workflows/ci.yml",
@@ -226,12 +369,16 @@ async function workflowContract() {
   const parsed = parse(await readFile(workflowPath, "utf8"));
   return z
     .object({
+      concurrency: z.object({
+        group: z.string(),
+        "cancel-in-progress": z.string(),
+      }),
       jobs: z.record(
         z.string(),
         z.object({ needs: z.unknown().optional() }).passthrough(),
       ),
     })
-    .parse(parsed).jobs;
+    .parse(parsed);
 }
 
 async function requiredRun(
@@ -244,7 +391,7 @@ async function requiredRun(
   await workflowGit(directory, ["add", "."]);
   await workflowGit(directory, ["commit", "-m", "fixture source"]);
   const head = await workflowGit(directory, ["rev-parse", "HEAD"]);
-  const jobs = await workflowContract();
+  const { jobs } = await workflowContract();
   const results: Record<
     string,
     { result: string; outputs?: Record<string, string> }
@@ -259,12 +406,15 @@ async function requiredRun(
             : "success",
     };
   }
-  results.changes = { result: "success", outputs: changes };
+  results.changes = {
+    result: "success",
+    outputs: { test_mode: "full", ...changes },
+  };
   const receiptDirectory = join(directory, ".cache", "receipt");
   const output = join(directory, "github-output");
   await writeFile(output, "");
   const env = {
-    ...process.env,
+    ...workflowFixtureEnvironment(),
     CI_JOBS: JSON.stringify(results),
     CI_QUALIFICATION_DIRECTORY: receiptDirectory,
     GITHUB_EVENT_NAME: overrides.event ?? "schedule",
@@ -351,6 +501,11 @@ it("never writes a fresh receipt for a reused scheduled qualification", async ()
 
 it.each([
   ["missing receipt run", { qualification_run_id: "" }, "schedule"],
+  [
+    "the current run as its own receipt",
+    { qualification_run_id: "100" },
+    "schedule",
+  ],
   ["selected validation lane", { sqlite: "true" }, "schedule"],
   ["manual dispatch", {}, "workflow_dispatch"],
 ] as const)(
@@ -373,3 +528,149 @@ it.each([
     expect(await readFile(outcome.output, "utf8")).not.toContain("receipt_");
   },
 );
+
+it("allows warm main-push tier only on push with code-only cache warming and requires static and build", async () => {
+  const { CI_FLAGS } = await import(
+    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+  );
+  const warmChanges: Record<string, string> = {
+    ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
+    tier: "warm",
+    code: "true",
+  };
+  const passed = await requiredRun(warmChanges, { event: "push" });
+  await expect(passed.result).resolves.toMatchObject({
+    stdout: expect.stringContaining("Every selected CI lane passed"),
+  });
+  expect(await readFile(passed.output, "utf8")).not.toContain("receipt_");
+
+  const missingBuild = await requiredRun(warmChanges, {
+    event: "push",
+    failed: "build",
+  });
+  await expect(missingBuild.result).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("build"),
+  });
+
+  const onPr = await requiredRun(warmChanges, { event: "pull_request" });
+  await expect(onPr.result).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("Warm main-push tier"),
+  });
+  const withProvider = await requiredRun(
+    { ...warmChanges, sqlite: "true" },
+    { event: "push" },
+  );
+  await expect(withProvider.result).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("Warm main-push tier"),
+  });
+});
+
+it("records a fast-sweep receipt on scheduled fast runs without letting it satisfy full qualification", async () => {
+  const { CI_FLAGS } = await import(
+    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+  );
+  const fastChanges: Record<string, string> = {
+    ...Object.fromEntries(CI_FLAGS.map((flag: string) => [flag, "false"])),
+    tier: "fast",
+    code: "true",
+  };
+  const outcome = await requiredRun(fastChanges, { event: "schedule" });
+  await outcome.result;
+  expect(await readFile(outcome.output, "utf8")).toContain(
+    "receipt_name=ci-fast-sweep-v1\n",
+  );
+  const receipt = JSON.parse(
+    await readFile(
+      join(outcome.directory, ".cache", "receipt", "receipt.json"),
+      "utf8",
+    ),
+  );
+  expect(receipt).toMatchObject({ schemaVersion: 1, tier: "fast" });
+
+  const fastArtifact = artifact({ name: "ci-fast-sweep-v1" });
+  const fullLookup = await decide(fastArtifact, run());
+  expect(fullLookup.decision).toMatchObject({ run_full: true });
+
+  const withoutCode = await requiredRun(
+    { ...fastChanges, code: "false", docs: "true" },
+    { event: "schedule" },
+  );
+  await expect(withoutCode.result).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("complete portable test suite"),
+  });
+  expect(await readFile(withoutCode.output, "utf8")).not.toContain("receipt_");
+});
+
+it("plans scheduled fast sweeps with code always enabled and all lanes on missing baseline", async () => {
+  const { planChanges } = await import(
+    new URL("../../../scripts/ci/change-plan.mjs", import.meta.url).href
+  );
+  const { CI_FLAGS } = await import(
+    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+  );
+  const head = "b".repeat(40);
+  const base = "a".repeat(40);
+  const repo = {
+    mergeBase: () => base,
+    isAncestor: () => true,
+    changedFiles: () => ["docs/testing-lanes.md"],
+    readFile: () => "",
+    listFiles: () => [],
+    readFiles: () => new Map(),
+  };
+  const proseOnly = planChanges(
+    {
+      event: "schedule",
+      full: false,
+      skipFull: false,
+      scheduleFast: true,
+      base,
+      head,
+    },
+    repo,
+  );
+  expect(proseOnly.tier).toBe("fast");
+  expect(proseOnly.code).toBe(true);
+  expect(proseOnly.docs).toBe(true);
+  expect(proseOnly.sqlite).toBe(false);
+
+  const missingBaseline = planChanges(
+    {
+      event: "schedule",
+      full: false,
+      skipFull: false,
+      scheduleFast: true,
+      base: "",
+      head,
+    },
+    repo,
+  );
+  expect(missingBaseline).toMatchObject({
+    tier: "fast",
+    reasons: ["No valid successful baseline ancestor"],
+  });
+  for (const flag of CI_FLAGS) expect(missingBaseline[flag]).toBe(true);
+});
+
+it("reuses verified qualification when the run reports different repository casing", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({ head_repository: { full_name: "Example/REA" } }),
+  );
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+});
+
+it("reuses a recent receipt uploaded after the rerun began", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({
+      run_attempt: 2,
+      run_started_at: new Date(now - 90000).toISOString(),
+    }),
+  );
+  expect(decision.run_full).toBe(false);
+});

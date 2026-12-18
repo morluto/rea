@@ -1,148 +1,109 @@
-import { readArtifactInspectionSources } from "../domain/artifactInspection.js";
+import { resolveInvestigationEvidenceClosure } from "./investigation/InvestigationEvidence.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { requireAuthenticationHeadroom } from "./JsonAuthenticationHeadroom.js";
 
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import {
-  withEvidenceCallerInputPath,
-  type Evidence,
-} from "../domain/evidence.js";
-import {
-  createImmutableEvidenceBundle,
-  type EvidenceBundle,
-} from "../domain/evidenceBundle.js";
+import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
+import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   compareBundles,
   type BundleRecordPair,
 } from "../domain/bundleComparison.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 import {
   readEvidenceBundle,
   readImmutableEvidenceBundle,
+  readComparisonEvidenceBundles,
   writeEvidenceBundle,
+  evidenceBundleExportResult,
 } from "./EvidenceBundleFiles.js";
-import { inspectAnalysisViewValidated } from "./analysisView/AnalysisViewService.js";
+import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
+import {
+  finalizedResult,
+  runOwned,
+  type RunOwnedOptions,
+} from "../providers/runOwned.js";
 
-/** Validate a standalone bundle and report its complete record/revision counts. */
 export const importEvidenceBundleCommand = async (
   path: string,
+  signal?: AbortSignal,
 ): Promise<Result<JsonValue, AnalysisError>> => {
-  const loaded = await readEvidenceBundle(
-    path,
-    undefined,
-    undefined,
+  return withBundleReadResources(
+    async (resources) => {
+      const loaded = await readEvidenceBundle(
+        path,
+        signal,
+        resources,
+        "import_evidence_bundle",
+      );
+      if (!loaded.ok) return loaded;
+      return ok({
+        imported: loaded.value.records.length,
+        unknowns_added: loaded.value.unknowns.length,
+        total: loaded.value.records.length,
+      });
+    },
     "import_evidence_bundle",
+    signal,
   );
-  if (!loaded.ok) return loaded;
-  return ok({
-    imported: loaded.value.records.length,
-    unknowns_added: loaded.value.unknowns.length,
-    total: loaded.value.records.length,
-  });
 };
 
-/** Validate a source bundle and atomically export canonical bytes. */
 export const exportEvidenceBundleCommand = async (
   sourcePath: string,
   outputPath: string,
   overwrite: boolean,
+  signal?: AbortSignal,
 ): Promise<Result<JsonValue, AnalysisError>> => {
-  // The sealed snapshot lets the writer reuse this authentication.
-  const loaded = await readImmutableEvidenceBundle(
-    sourcePath,
-    undefined,
-    undefined,
+  const loaded = await withBundleReadResources(
+    (resources) =>
+      readImmutableEvidenceBundle(
+        sourcePath,
+        signal,
+        resources,
+        "export_evidence_bundle",
+      ),
     "export_evidence_bundle",
+    signal,
   );
   if (!loaded.ok) return loaded;
-  return projectWrite(
-    loaded.value,
-    await persistEvidenceBundleCommand(loaded.value, outputPath, overwrite),
+  const written = await finalizeBundleWork(
+    () =>
+      persistEvidenceBundleCommand(
+        loaded.value,
+        outputPath,
+        overwrite,
+        signal,
+        "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
+      ),
+    {
+      providerId: "rea",
+      operation: "export_evidence_bundle",
+      signal,
+      close: dispatchQueuedInterrupts,
+      diagnostics: (receipt) => ({ evidence_bundle: { ...receipt } }),
+    },
   );
+  return evidenceBundleExportResult(loaded.value, written);
 };
 
-/** Publish complete parent Evidence before delivering it or its linked summary. */
-export const deliverAnalysisEvidence = async (
-  evidence: Evidence,
-  outputPath: string,
-  detail: "complete" | "summary" = "complete",
-  signal?: AbortSignal,
-): Promise<Result<Evidence, AnalysisError>> => {
-  const headroom = requireAuthenticationHeadroom(evidence, {
-    operation: evidence.operation,
-    path: absoluteCallerPath(outputPath),
-    description:
-      "Insufficient heap headroom to authenticate the complete parent Evidence",
-  });
-  if (!headroom.ok)
-    return err(headroom.error.retainPartialObservation(evidence));
-  const sourceEvidence =
-    evidence.operation === "inspect_artifact"
-      ? readArtifactInspectionSources(evidence.normalized_result)
-      : ok([]);
-  if (!sourceEvidence.ok)
-    return err(sourceEvidence.error.retainPartialObservation(evidence));
-  const bundle = createImmutableEvidenceBundle([
-    ...sourceEvidence.value,
-    evidence,
-  ]);
-  const delivered =
-    detail === "summary"
-      ? inspectAnalysisViewValidated(
-          {
-            source: {
-              kind: "retained-evidence",
-              evidence_id: evidence.evidence_id,
-            },
-            view: { kind: "summary" },
-          },
-          (id) => bundle.records.find((record) => record.evidence_id === id),
-        )
-      : ok(evidence);
-  if (!delivered.ok) return delivered;
-  // This summary answers the same CLI invocation as its complete parent.
-  // Later inspect_analysis_view requests are separate questions and do not
-  // inherit the parent's selected input path.
-  const selected =
-    detail === "summary" && evidence.caller_input_path !== undefined
-      ? withEvidenceCallerInputPath(delivered.value, evidence.caller_input_path)
-      : delivered.value;
-  const published = await publishEvidenceDelivery({
-    bundle,
-    complete: evidence,
-    delivered: selected,
-    outputPath,
-    operation: evidence.operation,
-    signal,
-  });
-  return published.ok ? ok(published.value.delivered) : published;
-};
-
-/** Selected Evidence delivered after its complete bundle was committed. */
 export interface PublishedEvidenceDelivery {
   readonly delivered: Evidence;
   readonly evidenceBundle: PublishedEvidenceFile;
 }
 
-/**
- * Publish a complete bundle, then deliver Evidence already projected from it.
- * Cancellation observed before commit leaves no output and retains the
- * complete Evidence. A committed publication wins a later cancellation race;
- * its receipt stays in the typed cancellation as diagnostics.evidence_bundle,
- * and a cleanup failure after commit keeps its own published receipt.
- */
 export const publishEvidenceDelivery = async (input: {
   readonly bundle: EvidenceBundle;
   readonly complete: Evidence;
@@ -152,6 +113,13 @@ export const publishEvidenceDelivery = async (input: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<Result<PublishedEvidenceDelivery, AnalysisError>> => {
   const { signal, operation } = input;
+  const sources = indexEvidenceById(input.bundle.records);
+  const closure = resolveInvestigationEvidenceClosure(
+    { evidenceForAnalysis: (id) => sources.get(id) },
+    [input.complete.evidence_id],
+  );
+  if (!closure.ok)
+    return err(closure.error.retainPartialObservation(input.complete));
   const written = await persistEvidenceBundleCommand(
     input.bundle,
     input.outputPath,
@@ -159,30 +127,30 @@ export const publishEvidenceDelivery = async (input: {
     signal,
     operation,
   );
-  // Deliver interrupts queued during final publication cleanup before the
-  // command's signal owner accepts completion and removes its listeners.
   await dispatchQueuedInterrupts();
   if (!written.ok) {
     const original = written.error;
-    // This publication workflow never overwrites. The standalone export
-    // command retains its own overwrite-capable recovery guidance.
     const failure =
       original instanceof EvidenceFileError && original.reason === "exists"
-        ? new EvidenceFileError(original.operation, original.reason, {
-            cause: original,
-            ...(original.path === undefined ? {} : { path: original.path }),
-            userMessage:
-              "Evidence file already exists. Choose another output path.",
-            cleanup: original.cleanup,
-            diagnostics: original.diagnostics,
-          }).bindCleanupDependencies([original])
+        ? withInheritedCleanupOwnership(
+            new EvidenceFileError(original.operation, original.reason, {
+              cause: original,
+              ...(original.path === undefined ? {} : { path: original.path }),
+              userMessage:
+                "Evidence file already exists. Choose another output path.",
+              ...(original.cleanupIncomplete
+                ? { cleanup: original.cleanup }
+                : {}),
+              diagnostics: original.diagnostics,
+            }),
+            original,
+          )
         : original;
     return err(failure.retainPartialObservation(input.complete));
   }
   if (signal?.aborted)
     return err(
-      new AnalysisCancelledError(operation, {
-        cause: signal.reason,
+      cancelledBy(operation, signal, {
         partialObservation: input.delivered,
         diagnostics: { evidence_bundle: { ...written.value } },
       }),
@@ -190,13 +158,17 @@ export const publishEvidenceDelivery = async (input: {
   return ok({ delivered: input.delivered, evidenceBundle: written.value });
 };
 
-/** Publish a completed bundle and retry its exact staged-output cleanup owner. */
+export const evidenceDeliveryCommitted = (error: AnalysisError): boolean =>
+  error.diagnostics?.evidence_bundle !== undefined ||
+  (error instanceof EvidenceFileError && error.published !== undefined);
+
 const persistEvidenceBundleCommand = async (
   bundle: EvidenceBundle,
   outputPath: string,
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
   const written = await writeEvidenceBundle(
@@ -206,66 +178,119 @@ const persistEvidenceBundleCommand = async (
     resources,
     signal,
     operation,
+    recovery,
   );
   if (written.ok) return written;
 
-  // Confirmed release resolves the bound error to its primary outcome; a
-  // failed retry leaves that error incomplete with its exact retained owner.
   await resources.close().catch(() => undefined);
   if (
     !written.error.cleanupIncomplete &&
     written.error instanceof EvidenceFileError &&
-    written.error.published
+    written.error.published?.path !== undefined
   ) {
-    return ok(written.error.published);
+    return ok({
+      path: written.error.published.path,
+      bytes: written.error.published.bytes,
+    });
   }
   return written;
 };
 
-/** Compare two validated canonical Evidence bundles without session state. */
 export const compareEvidenceBundlesCommand = async (input: {
   readonly leftPath: string;
   readonly rightPath: string;
   readonly recordPairs?: readonly BundleRecordPair[];
+  readonly signal?: AbortSignal;
 }): Promise<Result<JsonValue, AnalysisError>> => {
-  // Sealed snapshots let comparison and its bundle digests reuse this
-  // authentication instead of re-validating every record twice more.
-  const [left, right] = await Promise.all([
-    readImmutableEvidenceBundle(
-      input.leftPath,
-      undefined,
-      undefined,
-      "compare_bundles",
-    ),
-    readImmutableEvidenceBundle(
-      input.rightPath,
-      undefined,
-      undefined,
-      "compare_bundles",
-    ),
-  ]);
-  if (!left.ok) return left;
-  if (!right.ok) return right;
-  try {
-    return ok(
-      jsonValueSchema.parse(
-        compareBundles(left.value, right.value, input.recordPairs),
-      ),
-    );
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisInputError) return err(cause);
-    throw cause;
-  }
+  return withBundleReadResources(
+    async (resources) => {
+      const loaded = await readComparisonEvidenceBundles(
+        input.leftPath,
+        input.rightPath,
+        input.signal,
+        resources,
+      );
+      if (!loaded.ok) return loaded;
+      const { left, right } = loaded.value;
+      try {
+        return ok(
+          ownedJsonValueSchema.parse(
+            compareBundles(left, right, input.recordPairs),
+          ),
+        );
+      } catch (cause: unknown) {
+        if (cause instanceof AnalysisInputError) return err(cause);
+        throw cause;
+      }
+    },
+    "compare_bundles",
+    input.signal,
+  );
 };
 
-const projectWrite = (
-  bundle: EvidenceBundle,
-  written: Result<PublishedEvidenceFile, AnalysisError>,
-): Result<JsonValue, AnalysisError> =>
-  written.ok
-    ? ok({
-        path: written.value.path,
-        bytes: written.value.bytes,
-        records: bundle.records.length,
-      })
-    : err(written.error);
+export const inspectEvidenceBundleCommand = async (
+  input: Parameters<typeof inspectEvidenceBundle>[1] & {
+    readonly path: string;
+  },
+  signal?: AbortSignal,
+) => {
+  return withBundleReadResources(
+    async (resources) => {
+      const loaded = await readEvidenceBundle(
+        input.path,
+        signal,
+        resources,
+        "get_evidence_bundle",
+      );
+      return loaded.ok ? inspectEvidenceBundle(loaded.value, input) : loaded;
+    },
+    "get_evidence_bundle",
+    signal,
+  );
+};
+
+const withBundleReadResources = async <Value extends JsonValue>(
+  read: (
+    resources: ArtifactResourceScope,
+  ) => Promise<Result<Value, AnalysisError>>,
+  operation: string,
+  signal?: AbortSignal,
+): Promise<Result<Value, AnalysisError>> => {
+  const resources = new ArtifactResourceScope();
+  return finalizeBundleWork(() => read(resources), {
+    providerId: "rea",
+    operation,
+    signal,
+    close: async (primary) => {
+      try {
+        await resources.close();
+      } catch (cause: unknown) {
+        // A failed read already owns its retained leases and observes their
+        // resolution in place; a retry must not replace that failure. Only
+        // a completed read leaves a close failure without another owner.
+        if (primary.ok) throw cause;
+      } finally {
+        await dispatchQueuedInterrupts();
+      }
+    },
+    fallbackResource: `${operation} bundle read resources`,
+    diagnostics: (value) => ({ completed_result: value }),
+  });
+};
+
+const finalizeBundleWork = async <Value>(
+  work: () => Promise<Result<Value, AnalysisError>>,
+  options: RunOwnedOptions<Value>,
+): Promise<Result<Value, AnalysisError>> => {
+  let defect: { readonly cause: unknown } | undefined;
+  const finalized = await runOwned(async () => {
+    try {
+      return await work();
+    } catch (cause: unknown) {
+      defect = { cause };
+      throw cause;
+    }
+  }, options);
+  if (defect !== undefined) throw defect.cause;
+  return finalizedResult(finalized);
+};

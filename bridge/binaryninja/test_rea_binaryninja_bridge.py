@@ -1,10 +1,3 @@
-"""Source-owned tests for the headless Binary Ninja bridge protocol and projections.
-
-These tests stand in a tiny fake ``binaryninja`` module. They establish the
-bridge's framing, request validation and observation shaping, not real engine
-behavior; the provider guide records real-engine verification separately.
-"""
-
 import hashlib
 import importlib.util
 import io

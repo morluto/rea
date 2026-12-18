@@ -1,22 +1,17 @@
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
 import { z } from "zod";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
+import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 
-const evidenceOf = <Schema extends z.ZodType>(schema: Schema) =>
-  z.object({
-    evidence_id: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    normalized_result: schema,
-  });
 const summarySchema = z.object({
   kind: z.literal("summary"),
   parent_evidence_id: z.string(),
@@ -35,22 +30,14 @@ const pageSchema = z.object({
   coverage: z.object({ next_offset: z.number().nullable() }),
 });
 
-/** A two-document app; each nib is a real rooted UIKit outlet archive. */
 const fixtureApp = async (): Promise<string> => {
   const app = join(
     await createTestTempDirectory("rea-ib-summary-mcp-"),
     "Fixture.app",
   );
-  const contents = join(app, "Contents");
-  const resources = join(contents, "Resources");
-  await mkdir(resources, { recursive: true });
-  await mkdir(join(contents, "MacOS"));
-  await writeFile(
-    join(contents, "MacOS", "Fixture"),
-    thinMach(0xfeedfacf, 0x0100000c),
-  );
-  await writeFile(
-    join(contents, "Info.plist"),
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
     "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
   );
   const nib = await readFile(
@@ -111,7 +98,6 @@ mcpTest(
     const app = await fixtureApp();
     const client = await openArtifactTarget(mcp, onTestFinished, app);
 
-    // Summary first: its own retained parent must serve every later page.
     const summarized = await client.callTool({
       name: "decode_interface_builder",
       arguments: { detail: "summary" },
@@ -126,7 +112,10 @@ mcpTest(
       kind: "retained-evidence",
       evidence_id: summary.parent_evidence_id,
     };
-    const readAll = async (view: Record<string, unknown>) => {
+    const readAll = async (view: {
+      collection: "edges" | "nodes";
+      document?: string;
+    }) => {
       const rows: unknown[] = [];
       let offset: number | null = 0;
       while (offset !== null) {
@@ -142,7 +131,15 @@ mcpTest(
           paged.structuredContent,
         ).normalized_result;
         rows.push(...page.items);
-        offset = page.coverage.next_offset;
+        expect(rows.length).toBeLessThanOrEqual(
+          summary.summary.available_counts[view.collection],
+        );
+        const nextOffset: number | null = page.coverage.next_offset;
+        if (nextOffset !== null) {
+          expect(page.items).toHaveLength(2);
+          expect(nextOffset).toBe(offset + 2);
+        }
+        offset = nextOffset;
       }
       return rows;
     };
@@ -150,7 +147,6 @@ mcpTest(
     const edges = await readAll({ collection: "edges" });
     const mainNodes = await readAll({ collection: "nodes", document: main });
 
-    // Only then compare with a complete call made for reference.
     const complete = await client.callTool({
       name: "decode_interface_builder",
       arguments: {},
@@ -162,7 +158,6 @@ mcpTest(
     expect(full.parameters).not.toHaveProperty("detail");
     const report = full.normalized_result;
     expect(report.documents).toHaveLength(2);
-    // Delivery detail never reaches the decoder or the source Evidence ID.
     expect(summary.parent_evidence_id).toBe(full.evidence_id);
     expect(summary.summary.documents).toEqual(report.documents);
     expect(summary.summary.available_counts).toEqual({

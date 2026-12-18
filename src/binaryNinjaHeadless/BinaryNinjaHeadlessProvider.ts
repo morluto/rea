@@ -14,7 +14,7 @@ import type {
   ProviderAvailability,
   ProviderIdentity,
   ProviderTargetSupport,
-} from "../application/AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
@@ -42,7 +42,6 @@ import {
 } from "./BinaryNinjaHeadlessProviderCapabilities.js";
 import { BinaryNinjaHeadlessSessionClient } from "./BinaryNinjaHeadlessSessionClient.js";
 
-/** Core architecture plugins Binary Ninja ships for the families REA detects. */
 const SUPPORTED_ARCHITECTURES: ReadonlySet<string> = new Set([
   "x86",
   "x86_64",
@@ -55,7 +54,7 @@ const SUPPORTED_ARCHITECTURES: ReadonlySet<string> = new Set([
 
 export interface BinaryNinjaHeadlessProviderOptions {
   readonly logger?: Logger | undefined;
-  /** Host platform, injected so availability decisions can be exercised for any host. */
+
   readonly platform?: NodeJS.Platform | undefined;
   readonly installationHost?: BinaryNinjaHeadlessInstallationHost | undefined;
   readonly launcher?: BinaryNinjaHeadlessLauncher | undefined;
@@ -64,8 +63,8 @@ export interface BinaryNinjaHeadlessProviderOptions {
 
 const PROFILE_VERSION_SCOPE = "rea-binary-ninja-headless-adapter";
 
-/** Bring-your-own headless Binary Ninja candidate; discovery starts no interpreter. */
 export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
+  readonly requiresExplicitSelection = true;
   readonly #capabilities = binaryNinjaHeadlessCapabilities();
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #platform: NodeJS.Platform;
@@ -112,6 +111,10 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
           status: "unavailable",
           code: installation.code,
           reason: installation.reason,
+          remediation:
+            installation.code === "executable_missing"
+              ? "Set REA_BINARY_NINJA_PYTHON to an absolute path to a compatible Python 3 interpreter."
+              : "Ask which locally licensed installation to use. Set BINARY_NINJA_INSTALL_DIR to its directory containing python/binaryninja. Free and Personal editions cannot run headless analysis.",
           diagnostics,
         };
   }
@@ -254,12 +257,15 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
     installation: AvailableBinaryNinjaHeadlessInstallation,
     context: AnalysisClientContext | undefined,
   ): AnalysisClient {
+    const { config } = this;
     return new BinaryNinjaHeadlessSessionClient({
       target,
       profile,
       installation,
       bridgeScriptPath: this.#bridgeScriptPath,
-      startupTimeoutMs: this.config.binaryNinjaStartupTimeoutMs,
+      get startupTimeoutMs() {
+        return config.binaryNinjaStartupTimeoutMs;
+      },
       hostEnvironment: this.#environment,
       platform: this.#platform,
       runId: context?.runId,

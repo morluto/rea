@@ -1,6 +1,11 @@
 import type { JsonValue } from "../jsonValue.js";
-import { overlapsWrite } from "./environmentStateWriteAttribution.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import {
+  succeeded,
+  ownMember,
   at,
   collectionPathOf,
   isObject,
@@ -8,23 +13,100 @@ import {
   listItems,
   pointerTo,
   projectsFields,
+  same,
   scalarText,
   type JsonObject,
   type StateEntity,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import { queryValues, replayReason } from "./environmentStateVariants.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 
-/** Where an observed entity object was found: the record and a JSON pointer into its response. */
+export interface ObservedRead {
+  readonly ordinal: number;
+  readonly pointer: string;
+  readonly shape: "item" | "list";
+  readonly unloaded?: string[];
+}
+
+export const respelledInstant = (
+  left: JsonValue | undefined,
+  right: JsonValue | undefined,
+): boolean => {
+  const [a, b] = [readClock(left), readClock(right)];
+  if (a?.format.kind !== "iso" || b?.format.kind !== "iso") return false;
+  const [fine, coarse] =
+    a.format.fraction >= b.format.fraction ? [a, b] : [b, a];
+  if (coarse.format.kind !== "iso") return false;
+  const unit = 10 ** (9 - coarse.format.fraction);
+  const fraction = (clock: typeof fine) =>
+    (((clock.ms % 1000) + 1000) % 1000) * 1_000_000 + clock.subMillisecond;
+  return (
+    Math.floor(fine.ms / 1000) === Math.floor(coarse.ms / 1000) &&
+    Math.floor(fraction(fine) / unit) * unit === fraction(coarse)
+  );
+};
+
+const ZERO_TIME = /^0001-01-01T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)$/u;
+
+const unloaded = (value: JsonValue | undefined): boolean =>
+  value === null ||
+  value === "" ||
+  value === 0 ||
+  value === false ||
+  (typeof value === "string" && ZERO_TIME.test(value)) ||
+  (Array.isArray(value)
+    ? value.length === 0
+    : isObject(value) && Object.keys(value).length === 0);
+
+export const loadedLater = (
+  response: JsonValue | undefined,
+  read: JsonValue | undefined,
+): boolean =>
+  same(response, read) ||
+  respelledInstant(response, read) ||
+  (read !== undefined && unloaded(response)) ||
+  (isObject(response) &&
+    isObject(read) &&
+    Object.keys(response).every((key) =>
+      loadedLater(response[key], ownMember(read, key)),
+    ));
+
+export const unloadedPointers = (
+  response: JsonObject,
+  read: JsonObject,
+  prefix = "",
+): string[] => [
+  ...Object.entries(response).flatMap(([key, value]) => {
+    const loaded = ownMember(read, key);
+    const pointer = `${prefix}${pointerTo(key)}`;
+    if (loaded === undefined || same(value, loaded)) return [];
+    if (isObject(value) && isObject(loaded) && Object.keys(value).length > 0)
+      return unloadedPointers(value, loaded, pointer);
+    return unloaded(value) ? [pointer] : [];
+  }),
+  ...(prefix === ""
+    ? []
+    : Object.keys(read)
+        .filter((key) => !Object.hasOwn(response, key))
+        .map((key) => `${prefix}${pointerTo(key)}`)),
+];
+
+export const withRead = (
+  response: JsonObject,
+  read: JsonObject,
+  shape: ObservedRead["shape"],
+): JsonObject =>
+  shape === "item" ? { ...response, ...read } : { ...read, ...response };
+
 export interface Observed {
   readonly ordinal: number;
   readonly pointer: string;
   readonly object: JsonObject;
   readonly id: string;
+  readonly read?: ObservedRead;
 }
 
-/** Objects a response carries where an entity may be, in precedence tiers: the root, one member, then the element of a one-element array at the root or in one member. */
 const entitySlots = (body: JsonValue): [string, JsonValue][][] => {
   const members = isObject(body) ? Object.entries(body) : [];
   const elements: [string, JsonValue][] =
@@ -39,7 +121,6 @@ const entitySlots = (body: JsonValue): [string, JsonValue][][] => {
   ];
 };
 
-/** The entity object a response carries with an identity value the state does not hold yet: the only one in the first tier that has one. */
 export const newEntityIn = (
   ordinal: number,
   body: JsonValue | undefined,
@@ -49,8 +130,9 @@ export const newEntityIn = (
   if (body === undefined) return undefined;
   for (const tier of entitySlots(body)) {
     const found = tier.flatMap(([pointer, object]) => {
-      const id = isObject(object) ? scalarText(object[idField]) : undefined;
-      // An object holding only the identity names the entity without showing it.
+      const id = isObject(object)
+        ? scalarText(ownMember(object, idField))
+        : undefined;
       return isObject(object) &&
         id !== undefined &&
         !held(id) &&
@@ -63,13 +145,11 @@ export const newEntityIn = (
   return undefined;
 };
 
-/** The fields an item or list view shows; undefined for any other view. */
 export const viewFields = (
   view: StateView | undefined,
 ): readonly string[] | undefined =>
   view?.shape === "item" || view?.shape === "list" ? view.fields : undefined;
 
-/** The fields of the view a read observed an entity with, when that view had shown the entity before. */
 export const shownBefore = (
   viewOf: (ordinal: number) => StateView | undefined,
   entity: Pick<StateEntity, "record_ordinals">,
@@ -82,12 +162,14 @@ export const shownBefore = (
   return (shown ? viewFields(view) : undefined) ?? [];
 };
 
-/** What a forward search for an observation reads: records after a position, read views and response bodies. */
 export interface ObservationSearch {
   readonly records: readonly StateRecordFacts[];
   readonly from: number;
-  /** A timed write's completion. A read begun while it still ran may show the prior state. */
-  readonly after?: number;
+  readonly chronology: StateRecordChronology;
+  readonly overlapsWrite: (
+    record: StateRecordFacts,
+    exclude?: number,
+  ) => boolean;
   readonly viewOf: (ordinal: number) => StateView | undefined;
   readonly withBody: <T>(
     ordinal: number,
@@ -96,18 +178,15 @@ export interface ObservationSearch {
   readonly queryOf: (ordinal: number) => string | null | undefined;
 }
 
-/** Whether a successful read neither checks the state nor observes a write: serving replays it, or it asked for some fields only and shows no whole entity. */
 export const projectedRead = (
   view: StateView,
   record: StateRecordFacts,
   io: Pick<ObservationSearch, "withBody" | "queryOf">,
 ): boolean => {
   if (view.shape !== "item" && view.shape !== "list") return false;
-  // An absence or error holds no entity, so it is never a partial one and stays evidence.
   if (!succeeded(record)) return false;
   if (replayReason(view, queryValues(record.query), io.queryOf) !== undefined)
     return true;
-  // Serving answers such a selection with the whole entity, which part of one can neither confirm nor check.
   if (!projectsFields(record.query)) return false;
   return io.withBody(record.ordinal, (body) => {
     const objects =
@@ -124,14 +203,6 @@ export const projectedRead = (
   });
 };
 
-const succeeded = (record: StateRecordFacts): boolean =>
-  record.status !== null && record.status >= 200 && record.status < 300;
-
-/**
- * The first later read, before the next write, that shows a written entity: an item read of
- * `id` when given, else an item read of an unheld id or a collection read listing exactly one.
- * A read begun while the write still ran may show the earlier state, so it is not chosen.
- */
 export const laterObservation = (
   search: ObservationSearch,
   target: {
@@ -141,18 +212,22 @@ export const laterObservation = (
     readonly id?: string;
     readonly held: (id: string) => boolean;
     readonly isWrite: (record: StateRecordFacts) => boolean;
-    /** An item read matches by this instead of equal collection strings. */
     readonly sameItem?: (record: StateRecordFacts) => boolean;
-    /** Skip read views that do not cover the facts needed by this observation. */
     readonly covers?: (
       view: Extract<StateView, { readonly shape: "item" | "list" }>,
     ) => boolean;
   },
 ): Observed | undefined => {
-  for (const record of search.records.slice(search.from + 1)) {
+  const { records } = search;
+  const source = records[search.from]!;
+  if (search.overlapsWrite(source, source.ordinal)) return undefined;
+  for (let index = search.from + 1; index < records.length; index++) {
+    const record = records[index]!;
     if (target.isWrite(record)) return undefined;
-    // The same overlap the check path ignores: the write was still running when this read began.
-    if (search.after !== undefined && overlapsWrite(search.after, record.start))
+    if (
+      !search.chronology.completedBefore(source, record) ||
+      search.overlapsWrite(record)
+    )
       continue;
     const view = search.viewOf(record.ordinal);
     if (
@@ -192,7 +267,8 @@ const itemObservation = (
         : entitySlots(body)
             .flat()
             .find(([at]) => at === pointer)?.[1];
-    return isObject(object) && scalarText(object[target.idField]) === id
+    return isObject(object) &&
+      scalarText(ownMember(object, target.idField)) === id
       ? { ordinal: record.ordinal, pointer, object, id }
       : undefined;
   });
@@ -211,7 +287,7 @@ const listObservation = (
       .map((object, index) => ({
         object,
         index,
-        id: scalarText(object[target.idField]),
+        id: scalarText(ownMember(object, target.idField)),
       }))
       .filter(
         (entry): entry is { object: JsonObject; index: number; id: string } =>

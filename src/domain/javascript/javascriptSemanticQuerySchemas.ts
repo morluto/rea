@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../coverage.js";
 
 import {
   JAVASCRIPT_SEMANTIC_NODE_KINDS,
@@ -8,8 +9,7 @@ import {
   javaScriptSemanticEvidenceContextSchema,
   javaScriptSemanticUnknownSchema,
 } from "./javascriptSemanticGraphSchemas.js";
-import { digestSchema } from "../digests.js";
-import { prefixedDigestSchema } from "../digests.js";
+import { digestSchema, prefixedDigestSchema } from "../digests.js";
 
 const semanticNodeIdSchema = prefixedDigestSchema("jsrg_node");
 const literalValueSchema = z.union([
@@ -24,7 +24,6 @@ const literalSeedSchema = z.strictObject({
   value: literalValueSchema,
 });
 
-/** Authenticated starting points accepted by semantic tracing. */
 export const javaScriptSemanticQuerySeedSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("semantic-node"),
@@ -45,7 +44,7 @@ export const javaScriptSemanticQuerySeedSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("endpoint"),
-    value: z.string().min(1),
+    value: z.string(),
   }),
   z.strictObject({
     kind: z.literal("event"),
@@ -57,7 +56,6 @@ export const javaScriptSemanticQuerySeedSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Parsed pure-domain query over one authenticated companion graph. */
 export const javaScriptSemanticQueryInputSchema = z.strictObject({
   seed: javaScriptSemanticQuerySeedSchema,
   direction: z.enum([
@@ -80,7 +78,6 @@ export const javaScriptSemanticQueryInputSchema = z.strictObject({
     .default(null),
 });
 
-/** Deterministic semantic trace result. */
 export const javaScriptSemanticQueryResultSchema = z.strictObject({
   query_id: prefixedDigestSchema("jsrq"),
   source_graph_id: prefixedDigestSchema("jsrg"),
@@ -102,16 +99,14 @@ export const javaScriptSemanticQueryResultSchema = z.strictObject({
     relevant_unknowns: z.int().min(0),
   }),
   coverage: z.strictObject({
-    status: z.enum(["complete", "partial", "unavailable"]),
+    status: z.enum([...knownCoverageStatusSchema.options, "unavailable"]),
   }),
   limitations: z.array(z.string().min(1)),
 });
 
-/** Validated semantic query input. */
 export type JavaScriptSemanticQueryInput = z.infer<
   typeof javaScriptSemanticQueryInputSchema
 >;
-/** Validated semantic query result. */
 export type JavaScriptSemanticQueryResult = z.infer<
   typeof javaScriptSemanticQueryResultSchema
 >;

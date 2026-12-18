@@ -12,26 +12,35 @@ import { join, resolve } from "node:path";
 import { expect } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import {
-  analysisCliErrorEnvelopeSchema,
-  analysisErrorProjectionSchema,
-} from "../../../src/contracts/errorSchemas.js";
-import {
-  analysisViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisView.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { managedMemberSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
+import {
+  managedMemberInspectionSchema,
+  type ManagedMemberInspection,
+} from "../../../src/domain/managed/managedArtifact.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks durable summary/paging help, ldtoken MemberRef classification, complete member Evidence after process exit and target removal, and summary refusal without a durable destination. MCP boundary checks oversized retained user strings, full paging after file removal and unknown collections.
+
+const memberSummaryArguments = (path: string, destination: string) => [
+  "inspect-managed-members",
+  path,
+  "--detail",
+  "summary",
+  "--evidence_output",
+  destination,
+  "--json",
+];
 
 const memberFixture = (): Buffer =>
   buildManagedPeFixture({
     methodRowCount: 2,
     memberRefRowCount: 3,
-    // ldarg.0; ldfld field; call member ref; ldstr "ok"; pop; ret
     ilBody: Buffer.from([
       (18 << 2) | 2,
       0x02,
@@ -64,6 +73,126 @@ const memberFixture = (): Buffer =>
     ],
   });
 
+type CliMemberViewContext = {
+  readonly cli: TestCli;
+  readonly cwd: string;
+  readonly bundlePath: string;
+  readonly parent: Evidence;
+  readonly report: ManagedMemberInspection;
+};
+
+const verifyCliSelection = async ({
+  cli,
+  cwd,
+  bundlePath,
+  parent,
+  report,
+}: CliMemberViewContext) => {
+  const selected = await cli.run({
+    cwd,
+    arguments: [
+      "inspect-analysis-view",
+      JSON.stringify({
+        source: {
+          kind: "retained-evidence",
+          evidence_id: parent.evidence_id,
+        },
+        view: {
+          kind: "managed-members",
+          collection: "methods",
+          names: ["Main"],
+          declaring_types: ["Fixture.Program"],
+          fields: ["name"],
+          offset: 1,
+          limit: 1,
+        },
+      }),
+      "--evidence-bundle",
+      bundlePath,
+      "--json",
+    ],
+  });
+  expect(selected.exitCode).toBe(0);
+  const selectedEvidence = parseEvidence(selected.json);
+  const selectedView = analysisViewResultSchema.parse(
+    selectedEvidence.normalized_result,
+  );
+  expect(selectedEvidence.evidence_links).toEqual([parent.evidence_id]);
+  expect(selectedView).toMatchObject({
+    module: report.module,
+    source_coverage: report.coverage,
+    coverage: { total: 2, examined: 1 },
+    page: {
+      collection: "methods",
+      source_count: 2,
+      unresolved_filter_rows: 0,
+      rows: [{ source_index: 1, token: "0x06000002", name: "Main" }],
+    },
+  });
+  if (selectedView.kind !== "managed-members") throw new Error("Wrong view");
+  expect(selectedView.page.rows[0]).not.toHaveProperty("body");
+};
+
+const verifyCliFullPages = async (
+  { cli, cwd, bundlePath, parent, report }: CliMemberViewContext,
+  reportedCounts: Readonly<Record<string, number | null>>,
+  expectedEmpty: ReadonlySet<string> = new Set(),
+) => {
+  for (const collection of [
+    "types",
+    "exported_types",
+    "fields",
+    "methods",
+    "member_refs",
+    "call_edges",
+    "field_accesses",
+    "user_strings",
+  ] as const) {
+    const rows =
+      collection === "user_strings"
+        ? report.user_strings?.literals
+        : report[collection];
+    if (rows == null) throw new Error(`${collection} was not examined`);
+    if (expectedEmpty.has(collection)) expect(rows.length, collection).toBe(0);
+    else expect(rows.length, collection).toBeGreaterThan(0);
+    expect(reportedCounts[collection]).toBe(rows.length);
+    const paged: unknown[] = [];
+    for (let offset: number | null = 0; offset !== null;) {
+      const response = await cli.run({
+        cwd,
+        arguments: [
+          "inspect-analysis-view",
+          JSON.stringify({
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view: { kind: "managed-members", collection, offset, limit: 1 },
+          }),
+          "--evidence-bundle",
+          bundlePath,
+          "--json",
+        ],
+      });
+      expect(response.exitCode).toBe(0);
+      const evidence = parseEvidence(response.json);
+      expect(evidence.evidence_links).toEqual([parent.evidence_id]);
+      expect(evidence).not.toHaveProperty("caller_input_path");
+      expect(evidence.subject).toEqual(parent.subject);
+      const page = analysisViewResultSchema.parse(evidence.normalized_result);
+      if (page.kind !== "managed-members") throw new Error("Wrong page kind");
+      expect(page.page.collection).toBe(collection);
+      expect(page.selection).toEqual(report.selection);
+      expect(page.source_coverage).toEqual(report.coverage);
+      expect(page.source_metadata_status).toBe(report.metadata.status);
+      expect(page.coverage.total).toBe(rows.length);
+      paged.push(...page.page.rows);
+      offset = page.coverage.next_offset;
+    }
+    expect(paged).toEqual(rows);
+  }
+};
+
 cliTest(
   "advertises durable summary and portable paging options in CLI help",
   async ({ cli }) => {
@@ -73,12 +202,13 @@ cliTest(
     ]) {
       const result = await cli.run({ arguments: [command, "--help"] });
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain("--evidence-bundle");
       if (command === "inspect-managed-members") {
+        expect(result.stdout).toContain("--evidence_output");
+        expect(result.stdout).not.toContain("--evidence-bundle");
         expect(result.stdout).toContain("--detail");
         expect(result.stdout).toContain("summary");
         expect(result.stdout).toContain("complete");
-      }
+      } else expect(result.stdout).toContain("--evidence-bundle");
     }
   },
 );
@@ -118,6 +248,7 @@ cliTest(
 
 cliTest(
   "retains complete member Evidence for exact CLI pages after process exit and target removal",
+  { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-member-summary-cli-");
     const path = join(root, "fixture.dll");
@@ -140,7 +271,7 @@ cliTest(
         ...arguments_,
         "--detail",
         "complete",
-        "--evidence-bundle",
+        "--evidence_output",
         completeBundlePath,
       ],
     });
@@ -164,17 +295,24 @@ cliTest(
         ...arguments_,
         "--detail",
         "summary",
-        "--evidence-bundle",
+        "--evidence_output",
         "members.json",
       ],
     });
     expect(reply.exitCode).toBe(0);
-    const receipt = parseEvidence(reply.json);
+    const delivered = reply.json as {
+      summary: unknown;
+      evidence_bundle: unknown;
+    };
+    const receipt = parseEvidence(delivered.summary);
     expect(receipt.caller_input_path).toBe(path);
     const summary = managedMemberSummaryViewResultSchema.parse(
       receipt.normalized_result,
     );
     const originalBytes = await readFile(bundlePath, "utf8");
+    expect(delivered.evidence_bundle).toMatchObject({
+      bytes: Buffer.byteLength(originalBytes),
+    });
     const bundle = parseEvidenceBundle(JSON.parse(originalBytes));
     expect(bundle.records).toHaveLength(1);
     const parent = bundle.records[0]!;
@@ -200,6 +338,12 @@ cliTest(
     const report = managedMemberInspectionSchema.parse(
       parent.normalized_result,
     );
+    expect(report.member_refs.map(({ token }) => token)).toEqual([
+      "0x0a000001",
+    ]);
+    expect(summary.summary.reported_counts.member_refs).toBe(1);
+    expect(report.exported_types).toEqual([]);
+    expect(summary.summary.reported_counts.exported_types).toBe(0);
     expect(summary.summary.selection).toEqual({
       type_names: typeNames,
       unmatched_type_names: ["Missing.Type"],
@@ -210,64 +354,59 @@ cliTest(
     expect(summary.summary).not.toHaveProperty("member_refs");
     expect(summary.summary).not.toHaveProperty("methods");
 
+    const wholeBundlePath = join(root, "whole-members.json");
+    const wholeReply = await cli.run({
+      cwd: root,
+      arguments: memberSummaryArguments(path, "whole-members.json"),
+    });
+    expect(wholeReply.exitCode).toBe(0);
+    const wholeDelivered = wholeReply.json as { summary: unknown };
+    const wholeSummary = managedMemberSummaryViewResultSchema.parse(
+      parseEvidence(wholeDelivered.summary).normalized_result,
+    );
+    const wholeParent = parseEvidenceBundle(
+      JSON.parse(await readFile(wholeBundlePath, "utf8")),
+    ).records[0]!;
+    const wholeReport = managedMemberInspectionSchema.parse(
+      wholeParent.normalized_result,
+    );
+    expect(wholeReport.member_refs.map(({ token }) => token)).toEqual([
+      "0x0a000001",
+      "0x0a000002",
+      "0x0a000003",
+    ]);
+    expect(wholeSummary.summary.reported_counts.member_refs).toBe(3);
+    expect(wholeReport.exported_types).toHaveLength(1);
+    expect(wholeSummary.summary.reported_counts.exported_types).toBe(1);
+
     await unlink(path);
     const otherDirectory = join(root, "later-process");
     await mkdir(otherDirectory);
-    for (const collection of [
-      "types",
-      "exported_types",
-      "fields",
-      "methods",
-      "member_refs",
-      "call_edges",
-      "field_accesses",
-      "user_strings",
-    ] as const) {
-      const rows =
-        collection === "user_strings"
-          ? report.user_strings?.literals
-          : report[collection];
-      if (rows == null) throw new Error(`${collection} was not examined`);
-      expect(rows.length, collection).toBeGreaterThan(0);
-      expect(summary.summary.reported_counts[collection]).toBe(rows.length);
-      const paged: unknown[] = [];
-      for (let offset: number | null = 0; offset !== null;) {
-        const response = await cli.run({
-          cwd: otherDirectory,
-          arguments: [
-            "inspect-analysis-view",
-            JSON.stringify({
-              source: {
-                kind: "retained-evidence",
-                evidence_id: parent.evidence_id,
-              },
-              view: { kind: "managed-members", collection, offset, limit: 1 },
-            }),
-            "--evidence-bundle",
-            bundlePath,
-            "--json",
-          ],
-        });
-        expect(response.exitCode).toBe(0);
-        const evidence = parseEvidence(response.json);
-        expect(evidence.evidence_links).toEqual([parent.evidence_id]);
-        expect(evidence).not.toHaveProperty("caller_input_path");
-        expect(evidence.subject).toEqual(parent.subject);
-        const page = analysisViewResultSchema.parse(evidence.normalized_result);
-        if (page.kind !== "managed-members") throw new Error("Wrong page kind");
-        expect(page.page.collection).toBe(collection);
-        expect(page.selection).toEqual(report.selection);
-        expect(page.source_coverage).toEqual(report.coverage);
-        expect(page.source_metadata_status).toBe(report.metadata.status);
-        expect(page.coverage.total).toBe(rows.length);
-        paged.push(...page.page.rows);
-        offset = page.coverage.next_offset;
-      }
-      expect(paged).toEqual(rows);
-    }
+    const pageContext = {
+      cli,
+      cwd: otherDirectory,
+      bundlePath,
+      parent,
+      report,
+    };
+    await verifyCliFullPages(
+      pageContext,
+      summary.summary.reported_counts,
+      new Set(["exported_types"]),
+    );
+    await verifyCliSelection(pageContext);
+    await verifyCliFullPages(
+      {
+        cli,
+        cwd: otherDirectory,
+        bundlePath: wholeBundlePath,
+        parent: wholeParent,
+        report: wholeReport,
+      },
+      wholeSummary.summary.reported_counts,
+    );
     expect(await readFile(bundlePath, "utf8")).toBe(originalBytes);
   },
-  180_000,
 );
 
 cliTest(
@@ -289,8 +428,8 @@ cliTest(
       details: {
         issues: [
           expect.objectContaining({
-            path: ["evidence_bundle"],
-            message: expect.stringContaining("summary"),
+            path: ["evidence_output"],
+            message: expect.stringContaining("Summary"),
           }),
         ],
       },
@@ -313,15 +452,7 @@ cliTest(
     const parent = parseEvidence(complete.json);
     for (const destination of [path, join(root, "absent", "bundle.json")]) {
       const result = await cli.run({
-        arguments: [
-          "inspect-managed-members",
-          path,
-          "--detail",
-          "summary",
-          "--evidence-bundle",
-          destination,
-          "--json",
-        ],
+        arguments: memberSummaryArguments(path, destination),
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -331,13 +462,7 @@ cliTest(
           reason: destination === path ? "exists" : "missing",
         },
       });
-      const {
-        error: _label,
-        input_path: _inputPath,
-        input_reason: _inputReason,
-        ...projection
-      } = analysisCliErrorEnvelopeSchema.parse(result.json);
-      const failure = analysisErrorProjectionSchema.parse(projection);
+      const failure = analysisErrorProjectionSchema.parse(result.json);
       if (failure.code !== "invalid_request")
         throw new Error(`Unexpected publication failure: ${failure.code}`);
       const retained = parseEvidence(failure.details?.partial_observation);
@@ -346,7 +471,7 @@ cliTest(
       expect(result.json).not.toHaveProperty("evidence_id");
       expect(result.json).not.toHaveProperty("normalized_result");
     }
-    expect(await readFile(path)).toEqual(bytes);
+    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     expect(await readdir(root)).toEqual(["fixture.dll"]);
   },
 );
@@ -361,15 +486,7 @@ cliTest(
       arguments: ["inspect-managed-members", path, "--json"],
     });
     const summary = await cli.run({
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence-bundle",
-        destination,
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, destination),
     });
     expect(complete.exitCode).toBe(1);
     expect(summary.exitCode).toBe(1);
@@ -388,19 +505,12 @@ cliTest(
     const destination = join(root, "bundle.json");
     await writeFile(path, buildManagedPeFixture({ virtualSectionSize: 0 }));
     const result = await cli.run({
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence-bundle",
-        destination,
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, destination),
     });
     expect(result.exitCode).toBe(0);
     const summary = managedMemberSummaryViewResultSchema.parse(
-      parseEvidence(result.json).normalized_result,
+      parseEvidence((result.json as { summary: unknown }).summary)
+        .normalized_result,
     );
     expect(summary.summary).toMatchObject({
       metadata: { status: "malformed" },
@@ -452,15 +562,16 @@ cliTest(
   },
 );
 
-cliTest.for(
-  (process.platform === "win32"
-    ? (["event"] as const)
-    : (["event", "os"] as const)
-  ).flatMap((delivery) => [
-    { signal: "SIGINT" as const, status: 130, delivery },
-    { signal: "SIGTERM" as const, status: 143, delivery },
-  ]),
-)(
+const managedCancellation = [
+  { signal: "SIGINT", status: 130, delivery: "event" },
+  {
+    signal: "SIGTERM",
+    status: 143,
+    delivery: process.platform === "win32" ? "event" : "os",
+  },
+] as const;
+
+cliTest.for(managedCancellation)(
   "keeps a committed receipt when $signal ($delivery) is queued during final cleanup",
   async ({ signal, status, delivery }, { cli }) => {
     const root = await createTestTempDirectory("rea-managed-queued-signal-");
@@ -479,7 +590,7 @@ cliTest.for(
         "Fixture.Program",
         "--detail",
         "summary",
-        "--evidence-bundle",
+        "--evidence_output",
         destination,
         "--json",
       ],
@@ -496,9 +607,7 @@ cliTest.for(
       },
     });
     expect(reply.exitCode).toBe(status);
-    const { error: _label, ...projection } =
-      analysisCliErrorEnvelopeSchema.parse(reply.json);
-    const error = analysisErrorProjectionSchema.parse(projection);
+    const error = analysisErrorProjectionSchema.parse(reply.json);
     expect(error.code).toBe("cancelled");
     expect(error.details?.operation).toBe("inspect_managed_members");
     const bytes = await readFile(destination);
@@ -515,28 +624,16 @@ cliTest.for(
       kind: "summary",
       parent_evidence_id: parent.evidence_id,
     });
-    expect(JSON.parse(await readFile(marker, "utf8"))).toMatchObject({
-      signal,
-      listeners: expect.any(Number),
-    });
-    expect(
-      JSON.parse(await readFile(marker, "utf8")).listeners,
-    ).toBeGreaterThan(0);
+    const proof = JSON.parse(await readFile(marker, "utf8"));
+    expect(proof).toMatchObject({ phase: "cleanup", signal, delivery });
+    expect(proof.listeners).toBeGreaterThan(0);
     expect(
       (await readdir(root)).some((name) => name.startsWith(".rea-write-")),
     ).toBe(false);
   },
 );
 
-cliTest.for(
-  (process.platform === "win32"
-    ? (["event"] as const)
-    : (["event", "os"] as const)
-  ).flatMap((delivery) => [
-    { signal: "SIGINT" as const, status: 130, delivery },
-    { signal: "SIGTERM" as const, status: 143, delivery },
-  ]),
-)(
+cliTest.for(managedCancellation)(
   "retains complete default Evidence when $signal ($delivery) is queued during sealing",
   async ({ signal, status, delivery }, { cli }) => {
     const root = await createTestTempDirectory("rea-managed-complete-signal-");
