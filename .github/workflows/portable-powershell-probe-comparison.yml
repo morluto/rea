@@ -1,0 +1,54 @@
+name: Portable PowerShell probe comparison
+
+on:
+  push:
+    branches: [ci/portable-powershell-probe-comparison]
+    paths: [.github/workflows/portable-powershell-probe-comparison.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      BASE_SHA: 35a7ce3b084aec1b68edeb091db73103412989ab
+      CHANGE_SHA: 75fa11560ac73d285796b63e9a00f99abc20c59b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/npm-cache
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50318416906
+          name: windows-native-controls
+          path: native/windows/build/
+      - run: npm run verify:windows-native:artifact
+      - name: Compare the same probe pairs on Windows PowerShell 5.1
+        shell: pwsh
+        run: |
+          $sha = $env:BASE_SHA
+          if ((git rev-parse HEAD~2) -ne $sha -or (git rev-parse HEAD~1) -ne $env:CHANGE_SHA) {
+            throw 'Unexpected source for comparison'
+          }
+          $baseline = Join-Path $env:RUNNER_TEMP ('portable-verifier-' + [Guid]::NewGuid().ToString('N') + '.mjs')
+          try {
+            git show "${sha}:scripts/verify-portable-windows.mjs" | Set-Content -Encoding utf8 -Path $baseline
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the baseline verifier' }
+            node scripts/ci/portable-powershell-probe-comparison.mjs $baseline scripts/verify-portable-windows.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Portable PowerShell probe comparison failed' }
+          } finally {
+            if (Test-Path -LiteralPath $baseline) {
+              Remove-Item -LiteralPath $baseline -Force -ErrorAction Stop
+            }
+          }
