@@ -155,6 +155,8 @@ def prepare_markdown(site):
         index = index_guide(site, path, soup, main, indexes)
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
+        for image in main.select("img[alt]"):
+            image["alt"] = re.sub(r"([\\\[\]])", r"\\\1", image["alt"])
         canonical = page_url(site, path)
         for node in main.select("[href], [src]"):
             for attribute in ("href", "src"):
