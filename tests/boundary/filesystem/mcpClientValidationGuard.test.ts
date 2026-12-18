@@ -37,6 +37,17 @@ it.each([
   ["NEW(info, enabled ? { jsonSchemaValidator } : {})", 1],
   ["NEW(info, { ...{ jsonSchemaValidator } })", 1],
   ["NEW(info, { capabilities: { jsonSchemaValidator } })", 1],
+  ["NEW(info, { jsonSchemaValidator: validation } as ClientOptions)", 0],
+  ["NEW(info, { jsonSchemaValidator } satisfies ClientOptions)", 0],
+  ["NEW(info, { jsonSchemaValidator } as unknown as ClientOptions)", 0],
+  ["NEW(info, { jsonSchemaValidator } as const)", 0],
+  [
+    "NEW(info, { capabilities: {}, jsonSchemaValidator } satisfies ClientOptions)",
+    0,
+  ],
+  ["NEW(info, { capabilities: {} } as ClientOptions)", 1],
+  ["NEW(info, { capabilities: {} } satisfies ClientOptions)", 1],
+  ["NEW(info, { capabilities: { jsonSchemaValidator } } as ClientOptions)", 1],
 ] as const)("counts default-validation clients in %j", (text, expected) => {
   expect(countDefaultValidationClients(source(text))).toBe(expected);
 });

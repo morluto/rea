@@ -27,6 +27,17 @@ const keyName = (source, token) =>
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
+// Type assertions keep the object as the options argument, as in
+// `new Client(info, { jsonSchemaValidator } as ClientOptions)`.
+const wrappedOptionsFollow = (tokens, index) => {
+  const next = tokens[index + 1];
+  return (
+    isPunct(next, ",") ||
+    isPunct(next, ")") ||
+    (next?.kind === "id" && (next.text === "as" || next.text === "satisfies"))
+  );
+};
+
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
@@ -56,7 +67,7 @@ const callNamesValidator = (source, tokens, open) => {
         token.text === "}" &&
         argumentObject &&
         named &&
-        (isPunct(tokens[index + 1], ",") || isPunct(tokens[index + 1], ")"))
+        wrappedOptionsFollow(tokens, index)
       )
         return true;
       continue;
