@@ -666,6 +666,7 @@
 * **playwright:** page retained trace rows during projection ([#18610](https://github.com/morluto/rea/issues/18610)) ([9bfa8c0](https://github.com/morluto/rea/commit/9bfa8c09020452f7f7333769426fea199cad760f))
 * **plist:** keep colliding binary plist integers exact ([#9491](https://github.com/morluto/rea/issues/9491)) ([73c8c43](https://github.com/morluto/rea/commit/73c8c43099d85abe533d2be5c2e74d4ffc0e63d6))
 * **plist:** read bplist01 dictionaries accepted by Apple CoreFoundation ([#20878](https://github.com/morluto/rea/issues/20878)) ([f675c26](https://github.com/morluto/rea/commit/f675c263b8ac61441eab1624dc2e3edb78e71f23))
+* **plist:** report a short binary plist header as truncated ([#21155](https://github.com/morluto/rea/issues/21155)) ([33c4e6a](https://github.com/morluto/rea/commit/33c4e6a95137b1f5b253e1f94884ebe22e3c04c6))
 * **process:** allow cleanup retry after a rejected supervisor stop ([#19818](https://github.com/morluto/rea/issues/19818)) ([af50137](https://github.com/morluto/rea/commit/af501376559143aa5f6caaed1894efe567b98332))
 * **process:** classify OpenJDK 8 native thread failures as capacity errors ([#20885](https://github.com/morluto/rea/issues/20885)) ([93eb5dd](https://github.com/morluto/rea/commit/93eb5dd72413c5599891588281ea4e62f37487b9))
 * **process:** detach small unterminated NDJSON views from large backing buffers ([#19608](https://github.com/morluto/rea/issues/19608)) ([a74f5e7](https://github.com/morluto/rea/commit/a74f5e743dc17699eb083c7e6c5fc6ed3107edc2))
