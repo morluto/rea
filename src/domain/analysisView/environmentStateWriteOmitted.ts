@@ -26,13 +26,8 @@ interface ReadIdentity {
 
 export class OmittedFields {
   readonly #omitted = new Map<string, Set<string>>();
-  #version = 0;
 
   constructor(private readonly retain: (bytes: number) => void) {}
-
-  get version(): number {
-    return this.#version;
-  }
 
   check<View extends StateItemView | StateListView>(
     state: SimulatedState,
@@ -71,7 +66,6 @@ export class OmittedFields {
     if (!fields.has(field)) {
       this.retain(64 + field.length * 2);
       fields.add(field);
-      this.#version += 1;
     }
   }
 }

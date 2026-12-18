@@ -128,14 +128,17 @@ const simulateCreates = (retain: WriteIo["retain"]) => {
   const changed = { id: 1, tags: ["zeta", "delta"] };
   const rows: [string, string, JsonValue][] = [
     ["GET", listed("%31%31"), []],
-    ["GET", listed("%31%32"), []],
+    ["GET", listed("%312"), []],
     ["GET", listed("%31%33"), []],
     ["GET", listed("1"), [first]],
+    ["GET", listed("%31%34"), []],
+    ["GET", listed("%31%34"), []],
     ["PATCH", listed("1") + "/1", changed],
-    ["GET", listed("1"), [{ id: 1, tags: ["delta", "zeta"] }]],
     ["POST", listed("11"), { id: 11, tags: [] }],
+    ["GET", listed("1"), [{ id: 1, tags: ["delta", "zeta"] }]],
     ["POST", listed("12"), { id: 12, tags: [] }],
     ["GET", listed("1"), [changed]],
+    ["POST", listed("14"), { id: 14, tags: [] }],
     ["POST", listed("13"), { id: 13, tags: [] }],
   ];
   const records = rows.map(([method, path], ordinal) => ({
@@ -144,7 +147,7 @@ const simulateCreates = (retain: WriteIo["retain"]) => {
     path,
     status: method === "POST" ? 201 : 200,
   }));
-  const checked = [0, 1, 2, 3];
+  const checked = [0, 2, 3, 4];
   const view: StateListView = {
     tool: "list",
     type,
@@ -156,31 +159,47 @@ const simulateCreates = (retain: WriteIo["retain"]) => {
     counters: [],
     checked_record_ordinals: checked,
   };
+  const summary: StateListView = {
+    ...view,
+    tool: "summary",
+    fields: ["id"],
+    required_fields: ["id"],
+    checked_record_ordinals: [1, 5],
+  };
   const context = replayContext(records, new Set());
   const simulation = new EnvironmentStateWriteSimulation({
     records,
     chronology: context.chronology,
     readOnly: new Set(),
     documents: [],
-    views: new Map([[view.tool, view]]),
+    views: new Map([
+      [view.tool, view],
+      [summary.tool, summary],
+    ]),
     tools: [
       {
         name: "list",
         method: "GET",
         path_template: type,
-        record_ordinals: [...checked, 5, 8],
+        record_ordinals: [...checked, 8, 10],
+      },
+      {
+        name: summary.tool,
+        method: "GET",
+        path_template: type,
+        record_ordinals: summary.checked_record_ordinals,
       },
       {
         name: "edit",
         method: "PATCH",
         path_template: type + "/{id}",
-        record_ordinals: [4],
+        record_ordinals: [6],
       },
       {
         name: "create",
         method: "POST",
         path_template: type,
-        record_ordinals: [6, 7, 9],
+        record_ordinals: [7, 9, 11, 12],
       },
     ],
     types: [
@@ -188,7 +207,7 @@ const simulateCreates = (retain: WriteIo["retain"]) => {
         collection_template: type,
         id_field: "id",
         id_basis: "field-name",
-        init_before_ordinal: 4,
+        init_before_ordinal: 6,
         volatile_fields: [],
       },
     ],
@@ -211,39 +230,57 @@ const simulateCreates = (retain: WriteIo["retain"]) => {
       withRequestBody: (ordinal, use) =>
         use({
           kind: "json",
-          value: { tags: ordinal === 4 ? changed.tags : [] },
+          value: { tags: ordinal === 6 ? changed.tags : [] },
         }),
     },
   });
-  return { simulation, checked, view };
+  return { simulation, view, summary };
 };
 
-it("reuses checked paths across creates until the sorted list view retires", () => {
-  const { simulation, checked, view } = simulateCreates(() => undefined);
-  const scans = vi.spyOn(checked, Symbol.iterator);
+it("keeps shared paths but drops paths checked only by a retired list", () => {
+  const { simulation, view, summary } = simulateCreates(() => undefined);
+  const scans = vi.spyOn(view.checked_record_ordinals, Symbol.iterator);
+  const summaryScans = vi.spyOn(
+    summary.checked_record_ordinals,
+    Symbol.iterator,
+  );
   const put = vi.spyOn(SimulatedState.prototype, "put");
   try {
     simulation.run();
-    expect(simulation.views([view])).toMatchObject([
+    expect(simulation.views([view, summary])).toMatchObject([
       { shape: "recorded", reason: "list-differs" },
+      { shape: "list", tool: "summary" },
     ]);
     expect(put.mock.calls.map(([entity]) => entity.collection)).toEqual([
       listed("1"),
       listed("%31%31"),
-      listed("%31%32"),
+      listed("%312"),
+      listed("%31%34"),
       listed("13"),
     ]);
     expect(scans).toHaveBeenCalledTimes(1);
+    expect(summaryScans).toHaveBeenCalledTimes(1);
   } finally {
     put.mockRestore();
     scans.mockRestore();
+    summaryScans.mockRestore();
   }
+});
+
+it("charges the surviving checked path once across sort adoption and list retirement", () => {
+  const pathBytes = ENTRY_BYTES * 2 + textBytes(listed("%312").length);
+  let charges = 0;
+  const { simulation } = simulateCreates((bytes) => {
+    if (bytes === pathBytes) charges += 1;
+  });
+  simulation.run();
+  expect(charges).toBe(1);
 });
 
 it("propagates a budget refusal while retaining a checked collection", () => {
   const refusal = new Error("collection budget exceeded");
   const { simulation } = simulateCreates((bytes) => {
-    if (bytes === ENTRY_BYTES + textBytes(listed("%31%31").length))
+    if (bytes === ENTRY_BYTES * 2 + textBytes(listed("%31%31").length))
       throw refusal;
   });
   expect(() => simulation.run()).toThrow(refusal);

@@ -6,7 +6,6 @@ import {
   succeeded,
   at,
   changesState,
-  collectionPathOf,
   isObject,
   isStateWrite,
   listItems,
@@ -76,7 +75,10 @@ import {
   writtenFieldChecks,
 } from "./environmentStateWriteAttribution.js";
 import { applyBulk } from "./environmentStateWriteBulk.js";
-import { applyCreate } from "./environmentStateWriteCreate.js";
+import {
+  applyCreate,
+  visitCheckedCollections,
+} from "./environmentStateWriteCreate.js";
 import { applyDocument } from "./environmentStateWriteDocument.js";
 import { applyDelete } from "./environmentStateWriteDelete.js";
 import {
@@ -186,7 +188,7 @@ export class EnvironmentStateWriteSimulation {
   readonly #laterFieldsByType = new Map<string, ReadonlySet<string>>();
   readonly #checkedCollectionsCache = new Map<
     string,
-    readonly [number, number, readonly string[]]
+    readonly { readonly tool: string; readonly collection: string }[]
   >();
 
   constructor(input: WriteSimulationInput) {
@@ -658,38 +660,35 @@ export class EnvironmentStateWriteSimulation {
     return this.#sorted.view(this.omitted.view(view));
   }
 
-  #checkedCollections(type: string): readonly string[] {
-    const omitted = this.omitted.version;
-    const sorted = this.#sorted.version;
-    const cached = this.#checkedCollectionsCache.get(type);
-    if (cached !== undefined && cached[0] === omitted && cached[1] === sorted)
-      return cached[2];
-    this.#input.io.retain(ENTRY_BYTES * 2);
-    const collections: string[] = [];
-    const seen = new Set<string>();
-    const checked = new Map<readonly number[], Set<number>>();
-    for (const record of this.#input.records) {
-      const view = this.#input.views.get(
-        this.#toolOf.get(record.ordinal)?.name ?? "",
+  *#checkedCollections(type: string): Iterable<string> {
+    let sources = this.#checkedCollectionsCache.get(type);
+    if (sources === undefined) {
+      this.#input.io.retain(ENTRY_BYTES * 2);
+      const pairs: { tool: string; collection: string }[] = [];
+      const seen = new Map<string, Set<string>>();
+      visitCheckedCollections(
+        this.#input.records,
+        (ordinal) =>
+          this.#input.views.get(this.#toolOf.get(ordinal)?.name ?? ""),
+        type,
+        (collection, tool) => {
+          if (this.#sorted.isRetired(tool)) return;
+          let paths = seen.get(tool);
+          if (paths === undefined) {
+            paths = new Set();
+            seen.set(tool, paths);
+          }
+          if (paths.has(collection)) return;
+          this.#input.io.retain(ENTRY_BYTES * 2 + textBytes(collection.length));
+          paths.add(collection);
+          pairs.push({ tool, collection });
+        },
       );
-      if (view === undefined) continue;
-      const projected = this.#viewOf(view);
-      if (projected.shape !== "list" || projected.type !== type) continue;
-      const ordinals = projected.checked_record_ordinals;
-      let members = checked.get(ordinals);
-      if (members === undefined) {
-        members = new Set(ordinals);
-        checked.set(ordinals, members);
-      }
-      if (!members.has(record.ordinal)) continue;
-      const collection = collectionPathOf(record, false);
-      if (seen.has(collection)) continue;
-      this.#input.io.retain(ENTRY_BYTES + textBytes(collection.length));
-      seen.add(collection);
-      collections.push(collection);
+      sources = pairs;
+      this.#checkedCollectionsCache.set(type, sources);
     }
-    this.#checkedCollectionsCache.set(type, [omitted, sorted, collections]);
-    return collections;
+    for (const { tool, collection } of sources)
+      if (!this.#sorted.isRetired(tool)) yield collection;
   }
 
   views(views: readonly StateView[]): StateView[] {
