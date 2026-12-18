@@ -51,6 +51,15 @@ export type ApkSigningBlockError =
       readonly offset: number;
       readonly detail: string;
     }
+  | {
+      readonly kind: "truncated-block";
+      readonly offset: number;
+      readonly detail: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    }
   | ParseFailureError<"limit">;
 
 export interface ZipTail {
@@ -419,9 +428,10 @@ export const locateApkSigningBlockFromReader = async (
   if (!hasBlockMagic(footer, footer.length)) return ok(null);
   if (cdOffset < 24)
     return err({
-      kind: "malformed-block",
-      offset: cdOffset - 24,
-      detail: "bad trailing size",
+      kind: "truncated-block",
+      offset: 0,
+      detail: `block footer needs 24 bytes before the central directory at ${String(cdOffset)}, but only ${String(cdOffset)} bytes precede it`,
+      extent: { availableBytes: cdOffset, requiredBytes: 24 },
     });
   const footerReader = BinaryReader.fromView(footer, true, "zip");
   const trailingSize = u64(footerReader, 0);
