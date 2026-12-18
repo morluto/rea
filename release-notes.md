@@ -874,6 +874,7 @@
 * **ci:** skip main run lookups without PR failures ([#20719](https://github.com/morluto/rea/issues/20719)) ([3be6007](https://github.com/morluto/rea/commit/3be60073eb94a687b88ab4a108a910ebdc6f9542))
 * **ci:** skip native registration for test project configuration ([#20306](https://github.com/morluto/rea/issues/20306)) ([3593182](https://github.com/morluto/rea/commit/35931823495f7d4914418312c1c5c22b9417625f))
 * **ci:** skip packaged schema checks for test-only PRs ([#20300](https://github.com/morluto/rea/issues/20300)) ([f2c09d1](https://github.com/morluto/rea/commit/f2c09d11e45405f14f97c52ccdea07305ade8691))
+* **ci:** skip repeated source scans when tracing test launchers ([#20859](https://github.com/morluto/rea/issues/20859)) ([6af8ce8](https://github.com/morluto/rea/commit/6af8ce84f07cd40e32e45961cfb24da5ff3ed1cb))
 * **ci:** skip routing for cancelled PR title runs ([#20308](https://github.com/morluto/rea/issues/20308)) ([e5d113b](https://github.com/morluto/rea/commit/e5d113b51d7ecc92621b0ec312fda636bff7440a))
 * **ci:** skip the language selector for complete CodeQL runs ([#20551](https://github.com/morluto/rea/issues/20551)) ([8abcdf9](https://github.com/morluto/rea/commit/8abcdf9b50e0417bac7827ccb7712c3235f9ea20))
 * **ci:** skip timing history for single-shard test selections ([#20521](https://github.com/morluto/rea/issues/20521)) ([ab10f7f](https://github.com/morluto/rea/commit/ab10f7f48724fb541bacb897a0735028a861b736))
