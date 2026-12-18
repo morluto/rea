@@ -193,6 +193,32 @@ describe("Binary Ninja headless inventories", () => {
     }
   });
 
+  it.each([
+    [{ pattern: "run" }, ["Run", "App::Run()", "_ZN3App3RunEv"]],
+    [
+      { pattern: "^_ZN", mode: "regex", case_sensitive: true },
+      ["_ZN3App3RunEv"],
+    ],
+    [{ pattern: "main|::run", mode: "regex" }, ["App::Run()"]],
+  ] as const)(
+    "keeps the primary name and reports matched aliases for %o",
+    async (query, aliases) => {
+      const client = createClient(await createTarget(), "aliases");
+      try {
+        const match = unwrap(await client.execute("search_procedures", query));
+        expect(match.result).toEqual([
+          expect.objectContaining({
+            address: "0x140001000",
+            value: "main",
+            matched_aliases: aliases,
+          }),
+        ]);
+      } finally {
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+    },
+  );
+
   it("lists and searches procedures and strings with typed rows", async () => {
     const target = await createTarget();
     const client = createClient(target);
@@ -273,6 +299,7 @@ describe("Binary Ninja headless inventories", () => {
       expect(literal.result).toEqual([
         expect.objectContaining({ value: "main" }),
       ]);
+      expect(literal.result).not.toHaveProperty("[0].matched_aliases");
     } finally {
       expect(await client.close()).toMatchObject({ ok: true });
     }
