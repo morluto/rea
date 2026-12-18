@@ -146,6 +146,39 @@ const readFirstZstandardMember = async (archive: Buffer): Promise<Buffer> => {
   }
 };
 
+it("reports a file cut inside a ZIP fixed record as truncated", async () => {
+  const cases = [
+    ["ZIP local file header", [0x50, 0x4b, 0x03, 0x04], 30],
+    ["ZIP EOCD record", [0x50, 0x4b, 0x05, 0x06], 22],
+    ["ZIP64 EOCD record", [0x50, 0x4b, 0x06, 0x06], 56],
+    ["ZIP data descriptor", [0x50, 0x4b, 0x07, 0x08], 16],
+  ] as const;
+  for (const [label, magic, requiredBytes] of cases) {
+    const path = join(
+      await createTestTempDirectory("rea-zip-short-header-"),
+      "short.zip",
+    );
+    await writeFile(path, Buffer.from(magic));
+    const reader = new ZipArtifactReader(path, "zip");
+    try {
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        name: "ArtifactReaderFailure",
+        reason: "truncated",
+        message: `${label} needs ${String(requiredBytes)} bytes; the file holds ${String(magic.length)}`,
+        parseFailure: {
+          kind: "truncated",
+          format: "zip",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: magic.length, requiredBytes },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  }
+});
+
 describe("ZIP Zstandard method 93", () => {
   it("streams an empty method-93 member", async () => {
     expect(

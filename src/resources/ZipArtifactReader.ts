@@ -4,6 +4,7 @@ import {
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -12,6 +13,7 @@ import {
   malformedArtifact,
   malformedArtifactFor,
   sameArtifactEntry,
+  truncatedArtifact,
   type ArtifactEntry,
   type ArtifactFixedLimit,
   type ArtifactReader,
@@ -292,6 +294,22 @@ export class ZipArtifactReader implements ArtifactReader {
     options?: ArtifactTraversalOptions,
   ): AsyncGenerator<ArtifactEntry, void> {
     this.#assertOpen(signal);
+    await this.#source.init();
+    const shortfall = zipRecordShortfall(
+      await this.#source.readUint8Array(0, Math.min(this.#source.size, 4)),
+      this.#source.size,
+    );
+    if (shortfall !== undefined)
+      throw truncatedArtifact(
+        "zip",
+        `${shortfall.label} needs ${String(shortfall.requiredBytes)} bytes; the file holds ${String(shortfall.availableBytes)}`,
+        {
+          offset: 0,
+          field: "header",
+          availableBytes: shortfall.availableBytes,
+          requiredBytes: shortfall.requiredBytes,
+        },
+      );
     let index = 0;
     let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
