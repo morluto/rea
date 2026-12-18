@@ -491,7 +491,7 @@ def check_publisher(root):
         if not isinstance(jobs, dict):
             continue
         if any(
-            isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/deploy-pages@")
+            isinstance(step, dict) and str(step.get("uses", "")).strip().lower().startswith("actions/deploy-pages@")
             for job in jobs.values() if isinstance(job, dict) and isinstance(job.get("steps"), list)
             for step in job["steps"]
         ):
