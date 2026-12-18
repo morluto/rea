@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
-import { isPlacedItem } from "./appTaskDraftItems.js";
+import { isPlacedItem, placedItemCheck } from "./appTaskDraftItems.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 
 const FILE = "Documents/doc.xml";
@@ -41,6 +41,52 @@ it("classifies a layer of notes without searching the list for each one", () => 
       note.name === "text",
     );
   expect(reads).toBeLessThanOrEqual(3 * notes.length);
+});
+
+it("checks several added notes without rescanning the layer for each one", () => {
+  const note = (text: string, y: number) => ({
+    name: "text",
+    attributes: { x: "10", y: String(y) },
+    children: [text],
+  });
+  const seeded = Array.from({ length: 512 }, (_, index) =>
+    note(`Seed note ${String(index)}`, 60 + index),
+  );
+  const added = Array.from({ length: 64 }, (_, index) =>
+    note(`Added note ${String(index)}`, 1000 + index),
+  );
+  let reads = 0;
+  const children = new Proxy([...seeded, ...added], {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  const ends = {
+    baseline: { root: { name: "layer", attributes: {}, children: seeded } },
+    final: { root: { name: "layer", attributes: {}, children } },
+  };
+  const additions = vi.spyOn(Set.prototype, "add");
+  let seedTextAdds: number;
+  try {
+    for (const [index] of added.entries())
+      expect(
+        placedItemCheck(
+          { file: FILE, ends, name: (pointer) => pointer, chars: 200 },
+          `/root/children/${String(seeded.length + index)}`,
+        )?.check,
+      ).toMatchObject({
+        kind: "member_count",
+        matching: `[name=text][>text()=Added note ${String(index)}]`,
+      });
+    seedTextAdds = additions.mock.calls.filter(
+      ([value]) => value === "Seed note 0",
+    ).length;
+  } finally {
+    additions.mockRestore();
+  }
+  expect(reads).toBeLessThanOrEqual(3 * added.length + seeded.length + 8);
+  expect(seedTextAdds).toBeLessThanOrEqual(1);
 });
 
 describe("draftTaskFiles for items placed by their own position", () => {

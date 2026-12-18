@@ -257,7 +257,11 @@ def unit_text(document, node):
 
 def prose_units(source, path):
     """Extract paragraph-sized units, or individual orphan text when structure requires it."""
-    document = Document(source)
+    return document_prose_units(Document(source), path)
+
+
+def document_prose_units(document, path):
+    source = document.source
     units = []
     shared_bounds = [
         (
@@ -303,9 +307,13 @@ def prose_units(source, path):
 
 def attribute_units(source, path, *, track_attribute_spans=False):
     """Extract accessibility labels and authored metadata without translating URLs."""
+    return document_attribute_units(Document(source, track_attribute_spans=track_attribute_spans), path)
+
+
+def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT, head_meta_keys
+    source = document.source
     units = []
-    document = Document(source, track_attribute_spans=track_attribute_spans)
     header_start = source.find("<!-- website:header:start -->")
     header_end = source.find("<!-- website:header:end -->")
     for node in document.nodes:
@@ -552,12 +560,16 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     return urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
 
 
-def replace_language_markup(source, root, relative, code, available, suggestions=None):
+def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content=""):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions)
     document = Document(source)
     picker = next(node for node in document.nodes if node.tag == "details" and node.attrs.get("class") == "language-picker")
-    source = apply_edits(source, [(picker.start, picker.end, selector)])
+    edits = [(picker.start, picker.end, selector)]
+    if head_content:
+        head = next(node for node in document.nodes if node.tag == "head")
+        edits.append((head.end_start, head.end_start, head_content))
+    source = apply_edits(source, edits)
     pattern = r"(<!-- website:languages:start -->).*?(<!-- website:languages:end -->)"
     return re.sub(pattern, lambda match: match[1] + "\n" + alternates + "\n" + match[2], source, flags=re.DOTALL)
 
@@ -622,7 +634,6 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = render_attributes(source, relative, messages)
     metadata.feed(source)
     source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
-    source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
     runtime = {text: messages[("runtime", text)] for text in runtime_labels}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     font_stylesheet = ""
@@ -632,8 +643,8 @@ def render_page(root, source_path, language, messages, available, figures, page_
             f"""<link rel="preload" as="style" fetchpriority="low" href="{href}" onload="this.onload=null;this.rel='stylesheet'" />"""
             f'<noscript><link rel="stylesheet" href="{href}" /></noscript>\n  '
         )
-    source = source.replace("</head>", f'{font_stylesheet}<script id="website-messages" type="application/json">{payload}</script>\n  </head>')
-    return source
+    content = f'{font_stylesheet}<script id="website-messages" type="application/json">{payload}</script>\n  '
+    return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content)
 
 
 def required_messages(root, path, template, *, runtime_labels=None):
@@ -641,14 +652,15 @@ def required_messages(root, path, template, *, runtime_labels=None):
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
     source = path.read_text(encoding="utf-8")
-    required = {(unit[0], unit[1]) for unit in prose_units(source, relative)}
-    required.update((unit[0], unit[1]) for unit in attribute_units(source, relative))
+    document = Document(source)
+    required = {(unit[0], unit[1]) for unit in document_prose_units(document, relative)}
+    required.update((unit[0], unit[1]) for unit in document_attribute_units(document, relative))
     if runtime_labels is None:
         runtime_labels = read_runtime(root, path)
     required.update(("runtime", text) for text in runtime_labels)
     figures = set()
     figure_root = (site / "assets/figures").resolve()
-    for node in Document(source).nodes:
+    for node in document.nodes:
         for attribute in ("src", "href"):
             reference = local_reference(node.attrs.get(attribute) or "")
             if reference is not None:
@@ -666,8 +678,10 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     code = language["code"]
     source = path.read_text(encoding="utf-8")
     source = rewrite_edition_tags(root, path, source, language)
-    source = source.replace("</head>", '<meta name="robots" content="noindex, follow" />\n  </head>')
-    source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
+    source = replace_language_markup(
+        source, root, relative, code, page_languages, suggestions,
+        head_content='<meta name="robots" content="noindex, follow" />\n  ',
+    )
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
     notice_lang, notice_dir = (code, language["dir"]) if translated else ("en", "ltr")
