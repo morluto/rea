@@ -892,6 +892,7 @@
 * **cli:** share one array slice across sibling output fields ([#20665](https://github.com/morluto/rea/issues/20665)) ([a10616a](https://github.com/morluto/rea/commit/a10616a95390d92cfd1e462ce56054517a00bea1))
 * **cli:** skip edit distances that cannot change a suggestion ([#20843](https://github.com/morluto/rea/issues/20843)) ([c142f70](https://github.com/morluto/rea/commit/c142f7023a86c3d8b33ec14ae012d6e64f48321c))
 * **cli:** skip index expansion for single array slices ([#19589](https://github.com/morluto/rea/issues/19589)) ([1f2416b](https://github.com/morluto/rea/commit/1f2416b65eb8dbd818a5bb551b5f27a512c81d01))
+* **cli:** skip unrelated command registration for MCP builtins ([#20866](https://github.com/morluto/rea/issues/20866)) ([e3ff1e4](https://github.com/morluto/rea/commit/e3ff1e4334a4d40697b770bc17ece191c9ac70db))
 * **deb:** avoid retaining data tar file views for inventory ([#19868](https://github.com/morluto/rea/issues/19868)) ([939f4dd](https://github.com/morluto/rea/commit/939f4dd8880a0657563071fb08c1f39cd7897173))
 * **desktop:** avoid copying entire arrays when drafting JSON count checks ([#20534](https://github.com/morluto/rea/issues/20534)) ([6aa5f16](https://github.com/morluto/rea/commit/6aa5f167bd9e11013755a2e5ee29455c73213685))
 * **desktop:** avoid copying text lines to count task matches ([#20629](https://github.com/morluto/rea/issues/20629)) ([8596429](https://github.com/morluto/rea/commit/8596429cc2703cfde0dcc048da86e6856cfbd42e))
