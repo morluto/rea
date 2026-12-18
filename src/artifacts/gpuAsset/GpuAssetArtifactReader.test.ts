@@ -129,6 +129,7 @@ describe("DDS headers", () => {
     [85, 2],
     [86, 2],
     [115, 2],
+    [191, 2],
     [60, 1],
     [65, 1],
   ] as const)(
@@ -151,6 +152,9 @@ describe("DDS headers", () => {
           payload_bytes: payload.length,
           extent_check: extent,
         });
+        expect(result.coverage[0]?.status).toBe(
+          difference === 0 ? "complete" : "unknown",
+        );
       }
     },
   );
