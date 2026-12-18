@@ -374,6 +374,8 @@
 
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
 
+- Report a cut-off Windows shortcut header as truncated when its format identifier is intact, including the available and required bytes. [#20957](https://github.com/morluto/rea/pull/20957). Thanks @2SinceJuly.
+
 - Reuse validated devicetree node lookups and unresolved-reference counts across retained Evidence pages.
 
 - Reject malformed PE signer attributes, including missing required signed attributes and a content type that disagrees with the enclosing data. [#9006](https://github.com/morluto/rea/pull/9006). Thanks @Plastic-time.
@@ -906,6 +908,8 @@
 - Report Bun standalone inventory coverage as unknown when declared module-graph bytes are not referenced by any module, the module table, or `compile_exec_argv`, while keeping referenced modules available. [#20354](https://github.com/morluto/rea/issues/20354). Thanks @PCTEJA.
 
 - Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.
+
+- Report incomplete UnityFS headers as truncated and include how many bytes the reader has and needs. [#20949](https://github.com/morluto/rea/pull/20949). Thanks @2SinceJuly.
 
 - Size automatically budgeted Evidence JSON pages before computing their view and Evidence digests.
 

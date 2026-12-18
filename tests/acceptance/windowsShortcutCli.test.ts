@@ -306,7 +306,7 @@ cliTest(
       "rea-windows-shortcut-cli-short-header-",
     );
     const path = join(root, "short.lnk");
-    const bytes = powershellHiddenIconSpoofShortcut().subarray(0, 40);
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, 40);
     await writeFile(path, bytes);
     const result = await cli.run({
       arguments: ["inspect-windows-shortcut", path, "--json"],
