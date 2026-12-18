@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { capturedImageExtent } from "../../src/artifacts/EspFlashImageArtifactReader.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import type { CliResult } from "../support/cli/cliResult.js";
@@ -18,6 +18,18 @@ import {
   otaRecord,
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
+it("documents budgeted default delivery for ESP flash image inspection", async () => {
+  const guide = await readFile(
+    new URL("../../docs/esp-flash-image.md", import.meta.url),
+    "utf8",
+  );
+  expect(guide).toContain(
+    "With `detail` omitted, the CLI and MCP return complete Evidence inline when it",
+  );
+  expect(guide).toContain('`detail: "complete"`');
+  expect(guide).not.toContain("The default complete detail keeps the full");
+});
+
 // distinct-adapter: CLI checks whole-flash dump inventory and extraction, caller-selected flash offsets, unknown coverage and missing partition tails. MCP checks populated vs erased app-slot summaries and retained evidence.
 
 const rootMetadata = (response: CliResult) => {
@@ -266,5 +278,49 @@ cliTest(
         held >= image.length && missing > 0,
       );
     }
+  },
+);
+
+cliTest(
+  "retains omitted-detail ESP flash image facts when they exceed the CLI budget",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-flash-budget-");
+    const source = join(directory, "flash.bin");
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
+    await writeFile(
+      source,
+      espFlashDump({
+        bootloader: {
+          at: 0,
+          bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+        },
+        parts: [{ at: 0x2_0000, bytes: app }],
+      }),
+    );
+    const budgeted = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "16384" },
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(budgeted.exitCode, budgeted.stderr).toBe(0);
+    const reply = budgeted.json as Record<string, unknown>;
+    expect(reply).not.toHaveProperty("normalized_result");
+    expect(reply).toMatchObject({
+      summary: { operation: "inspect_analysis_view" },
+      delivery: {
+        kind: "agent-budget-summary",
+        retained: "cache-file",
+        budget_bytes: 16384,
+        next: { operation: "inspect_analysis_view" },
+      },
+    });
+    const complete = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+      arguments: ["inspect-artifact", source, "--detail", "complete", "--json"],
+    });
+    expect(readArtifactInspection(complete).graph.manifest.root_format).toBe(
+      "esp-flash-image",
+    );
   },
 );
