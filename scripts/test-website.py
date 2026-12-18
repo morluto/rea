@@ -1507,25 +1507,37 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertIn(f'<aside class="container translation-notice" {attributes}>', result)
 
     def test_localized_route_collision_preserves_previous_site(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            public = root / "website/public"
-            (public / "fr").mkdir(parents=True)
-            (public / "index.html").write_text("<main>Home</main>")
-            (public / "fr/index.html").write_text('<meta name="robots" content="noindex">Reserved')
-            destination = root / "website/_site"
-            destination.mkdir()
-            (destination / "index.html").write_text("Previous")
-            with (
-                patch.object(website_i18n, "extract_catalogs", return_value=[]),
-                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
-                patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
-                patch.object(website_i18n, "replace_language_markup", return_value="Home"),
-                patch.object(website_i18n, "render_fallback", return_value="Fallback"),
-                self.assertRaisesRegex(ValueError, "fr/index.html"),
-            ):
-                build_translations(root, destination)
-            self.assertEqual((destination / "index.html").read_text(), "Previous")
+        for route in ("fr/index.html", "assets/localized/fr/figures/guide.svg"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                public = root / "website/public"
+                figures = public / "assets/figures"
+                figures.mkdir(parents=True)
+                (public / "index.html").write_text("<main>Home</main>")
+                (figures / "guide.svg").write_text("<svg><text>Guide</text></svg>")
+                authored = public / route
+                authored.parent.mkdir(parents=True, exist_ok=True)
+                original = (
+                    '<meta name="robots" content="noindex">Reserved'
+                    if authored.suffix == ".html"
+                    else "<svg><text>Reserved</text></svg>"
+                )
+                authored.write_text(original)
+                destination = root / "website/_site"
+                destination.mkdir()
+                (destination / "index.html").write_text("Previous")
+                with (
+                    patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                    patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                    patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
+                    patch.object(website_i18n, "replace_language_markup", return_value="Home"),
+                    patch.object(website_i18n, "render_fallback", return_value="Fallback"),
+                    self.assertRaises(ValueError) as failure,
+                ):
+                    build_translations(root, destination)
+                self.assertIn(f"website/public/{route}", str(failure.exception))
+                self.assertEqual((destination / "index.html").read_text(), "Previous")
+                self.assertEqual(authored.read_text(), original)
 
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:
