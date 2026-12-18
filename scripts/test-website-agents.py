@@ -212,7 +212,9 @@ class AgentPublishingChecks(unittest.TestCase):
             site = Path(directory)
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
-            page.write_text('<html><head></head><body><main><h1>Guide</h1>'
+            page.write_text('<html><head></head><body>'
+                            '<template><main><h1>Draft main</h1></main></template>'
+                            '<main><h1>Guide</h1>'
                             '<section class="article-section" id="live"><h2>Live</h2><p>Visible copy</p>'
                             '<template><p>Draft template copy</p>'
                             '<section class="article-section" id="draft"><h2>Draft heading</h2></section>'
@@ -229,10 +231,12 @@ class AgentPublishingChecks(unittest.TestCase):
             guide = json.loads((site / "guide-search.json").read_text())[0]
             self.assertEqual(guide["title"], "Guide")
             self.assertEqual(guide["sections"], [["Live", "live"]])
-            for inert in ("Draft template copy", "Draft heading", "Outside template copy", "Template heading"):
+            for inert in ("Draft main", "Draft template copy", "Draft heading", "Outside template copy", "Template heading"):
                 self.assertNotIn(inert, markdown)
                 self.assertNotIn(inert, sections["live"])
-            self.assertIn("Draft template copy", page.read_text())
+            published_html = page.read_text()
+            self.assertIn("Draft template copy", published_html)
+            self.assertIn("<template><main><h1>Draft main</h1></main></template>", published_html)
 
     def test_copyable_sections_exclude_hidden_variants_and_hidden_ancestors(self):
         with tempfile.TemporaryDirectory() as directory:
