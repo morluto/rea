@@ -159,10 +159,12 @@ it fits the
 which defaults to 32,768 compact JSON bytes. An over-budget summary includes
 the artifact identity, file version, page counts and source coverage. The CLI
 normally keeps the complete parent in the Evidence cache. Its `delivery`
-reports the byte count, budget and recovery options. MCP returns an
+reports the byte count, budget and recovery options. MCP can return an
 over-budget summary when the session retains Evidence and offers
 `inspect_analysis_view` for paging. Other sessions get the complete inventory
-subject to the MCP transport limit.
+subject to the MCP transport limit. The linked budget reference explains
+paging and rerun options when the summary is withheld or the CLI saves no
+copy.
 
 `detail: "complete"` requests the full inventory inline even when it exceeds
 the agent result budget. The MCP transport limit still applies.
