@@ -254,6 +254,7 @@
 * **ci:** keep PR health reports available when run timestamps are malformed ([#19685](https://github.com/morluto/rea/issues/19685)) ([4cde3f3](https://github.com/morluto/rea/commit/4cde3f337a5c3762c0aa9dd3f578ef40edb8f39b))
 * **ci:** keep PR health uncertain for malformed workflow identities ([#20601](https://github.com/morluto/rea/issues/20601)) ([e1d2f6e](https://github.com/morluto/rea/commit/e1d2f6e80ffa261e24e9649b3a5a708ccc15d06b))
 * **ci:** keep PR health uncertain when workflow runs are missing ([#19800](https://github.com/morluto/rea/issues/19800)) ([662e05f](https://github.com/morluto/rea/commit/662e05f0a63cd98f697b33cdf638322842444ae8))
+* **ci:** keep scanning source after for-await regex tests ([#21180](https://github.com/morluto/rea/issues/21180)) ([22aac72](https://github.com/morluto/rea/commit/22aac72ebfdda2e9890de44562982966d085eeea))
 * **ci:** keep weekly CodeQL scans queued across main pushes ([#20115](https://github.com/morluto/rea/issues/20115)) ([fffc2a7](https://github.com/morluto/rea/commit/fffc2a71ea4b49f3ff5dfe976c5ad3c2207e43c1))
 * **ci:** label the reconstruction readiness transcript as a log ([#20442](https://github.com/morluto/rea/issues/20442)) ([cd83ce7](https://github.com/morluto/rea/commit/cd83ce7b9c33b7e6ef071eb40e02e31cc3ce322f))
 * **ci:** let npm retry packaged update registry timeouts ([#20123](https://github.com/morluto/rea/issues/20123)) ([6329c39](https://github.com/morluto/rea/commit/6329c396820ca09fa3f1e9b89c7548ecedd262cf))
