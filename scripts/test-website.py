@@ -1478,6 +1478,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
                                     ("figure:chart.svg", "Step"), ("runtime", "Close")})
             self.assertEqual(parse.call_count, 1)
 
+    def test_runtime_discovery_reuses_the_readiness_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/assets"
+            assets.mkdir(parents=True)
+            (assets / "used.js").write_text('t("Next"); t("Previous");')
+            (assets / "other.js").write_text('t("Other");')
+            page = assets.parent / "index.html"
+            page.write_text('<p>Guide</p><script src="assets/used.js?v=2"></script>')
+            with patch.object(website_i18n, "Document", wraps=Document) as parse:
+                keys = required_messages(root, page, [])
+            self.assertEqual(keys, {("page:index.html", "Guide"), ("runtime", "Next"), ("runtime", "Previous")})
+            self.assertEqual(parse.call_count, 1)
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
