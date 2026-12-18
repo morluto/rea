@@ -246,6 +246,7 @@
 * **ci:** prove workflow run identity when PR inventory is incomplete ([#20403](https://github.com/morluto/rea/issues/20403)) ([a08291c](https://github.com/morluto/rea/commit/a08291c7f50711aa7912310bc843d587321d0cdd))
 * **ci:** pull recorded-crash job images from Google's Docker Hub mirror ([#20436](https://github.com/morluto/rea/issues/20436)) ([40f2ea6](https://github.com/morluto/rea/commit/40f2ea69786058d9316991c1b83a1c47adcd89a4))
 * **ci:** recognize complete PR health scans at the workflow page limit ([#20741](https://github.com/morluto/rea/issues/20741)) ([640776d](https://github.com/morluto/rea/commit/640776d8a4802ceaeb8b15946ba508cfc5412eb7))
+* **ci:** recover default-branch evidence when PR failures fill the live index ([#20847](https://github.com/morluto/rea/issues/20847)) ([aeffd14](https://github.com/morluto/rea/commit/aeffd14fe69b6c441651e75dd1939cc6fbf932ac))
 * **ci:** recover release proposal note uploads ([#20247](https://github.com/morluto/rea/issues/20247)) ([2545b42](https://github.com/morluto/rea/commit/2545b42ae4e28e24d2094122c685b28a28241008))
 * **ci:** recover verified timing history beyond the first jobs page ([#20833](https://github.com/morluto/rea/issues/20833)) ([b7c6422](https://github.com/morluto/rea/commit/b7c6422d042f0d970c00a1da2dcaf09a3de9f798))
 * **ci:** refuse qualification reuse when run repositories contradict the receipt ([#20616](https://github.com/morluto/rea/issues/20616)) ([8529645](https://github.com/morluto/rea/commit/852964567925a7d2c5e552cee58012fabc132653))
