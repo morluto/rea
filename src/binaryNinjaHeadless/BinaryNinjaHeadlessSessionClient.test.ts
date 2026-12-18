@@ -160,6 +160,9 @@ describe("Binary Ninja headless inventories", () => {
         command: installation.pythonPath,
         arguments: [
           "-I",
+          "-B",
+          "-X",
+          "utf8",
           "-u",
           bridgeScriptPath,
           "--api-dir",

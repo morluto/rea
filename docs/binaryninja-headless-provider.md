@@ -39,7 +39,7 @@ Select the provider once through `REA_ANALYSIS_PROVIDER`, the CLI's `--provider 
 
 ## What the owned interpreter does
 
-REA starts the interpreter in isolated mode (`python -I -u bridge.py --api-dir <install>/python`) with `BN_DISABLE_USER_PLUGINS=1`, `BN_DISABLE_REPOSITORY_PLUGINS=1` and `BN_DISABLE_USER_SETTINGS=1`, so results depend on the installed engine and the file rather than on the local user's plugins or settings. Binary Ninja still maintains its own user directory, including its license and `lastrun` state, when it starts. REA owns the process through its usual Windows Job Object or POSIX process-group supervision and stops it on close, cancellation and failure.
+REA starts the interpreter in isolated mode with UTF-8 stdio and bytecode generation disabled (`python -I -B -X utf8 -u bridge.py --api-dir <install>/python`). It sets `BN_DISABLE_USER_PLUGINS=1`, `BN_DISABLE_REPOSITORY_PLUGINS=1` and `BN_DISABLE_USER_SETTINGS=1`. Binary Ninja still maintains its own user directory, including its license and `lastrun` state, when it starts. REA owns the process through its usual Windows Job Object or POSIX process-group supervision and stops it on close, cancellation and failure.
 
 The bridge then:
 

@@ -62,16 +62,22 @@ export const BINARY_NINJA_BRIDGE_ENVIRONMENT: Readonly<NodeJS.ProcessEnv> =
     BN_DISABLE_USER_PLUGINS: "1",
     BN_DISABLE_REPOSITORY_PLUGINS: "1",
     BN_DISABLE_USER_SETTINGS: "1",
-    PYTHONDONTWRITEBYTECODE: "1",
-    PYTHONUTF8: "1",
-    PYTHONIOENCODING: "utf-8",
   });
 
-/** Interpreter arguments: isolated mode, unbuffered stdio, then the bridge script. */
+/** Isolated Python ignores PYTHON* settings, so set protocol encoding and bytecode policy in argv. */
 export const binaryNinjaBridgeArguments = (
   bridgeScriptPath: string,
   apiDir: string,
-): readonly string[] => ["-I", "-u", bridgeScriptPath, "--api-dir", apiDir];
+): readonly string[] => [
+  "-I",
+  "-B",
+  "-X",
+  "utf8",
+  "-u",
+  bridgeScriptPath,
+  "--api-dir",
+  apiDir,
+];
 
 export interface BinaryNinjaHeadlessSessionClientOptions extends BinaryNinjaRegexOptions {
   readonly target: BinaryTarget;
