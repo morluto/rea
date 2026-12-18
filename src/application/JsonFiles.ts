@@ -176,6 +176,10 @@ const decodedJsonFileResult = <Value>(
   if (decoded.ok) return decoded;
   if (decoded.error instanceof AnalysisResourceConstraintError)
     return err(decoded.error);
+  const userMessage =
+    decoded.error.cause instanceof SyntaxError
+      ? undefined
+      : decoded.error.userMessage;
   return err(
     new EvidenceFileError("read", "invalid-json", {
       cause:
@@ -184,9 +188,7 @@ const decodedJsonFileResult = <Value>(
           decoded.error.issues[0]?.message ?? decoded.error.message,
         ),
       path,
-      ...(decoded.error.userMessage === undefined
-        ? {}
-        : { userMessage: decoded.error.userMessage }),
+      ...(userMessage === undefined ? {} : { userMessage }),
       contentIssues: decoded.error.issues,
     }),
   );
