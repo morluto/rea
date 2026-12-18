@@ -172,7 +172,7 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
-        self.empty_sources = []
+        self.empty_asset_attributes = []
 
     def handle_starttag(self, tag, attrs):
         inside_template = self.template_depth > 0
@@ -189,9 +189,10 @@ class HtmlReferences(PageMetadata):
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
             tag == "input" and (attributes.get("type") or "").lower() == "image"
         )
-        if uses_src and "src" in attributes and not (attributes["src"] or "").strip(" \t\n\r\f"):
-            self.empty_sources.append(tag)
-            del attributes["src"]
+        for attribute, applies in (("src", uses_src), ("poster", tag == "video")):
+            if applies and attribute in attributes and not (attributes[attribute] or "").strip(" \t\n\r\f"):
+                self.empty_asset_attributes.append((tag, attribute))
+                del attributes[attribute]
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
@@ -427,8 +428,8 @@ def check_site(site):
         resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
-        for tag in page.empty_sources:
-            errors.append(f"{label}: empty src on <{tag}>")
+        for tag, attribute in page.empty_asset_attributes:
+            errors.append(f"{label}: empty {attribute} on <{tag}>")
         for identifier in page.copy_targets:
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
