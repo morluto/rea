@@ -23,6 +23,7 @@ import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+// distinct-adapter: CLI checks misaligned 64-bit Mach-O rejection through Rust CLI and stdio MCP, cargo-auditable packages from thin Mach-O and core Wasm, WebAssembly component refusal and historical cargo-auditable features. MCP boundary checks inspect_rust_binary schema advertisement, dependency Evidence and compiler-prefix coverage, WebAssembly section budget and paged Rust package rows at the byte budget.
 
 const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
   const result = await cli.run({
