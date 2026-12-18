@@ -33,6 +33,29 @@ Use the occurrence IDs from inventory to select individual files. Symbol and
 name tables remain archive metadata. A thin archive can be inventoried, and
 extraction refuses it because its members refer to files outside the archive.
 
+## Delivery
+
+`inspect_artifact` and `extract_artifact` are agent-budget operations. With
+`detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+(32,768 bytes by default). Larger results print a summary with `delivery`
+facts, and the complete Evidence stays in the retained-Evidence cache or in
+the bundle saved by `--evidence_output`. The summary omits occurrence IDs and
+the extract written-file list; follow `delivery.next` to page the complete
+record with `rea inspect-analysis-view`, or pass `--detail complete` to print
+the complete result inline. Extraction still writes the selected files before
+delivery is decided.
+
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+returns a summary above the budget; other sessions receive complete Evidence
+within the transport limit. If the summary is withheld, the
+`resource_constraint` error carries the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
+complete Evidence and returns its summary. `detail: "complete"` requests
+inline Evidence. Page retained inventory with `inspect_analysis_view` kind
+`inventory`, selecting exact paths or IDs, path globs, fields and size order;
+page the written-file list with kind `artifact-extraction`.
+
 A malformed or truncated member leaves earlier observations available with
 unknown coverage. Blank or malformed permissions remain unknown, including
 whether a member is executable.
