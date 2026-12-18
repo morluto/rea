@@ -893,6 +893,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     with self.subTest(published=published, link=link):
                         self.assertTrue(any(f"{published}: invalid URL '{link}'" in error for error in diagnostics))
 
+    def test_edition_metadata_matches_head_tokens_case_insensitively(self):
+        root = Path("project")
+        page = root / "website/public/guide/index.html"
+        source = ('<html lang="en"><head><link rel="external CANONICAL" href="https://rea.tools/guide/">'
+                  '<meta property="OG:URL" content="https://rea.tools/guide/">'
+                  '<meta name="Twitter:Title" content="Original"><title>Guide</title></head></html>')
+        metadata = WEBSITE.PageMetadata()
+        metadata.feed(source)
+        for head in (metadata, None):
+            with self.subTest(fallback=head is None):
+                rendered = website_i18n.rewrite_edition_tags(
+                    root, page, source, {"code": "de", "dir": "ltr"}, metadata=head,
+                )
+                parsed = VERIFY.HtmlReferences()
+                parsed.feed(rendered)
+                self.assertEqual(parsed.canonicals, ["https://rea.tools/de/guide/"])
+                self.assertEqual(parsed.properties["og:url"], parsed.canonicals)
+                self.assertEqual(parsed.meta["twitter:title"], ["Guide" if head else "Original"])
+
     def test_span_edits_keep_original_offsets_and_reject_invalid_ranges(self):
         from website_i18n import apply_edits
 

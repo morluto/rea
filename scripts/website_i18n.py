@@ -567,7 +567,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 replacements.append(attribute_edit(node, "lang", code))
                 replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
             if node.tag == "meta":
-                key = node.attrs.get("property") or node.attrs.get("name")
+                key = (node.attrs.get("property") or node.attrs.get("name") or "").lower()
                 if key in {"og:title", "twitter:title"}:
                     replacements.append(attribute_edit(node, "content", metadata.titles[0]))
                 elif key in {"og:description", "twitter:description"}:
@@ -578,13 +578,13 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if attribute not in node.attrs:
                 continue
             reference = node.attrs[attribute]
-            if node.tag == "link" and node.attrs.get("rel") == "canonical":
+            if node.tag == "link" and "canonical" in (node.attrs.get("rel") or "").lower().split():
                 value = canonical
             else:
                 value = relative_reference(reference, source_path, output_path, site, available, code, figures)
             replacements.append(attribute_edit(node, attribute, value))
         if metadata is None:
-            if node.tag == "meta" and node.attrs.get("property") == "og:url":
+            if node.tag == "meta" and (node.attrs.get("property") or "").lower() == "og:url":
                 replacements.append(attribute_edit(node, "content", canonical))
             if node.tag == "html":
                 replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
