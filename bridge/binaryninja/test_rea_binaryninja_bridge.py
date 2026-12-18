@@ -253,7 +253,7 @@ def fixture_api(package_file):
     log = Path(package_file).parents[2] / "events"
 
     def record(stage):
-        with log.open("a", encoding="utf-8") as stream:
+        with log.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(stage + "\n")
 
     def view_for(path):
