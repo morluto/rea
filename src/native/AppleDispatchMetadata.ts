@@ -1,4 +1,8 @@
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { createAppleMetadataStringBudget } from "./AppleMetadataStringBudget.js";
+import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import {
   readerIntegrityFailure,
   artifactFileCancellationError,
@@ -48,6 +52,8 @@ import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProvide
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import {
+  appleMetadataOutputExhausted,
+  createAppleDiagnosticBudget,
   pushDispatchCoverage,
   type DispatchCoverageInput,
 } from "./AppleDispatchCoverage.js";
@@ -305,8 +311,9 @@ export function* decodeAppleDispatchMetadataSteps(
       evidence,
       offset,
     };
+    const diagnostic = createAppleDiagnosticBudget();
+    const failures: string[] = [];
     const {
-      failures,
       categoryIssues,
       examined,
       categoriesExamined,
@@ -320,6 +327,9 @@ export function* decodeAppleDispatchMetadataSteps(
       budget,
       maxListSlots: maxRecords,
       result,
+      failure: (...parts) => {
+        failures.push(diagnostic(...parts));
+      },
     });
     const swiftRelative = createSwiftRelativeReader({
       readers,
@@ -396,6 +406,7 @@ export function* decodeAppleDispatchMetadataSteps(
     });
     return {
       result,
+      diagnostic,
       failures,
       categoryIssues,
       examined,
@@ -420,11 +431,29 @@ export function* decodeAppleDispatchMetadataSteps(
   const decoded = decodeFacets(false);
   if (withinAllowance(decoded)) {
     pushDispatchCoverage({ ...decoded, fixups });
-    if (withinAllowance(decoded.result)) return decoded.result;
+    if (withinAllowance(decoded.result))
+      return finishMetadata(decoded.result, undefined);
   }
   const withheld = decodeFacets(true);
   pushDispatchCoverage({ ...withheld, fixups });
-  return withheld.result;
+  return finishMetadata(withheld.result, undefined);
+}
+
+function finishMetadata(
+  result: ObjcSwiftMetadata,
+  stringCoverage: ReturnType<
+    ReturnType<typeof createAppleMetadataStringBudget>["partialCoverage"]
+  >,
+): ObjcSwiftMetadata {
+  if (stringCoverage !== undefined) result.coverage.push(stringCoverage);
+  if (
+    jsonValueByteLength(
+      ownedJsonValueSchema.parse(result),
+      NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+    ) > NATIVE_COMMAND_OUTPUT_BUDGET_BYTES
+  )
+    throw appleMetadataOutputExhausted();
+  return result;
 }
 
 const OPERATION = "inspect_native_dispatch_metadata";

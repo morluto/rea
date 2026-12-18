@@ -758,12 +758,13 @@ export const createFileMappingIndex = (
     offset,
     tryOffset,
     prefix,
-    readCString(bytes, address, maximumBytes) {
+    readCString(bytes, address, maximumBytes, onScanned) {
       const reads = mappedStringReads(
         access,
         address,
         maximumBytes,
         "buffered",
+        onScanned,
       );
       let step = reads.next();
       while (!step.done) {
@@ -800,6 +801,7 @@ export interface FileMappingIndex {
     bytes: Buffer,
     address: bigint,
     maximumBytes: number,
+    onScanned?: (bytes: number) => void,
   ) => Buffer;
   readonly readCStringFromReader: (
     readPrefix: (offset: number, maximum: number) => Promise<Buffer>,
@@ -821,6 +823,7 @@ function* mappedStringReads(
   address: bigint,
   maximumBytes: number,
   mode: "buffered" | "positional",
+  onScanned?: (bytes: number) => void,
 ): Generator<Pick<FileMapping, "offset" | "size">, Buffer, Buffer> {
   const chunks: Buffer[] = [];
   let length = 0;
@@ -838,7 +841,9 @@ function* mappedStringReads(
       );
     const advance = mode === "positional" ? chunk.length : range.size;
     const terminator = chunk.indexOf(0);
-    access.offset(cursor, terminator < 0 ? advance : terminator + 1);
+    const consumed = terminator < 0 ? advance : terminator + 1;
+    onScanned?.(consumed);
+    access.offset(cursor, consumed);
     if (terminator >= 0) {
       const tail = chunk.subarray(0, terminator);
       if (chunks.length === 0) return tail;

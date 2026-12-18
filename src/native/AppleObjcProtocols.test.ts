@@ -37,7 +37,7 @@ const reader = (
         evidence: unexpected,
       },
       result: objcSwiftMetadataSchema.parse({ db_save_result: null }),
-      failures: [],
+      failure: () => {},
     }),
   };
 };
