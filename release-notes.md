@@ -949,6 +949,7 @@
 * **website:** report the page and field for incomplete sharing metadata ([#21059](https://github.com/morluto/rea/issues/21059)) ([fd7abe4](https://github.com/morluto/rea/commit/fd7abe4bf381b00983669be2d97c9b8d62ce6b79))
 * **website:** report unreadable HTML and robots files without stopping verification ([#21003](https://github.com/morluto/rea/issues/21003)) ([3ea4a2e](https://github.com/morluto/rea/commit/3ea4a2eef36e55476c324fb8861c2d760ba91f18))
 * **website:** require an uploaded asset before confirming a release download ([#21205](https://github.com/morluto/rea/issues/21205)) ([9f67eb4](https://github.com/morluto/rea/commit/9f67eb4e7f1ab4967f6c456d3c6b2c2de49a8706))
+* **website:** require GitHub blob and tree routes to match the target kind ([#21254](https://github.com/morluto/rea/issues/21254)) ([1d3e795](https://github.com/morluto/rea/commit/1d3e795c71894a9e55685b2b54c2c3ad8b3f2d67))
 * **website:** require matching charsets for HTML Accept ranges ([#21076](https://github.com/morluto/rea/issues/21076)) ([8c065c1](https://github.com/morluto/rea/commit/8c065c1468c5a93a609ca859bc2982802e81b823))
 * **website:** require matching Markdown Accept charsets ([#21064](https://github.com/morluto/rea/issues/21064)) ([58b48ed](https://github.com/morluto/rea/commit/58b48eda61dfc3e20c8b4b7c4fc34528836d0c59))
 * **website:** reserve generated Markdown heading anchors ([#15805](https://github.com/morluto/rea/issues/15805)) ([4a5d451](https://github.com/morluto/rea/commit/4a5d4514694bc8ce94233355277b1f636a96ad71))
