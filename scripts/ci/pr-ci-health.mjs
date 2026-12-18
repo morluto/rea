@@ -261,6 +261,11 @@ async function resolveRunHeadProofs({
             match.baseRefName === pull.base.ref
           ) {
             proven.add(pull.number);
+            if (pull.mergeable === undefined) {
+              if (match.mergeable === "MERGEABLE") pull.mergeable = true;
+              else if (match.mergeable === "CONFLICTING")
+                pull.mergeable = false;
+            }
           }
         }
       }
@@ -302,10 +307,38 @@ function classifyPullRequests(snapshot) {
   const identityCounts = countHeadIdentities(
     pulls.items.map(({ pull }) => pull),
   );
+  const byNumber = new Map();
+  const byHead = new Map();
+  const append = (map, key, index) => {
+    const group = map.get(key) ?? [];
+    group.push(index);
+    map.set(key, group);
+  };
+  for (const [index, run] of runs.items.entries()) {
+    if (run.event !== "pull_request") continue;
+    const links = run.pull_requests;
+    if (Array.isArray(links) && links.length > 0) {
+      for (const number of new Set(links.map((link) => link?.number)))
+        append(byNumber, number, index);
+    } else if (
+      typeof run.head_branch === "string" &&
+      typeof run.head_repository?.id === "number"
+    ) {
+      append(
+        byHead,
+        headIdentityKey(run.head_repository.id, run.head_branch),
+        index,
+      );
+    }
+  }
   return candidates.map((pull) => {
     const relevant = [];
     const ambiguousRuns = [];
-    for (const run of runs.items) {
+    const explicit = byNumber.get(pull.number) ?? [];
+    const fallback =
+      byHead.get(headIdentityKey(pull.head.repositoryId, pull.head.ref)) ?? [];
+    for (const index of [...explicit, ...fallback].sort((a, b) => a - b)) {
+      const run = runs.items[index];
       const match = matchRunToPullRequest({
         run,
         pull,

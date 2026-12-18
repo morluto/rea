@@ -98,9 +98,13 @@
 
 ### Changes
 
+- Reduce work when suggesting corrections for unknown CLI commands and client names.
+
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
+
+- Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
 
 ### Fixes
 
@@ -385,7 +389,7 @@
 
 - Speed up analysis views with long lists of limitations or unknowns while preserving required messages and omission counts.
 
-- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
+- Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs, filtering them as you type and using native string sorting for the matches.
 
 - Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
 
@@ -458,7 +462,7 @@
 
 - Run native provenance and dyld environment verification concurrently in the macOS bundle check.
 
-- Verify both packaged Python bridges in one archive pass.
+- Verify both packaged Python bridges in one process without decompressing the archive again for each file.
 - Run the Windows CI application typecheck with four CPUs and the scripts check with two.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
@@ -473,6 +477,8 @@
 - Build the Windows OpenCode test package once through npm's packaging hook.
 
 - Run installed-package and portable Windows CI checks in parallel.
+
+- Run the Windows compiler and the native capability checks on separate CI runners.
 
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
 
@@ -575,6 +581,8 @@
 - Reject installed direct packages whose manifest version differs from the lockfile before a source build or cache restore. [#19916](https://github.com/morluto/rea/pull/19916). Thanks @Zarl-prog.
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
+
+- Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
 
