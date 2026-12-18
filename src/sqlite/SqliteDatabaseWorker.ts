@@ -17,14 +17,18 @@ import {
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const SQLITE_NOTADB = 26;
+const SQLITE_DATABASE_HEADER_BYTES = 100;
 
 const classifyRejectedHeader = async (
   path: string,
-): Promise<"unrecognized" | "malformed"> => {
+): Promise<"unrecognized" | "malformed" | "truncated"> => {
   const owner = new OwnedFileHandle(await open(path, "r"));
   return withOwnedFileHandle(path, owner, {}, async (handle) => {
     const prefix = await readFileHandleRange(handle, 0, SQLITE_HEADER.length);
-    return foreignHeaderPrefix(prefix) ? "unrecognized" : "malformed";
+    if (foreignHeaderPrefix(prefix)) return "unrecognized";
+    if (prefix.length < SQLITE_HEADER.length) return "malformed";
+    const { size } = await handle.stat();
+    return size < SQLITE_DATABASE_HEADER_BYTES ? "truncated" : "malformed";
   });
 };
 
@@ -52,6 +56,10 @@ const main = async (): Promise<void> => {
   } catch (cause: unknown) {
     const code = sqlitePrimaryResultCode(cause);
     const message = errorMessage(cause);
+    const rejectedHeader =
+      code === SQLITE_NOTADB || cause instanceof SqliteNotADatabaseFailure
+        ? await classifyRejectedHeader(request.snapshot_path)
+        : undefined;
     reply =
       cause instanceof SqliteColumnEvaluationFailure
         ? {
@@ -71,17 +79,18 @@ const main = async (): Promise<void> => {
           : {
               ok: false,
               reason:
-                code === SQLITE_NOTADB ||
-                cause instanceof SqliteNotADatabaseFailure
-                  ? await classifyRejectedHeader(request.snapshot_path)
-                  : cause instanceof SqliteInspectionFailure
-                    ? cause.reason
-                    : code === 7
-                      ? "memory"
-                      : code === 18
-                        ? "output-limit"
-                        : "malformed",
-              message,
+                rejectedHeader ??
+                (cause instanceof SqliteInspectionFailure
+                  ? cause.reason
+                  : code === 7
+                    ? "memory"
+                    : code === 18
+                      ? "output-limit"
+                      : "malformed"),
+              message:
+                rejectedHeader === "truncated"
+                  ? `SQLite database header is truncated: the file has fewer than ${String(SQLITE_DATABASE_HEADER_BYTES)} bytes`
+                  : message,
             };
   }
   let encoded = JSON.stringify(reply);
