@@ -142,16 +142,18 @@ class HtmlReferences(HeadTitleParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        if tag in {"img", "script", "video", "audio", "source", "track", "embed"}:
-            if "src" in attributes and not (attributes["src"] or "").strip():
-                self.empty_sources.append(tag)
-                del attributes["src"]
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
+        uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed"} or (
+            tag == "input" and (attributes.get("type") or "").lower() == "image"
+        )
+        if uses_src and "src" in attributes and not (attributes["src"] or "").strip(" \t\n\r\f"):
+            self.empty_sources.append(tag)
+            del attributes["src"]
         super().handle_starttag(tag, attrs)
         if self.in_head:
             relations = link_relations(attributes) if tag == "link" else []
