@@ -108,9 +108,16 @@ The selected file is limited to 256 MiB by default (512 MiB maximum). Inspection
 streams the file in fixed chunks for SHA-256 verification and reads only the
 ZIP central directory and selected metadata members over the same verified file
 handle without buffering the entire archive in memory. At most
-4096 ZIP entries are inventoried by default (65536 maximum), and the selected
-`.nuspec` is limited to 1 MiB by default (16 MiB maximum). Invalid ZIP input
+4096 ZIP entries are inventoried by default (65536 maximum). Invalid ZIP input
 fails without a partial inventory.
+
+`max_nuspec_bytes` limits the uncompressed size of each metadata member
+REA reads, separately for the OPC relationships part (`_rels/.rels`) and the
+selected `.nuspec`. The default is 1 MiB per member (16 MiB maximum). An
+oversized relationships part stops inspection before manifest selection,
+even when the root `.nuspec` fits. If both members fit within the maximum, retry with
+CLI `--max-nuspec-bytes` or MCP `max_nuspec_bytes` set to at least the larger
+of the two sizes.
 
 Missing, ambiguous, or malformed `.nuspec` members succeed with the ZIP
 inventory and explicit limitations. This workflow does not restore packages,
