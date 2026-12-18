@@ -453,7 +453,7 @@ describe("parseLabviewRsrc", () => {
         },
       });
     }
-    expect(parseLabviewRsrc(Buffer.from("not a container"))).toMatchObject({
+    expect(parseLabviewRsrc(Buffer.from("RSRC\r"))).toMatchObject({
       ok: false,
       failure: { failure: { kind: "malformed" } },
     });
@@ -714,7 +714,15 @@ describe("LabviewArtifactProvider", () => {
     const result = await provider.inspect({ path });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error).toMatchObject({ failure: { kind: "truncated" } });
+      expect(result.error).toMatchObject({
+        failure: {
+          kind: "truncated",
+          format: "labview-rsrc",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes: 32 },
+        },
+      });
       expect(result.error.partialObservation).toMatchObject({
         kind: "file-snapshot-hash",
         path,
