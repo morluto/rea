@@ -6,7 +6,10 @@ import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
-import { elfFixedHeaderWidth, requireElfMagic } from "../elfFixedHeader.js";
+import {
+  ELF_IDENTIFICATION_BYTES,
+  readElfHeaderLayout,
+} from "../elfFixedHeader.js";
 import { readElfSectionHeader } from "../elfSectionHeader.js";
 import { readElfProgramHeader } from "../elfProgramHeader.js";
 import { observePeCoffFrame, PE_COFF_FRAME_BYTES } from "../peCoffHeader.js";
@@ -16,7 +19,6 @@ import {
   readPeSectionHeader,
 } from "../peSectionHeader.js";
 import {
-  isElfTruncationError,
   readElfTableDeclarations,
   validateElfDeclaredRanges,
 } from "../elfDeclaredRanges.js";
@@ -132,24 +134,13 @@ const directoryRequest = (
   size: bigint,
   structureBytes: number,
 ): NativeReadRequest => {
-  if (offset < 0n || size < 0n || offset > BigInt(fileSize))
+  if (
+    offset < 0n ||
+    size < 0n ||
+    offset > BigInt(fileSize) ||
+    size > BigInt(fileSize) - offset
+  )
     reject("Native directory range is truncated or outside the file");
-  if (size > BigInt(fileSize) - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      "Native directory range is truncated or outside the file",
-      {
-        offset: exact(offset),
-        ...(size <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? {
-              extent: {
-                availableBytes: fileSize - Number(offset),
-                requiredBytes: Number(size),
-              },
-            }
-          : {}),
-      },
-    );
   if (size > BigInt(structureBytes))
     throw nativeStructureFailure(
       "A native directory read",
@@ -168,16 +159,16 @@ export function* readElfSectionDirectory(
   const maximumSourceAndDecodedNamesBytes = budgets.sourceAndDecodedNamesBytes;
   const request = (fileSize: number, offset: bigint, size: bigint) =>
     directoryRequest(fileSize, offset, size, structureBytes);
-  const prefix = yield request(fileSize, 0n, BigInt(Math.min(fileSize, 16)));
-  requireElfMagic(prefix);
-  const headerSize = elfFixedHeaderWidth(prefix[4] === 1 ? 32 : 64);
-  const bytes = yield request(fileSize, 0n, BigInt(headerSize));
+  const prefix = yield request(
+    fileSize,
+    0n,
+    BigInt(Math.min(fileSize, ELF_IDENTIFICATION_BYTES)),
+  );
+  const layout = readElfHeaderLayout(prefix, fileSize);
+  if (!layout.ok) throw layout.error;
+  const bytes = yield request(fileSize, 0n, BigInt(layout.value.minimumSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);
-  if (!parsed.ok) {
-    if (isElfTruncationError(parsed.error))
-      throw new BinaryFormatFailure("truncated", parsed.error);
-    return reject(parsed.error);
-  }
+  if (!parsed.ok) return reject(parsed.error);
   const { header, programs, sections: sectionTable } = parsed.value;
   const { elfClass: bits, byteOrder, machine } = header;
   const little = byteOrder === "little";
