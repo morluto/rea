@@ -534,6 +534,7 @@
 * **il2cpp:** bound retained metadata pages by bytes ([#18567](https://github.com/morluto/rea/issues/18567)) ([368c8af](https://github.com/morluto/rea/commit/368c8af0432aca44fceb3a050fbc2e955e6d4e70))
 * **il2cpp:** keep v108 string samples readable when the 128-byte cut splits a UTF-8 code point ([#20556](https://github.com/morluto/rea/issues/20556)) ([876eaee](https://github.com/morluto/rea/commit/876eaee8af8dfd1cd937b198ba1e5696a8ee214c))
 * **il2cpp:** link ELF images past JUMP_SLOT and imported bindings ([#11740](https://github.com/morluto/rea/issues/11740)) ([ae0d892](https://github.com/morluto/rea/commit/ae0d8922db7e70a50845bf9b3aa19470f3383eaf))
+* **image4:** report truncated container and value extents ([#21236](https://github.com/morluto/rea/issues/21236)) ([9711315](https://github.com/morluto/rea/commit/9711315cc974183f88f3ecd87850fd2a179d071a))
 * **install:** allow pinned installs without curl ([#20186](https://github.com/morluto/rea/issues/20186)) ([3d11552](https://github.com/morluto/rea/commit/3d115525e4271f04afbcb1922039d7c9d076a3e5))
 * **install:** fall back when setup has no controlling terminal ([#19684](https://github.com/morluto/rea/issues/19684)) ([206aee6](https://github.com/morluto/rea/commit/206aee66820f461a37c478b97c8e2ad747bd923f))
 * **install:** quote the printed setup command ([#19579](https://github.com/morluto/rea/issues/19579)) ([dbfb1f9](https://github.com/morluto/rea/commit/dbfb1f9ddd1fb91297b205c34716e1e44900cff1))
@@ -1943,6 +1944,7 @@
 ### Documentation
 
 * add a static VB6 native OCX investigation workflow ([#3810](https://github.com/morluto/rea/issues/3810)) ([1b35ba5](https://github.com/morluto/rea/commit/1b35ba50f429b6a4ff4fa7bb4896e65462e1fdd7))
+* **android:** recover retained APK results when the summary is withheld ([#21240](https://github.com/morluto/rea/issues/21240)) ([dd6c755](https://github.com/morluto/rea/commit/dd6c75592f24199be80454929555d9b5e4e8d3b7))
 * **android:** state budgeted delivery for JNI bindings CLI ([#20881](https://github.com/morluto/rea/issues/20881)) ([f4c0098](https://github.com/morluto/rea/commit/f4c009898c372c12f2e10cff397e0cdc3fffca10))
 * **apk-signature:** state budgeted default CLI delivery ([#20987](https://github.com/morluto/rea/issues/20987)) ([a560fd2](https://github.com/morluto/rea/commit/a560fd2d37dce9c6c345d7aca8d18e948c7da0fe))
 * **artifacts:** clarify when SWF limits report required bytes ([#21245](https://github.com/morluto/rea/issues/21245)) ([e50c86d](https://github.com/morluto/rea/commit/e50c86d49242ecde9cbbe9ae710c339853688187))
@@ -2027,6 +2029,7 @@
 * **kuna:** state budgeted CLI default for function dossiers ([#21188](https://github.com/morluto/rea/issues/21188)) ([d21a3eb](https://github.com/morluto/rea/commit/d21a3ebdd10a0985412b158755e2d92fcb3248e6))
 * **macho:** describe budgeted omitted detail ([#21028](https://github.com/morluto/rea/issues/21028)) ([4a114bd](https://github.com/morluto/rea/commit/4a114bdcd27b58509fa3900b7865c99b1456b407))
 * **managed:** avoid writing a bogus protobuf descriptor set ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
+* **managed:** explain paging when assembly inventories omit the summary ([#21241](https://github.com/morluto/rea/issues/21241)) ([2879476](https://github.com/morluto/rea/commit/287947662ebaf7779b37e5a0c85b89a1cb4fc47f))
 * **managed:** skip protobuf export when no descriptor set is recovered ([#20636](https://github.com/morluto/rea/issues/20636)) ([fd55436](https://github.com/morluto/rea/commit/fd55436c5aaea4a47f0308bf41e2471c36f605ce))
 * **managed:** state budgeted delivery for BAML inspection ([#21093](https://github.com/morluto/rea/issues/21093)) ([69dbdf6](https://github.com/morluto/rea/commit/69dbdf6554d2db14e3480cc5e287e3f3e6c2f33c))
 * **managed:** state budgeted delivery for feature inventory ([#21124](https://github.com/morluto/rea/issues/21124)) ([ffa6e76](https://github.com/morluto/rea/commit/ffa6e767522dceea4c320fe27253f14d06de6c70))
@@ -2037,6 +2040,7 @@
 * **mcp:** explain paging when a budgeted summary is withheld ([#21229](https://github.com/morluto/rea/issues/21229)) ([af7a9f3](https://github.com/morluto/rea/commit/af7a9f33487f4a6c10327388c78d7980f7c5aa41))
 * **mcp:** fix stale Claude Code measurements link in mcp-contracts ([#19172](https://github.com/morluto/rea/issues/19172)) ([1b5c77f](https://github.com/morluto/rea/commit/1b5c77f9e72382c8701f76db77f0cd0c5210ca4a))
 * **mcp:** make temporary project registration scope explicit ([#20515](https://github.com/morluto/rea/issues/20515)) ([3e0fb6f](https://github.com/morluto/rea/commit/3e0fb6f5fad6693623995975b63c1a72cd9fe2e8))
+* **mcp:** show how to extract rendered guided workflow text ([#21244](https://github.com/morluto/rea/issues/21244)) ([48829e2](https://github.com/morluto/rea/commit/48829e2cc52e74f906f0189a2a66f447610f9912))
 * **mcp:** show how to reuse an imported Evidence bundle ([#20100](https://github.com/morluto/rea/issues/20100)) ([30b66e2](https://github.com/morluto/rea/commit/30b66e2c6b3b4d87c54a76e2376b32d39eda4543))
 * **model:** select a safetensors shard by tensor name ([#20668](https://github.com/morluto/rea/issues/20668)) ([3ab8a8e](https://github.com/morluto/rea/commit/3ab8a8e42ae5eb63a1e5bd3920ad93cd9187d832))
 * **native:** differential verification with an external oracle ([#10290](https://github.com/morluto/rea/issues/10290)) ([69df0cf](https://github.com/morluto/rea/commit/69df0cf968a52c6606f62f03ed2e65c78e544800))
