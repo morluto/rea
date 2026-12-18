@@ -948,6 +948,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "folder.md/more.Md").write_text("[Next](next.md)")
             self.assertEqual(len(VERIFY.check_repository_links(root)), 3)
 
+    def test_raw_main_downloads_require_repository_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/read me.md").write_text("# Read")
+            base = "https://raw.githubusercontent.com/morluto/rea/"
+            links = ["main/docs/read%20me.md?raw=true#example", "refs/heads/main/docs/gone.txt",
+                     "main/docs", "release/docs/other.txt", "main/../outside.txt"]
+            (root / "website/guide.md").write_text("\n".join(f"[file]({base}{link})" for link in links))
+            errors = VERIFY.check_repository_links(root)
+            self.assertEqual(len(errors), 3)
+            for index in (1, 2, 4):
+                self.assertTrue(any(base + links[index] in error for error in errors))
+
     def test_repository_root_links_preserve_fragments_and_containment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repo"
