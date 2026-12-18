@@ -733,6 +733,7 @@
 * **uf2:** recognize standalone RP2350-E10 prefixes ([fc4ac05](https://github.com/morluto/rea/commit/fc4ac051499bfe40886179cba37c55bf5f0b37b8))
 * **uimage:** report a short uImage header as truncated ([#20892](https://github.com/morluto/rea/issues/20892)) ([326dadc](https://github.com/morluto/rea/commit/326dadca9c276edc7969792a6a4d29e16a6cfaa4))
 * **uninstall:** retain managed data when cache lookup has no error code ([#17897](https://github.com/morluto/rea/issues/17897)) ([554b43d](https://github.com/morluto/rea/commit/554b43d4d40c161f5eef3c5529f75ff9ecd740fc))
+* **unityfs:** report truncated UnityFS headers as truncated ([#20949](https://github.com/morluto/rea/issues/20949)) ([4a7846f](https://github.com/morluto/rea/commit/4a7846f23c29ff270974a1ab2e1c170ab762a83b))
 * **unknowns:** describe invalid derived unknowns and history conflicts by what happened ([4692342](https://github.com/morluto/rea/commit/46923420d14d36b78a5f6d63205805031fa5de57))
 * **update:** release progress listeners after a synchronous write failure ([#19836](https://github.com/morluto/rea/issues/19836)) ([3249d97](https://github.com/morluto/rea/commit/3249d970e28b1d9d16199f00a57217b730c1838d))
 * **update:** require npm ownership before installing ([313e56a](https://github.com/morluto/rea/commit/313e56a17962b3eac852e91760f2acecd194286f))
