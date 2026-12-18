@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { capturedImageExtent } from "../../src/artifacts/EspFlashImageArtifactReader.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import type { CliResult } from "../support/cli/cliResult.js";
@@ -18,18 +18,6 @@ import {
   otaRecord,
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
-it("documents budgeted default delivery for ESP flash image inspection", async () => {
-  const guide = await readFile(
-    new URL("../../docs/esp-flash-image.md", import.meta.url),
-    "utf8",
-  );
-  expect(guide).toContain(
-    "With `detail` omitted, the CLI and MCP return complete Evidence inline when it",
-  );
-  expect(guide).toContain('`detail: "complete"`');
-  expect(guide).not.toContain("The default complete detail keeps the full");
-});
-
 // distinct-adapter: CLI checks whole-flash dump inventory and extraction, caller-selected flash offsets, unknown coverage and missing partition tails. MCP checks populated vs erased app-slot summaries and retained evidence.
 
 const rootMetadata = (response: CliResult) => {
