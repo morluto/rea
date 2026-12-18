@@ -437,22 +437,21 @@ export const androidVbmetaImageExtent = (
       BigInt(AVB_HEADER_SIZE) +
       BigInt(authenticationSize) +
       BigInt(auxiliarySize);
-    if (declaredEnd > BigInt(fileSize)) {
-      if (declaredEnd > BigInt(Number.MAX_SAFE_INTEGER))
-        malformed(
-          "the authentication and auxiliary blocks together exceed a safe integer",
-          "authentication block",
-          12,
-        );
+    if (declaredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      malformed(
+        "the authentication and auxiliary blocks together exceed a safe integer",
+        "authentication block",
+        12,
+      );
+    const imageSize = Number(declaredEnd);
+    if (imageSize > fileSize)
       truncated(
-        `image is truncated: vbmeta ends at byte ${declaredEnd.toString()} but the file is ${String(fileSize)} bytes`,
+        `image is truncated: vbmeta ends at byte ${String(imageSize)} but the file is ${String(fileSize)} bytes`,
         "image",
         AVB_HEADER_SIZE,
         Math.max(0, fileSize - AVB_HEADER_SIZE),
-        Number(declaredEnd) - AVB_HEADER_SIZE,
+        imageSize - AVB_HEADER_SIZE,
       );
-    }
-    const imageSize = Number(declaredEnd);
     requireAdmitted(
       authenticationSize,
       12,
