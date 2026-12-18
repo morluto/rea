@@ -919,6 +919,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for name in ("First", "Second"):
                 self.assertIn(f"Updated {name}", (site / f"{name}.html").read_text())
 
+    def test_new_pages_cannot_occupy_generated_redirect_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            with patch.object(WEBSITE, "shared_blocks", return_value={}):
+                for route in ("showcases", "environments/demo", "ShowCases", "Environments/demo"):
+                    with self.subTest(route=route), self.assertRaisesRegex(ValueError, "redirect"):
+                        WEBSITE.new_page(root, route, "Guide", "Example")
+                self.assertFalse((root / "website/public").exists())
+                page = WEBSITE.new_page(root, "guides/showcases", "Guide", "Example")
+                self.assertTrue(page.is_file())
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
