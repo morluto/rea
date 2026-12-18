@@ -101,3 +101,68 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
   await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5_000 });
   assert.equal(await computer.count(), 0);
 });
+await test("guide search opens matching setup and FAQ disclosures", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const origin = "https://rea.tools";
+  for (const [locale, prefix, edition, setupQuery, privacyQuery] of [
+    ["en", "", "", "working folder", "upload my app"],
+    ["tr", "/rea", "/tr", "çalışma klasörü", "uygulamamı bir yere"],
+  ]) {
+    await t.test(locale, async () => {
+      const page = await browser.newPage({ locale });
+      try {
+        const files = new Map([
+          [`${edition}/get-started/`, `${edition}/get-started/index.html`],
+          [`${edition}/faq/`, `${edition}/faq/index.html`],
+          [`${edition}/guide-search.json`, `${edition}/guide-search.json`],
+          ...["guide-search.js", "i18n.js", "main.js", "styles.css"].map(
+            (name) => [`/assets/${name}`, `/assets/${name}`],
+          ),
+        ]);
+        await page.route("**/*", (route) => {
+          const url = new URL(route.request().url());
+          const file =
+            url.origin === origin &&
+            url.pathname.startsWith(prefix + "/") &&
+            files.get(url.pathname.slice(prefix.length));
+          return file
+            ? route.fulfill({
+                path: fileURLToPath(new URL(`_site${file}`, import.meta.url)),
+              })
+            : route.abort();
+        });
+
+        const base = origin + prefix + edition;
+        await page.goto(base + "/get-started/");
+        const input = page.getByRole("searchbox");
+        for (const [query, target, fragment] of [
+          [setupQuery, "get-started", "working-folder"],
+          [privacyQuery, "faq", "privacy"],
+        ]) {
+          const targetUrl = `${base}/${target}/#${fragment}`;
+          await input.fill(query);
+          const result = page.locator(`.guide-search a[href="${targetUrl}"]`);
+          await result.waitFor({ timeout: 5_000 });
+          await result.focus();
+          await page.keyboard.press("Enter");
+          await page.waitForURL(targetUrl);
+          await page.locator(`details#${fragment}[open]`).waitFor();
+          if (target === "get-started") {
+            await page.locator(`details#${fragment} > summary`).click();
+            assert.equal(
+              await page.locator(`details#${fragment}[open]`).count(),
+              0,
+            );
+            await result.press("Enter");
+            await page.locator(`details#${fragment}[open]`).waitFor();
+          }
+        }
+      } finally {
+        await page.close();
+      }
+    });
+  }
+});
