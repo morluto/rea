@@ -245,6 +245,7 @@ def link_relations(attributes):
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
+    HEAD_CONTENT = {"base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "script", "style"}
     TEXT_WITH_ENTITIES = ("title", "textarea")
     CDATA_CONTENT_ELEMENTS = (
         *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
@@ -254,6 +255,7 @@ class HeadTitleParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.in_head = False
+        self.body_started = False
         self.template_depth = 0
         self.in_title = False
         self.titles = []
@@ -267,9 +269,14 @@ class HeadTitleParser(HTMLParser):
         if self.template_depth:
             return
         if tag == "head":
-            self.in_head = True
-        if tag in ("body", "frameset"):
+            if not self.body_started:
+                self.in_head = True
+        elif tag in self.HEAD_CONTENT:
+            if not self.in_head and not self.body_started and self.head_end_position is None:
+                self.in_head = True
+        elif tag != "html" and (self.in_head or not self.body_started):
             self._close_head()
+            self.body_started = True
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
@@ -307,6 +314,8 @@ class HeadTitleParser(HTMLParser):
     def handle_data(self, data):
         if self.template_depth:
             return
+        if not self.in_head and not self.body_started and data.strip():
+            self.body_started = True
         if self.cdata_elem in self.TEXT_WITH_ENTITIES:
             data = unescape(data)
         if self.in_title:

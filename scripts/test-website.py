@@ -414,6 +414,44 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 class WebsiteSearchChecks(unittest.TestCase):
     """Use authored pages and temporary fixtures to check the publishing boundary."""
 
+    def test_head_start_is_implied_by_metadata_before_body(self):
+        head = (
+            '<title>Guide</title>'
+            '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
+            '<meta property="og:url" content="https://rea.tools/guides/demo/">'
+            '<meta property="og:title" content="Guide">'
+            '<meta property="og:type" content="website">'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = (
+                '<!doctype html><html lang="en">' + head
+                + '<body><main><h1>Guide</h1></main></body></html>'
+            )
+            page.write_text(source, encoding="utf-8")
+            metadata = WEBSITE.PageMetadata()
+            metadata.feed(source)
+            self.assertEqual(metadata.titles, ["Guide"])
+            self.assertEqual(metadata.head_end_offset(source), source.index("<body>"))
+
+            PREPARE.prepare_search_images(site)
+            result = page.read_text(encoding="utf-8")
+            before_body, marker, script = result.partition("<body>")
+            self.assertTrue(marker)
+            _, marker, script = before_body.partition('<script type="application/ld+json">')
+            self.assertTrue(marker)
+            payload = json.loads(script.split("</script>", 1)[0])
+            self.assertEqual(payload["@type"], "WebPage")
+            self.assertEqual(payload["inLanguage"], "en")
+            self.assertEqual(payload["name"], "Guide")
+
+            body_only = '<!doctype html><html lang="en"><body><meta property="og:title" content="Body"></body></html>'
+            metadata = WEBSITE.PageMetadata()
+            metadata.feed(body_only)
+            self.assertIsNone(metadata.head_end_offset(body_only))
+
     def test_breadcrumb_uses_visible_trail_instead_of_hidden_variant(self):
         url = "https://rea.tools/guide/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
