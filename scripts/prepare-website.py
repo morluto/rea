@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from website import HeadTitleParser, SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import HeadTitleParser, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
 from website_agents import prepare_discovery, prepare_markdown
 
 
@@ -187,12 +187,8 @@ def prepare_redirects(site):
     redirects = site / "_redirects"
     if redirects.exists() or redirects.is_symlink():
         raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
-    routes = {
-        "showcases": ("showcase", "REA showcases"),
-        "environments": ("guides/rl-environments", "Build RL environments"),
-    }
     rules = []
-    for alias, (target, title) in routes.items():
+    for alias, (target, title) in REDIRECT_ROUTES.items():
         rules.extend(f"/{alias}{suffix} /{target}/ 301" for suffix in ("", "/"))
         directory = site / alias
         directory.mkdir()
