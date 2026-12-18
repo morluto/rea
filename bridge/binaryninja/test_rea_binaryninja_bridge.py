@@ -410,7 +410,8 @@ class ServeTest(unittest.TestCase):
             [(e["category"], e["target"]) for e in main["outgoing_references"]],
             [("call", "0x2000"), ("data", "0x3000")],
         )
-        self.assertEqual(main["outgoing_references"][0]["target_function"]["address"], "0x2000")
+        target_id = main["outgoing_references"][0]["target_function"]
+        self.assertEqual(main["reference_functions"][target_id]["address"], "0x2000")
         self.assertIsNone(main["outgoing_references"][1]["target_function"])
         self.assertEqual(main["referenced_strings"][0]["source_address"], "0x1004")
         self.assertEqual(main["referenced_strings"][0]["value"], "hello")
@@ -434,6 +435,20 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(frames[4]["result"]["functions"][0]["address"], "0x1000")
         self.assertEqual(frames[5]["result"], {"address": "0x5000", "in_segment": False, "functions": []})
         self.assertEqual(frames[6]["error"]["code"], "invalid_address")
+
+    def test_reference_owners_are_sent_once_and_expansion_is_bounded(self):
+        view = FakeView()
+        main = view.get_function_at(0x1000)
+        main.instructions = [([], 0x1000 + i) for i in range(16)]
+        view.get_code_refs_from = lambda address, function: [0x2000]
+        view.get_data_refs_from = lambda address: []
+        query = {"op": "function", "id": 2, "params": {"procedure": "main", "facets": ["references"]}}
+        _, frames, _ = run([OPEN, query, {**query, "id": 3, "max_reply_bytes": 6000}], lambda _: view)
+        data = frames[2]["result"]
+        self.assertEqual(len(data["reference_functions"]), 2)
+        self.assertEqual(len(data["outgoing_references"]), 16)
+        self.assertLess(len(json.dumps(data)), 6000)
+        self.assertEqual(frames[3]["error"]["code"], "reply_limit")
 
     def test_function_references_keep_recursive_calls_but_skip_internal_branches(self):
         class RecursiveView(FakeView):

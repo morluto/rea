@@ -5,6 +5,9 @@ import {
   functionInstructionWindowSchema,
 } from "../domain/native/functionDossier.js";
 import type { ContainingProcedureResolution } from "../domain/native/nativeObservation.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { Utf8NdjsonOversizeError } from "../process/Utf8NdjsonLineBuffer.js";
+import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { jsonObjectSchema, jsonValueSchema } from "../domain/jsonValue.js";
 
 export const bridgeAddressSchema = z.string().regex(/^0x[0-9a-f]+$/u);
@@ -169,8 +172,8 @@ const bridgeReferenceEdgeSchema = z.object({
   source: bridgeAddressSchema,
   target: bridgeAddressSchema,
   category: z.enum(["code", "call", "data"]),
-  source_function: bridgeFunctionIdentitySchema.nullable(),
-  target_function: bridgeFunctionIdentitySchema.nullable(),
+  source_function: z.int().nonnegative().nullable(),
+  target_function: z.int().nonnegative().nullable(),
 });
 
 export const bridgeFunctionResultSchema = z.object({
@@ -213,6 +216,7 @@ export const bridgeFunctionResultSchema = z.object({
   comments: z.array(
     z.object({ address: bridgeAddressSchema, text: z.string() }),
   ),
+  reference_functions: z.array(bridgeFunctionIdentitySchema),
   incoming_references: z.array(bridgeReferenceEdgeSchema),
   outgoing_references: z.array(bridgeReferenceEdgeSchema),
   referenced_strings: z.array(
@@ -354,22 +358,39 @@ export const projectContainingProcedure = (
   };
 };
 
-const projectEdge = (edge: z.infer<typeof bridgeReferenceEdgeSchema>) => ({
-  source_address: edge.source,
-  target_address: edge.target,
-  source_procedure:
-    edge.source_function === null
-      ? null
-      : projectProcedureIdentity(edge.source_function),
-  target_procedure:
-    edge.target_function === null
-      ? null
-      : projectProcedureIdentity(edge.target_function),
-  kind: {
-    available: false as const,
-    reason: `Binary Ninja reports this ${edge.category} reference's endpoints without typed reference flags.`,
-  },
-});
+const referenceProjection = (
+  result: BinaryNinjaBridgeFunctionResult,
+  maximumBytes: number,
+) => {
+  const owners = result.reference_functions.map((identity) => ({
+    procedure: projectProcedureIdentity(identity),
+    bytes: jsonValueByteLength(identity, maximumBytes),
+  }));
+  let expandedBytes = 0;
+  const resolve = (index: number | null) => {
+    if (index === null) return null;
+    const owner = owners[index];
+    if (owner === undefined)
+      throw new AnalysisOutputError(
+        "analyze_function",
+        "Binary Ninja returned a reference to an unknown function index.",
+      );
+    expandedBytes += owner.bytes;
+    if (expandedBytes > maximumBytes)
+      throw new Utf8NdjsonOversizeError(maximumBytes, expandedBytes);
+    return owner.procedure;
+  };
+  return (edge: z.infer<typeof bridgeReferenceEdgeSchema>) => ({
+    source_address: edge.source,
+    target_address: edge.target,
+    source_procedure: resolve(edge.source_function),
+    target_procedure: resolve(edge.target_function),
+    kind: {
+      available: false as const,
+      reason: `Binary Ninja reports this ${edge.category} reference's endpoints without typed reference flags.`,
+    },
+  });
+};
 
 export const projectInstructionWindow = (
   result: Pick<BinaryNinjaBridgeFunctionResult, "procedure" | "assembly">,
@@ -384,7 +405,9 @@ export const projectInstructionWindow = (
 export const projectFunctionDossier = (
   result: BinaryNinjaBridgeFunctionResult,
   limitations: readonly string[],
+  maximumBytes: number,
 ) => {
+  const projectEdge = referenceProjection(result, maximumBytes);
   const { callees } = result;
   return functionDossierSchema.parse({
     procedure: {

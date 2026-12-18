@@ -449,14 +449,18 @@ export class BinaryNinjaHeadlessOperationRunner {
           calleeCoverage(result),
         );
         return {
-          result: projectFunctionDossier(result, [
-            ...limitations,
-            ...(coverage.status === "partial"
-              ? coverage.limitations
-              : coverage.status === "unknown"
-                ? [coverage.reason]
-                : []),
-          ]),
+          result: projectFunctionDossier(
+            result,
+            [
+              ...limitations,
+              ...(coverage.status === "partial"
+                ? coverage.limitations
+                : coverage.status === "unknown"
+                  ? [coverage.reason]
+                  : []),
+            ],
+            this.bridge.maxReplyBytes,
+          ),
           ...facts,
           relationshipCoverage: coverage,
         };

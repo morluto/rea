@@ -105,8 +105,8 @@ export class BinaryNinjaHeadlessBridgeProcess {
     this.runId = options.runId ?? randomUUID();
   }
 
-  get ready(): BinaryNinjaBridgeReadyFrame | undefined {
-    return this.#ready;
+  get maxReplyBytes(): number {
+    return this.#replyBytes;
   }
 
   get failed(): boolean {

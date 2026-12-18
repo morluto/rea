@@ -286,6 +286,7 @@ describe("Binary Ninja headless malformed function replies", () => {
     ["procedure_callers", "omit-callers"],
     ["procedure_callees", "bad-function"],
     ["procedure_callees", "bad-symbol"],
+    ["analyze_function", "dangling-owner"],
     ["analyze_function", "bad-function"],
     ["analyze_function", "omit-outgoing_references"],
     ["analyze_function", "omit-comments"],

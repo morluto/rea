@@ -173,6 +173,7 @@ const functionResult = (selector, facets) => {
     result.comments =
       found === main ? [{ address: "0x140001000", text: "entry" }] : [];
   if (wanted.has("references")) {
+    result.reference_functions = [main, helper];
     result.incoming_references =
       found === helper
         ? [
@@ -180,8 +181,8 @@ const functionResult = (selector, facets) => {
               source: "0x140001004",
               target: "0x140001100",
               category: "call",
-              source_function: main,
-              target_function: helper,
+              source_function: 0,
+              target_function: 1,
             },
           ]
         : [];
@@ -192,14 +193,14 @@ const functionResult = (selector, facets) => {
               source: "0x140001004",
               target: "0x140001100",
               category: "call",
-              source_function: main,
-              target_function: helper,
+              source_function: 0,
+              target_function: 1,
             },
             {
               source: "0x140001010",
               target: "0x14000a000",
               category: "data",
-              source_function: main,
+              source_function: 0,
               target_function: null,
             },
           ]
@@ -304,6 +305,8 @@ const handle = (request) => {
       const outcome = functionResult(params.procedure, params.facets ?? []);
       if (!outcome.ok) return send({ id, ...outcome });
       if (mode.startsWith("omit-")) delete outcome.result[mode.slice(5)];
+      if (mode === "dangling-owner")
+        outcome.result.outgoing_references[0].source_function = 2;
       if (mode === "bad-function")
         outcome.result.callees.resolved[0].target = { kind: "function" };
       if (mode === "bad-symbol")

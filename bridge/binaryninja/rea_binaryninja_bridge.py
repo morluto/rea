@@ -345,8 +345,9 @@ class Session:
         if "comments" in wanted:
             result["comments"] = self._comments(function)
         if "references" in wanted or "strings_names" in wanted:
-            incoming, outgoing = self._references(function)
+            incoming, outgoing, owners = self._references(function)
             if "references" in wanted:
+                result["reference_functions"] = owners
                 result["incoming_references"] = incoming
                 result["outgoing_references"] = outgoing
             if "strings_names" in wanted:
@@ -572,22 +573,52 @@ class Session:
         comments.sort(key=lambda item: int(item["address"], 16))
         return comments
 
-    def _references(self, function: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    def _references(self, function: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         view = self.require_view()
         ranges = merge_ranges((r.start, r.end) for r in function.address_ranges)
 
         def inside(address: int) -> bool:
             return any(start <= address < end for start, end in ranges)
 
-        this_identity = self._identity(function)
-        identities: Dict[int, Optional[Dict[str, Any]]] = {}
+        owners = []
+        indexes = {}
+        sizes = []
+        containing_ids: Dict[int, Optional[int]] = {}
 
-        def containing(address: int) -> Optional[Dict[str, Any]]:
-            if address not in identities:
-                owners = sorted(view.get_functions_containing(address), key=lambda f: f.start)
-                identities[address] = self._identity(owners[0]) if owners else None
-            return identities[address]
+        def owner_id(owner: Any) -> int:
+            if owner not in indexes:
+                index = len(owners)
+                identity = self._identity(owner)
+                before = self.budget.remaining
+                self.budget.append(owners, identity)
+                indexes[owner] = index
+                sizes.append(before - self.budget.remaining)
+            return indexes[owner]
 
+        def containing(address: int) -> Optional[int]:
+            if address not in containing_ids:
+                owner = min(view.get_functions_containing(address), key=lambda f: f.start, default=None)
+                containing_ids[address] = owner_id(owner) if owner is not None else None
+            return containing_ids[address]
+
+        def record(edges: dict, source: int, target: int, category: str, src: Optional[int], dst: Optional[int]) -> None:
+            key = (source, target, category)
+            if key in edges:
+                return
+            edge = {
+                "source": hex_address(source),
+                "target": hex_address(target),
+                "category": category,
+                "source_function": src,
+                "target_function": dst,
+            }
+            self.budget.take(edge)
+            for index in (src, dst):
+                if index is not None:
+                    self.budget.charge(sizes[index])
+            edges[key] = edge
+
+        this_identity = owner_id(function)
         call_sites = {site.address for site in function.call_sites}
         recursive_sites: Dict[int, bool] = {}
 
@@ -609,51 +640,28 @@ class Session:
                 )
                 if inside(reference.address) and not recursive_call:
                     continue
-                incoming[(reference.address, target)] = {
-                    "source": hex_address(reference.address),
-                    "target": hex_address(target),
-                    "category": "call" if recursive_call else "code",
-                    "source_function": self._identity(reference.function)
-                    if reference.function is not None
-                    else containing(reference.address),
-                    "target_function": this_identity,
-                }
+                source_id = owner_id(reference.function) if reference.function is not None else containing(reference.address)
+                record(incoming, reference.address, target, "call" if recursive_call else "code", source_id, this_identity)
             for source in view.get_data_refs(target):
                 if inside(source):
                     continue
-                incoming[(source, target)] = {
-                    "source": hex_address(source),
-                    "target": hex_address(target),
-                    "category": "data",
-                    "source_function": containing(source),
-                    "target_function": this_identity,
-                }
+                record(incoming, source, target, "data", containing(source), this_identity)
         outgoing = {}
         for _tokens, address in function.instructions:
             is_call = address in call_sites
             for target in view.get_code_refs_from(address, function):
                 if inside(target) and not is_recursive_call(address, target):
                     continue
-                outgoing[(address, target)] = {
-                    "source": hex_address(address),
-                    "target": hex_address(target),
-                    "category": "call" if is_call else "code",
-                    "source_function": this_identity,
-                    "target_function": this_identity if target == function.start else containing(target),
-                }
+                target_id = this_identity if target == function.start else containing(target)
+                record(outgoing, address, target, "call" if is_call else "code", this_identity, target_id)
             for target in view.get_data_refs_from(address):
                 if inside(target):
                     continue
-                outgoing[(address, target)] = {
-                    "source": hex_address(address),
-                    "target": hex_address(target),
-                    "category": "data",
-                    "source_function": this_identity,
-                    "target_function": containing(target),
-                }
+                record(outgoing, address, target, "data", this_identity, containing(target))
         return (
             [incoming[key] for key in sorted(incoming)],
             [outgoing[key] for key in sorted(outgoing)],
+            owners,
         )
 
     def _referenced_values(
