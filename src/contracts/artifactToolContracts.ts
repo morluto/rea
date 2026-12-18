@@ -42,7 +42,7 @@ export const artifactInspectionInputSchema =
       .unwrap()
       .optional()
       .describe(
-        "Omitted or complete returns the complete inspection Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for inventory views.",
+        "Omitted returns the complete inspection Evidence inline when it fits the agent result budget, otherwise the retained inspect_analysis_view summary; complete always returns the complete inspection Evidence inline. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for inventory views.",
       ),
   });
 
@@ -150,7 +150,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
         .unwrap()
         .optional()
         .describe(
-          "Omitted or complete returns the complete decoded graph Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for interface-builder pages.",
+          "Omitted returns the complete decoded graph Evidence inline when it fits the agent result budget, otherwise the retained inspect_analysis_view summary; complete always returns the complete decoded graph Evidence inline. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for interface-builder pages.",
         ),
     }),
     { evidenceParameters: "omit-detail" },
