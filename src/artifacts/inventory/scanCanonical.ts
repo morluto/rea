@@ -1,3 +1,4 @@
+import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
 import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
@@ -158,6 +159,7 @@ const scanCanonical = async <T = undefined>(
     readerAdmission,
     rootNativeFacts,
     recognitionLimitations,
+    jvmClass,
   } = await classifyAndHashRootForInventory(
     path,
     metadata.isDirectory(),
@@ -226,6 +228,7 @@ const scanCanonical = async <T = undefined>(
         reader,
         signal: options.signal,
         recognitionLimitations,
+        jvmClass,
         treeDigest,
       },
       terminalLimit,
@@ -545,6 +548,7 @@ interface SnapshotBuildInput extends Omit<
   "rootDigest" | "terminalLimit" | "readerResources"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
+  readonly jvmClass?: JvmClassMetadata | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
   readonly metadata: Stats;
@@ -575,7 +579,7 @@ const buildInventorySnapshot = async (
     executable: hostExecutableMarking(path, metadata),
     format: rootFormat,
     path,
-    formatMetadata: reader?.formatMetadata?.(),
+    formatMetadata: input.jvmClass ?? reader?.formatMetadata?.(),
   });
   rootOccurrence.limitations.push(...(input.recognitionLimitations ?? []));
   for (const occurrence of input.occurrences)

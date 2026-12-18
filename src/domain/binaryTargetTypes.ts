@@ -5,6 +5,7 @@ import type {
   RawEntryIsaMode,
 } from "./architectureVariant.js";
 import type { TargetFormatsOfKind } from "./targetFormats.js";
+import type { JvmClassMetadata } from "./formatMetadata/jvmClassMetadata.js";
 import type { BundleExecutableSelection } from "./apple/bundleExecutableProvenance.js";
 import {
   EF_MIPS_32BITMODE,
@@ -430,7 +431,13 @@ export type BinaryTarget =
   | (BinaryTargetIdentity &
       NonExecutableMetadata & {
         readonly kind: "artifact";
-        readonly format: TargetFormatsOfKind<"artifact">;
+        readonly format: Exclude<TargetFormatsOfKind<"artifact">, "jvm-class">;
+      })
+  | (BinaryTargetIdentity &
+      NonExecutableMetadata & {
+        readonly kind: "artifact";
+        readonly format: "jvm-class";
+        readonly jvmClass: JvmClassMetadata;
       });
 
 export interface EspFlashTargetSelection {

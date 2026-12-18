@@ -133,7 +133,10 @@ import {
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
+import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
+
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
+  jvmClassMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -269,6 +272,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "jvm-class":
+    "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":

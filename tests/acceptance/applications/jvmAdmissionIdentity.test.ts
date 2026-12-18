@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import {
+  artifactInventoryResultSchema,
+  artifactRootOccurrence,
+} from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
@@ -87,6 +90,17 @@ cliTest(
       expect(inventory.manifest).toMatchObject({
         root_format: "jvm-class",
         root_sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+      expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
+        kind: "jvm-class",
+        internal_name: "Hello",
+        major_version: major,
+        minor_version: minor,
+        access_flags: 0x21,
+        interface_count: 0,
+        field_count: 0,
+        method_count: 0,
+        attribute_count: 0,
       });
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();

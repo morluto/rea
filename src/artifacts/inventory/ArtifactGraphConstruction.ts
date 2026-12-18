@@ -700,8 +700,7 @@ const classifyFatArtifact = (
     fatHeader.state === "truncated"
   )
     return "unknown";
-  if (fatHeader.state === "not-fat")
-    return fatHeader.jvmClass === true ? "jvm-class" : null;
+  if (fatHeader.state === "not-fat") return fatHeader.jvmClass?.kind ?? null;
   const identity = classifyFatContainerEvidence(
     fatHeader,
     prefix,

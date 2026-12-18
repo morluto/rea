@@ -66,7 +66,8 @@ See [provider setup](#choosing-a-deep-analysis-provider) for other options.
 For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
 
 Use `inspect-artifact` or `inspect_artifact` to identify JVM class files and
-record their SHA-256 digests. This needs no JDK. Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
+record their SHA-256 digests, internal names, class-file versions, and declaration
+counts. This needs no JDK. Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
