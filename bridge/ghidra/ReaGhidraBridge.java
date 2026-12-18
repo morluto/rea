@@ -710,8 +710,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private void finishProgramEdit(ProgramEdit edit, boolean commit) {
         currentProgram.endTransaction(edit.transaction(), commit);
-        // A rollback can advance Ghidra's modification number without changing the saved Program.
-        // Never absorb an earlier unsaved edit or a transaction that is still open.
         if (!commit && edit.cleanAtStart() && currentProgram.getCurrentTransactionInfo() == null)
             checkpointModification = currentProgram.getModificationNumber();
     }
