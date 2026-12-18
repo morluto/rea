@@ -130,6 +130,8 @@
 
 - Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
+- Report Nintendo DS cartridge headers cut before 512 bytes as truncated once the format is recognized. [#21132](https://github.com/morluto/rea/pull/21132). Thanks @XiaoBinGan.
+
 - Report exact changes in one-line pseudocode and assembly comparisons even when a busy system delays processing.
 
 - Recognize DfuSe images cut before the minimum header and suffix, and report the available and required byte counts. [#21121](https://github.com/morluto/rea/pull/21121). Thanks @XiaoBinGan.

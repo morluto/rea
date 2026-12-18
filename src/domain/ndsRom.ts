@@ -190,16 +190,16 @@ const tableAt = (header: Uint8Array, at: number) => ({
 });
 
 export const parseNdsHeader = (header: Uint8Array): NdsHeader => {
-  if (header.length < NDS_RECOGNITION_BYTES)
+  if (header.length < NDS_HEADER_BYTES)
     throw truncatedInput(
       NDS_FORMAT,
-      `DS cartridge header needs ${String(NDS_RECOGNITION_BYTES)} bytes; the file has ${String(header.length)}`,
+      `DS cartridge header needs ${String(NDS_HEADER_BYTES)} bytes; the file has ${String(header.length)}`,
       {
         offset: 0,
         field: "header",
         extent: {
           availableBytes: header.length,
-          requiredBytes: NDS_RECOGNITION_BYTES,
+          requiredBytes: NDS_HEADER_BYTES,
         },
       },
     );
