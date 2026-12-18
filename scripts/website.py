@@ -339,7 +339,7 @@ def page_url(site, path):
     return f"{SITE_ORIGIN}/{page_route(site, path)}"
 
 
-def shared_blocks(root, path, source, *, templates=None):
+def shared_blocks(root, path, source, *, templates=None, inventory=None):
     """Render shared regions while keeping the page's body and metadata authored."""
     site = root / "website/public"
     metadata = PageMetadata()
@@ -368,7 +368,7 @@ def shared_blocks(root, path, source, *, templates=None):
         "description": escape(metadata.descriptions[0].strip(), quote=True),
     }
     from website_i18n import language_markup
-    selector, alternates = language_markup(root, path.relative_to(site).as_posix())
+    selector, alternates = language_markup(root, path.relative_to(site).as_posix(), inventory=inventory)
     values["language_picker"] = indent(selector, "      ") if not metadata.noindex else ""
     values["alternates"] = alternates if not metadata.noindex else ""
     if templates is None:
@@ -387,6 +387,8 @@ def shared_blocks(root, path, source, *, templates=None):
 def sync_pages(root, check=False):
     """Update shared regions, or reject drift without changing any authored file."""
     site = root / "website/public"
+    from website_i18n import languages
+    inventory = languages(root)
     changes = []
     templates = {}
     for path in sorted(site.rglob("*.html")):
@@ -395,7 +397,7 @@ def sync_pages(root, check=False):
             continue
         original = path.read_text(encoding="utf-8")
         source = original
-        blocks = shared_blocks(root, path, source, templates=templates)
+        blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         for name, block in blocks.items():
