@@ -378,10 +378,15 @@ it.each([
       const bytes = Buffer.alloc(size);
       bytes.writeUInt32BE(magic);
       expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-        new BinaryFormatFailure(
-          "truncated",
-          `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has ${size}`,
-        ),
+        expect.objectContaining({
+          message: `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has ${size}`,
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            field: "header",
+            offset: 0,
+          }),
+        }),
       );
     }
   },
