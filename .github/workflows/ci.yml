@@ -666,17 +666,16 @@ jobs:
           retention-days: 7
 
       - name: Stage current portable build task cache
-        if: >-
+        if: &publish-portable-build-cache >-
           needs.changes.outputs.build_cache == 'true' ||
-          (needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false')
+          (needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false') ||
+          steps.windows-tests.outputs.selection != ''
         shell: bash
         run: |
           # A new Turbo dry run can evict the entries this build just used.
           node scripts/ci/portable-build-cache.mjs snapshot .cache/ci-build-plan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: >-
-          needs.changes.outputs.build_cache == 'true' ||
-          (needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false')
+        if: *publish-portable-build-cache
         with:
           name: rea-build-cache
           overwrite: true
