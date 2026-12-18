@@ -476,6 +476,64 @@ it("reports a zero FirstThunk beside a populated lookup table as malformed", asy
   expect(report.imphash.reason).toMatch(/incomplete/u);
 });
 
+it("reports a zero DLL name RVA as malformed instead of reading the image headers", async () => {
+  const bytes = withDescriptorField(12, 0, {
+    dlls: [
+      { name: "KERNEL32.dll", functions: [{ name: "ExitProcess", hint: 1 }] },
+      { name: "USER32.dll", functions: [{ name: "MessageBoxA", hint: 2 }] },
+    ],
+  });
+  bytes[2] = 0x90;
+  const report = await parse(bytes);
+  expect(
+    report.imports.map(({ name, name_rva, functions }) => ({
+      name,
+      name_rva,
+      functions: functions.map((row) => row.name),
+    })),
+  ).toEqual([
+    { name: null, name_rva: 0, functions: ["ExitProcess"] },
+    { name: "USER32.dll", name_rva: 0x10a5, functions: ["MessageBoxA"] },
+  ]);
+  expect(report.issues).toEqual([
+    {
+      code: "malformed_entry",
+      location: "0x1000",
+      message:
+        "Import descriptor DLL name RVA is zero; the DLL name is unknown",
+    },
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.imphash.md5).toBeNull();
+  expect(report.imphash.reason).toMatch(/incomplete/u);
+});
+
+it("reports a delay-load descriptor with a zero DLL name RVA as malformed without withholding the standard hash", async () => {
+  const bytes = peImportImage({
+    delayDlls: [
+      { name: "ADVAPI32.dll", functions: [{ name: "RegOpenKeyExW" }] },
+    ],
+  });
+  const location = (await parse(bytes)).delay_imports[0]?.location;
+  if (location === undefined) throw new Error("Expected a delay descriptor");
+  bytes.writeUInt32LE(0, location.offset + 4);
+  const report = await parse(bytes);
+  expect(report.delay_imports[0]).toMatchObject({
+    name: null,
+    name_rva: 0,
+    functions: [{ name: "RegOpenKeyExW" }],
+  });
+  expect(report.issues).toEqual([
+    {
+      code: "malformed_entry",
+      location: "0x1028",
+      message: "Delay-load DLL name RVA is zero; the DLL name is unknown",
+    },
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.imphash.md5).toBe("92cef6cc91a85825f3c8a0516517c66f");
+});
+
 it.each([
   ["import address table", 12],
   ["import name table", 16],
