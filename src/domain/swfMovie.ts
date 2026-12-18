@@ -132,7 +132,7 @@ const decodeBody = (
     if (systemCodeFromError(cause) === "Z_BUF_ERROR")
       return err({
         kind: "truncated",
-        message: "CWS zlib stream ends before the declared body is decoded.",
+        message: "CWS zlib stream is truncated.",
       } as const);
     return malformed(
       "CWS zlib stream is invalid or expands past the declared file length.",
