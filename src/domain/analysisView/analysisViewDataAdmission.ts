@@ -61,13 +61,7 @@ export const admitAnalysisViewData = (
         admitted = invalid();
       else
         for (let index = 0; index < item.length; index += 1) {
-          path.push(index);
-          const descriptor = Object.getOwnPropertyDescriptor(item, index);
-          admitted =
-            descriptor === undefined || !Object.hasOwn(descriptor, "value")
-              ? invalid()
-              : visit(descriptor.value, depth + 1);
-          path.pop();
+          admitted = visitChild(item, index, depth + 1);
           if (!admitted) break;
         }
     } else {
@@ -84,17 +78,25 @@ export const admitAnalysisViewData = (
               break;
             }
           }
-          path.push(key);
-          const descriptor = Object.getOwnPropertyDescriptor(item, key);
-          admitted =
-            descriptor === undefined || !Object.hasOwn(descriptor, "value")
-              ? invalid()
-              : visit(descriptor.value, depth + 1);
-          path.pop();
+          admitted = visitChild(item, key, depth + 1);
           if (!admitted) break;
         }
     }
     ancestors.delete(item);
+    return admitted;
+  };
+  const visitChild = (
+    item: object,
+    key: string | number,
+    depth: number,
+  ): boolean => {
+    path.push(key);
+    const descriptor = Object.getOwnPropertyDescriptor(item, key);
+    const admitted =
+      descriptor === undefined || !Object.hasOwn(descriptor, "value")
+        ? invalid()
+        : visit(descriptor.value, depth);
+    path.pop();
     return admitted;
   };
   return visit(value, 0) ? ok(undefined) : failure!;
