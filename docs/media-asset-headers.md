@@ -20,7 +20,10 @@ The shortest recognized prefix ends at the RIFF format tag (22 bytes), the
 Bink 2 magic (3 bytes), or the Vulkan size and version words (8 bytes).
 Inspection reports a file cut off after its signature as truncated with its
 available and required byte counts. A Bink 2 file containing only `KB2`, for
-example, needs 44 bytes for its fixed header.
+example, needs 44 bytes for its fixed header. For a selected `.xma` or `.xma2`
+file, inspection also reports a short RIFF/XMA2 header when the bytes end
+before the format tag and the observed fields match. A generic RIFF prefix
+does not establish an XMA2 codec.
 
 ## What each format reports
 

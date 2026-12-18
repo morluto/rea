@@ -626,6 +626,12 @@ export const riffXma2Layout = async (
     throw malformed("riff-xma2", "WAVE form type is missing", 8);
 
   const declaredEnd = 8 + riffDeclaredSize;
+  if (fileSize < 20 && declaredEnd >= 20)
+    throw truncatedInput("riff-xma2", "WAVE fmt chunk header is cut off", {
+      offset: 12,
+      field: "fmt chunk header",
+      extent: { availableBytes: fileSize - 12, requiredBytes: 8 },
+    });
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];

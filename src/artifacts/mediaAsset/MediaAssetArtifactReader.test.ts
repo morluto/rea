@@ -10,6 +10,7 @@ import { parseBinaryTarget } from "../../application/BinaryTargetResolver.js";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
+import { isTruncatedRiffXma2Selection } from "../../domain/mediaAssetFormats.js";
 import {
   MediaAssetArtifactReader,
   type MediaAssetFormat,
@@ -151,6 +152,52 @@ describe("media asset recognition", () => {
     expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
       "ogg-opus",
     );
+  });
+
+  it("keeps codec identity unknown for a RIFF prefix without the complete tag", () => {
+    const whole = riffXma2Fixture();
+    for (const length of [4, 8, 12, 16, 20, 21]) {
+      const bytes = whole.subarray(0, length);
+      expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+        "riff-xma2",
+      );
+      expect(isTruncatedRiffXma2Selection("audio.XMA", bytes, length)).toBe(
+        true,
+      );
+      expect(
+        isTruncatedRiffXma2Selection("audio.xma2", bytes, whole.length),
+      ).toBe(false);
+      expect(isTruncatedRiffXma2Selection("audio.wav", bytes, length)).toBe(
+        false,
+      );
+    }
+    const incompatible = Buffer.from(whole.subarray(0, 12));
+    incompatible.write("AVI ", 8, "latin1");
+    expect(
+      isTruncatedRiffXma2Selection(
+        "audio.xma",
+        incompatible,
+        incompatible.length,
+      ),
+    ).toBe(false);
+  });
+
+  it("reports a physically short first RIFF chunk header with its actual extent", async () => {
+    const bytes = riffXma2Fixture().subarray(0, 16);
+    await expect(read("riff-xma2", bytes)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "riff-xma2",
+        offset: 12,
+        field: "fmt chunk header",
+        extent: { availableBytes: 4, requiredBytes: 8 },
+      },
+    });
+    const emptyForm = Buffer.from(bytes);
+    emptyForm.writeUInt32LE(4, 4);
+    await expect(read("riff-xma2", emptyForm)).rejects.toMatchObject({
+      parseFailure: { kind: "malformed", offset: 12 },
+    });
   });
 
   it("does not claim a plain PCM WAVE as XMA2", () => {

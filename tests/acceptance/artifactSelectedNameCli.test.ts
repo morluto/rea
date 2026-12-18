@@ -17,6 +17,62 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { callOk } from "../support/mcp/toolResult.js";
+import { riffXma2Fixture } from "../../src/artifacts/mediaAsset/mediaAsset.fixture.js";
+
+cliTest.for([
+  {
+    bytes: Buffer.from("RIFF", "latin1"),
+    location: { offset: 0, available_bytes: 4, required_bytes: 12 },
+  },
+  {
+    bytes: riffXma2Fixture().subarray(0, 16),
+    location: {
+      offset: 12,
+      field: "fmt chunk header",
+      available_bytes: 4,
+      required_bytes: 8,
+    },
+  },
+])(
+  "uses the selected XMA filename to diagnose a short RIFF header through CLI and MCP",
+  async ({ bytes, location }, { cli }) => {
+    const root = await createTestTempDirectory("rea-selected-xma-cli-");
+    const named = join(root, "short.XMA2");
+    const generic = join(root, "short.wav");
+    await writeFile(named, bytes);
+    await writeFile(generic, bytes);
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        path: named,
+        failure_kind: "truncated",
+        format: "riff-xma2",
+        ...location,
+      },
+    };
+    const inspect = (path: string) =>
+      cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+    const namedResult = await inspect(named);
+    expect(namedResult.exitCode, namedResult.stderr).toBe(1);
+    expect(namedResult.json).toMatchObject(expected);
+    const genericResult = await inspect(generic);
+    expect(genericResult.exitCode, genericResult.stderr).toBe(1);
+    expect(genericResult.json).toMatchObject({
+      code: "target_unavailable",
+      details: { path: generic, constraint: "file_format_rejected" },
+    });
+
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: named });
+    const reply = await call("inspect_artifact", {});
+    expect(reply.isError).toBe(true);
+    expect(parseMcpToolError(reply).error).toMatchObject(expected);
+  },
+);
 
 cliTest.for([
   "https://git-lfs.github.com/spec/v1",
