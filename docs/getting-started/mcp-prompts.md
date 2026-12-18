@@ -58,7 +58,14 @@ parent's own text also holds them all. `content_length`
 is the size of the section that read returns, so callers can decide before
 reading a broad parent.
 
-Search returns at most 20 matches per page with 500-code-unit context excerpts.
+Search defaults to 8 matches per page and accepts up to 20, with 500-code-unit
+context excerpts. When `has_more` is true, repeat the same query with
+`next_cursor` as the `cursor` argument. For example, after
+`rea guidance --query javascript --json`, pass the returned token to
+`rea guidance --query javascript --cursor TOKEN --json`. Changing the query
+while reusing the cursor gives `invalid_request`. If the installed guidance
+changes, `stale_continuation` means you need to restart without a cursor.
+
 Read retrieves the complete selected section, including its subsections. Admission permits 1 MiB per file,
 4 MiB per bundle, 4,096 sections, and 25,165,824 expanded UTF-16 code units before
 section text is materialized. Unreadable or oversized bundles return
