@@ -482,6 +482,8 @@
 
 - Run the Windows compiler and the native capability checks on separate CI runners.
 
+- Run portable Windows UNC verification in parallel with the local PowerShell checks.
+
 - Reduce file hashing overhead when preparing and verifying the portable Windows bundle.
 
 - Run the pull request title check on GitHub's lightweight Ubuntu runner.
