@@ -13,7 +13,7 @@ env:
 jobs:
   profile:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,10 +28,8 @@ jobs:
           save: false
       - run: npm ci
       - run: npm run build:cached
-      - name: Measure native bundle verification stages
+      - name: Compare sequential and concurrent bundle verification
         shell: bash
-        env:
-          REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
           python3 - <<'PY'
           import json
@@ -41,7 +39,7 @@ jobs:
           import subprocess
           import time
           from pathlib import Path
-
+          
           verifier = Path("scripts/verify/apple/macos-bundle.mjs")
           original = verifier.read_text()
           edition = original
@@ -71,6 +69,12 @@ jobs:
           wrap('artifactCliEvidence(\n      "project-apple-application-graph",\n      input,\n    )', 'format + " graph"')
           wrap('verifyDylibResolution(app)', '"dylib resolution"')
           wrap('verifyDyldEnvironment(root)', '"dyld environment"')
+          baseline = edition
+          change("  const nativeProvenance = await measured(\"native provenance\", () => verifyNativeProvenance(app, executable));", "  const [nativeProvenance, dyldEnvironment] = await Promise.allSettled([\n    measured(\"native provenance\", () => verifyNativeProvenance(app, executable)),\n    measured(\"dyld environment\", () => verifyDyldEnvironment(root)),\n  ]);\n  if (nativeProvenance.status === \"rejected\") {\n    if (dyldEnvironment.status === \"rejected\") {\n      throw new AggregateError(\n        [nativeProvenance.reason, dyldEnvironment.reason],\n        \"Native provenance and dyld environment verification failed\",\n      );\n    }\n    throw nativeProvenance.reason;\n  }\n  if (dyldEnvironment.status === \"rejected\") throw dyldEnvironment.reason;")
+          change("  const dyldEnvironment = await measured(\"dyld environment\", () => verifyDyldEnvironment(root));\n", "")
+          change("native_provenance: nativeProvenance,", "native_provenance: nativeProvenance.value,")
+          change("dyld_environment: dyldEnvironment,", "dyld_environment: dyldEnvironment.value,")
+          candidate = edition
           def family_rss(pid):
               rows = [tuple(map(int, line.split())) for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="], text=True).splitlines()]
               family = {pid}
@@ -80,15 +84,18 @@ jobs:
                       return sum(rss * 1024 for child, _, rss in rows if child in family)
                   family = expanded
           root = Path(os.environ["RUNNER_TEMP"])
-          stdout = root / "bundle-summary.json"
-          stderr = root / "bundle-profile.log"
-          start = time.monotonic()
-          before = resource.getrusage(resource.RUSAGE_CHILDREN)
-          samples = peak = 0
-          try:
+          
+          def prove(label, edition):
+              stdout = root / f"bundle-{label}.json"
+              stderr = root / f"bundle-{label}.log"
+              env = {**os.environ, "REA_ARTIFACT_NODE_COMPILE_CACHE": str(root / f"bundle-cache-{label}")}
+              assert not Path(env["REA_ARTIFACT_NODE_COMPILE_CACHE"]).exists()
+              start = time.monotonic()
+              before = resource.getrusage(resource.RUSAGE_CHILDREN)
+              samples = peak = 0
               verifier.write_text(edition)
               with stdout.open("wb") as out, stderr.open("wb") as err:
-                  child = subprocess.Popen(["node", str(verifier)], stdout=out, stderr=err, start_new_session=True)
+                  child = subprocess.Popen(["node", str(verifier)], stdout=out, stderr=err, start_new_session=True, env=env)
                   try:
                       while child.poll() is None:
                           if time.monotonic() - start > 650:
@@ -114,7 +121,20 @@ jobs:
               assert report["native_provenance"]["real_native_utilities"]
               stages = [json.loads(line.removeprefix("STAGE ")) for line in stderr.read_text(errors="replace").splitlines() if line.startswith("STAGE ")]
               assert len(stages) == 14, stages
-              print(json.dumps({"wallSeconds":elapsed,"cpuSecondsWithSampling":after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,"sampledPeakFamilyRSS":peak,"samples":samples,"stages":stages}),flush=True)
+              print(json.dumps({"label":label,"wallSeconds":elapsed,"cpuSecondsWithSampling":after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,"sampledPeakFamilyRSS":peak,"samples":samples,"stages":stages}),flush=True)
+              return report
+          def comparable(value):
+              if isinstance(value, list):
+                  return [comparable(item) for item in value]
+              if isinstance(value, dict):
+                  return {key: comparable(item) for key, item in value.items()
+                          if key not in {"target_sha256", "artifact_id", "cli_bytes", "mcp_bytes"}}
+              return value
+          try:
+              before = prove("sequential", baseline)
+              after = prove("concurrent", candidate)
+              assert comparable(before) == comparable(after), (before, after)
+              print("Matching native verification report and coverage", flush=True)
           finally:
               verifier.write_text(original)
           PY
