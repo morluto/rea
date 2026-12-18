@@ -28,6 +28,8 @@ def escape_entity_prefixes(text):
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
         text = super().escape(text, parent_tags)
+        if "a" in parent_tags:
+            text = re.sub(r"([\[\]])", r"\\\1", text)
         text = escape_entity_prefixes(text)
         return text.replace("<", "&lt;")
 
