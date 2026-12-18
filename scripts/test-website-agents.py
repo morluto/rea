@@ -249,12 +249,14 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="links">'
                             '<h2>Links</h2><a href="read me).html?q=a%20b#part">Read</a>'
+                            '<a href="api?q=1&amp;copy;=2&amp;#65;">Query</a>'
                             '<img src="chart (1.png" alt="Chart"></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["links"]):
                 self.assertEqual(list(markdown_references(content)), [
                     "https://rea.tools/guides/demo/read%20me).html?q=a%20b#part",
+                    "https://rea.tools/guides/demo/api?q=1&copy;=2&#65;",
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
 
