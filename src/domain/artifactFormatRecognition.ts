@@ -6,7 +6,11 @@ import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
 import { hasApplePefMagic } from "./apple/pef.js";
-import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
+import {
+  hasDfuSePrefix,
+  isDfuSeFile,
+  isTruncatedDfuSe,
+} from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
 import {
@@ -253,6 +257,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("bflt", hasBfltMagic),
   ({ prefix, suffix, fileSize }) => {
+    if (isTruncatedDfuSe(prefix, fileSize))
+      return { state: "recognized", format: "dfuse" };
     if (!hasDfuSePrefix(prefix)) return undefined;
     if (suffix === undefined) return { state: "needs-input", format: "dfuse" };
     return isDfuSeFile(prefix, suffix, fileSize)

@@ -17,6 +17,7 @@ const TARGET_NAME_OFFSET = 11;
 const TARGET_NAME_BYTES = 255;
 const ELEMENT_HEADER_BYTES = 8;
 export const DFUSE_SUFFIX_BYTES = 16;
+const MINIMUM_BYTES = PREFIX_BYTES + DFUSE_SUFFIX_BYTES;
 const DFUSE_VERSION = 1;
 const DFU_SUFFIX_VERSION = 0x011a;
 const ADDRESS_SPACE = 0x1_0000_0000;
@@ -60,7 +61,16 @@ const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
   startsWith(bytes, 0, SIGNATURE);
 
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
-  hasDfuSeSignature(prefix) && prefix[5] === DFUSE_VERSION;
+  hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
+
+export const isTruncatedDfuSe = (
+  prefix: Uint8Array,
+  fileBytes: number,
+): boolean =>
+  fileBytes < MINIMUM_BYTES &&
+  (fileBytes === SIGNATURE.length
+    ? hasDfuSeSignature(prefix)
+    : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix));
 
 const hasDfuSeSuffix = (suffix: Uint8Array): boolean =>
   suffix.length === DFUSE_SUFFIX_BYTES &&
@@ -73,7 +83,7 @@ export const isDfuSeFile = (
   suffix: Uint8Array,
   fileBytes: number,
 ): boolean =>
-  fileBytes >= PREFIX_BYTES + DFUSE_SUFFIX_BYTES &&
+  fileBytes >= MINIMUM_BYTES &&
   hasDfuSePrefix(prefix) &&
   hasDfuSeSuffix(suffix);
 
@@ -102,19 +112,14 @@ const parseDfuSe = (
   bytes: Uint8Array,
 ): Result<DfuSeImage, RegionDecodeFailure> => {
   const suffixStart = bytes.length - DFUSE_SUFFIX_BYTES;
-  const minimumBytes = PREFIX_BYTES + DFUSE_SUFFIX_BYTES;
-  if (
-    bytes.length < minimumBytes &&
-    hasDfuSeSignature(bytes) &&
-    (bytes.length === SIGNATURE.length || bytes[5] === DFUSE_VERSION)
-  )
+  if (isTruncatedDfuSe(bytes, bytes.length))
     return err({
       kind: "truncated",
-      message: `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(minimumBytes)}-byte prefix and suffix`,
-      extent: { availableBytes: bytes.length, requiredBytes: minimumBytes },
+      message: `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`,
+      extent: { availableBytes: bytes.length, requiredBytes: MINIMUM_BYTES },
     });
   if (
-    bytes.length < minimumBytes ||
+    bytes.length < MINIMUM_BYTES ||
     !hasDfuSePrefix(bytes) ||
     !hasDfuSeSuffix(bytes.subarray(suffixStart))
   )
