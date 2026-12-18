@@ -266,5 +266,48 @@ class WebsiteEditionAttributeChecks(unittest.TestCase):
                 self.assertIn(expected, render(source))
 
 
+class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
+    def test_self_closing_template_keeps_following_content_inert(self):
+        source = (
+            '<a href="live.html">Live</a>'
+            '<template/><a href="inert.html">Inert</a><img src="inert.png">'
+            '<div id="ghost"></div></template>'
+            '<a href="after.html">After</a>'
+        )
+        self.assertEqual(list(VERIFY.markdown_references(source)), ["live.html", "after.html"])
+        metadata = VERIFY.PageMetadata()
+        metadata.feed(
+            '<html lang="en"><head><title>Guide</title>'
+            '<template/><meta name="robots" content="noindex">'
+            '<meta name="description" content="Draft"></template>'
+            '<meta name="description" content="Live"></head></html>'
+        )
+        self.assertFalse(metadata.noindex)
+        self.assertEqual(metadata.descriptions, ["Live"])
+
+    def test_inert_template_markup_does_not_supply_or_require_page_fragments(self):
+        source = (
+            '[Live](live.md)\n\n<template/>\n\n[Inert](inert.md)\n\n</template>\n\n'
+            '[After](after.md)\n'
+        )
+        self.assertEqual(list(VERIFY.markdown_references(source)), ["live.md", "after.md"])
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title></head><body>'
+                '<h1>Guide</h1><div id="live"></div>'
+                '<template/><a href="missing.html">Inert</a><div id="ghost"></div></template>'
+                '<a href="#ghost">Ghost</a><a href="#live">Live</a></body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html:") and (
+                    "missing local target" in error or "missing HTML fragment" in error
+                )
+            ]
+        self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
+
+
 if __name__ == "__main__":
     unittest.main()
