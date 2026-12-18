@@ -25,11 +25,15 @@ def escape_entity_prefixes(text):
     return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
 
 
+def escape_markdown_label(text):
+    return re.sub(r"([\\\[\]])", r"\\\1", text)
+
+
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
+        if text and "a" in parent_tags:
+            text = escape_markdown_label(text)
         text = super().escape(text, parent_tags)
-        if "a" in parent_tags:
-            text = re.sub(r"([\[\]])", r"\\\1", text)
         text = escape_entity_prefixes(text)
         return text.replace("<", "&lt;")
 
@@ -167,7 +171,7 @@ def prepare_markdown(site):
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
         for image in main.select("img[alt]"):
-            image["alt"] = re.sub(r"([\\\[\]])", r"\\\1", image["alt"])
+            image["alt"] = escape_markdown_label(image["alt"])
         canonical = page_url(site, path)
         for node in main.select("[href], [src]"):
             for attribute in ("href", "src"):

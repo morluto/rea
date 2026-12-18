@@ -263,21 +263,26 @@ class AgentPublishingChecks(unittest.TestCase):
                     self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
 
     def test_link_labels_with_unmatched_brackets_keep_destinations(self):
+        from markdown_it import MarkdownIt
+        from website_references import markdown_references
+
+        parser = MarkdownIt("commonmark")
+        labels = ("Press ]", "Press [", r"Use \] and *", "Trailing \\")
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
-            from website_references import markdown_references
-
+            links = " ".join(f'<a href="/step-{index}/">{label}</a>' for index, label in enumerate(labels))
             page.write_text('<html><head></head><body><main><section class="article-section" id="keys">'
-                            '<h2>Keys</h2><a href="/next/">Press ]</a> <a href="/prev/">Press [</a>'
-                            '<code>[literal]</code></section></main></body></html>')
+                            f'<h2>Keys</h2>{links}<code>[literal]</code></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            expected_urls = [f"https://rea.tools/step-{index}/" for index in range(len(labels))]
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["keys"]):
-                self.assertEqual(list(markdown_references(content)),
-                                 ["https://rea.tools/next/", "https://rea.tools/prev/"])
-                self.assertIn("`[literal]`", content)
+                self.assertEqual(list(markdown_references(content)), expected_urls)
+                rendered = BeautifulSoup(parser.render(content), "html.parser")
+                self.assertEqual([link.get_text() for link in rendered.find_all("a")], list(labels))
+                self.assertIn('`[literal]`', content)
 
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
