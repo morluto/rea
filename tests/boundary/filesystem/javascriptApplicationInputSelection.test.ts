@@ -157,6 +157,50 @@ describe("JavaScript application input selection", () => {
     expect(analyzed.ok).toBe(true);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "derives the single-file selection from the linked file, not the link",
+    async () => {
+      const { root, directory } = await application();
+      const link = join(root, "link.js");
+      await symlink(join(directory, "index.js"), link);
+      const selection = { input_path: directory, source_paths: ["index.js"] };
+
+      expect(await analyzeFailure({ input_path: link })).toMatchObject({
+        details: {
+          path: link,
+          diagnostics: { suggested_arguments: selection },
+        },
+      });
+      expect((await analyzeJavaScriptApplication(selection)).ok).toBe(true);
+
+      const unnamedLink = join(root, "unnamed.js");
+      await writeFile(join(root, "chunk"), "module.exports = 2;\n");
+      await symlink(join(root, "chunk"), unnamedLink);
+      const unnamed = await analyzeFailure({ input_path: unnamedLink });
+      expect(unnamed.details).not.toHaveProperty([
+        "diagnostics",
+        "suggested_arguments",
+      ]);
+      expect(unnamed.details).toMatchObject({
+        reason: expect.not.stringContaining("source_paths"),
+      });
+    },
+  );
+
+  it("names a decomposed file name in the inventory's composed spelling", async () => {
+    const { root } = await application();
+    const directory = join(root, "decomposed");
+    await mkdir(directory);
+    const chunk = join(directory, "cafe\u0301.js");
+    await writeFile(chunk, "module.exports = 3;\n");
+    const selection = { input_path: directory, source_paths: ["caf\u00e9.js"] };
+
+    expect(await analyzeFailure({ input_path: chunk })).toMatchObject({
+      details: { path: chunk, diagnostics: { suggested_arguments: selection } },
+    });
+    expect((await analyzeJavaScriptApplication(selection)).ok).toBe(true);
+  });
+
   it("refuses a directory whose complete inventory has no JavaScript application inputs", async () => {
     const { root } = await application();
     const build = join(root, "build");
