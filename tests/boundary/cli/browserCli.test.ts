@@ -16,6 +16,7 @@ import {
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
+// distinct-adapter: CLI checks one-shot Evidence bundle gating for inspect-web-page and observe-web-execution, unresolved retained capture refusal, source-map declaration omission comparison, redirect metadata uncertainty, socket attach redaction and malformed scenario diagnostics. MCP boundary checks response header facts and Link context advertisement, close and failed cleanup retries, CLI-equivalent discovery/inspection contracts and redacted socket endpoint reconciliation.
 
 const browsers: FakeCdpBrowser[] = [];
 

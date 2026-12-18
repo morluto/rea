@@ -124,10 +124,19 @@ export function pullRequestBaseSha(run, repository) {
   )
     return null;
   const base = run.pull_requests[0]?.base;
-  return sameGitHubRepository(base?.repo?.full_name, repository) &&
-    safeSha(base?.sha) !== null
-    ? base.sha
-    : null;
+  const repo = base?.repo;
+  if (safeSha(base?.sha) === null) return null;
+  const named = repo?.full_name !== undefined;
+  if (named && !sameGitHubRepository(repo.full_name, repository)) return null;
+  if (!named || repo.id !== undefined) {
+    if (
+      !isGitHubId(repo?.id) ||
+      !isGitHubId(run.repository.id) ||
+      Number(repo.id) !== Number(run.repository.id)
+    )
+      return null;
+  }
+  return base.sha;
 }
 
 export function safeSha(value) {

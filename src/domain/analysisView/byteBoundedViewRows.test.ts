@@ -103,6 +103,28 @@ it("visits only valid indexed candidates before filtering and offset", () => {
   expect(projected).toEqual([9_999]);
 });
 
+it("pages valid indices in source order even after a late inversion", () => {
+  for (const indices of [
+    [0, 2, -1, 4, 6, 8],
+    [0, 2, 6, 8, -1, 4],
+  ]) {
+    const page = selectByteBoundedViewRows(
+      [0, 1, 2, 3, 4, 5, 6],
+      { offset: 2, limit: 1 },
+      {
+        candidateIndices: new Set(indices),
+        matches: undefined,
+        project: (row) => row,
+      },
+      owner,
+    );
+    expect(page).toEqual({
+      ok: true,
+      value: { rows: [4], total: 4, byte_limited: false },
+    });
+  }
+});
+
 it("keeps an empty indexed selection empty without visiting rows", () => {
   const page = selectByteBoundedViewRows(
     [1, 2, 3],
