@@ -697,10 +697,12 @@ def build_translations(root, destination, finalize=None):
         print(f"Prepared {len(pages) * len(inventory)} reading pages in {len(inventory)} languages.")
         if finalize is not None:
             finalize(staging)
-        if not destination.exists():
+        has_previous = destination.exists()
+        if destination.is_symlink() or (has_previous and not destination.is_dir()):
+            raise NotADirectoryError(f"Website preview path {destination} must be a real directory")
+        if not has_previous:
             staging.rename(destination)
             return
-        # Keep the old build outside staging cleanup even if restoration fails.
         previous = destination.with_name(Path(directory).name + "-previous")
         destination.rename(previous)
         try:

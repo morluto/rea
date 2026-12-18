@@ -1034,6 +1034,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     build_translations(root, site)
             self.assertEqual((site / "index.html").read_text(), "previous")
 
+    def test_invalid_preview_destination_is_preserved(self):
+        for use_symlink in (False, True):
+            with self.subTest(use_symlink=use_symlink), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/_site"
+                (root / "website/public").mkdir(parents=True)
+                if use_symlink:
+                    previous = root / "previous"
+                    previous.mkdir()
+                    (previous / "index.html").write_text("previous")
+                    site.symlink_to(previous, target_is_directory=True)
+                else:
+                    site.write_text("previous")
+                with (
+                    patch("website_i18n.extract_catalogs", return_value=[]),
+                    patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                    self.assertRaises(OSError),
+                ):
+                    build_translations(root, site)
+                content = site / "index.html" if use_symlink else site
+                self.assertEqual(site.is_symlink(), use_symlink)
+                self.assertEqual(content.read_text(), "previous")
+
     def test_broken_placeholders_and_inline_markup_fail_before_replacing_preview(self):
         with self.translated_project() as root:
             page = root / "website/public/index.html"
