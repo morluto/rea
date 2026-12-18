@@ -163,6 +163,18 @@ it("tracks the operand through non-null assertions", () => {
   );
 });
 
+it.each(["getOptions!\n  (request).offset", "pages!\n  [index].offset"])(
+  "tracks an asserted callee or index receiver in %j",
+  (operand) => {
+    const statement = `const offset = ${operand} ?? 0;`;
+    expectDefaultCount(
+      `// optional-fact-default: request default, not an observation\n${statement}`,
+      0,
+    );
+    expectDefaultCount(statement, 1);
+  },
+);
+
 it("selects comparison, coverage and count files only", () => {
   expect(isComparisonOrCountFile("src/domain/artifactComparison.ts")).toBe(
     true,
