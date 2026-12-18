@@ -134,6 +134,8 @@
 
 - Skip portable test report processing after CI setup fails and keep reports from tests that ran.
 
+- Require Windows CI for Windows-only tests registered inside ordinary suites. [#21169](https://github.com/morluto/rea/pull/21169). Thanks @XiaoBinGan.
+
 - Identify wxapkg files cut after both header marks and report the available and required header bytes. [#21042](https://github.com/morluto/rea/pull/21042). Thanks @XiaoBinGan.
 
 - Report short standalone and embedded Godot PCK headers as truncated with the available and required byte counts. [#21133](https://github.com/morluto/rea/pull/21133). Thanks @2SinceJuly.
