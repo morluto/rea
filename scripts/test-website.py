@@ -1045,6 +1045,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
+    def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
+        from website_i18n import render_prose
+
+        source = "<p>Keep <code>{ph1}</code> and <code>value</code>.</p>"
+        messages = {("page:guide.html", "Keep {ph0} and {ph1}."): "Gardez {ph0} et {ph1}."}
+        self.assertEqual(render_prose(source, "guide.html", messages),
+                         "<p>Gardez <code>{ph1}</code> et <code>value</code>.</p>")
+
     def test_runtime_message_drift_and_page_specific_completeness(self):
         with self.translated_project() as root:
             script = root / "website/public/assets/dino-demo.js"

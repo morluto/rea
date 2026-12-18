@@ -420,6 +420,11 @@ def fields(text):
     return Counter(result)
 
 
+def restore_inline(text, slots):
+    """Substitute once so literal placeholders inside protected markup stay literal."""
+    return PLACEHOLDER.sub(lambda match: slots.get(match[1], match[0]), escape(text, quote=False))
+
+
 def checked_catalog(root, language, template, strict=False):
     """Reject malformed catalogs and report missing or fuzzy messages independently."""
     path = root / "website/locales" / language["code"] / "messages.po"
@@ -443,9 +448,7 @@ def checked_catalog(root, language, template, strict=False):
             raise ValueError(f"{path}: translation changed placeholders: {entry.msgid[:100]}")
         slots = dict(re.findall(r"^\{(ph\d+)\}: (.*)$", source[key].comment, re.MULTILINE))
         if slots:
-            fragment = escape(entry.msgstr, quote=False)
-            for name, value in slots.items():
-                fragment = fragment.replace("{" + name + "}", value)
+            fragment = restore_inline(entry.msgstr, slots)
             try:
                 Document("<div>" + fragment + "</div>")
             except ValueError as error:
@@ -484,9 +487,7 @@ def render_prose(source, relative, messages):
         translated = messages[(context, text)]
         if fields(text) != fields(translated):
             raise ValueError(f"{relative}: changed placeholders")
-        rendered = escape(translated, quote=False)
-        for key, value in slots.items():
-            rendered = rendered.replace("{" + key + "}", value)
+        rendered = restore_inline(translated, slots)
         try:
             Document("<div>" + rendered + "</div>")
         except ValueError as error:
