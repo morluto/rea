@@ -7,6 +7,7 @@ import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.f
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
+import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
 const truncatedElfHeader: TargetFailureCase = {
@@ -144,11 +145,74 @@ export default targetFailureReaders([
       },
     ],
   },
-  ...[
-    "inspect_python_pyc",
-    "inspect_native_exports",
-    "inspect_binary_hardening",
-  ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
+  {
+    operation: "inspect_python_pyc",
+    cases: [
+      truncatedElfHeader,
+      {
+        name: "pyc-magic-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from([0xcb, 0x0d]),
+        facts: {
+          format: "python-pyc",
+          offset: 0,
+          field: "magic",
+          available_bytes: 2,
+          required_bytes: 4,
+        },
+        identity: true,
+      },
+      {
+        name: "pyc-invalid-carriage-return",
+        kind: "malformed",
+        bytes: () => Buffer.from([0xcb, 0x0d, 0x00]),
+        facts: { format: "python-pyc" },
+        identity: true,
+      },
+      {
+        name: "pyc-header-cut-short",
+        kind: "truncated",
+        bytes: () => pythonPycFixture("py311").subarray(0, 8),
+        facts: {
+          format: "python-pyc",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: true,
+      },
+    ],
+  },
+  ...["inspect_native_exports", "inspect_binary_hardening"].map(
+    (operation) => ({ operation, cases: [truncatedElfHeader] }),
+  ),
+  {
+    operation: "inspect_v8_code_cache",
+    cases: [
+      {
+        name: "v8-code-cache-short-foreign-magic",
+        kind: "unsupported",
+        bytes: () => Buffer.from([0xef, 0xbe, 0xad, 0xde, 0, 0, 0, 0]),
+        facts: { format: "v8-code-cache" },
+        identity: true,
+      },
+      {
+        name: "v8-code-cache-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from([0x06, 0x89, 0xde, 0xc0, 0x00, 0x00, 0x00, 0x00]),
+        facts: {
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 24,
+        },
+        identity: true,
+      },
+    ],
+  },
   ...[
     "inspect_elf_notes",
     "inspect_elf_dependencies",
@@ -248,4 +312,25 @@ export default targetFailureReaders([
     "inspect_managed_members",
     "inspect_managed_native_boundaries",
   ].map((operation) => ({ operation, cases: [managedCase] })),
+  {
+    operation: "inspect_windows_shortcut",
+    cases: [
+      {
+        name: "shell-link-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.from(
+            "4c0000000114020000000000c0000000000000460000000000000000",
+            "hex",
+          ),
+        facts: {
+          format: "windows-shortcut",
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 76,
+        },
+        identity: true,
+      },
+    ],
+  },
 ]);

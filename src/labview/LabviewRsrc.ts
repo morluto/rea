@@ -200,12 +200,22 @@ export const parseLabviewRsrc = (
   const reader = new BinaryReader(bytes, false, FORMAT);
   try {
     if (
-      bytes.length < HEADER_BYTES ||
+      bytes.length < LABVIEW_RSRC_MAGIC.length ||
       reader
         .range(0, LABVIEW_RSRC_MAGIC.length, "RSRC magic")
         .toString("latin1") !== LABVIEW_RSRC_MAGIC
     )
       throw malformedInput(FORMAT, "not an RSRC container", { offset: 0 });
+    if (bytes.length < HEADER_BYTES)
+      throw truncatedInput(
+        FORMAT,
+        `RSRC header needs ${String(HEADER_BYTES)} bytes; the container has ${String(bytes.length)}`,
+        {
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes: HEADER_BYTES },
+        },
+      );
     const formatVersion = reader.u16(6);
     const fileType = reader.range(8, 4, "file type").toString("latin1");
     const creator = reader.range(12, 4, "creator").toString("latin1");

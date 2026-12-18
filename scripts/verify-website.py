@@ -1,21 +1,22 @@
 """Check website references, search metadata and the sole production publisher."""
 
 from functools import cache
+from os import SEEK_END
 from pathlib import Path
 import json
 import re
-import struct
 import sys
 import unicodedata
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, ranked_contributors, social_image_path, sync_pages
+from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
 
 LEGACY_ORIGIN = "morluto.github.io"
+PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 SITE_TEXT_URL = re.compile(
     r"https?://(?:rea\.tools|morluto\.github\.io)/[^\s<>\"'`]+", re.IGNORECASE
 )
@@ -93,11 +94,13 @@ def check_repository_links(root):
                 target = (root / unquote(match[1])).resolve()
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
+            elif url.path.startswith("/"):
+                target = (root / unquote(url.path.lstrip("/"))).resolve()
             else:
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif target.suffix == ".md" and url.fragment and unquote(url.fragment) not in ids_for(target):
+            elif target.suffix.lower() == ".md" and url.fragment and target.is_file() and unquote(url.fragment) not in ids_for(target):
                 errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
@@ -131,7 +134,7 @@ class HtmlReferences(HeadTitleParser):
             self.h1_count += 1
         super().handle_starttag(tag, attrs)
         if self.in_head:
-            relations = (attributes.get("rel") or "").lower().split() if tag == "link" else []
+            relations = link_relations(attributes) if tag == "link" else []
             if "alternate" in relations and attributes.get("hreflang"):
                 language = attributes["hreflang"]
                 if language in self.alternates:
@@ -140,13 +143,10 @@ class HtmlReferences(HeadTitleParser):
             if "canonical" in relations:
                 self.canonicals.append(attributes.get("href") or "")
             if tag == "meta":
-                for attribute, collection in (
-                    ("name", self.meta),
-                    ("property", self.properties),
-                ):
-                    key = attributes.get(attribute)
+                name, property_key = head_meta_keys(attributes)
+                for key, collection in ((name, self.meta), (property_key, self.properties)):
                     if key:
-                        collection.setdefault(key.lower(), []).append(
+                        collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
         identifier = attributes.get("id")
@@ -277,6 +277,11 @@ def check_search_metadata(site, pages):
     sitemap_path = site / "sitemap.xml"
     try:
         sitemap = ET.parse(sitemap_path).getroot()
+    except (OSError, ET.ParseError, LookupError, ValueError) as error:
+        errors.append(
+            f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
+        )
+    else:
         namespace = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
         urls = [entry.findtext(f"{namespace}loc") for entry in sitemap]
         if sitemap.tag != f"{namespace}urlset" or any(
@@ -293,10 +298,6 @@ def check_search_metadata(site, pages):
             errors.append(
                 "sitemap.xml: keep entries to loc; do not invent lastmod or add priority/changefreq"
             )
-    except (OSError, ET.ParseError) as error:
-        errors.append(
-            f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
-        )
 
     robots_path = site / "robots.txt"
     if not robots_path.is_file():
@@ -320,13 +321,23 @@ def check_search_metadata(site, pages):
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    preview_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1200, 630)
+    from PIL import Image
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
-        elif not image.read_bytes().startswith(preview_header):
-            errors.append("Social preview must be a 1200 × 630 PNG")
+            continue
+        try:
+            with image.open("rb") as stream, Image.open(stream, formats=["PNG"]) as card:
+                if card.size != (1200, 630):
+                    errors.append(f"Social preview must be a 1200 × 630 PNG: {preview}")
+                    continue
+                card.verify()
+                stream.seek(-len(PNG_END_CHUNK), SEEK_END)
+                if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
+                    errors.append(f"Social preview PNG has an invalid end chunk: {preview}")
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+            errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
 
 
@@ -372,19 +383,20 @@ def check_site(site):
                 continue
             if target.is_dir():
                 target /= "index.html"
+            elif url.path.endswith("/"):
+                errors.append(f"{label}: missing local target: {reference}")
+                continue
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
-            elif (
-                target in pages
-                and url.fragment
-                and unquote(url.fragment) not in pages[target].ids
-            ):
-                errors.append(f"{label}: missing HTML fragment: {reference}")
+            elif target in pages:
+                anchor = url.fragment.partition(":~:")[0]
+                if anchor and unquote(anchor) not in pages[target].ids:
+                    errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
         try:
             ET.parse(path)
-        except ET.ParseError as error:
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
     indexable, metadata_errors = check_search_metadata(site, pages)
     errors.extend(metadata_errors)
@@ -433,11 +445,18 @@ def check_example_archive(site):
                 return [
                     "Notes example ZIP must contain exactly the six files in notes-example/."
                 ]
-            return [
-                f"Notes example ZIP has stale source: {name}"
-                for name, original in expected.items()
-                if archive.read(name) != original.read_bytes()
-            ]
+            errors = []
+            for name, original in expected.items():
+                try:
+                    archived = archive.read(name)
+                except (BadZipFile, RuntimeError) as error:
+                    archived = None
+                    errors.append(f"Notes example ZIP cannot be read: {error}")
+                if not original.is_file():
+                    errors.append(f"Notes example ZIP has missing source: {name}")
+                elif archived is not None and archived != original.read_bytes():
+                    errors.append(f"Notes example ZIP has stale source: {name}")
+            return errors
     except (BadZipFile, RuntimeError) as error:
         return [f"Notes example ZIP cannot be read: {error}"]
 

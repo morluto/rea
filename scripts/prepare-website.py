@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from website import SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
+from website import HeadTitleParser, SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
 from website_agents import prepare_discovery, prepare_markdown
 
 
@@ -111,18 +111,29 @@ def site_identity(description):
 
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
-    from bs4 import BeautifulSoup, SoupStrainer
+    from bs4 import BeautifulSoup, Comment, SoupStrainer
     trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
-    links = trail.find_all("a", href=True) if trail else []
+    if trail is None:
+        return None
+    for hidden in trail.select('[hidden], [aria-hidden="true"], script, style'):
+        if hidden.parent is not None:
+            hidden.decompose()
+    for line_break in trail.find_all("br"):
+        line_break.replace_with(" ")
+    links = [
+        (link, name) for link in trail.find_all("a", href=True)
+        if (name := " ".join(link.get_text().split()))
+    ]
     if not links:
         return None
     following = "".join(
-        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1].next_siblings
+        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1][0].next_siblings
+        if not isinstance(node, Comment)
     )
     current = " ".join(following.split()).lstrip("/ ").strip()
     if not current:
         return None
-    items = [{"name": " ".join(link.get_text().split()), "item": urljoin(url, link["href"])} for link in links]
+    items = [{"name": name, "item": urljoin(url, link["href"])} for link, name in links]
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",
@@ -130,12 +141,22 @@ def breadcrumb_list(source, url):
     }
 
 
-def prepare_search_images(site):
+def parsed_page_head(source):
     from bs4 import BeautifulSoup
+
+    parser = HeadTitleParser()
+    parser.feed(source)
+    end = parser.head_end_offset(source)
+    return end, BeautifulSoup(source[:end], "html.parser")
+
+
+def prepare_search_images(site):
     for path in site.rglob("*.html"):
         source = path.read_text(encoding="utf-8")
-        head = BeautifulSoup(source.partition("</head>")[0], "html.parser")
-        fields = {tag["property"]: tag["content"] for tag in head.select("meta[property][content]")}
+        end, head = parsed_page_head(source)
+        if end is None:
+            continue
+        fields = {tag["property"].lower(): tag["content"] for tag in head.select("meta[property][content]")}
         if "og:image" not in fields:
             continue
         url = fields["og:url"]
@@ -157,7 +178,8 @@ def prepare_search_images(site):
             data = {"@graph": [data, *site_identity(fields["og:description"])]}
         data = {"@context": "https://schema.org", **data}
         payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-        path.write_text(source.replace("</head>", f'<script type="application/ld+json">{payload}</script>\n  </head>', 1), encoding="utf-8")
+        markup = f'<script type="application/ld+json">{payload}</script>\n  '
+        path.write_text(source[:end] + markup + source[end:], encoding="utf-8")
 
 
 def prepare_redirects(site):
@@ -166,14 +188,13 @@ def prepare_redirects(site):
         "showcases": ("showcase", "REA showcases"),
         "environments": ("guides/rl-environments", "Build RL environments"),
     }
-    from bs4 import BeautifulSoup
     rules = []
     for alias, (target, title) in routes.items():
         rules.extend(f"/{alias}{suffix} /{target}/ 301" for suffix in ("", "/"))
         directory = site / alias
         directory.mkdir()
-        destination = BeautifulSoup((site / target / "index.html").read_text(encoding="utf-8").partition("</head>")[0], "html.parser")
-        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:"], meta[name^="twitter:"]'))
+        _, destination = parsed_page_head((site / target / "index.html").read_text(encoding="utf-8"))
+        sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:" i], meta[name^="twitter:" i]'))
         directory.joinpath("index.html").write_text(
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
             f'<title>{title}</title><meta name="robots" content="noindex">\n'

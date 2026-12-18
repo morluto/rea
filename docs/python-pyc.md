@@ -200,11 +200,15 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned identity table, truncated
-headers, trailing marshal bytes, and a non-code top-level object are typed
-failures. A recognized magic with no pinned marshal code layout is a typed
-unsupported failure too: the header is qualified from its packed 16-byte
-fields, but no code object is reported and the result is never partial success.
+against the string budget. Magics outside the pinned identity table, trailing
+marshal bytes, and a non-code top-level object are typed failures. If a file ends
+before the 4-byte magic or the 16-byte CPython 3.7+ header is complete, the reader
+reports `truncated` with `details.offset`, `details.field`,
+`details.available_bytes`, and `details.required_bytes`. A wrong CR or LF byte
+in the magic yields `malformed` even when the header is short. A recognized magic
+with no pinned marshal code layout is a typed unsupported failure too: the
+header is qualified from its packed 16-byte fields, but no code object is
+reported and the result is never partial success.
 
 A decoded header does not prove the matching `.py` is present. `python_version`
 is the magic table, not a running interpreter. This workflow does not recover

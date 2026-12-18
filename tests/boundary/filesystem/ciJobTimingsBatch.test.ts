@@ -163,6 +163,11 @@ it("counts only confirmed prediction attempts and assigned portable runner time"
     { ...job("Test shard (1/12)", 50), runner_id: 1 },
     { ...job("Source tests", 40), runner_id: 2 },
     { ...job("Test shard (2/12)", 10), runner_id: 0, conclusion: "cancelled" },
+    {
+      ...job("Test shard (4/12)", 10),
+      runner_id: null,
+      conclusion: "cancelled",
+    },
     { ...job("Test shard (3/12)", 10), runner_id: 3, completed_at: null },
     { ...job("Static checks", 100), runner_id: 4 },
   ];
