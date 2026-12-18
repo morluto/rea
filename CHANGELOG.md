@@ -232,6 +232,8 @@
 
 - Report incomplete zlib streams in compressed Flash SWF files as truncated. [#20870](https://github.com/morluto/rea/pull/20870). Thanks @2SinceJuly.
 
+- Report the location and available and required byte counts for truncated Erlang BEAM headers and forms. [#21185](https://github.com/morluto/rea/pull/21185). Thanks @2SinceJuly.
+
 - Report truncated bFLT headers with their available and required byte counts once the format is recognized. [#20926](https://github.com/morluto/rea/pull/20926). Thanks @2SinceJuly.
 
 - Preserve Markdown link destinations and visible labels when link text contains brackets or backslashes. [#21070](https://github.com/morluto/rea/pull/21070). Thanks @ShuaixinHuang.
