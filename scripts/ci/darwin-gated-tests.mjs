@@ -7,7 +7,10 @@ import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 
 import { projectForTest } from "../lib/test-projects.mjs";
-import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
+import {
+  mayGateTestToDarwin,
+  mayGateTestToWindows,
+} from "./darwin-gate-candidates.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
@@ -43,10 +46,10 @@ const directMemberName = (node) =>
     ? node.property.name
     : undefined;
 
-const isProcessPlatform = (node) =>
-  directMemberName(node) === "platform" &&
-  node.object.type === "Identifier" &&
-  node.object.name === "process";
+const processMemberName = (node) =>
+  node.object.type === "Identifier" && node.object.name === "process"
+    ? directMemberName(node)
+    : undefined;
 
 const evaluate = (path, platform, resolving = new Set()) => {
   const { node } = path;
@@ -69,8 +72,12 @@ const evaluate = (path, platform, resolving = new Set()) => {
       resolving.delete(init.node);
       return value;
     }
-    case "MemberExpression":
-      return isProcessPlatform(node) ? platform : UNKNOWN;
+    case "MemberExpression": {
+      const member = processMemberName(node);
+      if (member === "platform") return platform;
+      if (member === "arch" && platform === "win32") return "x64";
+      return UNKNOWN;
+    }
     case "UnaryExpression": {
       if (node.operator !== "!") return UNKNOWN;
       const value = visit(path.get("argument"));
@@ -118,11 +125,16 @@ const evaluate = (path, platform, resolving = new Set()) => {
 
 const skipsOn = (gate, platform) => {
   const value = evaluate(gate.condition, platform);
-  return gate.kind === "skipIf" ? value === true : value === false;
+  if (typeof value !== "boolean") return UNKNOWN;
+  return gate.kind === "skipIf" ? value : !value;
 };
 
 const isEmptyArray = (node) =>
   node.type === "ArrayExpression" && node.elements.length === 0;
+
+const hasExplicitCases = (node) =>
+  node.type === "ArrayExpression" &&
+  node.elements.some((item) => item !== null && item.type !== "SpreadElement");
 
 const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
@@ -152,30 +164,42 @@ function* caseConditions(argument) {
   }
 }
 
-export const isDarwinGatedTestSource = (source) => {
-  if (!mayGateTestToDarwin(source)) return false;
+const hasPlatformGate = (source, target) => {
+  const windows = target === "win32";
+  const excludedHosts = windows ? ["linux", "darwin"] : ["linux"];
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
   let gated = false;
   traverse(tree, {
     CallExpression(path) {
+      if (windows && path.getFunctionParent() !== null) return;
       const method = calleeMethod(path.node);
       const [argument] = path.get("arguments");
       if (!argument) return;
       if (method === "skipIf" || method === "runIf") {
         const gate = { kind: method, condition: argument };
-        gated = skipsOn(gate, "linux") && !skipsOn(gate, "darwin");
+        const targetSkip = skipsOn(gate, target);
+        gated =
+          (windows ? targetSkip === false : targetSkip !== true) &&
+          excludedHosts.every((host) => skipsOn(gate, host) === true);
       } else if (method === "for" || method === "each") {
         for (const condition of caseConditions(argument)) {
           const test = condition.get("test");
-          const linux = evaluate(test, "linux");
-          const darwin = evaluate(test, "darwin");
-          if (typeof linux !== "boolean" || typeof darwin !== "boolean")
-            continue;
-          if (linux === darwin) continue;
+          const onTarget = evaluate(test, target);
+          if (typeof onTarget !== "boolean") continue;
           const { consequent, alternate } = condition.node;
-          const onLinux = linux ? consequent : alternate;
-          const onDarwin = darwin ? consequent : alternate;
-          if (isEmptyArray(onLinux) && !isEmptyArray(onDarwin)) {
+          const availableCases = onTarget ? consequent : alternate;
+          if (
+            (windows
+              ? hasExplicitCases(availableCases)
+              : !isEmptyArray(availableCases)) &&
+            excludedHosts.every((host) => {
+              const onHost = evaluate(test, host);
+              return (
+                typeof onHost === "boolean" &&
+                isEmptyArray(onHost ? consequent : alternate)
+              );
+            })
+          ) {
             gated = true;
             break;
           }
@@ -186,6 +210,12 @@ export const isDarwinGatedTestSource = (source) => {
   });
   return gated;
 };
+
+export const isDarwinGatedTestSource = (source) =>
+  mayGateTestToDarwin(source) && hasPlatformGate(source, "darwin");
+
+export const isWindowsX64GatedTestSource = (source) =>
+  mayGateTestToWindows(source) && hasPlatformGate(source, "win32");
 
 export const darwinGatedTests = (root) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts"], {
