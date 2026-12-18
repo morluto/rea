@@ -40,7 +40,11 @@ import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
-import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
+import {
+  hasQualcommMbnHeader,
+  inspectQualcommMbnImage,
+} from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
@@ -112,6 +116,7 @@ export const isStandaloneArtifactFormat = (
 export interface ArtifactRecognitionInput {
   readonly prefix: Buffer;
   readonly fileSize: number;
+  readonly selectedPath?: string | undefined;
   readonly suffix?: Uint8Array | undefined;
   readonly espFlashLayout?: boolean | undefined;
   /**
@@ -362,8 +367,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   whenClaimed("game-boy-rom", gameBoyRomRecognition),
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
-  ({ prefix, fileSize }) =>
-    hasQualcommMbnHeader(prefix, fileSize) &&
+  ({ prefix, fileSize, selectedPath }) =>
+    (hasQualcommMbnHeader(prefix, fileSize) ||
+      (selectedPath !== undefined &&
+        hasQualcommMbnFilename(selectedPath) &&
+        inspectQualcommMbnImage(prefix, fileSize).kind === "truncated")) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,

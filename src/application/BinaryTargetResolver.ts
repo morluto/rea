@@ -819,6 +819,7 @@ const detectArtifactFormat = async (
   const recognitionInput = () => ({
     prefix: recognitionPrefix,
     fileSize: initial.size,
+    selectedPath: path,
     suffix,
     espFlashLayout,
     iso9660Descriptor,

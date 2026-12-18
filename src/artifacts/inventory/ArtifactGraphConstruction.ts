@@ -541,7 +541,7 @@ export const classifyArtifactContent = (
     format: contentFormat,
     architecture: contentArchitecture,
     malformedPe,
-  } = classifyArtifactHeader(evidence, fileSize);
+  } = classifyArtifactHeader(evidence, fileSize, path);
   const byPath = classifyArtifactPath(path);
   let role: ReturnType<typeof classifyArtifactPath>;
   if (
@@ -607,6 +607,7 @@ export const classifyArtifactBytes = (
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
+  selectedPath?: string,
 ): Pick<ArtifactNode, "format" | "architecture"> & {
   readonly malformedPe?: true | undefined;
 } => {
@@ -630,6 +631,7 @@ export const classifyArtifactHeader = (
   const recognized = recognizeBoundedArtifactFormat({
     prefix,
     fileSize,
+    selectedPath,
     suffix,
     iso9660Descriptor,
     xmlPlistSignature: evidence.xmlPlistSignature,

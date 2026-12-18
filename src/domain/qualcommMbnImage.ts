@@ -321,11 +321,14 @@ const inspectLegacy = (
   fileSize: number,
 ): QualcommMbnInspection => {
   const parsed = readLegacyHeader(bytes, fileSize);
-  if (parsed.kind === "truncated-version")
+  if (
+    parsed.kind === "truncated-version" &&
+    fileSize < HEADER_BYTES[parsed.version]
+  )
     return {
       kind: "truncated",
       version: parsed.version,
-      availableBytes: Math.min(bytes.length, fileSize),
+      availableBytes: fileSize,
       requiredBytes: HEADER_BYTES[parsed.version],
     };
   return parsed.kind === "header"
@@ -337,7 +340,7 @@ export const hasQualcommMbnHeader = (
   bytes: Buffer,
   fileSize = bytes.length,
 ): boolean =>
-  !hasElfMagic(bytes) && readLegacyHeader(bytes, fileSize).kind !== "rejected";
+  !hasElfMagic(bytes) && readLegacyHeader(bytes, fileSize).kind === "header";
 
 interface ElfPreface {
   readonly kind: "preface";

@@ -267,6 +267,18 @@ it("reports v6 metadata that crosses the ELF hash segment boundary", () => {
 });
 
 describe("legacy headers cut before their version header", () => {
+  it("does not report a short prefix as an on-disk truncation", () => {
+    const complete = mbnLegacyImage({
+      version: 3,
+      code: Buffer.alloc(16, 1),
+      signature: Buffer.alloc(0),
+      certificateChain: Buffer.alloc(0),
+    });
+    expect(
+      inspectQualcommMbnImage(complete.subarray(0, 8), complete.length).kind,
+    ).toBe("unrecognized");
+  });
+
   it.each([
     { version: 3 as const, length: 8 },
     { version: 5 as const, length: 12 },
@@ -277,7 +289,7 @@ describe("legacy headers cut before their version header", () => {
       const bytes = Buffer.alloc(length);
       bytes.writeUInt32LE(21, 0);
       bytes.writeUInt32LE(version, 4);
-      expect(hasQualcommMbnHeader(bytes, length)).toBe(true);
+      expect(hasQualcommMbnHeader(bytes, length)).toBe(false);
       expect(inspectQualcommMbnImage(bytes, length)).toEqual({
         kind: "truncated",
         version,

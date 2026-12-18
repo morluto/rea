@@ -9,6 +9,7 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
@@ -99,5 +100,56 @@ cliTest
     expect(
       await readFile(join(result.output_root, "payload.txt"), "utf8"),
     ).toBe("same packed bytes");
+  },
+);
+
+cliTest(
+  "uses the selected MBN filename to qualify a short legacy header",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-selected-mbn-cli-");
+    const named = join(root, "short.MBN");
+    const unknown = join(root, "opaque.bin");
+    const bytes = Buffer.alloc(12);
+    bytes.writeUInt32LE(21, 0);
+    bytes.writeUInt32LE(3, 4);
+    await writeFile(named, bytes);
+    await writeFile(unknown, bytes);
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        path: named,
+        failure_kind: "truncated",
+        format: "qualcomm-mbn",
+        offset: 0,
+        field: "header",
+        available_bytes: 12,
+        required_bytes: 40,
+      },
+    };
+    const namedResult = await cli.run({
+      arguments: ["inspect-artifact", named, "--json"],
+    });
+    expect(namedResult.exitCode, namedResult.stderr).toBe(1);
+    expect(namedResult.json).toMatchObject(expected);
+    const genericResult = await cli.run({
+      arguments: ["inspect-artifact", unknown, "--json"],
+    });
+    expect(
+      genericResult.exitCode,
+      genericResult.stdout + genericResult.stderr,
+    ).toBe(1);
+    expect(genericResult.json).toMatchObject({
+      code: "target_unavailable",
+      category: "unsupported_target",
+      details: { path: unknown, constraint: "file_format_rejected" },
+    });
+
+    const call = await cli.sharedMcpCall!();
+    const opened = await call("open_binary", { path: named });
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    const refused = await call("inspect_artifact", {});
+    expect(refused.isError).toBe(true);
+    expect(parseMcpToolError(refused).error).toMatchObject(expected);
   },
 );

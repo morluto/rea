@@ -42,7 +42,7 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
     if (inspection.kind === "truncated")
       throw truncatedArtifact(
         "qualcomm-mbn",
-        `Qualcomm MBN header needs ${String(inspection.requiredBytes)} bytes; the file holds ${String(inspection.availableBytes)}`,
+        `Qualcomm MBN header needs ${String(inspection.requiredBytes)} bytes. The file holds ${String(inspection.availableBytes)}`,
         {
           offset: 0,
           field: "header",
