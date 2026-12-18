@@ -148,6 +148,15 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(heads, [{"ref": "refs/heads/topic"}])
         self.assertEqual(tags, [{"ref": "refs/tags/topic/nested"}])
 
+    def test_release_asset_audit_requires_a_complete_negative_result(self):
+        url = "https://github.com/example/project/releases/latest/download/pkg.zip"
+        for data, status in [
+            ({}, "unknown"), ({"assets": None}, "unknown"), ({"assets": [{}]}, "unknown"),
+            ({"assets": [None, {"name": "pkg.zip"}]}, "ok"), ({"assets": []}, "broken"),
+        ]:
+            with self.subTest(data=data), patch.object(AUDIT, "github_api", return_value=data):
+                self.assertEqual(AUDIT.audit_url((url, ["guide.md"]))["status"], status)
+
     def test_release_routes_check_the_requested_tag_and_asset(self):
         cases = (
             ('tag/series/v1', 'tags/series%2Fv1', 'ok'),
