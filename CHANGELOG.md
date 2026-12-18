@@ -442,6 +442,7 @@
 
 - Build and verify source-owned conformance fixtures once per CI run as part of reconstruction readiness.
 
+- Limit Windows cross-build checkouts for OpenCode, Cutter and Ghidra to the files needed to build their native artifacts.
 - Build the Windows OpenCode test package once through npm's packaging hook.
 
 - Run installed-package and portable Windows CI checks in parallel.
