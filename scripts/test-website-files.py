@@ -1,6 +1,7 @@
 """Exercise website verification and publication with incomplete authored inputs."""
 
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -331,27 +332,43 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
         self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
 
 
-class WebsiteOmittedHeadEndChecks(unittest.TestCase):
-    def test_sharing_metadata_is_added_when_the_head_end_tag_is_omitted(self):
+class WebsiteHeadBoundaryChecks(unittest.TestCase):
+    def test_published_metadata_uses_the_explicit_or_implicit_head_boundary(self):
         prepare = load_script("prepare-website")
-        source = (
+        agents = load_script("website_agents")
+        head = (
             '<!doctype html><html lang="en"><head><title>Guide</title>'
             '<meta property="og:image" content="https://rea.tools/assets/preview.png">'
             '<meta property="og:url" content="https://rea.tools/guides/demo/">'
             '<meta property="og:title" content="Guide">'
             '<meta property="og:type" content="website">'
-            '<body><h1>Guide</h1></body></html>'
         )
-        with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
-            page = site / "guides/demo/index.html"
-            page.parent.mkdir(parents=True)
-            page.write_text(source, encoding="utf-8")
-            prepare.prepare_search_images(site)
-            result = page.read_text(encoding="utf-8")
-        self.assertLess(result.index('<script type="application/ld+json">'), result.index("<body>"))
-        self.assertIn('"@type": "WebPage"', result)
-        self.assertIn('"inLanguage": "en"', result)
+        for head_end, body_tag in (("</head>", "body"), ("", "body"), ("", "frameset")):
+            with self.subTest(head_end=head_end, body_tag=body_tag), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                content = '<main><h1>Guide</h1></main>' if body_tag == "body" else ''
+                opening = f"<{body_tag}>"
+                after_head = '<meta property="og:title" content="Body title">'
+                source = f"{head}{head_end}{opening}{after_head}{content}</{body_tag}></html>"
+                page.write_text(source, encoding="utf-8")
+
+                prepare.prepare_search_images(site)
+                if body_tag == "body":
+                    agents.prepare_markdown(site)
+                    self.assertTrue(page.with_suffix(".md").is_file())
+
+                result = page.read_text(encoding="utf-8")
+                before_body, _, _ = result.partition(opening)
+                _, marker, script = before_body.partition('<script type="application/ld+json">')
+                self.assertTrue(marker)
+                payload = json.loads(script.split("</script>", 1)[0])
+                self.assertEqual(payload["@type"], "WebPage")
+                self.assertEqual(payload["inLanguage"], "en")
+                self.assertEqual(payload["name"], "Guide")
+                if body_tag == "body":
+                    self.assertIn('<link rel="alternate" type="text/markdown"', before_body)
 
 
 if __name__ == "__main__":
