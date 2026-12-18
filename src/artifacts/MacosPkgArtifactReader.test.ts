@@ -1,3 +1,5 @@
+import { getEventListeners, once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
@@ -26,7 +28,10 @@ import {
   XML_ELEMENT_DEPTH_LIMIT,
 } from "../domain/xmlDocument.js";
 import { translateArtifactFailure } from "../resources/index.js";
-import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
+import {
+  ArtifactEntryContentUnavailable,
+  ArtifactReaderFailure,
+} from "../resources/ArtifactReader.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
 import {
@@ -2938,5 +2943,52 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
     } finally {
       await result.reader.close();
     }
+  }
+});
+
+it("destroys a paused memory entry stream when another abort listener stops propagation", async () => {
+  const decoded = 1024 * 1024;
+  const { reader, entries } = await entriesOf(
+    buildExpandingPayloadsProductArchive(decoded),
+    "multi-abort.pkg",
+    decoded * 4,
+  );
+  const controller = new AbortController();
+  const waitController = new AbortController();
+  const reason = { stage: "pkg-paused-member" };
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const target = entries.find(
+    (entry) => entry.path === "A.pkg/Payload/big.bin",
+  );
+  expect(target).toBeDefined();
+  let stream: Awaited<ReturnType<MacosPkgArtifactReader["open"]>> | undefined;
+  try {
+    stream = await reader.open(target!, controller.signal);
+    const activeStream = stream;
+    while (activeStream.readableLength === 0) {
+      await once(activeStream, "readable");
+    }
+    const closed = new Promise<unknown>((resolve) => {
+      activeStream.once("close", () => resolve(activeStream.errored));
+    });
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      closed,
+      delay(1000, "timed-out", { signal: waitController.signal }),
+    ]);
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    const failure = outcome as ArtifactReaderFailure;
+    expect(failure.reason).toBe("cancelled");
+    expect(failure.cause).toBe(reason);
+    expect(activeStream.destroyed).toBe(true);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  } finally {
+    waitController.abort();
+    stream?.destroy();
+    await reader.close();
   }
 });

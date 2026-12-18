@@ -2903,6 +2903,11 @@ multiple procedure entries retains its label constraint but cannot establish equ
 endpoints. Same-container records without a common coordinate context likewise
 cannot establish equality from matching labels.
 
+A call or reference can therefore remain `unchanged` when a procedure moves
+between builds. Check the endpoint addresses in both linked `analyze_function`
+records. To compare the bytes, use `read_bytes` on the corresponding range in
+each file.
+
 Pairing preserves duplicate counts and considers alternative compatible
 pairings; array order never identifies an edge. Compatible records with unknown
 endpoint identity or reference kind facts remain `unknown`. Independent known

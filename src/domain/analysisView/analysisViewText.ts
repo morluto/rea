@@ -92,6 +92,9 @@ const projectAnalysisTextRange = (
   });
 };
 
+const completeTextEnd = (body: string, start: number, maxEnd: number): number =>
+  maxEnd > start && splitsSurrogatePair(body, maxEnd) ? maxEnd - 1 : maxEnd;
+
 export const analysisTextPage = (
   body: string,
   offset: number,
@@ -99,8 +102,10 @@ export const analysisTextPage = (
   label = "Pseudocode",
 ): AnalysisTextPageResult =>
   projectAnalysisTextRange(body, { offset, limit }, label, (start, maxEnd) =>
-    maxEnd > start && splitsSurrogatePair(body, maxEnd) ? maxEnd - 1 : maxEnd,
+    completeTextEnd(body, start, maxEnd),
   );
+
+const MAX_JSON_BYTES_PER_CODE_UNIT = 6;
 
 export const byteBoundedAnalysisTextPage = (
   body: string,
@@ -113,6 +118,8 @@ export const byteBoundedAnalysisTextPage = (
     ANALYSIS_VIEW_PAGE_BYTES - viewPageBytesWithDigest(envelope),
   );
   return projectAnalysisTextRange(body, page, label, (start, maxEnd) => {
+    if ((maxEnd - start) * MAX_JSON_BYTES_PER_CODE_UNIT <= remainingBytes)
+      return completeTextEnd(body, start, maxEnd);
     let end = start;
     let bytes = 0;
     while (end < maxEnd) {
