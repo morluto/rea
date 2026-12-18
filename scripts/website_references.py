@@ -73,11 +73,17 @@ def render_markdown(tokens):
 
 
 def html_named_anchors(source):
-    document = html5lib.parse(source, scripting=True)
-    return {
-        name for node in document.iter("{http://www.w3.org/1999/xhtml}a")
-        if (name := node.get("name"))
-    }
+    namespace = "{http://www.w3.org/1999/xhtml}"
+    anchors = set()
+    pending = [html5lib.parse(source, scripting=True)]
+    while pending:
+        node = pending.pop()
+        if node.tag == namespace + "template":
+            continue
+        if node.tag == namespace + "a" and (name := node.get("name")):
+            anchors.add(name)
+        pending.extend(node)
+    return anchors
 
 
 def split_reference(value):
