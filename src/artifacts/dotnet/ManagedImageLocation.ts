@@ -8,6 +8,7 @@ import {
   readManagedCliHeaderPrefix,
 } from "../../domain/managed/managedCliHeaderPrefix.js";
 import { readPeCoffHeader } from "../../domain/peCoffHeader.js";
+import type { TargetFailureOf } from "../../domain/targetFailure.js";
 
 const CLI_DIRECTORY = 14;
 const CLI_HEADER_BYTES = 72;
@@ -28,17 +29,21 @@ export type ManagedImageLocationResult =
   | { readonly state: "located"; readonly location: ManagedImageLocation }
   | { readonly state: "absent" }
   | {
-      readonly state: "malformed";
-      readonly reason: string;
-      readonly truncation?: {
-        readonly offset: number;
-        readonly field: "cli-header";
-        readonly availableBytes: number;
-        readonly requiredBytes: number;
-      };
+      readonly state: "invalid";
+      readonly failure: TargetFailureOf<"malformed" | "truncated">;
     };
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
+
+const malformed = (detail: string): ManagedImageLocationResult => ({
+  state: "invalid",
+  failure: {
+    kind: "malformed",
+    format: "dotnet-assembly",
+    field: "cli-header",
+    detail,
+  },
+});
 
 export const locateManagedImage = async (
   read: Read,
@@ -83,29 +88,36 @@ export const locateManagedImage = async (
     );
   const cliOffset = mapped(cliDirectory.address, CLI_HEADER_BYTES);
   if (cliOffset === undefined || cliDirectory.size < CLI_HEADER_BYTES)
-    return { state: "malformed", reason: "The CLI header cannot be mapped" };
-  const cli = readManagedCliHeaderPrefix(
-    await read(cliOffset, MANAGED_CLI_HEADER_RESOURCES_PREFIX_BYTES),
+    return malformed("The CLI header cannot be mapped");
+  const prefix = await read(
+    cliOffset,
+    MANAGED_CLI_HEADER_RESOURCES_PREFIX_BYTES,
   );
-  const truncated = (requiredBytes: number) => ({
-    state: "malformed" as const,
-    reason: "The CLI header is truncated",
-    truncation: {
+  const cli = readManagedCliHeaderPrefix(prefix);
+  const truncated = (
+    availableBytes: number,
+    requiredBytes: number,
+  ): ManagedImageLocationResult => ({
+    state: "invalid",
+    failure: {
+      kind: "truncated",
+      format: "dotnet-assembly",
+      detail: "The CLI header is truncated",
       offset: cliOffset,
-      field: "cli-header" as const,
-      availableBytes: Math.max(0, fileSize - cliOffset),
-      requiredBytes,
+      field: "cli-header",
+      extent: { availableBytes, requiredBytes },
     },
   });
-  if (!cli.ok) return truncated(CLI_HEADER_BYTES);
+  if (!cli.ok) return truncated(prefix.length, CLI_HEADER_BYTES);
   if (
     cli.value.headerSize < CLI_HEADER_BYTES ||
     cli.value.headerSize > cliDirectory.size
   )
-    return { state: "malformed", reason: "The CLI header is truncated" };
+    return malformed("The CLI header declares an invalid size");
+  if (cli.value.resources === undefined)
+    return truncated(prefix.length, cli.value.headerSize);
   if (cliOffset + cli.value.headerSize > fileSize)
-    return truncated(cli.value.headerSize);
-  if (cli.value.resources === undefined) return truncated(cli.value.headerSize);
+    return truncated(fileSize - cliOffset, cli.value.headerSize);
   const metadataOffset = mapped(
     cli.value.metadata.rva,
     cli.value.metadata.size,
@@ -116,10 +128,7 @@ export const locateManagedImage = async (
     cli.value.metadata.size === 0 ||
     !inFile(metadataOffset, cli.value.metadata.size)
   )
-    return {
-      state: "malformed",
-      reason: "The CLI metadata directory cannot be mapped",
-    };
+    return malformed("The CLI metadata directory cannot be mapped");
   const { rva, size } = cli.value.resources;
   if (rva === 0 && size === 0)
     return {
@@ -131,10 +140,7 @@ export const locateManagedImage = async (
     };
   const resourcesOffset = mapped(rva, size);
   if (resourcesOffset === undefined || !inFile(resourcesOffset, size))
-    return {
-      state: "malformed",
-      reason: "The CLI Resources directory cannot be mapped",
-    };
+    return malformed("The CLI Resources directory cannot be mapped");
   return {
     state: "located",
     location: {
