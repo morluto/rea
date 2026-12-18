@@ -499,16 +499,15 @@ export function matchRunToPullRequest({
   )
     return { kind: "ambiguous" };
   if (isSha(run.head_sha) && run.head_sha.toLowerCase() === pull.head.sha) {
-    if (association === "malformed_repository") return { kind: "ambiguous" };
+    if (association === "malformed_association") return { kind: "ambiguous" };
     return { kind: "match", basis: "event_unique_head_ref_and_repository_id" };
   }
   return { kind: "none" };
 }
 
 function matchExplicitPullAssociation(run, pull) {
-  const associations = Array.isArray(run.pull_requests)
-    ? run.pull_requests
-    : [];
+  const associations = run.pull_requests ?? [];
+  if (!Array.isArray(associations)) return "malformed_association";
   if (associations.length === 0) return "absent";
   const matchingNumber = associations.filter(
     (item) => item?.number === pull.number,
@@ -537,7 +536,7 @@ function matchExplicitPullAssociation(run, pull) {
     headRepositoryId === "malformed" || baseRepositoryId === "malformed";
   const sha = association.head?.sha;
   if (typeof sha !== "string")
-    return malformedRepository ? "malformed_repository" : "absent";
+    return malformedRepository ? "malformed_association" : "absent";
   if (!isSha(sha) || sha.toLowerCase() !== pull.head.sha) return "other";
   const runHeadRepositoryId = positiveInteger(run.head_repository?.id);
   if (headRepositoryId === null || runHeadRepositoryId === null)

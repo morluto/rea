@@ -1303,3 +1303,22 @@ it("keeps PR observations with unknown numbers separate", async () => {
     },
   ]);
 });
+
+it("does not confirm branch fallback from a malformed pull request collection", async () => {
+  for (const pull_requests of [{ number: 99 }, "invalid"]) {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      const latest = {
+        ...run({ run_attempt: 1, head_branch: "feature-62" }),
+        pull_requests,
+      };
+      return { total_count: 1, workflow_runs: [latest] };
+    });
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_identity_ambiguous",
+      runs: [{ id: 77, identityBasis: "ambiguous_head_identity" }],
+    });
+  }
+});
