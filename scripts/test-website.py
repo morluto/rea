@@ -1291,6 +1291,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('hreflang="zh-CN"', (site / "faq/index.html").read_text())
             self.assertIn("https://rea.tools/zh-CN/faq/", (site / "sitemap.xml").read_text())
 
+    def test_readiness_reuses_one_document_for_prose_attributes_and_figures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<p>Start here</p><img alt="Diagram" src="assets/figures/chart.svg">')
+            template = [polib.POEntry(msgctxt="figure:chart.svg", msgid="Step")]
+            with patch.object(website_i18n, "Document", wraps=Document) as parse:
+                keys = required_messages(root, page, template, runtime_labels=["Close"])
+            self.assertEqual(keys, {("page:index.html", "Start here"), ("page:index.html", "Diagram"),
+                                    ("figure:chart.svg", "Step"), ("runtime", "Close")})
+            self.assertEqual(parse.call_count, 1)
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
