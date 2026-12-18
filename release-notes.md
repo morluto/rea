@@ -1026,6 +1026,7 @@
 * **mcp:** speed up escaped reply metering ([#20248](https://github.com/morluto/rea/issues/20248)) ([b52a665](https://github.com/morluto/rea/commit/b52a665ee62d12be94657cf3a115ed23d69daf3a))
 * **mcp:** streamline complete Evidence resource reads ([#20104](https://github.com/morluto/rea/issues/20104)) ([15c2c59](https://github.com/morluto/rea/commit/15c2c59a1b8962828f5339c5767604a148292ba5))
 * **mcp:** suggest unresolved Unknown IDs without copying records ([#20517](https://github.com/morluto/rea/issues/20517)) ([36590b0](https://github.com/morluto/rea/commit/36590b0df6fff7fdae2467d178e50e44c54670ae))
+* **mcp:** use native string ordering for Evidence ID completions ([#20791](https://github.com/morluto/rea/issues/20791)) ([7db5342](https://github.com/morluto/rea/commit/7db53421b40d60af6b3e62c05a514bc9f7dfd0a0))
 * **n64:** normalize ROM byte order in owned buffers ([#20307](https://github.com/morluto/rea/issues/20307)) ([13453a5](https://github.com/morluto/rea/commit/13453a598c2011e3685b66ff812f0269bb36e4a0))
 * **native:** batch long ASCII spans in UTF-8 file scans ([#20453](https://github.com/morluto/rea/issues/20453)) ([b7a6305](https://github.com/morluto/rea/commit/b7a6305e6b6cedcb0f09d986a1f280e11a069f68))
 * **native:** batch reads outside selected byte windows ([#20132](https://github.com/morluto/rea/issues/20132)) ([1416050](https://github.com/morluto/rea/commit/1416050e6ae223ff6f85c91fefb33f26f71cc9eb))
