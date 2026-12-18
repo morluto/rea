@@ -37,10 +37,14 @@ export const detectAvrSlotLayout = (
     if (isAvrJmpPrefix(evenHw)) {
       return { slotBytes: 4, inspectedBytes: furthestByte };
     }
+    if (!isAvrRjmp(evenHw) && !isAvrReti(evenHw) && !isErasedHalfword(evenHw)) {
+      break;
+    }
     if (off + 4 <= scanLimit) {
       const oddHw = readUint16At(tableBytes, off + 2, true);
       furthestByte = Math.max(furthestByte, off + 4);
       if (!isErasedHalfword(oddHw)) {
+        if (off !== 0 || !(isAvrRjmp(oddHw) || isAvrReti(oddHw))) break;
         return { slotBytes: 2, inspectedBytes: furthestByte };
       }
     }
@@ -205,7 +209,7 @@ export const decodeAvrVectorSlots = (options: {
       }
     }
     anomalies.push(
-      "AVR vector slot width (2 vs 4 bytes) is ambiguous because observed bytes contain neither a 32-bit JMP nor a non-erased odd halfword; pass avr_slot_bytes (2 or 4) to decode interrupt vectors past RESET.",
+      "AVR vector slot width (2 vs 4 bytes) is ambiguous. No JMP or adjacent short vectors established the layout. Pass avr_slot_bytes (2 or 4) and max_entries from the device layout to decode interrupt vectors past RESET.",
     );
     const decodedSlotBytes = slots.length * 2;
     return {
