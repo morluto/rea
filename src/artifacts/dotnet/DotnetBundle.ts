@@ -129,16 +129,19 @@ export const readDotnetBundle = async (
   if (count < 0) fail(".NET bundle entry count is negative");
   const minimumEntry = majorVersion === 6 ? 26 : 18;
   const afterBundleId = (majorVersion >= 2 ? 40 : 0) + count * minimumEntry;
-  if (1 + afterBundleId > cursor.remainingBytes)
-    fail(".NET bundle entry count cannot fit in the manifest");
-  if (count > limits.entry_count)
+  if (count > limits.entry_count) {
+    if (1 + afterBundleId > cursor.remainingBytes)
+      fail(".NET bundle entry count cannot fit in the manifest");
     throw artifactReaderLimitFailure(
       "artifact_limits.dotnet_bundle.entry_count",
       limits.entry_count,
       "count",
       count,
     );
+  }
   await cursor.string(afterBundleId);
+  if (afterBundleId > cursor.remainingBytes)
+    fail(".NET bundle entry count cannot fit in the manifest");
   const manifestStart = BigInt(headerOffset);
   const configuration: { offset: number; size: number; type: number }[] = [];
   if (majorVersion >= 2) {
