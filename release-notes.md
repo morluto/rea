@@ -1897,6 +1897,7 @@
 * **comparison:** explain matching by name across files ([#20704](https://github.com/morluto/rea/issues/20704)) ([835c4f2](https://github.com/morluto/rea/commit/835c4f2c21d0ad6095c900928553000ddcccfb31))
 * **contracts:** state budgeted artifact detail delivery ([#21056](https://github.com/morluto/rea/issues/21056)) ([795731f](https://github.com/morluto/rea/commit/795731fef6fe52b5da061cc44f22c6bd53c65672))
 * correct which artifact format registrations are enforced ([#19021](https://github.com/morluto/rea/issues/19021)) ([790b1bb](https://github.com/morluto/rea/commit/790b1bb15ea75a23e0c143e4db31bf3878072f6d))
+* **delivery:** clarify paging and reruns for oversized results ([#21136](https://github.com/morluto/rea/issues/21136)) ([222004b](https://github.com/morluto/rea/commit/222004b56b8d4a3b84b06a30d912a36af9f47d2a))
 * **desktop:** list checkpoint changed files in the capture's rank order ([#20429](https://github.com/morluto/rea/issues/20429)) ([e314a3f](https://github.com/morluto/rea/commit/e314a3fb82bcd076c7e6c11e31757fbbef26bf15))
 * **desktop:** state that type_secret takes no screenshot ([#20428](https://github.com/morluto/rea/issues/20428)) ([8fd78c0](https://github.com/morluto/rea/commit/8fd78c01a538b385d44d45a41bdf42ec3181da90))
 * **devicetree:** state budgeted delivery for omitted detail ([#21119](https://github.com/morluto/rea/issues/21119)) ([c9a40e3](https://github.com/morluto/rea/commit/c9a40e36165a0819eb21915bc868c7d61656acf7))
