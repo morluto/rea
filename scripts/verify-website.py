@@ -17,7 +17,14 @@ import yaml
 from website_references import html_named_anchors, render_markdown
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
-from website_references import markdown_references, parse_markdown, reference_attributes, split_reference, srcset_references
+from website_references import (
+    markdown_references,
+    parse_markdown,
+    reference_attributes,
+    refresh_references,
+    split_reference,
+    srcset_references,
+)
 
 LEGACY_ORIGIN = "morluto.github.io"
 RAW_REPOSITORY_ROUTES = {
@@ -217,6 +224,7 @@ class HtmlReferences(PageMetadata):
             if reference is not None:
                 self.references.append(reference)
         self.references.extend(srcset_references(tag, attributes.get("srcset")))
+        self.references.extend(refresh_references(tag, attrs))
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
 

@@ -81,6 +81,33 @@ def srcset_references(tag, value):
         yield reference
 
 
+def refresh_references(tag, attrs):
+    """Yield the URL carried by an HTML meta refresh directive."""
+    if tag != "meta":
+        return
+    attributes = dict(attrs)
+    if (attributes.get("http-equiv") or "").strip().lower() != "refresh":
+        return
+    content = attributes.get("content") or ""
+    delay, separator, target = content.partition(";")
+    delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
+    if not separator or not re.fullmatch(delay_pattern, delay):
+        return
+    match = re.match(r"\s*url\s*=\s*", target, re.IGNORECASE)
+    if match is None:
+        return
+    value = target[match.end():].lstrip(" \t\n\f\r")
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        if end == -1:
+            return
+        value = value[1:end]
+    else:
+        value = value.split(maxsplit=1)[0] if value else ""
+    if value:
+        yield value
+
+
 class _ReferenceParser(HeadTitleParser):
     def __init__(self):
         super().__init__()
@@ -96,6 +123,7 @@ class _ReferenceParser(HeadTitleParser):
                 reference for key, value in attrs if key == "srcset"
                 for reference in srcset_references(tag, value)
             )
+            self.references.extend(refresh_references(tag, attrs))
 
 
 def html_references(source):
