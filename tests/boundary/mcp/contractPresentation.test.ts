@@ -70,7 +70,6 @@ it("preserves advertised schemas and handler meaning when presentation order cha
   const { tools } = await ordinary.client
     .listTools()
     .finally(() => ordinary.close());
-  // Compare the JSON catalog that the child process emits.
   const expected = resultSchema.shape.catalog.parse(
     JSON.parse(JSON.stringify(tools)),
   );
