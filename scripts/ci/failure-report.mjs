@@ -413,7 +413,7 @@ export function createGitHubApi({
     return pending;
   };
   return {
-    async listRecentFailures(repository, createdAfter) {
+    async listRecentFailures(repository, createdAfter, defaultBranch) {
       validateRepository(repository);
       const cutoff = parseGitHubTimestamp(createdAfter);
       if (!Number.isFinite(cutoff))
@@ -423,10 +423,12 @@ export function createGitHubApi({
       const errors = [];
       let truncated = false;
       const filter = encodeURIComponent(`>=${new Date(cutoff).toISOString()}`);
-      for (const conclusion of ["failure", "timed_out"]) {
+      const overflow = new Set();
+      const readPage = async (conclusion, branch) => {
+        const scope = branch ? `&branch=${encodeURIComponent(branch)}` : "";
         try {
           const page = await request(
-            `repos/${repository}/actions/workflows/ci.yml/runs?status=${conclusion}&created=${filter}&exclude_pull_requests=true&per_page=100&page=1`,
+            `repos/${repository}/actions/workflows/ci.yml/runs?status=${conclusion}&created=${filter}&exclude_pull_requests=true&per_page=100&page=1${scope}`,
           );
           if (!Array.isArray(page.workflow_runs))
             throw new Error("failure_listing_malformed");
@@ -435,6 +437,12 @@ export function createGitHubApi({
             page.total_count !== page.workflow_runs.length
           )
             truncated = true;
+          if (
+            !branch &&
+            page.workflow_runs.length === 100 &&
+            page.total_count > 100
+          )
+            overflow.add(conclusion);
           for (const raw of page.workflow_runs.slice(0, 100)) {
             if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
               truncated = true;
@@ -453,12 +461,17 @@ export function createGitHubApi({
               truncated = true;
               continue;
             }
+            const onDefaultBranch =
+              defaultBranch &&
+              isEligibleMainRun(run, defaultBranch, repository);
+            if (branch && !onDefaultBranch) continue;
             const key = `${run.id}:${run.run_attempt}`;
             if (indexed.has(key)) {
               truncated = true;
               continue;
             }
             indexed.add(key);
+            if (onDefaultBranch && !branch) overflow.delete(conclusion);
             runs.push({
               id: run.id,
               runAttempt: Number(run.run_attempt),
@@ -475,6 +488,12 @@ export function createGitHubApi({
           errors.push({ conclusion, reason: errorCode(error) });
           truncated = true;
         }
+      };
+      for (const conclusion of ["failure", "timed_out"])
+        await readPage(conclusion);
+      if (defaultBranch && runs.some((run) => run.event === "pull_request")) {
+        for (const conclusion of overflow)
+          await readPage(conclusion, defaultBranch);
       }
       return { runs, truncated, errors };
     },
@@ -694,7 +713,7 @@ async function main() {
   const failureIndex =
     typeof createdAfter === "string" &&
     Number.isFinite(Date.parse(createdAfter))
-      ? await api.listRecentFailures(repository, createdAfter)
+      ? await api.listRecentFailures(repository, createdAfter, defaultBranch)
       : undefined;
   await reportCiFailures({
     repository,
