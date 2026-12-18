@@ -328,6 +328,20 @@ function* readPeImageRecords(
     sectionCount: count,
     optionalHeaderSize: optionalSize,
   } = coff.value;
+  const availableOptionalBytes = Math.max(0, fileSize - optional);
+  if (availableOptionalBytes < optionalSize)
+    throw new BinaryFormatFailure(
+      "truncated",
+      `PE optional header is truncated: ${String(availableOptionalBytes)} bytes available, ${String(optionalSize)} required`,
+      {
+        offset: optional,
+        field: "pe.optional-header",
+        extent: {
+          availableBytes: availableOptionalBytes,
+          requiredBytes: optionalSize,
+        },
+      },
+    );
   const optionalRange = peOptionalHeaderRange(fileSize, optional, optionalSize);
   requireBinaryTableBudget(
     BigInt(optionalRange.size),
