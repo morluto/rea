@@ -21,10 +21,14 @@ Evidence subject to the transport limit.
 A report above the budget can return a summary when the summary fits and can
 be retained. It keeps identity, engine, target platform, entry points, signature
 presence, coverage, and counts of activation events, commands, contents,
-interesting members and limitations. Follow `delivery.next` to page the
-complete report. If the summary is withheld, the CLI prints the delivery facts
-and MCP returns `resource_constraint` with the paging call at
-`details.reported_limits.agent_budget.next`.
+interesting members and limitations. If the summary is withheld, the CLI
+prints the delivery facts and MCP returns `resource_constraint` with the
+paging call at `details.reported_limits.agent_budget.next`.
+
+Follow `delivery.next` when present to page the retained report. If the CLI
+returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
+rerun and save the report, or `delivery.rerun.complete` to rerun and print it
+inline.
 
 Use `--detail complete` on the CLI or `detail: "complete"` on MCP to request
 the full report inline even above the budget. The MCP transport limit still
