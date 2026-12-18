@@ -66,6 +66,46 @@ class WebsitePageTextChecks(unittest.TestCase):
         ])
 
 
+class WebsiteSrcsetChecks(unittest.TestCase):
+    def test_missing_image_candidates_in_srcset_are_local_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1>'
+                '<img src="present.png" srcset="present.png 1x, missing.png 2x">'
+                '<source srcset="wide.png 480w, missing-wide.png 960w">'
+                '<img srcset="data:image/png;base64,AAAA 1x">'
+                '<template><img srcset="inert.png 1x"></template>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            (site / "present.png").touch()
+            (site / "wide.png").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+            errors = [error for error in errors if error.startswith("index.html:")]
+        self.assertEqual(references, 5)
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing.png",
+            "index.html: missing local target: missing-wide.png",
+        ])
+
+    def test_markdown_srcset_candidates_are_repository_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/present.png").touch()
+            (root / "website/guide.md").write_text(
+                '<img srcset="present.png 1x, missing.png 2x">\n',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/guide.md: missing repository target: missing.png",
+        ])
+
+
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
