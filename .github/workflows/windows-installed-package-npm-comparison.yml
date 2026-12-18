@@ -1,0 +1,86 @@
+name: Installed Windows package npm comparison
+on:
+  push:
+    branches: [ci/windows-installed-package-npm-comparison]
+    paths: [.github/workflows/windows-installed-package-npm-comparison.yml]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/windows-cross-compiler
+      - run: npm run build:windows-native
+      - run: npm run verify:windows-native:artifact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-native-controls
+          path: native/windows/build/
+          retention-days: 1
+
+  package:
+    needs: native
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: [current, shared, prefer-offline]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - id: npm-cache
+        uses: ./.github/actions/npm-cache
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-native-controls
+          path: native/windows/build/
+      - run: npm run verify:windows-native:artifact
+      - run: npm run build:cached
+      - name: Verify installed package with npm timing
+        env:
+          CACHE_VARIANT: ${{ matrix.cache }}
+          RESTORED_NPM_CACHE: ${{ steps.npm-cache.outputs.path }}
+        run: |
+          $env:npm_config_timing = 'true'
+          $env:npm_config_logs_dir = Join-Path $env:RUNNER_TEMP 'rea-package-npm-timings'
+          $env:npm_config_logs_max = '100'
+          if ($env:CACHE_VARIANT -ne 'current') {
+            if (-not (Test-Path -LiteralPath $env:RESTORED_NPM_CACHE -PathType Container)) {
+              throw 'Expected npm downloads cache after npm ci'
+            }
+            $env:npm_config_cache = $env:RESTORED_NPM_CACHE
+          }
+          if ($env:CACHE_VARIANT -eq 'prefer-offline') {
+            $env:npm_config_prefer_offline = 'true'
+          }
+          node scripts/verify-windows-package.mjs
+          $verifyStatus = $LASTEXITCODE
+          Get-ChildItem -LiteralPath $env:npm_config_logs_dir -Filter '*timing.json' -File |
+            Sort-Object Name | ForEach-Object {
+              $record = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json -AsHashtable
+              if ($record.metadata.command -contains 'install') {
+                $summary = [ordered]@{
+                  global_install = ($record.metadata.command -contains '--global')
+                  npm_version = $record.metadata.version
+                  slowest = @($record.timers.GetEnumerator() | Sort-Object Value -Descending |
+                    Select-Object -First 16 | ForEach-Object { @{ stage = $_.Key; elapsed_ms = $_.Value } })
+                }
+                [Console]::WriteLine((ConvertTo-Json -InputObject $summary -Depth 5 -Compress))
+              }
+            }
+          exit $verifyStatus
