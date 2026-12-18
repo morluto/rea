@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import canonicalize from "canonicalize";
 
 import {
@@ -41,6 +41,36 @@ it.each([
   "a".repeat(64) + "\ud800",
 ])("matches native JSON string size for %j", (value) => {
   expect(jsonStringCodeUnits(value)).toBe(JSON.stringify(value).length);
+});
+
+it("sizes scalar code units without running the streaming encoder", () => {
+  const stackAt = vi.spyOn(Array.prototype, "at");
+  const values = [null, true, -0, 1e21, "é😀\n", "x".repeat(8192)];
+  let units: number[];
+  let stackReads: number;
+  try {
+    units = values.map((value) => jsonTextCodeUnits(value));
+    stackReads = stackAt.mock.calls.length;
+  } finally {
+    stackAt.mockRestore();
+  }
+  expect(stackReads).toBe(0);
+  expect(units).toEqual(values.map((value) => JSON.stringify(value).length));
+});
+
+it("keeps streamed code-unit sizes for containers and long strings", () => {
+  const stackAt = vi.spyOn(Array.prototype, "at");
+  const values = [{ text: "雪".repeat(20_000) }, ["a", 1], "x".repeat(8193)];
+  let units: number[];
+  let stackReads: number;
+  try {
+    units = values.map((value) => jsonTextCodeUnits(value));
+    stackReads = stackAt.mock.calls.length;
+  } finally {
+    stackAt.mockRestore();
+  }
+  expect(stackReads).toBeGreaterThan(0);
+  expect(units).toEqual(values.map((value) => JSON.stringify(value).length));
 });
 
 describe("streamed JSON representation", () => {
