@@ -71,4 +71,10 @@ jobs:
           echo "REA_TEST_JVM_CLASSES=$root" >> "$GITHUB_ENV"
       - run: npm ci
       - name: Verify compiled class identity through CLI and MCP
+        if: runner.os != 'Windows'
         run: npm run test:focused -- tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - name: Verify compiled class identity on isolated Windows runner
+        if: runner.os == 'Windows'
+        run: |
+          npm run compile
+          node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmAdmissionIdentity.test.ts
