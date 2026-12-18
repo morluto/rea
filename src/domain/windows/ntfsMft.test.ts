@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   createMftDecoder,
   hasMftFileRecordHeader,
@@ -508,13 +509,29 @@ describe("MFT record slots", () => {
 });
 
 describe("parseMftIndex refusals and limits", () => {
-  it("refuses a file shorter than one record header", () => {
-    const parsed = parseMftIndex(new Uint8Array(32));
+  it("reports a FILE-signed file shorter than one record header as truncated", () => {
+    const parsed = parseMftIndex(
+      Buffer.concat([Buffer.from("FILE", "latin1"), Buffer.alloc(28)]),
+    );
     expect(parsed.ok).toBe(false);
     if (parsed.ok) return;
-    expect(parsed.error.message).toMatch(
-      /shorter than one 42-byte record header/u,
-    );
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      message: "file is 32 bytes, shorter than one 42-byte record header",
+      extent: { availableBytes: 32, requiredBytes: 42 },
+    });
+  });
+
+  it("recognizes a truncated FILE-signed stream as ntfs-mft", () => {
+    const bytes = Buffer.concat([Buffer.from("FILE"), Buffer.alloc(28)]);
+    expect(hasMftFileRecordHeader(bytes)).toBe(true);
+    expect(
+      recognizeArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
   });
 
   it("refuses bytes that do not start with the FILE signature", () => {
