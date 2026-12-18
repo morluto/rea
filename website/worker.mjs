@@ -6,12 +6,29 @@ function mediaType(response) {
     .toLowerCase();
 }
 
+function splitOutsideQuotes(value, separator) {
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (quoted && char === "\\") {
+      index += 1;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (char === separator && !quoted) {
+      parts.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
 function prefersMarkdown(accept) {
-  const ranges = (accept ?? "")
-    .toLowerCase()
-    .split(",")
-    .map((range) => {
-      const [type, ...parameters] = range.trim().split(";");
+  const ranges = splitOutsideQuotes((accept ?? "").toLowerCase(), ",").map(
+    (range) => {
+      const [type, ...parameters] = splitOutsideQuotes(range.trim(), ";");
       const quality = parameters
         .map((value) => value.trim())
         .find((value) => value.startsWith("q="));
@@ -20,7 +37,8 @@ function prefersMarkdown(accept) {
         type: type.trim(),
         q: q >= 0 && q <= 1 ? q : 0,
       };
-    });
+    },
+  );
   const quality = (types) => {
     for (const match of types) {
       const matches = ranges.filter((range) => range.type === match);

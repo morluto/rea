@@ -258,3 +258,26 @@ await test("a Markdown preference keeps validators on responses without a Markdo
   assert.equal(fresh.status, 200);
   assert.equal(await fresh.text(), "<h1>Guide</h1>");
 });
+
+await test("quoted Accept parameters do not split media ranges", async () => {
+  for (const [accept, markdown] of [
+    ['text/html; note="a,b"; q=0.1, text/markdown; q=0.5', true],
+    ['text/markdown; note="a,b"; q=0.1, text/html; q=0.5', false],
+    ['text/html; note="a;q=0.9"; q=0.6, text/markdown; q=0.5', false],
+    ['text/html; note="a\\"b,c"; q=0.1, text/markdown; q=0.5', true],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(
+      response.headers.get("Content-Type"),
+      markdown ? "text/markdown; charset=utf-8" : "text/html",
+      accept,
+    );
+    assert.equal(
+      await response.text(),
+      markdown ? "# Guide" : "<h1>Guide</h1>",
+      accept,
+    );
+  }
+});
