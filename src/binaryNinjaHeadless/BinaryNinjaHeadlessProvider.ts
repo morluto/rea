@@ -17,7 +17,7 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
   analysisProfilesEqual,
   createAnalysisProfile,
@@ -55,7 +55,7 @@ const SUPPORTED_ARCHITECTURES: ReadonlySet<string> = new Set([
 export interface BinaryNinjaHeadlessProviderOptions {
   readonly logger?: Logger | undefined;
 
-  readonly platform?: NodeJS.Platform | undefined;
+  readonly platform: NodeJS.Platform;
   readonly installationHost?: BinaryNinjaHeadlessInstallationHost | undefined;
   readonly launcher?: BinaryNinjaHeadlessLauncher | undefined;
   readonly bridgeScriptPath?: string | undefined;
@@ -74,9 +74,9 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
   constructor(
     private readonly config: AppConfig,
     environment: Readonly<NodeJS.ProcessEnv>,
-    private readonly options: BinaryNinjaHeadlessProviderOptions = {},
+    private readonly options: BinaryNinjaHeadlessProviderOptions,
   ) {
-    this.#platform = options.platform ?? process.platform;
+    this.#platform = options.platform;
     this.#environment = snapshotEnvironment(environment, this.#platform);
     this.#installationHost =
       options.installationHost ??
@@ -175,11 +175,7 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
     options?: AnalysisProfileResolutionOptions,
   ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
     if (options?.signal?.aborted === true)
-      return err(
-        new AnalysisCancelledError("open_binary", {
-          cause: options.signal.reason,
-        }),
-      );
+      return err(cancelledBy("open_binary", options.signal));
     const installation = this.#inspectInstallation();
     if (installation.status !== "available")
       return err(
@@ -263,6 +259,9 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
       profile,
       installation,
       bridgeScriptPath: this.#bridgeScriptPath,
+      get maxReplyBytes() {
+        return config.binaryNinjaMaxReplyBytes;
+      },
       get startupTimeoutMs() {
         return config.binaryNinjaStartupTimeoutMs;
       },

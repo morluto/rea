@@ -32,6 +32,7 @@ export interface AppConfig {
   readonly binaryNinjaInstallDir?: string;
   readonly binaryNinjaPythonPath?: string;
   readonly binaryNinjaStartupTimeoutMs: number;
+  readonly binaryNinjaMaxReplyBytes: number;
   readonly ghidraInstallDir: string | undefined;
   readonly ghidraJavaHome: string | undefined;
   readonly ghidraStartupTimeoutMs: number;

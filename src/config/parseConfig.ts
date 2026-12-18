@@ -12,6 +12,7 @@ import { parseEnvironment } from "./environment.js";
 import { providerStartupTimeoutSchema } from "./providerStartupTimeout.js";
 import {
   DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+  DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_CALLER_SCAN_BUDGET_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
@@ -157,6 +158,9 @@ export const parseConfig = (
     ...(env.REA_BINARY_NINJA_PYTHON === undefined
       ? {}
       : { binaryNinjaPythonPath: env.REA_BINARY_NINJA_PYTHON }),
+    binaryNinjaMaxReplyBytes:
+      admitted("binary-ninja-headless.max_reply_bytes") ??
+      DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES,
     binaryNinjaStartupTimeoutMs:
       binaryNinjaStartup ?? DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
     ...(env.REA_IDA_MCP_CONFIG === undefined

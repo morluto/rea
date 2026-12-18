@@ -1,6 +1,8 @@
+import { errorMessage } from "../kernel/errorMessage.js";
 import { randomUUID } from "node:crypto";
 
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
+import { DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES } from "../domain/analysisResourceLimits.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   Utf8NdjsonLineBuffer,
@@ -24,7 +26,6 @@ export type BinaryNinjaHeadlessLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-const DEFAULT_MAX_REPLY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_DIAGNOSTIC_BYTES = 64 * 1024;
 
 export class BinaryNinjaBridgeRequestError extends Error {
@@ -72,7 +73,7 @@ export interface BinaryNinjaHeadlessBridgeProcessOptions {
   readonly hostEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly platform?: NodeJS.Platform | undefined;
   readonly runId?: string | undefined;
-  readonly maxReplyBytes?: number | undefined;
+  readonly readMaxReplyBytes: () => number | undefined;
   readonly maxDiagnosticBytes?: number | undefined;
   readonly launcher?: BinaryNinjaHeadlessLauncher | undefined;
   readonly onDiagnostic?:
@@ -83,9 +84,8 @@ export interface BinaryNinjaHeadlessBridgeProcessOptions {
 export class BinaryNinjaHeadlessBridgeProcess {
   readonly runId: string;
   readonly #options: BinaryNinjaHeadlessBridgeProcessOptions;
-  readonly #lines = new Utf8NdjsonLineBuffer(
-    () => this.#options.maxReplyBytes ?? DEFAULT_MAX_REPLY_BYTES,
-  );
+  #replyBytes = DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES;
+  readonly #lines = new Utf8NdjsonLineBuffer(() => this.#replyBytes);
   readonly #pending = new Map<number, PendingRequest>();
   #nextId = 1;
   #spawned: SpawnedOwnedProviderProcess | undefined;
@@ -117,6 +117,8 @@ export class BinaryNinjaHeadlessBridgeProcess {
     if (this.#spawned !== undefined)
       throw new Error("Binary Ninja bridge cannot be started twice");
     signal?.throwIfAborted();
+    this.#replyBytes =
+      this.#options.readMaxReplyBytes() ?? DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES;
     let spawned: SpawnedOwnedProviderProcess;
     try {
       spawned = await (this.#options.launcher ?? spawnOwnedProviderProcess)({
@@ -135,7 +137,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
       if (signal?.aborted === true) throw signal.reason;
       throw new BinaryNinjaBridgeProcessError(
         "spawn",
-        `Binary Ninja bridge interpreter could not be started: ${cause instanceof Error ? cause.message : String(cause)}`,
+        `Binary Ninja bridge interpreter could not be started: ${errorMessage(cause)}`,
         undefined,
         undefined,
         { cause },
@@ -236,6 +238,10 @@ export class BinaryNinjaHeadlessBridgeProcess {
         ),
       );
     if (signal?.aborted === true) return Promise.reject(signal.reason);
+    if (op !== "close")
+      this.#replyBytes =
+        this.#options.readMaxReplyBytes() ??
+        DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES;
     const id = this.#nextId++;
     return new Promise<JsonValue>((resolve, reject) => {
       const onAbort = (): void => {
@@ -255,18 +261,21 @@ export class BinaryNinjaHeadlessBridgeProcess {
         },
       });
       signal?.addEventListener("abort", onAbort, { once: true });
-      input.write(`${JSON.stringify({ id, op, params })}\n`, (cause) => {
-        if (cause === null || cause === undefined) return;
-        this.#fail(
-          new BinaryNinjaBridgeProcessError(
-            "transport",
-            `Binary Ninja bridge stdin write failed: ${cause.message}`,
-            undefined,
-            this.diagnostics(),
-            { cause },
-          ),
-        );
-      });
+      input.write(
+        `${JSON.stringify({ id, op, params, max_reply_bytes: this.#replyBytes })}\n`,
+        (cause) => {
+          if (cause === null || cause === undefined) return;
+          this.#fail(
+            new BinaryNinjaBridgeProcessError(
+              "transport",
+              `Binary Ninja bridge stdin write failed: ${cause.message}`,
+              undefined,
+              this.diagnostics(),
+              { cause },
+            ),
+          );
+        },
+      );
     });
   }
 
@@ -350,7 +359,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
           ? cause
           : new BinaryNinjaBridgeProcessError(
               "protocol",
-              `Binary Ninja bridge wrote an invalid protocol line: ${cause instanceof Error ? cause.message : String(cause)}`,
+              `Binary Ninja bridge wrote an invalid protocol line: ${errorMessage(cause)}`,
               undefined,
               this.diagnostics(),
               { cause },
@@ -383,7 +392,26 @@ export class BinaryNinjaHeadlessBridgeProcess {
       );
     this.#pending.delete(frame.id as number);
     if (frame.ok) pending.resolve(frame.result);
-    else
+    else if (frame.error.code === "reply_limit") {
+      const minimum = frame.error.details?.bytes_at_least;
+      if (
+        typeof minimum !== "number" ||
+        !Number.isSafeInteger(minimum) ||
+        minimum <= this.#replyBytes ||
+        frame.error.details?.maximum_bytes !== this.#replyBytes
+      ) {
+        pending.reject(
+          new BinaryNinjaBridgeProcessError(
+            "protocol",
+            "Inconsistent producer reply limit",
+            undefined,
+            this.diagnostics(),
+          ),
+        );
+        return;
+      }
+      pending.reject(new Utf8NdjsonOversizeError(this.#replyBytes, minimum));
+    } else
       pending.reject(
         new BinaryNinjaBridgeRequestError(
           pending.op,

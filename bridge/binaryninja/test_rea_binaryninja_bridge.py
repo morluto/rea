@@ -3,7 +3,6 @@ import importlib.util
 import io
 import json
 import os
-import sys
 import types
 import unittest
 
@@ -250,7 +249,8 @@ class Writer:
 def run(requests, view_factory=lambda path: FakeView()):
     bn = make_fake_binaryninja(view_factory)
     writer = Writer()
-    stdin = io.StringIO("".join(json.dumps(r) + "\n" for r in requests))
+    lines = ({"max_reply_bytes": 1024 * 1024, **r} if isinstance(r, dict) else r for r in requests)
+    stdin = io.StringIO("".join(json.dumps(r) + "\n" for r in lines))
     code = bridge.serve(bn, "/opt/bn/python", stdin, writer)
     return code, writer.frames, bn
 
@@ -272,6 +272,64 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(failure.exception.code, "invalid_address")
         with self.assertRaises(bridge.BridgeError):
             bridge.parse_address(31)
+
+
+class ReplyBudgetTest(unittest.TestCase):
+    def test_exact_ascii_json_size_and_envelope_expansion(self):
+        for value in ([], {}, 0, None, True, {"field": ["a", "é", "👋", "\n", "\\", '"', "x" * 4097]}):
+            frame = {"ok": True, "id": 1, "result": value}
+            encoded = json.dumps(frame, ensure_ascii=True, separators=(",", ":"))
+            writer = Writer()
+            bridge.send_reply(writer, frame, len(encoded))
+            self.assertEqual(writer.frames, [frame])
+            bridge.send_reply(writer, frame, len(encoded) - 1)
+            self.assertEqual(writer.frames[1]["error"]["code"], "reply_limit")
+            self.assertGreaterEqual(writer.frames[1]["error"]["details"]["bytes_at_least"], len(encoded))
+
+    def test_collection_stops_before_materializing_every_function_and_allows_retry(self):
+        class Inventory:
+            fetched = 0
+
+            def __len__(self):
+                return 50000
+
+            def __iter__(self):
+                for i in range(len(self)):
+                    self.fetched += 1
+                    if self.fetched > 15:
+                        raise AssertionError("enumerated past the byte limit")
+                    yield Function(i, "function", [(i, i + 1)])
+
+        view = FakeView()
+        view.functions = Inventory()
+        _, frames, _ = run(
+            [OPEN, {"op": "functions", "id": 2, "max_reply_bytes": 1024},
+             {"op": "health", "id": 3}, {"op": "close", "id": 4}],
+            lambda _: view,
+        )
+        self.assertEqual(frames[2]["error"]["code"], "reply_limit")
+        self.assertNotIn("result", frames[2])
+        self.assertLess(view.functions.fetched, 15)
+        self.assertTrue(frames[3]["result"]["open"])
+        self.assertTrue(view.closed)
+
+    def test_unicode_string_limit_is_per_request_and_precedes_partial_output(self):
+        view = FakeView()
+        view.strings = [StringRef(0x3000, "👋" * 500)]
+        _, frames, _ = run(
+            [OPEN, {"op": "strings", "id": 2, "max_reply_bytes": 1024},
+             {"op": "strings", "id": 3, "max_reply_bytes": 8192}],
+            lambda _: view,
+        )
+        self.assertEqual(frames[2]["error"]["details"]["maximum_bytes"], 1024)
+        self.assertEqual(frames[3]["result"][0]["value"], view.strings[0].value)
+
+    def test_oversize_request_drain_does_not_execute_a_suffix(self):
+        writer = Writer()
+        stream = io.StringIO("x" * (bridge.MAX_REQUEST_BYTES + 16) + json.dumps(OPEN) + "\n")
+        bridge.serve(make_fake_binaryninja(lambda path: FakeView()), "/opt/bn/python", stream, writer)
+        self.assertEqual(len(writer.frames), 2)
+        self.assertEqual(writer.frames[1]["error"]["code"], "invalid_request")
 
 
 class ServeTest(unittest.TestCase):

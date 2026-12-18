@@ -39,7 +39,6 @@ FUNCTION_FACETS = (
 
 
 class BridgeError(Exception):
-
     def __init__(self, code: str, message: str, details: Optional[Dict[str, Any]] = None):
         super().__init__(message)
         self.code = code
@@ -72,8 +71,44 @@ def merge_ranges(ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
     return merged
 
 
-class ProtocolWriter:
+class ReplyBudget:
+    def __init__(self, maximum: int):
+        self.maximum = maximum
+        self.remaining = maximum
 
+    def charge(self, size: int) -> None:
+        if size > self.remaining:
+            raise BridgeError(
+                "reply_limit",
+                "Binary Ninja reply exceeds the selected byte budget",
+                {"maximum_bytes": self.maximum, "bytes_at_least": self.maximum - self.remaining + size},
+            )
+        self.remaining -= size
+
+    def take(self, value: Any) -> None:
+        if isinstance(value, str):
+            self.charge(2 + len(value))
+            for start in range(0, len(value), 4096):
+                part = value[start:start + 4096]
+                self.charge(len(json.encoder.encode_basestring_ascii(part)) - 2 - len(part))
+        elif isinstance(value, dict):
+            self.charge(2 + max(0, 2 * len(value) - 1))
+            for key, item in value.items():
+                self.take(key)
+                self.take(item)
+        elif isinstance(value, (list, tuple)):
+            self.charge(2 + max(0, len(value) - 1))
+            for item in value:
+                self.take(item)
+        else:
+            self.charge(len(json.dumps(value, allow_nan=False)))
+
+    def append(self, rows: List[Any], item: Any) -> None:
+        self.take(item)
+        rows.append(item)
+
+
+class ProtocolWriter:
     def __init__(self) -> None:
         self._stream = os.fdopen(
             os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n"
@@ -81,19 +116,30 @@ class ProtocolWriter:
         sys.stdout = sys.stderr
 
     def send(self, frame: Dict[str, Any]) -> None:
-        self._stream.write(json.dumps(frame, ensure_ascii=True, separators=(",", ":")))
+        json.dump(frame, self._stream, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
         self._stream.write("\n")
         self._stream.flush()
 
 
-class Session:
+def send_reply(writer: ProtocolWriter, frame: Dict[str, Any], maximum: int) -> None:
+    try:
+        ReplyBudget(maximum).take(frame)
+    except BridgeError as failure:
+        frame = {
+            "id": frame["id"],
+            "ok": False,
+            "error": {"code": failure.code, "message": str(failure), "details": failure.details},
+        }
+    writer.send(frame)
 
+
+class Session:
     def __init__(self, bn: Any) -> None:
         self.bn = bn
+        self.budget = ReplyBudget(0)
         self.view: Any = None
         self.path: Optional[str] = None
         self.opened_at: Optional[float] = None
-
 
     def open(self, params: Dict[str, Any]) -> Dict[str, Any]:
         if self.view is not None:
@@ -183,7 +229,6 @@ class Session:
             raise BridgeError("not_open", "No BinaryView is open; send open first")
         return self.view
 
-
     def overview(self) -> Dict[str, Any]:
         view = self.require_view()
         info = view.analysis_info
@@ -222,8 +267,9 @@ class Session:
     def functions(self) -> List[Dict[str, Any]]:
         view = self.require_view()
         items = []
-        for function in sorted(view.functions, key=lambda f: f.start):
-            items.append(self._identity(function))
+        for function in view.functions:
+            self.budget.append(items, self._identity(function))
+        items.sort(key=lambda item: int(item["address"], 16))
         return items
 
     def strings(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -234,36 +280,8 @@ class Session:
         for string in view.strings:
             if selected is not None and string.start != selected:
                 continue
-            items.append(self._string(string))
+            self.budget.append(items, self._string(string))
         items.sort(key=lambda item: int(item["address"], 16))
-        return items
-
-    def segments(self) -> List[Dict[str, Any]]:
-        view = self.require_view()
-        sections = sorted(view.sections.values(), key=lambda s: (s.start, s.end))
-        items = []
-        for segment in sorted(view.segments, key=lambda s: s.start):
-            contained = [
-                {
-                    "name": section.name,
-                    "start": hex_address(section.start),
-                    "end": hex_address(section.end),
-                    "semantics": _enum_name(section.semantics),
-                }
-                for section in sections
-                if section.start >= segment.start and section.start < segment.end
-            ]
-            items.append(
-                {
-                    "start": hex_address(segment.start),
-                    "end": hex_address(segment.end),
-                    "readable": bool(segment.readable),
-                    "writable": bool(segment.writable),
-                    "executable": bool(segment.executable),
-                    "data_length": segment.data_length,
-                    "sections": contained,
-                }
-            )
         return items
 
     def xrefs(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -271,7 +289,7 @@ class Session:
         address = parse_address(params.get("address"))
         code = []
         for reference in view.get_code_refs(address):
-            code.append(
+            self.budget.append(code,
                 {
                     "address": hex_address(reference.address),
                     "function": None
@@ -279,7 +297,9 @@ class Session:
                     else hex_address(reference.function.start),
                 }
             )
-        data = [hex_address(source) for source in view.get_data_refs(address)]
+        data = []
+        for source in view.get_data_refs(address):
+            self.budget.append(data, hex_address(source))
         code.sort(key=lambda item: int(item["address"], 16))
         data.sort(key=lambda item: int(item, 16))
         return {"address": hex_address(address), "code": code, "data": data}
@@ -287,16 +307,17 @@ class Session:
     def containing(self, params: Dict[str, Any]) -> Dict[str, Any]:
         view = self.require_view()
         address = parse_address(params.get("address"))
-        functions = sorted(view.get_functions_containing(address), key=lambda f: f.start)
+        functions = []
+        for function in view.get_functions_containing(address):
+            self.budget.append(functions, self._identity(function))
+        functions.sort(key=lambda f: int(f["address"], 16))
         return {
             "address": hex_address(address),
             "in_segment": view.get_segment_at(address) is not None,
-            "functions": [self._identity(function) for function in functions],
+            "functions": functions,
         }
 
-
     def function(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        view = self.require_view()
         function = self._resolve(params.get("procedure"))
         facets = params.get("facets", [])
         if not isinstance(facets, list) or any(f not in FUNCTION_FACETS for f in facets):
@@ -306,6 +327,7 @@ class Session:
             )
         wanted = set(facets)
         result: Dict[str, Any] = {"procedure": self._identity(function)}
+        self.budget.take(result["procedure"])
         if "pseudocode" in wanted:
             lines, header = self._pseudocode(function)
             result["signature"] = header
@@ -445,7 +467,7 @@ class Session:
             text = str(line)
             if _enum_name(line.type) == "FunctionHeaderLineType" and header is None:
                 header = text.strip()
-            lines.append(text.rstrip())
+            self.budget.append(lines, text.rstrip())
         while lines and lines[0] == "":
             lines.pop(0)
         while lines and lines[-1] == "":
@@ -455,7 +477,7 @@ class Session:
     def _assembly(self, function: Any) -> List[Dict[str, Any]]:
         instructions = []
         for tokens, address in function.instructions:
-            instructions.append(
+            self.budget.append(instructions,
                 {
                     "address": hex_address(address),
                     "text": "".join(str(token) for token in tokens).rstrip(),
@@ -470,10 +492,11 @@ class Session:
             caller = site.function
             if caller is None:
                 continue
-            entry = callers.setdefault(
-                caller.start, {"procedure": self._identity(caller), "sites": []}
-            )
-            entry["sites"].append(hex_address(site.address))
+            if caller.start not in callers:
+                identity = self._identity(caller)
+                self.budget.take(identity)
+                callers[caller.start] = {"procedure": identity, "sites": []}
+            self.budget.append(callers[caller.start]["sites"], hex_address(site.address))
         return [callers[start] for start in sorted(callers)]
 
     def _callees(self, function: Any) -> Dict[str, Any]:
@@ -483,14 +506,15 @@ class Session:
         for site in function.call_sites:
             targets = view.get_callees(site.address)
             if not targets:
-                unresolved.append(hex_address(site.address))
+                self.budget.append(unresolved, hex_address(site.address))
                 continue
             for target in targets:
                 entry = resolved.get(target)
                 if entry is None:
                     entry = {"target": self._callee_target(target), "sites": []}
+                    self.budget.take(entry["target"])
                     resolved[target] = entry
-                entry["sites"].append(hex_address(site.address))
+                self.budget.append(entry["sites"], hex_address(site.address))
         return {
             "resolved": [resolved[target] for target in sorted(resolved)],
             "unresolved_sites": sorted(unresolved, key=lambda a: int(a, 16)),
@@ -511,8 +535,8 @@ class Session:
 
     def _blocks(self, function: Any) -> List[Dict[str, Any]]:
         blocks = []
-        for block in sorted(function.basic_blocks, key=lambda b: b.start):
-            blocks.append(
+        for block in function.basic_blocks:
+            self.budget.append(blocks,
                 {
                     "start": hex_address(block.start),
                     "end": hex_address(block.end - 1) if block.end > block.start else hex_address(block.start),
@@ -522,13 +546,14 @@ class Session:
                     ),
                 }
             )
+        blocks.sort(key=lambda item: int(item["start"], 16))
         return blocks
 
     def _locals(self, function: Any) -> List[Dict[str, Any]]:
         variables = []
         for variable in function.vars:
             source = _enum_name(variable.source_type)
-            variables.append(
+            self.budget.append(variables,
                 {
                     "name": variable.name,
                     "type": str(variable.type),
@@ -541,9 +566,10 @@ class Session:
     def _comments(self, function: Any) -> List[Dict[str, Any]]:
         comments = []
         if function.comment:
-            comments.append({"address": hex_address(function.start), "text": function.comment})
-        for address, text in sorted(function.comments.items()):
-            comments.append({"address": hex_address(address), "text": text})
+            self.budget.append(comments, {"address": hex_address(function.start), "text": function.comment})
+        for address, text in function.comments.items():
+            self.budget.append(comments, {"address": hex_address(address), "text": text})
+        comments.sort(key=lambda item: int(item["address"], 16))
         return comments
 
     def _references(self, function: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -642,13 +668,13 @@ class Session:
             if string is not None and string.start == target:
                 item = self._string(string)
                 item["source_address"] = edge["source"]
-                strings.append(item)
+                self.budget.append(strings, item)
                 continue
             if view.get_function_at(target) is not None:
                 continue
             symbol = view.get_symbol_at(target)
             if symbol is not None:
-                names.append(
+                self.budget.append(names,
                     {
                         "address": hex_address(target),
                         "value": symbol.short_name,
@@ -669,6 +695,8 @@ class Session:
         try:
             item["value"] = string.value
         except Exception as cause:
+            if string.length > self.budget.remaining:
+                self.budget.charge(string.length)
             raw = view.read(string.start, string.length)
             item["value"] = raw.decode("latin-1", "replace")
             item["decoding_failure"] = str(cause)
@@ -687,16 +715,14 @@ def _analysis_state_name(bn: Any, value: Any) -> str:
         return _enum_name(value)
 
 
-def _linear_lines(bn: Any, view: Any, linear: Any) -> List[Any]:
+def _linear_lines(bn: Any, view: Any, linear: Any) -> Iterable[Any]:
     cursor = bn.LinearViewCursor(linear)
     cursor.seek_to_begin()
-    lines: List[Any] = []
     while not cursor.after_end:
         chunk = view.get_next_linear_disassembly_lines(cursor)
         if not chunk:
             break
-        lines.extend(chunk)
-    return lines
+        yield from chunk
 
 
 def ready_frame(bn: Any, api_dir: str) -> Dict[str, Any]:
@@ -729,8 +755,6 @@ def dispatch(session: Session, op: str, params: Dict[str, Any]) -> Any:
         return session.function(params)
     if op == "strings":
         return session.strings(params)
-    if op == "segments":
-        return session.segments()
     if op == "xrefs":
         return session.xrefs(params)
     if op == "containing":
@@ -743,11 +767,16 @@ def dispatch(session: Session, op: str, params: Dict[str, Any]) -> Any:
 def serve(bn: Any, api_dir: str, stdin: Any, writer: ProtocolWriter) -> int:
     session = Session(bn)
     writer.send(ready_frame(bn, api_dir))
-    for raw_line in stdin:
+    while True:
+        raw_line = stdin.readline(MAX_REQUEST_BYTES + 2)
+        if not raw_line:
+            break
         line = raw_line.rstrip("\n").rstrip("\r")
         if line == "":
             continue
         if len(line.encode("utf-8")) > MAX_REQUEST_BYTES:
+            while raw_line and not raw_line.endswith("\n"):
+                raw_line = stdin.readline(MAX_REQUEST_BYTES + 2)
             writer.send(
                 {
                     "id": None,
@@ -779,29 +808,35 @@ def serve(bn: Any, api_dir: str, stdin: Any, writer: ProtocolWriter) -> int:
                 }
             )
             continue
+        maximum = request.get("max_reply_bytes")
+        if type(maximum) is not int or maximum <= 0:
+            writer.send({
+                "id": request_id,
+                "ok": False,
+                "error": {"code": "invalid_request", "message": "missing positive max_reply_bytes"},
+            })
+            continue
+        session.budget = ReplyBudget(maximum)
         try:
-            result = dispatch(session, op, params)
-            writer.send({"id": request_id, "ok": True, "result": result})
+            frame = {"id": request_id, "ok": True, "result": dispatch(session, op, params)}
         except BridgeError as failure:
-            writer.send(
-                {
-                    "id": request_id,
-                    "ok": False,
-                    "error": {"code": failure.code, "message": str(failure), "details": failure.details},
-                }
-            )
+            frame = {
+                "id": request_id,
+                "ok": False,
+                "error": {"code": failure.code, "message": str(failure), "details": failure.details},
+            }
         except Exception as cause:
-            writer.send(
-                {
-                    "id": request_id,
-                    "ok": False,
-                    "error": {
-                        "code": "internal",
-                        "message": "%s: %s" % (type(cause).__name__, cause),
-                        "details": {"op": op},
-                    },
-                }
-            )
+            frame = {
+                "id": request_id,
+                "ok": False,
+                "error": {
+                    "code": "internal",
+                    "message": "%s: %s" % (type(cause).__name__, cause),
+                    "details": {"op": op},
+                },
+            }
+        send_reply(writer, frame, maximum)
+        del frame
         if op == "close":
             return 0
     session.close()

@@ -81,6 +81,13 @@ Use `update_analysis_settings` to change the next startup in the same MCP
 session. Set `REA_BINARY_NINJA_STARTUP_TIMEOUT_MS` before starting a new CLI
 process. A running interpreter keeps its current analysis.
 
+`binary-ninja-headless.max_reply_bytes` limits the JSON reply produced and
+received for one operation, including the expanded cost of function references.
+It defaults to 64 MiB. Use `update_analysis_settings` to change the next
+operation or set `REA_BINARY_NINJA_MAX_REPLY_BYTES` before starting REA.
+A refusal returns no partial inventory. Narrow the request or change the
+budget before retrying.
+
 ### Per-call resource policies and selection
 
 An agent can also use controls declared directly by an operation. These do not

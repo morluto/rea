@@ -80,6 +80,12 @@ export const runtimeAnalysisConfig = (
   });
   return {
     ...config,
+    get binaryNinjaMaxReplyBytes() {
+      return (
+        numberOverride("binary-ninja-headless.max_reply_bytes") ??
+        config.binaryNinjaMaxReplyBytes
+      );
+    },
     get binaryNinjaStartupTimeoutMs() {
       return (
         numberOverride("binary-ninja-headless.startup_timeout_ms") ??

@@ -186,6 +186,11 @@ it("keeps accepted operations and their typed provider views stable across concu
           action: "set",
           value: 64000,
         },
+        {
+          setting: "binary-ninja-headless.max_reply_bytes",
+          action: "set",
+          value: 8000000,
+        },
         { setting: "ghidra.startup_timeout_ms", action: "set", value: 999999 },
         { setting: "regex.matching_deadline_ms", action: "set", value: 10000 },
       ],
@@ -203,6 +208,7 @@ it("keeps accepted operations and their typed provider views stable across concu
     expect(live.ghidraValueFlowMaxInputsPerOperation).toBe(128);
     expect(live.ghidraValueFlowMaxEdges).toBe(24000);
     expect(live.binaryNinjaStartupTimeoutMs).toBe(64000);
+    expect(live.binaryNinjaMaxReplyBytes).toBe(8000000);
     expect(live.ghidraStartupTimeoutMs).toBe(999999);
     expect(live.regexMatchingDeadline.deadlineMs).toBe(10000);
   });

@@ -1,18 +1,20 @@
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import { z } from "zod";
 
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import {
   AnalysisArtifactChangedError,
-  AnalysisCancelledError,
+  cancelledBy,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
   AnalysisTimeoutError,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import { Utf8NdjsonOversizeError } from "../process/Utf8NdjsonLineBuffer.js";
 import type { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import {
@@ -89,14 +91,6 @@ const processFailure = (
         ...(cause.code === undefined ? {} : { bridge_code: cause.code }),
       },
     });
-  if (cause.stage === "resource")
-    return new AnalysisResourceConstraintError(
-      operation,
-      "capacity",
-      cause.message,
-      null,
-      { cause, ...context },
-    );
   return new ProviderAdapterError(PROVIDER_ID, operation, {
     cause,
     ...context,
@@ -140,16 +134,28 @@ export const binaryNinjaFailureDialect = (
             remediationAction: `Use update_analysis_settings with setting binary-ninja-headless.startup_timeout_ms and action set above ${String(deadline.timeoutMs)}, or increase ${STARTUP_TIMEOUT_SETTING} for the next CLI invocation. Retry the operation.`,
           });
         if (deadline.interruption === "cancelled")
-          return new AnalysisCancelledError(operation, {
-            cause: deadline.signal.reason,
-            ...context,
-          });
+          return cancelledBy(operation, deadline.signal, context);
       }
       if (options?.signal?.aborted === true)
-        return new AnalysisCancelledError(operation, {
-          cause: options?.signal?.reason,
+        return cancelledBy(operation, options.signal, context);
+      const size =
+        cause instanceof BinaryNinjaBridgeProcessError &&
+        cause.stage === "resource"
+          ? cause.cause
+          : cause;
+      if (size instanceof Utf8NdjsonOversizeError) {
+        return parseLimitConstraint(operation, "transport", size, {
+          legacyMaximumKey: "max_reply_bytes",
+          reportedLimitContext: { bytes_at_least: size.observedBytes },
           ...context,
+          retryable: false,
+          limit: analysisSettingLimit(
+            "binary-ninja-headless.max_reply_bytes",
+            size.maximumBytes,
+            undefined,
+          ),
         });
+      }
       if (cause instanceof BinaryNinjaBridgeRequestError) {
         if (startup === undefined)
           return binaryNinjaRequestFailure(operation, cause, options);
@@ -174,7 +180,7 @@ export const binaryNinjaFailureDialect = (
         ...startupContext,
         diagnostics: {
           ...(startup === undefined ? {} : { startup_operation: "start" }),
-          reason: cause instanceof Error ? cause.message : String(cause),
+          reason: errorMessage(cause),
         },
       }),
   };

@@ -294,6 +294,11 @@ const handle = (request) => {
         process.stdout.write("this is not json\n");
         return undefined;
       }
+      if (mode === "producer-limit")
+        return failure("reply_limit", "Reply would exceed budget", {
+          maximum_bytes: request.max_reply_bytes,
+          bytes_at_least: request.max_reply_bytes + 1,
+        });
       if (mode === "oversized")
         return reply({ procedure: main, pseudocode: ["x".repeat(2048)] });
       const outcome = functionResult(params.procedure, params.facets ?? []);

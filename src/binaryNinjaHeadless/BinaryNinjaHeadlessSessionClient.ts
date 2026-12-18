@@ -11,7 +11,6 @@ import {
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
   cancelledBy,
   AnalysisCapabilityUnavailableError,
 } from "../domain/analysisErrorCore.js";
@@ -91,9 +90,6 @@ interface StartedBridge {
   readonly runner: BinaryNinjaHeadlessOperationRunner;
 }
 
-const wasCancelled = (options: ExecutionOptions | undefined): boolean =>
-  options?.signal?.aborted === true;
-
 export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
   readonly #options: BinaryNinjaHeadlessSessionClientOptions;
   #tail: Promise<void> = Promise.resolve();
@@ -142,12 +138,8 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
           diagnostics: { reason: "client_closed" },
         }),
       );
-    if (wasCancelled(options))
-      return err(
-        new AnalysisCancelledError(operation, {
-          cause: options?.signal?.reason,
-        }),
-      );
+    if (options?.signal?.aborted === true)
+      return err(cancelledBy(operation, options.signal));
     if (operation !== "health" && !isBinaryNinjaHeadlessOperation(operation))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -286,7 +278,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       platform: this.#options.platform,
       runId: this.#options.runId,
       launcher: this.#options.launcher,
-      maxReplyBytes: this.#options.maxReplyBytes,
+      readMaxReplyBytes: () => this.#options.maxReplyBytes,
       onDiagnostic: (event) => {
         if (event.type === "error")
           this.#options.logger?.warn(

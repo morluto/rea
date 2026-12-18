@@ -69,8 +69,8 @@ const probeFilesystem = (path: string, kind: "file" | "directory"): boolean => {
 };
 
 export const systemBinaryNinjaHeadlessInstallationHost = (
-  platform: NodeJS.Platform = process.platform,
-  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+  platform: NodeJS.Platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
 ): BinaryNinjaHeadlessInstallationHost => ({
   platform,
   programFiles: environment.ProgramFiles ?? environment.PROGRAMFILES,

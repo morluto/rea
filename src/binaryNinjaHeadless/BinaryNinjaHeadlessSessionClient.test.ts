@@ -827,21 +827,36 @@ describe("Binary Ninja headless protocol and close", () => {
     }
   });
 
-  it("bounds reply size as a resource constraint", async () => {
-    const target = await createTarget();
-    const client = createClient(target, "oversized", { maxReplyBytes: 1024 });
-    try {
-      expect(unwrap(await client.execute("list_documents", {})).result).toEqual(
-        [target.path],
-      );
-      expectFailure(
-        await client.execute("procedure_address", { procedure: "main" }),
-        AnalysisResourceConstraintError,
-      );
-    } finally {
-      expect(await client.close()).toMatchObject({ ok: true });
-    }
-  });
+  it.each(["oversized", "producer-limit"])(
+    "reports %s as a non-retryable reply limit",
+    async (mode) => {
+      const target = await createTarget();
+      const client = createClient(target, mode, { maxReplyBytes: 1024 });
+      try {
+        expect(
+          unwrap(await client.execute("list_documents", {})).result,
+        ).toEqual([target.path]);
+        const failure = expectFailure(
+          await client.execute("procedure_address", { procedure: "main" }),
+          AnalysisResourceConstraintError,
+        );
+        expect(failure).toMatchObject({
+          resource: "transport",
+          recovery: { retryable: false },
+          limit: {
+            setting: "binary-ninja-headless.max_reply_bytes",
+            effective_value: 1024,
+          },
+          reportedLimits: { max_reply_bytes: 1024 },
+        });
+        expect(
+          unwrap(await client.execute("list_procedures", {})).result,
+        ).toHaveLength(2);
+      } finally {
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+    },
+  );
 
   it("refuses work after close and keeps close idempotent", async () => {
     const target = await createTarget();
