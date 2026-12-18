@@ -233,6 +233,33 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual([report["status"] for report in reports], ["unknown", "unknown", "broken"])
         self.assertEqual([report["url"] for report in reports], urls)
 
+    def test_fragments_share_one_probe_and_keep_distinct_provenance(self):
+        base = "https://example.org/guide"
+        links = {
+            base + "#first": {AUDIT.AuthoredReference("one.md", "//example.org/guide#first")},
+            base + "?v=2": {AUDIT.AuthoredReference("two.md", base + "?v=2")},
+            base + "#last": {AUDIT.AuthoredReference("three.md", base + "#last")},
+        }
+        def missing(request, **options):
+            raise HTTPError(request.full_url, 404, "Missing", {}, None)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            with (
+                patch.object(AUDIT, "urlopen", side_effect=missing) as probe,
+                patch.object(AUDIT, "external_links", return_value=links),
+                patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(AUDIT.main(), 1)
+            reports = json.loads(path.read_text())
+        self.assertCountEqual([call.args[0].full_url for call in probe.call_args_list], [base, base + "?v=2"])
+        self.assertEqual([report["url"] for report in reports], list(links))
+        self.assertEqual([report["sources"] for report in reports], [["one.md"], ["two.md"], ["three.md"]])
+        self.assertEqual([report["status"] for report in reports], ["broken"] * 3)
+        self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
+        self.assertNotIn("authored_references", reports[-1])
+
     def test_malformed_external_links_do_not_hide_other_audit_results(self):
         invalid = (
             "https://[::1/guide",

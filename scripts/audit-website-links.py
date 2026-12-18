@@ -111,15 +111,26 @@ class AuthoredReference(NamedTuple):
     url: str
 
 
-def audit_url(item):
-    """Classify confirmed missing links separately from blocked or unsupported probes."""
-    value, references = item
+def link_report(value, references, outcome):
+    if outcome is None:
+        return None
     result = {"url": value, "sources": sorted({reference.source for reference in references})}
     if any(reference.url != value for reference in references):
         result["authored_references"] = [
             {"source": reference.source, "url": reference.url}
             for reference in sorted(references)
         ]
+    return {**result, **outcome}
+
+
+def audit_url(item):
+    value, references = item
+    return link_report(value, references, probe_url(value))
+
+
+def probe_url(value):
+    """Classify confirmed missing links separately from blocked or unsupported probes."""
+    result = {}
     try:
         url = split_reference(value)
         if url.scheme not in ("http", "https"):
@@ -191,14 +202,25 @@ def external_links(root):
     return references
 
 
+def audit_links(links):
+    """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    requests = {value: value.partition("#")[0] for value in links}
+    targets = list(dict.fromkeys(requests.values()))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        outcomes = dict(zip(targets, pool.map(probe_url, targets), strict=True))
+    return [
+        report for value, references in links.items()
+        if (report := link_report(value, references, outcomes[requests[value]])) is not None
+    ]
+
+
 def main():
     """Run an explicit network audit without making PR checks depend on third-party uptime."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = [item for item in pool.map(audit_url, external_links(root).items()) if item is not None]
+    results = audit_links(external_links(root))
     if args.report:
         if args.report.resolve().is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
