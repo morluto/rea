@@ -17,10 +17,7 @@ from urllib.request import Request, urlopen
 import idna
 
 from website import authored_markdown
-from website_references import html_references, markdown_references, split_reference
-
-
-URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
+from website_references import URL_EDGE_SPACE, html_references, markdown_references, split_reference
 
 
 @lru_cache(maxsize=None)

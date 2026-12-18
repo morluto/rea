@@ -20,6 +20,7 @@ _FRONT_MATTER = re.compile(
     r"\A\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)",
     re.MULTILINE | re.DOTALL,
 )
+URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
 
 
 def parse_markdown(source):
@@ -102,7 +103,7 @@ def html_named_anchors(source):
 
 
 def split_reference(value):
-    url = urlsplit(value)
+    url = urlsplit(value.strip(URL_EDGE_SPACE))
     if url.scheme in ("http", "https") or (not url.scheme and url.netloc):
         if not url.hostname:
             raise ValueError("missing hostname")
