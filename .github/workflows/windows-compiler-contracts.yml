@@ -1,0 +1,80 @@
+name: Windows compiler workflow contract controls
+
+on:
+  push:
+    branches: [test/ci-windows-compiler-contracts]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  HUSKY: "0"
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 18e7d45b4b2c6d3534f9f5a5494d8673e4032bb8
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/npm-cache
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rea-build-cache
+          path: .turbo/cache/
+          run-id: 50280022517
+          github-token: ${{ github.token }}
+      - run: npm run build:cached
+      - name: Check related workflow and process-capture assertions
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          
+          path = Path("tests/boundary/filesystem/ciChangeScope.test.ts")
+          source = path.read_text()
+          old = "  expect(windowsSteps[windowsBuild]?.if).toBeUndefined();\n  for (const verifier of [\n    inspector,\n    \"node scripts/verify-windows-package.mjs\",\n  ]) {\n    const step = windowsSteps.findIndex(({ run }) => run === verifier);\n    expect(step).toBeGreaterThan(windowsBuild);\n  }"
+          new = "  expect(windowsSteps[windowsBuild]?.if).toBe(\"matrix.suite != 'typecheck'\");\n  for (const [verifier, suite] of [\n    [inspector, \"capabilities\"],\n    [\"node scripts/verify-windows-package.mjs\", \"package\"],\n  ]) {\n    const step = windowsSteps.findIndex(({ run }) => run === verifier);\n    expect(step).toBeGreaterThan(windowsBuild);\n    expect(windowsSteps[step]?.if).toBe(`matrix.suite == '${suite}'`);\n  }"
+          assert source.count(old) == 1
+          paths = [
+              str(path),
+              "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+              "tests/boundary/filesystem/ciCachePolicy.test.ts",
+              "tests/process-global/curatedWindowsLane.test.ts",
+              "tests/boundary/process/processDescendantPidAdapters.test.ts",
+          ]
+          def checked(label, args):
+              output = Path(os.environ["RUNNER_TEMP"]) / f"windows-compiler-{label}.json"
+              base = ["node", "scripts/run-exact-tests.mjs", "run", "--coverage.enabled=false", "--reporter=json", f"--outputFile={output}"]
+              run = subprocess.run(base + args, text=True, capture_output=True, timeout=260)
+              report = json.loads(output.read_text())
+              return run, report
+          try:
+              run, report = checked("baseline", [str(path), "-t", "retains native Inspector verification"])
+              failed = [a for f in report["testResults"] for a in f["assertionResults"] if a["status"] == "failed"]
+              assert run.returncode == 1 and len(failed) == 1
+              assert "matrix.suite != " in failed[0]["failureMessages"][0] and "to be undefined" in failed[0]["failureMessages"][0]
+              print(json.dumps({"baselineReproduced":failed[0]["title"]}),flush=True)
+              path.write_text(source.replace(old,new))
+              trial, results = checked("fixed",paths)
+              assert trial.returncode == 0 and results["success"], (trial.stderr[-2600:],[(f["name"],f["message"][-800:]) for f in results["testResults"] if f["status"]=="failed"])
+              selected = {}
+              for requested in paths:
+                  [file] = [f for f in results["testResults"] if f["name"].endswith(requested)]
+                  selected[requested] = {key:sum(a["status"]==key for a in file["assertionResults"]) for key in ["passed","failed","skipped"]}
+                  assert selected[requested]["passed"] > 0 and selected[requested]["failed"] == 0
+              assert selected[paths[-1]] == {"passed":4,"failed":0,"skipped":0}
+              print(json.dumps({"relatedFiles":selected}),flush=True)
+          finally:
+              path.write_text(source)
+          PY
