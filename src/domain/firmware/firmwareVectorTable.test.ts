@@ -700,13 +700,14 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
 
   it.each([
     ["01c00000", 4, "0x4"],
+    ["01c01124", 4, "0x4"],
     ["01c0000011241fbe", 6, "0x4"],
     ["01c00000112400c0", 6, "0x4"],
     ["01c0000001c01fbe", 8, "0x4"],
     ["01c0000001c000c0", 8, "0x4"],
     ["01c0ffff01c001c0", 8, "0x4"],
     ["03c0000001c0000011241fbe", 10, "0x8"],
-  ] as const)("keeps padded AVR RESET ambiguous with %s", (hex, end, reset) => {
+  ] as const)("keeps AVR slot width ambiguous with %s", (hex, end, reset) => {
     const tableBytes = Buffer.from(hex, "hex");
     const parsed = parseFirmwareVectorTable({
       artifact: {
@@ -728,7 +729,11 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       reset_code_address: reset,
       coverage: { status: "partial", examined_bytes: end },
     });
-    expect(parsed.value.anomalies.join(" ")).toContain("avr_slot_bytes");
+    for (const messages of [parsed.value.anomalies, parsed.value.limitations]) {
+      expect(messages).toContainEqual(
+        expect.stringMatching(/avr_slot_bytes.*max_entries/),
+      );
+    }
   });
 
   it("disassembles AVR 4-byte JMP and 2-byte RJMP/RETI flash interrupt vectors", () => {

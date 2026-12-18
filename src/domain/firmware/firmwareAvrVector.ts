@@ -129,7 +129,6 @@ const decodeOneAvrRjmpSlot = (options: {
 export interface DecodedAvrVectorSlots {
   readonly slotBytes: 2 | 4 | null;
   readonly addressableEntries: number;
-  readonly widthAmbiguous: boolean;
   readonly slots: AvrVectorSlot[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
@@ -208,14 +207,10 @@ export const decodeAvrVectorSlots = (options: {
         });
       }
     }
-    anomalies.push(
-      "AVR vector slot width (2 vs 4 bytes) is ambiguous. No JMP or adjacent short vectors established the layout. Pass avr_slot_bytes (2 or 4) and max_entries from the device layout to decode interrupt vectors past RESET.",
-    );
     const decodedSlotBytes = slots.length * 2;
     return {
       slotBytes: null,
       addressableEntries: slots.length,
-      widthAmbiguous: true,
       slots,
       activeTargets,
       activeIrqs,
@@ -336,7 +331,6 @@ export const decodeAvrVectorSlots = (options: {
   return {
     slotBytes,
     addressableEntries,
-    widthAmbiguous: false,
     slots,
     activeTargets,
     activeIrqs,
