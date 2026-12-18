@@ -182,6 +182,28 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
                 "website/index.md: missing repository target: ../docs/missing.md#top",
             ])
 
+    def test_repository_links_ignore_headings_inside_inert_templates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text(
+                "<template>\n\n## Draft heading\n\n## Draft child\n\n</template>\n\n"
+                "## Live heading\n\n## Live child\n",
+                encoding="utf-8",
+            )
+            (root / "website/index.md").write_text(
+                "[Draft](../docs/guide.md#draft-heading) "
+                "[Draft child](../docs/guide.md#draft-child) "
+                "[Live](../docs/guide.md#live-heading) "
+                "[Live child](../docs/guide.md#live-child)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: ../docs/guide.md#draft-heading",
+                "website/index.md: missing Markdown fragment: ../docs/guide.md#draft-child",
+            ])
+
 
 class WebsiteNamedAnchorChecks(unittest.TestCase):
     def test_named_anchors_inside_templates_are_inert(self):
