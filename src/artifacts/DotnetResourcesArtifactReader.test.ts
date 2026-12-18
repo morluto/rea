@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { readArtifactEntriesWithFailure } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -458,5 +459,24 @@ it("keeps each entry's data range when a neighbor's name does not decode", async
     limitations: expect.arrayContaining([
       "1 resource name(s) are not well-formed UTF-16.",
     ]),
+  });
+});
+
+it("auto-detects a magic-only resource set and reports its short header as truncated", async () => {
+  const bytes = Buffer.from([0xce, 0xca, 0xef, 0xbe, 1, 0, 0, 0]);
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-short-",
+    "resources.bin",
+    bytes,
+  );
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { format: "dotnet-resources" },
+  });
+  const result = await inspect(bytes);
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", format: "dotnet-resources" },
   });
 });
