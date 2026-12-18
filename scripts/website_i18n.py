@@ -192,7 +192,7 @@ class Document(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        if tag not in VOID:
+        if tag not in VOID and tag != "template":
             self.stack.pop()
 
     def handle_endtag(self, tag):

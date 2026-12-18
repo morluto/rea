@@ -2485,6 +2485,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn("Draft template", entries)
             self.assertNotIn("Template label", entries)
 
+    def test_self_closing_template_keeps_following_content_inert_for_translation(self):
+        source = ('<p>Live text</p><template/><p>Draft template</p>'
+                  '<img alt="Template label" title="Template title"></template>')
+        self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], ["Live text"])
+        self.assertEqual(website_i18n.attribute_units(source, "guide"), [])
+        messages = {("page:guide", "Live text"): "Texte visible"}
+        self.assertEqual(website_i18n.render_prose(source, "guide", messages),
+                         source.replace("Live text", "Texte visible"))
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory) / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<html><head><title>Guide</title></head><body>' + source + '</body></html>')
+            entries = {entry.msgid for entry in website_i18n.source_catalog(Path(directory))}
+            self.assertIn("Live text", entries)
+            self.assertNotIn("Draft template", entries)
+            self.assertNotIn("Template label", entries)
+
     def test_plain_translations_avoid_fragment_parses_but_inline_slots_are_checked(self):
         source = "<p>Hello</p><p>Read <em>this</em></p>"
         messages = {("page:demo", "Hello"): "A < B & C",
