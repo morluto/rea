@@ -1477,6 +1477,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 entry = catalog.find(label, msgctxt="page:index.html")
                 self.assertEqual(entry.occurrences, [("website/public/index.html", line)])
 
+    def test_catalog_missing_order_and_duplicate_message_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            template = [polib.POEntry(msgctxt=context, msgid="Read") for context in ("a", "b", "c")]
+            catalog.extend([template[1], template[0], polib.POEntry(msgctxt="c", msgid="Read", obsolete=True)])
+            catalog.save(path)
+            _, missing = checked_catalog(root, {"code": "fr"}, template)
+            self.assertEqual(missing, [("b", "Read"), ("a", "Read"), ("c", "Read")])
+            for obsolete in (False, True):
+                with self.subTest(obsolete=obsolete):
+                    catalog.append(polib.POEntry(msgctxt="a", msgid="Read", obsolete=obsolete))
+                    catalog.save(path)
+                    with self.assertRaises(ValueError):
+                        checked_catalog(root, {"code": "fr"}, template)
+                    catalog.pop()
+
     def test_extraction_prepares_every_catalog_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1506,26 +1526,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 extract_catalogs(root, check=True)
             self.assertEqual(polib.pofile(first).find("Read").msgstr, "Lire")
             self.assertEqual(polib.pofile(last).metadata["Language"], "de")
-
-    def test_catalog_missing_order_and_duplicate_message_keys(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "website/locales/fr/messages.po"
-            path.parent.mkdir(parents=True)
-            catalog = polib.POFile()
-            catalog.metadata = {"Language": "fr"}
-            template = [polib.POEntry(msgctxt=context, msgid="Read") for context in ("a", "b", "c")]
-            catalog.extend([template[1], template[0], polib.POEntry(msgctxt="c", msgid="Read", obsolete=True)])
-            catalog.save(path)
-            _, missing = checked_catalog(root, {"code": "fr"}, template)
-            self.assertEqual(missing, [("b", "Read"), ("a", "Read"), ("c", "Read")])
-            for obsolete in (False, True):
-                with self.subTest(obsolete=obsolete):
-                    catalog.append(polib.POEntry(msgctxt="a", msgid="Read", obsolete=obsolete))
-                    catalog.save(path)
-                    with self.assertRaises(ValueError):
-                        checked_catalog(root, {"code": "fr"}, template)
-                    catalog.pop()
 
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
