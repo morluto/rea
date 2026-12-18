@@ -102,6 +102,16 @@ analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
 and has no command timing record.
 
+Commands such as `analyze-javascript-application` can also write
+`rea_progress` records to stderr. Keep stderr separate from the result and
+read it one line at a time. To extract the timing object with `jq` while
+keeping the original diagnostics:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app --json --timings > result.json 2> diagnostics.log
+jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
+```
+
 ## JSON Lines record output
 
 Use `--format jsonl` to consume row-oriented results one record per line:
