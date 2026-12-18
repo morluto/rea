@@ -27,6 +27,10 @@ const FIXTURES = {
   "darwinCaseConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.each(["portable", ...(onDarwin ? ["plist"] : [])])("%s", () => {});`,
   "darwinNamed.test.ts": `const cases = ["portable", ...(process.platform === "darwin" ? ["plist"] : [])] as const; it.each(cases)("%s", () => {});`,
   "darwinSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const alias = extra; it.for(["portable", ...alias])("%s", () => {});`,
+  "darwinNestedSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const cases = process.platform === "win32" ? [] : ["portable", ...extra]; it.each(cases)("%s", () => {});`,
+  "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
+  "shadowedCases.test.ts": `const cases = process.platform === "darwin" ? ["plist"] : []; describe.runIf(process.platform === "win32")("local table", () => { const cases = ["portable"]; it.each(cases)("%s", () => {}); });`,
+  "shadowedGate.test.ts": `const onDarwin = process.platform === "darwin"; describe("local condition", () => { const onDarwin = false; it.skipIf(!onDarwin)("skipped everywhere", () => {}); });`,
   "unusedCases.test.ts": `const unused = process.platform === "darwin" ? ["plist"] : []; const cases = ["portable"]; it.each(cases)("%s", () => unused);`,
   "cyclicCases.test.ts": `const a = b; const b = a; const mac = process.platform === "darwin" ? ["plist"] : []; it.each(a)("%s", () => {});`,
   "darwinReversed.test.ts": `it.for(["portable", ...("linux" === process.platform ? [] : ["plist"])])("%s", () => {});`,
@@ -46,7 +50,9 @@ const GATED = [
   "darwinCaseConstant.test.ts",
   "darwinCases.test.ts",
   "darwinConstant.test.ts",
+  "darwinLocalCases.test.ts",
   "darwinNamed.test.ts",
+  "darwinNestedSpread.test.ts",
   "darwinReversed.test.ts",
   "darwinRun.test.ts",
   "darwinSkip.test.ts",
@@ -93,12 +99,16 @@ it("confirms every selected candidate before clearing the macOS lane", async () 
   const portable = `${DIRECTORY}/portable.test.ts`;
   const gated = `${DIRECTORY}/notLinux.test.ts`;
   const named = `${DIRECTORY}/darwinNamed.test.ts`;
+  const nested = `${DIRECTORY}/darwinNestedSpread.test.ts`;
+  const shadowed = `${DIRECTORY}/shadowedCases.test.ts`;
   const cases = `${DIRECTORY}/darwinCaseConstant.test.ts`;
   const directory = await fixtureRepository({
     [portable]:
       'const target = { platform: "linux" }; it.skipIf(process.platform === "win32")("portable", () => target);',
     [gated]: FIXTURES["notLinux.test.ts"],
     [named]: FIXTURES["darwinNamed.test.ts"],
+    [nested]: FIXTURES["darwinNestedSpread.test.ts"],
+    [shadowed]: FIXTURES["shadowedCases.test.ts"],
     [cases]: FIXTURES["darwinCaseConstant.test.ts"],
   });
   const confirm = (files: readonly string[]) =>
@@ -126,6 +136,12 @@ it("confirms every selected candidate before clearing the macOS lane", async () 
   });
   await expect(confirm([portable, named])).resolves.toMatchObject({
     stdout: "apple=true\n",
+  });
+  await expect(confirm([nested])).resolves.toMatchObject({
+    stdout: "apple=true\n",
+  });
+  await expect(confirm([shadowed])).resolves.toMatchObject({
+    stdout: "apple=false\n",
   });
   await expect(confirm([])).rejects.toMatchObject({ code: 1 });
 });
