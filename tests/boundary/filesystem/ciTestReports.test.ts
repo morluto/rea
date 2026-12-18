@@ -580,9 +580,11 @@ async function inventoryReport(root: string) {
   ) => {
     const needs = {
       changes: {
-        outputs: { test_selection: selection, apple, package: windows },
+        outputs: { test_selection: selection, apple },
       },
-      build: { outputs: { apple_test_gate: appleGate } },
+      build: {
+        outputs: { apple_test_gate: appleGate, windows_curated: windows },
+      },
     };
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: needsValue(env.CI_VERIFY_TEST_INVENTORY, needs),
@@ -763,20 +765,30 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
         test_mode: "selected",
       },
     },
-    build: successful,
+    build: { ...successful, outputs: { windows_curated: "true" } },
     static: successful,
     "test-shard": successful,
     test: { ...successful, outputs: { windows_test_files: pending } },
     "windows-curated": successful,
   };
-  const verify = () =>
+  const verify = (packageLane = "true", windowsCurated = "true") =>
     execute(process.execPath, [fileURLToPath(required)], {
       cwd: root,
       env: {
         ...process.env,
         GITHUB_EVENT_NAME: "pull_request",
         CI_QUALIFICATION_DIRECTORY: "",
-        CI_JOBS: JSON.stringify(jobs),
+        CI_JOBS: JSON.stringify({
+          ...jobs,
+          changes: {
+            ...jobs.changes,
+            outputs: { ...jobs.changes.outputs, package: packageLane },
+          },
+          build: {
+            ...jobs.build,
+            outputs: { windows_curated: windowsCurated },
+          },
+        }),
       },
     });
   const directory = join(root, ".cache/ci-windows-test-report");
@@ -848,6 +860,14 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
         ),
       });
   }
+  await expect(verify("false", "false")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Windows test coverage requires a successful selected lane",
+    ),
+  });
+  await expect(verify("false")).resolves.toMatchObject({
+    stdout: expect.stringContaining("Every selected CI lane passed"),
+  });
   await expectNoTimingHistory(root);
 });
 
