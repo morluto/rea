@@ -5,6 +5,7 @@ import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import {
   ArtifactReaderFailure,
   malformedArtifactFor,
+  truncatedArtifactFor,
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
@@ -167,6 +168,15 @@ export const parseDenoSection = async (
     return range;
   };
   const pull = async (bytes: number): Promise<Buffer> => {
+    if (cursor > size || BigInt(bytes) > size - cursor)
+      throw denoTruncatedFailure(
+        `the ${String(bytes)}-byte field at section offset ${String(Number(cursor))} is cut off at the ${String(sectionLength)}-byte section end`,
+        {
+          offset: Number(cursor),
+          availableBytes: Number(size - cursor > 0n ? size - cursor : 0n),
+          requiredBytes: bytes,
+        },
+      );
     const range = takeRange(BigInt(bytes));
     return readExact(range.sectionOffset, range.length);
   };
@@ -498,6 +508,11 @@ const caseSensitivity = (
 };
 
 export const denoFormatFailure = malformedArtifactFor(
+  "deno-standalone",
+  "Deno compile section",
+);
+
+const denoTruncatedFailure = truncatedArtifactFor(
   "deno-standalone",
   "Deno compile section",
 );

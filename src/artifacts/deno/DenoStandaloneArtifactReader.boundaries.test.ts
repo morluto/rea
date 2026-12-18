@@ -7,7 +7,11 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { openRegularFile } from "../../filesystem/RegularFile.js";
 import { artifactReaderLifecycleCases } from "../../../tests/fixtures/artifactReaderLifecycle.js";
 import { DenoStandaloneArtifactReader } from "../DenoStandaloneArtifactReader.js";
-import { buildDenoSection, denoElf } from "./DenoStandalone.fixture.js";
+import {
+  buildDenoSection,
+  DENO_FIXTURE_SECTION_MAGIC,
+  denoElf,
+} from "./DenoStandalone.fixture.js";
 
 artifactReaderLifecycleCases({
   image: () => denoElf(),
@@ -68,6 +72,32 @@ it("rejects carrier mutation between physical member reads", async () => {
     reads?.mockRestore();
     await reader.close();
     await admitted.handle.close();
+  }
+});
+
+it("reports a section cut after its opening marker as truncated", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-deno-section-cut-"),
+    "carrier",
+  );
+  await writeFile(path, denoElf(DENO_FIXTURE_SECTION_MAGIC));
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    await expect(
+      (async () => {
+        for await (const entry of reader.entries()) void entry;
+      })(),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "deno-standalone",
+        offset: 8,
+        extent: { availableBytes: 0, requiredBytes: 8 },
+      },
+    });
+  } finally {
+    await reader.close();
   }
 });
 

@@ -108,6 +108,36 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
   });
 });
 
+it("reports a section cut inside its opening fields as truncated", async () => {
+  await expect(
+    parseDenoSectionBytes(DENO_FIXTURE_SECTION_MAGIC),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    message: expect.stringContaining("Deno compile section is truncated"),
+    parseFailure: {
+      kind: "truncated",
+      format: "deno-standalone",
+      offset: 8,
+      extent: { availableBytes: 0, requiredBytes: 8 },
+    },
+  });
+});
+
+it("reports a section that ends before a later fixed field as truncated", async () => {
+  const metadataBytes = Buffer.from(
+    JSON.stringify(defaultDenoMetadata()),
+    "utf8",
+  );
+  const section = buildDenoSection({ metadataBytes, specifiers: [] });
+  const cut = 8 + 8 + metadataBytes.length + 8 + 4;
+  await expect(
+    parseDenoSectionBytes(section.subarray(0, cut)),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", offset: cut },
+  });
+});
+
 it("rejects a truncated length and a mismatched closing marker as malformed", async () => {
   await expect(
     parseDenoSectionBytes(buildDenoSection({ metadataLength: 1_000_000 })),
