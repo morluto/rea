@@ -1817,6 +1817,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
 
+    def test_extract_does_not_relabel_another_languages_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "de"}
+            catalog.append(polib.POEntry(msgctxt="page", msgid="Read", msgstr="Lesen"))
+            catalog.save(path)
+            original = path.read_bytes()
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "source_catalog", return_value=catalog),
+                self.assertRaisesRegex(ValueError, "fr/messages.po.*de"),
+            ):
+                extract_catalogs(root)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse((root / "website/locales/messages.pot").exists())
+
     def test_extraction_prepares_every_catalog_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
