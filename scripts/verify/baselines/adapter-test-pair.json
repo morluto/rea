@@ -13,7 +13,6 @@
   "tests/boundary/cli/failureBudgetCli.test.ts + tests/boundary/mcp/failureBudgetMcp.test.ts": 1,
   "tests/boundary/cli/fridaCli.test.ts + tests/boundary/mcp/fridaMcp.test.ts": 1,
   "tests/boundary/cli/managedMemberSummaryCli.test.ts + tests/boundary/mcp/managedMemberSummaryMcp.test.ts": 1,
-  "tests/boundary/cli/rawBinaryCli.test.ts + tests/boundary/mcp/rawBinaryMcp.test.ts": 1,
   "tests/boundary/cli/reconstructionCoverageCli.test.ts + tests/boundary/mcp/reconstructionCoverageMcp.test.ts": 1,
   "tests/boundary/cli/reconstructionObligationLedgerCli.test.ts + tests/boundary/mcp/reconstructionObligationLedgerMcp.test.ts": 1,
   "tests/boundary/cli/webScriptSelectionCli.test.ts + tests/boundary/mcp/webScriptSelectionMcp.test.ts": 1,
