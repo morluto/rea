@@ -576,6 +576,8 @@
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
 
+- Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
+
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
 
 - Run affected workflow-policy tests in one shard for pull request title workflow changes.
