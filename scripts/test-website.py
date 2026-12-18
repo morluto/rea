@@ -563,6 +563,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertNotIn("open", menus[0].attrs)
         self.assertIn("data-home-nav", menus[0].attrs)
 
+    def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"original" * 30)
+            PREPARE.prepare_notes_example(site)
+            path = site / "examples/notes-example.zip"
+            with ZipFile(path) as archive:
+                member = archive.getinfo("notes-example/package.json")
+                offset = member.header_offset + 30 + len(member.filename.encode()) + len(member.extra)
+            payload = bytearray(path.read_bytes())
+            payload[offset] |= 0b110
+            path.write_bytes(payload)
+            (source / "main.js").unlink()
+            errors = VERIFY.check_example_archive(site)
+            self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
+            self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
+
     def test_archive_check_reports_missing_and_stale_sources_together(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

@@ -10,6 +10,7 @@ import unicodedata
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
+from zlib import error as DeflateError
 
 import yaml
 
@@ -485,6 +486,9 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
+                except (DeflateError, EOFError) as error:
+                    archived = None
+                    errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {error}")
