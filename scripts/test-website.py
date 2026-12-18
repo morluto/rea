@@ -226,7 +226,10 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         failures = [BadStatusLine("invalid"), LineTooLong("header"),
                     HTTPError(urls[-1], 404, "Not Found", {}, None)]
         with patch.object(AUDIT, "urlopen", side_effect=failures):
-            reports = [AUDIT.audit_url((url, ["guide.md"])) for url in urls]
+            reports = [
+                AUDIT.audit_url((url, [AUDIT.AuthoredReference("guide.md", url)]))
+                for url in urls
+            ]
         self.assertEqual([report["status"] for report in reports], ["unknown", "unknown", "broken"])
         self.assertEqual([report["url"] for report in reports], urls)
 
