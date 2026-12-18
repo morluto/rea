@@ -1200,6 +1200,8 @@
 
 - Try the next browser language preference when a website edition is unavailable in the requested script. [#19645](https://github.com/morluto/rea/pull/19645). Thanks @Zarl-prog.
 
+- Return focus to the language picker after keyboard dismissal of the website language suggestion. [#20697](https://github.com/morluto/rea/pull/20697). Thanks @Zarl-prog.
+
 - Preserve `Vary: Accept` on conditional HTML responses for pages with a Markdown sidecar. [#19676](https://github.com/morluto/rea/pull/19676). Thanks @Zarl-prog.
 
 - Preserve combining marks when checking website links to GitHub-style Markdown headings. [#19687](https://github.com/morluto/rea/pull/19687). Thanks @Zarl-prog.
