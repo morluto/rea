@@ -104,6 +104,8 @@
 
 ### Fixes
 
+- Name the containing directory and `source_paths` selection when `analyze_javascript_application` receives a single `.js`, `.mjs` or `.cjs` file, in the refusal text, `details.diagnostics.suggested_arguments` and the CLI and MCP remediation. The error code stays `unsupported_target`.
+
 - Explain a `trace_javascript_semantics` result without seed matches: name the semantic node retention control that stopped the analyzed graph early, and the numeric value to pass when a literal seed is numeric text such as `"30000"`.
 
 - Describe the `trace_javascript_semantics` seed kinds, numeric literal matching and directions, advertise a property-seed example, and show the required `property_keys` of `javascript-facts` views in `inspect_analysis_view`, since the compact MCP schema reduces `query` and `view` to plain objects.

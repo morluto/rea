@@ -1,8 +1,12 @@
 import { javaScriptSemanticPrecisionControls } from "./JavaScriptSemanticPrecisionControls.js";
 import type { JavaScriptMemberMutationAllowance } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { discoverJavaScriptPreloadPaths } from "./JavaScriptPreloadDiscovery.js";
-import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
+import {
+  artifactNameForClassification,
+  namedArtifactFormat,
+} from "../../domain/artifactNameSelection.js";
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
+import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import {
@@ -12,6 +16,7 @@ import {
 import { constants, type Stats } from "node:fs";
 import { buildJavaScriptRouteInventorySteps } from "../../domain/javascript/javascriptRouteInventory.js";
 import { access, realpath, stat } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import {
@@ -527,6 +532,38 @@ const selectedInputResolutionMessage = (
     ? `Selected input path exceeds the host path or component length limit (ENAMETOOLONG): ${inputPath}`
     : `Selected input path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${inputPath}`;
 
+const singleFileRefusal = (
+  inputPath: string,
+  selectedPath: string,
+  metadata: Stats,
+): AnalysisError => {
+  const accepted =
+    "JavaScript application analysis accepts only a directory or an .asar file.";
+  if (!metadata.isFile() || namedArtifactFormat(selectedPath) !== "javascript")
+    return unsupportedTarget(
+      OPERATION,
+      inputPath,
+      "file",
+      `${accepted} Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.`,
+    );
+  const directory = dirname(selectedPath);
+  const name = basename(selectedPath);
+  const spelling = currentAnalysisRefusalSpelling();
+  const recovery = `Select the containing directory ${JSON.stringify(directory)} and name this file in ${spelling.control("source_paths", OPERATION)} as ${JSON.stringify(name)} on ${spelling.call(OPERATION)}. Only the named file is analyzed, but the inventory still covers the whole directory; if that directory is large, select one that holds only the application files.`;
+  return unsupportedTarget(
+    OPERATION,
+    inputPath,
+    "file",
+    `${accepted} ${recovery}`,
+    {
+      diagnostics: {
+        suggested_arguments: { input_path: directory, source_paths: [name] },
+      },
+      selectorRecovery: [{ kind: "text", text: recovery }],
+    },
+  );
+};
+
 const resolveFormat = (
   path: string,
   metadata: Stats,
@@ -542,12 +579,7 @@ const resolveFormat = (
       ? "asar"
       : undefined;
   if (observed === undefined)
-    throw unsupportedTarget(
-      OPERATION,
-      input.input_path,
-      "file",
-      "JavaScript application analysis accepts only a directory or an .asar file. Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.",
-    );
+    throw singleFileRefusal(input.input_path, selectedPath, metadata);
   if (input.format !== "auto" && input.format !== observed)
     throw new AnalysisInputError(OPERATION, undefined, [
       {

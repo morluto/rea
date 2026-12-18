@@ -132,6 +132,31 @@ describe("JavaScript application input selection", () => {
     });
   });
 
+  it("names the directory and source_paths selection that analyzes a single JavaScript file", async () => {
+    const { directory } = await application();
+    const chunk = join(directory, "index.js");
+    const selection = { input_path: directory, source_paths: ["index.js"] };
+
+    const projected = await analyzeFailure({ input_path: chunk });
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "analyze_javascript_application",
+        path: chunk,
+        failure_kind: "unsupported",
+        reason: expect.stringContaining("source_paths"),
+        diagnostics: { suggested_arguments: selection },
+      },
+    });
+    expect(projected.remediation.action).toContain(
+      `Select the containing directory ${JSON.stringify(directory)} and name this file in source_paths as "index.js" on the next analyze_javascript_application call.`,
+    );
+
+    const analyzed = await analyzeJavaScriptApplication(selection);
+    expect(analyzed.ok).toBe(true);
+  });
+
   it("refuses a directory whose complete inventory has no JavaScript application inputs", async () => {
     const { root } = await application();
     const build = join(root, "build");
