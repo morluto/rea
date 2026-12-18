@@ -91,7 +91,11 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   documentElement.dataset.theme = "light";
   document.hidden = false;
   syncVisibility();
-  assert.equal(calls.length, callsBeforeBlockedReturns, "a light scene stays paused");
+  assert.equal(
+    calls.length,
+    callsBeforeBlockedReturns,
+    "a light scene stays paused",
+  );
 
   documentElement.dataset.theme = "dark";
   document.hidden = true;
@@ -99,7 +103,11 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   reduced.matches = true;
   document.hidden = false;
   syncVisibility();
-  assert.equal(calls.length, callsBeforeBlockedReturns, "reduced motion keeps the scene paused");
+  assert.equal(
+    calls.length,
+    callsBeforeBlockedReturns,
+    "reduced motion keeps the scene paused",
+  );
 
   reduced.matches = false;
   document.hidden = true;
@@ -107,5 +115,9 @@ await test("hero video pauses when the light theme hides its scene and resumes i
   video.ended = true;
   document.hidden = false;
   syncVisibility();
-  assert.equal(calls.length, callsBeforeBlockedReturns, "an ended scene does not restart");
+  assert.equal(
+    calls.length,
+    callsBeforeBlockedReturns,
+    "an ended scene does not restart",
+  );
 });
