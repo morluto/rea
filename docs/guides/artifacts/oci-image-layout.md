@@ -91,9 +91,15 @@ such as `org.opencontainers.image.ref.name`.
 `StopSignal`; `rootfs.diff_ids`; `history` (`created_by`, `empty_layer`); and
 layers (media type, compressed size, digest, whether the blob is present).
 
-`blobs` lists referenced and unreferenced blob files under `blobs/`. Present
-referenced blobs with a `sha256` or `sha512` digest are streamed through SHA-256
-and, for `sha512` references, SHA-512. Each blob has its own `max_blob_bytes`
+Check `blobs[].referenced` before treating a file as unused. A value of
+`true` means REA found a reference. When the reference graph is incomplete,
+unreached files have `referenced: null` even if `present: true`. Only a
+complete walk can mark them `false` and report `unreferenced_blob`. If
+`nested_index_depth_exceeded` interrupted the walk, retry with a larger
+`--max-index-depth` up to 8.
+
+Present referenced blobs with a `sha256` or `sha512` digest are streamed
+through SHA-256 and, for `sha512` references, SHA-512. Each blob has its own `max_blob_bytes`
 hash budget (default 64 MiB, maximum 512 MiB). A referenced blob whose
 digest uses any other algorithm (for example `sha1`) is not hashed at all: its
 row reports presence and observed size with `hashed: false` and `sha256` and
