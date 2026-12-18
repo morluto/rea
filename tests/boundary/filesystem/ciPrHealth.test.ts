@@ -1178,6 +1178,38 @@ it.each([
   },
 );
 
+it.each([
+  [100, 1, true, false],
+  [100, 1, false, true],
+  [1_000, 10, true, false],
+  [1_001, 10, false, false],
+] as const)(
+  "checks a full final page against %i advertised workflow runs (case %#)",
+  async (total, pages, complete, duplicate) => {
+    let requests = 0;
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      const offset = requests++ * 100;
+      if (offset >= total) return { total_count: total, workflow_runs: [] };
+      return {
+        total_count: total,
+        workflow_runs: Array.from({ length: 100 }, (_, index) =>
+          run({
+            id: duplicate && index === 99 ? 2 : offset + index + 1,
+            head_branch: offset + index === 0 ? "feature-62" : "other",
+          }),
+        ),
+      };
+    });
+    expect(requests).toBe(pages);
+    expect(report.scan.workflowRunInventoryComplete).toBe(complete);
+    expect(report.pullRequests[0]?.ci.category).toBe(
+      complete ? "completed_success" : "unknown",
+    );
+  },
+);
+
 it("keeps workflow run pagination stable when a new run arrives after page one", async () => {
   const firstCreatedAt = "2026-10-13T23:00:00Z";
   const firstPage = Array.from({ length: 100 }, (_, index) =>
