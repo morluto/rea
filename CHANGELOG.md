@@ -98,6 +98,8 @@
 
 ### Changes
 
+- Reduce work when suggesting corrections for unknown CLI commands and client names.
+
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
 - Speed up MCP prompt completion for long lists of retained Evidence IDs.
