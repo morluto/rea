@@ -1233,6 +1233,85 @@ it("marks inconsistent live failure inventories partial without losing usable ru
   }
 });
 
+it.each([true, false])(
+  "preserves blob checks after unrelated failures (same content: %s)",
+  async (sameContent) => {
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-blob-budget-",
+    );
+    const repository = "owner/rea";
+    const calls: string[] = [];
+    const client = createGitHubApi({
+      token: "fixture",
+      async apiRequest(_method, endpoint) {
+        calls.push(endpoint);
+        return {
+          type: "file",
+          sha:
+            !sameContent && endpoint.includes(sha("c")) ? sha("f") : sha("e"),
+        };
+      },
+    });
+    const main = comparison().mainRun;
+    const report = await reportCiFailures({
+      repository,
+      defaultBranch: "main",
+      outputDirectory,
+      batchManifest: {
+        repository,
+        runs: [10, 11, 12, 13, 20].map((id) => ({
+          id,
+          runAttempt: 1,
+          workflow: "CI",
+          conclusion: "failure",
+          status: "collected",
+          event: id === 20 ? "push" : "pull_request",
+          headBranch: id === 20 ? "main" : "feature",
+        })),
+      },
+      api: {
+        ...client,
+        async getRun(_repository, id) {
+          return id === 20 ? main : run({ id: Number(id) });
+        },
+        async getJobs(_repository, id) {
+          return [{ ...job(), run_id: Number(id), run_attempt: 1 }];
+        },
+        async getStaticEvidence(_repository, selected) {
+          const id = Number(selected.id);
+          return {
+            context: context(id === 20 ? sha("c") : sha("a")),
+            diagnostics:
+              id === 20 || id === 13
+                ? [diagnostic]
+                : Array.from({ length: 50 }, (_, index) => ({
+                    ...diagnostic,
+                    path: `src/run-${id}-${index}.ts`,
+                  })),
+          };
+        },
+        async getAncestry() {
+          return { status: "ahead", mergeBaseSha: sha("c") };
+        },
+        async verifyExecutionSource() {
+          return true;
+        },
+      },
+    });
+    expect(report.failures.find(({ runId }) => runId === 13)).toMatchObject({
+      classification: sameContent ? "matching-main-diagnostics" : "unknown",
+      reason: sameContent
+        ? "supported_diagnostics_match_failed_task_and_source_on_verified_main_ancestor"
+        : "diagnostic_source_content_not_identical_at_main_and_tested_base",
+    });
+    expect(report.counts.unknown).toBe(sameContent ? 3 : 4);
+    expect(calls).toHaveLength(2);
+    expect(
+      calls.every((endpoint) => endpoint.includes("/contents/src/example.ts?")),
+    ).toBe(true);
+  },
+);
+
 it("skips main verification when there are no PR failures to compare", async () => {
   const directory = await createTestTempDirectory("rea-ci-main-only-");
   const calls: string[] = [];
