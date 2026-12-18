@@ -47,7 +47,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           architecture: ${{ matrix.architecture }}
-          cache: npm
+          package-manager-cache: false
+      - uses: ./.github/actions/npm-cache
       - name: Build archives and record JDK lookups
         run: |
           node -e 'require("node:assert/strict").equal(process.arch, process.env.EXPECTED_ARCH)'
