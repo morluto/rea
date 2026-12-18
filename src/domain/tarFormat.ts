@@ -261,10 +261,17 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   }
 };
 
+const hasTarHeaderCutAfterMagic = (prefix: Uint8Array): boolean =>
+  prefix.length < TAR_BLOCK_BYTES && tarHeaderDialect(prefix) !== undefined;
+
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
 ): "none" | "gzip" | undefined =>
-  hasTarHeader(prefix) ? "none" : hasGzipTarPrefix(prefix) ? "gzip" : undefined;
+  hasTarHeader(prefix) || hasTarHeaderCutAfterMagic(prefix)
+    ? "none"
+    : hasGzipTarPrefix(prefix)
+      ? "gzip"
+      : undefined;
 
 export const tarHeaderRefusal = (prefix: Uint8Array): string | undefined => {
   if (prefix.length < TAR_BLOCK_BYTES) return undefined;

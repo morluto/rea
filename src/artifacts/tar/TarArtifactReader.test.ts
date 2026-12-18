@@ -151,6 +151,11 @@ describe("tar recognition", () => {
     bytes[0] = (bytes[0] ?? 0) ^ 1;
     expect(recognizeTarPrefix(bytes)).toBeUndefined();
   });
+
+  it("claims a first header cut after the ustar magic", () => {
+    const bytes = tarFixture([{ name: "a.txt", data: "a" }]).subarray(0, 320);
+    expect(recognizeTarPrefix(bytes)).toBe("none");
+  });
 });
 
 describe.each([
@@ -573,6 +578,20 @@ describe("truncated tar", () => {
     await expect(read(bytes)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: { kind: "malformed", format: "tar", offset: 0 },
+    });
+  });
+
+  it("reports a first header cut after ustar magic as truncated", async () => {
+    const bytes = tarFixture([{ name: "a.txt", data: "a" }]).subarray(0, 320);
+    await expect(read(bytes)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "tar",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 320, requiredBytes: 512 },
+      },
     });
   });
 });
