@@ -332,7 +332,9 @@ export const n64RomRecognition = (
   fileSize: number,
 ): N64RomClaim | undefined => {
   const order = n64ByteOrder(prefix);
-  if (order === undefined || prefix.length < N64_HEADER_BYTES) return undefined;
+  if (order === undefined) return undefined;
+  if (fileSize < N64_HEADER_BYTES) return { state: "recognized" };
+  if (prefix.length < N64_HEADER_BYTES) return undefined;
   const size = n64RomSizeFailure(fileSize, order);
   if (size !== undefined && size.kind !== "limit")
     return { state: "refused", reason: refusalReason(size.message) };

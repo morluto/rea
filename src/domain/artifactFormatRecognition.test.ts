@@ -211,7 +211,9 @@ it("refuses an odd or implausible Nintendo 64 image and still names an oversized
     format: "n64-rom",
     reason: expect.stringContaining("Boot address"),
   });
-  expect(recognize(encoded.subarray(0, 32))).toBeUndefined();
+  expect(recognize(encoded.subarray(0, 32))).toMatchObject(
+    recognizedFormat("n64-rom"),
+  );
   expect(
     recognizeArtifactFormat({
       prefix: encoded,
