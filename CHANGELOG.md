@@ -751,6 +751,8 @@
 
 - Preserve literal percent escapes in ISO 9660 and Joliet filenames during inventory and extraction. [#19325](https://github.com/morluto/rea/pull/19325). Thanks @pedrocormann.
 
+- Ignore malformed HTTP quality weights when choosing Markdown on the website. [#10257](https://github.com/morluto/rea/pull/10257). Thanks @terminalchai.
+
 - Refuse Linux process capture before loading its native PTY when the Node.js runtime does not report a glibc build and runtime. Doctor and capture share the same host requirement. [#7046](https://github.com/morluto/rea/pull/7046). Thanks @innotelinc.
 
 - Let Windows setup update a client configuration through a symbolic link when the current user owns both the link and its target. Thanks @twotnguyen and @vincentkoc. [#19502](https://github.com/morluto/rea/pull/19502)
