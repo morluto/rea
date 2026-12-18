@@ -29,13 +29,17 @@ class ReadingMarkdown(MarkdownConverter):
         return f"\n\n{fence}\n{code}\n{fence}\n\n"
 
 
+def remove_hidden_descendants(node):
+    for hidden in node.select("[hidden]"):
+        if hidden.parent is not None:
+            hidden.decompose()
+
+
 def section_payload(main, canonical):
     """Reuse the reading page's cleaned markup and absolute resource URLs."""
     converter = ReadingMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
     sections = {}
-    for hidden in main.select("[hidden]"):
-        if hidden.parent is not None:
-            hidden.decompose()
+    remove_hidden_descendants(main)
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
@@ -114,11 +118,9 @@ def index_guide(site, path, soup, main, indexes):
         return ""
 
     def heading_text(node):
-        if node.find("br") or node.find(attrs={"hidden": True}):
+        if node.select_one("br, [hidden]"):
             node = copy(node)
-            for hidden in node.select("[hidden]"):
-                if hidden.parent is not None:
-                    hidden.decompose()
+            remove_hidden_descendants(node)
             for line_break in node.find_all("br"):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())

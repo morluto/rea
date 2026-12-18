@@ -160,14 +160,14 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main>'
-                            '<h1>Gu<span hidden>Draft</span>ide</h1>'
+                            '<h1>Gu<span hidden>Draft<i hidden>Nested</i></span>ide</h1>'
                             '<section id="intro"><h2>Get<br>started<span hidden>Legacy</span></h2></section>'
                             '</main></body></html>')
             prepare_markdown(site)
             guide = json.loads((site / "guide-search.json").read_text())[0]
             self.assertEqual(guide["title"], "Guide")
             self.assertEqual(guide["sections"], [["Get started", "intro"]])
-            self.assertIn("<span hidden>Draft</span>", page.read_text())
+            self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
 
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
