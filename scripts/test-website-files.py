@@ -44,6 +44,34 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
 
 
 class WebsitePageTextChecks(unittest.TestCase):
+    def test_self_closing_script_and_style_in_body_keep_source_out_of_page_text(self):
+        raw_text = (
+            '<script/>const docs = "https://rea.tools/api/missing/";</script>'
+            '<style/>.logo{background:url("https://rea.tools/assets/missing.png")}</style>'
+        )
+        for content in (
+            raw_text,
+            '<svg><foreignObject>' + raw_text + '</foreignObject></svg>',
+            '<svg><script/><style/></svg>',
+            '<math><script/><style/></math>',
+        ):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                (site / "index.html").write_text(
+                    '<html lang="en"><head><title>Guide</title>'
+                    '<meta name="robots" content="noindex"></head>'
+                    '<body><h1>Guide</h1>' + content +
+                    '<p>https://rea.tools/visible-missing.html</p></body></html>',
+                    encoding="utf-8",
+                )
+                errors = [
+                    error for error in VERIFY.check_site(site)[3]
+                    if error.startswith("index.html:")
+                ]
+                self.assertEqual(errors, [
+                    "index.html: missing local target: https://rea.tools/visible-missing.html",
+                ])
+
     def test_script_and_style_source_are_not_visible_page_links(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -54,26 +82,6 @@ class WebsitePageTextChecks(unittest.TestCase):
                 '</head><body><h1>Guide</h1>'
                 '<script>const docs = "https://rea.tools/api/missing/";</script>'
                 '<script type="application/json">{"url": "https://rea.tools/data/missing/"}</script>'
-                '<p>https://rea.tools/visible-missing.html</p></body></html>',
-                encoding="utf-8",
-            )
-            errors = [
-                error for error in VERIFY.check_site(site)[3]
-                if error.startswith("index.html:")
-            ]
-        self.assertEqual(errors, [
-            "index.html: missing local target: https://rea.tools/visible-missing.html",
-        ])
-
-    def test_self_closing_script_and_style_in_body_keep_source_out_of_page_text(self):
-        with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
-            (site / "index.html").write_text(
-                '<html lang="en"><head><title>Guide</title>'
-                '<meta name="robots" content="noindex"></head>'
-                '<body><h1>Guide</h1>'
-                '<script/>const docs = "https://rea.tools/api/missing/";</script>'
-                '<style/>.logo{background:url("https://rea.tools/assets/missing.png")}</style>'
                 '<p>https://rea.tools/visible-missing.html</p></body></html>',
                 encoding="utf-8",
             )
