@@ -20,6 +20,17 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
+it("advertises budgeted omitted detail for source-location tracing", () => {
+  const description = toolContract("trace_web_source_location").description;
+  expect(description).toContain(
+    "With detail omitted, returns complete Evidence inline when it fits the agent result budget and the retained summary otherwise",
+  );
+  expect(description).toContain(
+    "detail complete always returns complete Evidence inline",
+  );
+  expect(description).not.toContain("Complete delivery is default");
+});
+
 it("validates source-location delivery and retains Evidence without a binary target", async () => {
   const data = webSourceLocationFixture();
   const load = vi.fn(async () => ok(data));
