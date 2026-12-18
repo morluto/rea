@@ -900,6 +900,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for name in ("First", "Second"):
                 self.assertIn(f"Updated {name}", (site / f"{name}.html").read_text())
 
+    def test_sync_reads_language_inventory_once_and_refreshes_next_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            templates = root / "website/templates"
+            site.mkdir(parents=True)
+            templates.mkdir()
+            source = '<head><title>Guide</title><meta name="description" content="Example"></head>\n'
+            for name in ("sharing", "theme", "header", "footer"):
+                (templates / f"{name}.html.tmpl").write_text("$language_picker\n" if name == "header" else "\n")
+                source += f"    <!-- website:{name}:start -->\n    <!-- website:{name}:end -->\n"
+            for route in ("first.html", "second.html"):
+                (site / route).write_text(source)
+            inventory = [{"code": "en", "name": "English", "dir": "ltr"}]
+            with patch.object(website_i18n, "languages", return_value=inventory) as read:
+                WEBSITE.sync_pages(root)
+                self.assertEqual(read.call_count, 1)
+                inventory.append({"code": "de", "name": "Deutsch", "dir": "ltr"})
+                WEBSITE.sync_pages(root)
+                self.assertEqual(read.call_count, 2)
+            self.assertIn("de/second.html", (site / "second.html").read_text())
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
