@@ -1,0 +1,110 @@
+name: Real JVM class identity
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/real-jvm-class-identity.yml
+      - tests/fixtures/jvm/Probe.java
+      - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  class-identity:
+    name: Class identity (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - { os: ubuntu-24.04-arm, architecture: arm64, jdk: JAVA_HOME_21_X64 }
+          - { os: macos-15, architecture: arm64, jdk: JAVA_HOME_21_arm64 }
+          - { os: macos-15-intel, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - { os: windows-2025, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - {
+              os: windows-11-arm,
+              architecture: arm64,
+              jdk: JAVA_HOME_21_AARCH64,
+            }
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_ARCH: ${{ matrix.architecture }}
+      JDK_VARIABLE: ${{ matrix.jdk }}
+      HUSKY: "0"
+      TURBO_CACHE: local:rw
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          architecture: ${{ matrix.architecture }}
+          package-manager-cache: false
+      - uses: ./.github/actions/npm-cache
+      - name: Compile data fixtures
+        run: |
+          node -e 'require("node:assert/strict").equal(process.arch, process.env.EXPECTED_ARCH)'
+          jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
+          root="$RUNNER_TEMP/rea-jvm-classes"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jdk="$(cygpath -u "$jdk")"
+            root="$(cygpath -u "$root")"
+          fi
+          case "$EXPECTED_ARCH" in
+            x64) arch='(amd64|x86_64)' ;;
+            arm64) arch='(aarch64|arm64)' ;;
+          esac
+          for release in 8 11 17 21 23 25; do
+            variable="${JDK_VARIABLE/_21_/_${release}_}"
+            home="${!variable:-}"
+            if [[ -n "$home" ]]; then
+              if [[ "$RUNNER_OS" == Windows ]]; then home="$(cygpath -u "$home")"; fi
+              "$home/bin/java" -XshowSettings:properties -version 2>&1 | tee "$RUNNER_TEMP/jvm-host.txt"
+              version="$release"
+              if [[ "$release" == 8 ]]; then version='1\.8'; fi
+              grep -E "java\\.specification\\.version = ${version}[[:space:]]*$" "$RUNNER_TEMP/jvm-host.txt"
+              grep -E "os\\.arch = ${arch}[[:space:]]*$" "$RUNNER_TEMP/jvm-host.txt"
+              compiler=("$home/bin/javac")
+              echo "Java $release fixture with native $variable"
+            elif (( release <= 21 )); then
+              home="$jdk"
+              compiler=("$jdk/bin/javac" --release "$release")
+              echo "Java $release fixture with JDK 21 --release"
+            else
+              echo "Skipping optional Java $release fixture without $variable"
+              continue
+            fi
+            mkdir -p "$root/$release"
+            "${compiler[@]}" -proc:none -J-Xmx256m -J-XX:ActiveProcessorCount=2 \
+              -d "$root/$release" tests/fixtures/jvm/Probe.java
+            "$home/bin/javap" -verbose "$root/$release/fixtures/Probe.class" |
+              grep -F "major version: $((release + 44))"
+          done
+          (
+            cd "$root"
+            "$jdk/bin/jar" --extract --file "$jdk/jmods/java.base.jmod" \
+              classes/java/lang/String.class 'classes/java/util/Map$Entry.class'
+            "$jdk/bin/jar" --extract --file "$jdk/jmods/java.desktop.jmod" classes/java/awt/Window.class
+            "$jdk/bin/jar" --extract --file "$jdk/jmods/jdk.httpserver.jmod" classes/com/sun/net/httpserver/HttpServer.class
+            "$jdk/bin/javap" -verbose classes/java/lang/String.class | grep -F 'major version: 65'
+          )
+          if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
+          echo "REA_TEST_JVM_CLASSES=$root" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Check fixture handoff
+        run: node -e 'require("node:fs").accessSync(require("node:path").join(process.env.REA_TEST_JVM_CLASSES, "classes/java/lang/String.class"))'
+      - name: Verify compiled class identity through CLI and MCP
+        if: runner.os != 'Windows'
+        run: npm run test:focused -- tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - name: Verify compiled class identity on isolated Windows runner
+        if: runner.os == 'Windows'
+        run: |
+          npm run compile
+          node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmAdmissionIdentity.test.ts
