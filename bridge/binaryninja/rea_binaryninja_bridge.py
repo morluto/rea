@@ -591,17 +591,31 @@ class Session:
                 identities[address] = self._identity(owners[0]) if owners else None
             return identities[address]
 
+        call_sites = {site.address for site in function.call_sites}
+        recursive_sites: Dict[int, bool] = {}
+
+        def is_recursive_call(source: int, target: int) -> bool:
+            if target != function.start or source not in call_sites:
+                return False
+            if source not in recursive_sites:
+                recursive_sites[source] = target in view.get_callees(source, function)
+            return recursive_sites[source]
+
         incoming = {}
         targets = {function.start}
         targets.update(block.start for block in function.basic_blocks)
         for target in sorted(targets):
             for reference in view.get_code_refs(target):
-                if inside(reference.address):
+                recursive_call = (
+                    reference.function == function
+                    and is_recursive_call(reference.address, target)
+                )
+                if inside(reference.address) and not recursive_call:
                     continue
                 incoming[(reference.address, target)] = {
                     "source": hex_address(reference.address),
                     "target": hex_address(target),
-                    "category": "code",
+                    "category": "call" if recursive_call else "code",
                     "source_function": self._identity(reference.function)
                     if reference.function is not None
                     else containing(reference.address),
@@ -617,18 +631,18 @@ class Session:
                     "source_function": containing(source),
                     "target_function": this_identity,
                 }
-        call_sites = {site.address for site in function.call_sites}
         outgoing = {}
         for _tokens, address in function.instructions:
+            is_call = address in call_sites
             for target in view.get_code_refs_from(address, function):
-                if inside(target):
+                if inside(target) and not is_recursive_call(address, target):
                     continue
                 outgoing[(address, target)] = {
                     "source": hex_address(address),
                     "target": hex_address(target),
-                    "category": "call" if address in call_sites else "code",
+                    "category": "call" if is_call else "code",
                     "source_function": this_identity,
-                    "target_function": containing(target),
+                    "target_function": this_identity if target == function.start else containing(target),
                 }
             for target in view.get_data_refs_from(address):
                 if inside(target):

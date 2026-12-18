@@ -161,7 +161,7 @@ class FakeView:
     def get_symbol_at(self, address):
         return None
 
-    def get_callees(self, address):
+    def get_callees(self, address, function=None):
         return list(self._callees.get(address, []))
 
     def get_code_refs(self, address):
@@ -383,6 +383,40 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(frames[4]["result"]["functions"][0]["address"], "0x1000")
         self.assertEqual(frames[5]["result"], {"address": "0x5000", "in_segment": False, "functions": []})
         self.assertEqual(frames[6]["error"]["code"], "invalid_address")
+
+    def test_function_references_keep_recursive_calls_but_skip_internal_branches(self):
+        class RecursiveView(FakeView):
+            def __init__(self):
+                super().__init__()
+                main = self.get_function_at(0x1000)
+                self._callees[0x1004] = [0x1000]
+                self._code_refs[0x1000] = [Site(0x1004, main), Site(0x1000, main)]
+
+            def get_code_refs_from(self, address, function=None):
+                return [0x1000] if address in (0x1000, 0x1004) else []
+
+        _code, frames, _bn = run(
+            [
+                OPEN,
+                {
+                    "id": 2,
+                    "op": "function",
+                    "params": {"procedure": "main", "facets": ["callees", "references"]},
+                },
+            ],
+            lambda path: RecursiveView(),
+        )
+        main = frames[2]["result"]
+        self.assertEqual(main["callees"]["resolved"][0]["sites"], ["0x1004"])
+        for key in ("incoming_references", "outgoing_references"):
+            self.assertEqual(
+                [
+                    (edge["source"], edge["target"], edge["category"])
+                    for edge in main[key]
+                    if edge["target"] == "0x1000"
+                ],
+                [("0x1004", "0x1000", "call")],
+            )
 
 
 if __name__ == "__main__":
