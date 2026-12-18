@@ -450,9 +450,12 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (BadZipFile, RuntimeError, DeflateError, EOFError) as error:
+                except (DeflateError, EOFError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
+                except (BadZipFile, RuntimeError) as error:
+                    archived = None
+                    errors.append(f"Notes example ZIP cannot be read: {error}")
                 if not original.is_file():
                     errors.append(f"Notes example ZIP has missing source: {name}")
                 elif archived is not None and archived != original.read_bytes():
