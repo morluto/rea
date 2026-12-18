@@ -22,9 +22,9 @@ import {
   tarStoredDataBytes,
   walkPaxRecords,
 } from "../domain/tarFormat.js";
-import { constants, zstdDecompressSync } from "node:zlib";
+import { constants, gunzipSync, zstdDecompressSync } from "node:zlib";
 
-import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
+import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import {
   countDebianRelationshipItems,
@@ -715,15 +715,25 @@ const expandArchive = async (
     return decoded.value;
   }
   if (compression === "gzip") {
-    const result = gunzip(member.bytes, limit);
-    if (!result.ok)
-      throw result.error === "too_large"
-        ? oversize(true)
-        : new DebPackageFormatFailure(
-            "malformed",
-            `${member.name} is not a readable gzip stream.`,
-          );
-    return result.value;
+    try {
+      return gunzipSync(member.bytes, { maxOutputLength: limit });
+    } catch (cause: unknown) {
+      const code = (cause as { readonly code?: unknown }).code;
+      if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
+      if (code === "Z_BUF_ERROR")
+        throw new DebPackageFormatFailure(
+          "truncated",
+          `${member.name} is a truncated gzip stream.`,
+          undefined,
+          { cause },
+        );
+      throw new DebPackageFormatFailure(
+        "malformed",
+        `${member.name} is not a readable gzip stream.`,
+        undefined,
+        { cause },
+      );
+    }
   }
   if (compression === "zstd") {
     try {
@@ -739,6 +749,13 @@ const expandArchive = async (
           "zstd_window_bytes",
           ZSTD_WINDOW_MAX_BYTES,
           `${member.name} requires a Zstandard decoder window above the fixed ${String(ZSTD_WINDOW_MAX_BYTES / 2 ** 20)} MiB allowance; the stream is not necessarily corrupt.`,
+          undefined,
+          { cause },
+        );
+      if (code === "Z_BUF_ERROR")
+        throw new DebPackageFormatFailure(
+          "truncated",
+          `${member.name} is a truncated Zstandard stream.`,
           undefined,
           { cause },
         );
