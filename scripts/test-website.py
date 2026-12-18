@@ -1031,6 +1031,43 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('data-translation-fallback="true"', (site / "zh-CN/examples/dino-lab/index.html").read_text())
             self.assertNotIn('data-translation-fallback="true"', (site / "zh-CN/faq/index.html").read_text())
 
+    def test_build_translations_reuses_page_runtime_labels_per_build_and_refreshes_after_edit(self):
+        import website_i18n
+
+        def embedded_runtime(html):
+            for node in Document(html).nodes:
+                if node.tag == "script" and node.attrs.get("id") == "website-messages":
+                    return json.loads(html[node.open_end:node.end_start])
+            self.fail("Missing website-messages script")
+
+        with self.translated_project() as root:
+            site = root / "website/_site"
+            page_count = len(reading_pages(root / "website/public"))
+            with (
+                patch.object(website_i18n, "read_runtime", wraps=website_i18n.read_runtime) as read_spy,
+                patch.object(website_i18n, "runtime_units", wraps=website_i18n.runtime_units) as units_spy,
+            ):
+                build_translations(root, site)
+            self.assertEqual(read_spy.call_count, page_count)
+            self.assertEqual(units_spy.call_count, 2)
+            dino_page = root / "website/public/examples/dino-lab/index.html"
+            expected_keys = list(read_runtime(root, dino_page))
+            rendered_keys = list(embedded_runtime((site / "zh-CN/examples/dino-lab/index.html").read_text()))
+            self.assertEqual(rendered_keys, expected_keys)
+            script = root / "website/public/assets/dino-demo.js"
+            script.write_text(script.read_text().replace('t("Pause")', 't("Pause game")'))
+            extract_catalogs(root)
+            catalog_path = root / "website/locales/zh-CN/messages.po"
+            catalog = polib.pofile(catalog_path)
+            entry = catalog.find("Pause game", msgctxt="runtime")
+            self.assertIsNotNone(entry)
+            entry.msgstr = "暂停游戏"
+            catalog.save(catalog_path)
+            build_translations(root, site)
+            updated_runtime = embedded_runtime((site / "zh-CN/examples/dino-lab/index.html").read_text())
+            self.assertIn("Pause game", updated_runtime)
+            self.assertNotIn("Pause", updated_runtime)
+
     def test_all_readme_editions_preserve_code_targets_downloads_and_reciprocal_routes(self):
         site = ROOT / "website/_site"
         english_pages = reading_pages(ROOT / "website/public")
