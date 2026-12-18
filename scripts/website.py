@@ -315,6 +315,8 @@ class HeadTitleParser(HTMLParser):
     def handle_data(self, data):
         if self.template_depth:
             return
+        if data.startswith("\ufeff") and self.getpos() == (1, 0):
+            data = data[1:]
         if self.cdata_elem in self.TEXT_WITH_ENTITIES:
             data = unescape(data)
         if self.in_title:

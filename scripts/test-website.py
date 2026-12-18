@@ -464,12 +464,14 @@ class WebsiteSearchChecks(unittest.TestCase):
         source = (
             '<html lang="en">' + head + 'Visible body'
             '<meta property="og:title" content="Body title">'
+            '<meta name="robots" content="noindex">'
             '<main><h1>Guide</h1></main></html>'
         )
         metadata = WEBSITE.PageMetadata()
         metadata.feed(source)
         self.assertEqual(metadata.head_end_offset(source), source.index('Visible body'))
         self.assertEqual(metadata.properties['og:title'], ['Guide'])
+        self.assertFalse(metadata.noindex)
 
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -484,6 +486,19 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertTrue(marker)
             payload = json.loads(script.split("</script>", 1)[0])
             self.assertEqual(payload["name"], "Guide")
+
+    def test_leading_utf8_mark_preserves_explicit_and_implied_head_offsets(self):
+        for opening, boundary in (("<head>", "</head>"), ("", "<body>")):
+            with self.subTest(opening=opening):
+                closing = "</head>" if opening else ""
+                source = (
+                    "\ufeff<!doctype html><html>" + opening + "<title>Guide</title>"
+                    + closing + "<body><p>Visible body</p></body></html>"
+                )
+                metadata = WEBSITE.PageMetadata()
+                metadata.feed(source)
+                self.assertEqual(metadata.titles, ["Guide"])
+                self.assertEqual(metadata.head_end_offset(source), source.index(boundary))
 
     def test_template_can_imply_head_while_its_metadata_stays_inert(self):
         source = (
