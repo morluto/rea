@@ -142,8 +142,7 @@ class Node:
         self.attribute_spans = None
         self.children = []
         self.parent = parent
-        self.html_template = tag == "template" and namespace == "html"
-        self.in_template = self.html_template or (
+        self.in_template = (tag == "template" and namespace == "html") or (
             parent is not None and parent.in_template
         )
 
@@ -238,7 +237,7 @@ class Document(HTMLParser):
             self.dom_stack.pop()
 
     def handle_data(self, data):
-        self.stack[-1].children.append((self.position(), self.position() + len(data)))
+        self.dom_stack[-1].children.append((self.position(), self.position() + len(data)))
 
     def handle_entityref(self, name):
         self.record_reference(len(name) + 1)
@@ -251,7 +250,7 @@ class Document(HTMLParser):
         end = start + length
         if self.source.startswith(";", end):
             end += 1
-        self.stack[-1].children.append((start, end))
+        self.dom_stack[-1].children.append((start, end))
 
 
 def translation_disabled(node):

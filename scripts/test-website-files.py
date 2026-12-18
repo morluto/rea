@@ -681,6 +681,28 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
                     f"<main>{content.replace('Live label', 'Étiquette visible')}</main>",
                 )
 
+    def test_text_and_entities_follow_the_active_parent_after_breakout(self):
+        for content, expected in (
+            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live", "caption"]),
+            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live", "caption"]),
+        ):
+            source = f"<main>{content}</main>"
+            messages = {("page:guide", text): text for text in expected}
+            messages.update({("page:guide", "Live"): "Texte", ("page:guide", "caption"): "visible"})
+            with self.subTest(content=content):
+                document = I18N.Document(source)
+                main = next(node for node in document.nodes if node.tag == "main")
+                reference = source.index("&amp;")
+                self.assertIn((reference, reference + len("&amp;")), main.children)
+                self.assertEqual(
+                    [text for _, text, *_ in I18N.prose_units(source, "guide")],
+                    expected,
+                )
+                self.assertEqual(
+                    I18N.render_prose(source, "guide", messages),
+                    source.replace("Live &amp; caption", "Texte &amp; visible"),
+                )
+
     def test_protected_foreign_content_stays_excluded_after_html_breakout(self):
         source = (
             '<main><svg><p>Live text</p><svg><text>Diagram label</text>'
