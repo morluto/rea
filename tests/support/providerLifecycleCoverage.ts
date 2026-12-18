@@ -1935,8 +1935,12 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-python-pyc": inProcess(
     covered(
       test(
+        "tests/acceptance/pythonPycCli.test.ts",
+        "preserves signed constants across relative CLI paths and absolute stdio MCP paths",
+      ),
+      test(
         "tests/boundary/mcp/pythonPycMcp.test.ts",
-        "reads signed TYPE_INT64 constants and rejects a truncated payload",
+        "rejects a truncated TYPE_INT64 payload",
       ),
     ),
     covered(

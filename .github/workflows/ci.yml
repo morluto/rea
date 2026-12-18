@@ -29,11 +29,6 @@ permissions:
   contents: read
 
 concurrency:
-  # Complete qualification finishes even while main receives more pushes.
-  # Main feedback also finishes, coalescing newer pushes to one pending run.
-  # Scheduled/manual main runs coalesce to one active and the latest pending.
-  # The forced daily schedule has its own slot so a routine sweep cannot replace it.
-  # Release and label-triggered qualification use exact-revision groups.
   group: >-
     ci-${{
       github.event_name == 'schedule' && github.event.schedule == '23 3 * * *' && 'qualification-daily' ||
@@ -110,6 +105,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      apple_suites: ${{ steps.plan.outputs.apple_suites }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
       workflows: ${{ steps.plan.outputs.workflows }}
@@ -472,6 +468,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          npm_config_audit: ${{ runner.os != needs.build.outputs.npm_os || runner.arch != needs.build.outputs.npm_arch }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-test-runtime
@@ -578,6 +576,8 @@ jobs:
     name: Build package
     needs: changes
     outputs:
+      npm_os: ${{ runner.os }}
+      npm_arch: ${{ runner.arch }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
@@ -812,7 +812,6 @@ jobs:
           !cancelled() && steps.inputs.outcome == 'success' &&
           needs.changes.outputs.tier == 'full'
         env:
-          # Parsing all shard coverage reports in one process benefits from a larger heap.
           NODE_OPTIONS: "--max-old-space-size=6144"
         run: >-
           npm run test:ci:merge --
@@ -1093,8 +1092,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Start the longer test row first when macOS runners are scarce.
-        suite: [tests, formats]
+        suite: ${{ fromJSON(needs.changes.outputs.apple_suites) }}
     runs-on: macos-15
     # Keep hangs bounded while allowing for slower hosted macOS runners.
     timeout-minutes: 35
@@ -1112,6 +1110,11 @@ jobs:
         with:
           name: rea-build-cache
           path: .turbo/cache/
+      - name: Run affected tests on macOS
+        if: matrix.suite == 'selected'
+        env:
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+        run: node scripts/ci/test-group.mjs focused-selected
       - name: Verify Apple artifact formats and metadata
         if: matrix.suite == 'formats'
         env:
@@ -1192,7 +1195,6 @@ jobs:
       matrix:
         suite: [capabilities, package, portable]
     runs-on: windows-latest
-    # The portable shell checks allow up to 35 minutes, plus preparation and setup.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

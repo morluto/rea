@@ -592,6 +592,40 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
+it("keeps npm audits on the build and shards on other platforms", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
+  const jobs = ci?.jobs;
+  const build = jobs?.build;
+  const install = build?.steps?.find((step) => step.run === "npm ci");
+  expect(install).toBeDefined();
+  expect(install).not.toHaveProperty("env.npm_config_audit");
+  const outputs = z
+    .object({ npm_os: z.string(), npm_arch: z.string() })
+    .parse(build?.outputs);
+  const runner = { os: "Linux", arch: "ARM64" };
+  const platform = {
+    npm_os: evaluatePolicy(outputs.npm_os, { runner }),
+    npm_arch: evaluatePolicy(outputs.npm_arch, { runner }),
+  };
+  for (const name of ["test-shard", "test-shard-broad"]) {
+    const shard = jobs?.[name];
+    expect(shard?.needs).toContain("build");
+    const step = shard?.steps?.find((entry) => entry.run === "npm ci");
+    const { npm_config_audit: audit } = z
+      .object({ npm_config_audit: z.string() })
+      .parse(step?.env);
+    const enabled = (os: string, arch: string, buildOutputs = platform) =>
+      evaluatePolicy(audit, {
+        runner: { os, arch },
+        needs: { build: { outputs: buildOutputs } },
+      });
+    expect(enabled("Linux", "ARM64")).toBe(false);
+    expect(enabled("Linux", "X64")).toBe(true);
+    expect(enabled("Windows", "ARM64")).toBe(true);
+    expect(enabled("Linux", "ARM64", { npm_os: "", npm_arch: "" })).toBe(true);
+  }
+});
+
 const expectSnapshotPolicy = (
   job: string,
   id: string,

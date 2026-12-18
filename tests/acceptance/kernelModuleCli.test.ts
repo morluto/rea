@@ -11,6 +11,7 @@ import {
 } from "../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks relative kernel-module path resolution, modinfo retention budgets through CLI flags and structured details.limit with CLI flags. MCP checks omitted-vs-malformed modinfo recovery on one connection, ELF32 big-endian reading and ksymtab/kcrctab validation.
 
 cliTest(
   "honors modinfo field retention budgets through CLI flags",
