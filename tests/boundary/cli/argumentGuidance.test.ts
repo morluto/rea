@@ -1,3 +1,4 @@
+import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
@@ -66,6 +67,48 @@ it.each([
           }),
         ]),
       );
+  },
+);
+
+it.each([
+  ["analyze"],
+  ["setup", "--dry-run", "--skill=maybe"],
+  ["analyze", "--bogus"],
+])(
+  "counts the emitted argument failure output for %j across formats and envelopes",
+  async (...argv) => {
+    for (const selection of [
+      ["--json"],
+      ["--format", "yaml"],
+      ["--format", "toon"],
+      ["--format", "md"],
+      ["--json", "--full-output"],
+      ["--format", "yaml", "--full-output"],
+      ["--format", "md", "--full-output"],
+    ]) {
+      const cli = createCli({});
+      let plain = "";
+      let counted = "";
+      const options = {
+        env: {},
+        exit: () => undefined,
+        stdout: (chunk: string) => {
+          plain += chunk;
+        },
+      };
+      await cli.serve([...argv, ...selection], options);
+      const counter = createCli({});
+      await counter.serve([...argv, ...selection, "--token-count"], {
+        ...options,
+        stdout: (chunk: string) => {
+          counted += chunk;
+        },
+      });
+      expect(
+        Number(counted.trim()),
+        `${argv.join(" ")} ${selection.join(" ")}`,
+      ).toBe(estimateTokenCount(plain));
+    }
   },
 );
 
