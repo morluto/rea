@@ -561,6 +561,47 @@ it("rejects a truncated container and a high-tag form for a low tag number", asy
   ).rejects.toMatchObject({ failure: { kind: "malformed" } });
 });
 
+it("reports the offset, field and extent of a truncated container or value", async () => {
+  const full = im4p();
+  for (const available of [12, 20, full.length - 1]) {
+    await expect(inspect(full.subarray(0, available))).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 0,
+        field: "value",
+        extent: { availableBytes: available, requiredBytes: full.length },
+      },
+    });
+  }
+  const value = sequence(
+    ia5("IM4P"),
+    sequence(octet(Buffer.alloc(2)), Buffer.from([0x04, 0x05, 0x01])),
+  );
+  await expect(inspect(value)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 14,
+      field: "value",
+      extent: { availableBytes: 3, requiredBytes: 7 },
+    },
+  });
+  const indefinite = sequence(
+    ia5("IM4P"),
+    Buffer.from([0x30, 0x80, 0x05, 0x00]),
+  );
+  await expect(inspect(indefinite)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 8,
+      field: "value",
+      extent: { availableBytes: 4, requiredBytes: 6 },
+    },
+  });
+});
+
 it("ranges a payload larger than the nested parse without reading it", async () => {
   const payload = Buffer.alloc(IMAGE4_MAX_NESTED_BYTES, 0x5a);
   payload.write("bvx2");

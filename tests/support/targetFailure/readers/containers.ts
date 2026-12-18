@@ -12,6 +12,7 @@ import {
 import { buildUnityFs } from "../../../fixtures/unityfs.js";
 import { buildGodotPck } from "../../../fixtures/godotPck.js";
 import { buildBootImage } from "../../../fixtures/androidBootImage.js";
+import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
 const zipMemberPastEof = (): Buffer => {
@@ -194,6 +195,19 @@ const containerCases: readonly TargetFailureCase[] = [
       field: "header",
       available_bytes: 100,
       required_bytes: 1632,
+    },
+    identity: false,
+  },
+  {
+    name: "image4-container-cut-short",
+    kind: "truncated",
+    bytes: () => im4p().subarray(0, 12),
+    facts: {
+      format: "apple-img4",
+      offset: 0,
+      field: "value",
+      available_bytes: 12,
+      required_bytes: im4p().length,
     },
     identity: false,
   },

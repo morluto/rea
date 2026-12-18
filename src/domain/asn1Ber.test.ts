@@ -88,3 +88,40 @@ it("marks failures where the input ends early as truncated", () => {
   expect(failure([0x04, 0x80, 0x00, 0x00]).truncated).toBe(false);
   expect(failure([0x04, 0x85, 1, 2, 3, 4, 5]).truncated).toBe(false);
 });
+
+it("records the byte extent of a truncated header or value", () => {
+  const failure = (bytes: number[]): Asn1BerFailure => {
+    try {
+      new Asn1BerReader(Buffer.from(bytes), 64, 8).read();
+    } catch (cause: unknown) {
+      if (cause instanceof Asn1BerFailure) return cause;
+      throw cause;
+    }
+    throw new Error("expected an Asn1BerFailure");
+  };
+  expect(failure([0x30]).site).toEqual({
+    offset: 0,
+    field: "header",
+    availableBytes: 1,
+    requiredBytes: 2,
+  });
+  expect(failure([0x04, 0x82, 0x01]).site).toEqual({
+    offset: 0,
+    field: "header",
+    availableBytes: 3,
+    requiredBytes: 4,
+  });
+  expect(failure([0x30, 0x03, 0x04, 0x05, 0x00]).site).toEqual({
+    offset: 2,
+    field: "value",
+    availableBytes: 3,
+    requiredBytes: 7,
+  });
+  expect(failure([0x30, 0x80, 0x05, 0x00]).site).toEqual({
+    offset: 0,
+    field: "value",
+    availableBytes: 4,
+    requiredBytes: 6,
+  });
+  expect(failure([0x04, 0x80, 0x00, 0x00]).site).toBeNull();
+});

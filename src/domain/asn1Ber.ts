@@ -40,6 +40,13 @@ export interface Asn1BerConstraint {
   readonly limit: number;
 }
 
+export interface Asn1BerTruncationSite {
+  readonly offset: number;
+  readonly field: string;
+  readonly availableBytes: number;
+  readonly requiredBytes: number;
+}
+
 export class Asn1BerFailure extends ParseFailureError<"malformed" | "limit"> {
   /**
    * @param truncated True when the input ended before the structure it
@@ -50,6 +57,7 @@ export class Asn1BerFailure extends ParseFailureError<"malformed" | "limit"> {
     message: string,
     readonly constraint: Asn1BerConstraint | null = null,
     readonly truncated = false,
+    readonly site: Asn1BerTruncationSite | null = null,
   ) {
     super(
       constraint === null
@@ -80,9 +88,24 @@ const fail = (
   throw new Asn1BerFailure(message, constraint);
 };
 
-const truncated = (message: string): never => {
-  throw new Asn1BerFailure(message, null, true);
+const truncated = (
+  message: string,
+  site: Asn1BerTruncationSite | null = null,
+): never => {
+  throw new Asn1BerFailure(message, null, true, site);
 };
+
+const siteOf = (
+  offset: number,
+  end: number,
+  field: string,
+  requiredBytes: number,
+): Asn1BerTruncationSite => ({
+  offset,
+  field,
+  availableBytes: Math.max(0, end - offset),
+  requiredBytes,
+});
 
 const readTagNumber = (
   bytes: Uint8Array,
@@ -98,7 +121,10 @@ const readTagNumber = (
       );
     const byte = cursor < end ? bytes[cursor] : undefined;
     if (byte === undefined)
-      return truncated("Truncated ASN.1 high tag number.");
+      return truncated(
+        "Truncated ASN.1 high tag number.",
+        siteOf(offset, end, "tag", cursor + 1 - offset),
+      );
     if (count === 0 && byte === 0x80)
       return fail(
         `High-tag-number form at byte ${String(offset)} has a leading zero octet.`,
@@ -120,9 +146,13 @@ export const readAsn1BerHeader = (
   end: number = bytes.length,
 ): Asn1BerHeader => {
   if (offset >= end || offset + 2 > end)
-    return truncated("Truncated ASN.1 tag or length.");
+    return truncated(
+      "Truncated ASN.1 tag or length.",
+      siteOf(offset, end, "header", 2),
+    );
   const tag = bytes[offset];
-  if (tag === undefined) return truncated("Truncated ASN.1 tag.");
+  if (tag === undefined)
+    return truncated("Truncated ASN.1 tag.", siteOf(offset, end, "header", 2));
   if (tag === 0)
     return fail(
       "Unexpected end-of-contents marker outside an indefinite value.",
@@ -135,7 +165,11 @@ export const readAsn1BerHeader = (
     ({ tagNumber, next: cursor } = readTagNumber(bytes, offset, end));
   const identifierLength = cursor - offset;
   const lengthByte = cursor < end ? bytes[cursor] : undefined;
-  if (lengthByte === undefined) return truncated("Truncated ASN.1 length.");
+  if (lengthByte === undefined)
+    return truncated(
+      "Truncated ASN.1 length.",
+      siteOf(offset, end, "header", identifierLength + 1),
+    );
   cursor += 1;
   const base = { tag, tagClass, tagNumber, constructed, identifierLength };
   if (lengthByte === 0x80) {
@@ -148,10 +182,18 @@ export const readAsn1BerHeader = (
   else {
     const width = lengthByte & 0x7f;
     if (width > 4) return fail("Unsupported ASN.1 long-form length width.");
-    if (cursor + width > end) return truncated("Truncated ASN.1 long length.");
+    if (cursor + width > end)
+      return truncated(
+        "Truncated ASN.1 long length.",
+        siteOf(offset, end, "header", cursor + width - offset),
+      );
     for (let index = 0; index < width; index += 1) {
       const byte = bytes[cursor];
-      if (byte === undefined) return truncated("Truncated ASN.1 length.");
+      if (byte === undefined)
+        return truncated(
+          "Truncated ASN.1 length.",
+          siteOf(offset, end, "header", cursor + width - offset),
+        );
       length = length * 256 + byte;
       cursor += 1;
     }
@@ -190,7 +232,10 @@ export class Asn1BerReader {
     let contentEnd =
       header.length === null ? null : contentStart + header.length;
     if (contentEnd !== null && contentEnd > end)
-      return truncated("ASN.1 value exceeds its parent.");
+      return truncated(
+        "ASN.1 value exceeds its parent.",
+        siteOf(offset, end, "value", contentEnd - offset),
+      );
     const childEnd = contentEnd ?? end;
     if (constructed) {
       let at = contentStart;
@@ -210,7 +255,10 @@ export class Asn1BerReader {
       }
     }
     if (contentEnd === null)
-      return truncated("Indefinite ASN.1 value has no end-of-contents marker.");
+      return truncated(
+        "Indefinite ASN.1 value has no end-of-contents marker.",
+        siteOf(offset, end, "value", end - offset + 2),
+      );
     return {
       tag,
       tagClass,
