@@ -535,6 +535,8 @@ Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
 encoding changes the displayed path, JAR inventory preserves the lookup name in
 `format_metadata.stored_name`. A null name means the stored bytes are invalid
 UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
 
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,

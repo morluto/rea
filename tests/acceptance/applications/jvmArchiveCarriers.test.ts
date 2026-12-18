@@ -8,6 +8,7 @@ import {
   artifactRootOccurrence,
   type ArtifactInventoryResult,
 } from "../../../src/domain/artifactGraph.js";
+import { artifactComparisonResultSchema } from "../../../src/domain/artifactComparison.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import {
   unicodePathExtra,
@@ -16,6 +17,7 @@ import {
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -276,6 +278,72 @@ cliTest(
         cliResult.extraction_manifest.selected_occurrence_ids,
       );
       expect(await readFile(join(mcpOutput, entry), "utf8")).toBe(data);
+    }
+  },
+);
+
+cliTest(
+  "compares the JAR lookup name independently of display path and content",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-name-comparison-");
+    const { call } = await connectLocalToolsMcp();
+    const expectedPath = "café.class";
+    const left = join(root, "regular.jar");
+    const right = join(root, "alias.jar");
+    const invalid = join(root, "invalid.jar");
+    const decomposed = join(root, "decomposed.jar");
+    await writeFile(
+      decomposed,
+      zipArchive([{ name: expectedPath.normalize("NFD"), data: "class" }]),
+    );
+    await writeFile(left, zipArchive([{ name: expectedPath, data: "class" }]));
+    await writeFile(
+      right,
+      zipArchive([
+        {
+          name: "other.class",
+          data: "class",
+          centralExtra: unicodePathExtra("other.class", expectedPath),
+        },
+      ]),
+    );
+    const placeholder = "xxxx.class";
+    const raw = Buffer.from("caf\x82.class", "latin1");
+    await writeFile(
+      invalid,
+      rewriteZipMemberName(
+        zipArchive([{ name: placeholder, data: "class" }]),
+        placeholder,
+        raw,
+      ),
+    );
+    for (const [other, classification, dimension] of [
+      [right, "changed", "metadata"],
+      [decomposed, "changed", "metadata"],
+      [invalid, "unknown", "availability"],
+    ] as const) {
+      const args = {
+        left: { kind: "path", path: left },
+        right: { kind: "path", path: other },
+      };
+      const compared = await cli.run({
+        arguments: ["compare-artifacts", JSON.stringify(args), "--json"],
+      });
+      expect(compared.exitCode, compared.stdout + compared.stderr).toBe(0);
+      const response = await callOk(call, "compare_artifacts", args);
+      for (const result of [compared.json, response.structuredContent]) {
+        const comparison = artifactComparisonResultSchema.parse(
+          parseEvidence(result).normalized_result,
+        );
+        const change = comparison.changes.find(
+          (row) => row.logical_path === expectedPath,
+        );
+        expect(change).toMatchObject({
+          classification,
+          dimensions: [dimension],
+        });
+        expect(change?.left_artifact_id).toBe(change?.right_artifact_id);
+      }
     }
   },
 );

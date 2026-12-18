@@ -35,6 +35,11 @@ const parseVersionedJarEntry = (
     : { release, entry };
 };
 
+export const jarEntryName = (row: ArtifactOccurrence): string | null =>
+  row.format_metadata?.kind === "jar-entry"
+    ? row.format_metadata.stored_name
+    : (row.source_path ?? row.logical_path);
+
 export const selectJarClassOccurrence = (
   snapshot: ArtifactInventorySnapshot,
   selection: JarClassSelection,
@@ -67,10 +72,7 @@ export const selectJarClassOccurrence = (
   let ambiguous = false;
   for (const row of snapshot.occurrences) {
     if (row.parent_occurrence_id === null) continue;
-    const path =
-      row.format_metadata?.kind === "jar-entry"
-        ? row.format_metadata.stored_name
-        : (row.source_path ?? row.logical_path);
+    const path = jarEntryName(row);
     if (path === null) return err("A stored JAR entry name is not valid UTF-8");
     const versioned =
       declaration === true ? parseVersionedJarEntry(path) : undefined;
