@@ -123,18 +123,23 @@ const verifiedPage = (
       ? encodeToolListCursor({ v: 1, offset: pageEnd, digest })
       : undefined,
   );
-  while (
-    !measureMcpResultWithinBudget(paged, budget.bytes).ok &&
-    pageEnd - offset > 1
-  ) {
+  let measured = measureMcpResultWithinBudget(paged, budget.bytes);
+  while (!measured.ok && pageEnd - offset > 1) {
     pageEnd -= 1;
     paged = pageToolsListMessage(
       message,
       tools.slice(offset, pageEnd),
       encodeToolListCursor({ v: 1, offset: pageEnd, digest }),
     );
+    measured = measureMcpResultWithinBudget(paged, budget.bytes);
   }
-  if (!measureMcpResultWithinBudget(paged, budget.bytes).ok) {
+  if (!measured.ok) {
+    if (pageEnd === tools.length)
+      return toolsListPageBudgetError(
+        message,
+        budget,
+        advertisedToolName(tools[offset]),
+      );
     const finalPage = pageToolsListMessage(
       message,
       tools.slice(offset),
