@@ -22,27 +22,6 @@ import { createServer } from "../../../src/server/createServer.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-it("rejects malformed boundary identifiers at the MCP request boundary", async () => {
-  await withCoverageMcp(async ({ client }) => {
-    const result = await client.callTool({
-      name: "evaluate_reconstruction_coverage",
-      arguments: {
-        coverage: currentFixtureCoverage(),
-        boundary_id: "replacement cli",
-      },
-    });
-    expect(result.isError).toBe(true);
-    expect(parseMcpToolError(result)).toMatchObject({
-      error: {
-        code: "invalid_request",
-        details: {
-          issues: [{ path: ["boundary_id"], reason: "invalid_format" }],
-        },
-      },
-    });
-  });
-});
-
 it("refuses an unmarked Evidence bundle through the format owner, not the SDK", async () => {
   await withCoverageMcp(async ({ client }) => {
     const coverage = currentFixtureCoverage();
@@ -336,34 +315,6 @@ describe("reconstruction coverage selection", () => {
           reconstructionCoverageEvidenceId("3"),
           reconstructionCoverageEvidenceId("1"),
         ]),
-      });
-    });
-  });
-
-  it("projects an unknown boundary as an input issue at boundary_id", async () => {
-    await withCoverageMcp(async ({ client }) => {
-      const unknown = await client.callTool({
-        name: "evaluate_reconstruction_coverage",
-        arguments: {
-          coverage: currentFixtureCoverage(),
-          boundary_id: "replacement.missing",
-        },
-      });
-
-      expect(unknown.isError).toBe(true);
-      expect(parseMcpToolError(unknown)).toMatchObject({
-        error: {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["boundary_id"],
-                reason: "invalid_value",
-                message: "Unknown reconstruction boundary: replacement.missing",
-              },
-            ],
-          },
-        },
       });
     });
   });

@@ -238,7 +238,7 @@ export const registerCoreNativeCommands = (
     [
       cliCommandFor("resolve_native_call_targets"),
       "resolve_native_call_targets",
-      "Resolve one static native call site",
+      "Resolve one site from static call references. Check the opcode with inspect-native-instruction",
     ],
   ] as const)
     registerContractCommand(

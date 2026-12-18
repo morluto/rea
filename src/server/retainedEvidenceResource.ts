@@ -46,9 +46,14 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    const escaped = JSON.stringify(part);
-    bytes += Buffer.byteLength(escaped, "utf8") - 2;
-    codeUnits += escaped.length - 2;
+    if (part.includes('"') || part.includes("\\")) {
+      const escaped = JSON.stringify(part);
+      bytes += Buffer.byteLength(escaped, "utf8") - 2;
+      codeUnits += escaped.length - 2;
+    } else {
+      bytes += Buffer.byteLength(part, "utf8");
+      codeUnits += part.length;
+    }
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
