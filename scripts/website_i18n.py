@@ -704,15 +704,20 @@ def build_translations(root, destination, finalize=None):
             relative = path.relative_to(site).as_posix()
             output = staging / relative
             output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative], suggestions), encoding="utf-8")
+        figure_sources = {}
+        if inventory[1:]:
+            for path in sorted((site / "assets/figures").glob("*.svg")):
+                source = path.read_text(encoding="utf-8")
+                spans = [(key, node.open_end, node.end_start) for key, node in figure_units(source, path.name)]
+                figure_sources[path] = source, spans
         for language in inventory[1:]:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
             figures = set()
-            for path in sorted((site / "assets/figures").glob("*.svg")):
-                source = path.read_text(encoding="utf-8")
+            for path, (source, spans) in figure_sources.items():
                 edits = [
-                    (node.open_end, node.end_start, escape(messages[key], quote=False))
-                    for key, node in figure_units(source, path.name)
+                    (start, end, escape(messages[key], quote=False))
+                    for key, start, end in spans
                     if key in messages
                 ]
                 translated = apply_edits(source, edits)

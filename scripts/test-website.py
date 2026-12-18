@@ -1213,6 +1213,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
 
+    def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figures = root / "website/public/assets/figures"
+            figures.mkdir(parents=True)
+            (figures / "flow.svg").write_text("<svg><text>Start</text></svg>")
+            inventory = [{"code": code} for code in ("en", "de", "fr")]
+            key = ("figure:flow.svg", "Start")
+            site = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "checked_catalog", side_effect=[({key: "Los & mehr"}, []), ({}, [])]),
+                patch.object(website_i18n, "figure_units", wraps=website_i18n.figure_units) as parse,
+            ):
+                build_translations(root, site)
+            self.assertEqual(parse.call_count, 1)
+            localized = site / "assets/localized"
+            self.assertEqual((localized / "de/figures/flow.svg").read_text(), "<svg><text>Los &amp; mehr</text></svg>")
+            self.assertEqual((localized / "fr/figures/flow.svg").read_text(), "<svg><text>Start</text></svg>")
+
     def test_source_change_preserves_review_and_excludes_stale_translation_from_search(self):
         with self.translated_project() as root:
             path = root / "website/locales/zh-CN/messages.po"
