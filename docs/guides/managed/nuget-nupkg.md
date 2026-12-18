@@ -14,10 +14,20 @@ saves the complete Evidence as a new bundle and prints a summary view with the
 package identity, license, repository, selected `.nuspec`, coverage, and counts
 of dependency groups, dependencies, contents and limitations. MCP
 `detail: "summary"` returns the same summary and retains the complete Evidence
-in the session. With `detail` omitted, complete Evidence is returned when it
-fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the summary otherwise; `detail: "complete"` always returns everything.
+in the session.
+
+With `detail` omitted, the CLI returns the complete inventory when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger packages can produce delivery facts without a summary. To page a
+saved inventory, pass `delivery.next.arguments` to `inspect-analysis-view`.
+If the CLI saved no copy, rerun with `--evidence_output` and a new path.
+
+MCP applies the budget in sessions that retain Evidence and offer
+`inspect_analysis_view`. If the summary and delivery facts together exceed
+the budget or the summary cannot be retained, follow
+`details.reported_limits.agent_budget.next` in the `resource_constraint`
+error to read the retained package inventory. Explicit `detail: "complete"`
+bypasses the agent budget. The MCP transport limit still applies.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
