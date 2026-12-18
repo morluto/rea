@@ -100,17 +100,21 @@ const unmatchedSeedLimitations = (
     .join(" and ");
   const parameters = reached.map(({ parameter }) => parameter).join(" and ");
   const seed = input.seed;
+  const numericSeed =
+    seed.kind === "literal" &&
+    typeof seed.value === "string" &&
+    NUMERIC_LITERAL_TEXT.test(seed.value.trim())
+      ? Number(seed.value)
+      : Number.NaN;
   return [
     ...(reached.length === 0
       ? []
       : [
           `No seed matched, and semantic node retention stopped at ${settings}, so a matching node can be in the omitted part of the analyzed sources; this result does not show absence. Raise ${parameters} on the next analyze_javascript_application call (coverage.controls of the application Evidence lists the bounds), then trace the new Evidence.`,
         ]),
-    ...(seed.kind === "literal" &&
-    typeof seed.value === "string" &&
-    NUMERIC_LITERAL_TEXT.test(seed.value.trim())
+    ...(Number.isFinite(numericSeed)
       ? [
-          `The literal seed is the string ${JSON.stringify(seed.value)}. String seeds match string literals only; numeric literals match a JSON number by value, so pass value ${String(Number(seed.value))}, which matches that number in any source spelling such as an exponent or hexadecimal form.`,
+          `String seeds match string literals only. To match a numeric literal by value, pass value ${String(numericSeed)} as a JSON number.`,
         ]
       : []),
   ];

@@ -83,11 +83,16 @@ it("matches a numeric literal seed by value whatever the source spelling", () =>
   expect(text.limitations).toContainEqual(
     expect.stringContaining("pass value 30000"),
   );
-  expect(
-    trace("lineWidth").limitations.some((line) =>
-      line.includes("String seeds match string literals only"),
-    ),
-  ).toBe(false);
+  expect(trace("0".repeat(4096) + "30000").limitations).toEqual(
+    text.limitations,
+  );
+  for (const value of ["lineWidth", "1e999"]) {
+    expect(
+      trace(value).limitations.some((line) =>
+        line.includes("String seeds match string literals only"),
+      ),
+    ).toBe(false);
+  }
 });
 
 it("says that an unmatched seed can lie past a node retention ceiling", () => {
