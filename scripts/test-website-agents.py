@@ -139,6 +139,24 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["title"], "WebAssembly guide")
             self.assertEqual(guide["sections"], [["Read foo.js before editing", "file"]])
 
+    def test_copyable_sections_exclude_hidden_variants_and_hidden_ancestors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main>'
+                            '<section hidden class="article-section" id="old"><h2>Old</h2></section>'
+                            '<div hidden><section class="article-section" id="nested"><h2>Nested</h2></section></div>'
+                            '<section class="article-section" id="live"><h2>Live</h2><p hidden>Variant</p>'
+                            '<details><summary>More</summary>Evidence</details></section></main></body></html>')
+            prepare_markdown(site)
+            output = BeautifulSoup(page.read_text(), "html.parser")
+            sections = json.loads(output.find(id="section-markdown").string)
+            self.assertEqual(set(sections), {"live"})
+            self.assertNotIn("Variant", sections["live"])
+            self.assertIn("Evidence", sections["live"])
+            self.assertIsNotNone(output.find(id="old"))
+
     def test_search_skips_hidden_headings_and_sections_but_keeps_disclosures(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
