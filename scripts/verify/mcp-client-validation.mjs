@@ -27,6 +27,19 @@ const keyName = (source, token) =>
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
+const openCallAfterTypeArguments = (tokens, at) => {
+  if (!isPunct(tokens[at], "<")) return at;
+  let depth = 0;
+  for (let index = at; index < tokens.length; index += 1) {
+    if (isPunct(tokens[index], "<")) depth += 1;
+    else if (isPunct(tokens[index], ">")) {
+      depth -= 1;
+      if (depth === 0) return index + 1;
+    }
+  }
+  return undefined;
+};
+
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
@@ -80,13 +93,17 @@ export const countDefaultValidationClients = (content) => {
   let count = 0;
   for (let index = 0; index + 2 < tokens.length; index += 1) {
     if (
-      tokens[index].kind === "id" &&
-      tokens[index].text === "new" &&
-      tokens[index + 1].kind === "id" &&
-      tokens[index + 1].text === "Client" &&
-      tokens[index + 2].kind === "punct" &&
-      tokens[index + 2].text === "(" &&
-      !callNamesValidator(content, tokens, index + 2)
+      tokens[index].kind !== "id" ||
+      tokens[index].text !== "new" ||
+      tokens[index + 1].kind !== "id" ||
+      tokens[index + 1].text !== "Client"
+    )
+      continue;
+    const open = openCallAfterTypeArguments(tokens, index + 2);
+    if (
+      open !== undefined &&
+      isPunct(tokens[open], "(") &&
+      !callNamesValidator(content, tokens, open)
     )
       count += 1;
   }
