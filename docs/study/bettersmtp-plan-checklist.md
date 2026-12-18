@@ -50,10 +50,10 @@ so the plan can mark them out-of-scope rather than silently dropped.
 
 | # | Claim | Prototype evidence | Capture on resend.com | Verdict |
 |---|---|---|---|---|
-| A1.1 | Send one email via `POST /v1/emails` with `from`, `to[]`, `subject`, `html` | `src/client/data.ts@2912:23-37` (Transactional API snippet to `https://api.betteremail.app/v1/emails`) | API docs / dashboard "send email" docs: endpoint, method, required fields; capture request example verbatim | |
+| A1.1 | Send one email via `POST /v1/emails` with `from`, `to[]`, `subject`, `html` | `src/client/data.ts@2912:23-37` (Transactional API snippet to `https://api.betteremail.app/v1/emails`) | API docs / dashboard "send email" docs: endpoint, method, required fields; capture request example verbatim | PARTIAL (see E-A1.1) |
 | A1.2 | `from` is a display-name + address string (`"Better Email <hello@betteremail.app>"`) | `data.ts@2912:32`; also `:7` | Docs: `from` format accepted; whether display name is supported | |
-| A1.3 | `to` accepts an array of addresses | `data.ts@2912:33` (`["delivered@betteremail.app"]`); server accepts single string only (`src/server/index.ts@2912:108`) | Docs: `to` single vs array; max recipients per send | |
-| A1.4 | Send returns an id + the message record, HTTP 201 | `server/index.ts@2912:138` (`{id, data: record}, 201`); id shape `be_<8 hex>` `:114` | Docs/example response: status code, response fields (`id`?), envelope shape | |
+| A1.3 | `to` accepts an array of addresses | `data.ts@2912:33` (`["delivered@betteremail.app"]`); server accepts single string only (`src/server/index.ts@2912:108`) | Docs: `to` single vs array; max recipients per send | PARTIAL (see E-A1.3) |
+| A1.4 | Send returns an id + the message record, HTTP 201 | `server/index.ts@2912:138` (`{id, data: record}, 201`); id shape `be_<8 hex>` `:114` | Docs/example response: status code, response fields (`id`?), envelope shape | PARTIAL (see E-A1.4) |
 | A1.5 | Invalid recipient is rejected synchronously, HTTP 400 with `error` | `server/index.ts@2912:108-110`; test `tests/server.test.ts@2912:31-38` | Docs: validation errors / error envelope; capture one real 4xx body if session allows | |
 | A1.6 | `subject` and `from` have server defaults when omitted | `server/index.ts@2912:111-112` | Docs: are `from`/`subject` required? (Defaults are prototype-only behaviour — likely REFUTED) | |
 | A1.7 | List sent emails: `GET /api/emails` → `{data: [...]}` | `server/index.ts@2912:104`; client fetch `src/client/App.tsx@2912:77-81` | Dashboard Emails/logs page + API docs: list endpoint, pagination/filter params | |
@@ -65,17 +65,17 @@ so the plan can mark them out-of-scope rather than silently dropped.
 
 | # | Claim | Prototype evidence | Capture on resend.com | Verdict |
 |---|---|---|---|---|
-| A2.1 | API auth is `Authorization: Bearer <key>` | `data.ts@2912:28` (`Bearer ${BETTER_EMAIL_KEY}`) | API docs auth section: header name/scheme verbatim; capture key format shown in dashboard (redacted) | |
-| A2.2 | One env-var style key per workspace/app (`BETTER_EMAIL_KEY`) | `data.ts@2912:28` | Dashboard API-keys page: how many keys, naming, env-var guidance in docs snippets | |
+| A2.1 | API auth is `Authorization: Bearer <key>` | `data.ts@2912:28` (`Bearer ${BETTER_EMAIL_KEY}`) | API docs auth section: header name/scheme verbatim; capture key format shown in dashboard (redacted) | CONFIRMED (see E-A2.1) |
+| A2.2 | One env-var style key per workspace/app (`BETTER_EMAIL_KEY`) | `data.ts@2912:28` | Dashboard API-keys page: how many keys, naming, env-var guidance in docs snippets | PARTIAL (see E-A2.2) |
 | A2.3 | API key management UI exists (create/list/revoke, show-once secret) | **Not present at 2912** — no key UI or endpoint in `server/index.ts@2912` (full route list `:95-168`); only the Bearer snippet. Present later, see B2.x | Dashboard API Keys page: create flow, show-once behaviour, prefix display, revoke/delete, scopes if any. Absence at 2912 = capture gap to fill | |
-| A2.4 | Login / "Start free" entry points in nav | `App.tsx@2912:135-136`, `:571-573` | Landing page nav: exact CTA labels and auth entry (capture header + hero) | |
+| A2.4 | Login / "Start free" entry points in nav | `App.tsx@2912:135-136`, `:571-573` | Landing page nav: exact CTA labels and auth entry (capture header + hero) | PARTIAL (see E-A2.4) |
 
 ### A3. SMTP relay
 
 | # | Claim | Prototype evidence | Capture on resend.com | Verdict |
 |---|---|---|---|---|
-| A3.1 | SMTP submission exists alongside HTTP API | `data.ts@2912:118-121` (PLATFORM_PILLARS "Transactional API & SMTP"); snippet tabs `App.tsx@2912:199-222` | Docs: is there an SMTP relay product? Capture SMTP docs page or its absence in nav/docs index | |
-| A3.2 | SMTP host `smtp.betteremail.app`, port 587, STARTTLS required | `data.ts@2912:41-42` | SMTP docs: host, port(s), TLS requirement verbatim | |
+| A3.1 | SMTP submission exists alongside HTTP API | `data.ts@2912:118-121` (PLATFORM_PILLARS "Transactional API & SMTP"); snippet tabs `App.tsx@2912:199-222` | Docs: is there an SMTP relay product? Capture SMTP docs page or its absence in nav/docs index | PARTIAL (see E-A3.1) |
+| A3.2 | SMTP host `smtp.betteremail.app`, port 587, STARTTLS required | `data.ts@2912:41-42` | SMTP docs: host, port(s), TLS requirement verbatim | PARTIAL (see E-A3.2) |
 | A3.3 | SMTP username is per-workspace; password shown once at creation | `data.ts@2912:43-44` (`<workspace_smtp_user>`, `<shown once when created>`) | SMTP credential UI/docs: username shape, show-once password, revoke flow | |
 
 ### A4. Sending domains and DNS authentication
@@ -98,7 +98,7 @@ so the plan can mark them out-of-scope rather than silently dropped.
 | # | Claim | Prototype evidence | Capture on resend.com | Verdict |
 |---|---|---|---|---|
 | A5.1 | Message status vocabulary: `delivered \| bounced \| complained \| queued` | `server/index.ts@2912:10`; `App.tsx@2912:25` | Emails page/detail: full status set and labels (sent? failed? opened?) | |
-| A5.2 | Test-mode addresses simulate outcomes: `bounced@…` → bounced, `complained@…` → complained, anything else → delivered | `server/index.ts@2912:84-89`; UI chips `App.tsx@2912:265-280`; test `tests/server.test.ts@2912:12-29` | Docs: does Resend have test/sandbox addresses or a test mode? Capture names verbatim if present, else record absence | |
+| A5.2 | Test-mode addresses simulate outcomes: `bounced@…` → bounced, `complained@…` → complained, anything else → delivered | `server/index.ts@2912:84-89`; UI chips `App.tsx@2912:265-280`; test `tests/server.test.ts@2912:12-29` | Docs: does Resend have test/sandbox addresses or a test mode? Capture names verbatim if present, else record absence | PARTIAL (see E-A5.2) |
 | A5.3 | Bounce/complaint suppression: simulated outcomes preview "bounce suppression and complaint tracking" | `App.tsx@2912:260-263` | Docs/dashboard: suppression list behaviour, automatic suppression on hard bounce/complaint | |
 | A5.4 | Delivery outcome is visible immediately in a live activity log | `App.tsx@2912:243-251`, log `:488-520` | Dashboard emails/log view: refresh behaviour, per-message status display | |
 
@@ -108,7 +108,7 @@ so the plan can mark them out-of-scope rather than silently dropped.
 |---|---|---|---|---|
 | A6.1 | Webhook event types: `email.sent`, `email.delivered`, `email.bounced`, `email.complained`, `email.opened` | `server/index.ts@2912:15-21` | Webhooks docs/page: full event-type list verbatim (incl. any `email.clicked`, delivery-delayed, failed) | |
 | A6.2 | Webhook payload carries `id, type, emailId, to, timestamp` | `server/index.ts@2912:15-21`; seed events `:54-76` | Webhooks docs: sample payload capture — every field name verbatim | |
-| A6.3 | Events fire in real time on send ("streams to your CRM or webhooks") | `App.tsx@2912:305-308`; created synchronously in `server/index.ts@2912:128-136` | Docs: delivery guarantees/timing language; webhook retry policy if published | |
+| A6.3 | Events fire in real time on send ("streams to your CRM or webhooks") | `App.tsx@2912:305-308`; created synchronously in `server/index.ts@2912:128-136` | Docs: delivery guarantees/timing language; webhook retry policy if published | PARTIAL (see E-A6.3) |
 | A6.4 | Endpoint list read: `GET /api/webhooks` (latest 12) | `server/index.ts@2912:141`; client `App.tsx@2912:77-81` | Webhooks page/API: endpoint CRUD surface, event subscription UI, delivery log | |
 | A6.5 | Analytics: deliverability rate, sent/delivered/bounced/complained counts | `server/index.ts@2912:145-156`; UI `App.tsx@2912:453-470` | Dashboard metrics/analytics page: metric names, definitions, date ranges | |
 | A6.6 | Open rate and click rate are first-class metrics (64.2% / 18.7% mock values) | `server/index.ts@2912:156-157`; hero `App.tsx@2912:174-181` | Metrics page/docs: open/click tracking availability and labels; note any tracking-disabled caveats | |
@@ -131,11 +131,11 @@ so the plan can mark them out-of-scope rather than silently dropped.
 
 | # | Claim | Prototype evidence | Capture on resend.com | Verdict |
 |---|---|---|---|---|
-| A8.1 | "Start free" / "Start free" CTA (free tier exists) | `App.tsx@2912:136`, `:571-573` | Pricing page: free tier existence, limits, price points — capture every number verbatim | |
-| A8.2 | No pricing numbers at 2912 (no $/mo, quotas, or plan names in prototype) | Full-tree grep @2912: only `$49.00` order total `data.ts@2912:91,97` | Pricing page capture fills this: plans, included emails, overage, per-plan limits | |
-| A8.3 | No rate/size/recipient limits at 2912 | Prototype server imposes none (`server/index.ts@2912:106-139` validates only recipient syntax) | Docs/pricing: API rate limits, max recipients, attachment/size limits — capture all numbers | |
-| A8.4 | Dashboard nav: Campaigns & API, Automations, Templates, Platform, Analytics | `App.tsx@2912:127-133` | Landing/app nav: exact section names (marketing nav vs app sidebar — capture both if session allows) | |
-| A8.5 | Footer status pill "All systems operational" | `App.tsx@2912:65`, `:585-588`; health `:83` | Status page link/labels in Resend footer/nav | |
+| A8.1 | "Start free" / "Start free" CTA (free tier exists) | `App.tsx@2912:136`, `:571-573` | Pricing page: free tier existence, limits, price points — capture every number verbatim | CONFIRMED (see E-A8.1) |
+| A8.2 | No pricing numbers at 2912 (no $/mo, quotas, or plan names in prototype) | Full-tree grep @2912: only `$49.00` order total `data.ts@2912:91,97` | Pricing page capture fills this: plans, included emails, overage, per-plan limits | CONFIRMED (see E-A8.2) |
+| A8.3 | No rate/size/recipient limits at 2912 | Prototype server imposes none (`server/index.ts@2912:106-139` validates only recipient syntax) | Docs/pricing: API rate limits, max recipients, attachment/size limits — capture all numbers | PARTIAL (see E-A8.3) |
+| A8.4 | Dashboard nav: Campaigns & API, Automations, Templates, Platform, Analytics | `App.tsx@2912:127-133` | Landing/app nav: exact section names (marketing nav vs app sidebar — capture both if session allows) | REFUTED (see E-A8.4) |
+| A8.5 | Footer status pill "All systems operational" | `App.tsx@2912:65`, `:585-588`; health `:83` | Status page link/labels in Resend footer/nav | CONFIRMED (see E-A8.5) |
 
 ### A9. Delta `6b46b50` → `2912644` (brief range)
 
@@ -198,7 +198,7 @@ dashboard. Claims here supersede Matrix A on conflict.
 | B2.3 | Sender must be a verified domain for this project (or `*.bettersmtp.dev` in dev); unverified → HTTP 403 `Sender domain is not verified…` | `emails.ts:14-18,57-59` | Docs: sending-from-unverified behaviour and error shape/code | |
 | B2.4 | `Idempotency-Key` header returns (scopes org:project:key, replays existing record with HTTP 200) | `emails.ts:61-67,99`; field `contracts.ts:29` | API docs: idempotency support, header name, replay status code, retention window if stated | |
 | B2.5 | Suppressed recipient blocks send with `email.suppressed` event (status `suppressed`, `mtaAccepted=false`) | `emails.ts:69-83,90-92` | Docs/test send: suppressed-recipient error vs silent drop behaviour | |
-| B2.6 | Test-mode local-parts: `bounced/complained/deferred@…` force those outcomes, else delivered | `emails.ts:20-28` | Test-mode capture as A5.2, plus check for a `deferred` simulation | |
+| B2.6 | Test-mode local-parts: `bounced/complained/deferred@…` force those outcomes, else delivered | `emails.ts:20-28` | Test-mode capture as A5.2, plus check for a `deferred` simulation | PARTIAL (see E-B2.6) |
 | B2.7 | Event sequence on accept: `email.queued → email.mta_accepted → email.delivered\|bounced\|complained` | `emails.ts:73-83` | Email detail timeline labels/order on resend.com | |
 | B2.8 | `GET /v1/emails` filters: `?status=`, `?q=` (id/subject/recipients substring) | `emails.ts:30-38` | Emails API/docs + dashboard filters: filter params and search behaviour | |
 | B2.9 | `GET /v1/emails/:id` returns record or 404 | `emails.ts:40-45` | Email retrieve docs/endpoint existence | |
@@ -283,9 +283,9 @@ Added after Matrix B, per the mapping rule in B3's capture plan section 7
 (`docs/study/resend-capture-plan.md` @ `builder-3/resend-capture-plan`
 c53aff4): each claim gets `flow/page (section 3) | step_id | artifact(s)
 (section 4) | expected observation | verdict`. This addendum invents no
-verdicts: every Verdict cell below is blank until B1 evidence lands, and B3
-then ticks both this table and the Matrix A/B Verdict columns against the
-same IDs.
+verdicts: NOW-row Verdict cells below were filled by B2 on 2026-12-18 from
+B1 canonical evidence (see section G); P1 and N/A cells stay blank. B3 ticks
+both this table and the Matrix A/B Verdict columns against the same IDs.
 
 How to read:
 
@@ -321,10 +321,10 @@ How to read:
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| A1.1 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs name the send endpoint, method, and required from/to/subject/html fields with a verbatim request example, or a different field set | NOW | |
+| A1.1 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs name the send endpoint, method, and required from/to/subject/html fields with a verbatim request example, or a different field set | NOW | PARTIAL (p0a-run3/home-ready DOM snippets): published examples show POST https://api.resend.com/emails with from/to/subject/html; API Sending reference page not captured |
 | A1.2 | P0-B docs/send | docs-send-ready* | A+D | Docs show the accepted `from` format, including whether a display name is supported | NOW | |
-| A1.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether `to` is a single address or an array, and any max-recipients-per-send number | NOW | |
-| A1.4 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs example response shows the success status code and whether an `id` field (and what envelope) is returned | NOW | |
+| A1.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether `to` is a single address or an array, and any max-recipients-per-send number | NOW | PARTIAL (p0a-run3/home-ready DOM snippets): TypeScript snippet sends to as an array, wget snippet as a string; max recipients not captured |
+| A1.4 | P0-B docs/send | docs-send-ready* | A+D, NET | Docs example response shows the success status code and whether an `id` field (and what envelope) is returned | NOW | PARTIAL (p0a-run3/home-ready demo copy shows HTTP 200 with an id; p0b-run2/api-ready code table lists 200 and no 201): prototype 201/envelope not observed; Sends reference uncaptured |
 | A1.5 | P0-B docs/errors* | docs-errors-ready* | A+D | Docs state the validation-error status and error envelope for an invalid recipient (a live 4xx probe needs a send go-ahead, see F) | NOW | |
 | A1.6 | P0-B docs/send | docs-send-ready* | A+D | Docs show `from` and `subject` as required fields with no server defaults stated, or the defaults if stated | NOW | |
 | A1.7 | P1 emails | p1-emails-ready | A+D+SS, NET | Emails list surface with pagination/filter params; any list endpoint in docs is a secondary sub-check | P1 | |
@@ -336,17 +336,17 @@ How to read:
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| A2.1 | P0-B docs/auth* | docs-auth-ready* | A+D | Auth section states the header verbatim (Authorization: Bearer\<key\> scheme or other); dashboard key format is a P1 residual | NOW | |
-| A2.2 | P0-B docs/auth* | docs-auth-ready* | A+D | Docs snippets show env-var key guidance; how many keys a workspace holds is a P1 residual on the API keys page | NOW | |
+| A2.1 | P0-B docs/auth* | docs-auth-ready* | A+D | Auth section states the header verbatim (Authorization: Bearer\<key\> scheme or other); dashboard key format is a P1 residual | NOW | CONFIRMED (p0b-run2/api-ready): Authorization: Bearer header verbatim, key shown as re_xxxxxxxxx |
+| A2.2 | P0-B docs/auth* | docs-auth-ready* | A+D | Docs snippets show env-var key guidance; how many keys a workspace holds is a P1 residual on the API keys page | NOW | PARTIAL (p0a-run3/home-ready DOM snippets use process.env.RESEND_API_KEY): env-var pattern in marketing snippets; docs guidance and key count uncaptured |
 | A2.3 | P1 api-keys | p1-api-keys-ready, p1-api-key-create-ready | A+D+SS | API Keys page: create entry point, show-once warning copy (opening the form only under read-only P1), prefix display, revoke/delete controls | P1 | |
-| A2.4 | P0-A home, P0-C login wall | home-ready, goto-login, login-wall-ready | A+D+SS, URL | Exact nav CTA labels on the landing page, then at the wall only: form fields, OAuth/SSO buttons, bot-check widgets, error text | NOW | |
+| A2.4 | P0-A home, P0-C login wall | home-ready, goto-login, login-wall-ready | A+D+SS, URL | Exact nav CTA labels on the landing page, then at the wall only: form fields, OAuth/SSO buttons, bot-check widgets, error text | NOW | PARTIAL (p0a-run3/home-ready nav Log in + Get started; pricing-ready CTA Sign up for free; p0c-run2/login-ready wall: Email textbox, Log In disabled, Google/GitHub buttons, /signup link): no literal Start free label on captured pages (run2 completed; run1 selector failure superseded) |
 
 ### E-A3. SMTP relay
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| A3.1 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | Docs index/nav either contains an SMTP relay product page or shows its absence | NOW | |
-| A3.2 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | SMTP docs state host, port(s), and TLS requirement verbatim, or no such page exists | NOW | |
+| A3.1 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | Docs index/nav either contains an SMTP relay product page or shows its absence | NOW | PARTIAL (p0a-run3/pricing-ready row SMTP relay; home-ready SMTP snippet tab): product present; dedicated SMTP docs page not captured, absent from captured docs navs |
+| A3.2 | P0-B docs/SMTP* | docs-smtp-ready* | A+D | SMTP docs state host, port(s), and TLS requirement verbatim, or no such page exists | NOW | PARTIAL (p0a-run3/home-ready DOM SMTP snippets): smtp.resend.com port 587, username resend, use_tls True / MAIL_ENCRYPTION tls; SMTP docs page uncaptured |
 | A3.3 | P1 smtp-creds* | p1-smtp-creds-ready | A+D+SS | SMTP credential UI/docs: username shape, show-once password warning copy, revoke flow (value issuance needs a create go-ahead) | P1 | |
 
 ### E-A4. Sending domains and DNS
@@ -369,7 +369,7 @@ How to read:
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
 | A5.1 | P1 emails, email detail* | p1-emails-ready, p1-email-detail-ready | A+D+SS | Full message status set and labels as displayed in list and detail (sent/delivered/bounced/complained/failed/opened or actual set) | P1 | |
-| A5.2 | P0-B docs/send* | docs-send-ready* | A+D | Docs name any test/sandbox addresses or test mode verbatim, or state none; exercising them needs a send go-ahead (F) | NOW | |
+| A5.2 | P0-B docs/send* | docs-send-ready* | A+D | Docs name any test/sandbox addresses or test mode verbatim, or state none; exercising them needs a send go-ahead (F) | NOW | PARTIAL (p0b-run2/send-ready): delivered@, bounced@, complained@ (marked as spam), suppressed@ at resend.dev simulate events, plus-labeling supported; no deferred address on the complete page; prototype domains differ |
 | A5.3 | P1 suppressions*, docs | p1-suppressions-ready | A+D+SS | Suppression list behaviour and any automatic-suppression-on-bounce/complaint statements (docs sub-check in docs-send-ready*) | P1 | |
 | A5.4 | P1 emails | p1-emails-ready | A+D+SS, NET | Emails/log view shows per-message status and its refresh behaviour observable read-only | P1 | |
 
@@ -379,7 +379,7 @@ How to read:
 |---|---|---|---|---|---|---|
 | A6.1 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs list the full subscribable event-type set verbatim (incl. clicked/delayed/failed if present) | NOW | |
 | A6.2 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Sample webhook payload captured with every field name verbatim | NOW | |
-| A6.3 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs timing/delivery-guarantee and retry-policy language for events | NOW | |
+| A6.3 | P0-B docs/webhooks* | docs-webhooks-ready* | A+D | Docs timing/delivery-guarantee and retry-policy language for events | NOW | PARTIAL (p0a-run3/home-ready webhooks section): real-time notifications for delivered/opened/bounces/clicks; retry and timing policy uncaptured |
 | A6.4 | P1 webhooks* | p1-webhooks-ready | A+D+SS, NET | Webhooks page surface: endpoint list, event subscription UI, delivery log (any docs list endpoint is a secondary sub-check) | P1 | |
 | A6.5 | P1 usage* | p1-usage-ready | A+D+SS | Metrics/analytics page: metric names, definitions, and date ranges presented | P1 | |
 | A6.6 | P1 usage* | p1-usage-ready | A+D+SS | Open/click tracking availability, metric labels, and any tracking-disabled caveats | P1 | |
@@ -402,18 +402,18 @@ How to read:
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
-| A8.1 | P0-A pricing | goto-pricing, pricing-ready | A+D+SS | Free tier existence with every price/limit number on the page captured verbatim | NOW | |
-| A8.2 | P0-A pricing | pricing-ready | A+D+SS | Plan names, included-email allowances, and overage pricing (fills the prototype's absent numbers) | NOW | |
-| A8.3 | P0-B docs/send, docs/limits* | docs-send-ready*, docs-errors-ready* | A+D | Published API rate limits, max recipients, and attachment/size limits with all numbers verbatim | NOW | |
-| A8.4 | P0-A home | home-ready | A+D+SS | Marketing nav section names verbatim; app sidebar names are the P1 residual answered under B7.1 | NOW | |
-| A8.5 | P0-A home (footer)* | home-ready | A+D | Footer status link/label if present; a dedicated status page has no B3 flow (F) | NOW | |
+| A8.1 | P0-A pricing | goto-pricing, pricing-ready | A+D+SS | Free tier existence with every price/limit number on the page captured verbatim | NOW | CONFIRMED (p0a-run3/pricing-ready): Free tier $0/mo, 3,000 emails/mo, 100/day; CTA label is Sign up for free / Get started |
+| A8.2 | P0-A pricing | pricing-ready | A+D+SS | Plan names, included-email allowances, and overage pricing (fills the prototype's absent numbers) | NOW | CONFIRMED (p0a-run3/pricing-ready): Free $0 3,000/mo; Pro $20 50,000/mo; Scale $90 100,000/mo; Pro/Scale extra $0.90 per 1,000; Custom flexible |
+| A8.3 | P0-B docs/send, docs/limits* | docs-send-ready*, docs-errors-ready* | A+D | Published API rate limits, max recipients, and attachment/size limits with all numbers verbatim | NOW | PARTIAL (p0b-run2/api-ready: default 10 requests/sec per team, 429 on exceed; p0a-run3/pricing-ready: plan quotas): max-recipients and body/attachment size limits uncaptured |
+| A8.4 | P0-A home | home-ready | A+D+SS | Marketing nav section names verbatim; app sidebar names are the P1 residual answered under B7.1 | NOW | REFUTED (p0a-run3/home-ready banner): Features, Company, Enterprise, Help, Docs, AI, Pricing, Log in, Get started; prototype dashboard-nav labels absent (app sidebar is P1, see B7.1) |
+| A8.5 | P0-A home (footer)* | home-ready | A+D | Footer status link/label if present; a dedicated status page has no B3 flow (F) | NOW | CONFIRMED (p0a-run3/home-ready footer): All systems operational and Status links to /status |
 
 ### E-A9. Delta 6b46b50 to 2912644
 
 | # | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|
 | A9.1 | — | — | — | Nothing to capture: prototype rebrand is not a Resend claim | N/A | |
-| A9.2 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether Resend supports an idempotency header (gap check despite its removal at 2912; replay behaviour needs a send go-ahead, F) | NOW | |
+| A9.2 | P0-B docs/send | docs-send-ready* | A+D | Docs state whether Resend supports an idempotency header (gap check despite its removal at 2912; replay behaviour needs a send go-ahead, F) | NOW | PARTIAL (p0b-run2/send-ready docs nav): Idempotency Keys guide listed at /docs/dashboard/emails/idempotency-keys; header/replay specifics uncaptured |
 | A9.3 | — | — | — | Nothing to capture directly: snippet-surface churn, covered indirectly by A1/A3/A7 rows | N/A | |
 | A9.4 | — | — | — | Nothing to capture directly: component-to-section template churn, covered by A1.10/A7.6 | N/A | |
 | A9.5 | — | — | — | Nothing to capture: rebrand-only server/test string changes in range | N/A | |
@@ -427,18 +427,18 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | # | Probe | Flow/page | step_id | Artifacts | Expected observation | Category | Verdict |
 |---|---|---|---|---|---|---|---|
 | A10.1 | cc/bcc/replyTo fields | P0-B docs/send | docs-send-ready* | A+D | Send schema field list includes or omits cc, bcc, replyTo | NOW | |
-| A10.2 | attachments | P0-B docs/send | docs-send-ready* | A+D | Send schema/docs state attachment support and any size limit, or omit it | NOW | |
-| A10.3 | custom headers/tags | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits headers/tags fields | NOW | |
-| A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | |
-| A10.5 | batch sending | P0-B docs/send, docs index* | docs-send-ready*, docs-home-ready* | A+D, NET | Docs/API reference shows a batch endpoint or product surface, or records its absence | NOW | |
-| A10.6 | receiving / inbound | P0-B docs index* | docs-home-ready* | A+D | Docs nav/index shows a receiving/inbound product or records its absence | NOW | |
-| A10.7 | webhook signing verification | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs describe payload signing and how receivers verify it, or omit it | NOW | |
+| A10.2 | attachments | P0-B docs/send | docs-send-ready* | A+D | Send schema/docs state attachment support and any size limit, or omit it | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Attachments guide): size limit uncaptured |
+| A10.3 | custom headers/tags | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits headers/tags fields | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Custom Headers and Tags guides): schema fields uncaptured |
+| A10.4 | scheduled send (scheduledAt) | P0-B docs/send | docs-send-ready* | A+D | Send schema includes or omits a scheduling field | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Schedule Email guide; p0a-run3/pricing-ready row Schedule emails): field name uncaptured |
+| A10.5 | batch sending | P0-B docs/send, docs index* | docs-send-ready*, docs-home-ready* | A+D, NET | Docs/API reference shows a batch endpoint or product surface, or records its absence | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav lists Batch Sending guide; p0a-run3/pricing-ready row Batch sending): endpoint uncaptured |
+| A10.6 | receiving / inbound | P0-B docs index* | docs-home-ready* | A+D | Docs nav/index shows a receiving/inbound product or records its absence | NOW | PRESENT-NOT-CLAIMED (p0b-run2/send-ready nav Receiving section and Inboxes; p0a-run3/pricing-ready row Inbound emails) |
+| A10.7 | webhook signing verification | P0-B docs/webhooks* | docs-webhooks-ready* | A+D, NET | Webhooks docs describe payload signing and how receivers verify it, or omit it | NOW | PRESENT-NOT-CLAIMED (p0a-run3/pricing-ready row Signed webhook endpoints): verification method uncaptured |
 | A10.8 | API-key scopes / key UI | P1 api-keys, docs/auth* | p1-api-keys-ready, docs-auth-ready* | A+D+SS | Scopes/key UI visible in dashboard (P1); any scopes stated in docs are a NOW sub-check | P1 | |
 | A10.9 | domain deletion | P1 domain detail* | p1-domain-detail-ready | A+D+SS | Delete/remove control visible on domain detail if present (not exercised under read-only P1) | P1 | |
 | A10.10 | webhook endpoint CRUD | P1 webhooks* | p1-webhooks-ready, p1-webhook-create-ready | A+D+SS | Create/edit/delete controls visible on webhooks pages (not exercised under read-only P1) | P1 | |
-| A10.11 | pricing tiers | P0-A pricing | pricing-ready | A+D+SS | Every plan tier and price captured verbatim | NOW | |
-| A10.12 | quotas | P0-A pricing; P1 usage residual* | pricing-ready, p1-usage-ready | A+D+SS | Quota numbers per plan on pricing; in-account quota display is the P1 residual (B6.1) | NOW | |
-| A10.13 | rate limits | P0-B docs/limits*, pricing | docs-errors-ready*, pricing-ready | A+D | Published rate-limit numbers in docs/pricing, or their absence recorded | NOW | |
+| A10.11 | pricing tiers | P0-A pricing | pricing-ready | A+D+SS | Every plan tier and price captured verbatim | NOW | PRESENT-NOT-CLAIMED (p0a-run3/pricing-ready): Free/Pro/Scale/Custom tiers with prices captured verbatim (see A8.2) |
+| A10.12 | quotas | P0-A pricing; P1 usage residual* | pricing-ready, p1-usage-ready | A+D+SS | Quota numbers per plan on pricing; in-account quota display is the P1 residual (B6.1) | NOW | PRESENT-NOT-CLAIMED (p0a-run3/pricing-ready): 3,000/mo Free (100/day), 50,000 Pro, 100,000 Scale, $0.90 per 1,000 overage |
+| A10.13 | rate limits | P0-B docs/limits*, pricing | docs-errors-ready*, pricing-ready | A+D | Published rate-limit numbers in docs/pricing, or their absence recorded | NOW | PRESENT-NOT-CLAIMED (p0b-run2/api-ready): default rate limit 10 requests/sec per team with 429; dedicated limits page uncaptured |
 
 ### E-B1. Locked contracts
 
@@ -467,7 +467,7 @@ Record `PRESENT-NOT-CLAIMED` vs `ABSENT` (per section A10) once evidence lands.
 | B2.3 | P0-B docs/send | docs-send-ready* | A+D | Docs state unverified-sender behaviour and error code/shape (live 403 probe needs a send go-ahead, F) | NOW | |
 | B2.4 | P0-B docs/send | docs-send-ready* | A+D | Docs state idempotency support: header name, replay status code, retention window if given | NOW | |
 | B2.5 | P0-B docs/send* | docs-send-ready* | A+D | Docs state suppressed-recipient behaviour (error vs silent drop); dashboard suppression surface is the P1 residual (B1.11/B6.2) | NOW | |
-| B2.6 | P0-B docs/send* | docs-send-ready* | A+D | Test-mode local-part names verbatim, including whether a deferred simulation exists (cf. A5.2) | NOW | |
+| B2.6 | P0-B docs/send* | docs-send-ready* | A+D | Test-mode local-part names verbatim, including whether a deferred simulation exists (cf. A5.2) | NOW | PARTIAL (p0b-run2/send-ready): same test-address evidence as A5.2; no deferred simulation on captured page |
 | B2.7 | P1 email detail* | p1-email-detail-ready | A+D+SS | Timeline label sequence on a sent message (queued, accepted, terminal outcome or actual labels/order) | P1 | |
 | B2.8 | P1 emails*; P0-B docs/send | p1-emails-ready, docs-send-ready* | A+D+SS, NET | Filter/search behaviour in dashboard emails (status filter, id/subject/recipient search); docs list-endpoint params are a NOW sub-check | P1 | |
 | B2.9 | P0-B docs/send | docs-send-ready* | A+D, NET | Retrieve-single-email endpoint existence and response shape in docs | NOW | |
@@ -614,9 +614,101 @@ separately; they are negative-space checks, not prototype claims.
   B3 section 5 plus the completeness/`limitations` check in section 4
   before ticking. A truncated capture cannot support an absence verdict.
 
+- **G1 update (2026-12-18).** B1 executed with step_ids `scenario_start`,
+  `docs-ready`, `goto-send`, `send-ready`, `goto-api`, `api-ready`,
+  `api-settle` (P0-B) and `login-settle`, `login-ready` (P0-C), not the
+  E-planned `docs-*-ready*` strings. P0-A ids match (`home-ready`,
+  `goto-pricing`, `pricing-ready`). B3 should adopt B1's executed strings in
+  the plan before any rerun (comparison aligns by identical step_id).
+- **G2 update (2026-12-18).** Executed P0-B pages were the KB introduction,
+  send-test-emails, and API-reference introduction. Their captured navs name
+  exact next destinations: Errors (`/docs/api-reference/errors`), Usage
+  Limits (`/docs/api-reference/rate-limit`), guides under
+  `/docs/dashboard/emails/` (batch-sending, attachments, schedule-email,
+  custom-headers, idempotency-keys, email-suppressions, tags),
+  `/docs/webhooks/introduction`, `/docs/create-an-api-key`,
+  `/docs/add-a-domain`. API Sending/Domains/Webhooks subpages sit behind
+  collapsed nav buttons (URLs not in captured text) and need a B3 recon step.
+  No SMTP link appeared in any captured nav; an SMTP docs page may not exist.
+- **G6 update (2026-12-18).** P0-C run2 completed all steps (waits on role
+  textbox `Email`). Wall: H1 `Log in to Resend`, Email textbox, `Log In`
+  disabled, Google/GitHub buttons, `/signup` link. B1 analysis counted
+  `captcha` x4 (turnstile 0); treat as unresolved, B1/B3 to confirm. P1
+  remains blocked on Pete's test account (49 claim rows + 3 probes).
+- **G8 update (2026-12-18).** Canonical runs have per-step completeness
+  `complete` with dropped=0, so page-text absence on captured pages is
+  supportable within page scope (used for the `Start free` label and the
+  missing `deferred` test address). The scenario-level events section is
+  `incomplete` on all canonical runs, and the blank field-absence rows below
+  stayed blank because their target pages were not captured at all.
+- **G9 (new).** Executed P0-B destinations diverged from section E
+  assumptions (no API Sending schema page was captured), leaving 18 of 35
+  NOW claim rows blank (section G lists them). B3 to extend P0-B using the
+  nav-confirmed URLs in the G2 update.
+- **G10 (new).** Resend test addresses live at `@resend.dev`; the prototype
+  uses its own domains. A5.2/B2.6 verdicts are mechanism-level PARTIAL;
+  exact-address and field-schema claims need the API Sending docs.
+
 What the plan can answer once G1-G3 page/step extensions are adopted: all
 35 NOW claim rows and 10 NOW probes from public pages, and the 49 P1 claim
 rows plus 3 P1 probes once Pete provides the test account (subject to G4
 approvals for behavioural verdicts). The 18 N/A rows need no capture.
 
 
+
+## G. Verdict fill log (B2, 2026-12-18, from B1 canonical evidence)
+
+Evidence handles (canonical runs only; B1 run log `/tmp/rea-evidence/RUN-LOG-B1.txt`):
+
+- P0-A: `p0a-run3-evidence.json` sha256
+  `4206d63176994477ee9fdb70bd80197f89ce0a73158b6ef32a4ef608082022fa`, steps
+  `scenario_start`/`home-ready`/`goto-pricing`/`pricing-ready`/`pricing-settle`.
+- P0-B: `p0b-run2-evidence.json` sha256
+  `f925d7c8ad1047cac9d69023261903d72aab015b5010535f1965c95f2484e47a`, steps
+  `scenario_start`/`docs-ready`/`goto-send`/`send-ready`/`goto-api`/`api-ready`/`api-settle`.
+- P0-C: `p0c-run2-evidence.json` sha256
+  `9f8cfcc94c8b450967890709d0262a61a54848559f65087ed4d99d42fb8f4cfe`, steps
+  `scenario_start`/`login-settle`/`login-ready`, all completed. Run1
+  (`p0c-run1`) failed at `login-ready` (css `form` strict-mode, 3 forms);
+  run2 waits on role textbox `Email` and completed, so A2.4 is graded from
+  run2 rather than PARTIAL-at-wall.
+
+Completeness (all canonical runs): every step `status=completed`,
+`completeness=complete`, dropped=0, omissions empty. Scenario-level
+completeness is `incomplete` with `missing=[events]` and
+`equality_eligible=false`; inspect notes some selected network content was
+unavailable. Verdicts below rest on per-step page captures (accessibility +
+DOM), not on event-level claims.
+
+Fill counts. NOW claim rows (35): CONFIRMED 4 (A2.1, A8.1, A8.2, A8.5),
+REFUTED 1 (A8.4), PARTIAL 12 (A1.1, A1.3, A1.4, A2.2, A2.4, A3.1, A3.2, A5.2,
+A6.3, A8.3, A9.2, B2.6), still blank 18 (below). NOW probes (10):
+PRESENT-NOT-CLAIMED 9 (A10.2-A10.7, A10.11-A10.13), still blank 1 (A10.1).
+P1 rows (49 claims + 3 probes) and N/A rows (18) are unchanged and blank.
+
+Still blank for insufficient evidence (target pages not captured; no verdict
+invented):
+
+- API Sending reference/schema (fields, limits, template fields, retrieve,
+  unverified/suppressed send behaviour, send-response specifics): A1.2,
+  A1.4 (send half), A1.6, A1.10, B2.1, B2.2, B2.3, B2.4, B2.5, B2.9, A10.1.
+- Errors page (`/docs/api-reference/errors`, linked from api-intro, not
+  captured): A1.5, B2.10 (envelope shape; generic code table only).
+- Webhooks docs (`/docs/webhooks/introduction`, linked from home and
+  send-test pages, not captured): A6.1, A6.2, B1.10, B5.2, A10.7 (method).
+  Home/pricing prose mentions delivered/opened/bounces/clicks and `All
+  events` but no `email.*` event strings or payload were captured.
+- Domains reference/docs (not captured): A4.5, A4.9, A4.10.
+- SMTP docs page (existence unknown; no link in captured navs): A3.1/A3.2
+  docs half (graded PARTIAL from pricing row + home snippets).
+
+Incidental observations for B3 (N/A rows intentionally not graded here):
+A7 presence is now visible in captured surfaces: pricing rows and FAQs
+(Broadcasts, Automations add-on at $0.0015/run, Inboxes, inbound), home
+footer feature links (`/features/automations`, `/features/audiences`,
+`/features/broadcasts`, `/features/inbound`, `/features/templates`,
+`/features/webhooks`), docs nav sections (Broadcasts, Contacts, Automations,
+Templates, Receiving/Inboxes), API nav (Templates, Broadcasts, Automations,
+Contacts/Segments/Suppressions). Limits: the pricing `Marketing emails` tab
+was not selected in capture, and per-plan checkmark cells render as icons in
+accessibility text (row presence yes, per-plan marks need DOM/screenshot).
