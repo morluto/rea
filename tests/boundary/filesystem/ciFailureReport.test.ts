@@ -1,11 +1,13 @@
-import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  executeWorkflowFixture,
+  workflowFixtureEnvironment,
+} from "../../support/workflowGit.js";
 import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
 
 import {
@@ -1555,7 +1557,7 @@ it("skips the failure index when the manifest cutoff is not a GitHub timestamp",
       runs: [],
     }),
   );
-  await promisify(execFile)(
+  await executeWorkflowFixture(
     process.execPath,
     [
       fileURLToPath(
@@ -1564,14 +1566,14 @@ it("skips the failure index when the manifest cutoff is not a GitHub timestamp",
     ],
     {
       cwd: root,
-      env: {
-        ...process.env,
+      env: workflowFixtureEnvironment({
         GH_TOKEN: "fixture",
+        PATH: root,
         CI_REPOSITORY: "owner/rea",
         CI_DEFAULT_BRANCH: "main",
         CI_TIMING_MANIFEST: manifest,
         CI_FAILURES_DIRECTORY: output,
-      },
+      }),
     },
   );
   const report = JSON.parse(
