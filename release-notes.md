@@ -1010,6 +1010,7 @@
 * **mcp:** reuse measured tool catalog sizes ([#20126](https://github.com/morluto/rea/issues/20126)) ([63eaa2f](https://github.com/morluto/rea/commit/63eaa2f142b9a31086df640fd24f19c961d5abf0))
 * **mcp:** reuse validated inventory IDs during prompt completion ([#20563](https://github.com/morluto/rea/issues/20563)) ([149ec71](https://github.com/morluto/rea/commit/149ec717dda4b30a7dbf9f9e8c109311f834f6f5))
 * **mcp:** skip catalog hashing for complete tools lists ([#19633](https://github.com/morluto/rea/issues/19633)) ([d77e57b](https://github.com/morluto/rea/commit/d77e57b644fa77a9f7e74e8420b55b6411af3bd0))
+* **mcp:** skip redundant encoding of plain Evidence fragments ([#20758](https://github.com/morluto/rea/issues/20758)) ([700259b](https://github.com/morluto/rea/commit/700259bc252939d7edad93ee512e1088cbf9d46c))
 * **mcp:** skip redundant resource link sizing ([#20125](https://github.com/morluto/rea/issues/20125)) ([823dbe4](https://github.com/morluto/rea/commit/823dbe46940780665e41aa56eedcaf25ac08b71d))
 * **mcp:** skip unrelated records during capture ID completion ([#20552](https://github.com/morluto/rea/issues/20552)) ([39e5e75](https://github.com/morluto/rea/commit/39e5e75320a693b3eebfc2c525ba167a03e03227))
 * **mcp:** speed up escaped reply metering ([#20248](https://github.com/morluto/rea/issues/20248)) ([b52a665](https://github.com/morluto/rea/commit/b52a665ee62d12be94657cf3a115ed23d69daf3a))
