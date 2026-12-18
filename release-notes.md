@@ -345,6 +345,7 @@
 * **cutter:** evict unauthenticated bridge peers when worker slots are full ([#16240](https://github.com/morluto/rea/issues/16240)) ([fb2f81e](https://github.com/morluto/rea/commit/fb2f81eac58bc54e7965e4ddc8452dbad7573312))
 * **cutter:** report the descriptor discovery allowance ([#19406](https://github.com/morluto/rea/issues/19406)) ([af8c5dd](https://github.com/morluto/rea/commit/af8c5dd7cc7681a597a1b2eff7f58a18ed143dfd))
 * **cutter:** settle cancelled bridge discovery and dispatched requests ([#19745](https://github.com/morluto/rea/issues/19745)) ([4fac4c9](https://github.com/morluto/rea/commit/4fac4c93c8531108e54d4f9275dffa4f2b786867))
+* **dds:** check payload sizes for DXGI A4B4G4R4_UNORM ([#20882](https://github.com/morluto/rea/issues/20882)) ([bd2fa72](https://github.com/morluto/rea/commit/bd2fa7253df77935a8451bd7613c0332b8d3a996))
 * **deb:** cancel pending XZ reads when a decoder stops producing bytes ([#19749](https://github.com/morluto/rea/issues/19749)) ([0ddc88d](https://github.com/morluto/rea/commit/0ddc88d120db6499b32278e2aaac4cbaa7b9f822))
 * **deb:** distinguish unreadable control files from missing ones ([#20624](https://github.com/morluto/rea/issues/20624)) ([7ed66c0](https://github.com/morluto/rea/commit/7ed66c054ceaf88093e65dc1433a4e163974bbbd))
 * **deb:** flag unreadable conffiles instead of reporting complete coverage ([4029713](https://github.com/morluto/rea/commit/40297133bef4b3c83f923735b82cb34816a6f45b))
@@ -738,6 +739,7 @@
 * **web:** keep receiverless beacon endpoint candidates ([#19905](https://github.com/morluto/rea/issues/19905)) ([278cfc6](https://github.com/morluto/rea/commit/278cfc6e095de002286175695cb51908751f0189))
 * **website:** clear guide search synchronously and await tests ([#19962](https://github.com/morluto/rea/issues/19962)) ([6d207b6](https://github.com/morluto/rea/commit/6d207b652abadfee4262063c949129e74371dd1d))
 * **website:** follow visual direction in showcase keyboard navigation ([#20349](https://github.com/morluto/rea/issues/20349)) ([ad5c064](https://github.com/morluto/rea/commit/ad5c064f82a0045633fbc42efe0f99c8faf4d1df))
+* **website:** keep checking links after an encoded null in a path ([#20876](https://github.com/morluto/rea/issues/20876)) ([4b1e38b](https://github.com/morluto/rea/commit/4b1e38bf3b6946ddb1797c088e453ebc33811fab))
 * **website:** load list thumbnails with the page ([#18848](https://github.com/morluto/rea/issues/18848)) ([3ba4be4](https://github.com/morluto/rea/commit/3ba4be43b0ee6eaed271c9f96aa6d3bf0a10adb4))
 * **website:** match lowercase tool acronyms in Turkish guide search ([#20228](https://github.com/morluto/rea/issues/20228)) ([8686596](https://github.com/morluto/rea/commit/86865960f50ea078b79d024e2654c0c196935c81))
 * **website:** preserve combining marks in Markdown heading anchors ([#19687](https://github.com/morluto/rea/issues/19687)) ([905e7c8](https://github.com/morluto/rea/commit/905e7c894304c079ec4963b093bf86cd27827418))
@@ -1674,6 +1676,7 @@
 ### Documentation
 
 * add a static VB6 native OCX investigation workflow ([#3810](https://github.com/morluto/rea/issues/3810)) ([1b35ba5](https://github.com/morluto/rea/commit/1b35ba50f429b6a4ff4fa7bb4896e65462e1fdd7))
+* **android:** state budgeted delivery for JNI bindings CLI ([#20881](https://github.com/morluto/rea/issues/20881)) ([f4c0098](https://github.com/morluto/rea/commit/f4c009898c372c12f2e10cff397e0cdc3fffca10))
 * **artifacts:** give Lua prototype member paths with zero-padded indexes ([#20441](https://github.com/morluto/rea/issues/20441)) ([78a3ae4](https://github.com/morluto/rea/commit/78a3ae42d43e336d5d686318154ebbbf753638d8))
 * **artifacts:** list Lua constant-tag and size refusals as refusals ([#20454](https://github.com/morluto/rea/issues/20454)) ([5fd5fa8](https://github.com/morluto/rea/commit/5fd5fa8b561a6e939680ed8c443c06acc788e454))
 * **artifacts:** state the wheel max_verified_bytes ceiling as 4 GiB minus 1 byte ([#20344](https://github.com/morluto/rea/issues/20344)) ([444a742](https://github.com/morluto/rea/commit/444a7422aacb5691dbd8b521dec618374f6755f1))
