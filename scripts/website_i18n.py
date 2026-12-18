@@ -440,10 +440,12 @@ def extract_catalogs(root, check=False):
     directory = root / "website/locales"
     target = directory / "messages.pot"
     changed = []
-    if not target.exists() or target.read_text(encoding="utf-8") != str(template):
+    pending = {}
+    template_text = str(template)
+    if not target.exists() or target.read_text(encoding="utf-8") != template_text:
         changed.append(target)
         if not check:
-            template.save(target)
+            pending[target] = template_text.encode("utf-8")
     expected = {(entry.msgctxt, entry.msgid) for entry in template}
     for language in inventory[1:]:
         path = directory / language["code"] / "messages.po"
@@ -455,8 +457,10 @@ def extract_catalogs(root, check=False):
             catalog.merge(template)
             catalog.metadata.update(template.metadata)
             catalog.metadata["Language"] = language["code"]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            catalog.save(path)
+            pending[path] = str(catalog).encode("utf-8")
+    for path, content in pending.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
     if check and changed:
         raise ValueError("Translation sources changed: " + ", ".join(str(path.relative_to(root)) for path in changed[:8]) + ". Run python3 scripts/website.py translations extract, then update the affected msgstr entries.")
     print(f"{'Checked' if check else 'Extracted'} {len(template)} source messages for {len(inventory) - 1} translation catalogs.")

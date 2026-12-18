@@ -1591,6 +1591,36 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
 
+    def test_extraction_prepares_every_catalog_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "website/locales"
+            locales.mkdir(parents=True)
+            inventory = [{"code": code} for code in ("en", "fr", "de")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="Read"))
+            target = locales / "messages.pot"
+            target.write_text("Previous template")
+            first, last = [locales / code / "messages.po" for code in ("fr", "de")]
+            for path in (first, last):
+                path.parent.mkdir()
+            first.write_text('msgctxt "page"\nmsgid "Read"\nmsgstr "Lire"\n')
+            last.write_text("invalid gettext syntax")
+            before = {path: path.read_bytes() for path in (target, first, last)}
+            with (
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+            ):
+                with self.assertRaises(OSError):
+                    extract_catalogs(root)
+                for path, content in before.items():
+                    self.assertEqual(path.read_bytes(), content)
+                last.unlink()
+                extract_catalogs(root)
+                extract_catalogs(root, check=True)
+            self.assertEqual(polib.pofile(first).find("Read").msgstr, "Lire")
+            self.assertEqual(polib.pofile(last).metadata["Language"], "de")
+
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
