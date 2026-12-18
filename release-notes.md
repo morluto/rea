@@ -1956,6 +1956,8 @@
 * **release:** verify which PR head and steps run during candidate preparation ([#19735](https://github.com/morluto/rea/issues/19735)) ([fbf62a5](https://github.com/morluto/rea/commit/fbf62a53b6f266966776c75a2330456ac1ede4d9))
 * reuse the graph fixture completion helper ([#18788](https://github.com/morluto/rea/issues/18788)) ([c05cb46](https://github.com/morluto/rea/commit/c05cb4630f7be9789e50fa71d7be68cd2ab2e9a4))
 * **rizin:** separate deadline and exit fixture timing ([#19376](https://github.com/morluto/rea/issues/19376)) ([1341ec9](https://github.com/morluto/rea/commit/1341ec96f541e9238be3472f84bc5aa4113df762))
+* **rust:** compare compiler hash limits and recovery across CLI and MCP ([#20729](https://github.com/morluto/rea/issues/20729)) ([f11fb49](https://github.com/morluto/rea/commit/f11fb49da460a33c928423472d5d995ec6cdfc7d))
+* **rust:** compare dependency limit and recovery across CLI and MCP ([f11fb49](https://github.com/morluto/rea/commit/f11fb49da460a33c928423472d5d995ec6cdfc7d))
 * **semantic:** reuse opt-in assignment graph queries ([#18808](https://github.com/morluto/rea/issues/18808)) ([6500484](https://github.com/morluto/rea/commit/65004845d7529f736856e4d6ddc2e3cb3900e61c))
 * **semantic:** reuse semantic-node query fixtures ([#18811](https://github.com/morluto/rea/issues/18811)) ([44eeae2](https://github.com/morluto/rea/commit/44eeae26e242d1242058358152a88debdfc70624))
 * **semantic:** reuse single object spread fixtures ([#18844](https://github.com/morluto/rea/issues/18844)) ([4c846cb](https://github.com/morluto/rea/commit/4c846cb509f50b857d0b7515cf686e329811dede))
