@@ -2,7 +2,7 @@
 
 from html.parser import HTMLParser
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 import yaml
@@ -69,6 +69,8 @@ def split_reference(value):
         if not url.hostname:
             raise ValueError("missing hostname")
         _ = url.port
+    if "\x00" in unquote(url.path):
+        raise ValueError("embedded null byte in URL path")
     return url
 
 
