@@ -2,13 +2,18 @@ import { expect, it } from "vitest";
 import {
   javaClassFile,
   javaClassFileWithOverloads,
+  javaClassFileWithReferences,
   javaClassFileWithCode,
   javaClassFileWithSizedCode,
 } from "../../../tests/fixtures/javaClassFile.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../analysisView/analysisViewErrors.js";
 import { jvmMemberFlagNames } from "./jvmAccessFlags.js";
 import { parseJvmClassMetadata } from "./jvmClassFile.js";
-import { JvmMemberPage, jvmMemberResultSchema } from "./jvmMembers.js";
+import {
+  JvmMemberPage,
+  JvmReferencePage,
+  jvmMemberResultSchema,
+} from "./jvmMembers.js";
 
 it("preserves every declaration when repeated constant-pool text fills a page", () => {
   const base = javaClassFile(65_535).subarray(0, -14);
@@ -108,7 +113,9 @@ const readCode = (bytes: Buffer, offset = 0) => {
     identity,
   );
   expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
-  return jvmMemberResultSchema.parse(page.result());
+  const result = jvmMemberResultSchema.parse(page.result());
+  if (result.table !== "methods") throw new Error("Missing method table");
+  return result;
 };
 
 it("reports undecodable attribute names without assuming that Code is absent", () => {
@@ -175,4 +182,41 @@ it("bounds large method pages after hex encoding and resumes at the first omitte
   expect([...first.items, ...second.items].map((row) => row.index)).toEqual(
     Array.from({ length: count }, (_, i) => i),
   );
+});
+
+it("preserves symbolic references when the owner or selected text is unreadable", () => {
+  const bytes = javaClassFileWithReferences();
+  for (const text of ["read", "sample/Reader"]) {
+    const start = bytes.indexOf(text);
+    expect(start).toBeGreaterThan(0);
+    bytes[start] = 0;
+  }
+  const identity = parseJvmClassMetadata(bytes);
+  if (!identity) throw new Error("Expected JVM class");
+  const read = (name?: string) => {
+    const page = new JvmReferencePage(
+      {
+        table: "references",
+        offset: 0,
+        limit: 10,
+        ...(name === undefined ? {} : { name, descriptor: "()I" }),
+      },
+      identity,
+    );
+    expect(parseJvmClassMetadata(bytes, page)).toEqual(identity);
+    return page.result();
+  };
+  const all = read();
+  expect(all.items[1]).toMatchObject({ owner: "sample/Targets", name: "size" });
+  expect(all.items[2]).toMatchObject({
+    owner: null,
+    name: null,
+    descriptor: "()I",
+  });
+  expect(all.limitations).toHaveLength(1);
+  expect(read("read")).toMatchObject({
+    filter_coverage: { table_total: 5, unresolved: 3 },
+    coverage: { total: 0, exhausted: true },
+    items: [],
+  });
 });

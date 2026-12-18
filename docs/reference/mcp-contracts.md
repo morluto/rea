@@ -951,7 +951,7 @@ After `open_binary` selects a standalone class, call `inspect_jvm_members`
 with `{"table":"methods","offset":0,"limit":8}` or select `"fields"`.
 Use a class extracted from a JAR when needed. DEX uses the Android tools.
 Each call checks the selected file against its admitted digest and reads
-declarations without loading any Java code.
+the selected table without loading any Java code.
 
 Table order, constant-pool indexes, raw flags and original declaration byte
 ranges come from the class. Names and descriptors are decoded from JVM
@@ -964,7 +964,7 @@ to select one signature, for example
 `{"table":"methods","name":"read","descriptor":"(I)V"}`. Offsets and
 `coverage.total` count confirmed matches. Each row keeps its original
 table index. With filters, `filter_coverage.table_total` counts all
-declarations and `filter_coverage.unresolved` counts rows where undecodable
+rows and `filter_coverage.unresolved` counts rows where undecodable
 text prevented a decision. Omit the filters to see those rows.
 
 For methods, set `include_bytecode` to true to inspect the original
@@ -981,6 +981,17 @@ The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.
 Continue at `coverage.next_offset` until null. Each request produces Evidence
 for that selection. The declaration range includes its attributes.
+
+### Symbolic JVM references
+
+Use `{"table":"references","name":"read","descriptor":"()I"}` to inspect
+symbolic field, method and interface method references in pool order.
+`index` counts only these references from zero. `constant_pool_index`
+is the original one-based slot. Each row preserves the five-byte range,
+the class and name-and-type indexes, and the indexes of the three UTF-8
+values. The `owner` is the class or interface the entry names. A reference
+can be unused or repeated. This table does not resolve a dependency or
+identify instructions, call sites or dynamic targets.
 
 ## Offline Windows event log records
 

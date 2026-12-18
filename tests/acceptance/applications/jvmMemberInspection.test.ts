@@ -8,6 +8,7 @@ import {
   javaClassFile,
   javaClassFileWithDeclarations,
   javaClassFileWithOverloads,
+  javaClassFileWithReferences,
   javaClassFileWithCode,
 } from "../../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -85,6 +86,7 @@ cliTest(
         return jvmMemberResultSchema.parse(evidence.normalized_result);
       };
       const page = from(result.json);
+      if (page.table !== table) throw new Error("Missing declaration table");
       expect(from(mcp.structuredContent)).toEqual(page);
       expect(page).toMatchObject({
         internal_name: "Hello",
@@ -235,9 +237,11 @@ cliTest(
         table: "methods",
         ...params,
       });
-      return jvmMemberResultSchema.parse(
+      const page = jvmMemberResultSchema.parse(
         parseEvidence(response.structuredContent).normalized_result,
       );
+      if (page.table !== "methods") throw new Error("Missing method table");
+      return page;
     };
     const all = await inspect({ include_bytecode: true });
     const code = Buffer.from([0x08, 0xac]);
@@ -333,5 +337,104 @@ cliTest(
     });
     expect(invalid.exitCode).toBe(1);
     expect(invalid.json).toMatchObject(invalidSelection("includeBytecode"));
+  },
+);
+
+cliTest(
+  "reports symbolic JVM member references without resolving classes or implying calls",
+  async ({ cli }) => {
+    const dir = await createTestTempDirectory("rea-jvm-references-");
+    const path = join(dir, "Hello.class");
+    const bytes = javaClassFileWithReferences();
+    await writeFile(path, bytes);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const inspect = async (options: Record<string, unknown>) => {
+      const result = await callOk(call, "inspect_jvm_members", {
+        table: "references",
+        ...options,
+      });
+      const evidence = parseEvidence(result.structuredContent);
+      expect(evidence.subject).toMatchObject({
+        identity: { sha256: createHash("sha256").update(bytes).digest("hex") },
+      });
+      const page = jvmMemberResultSchema.parse(evidence.normalized_result);
+      if (page.table !== "references") throw new Error("Missing references");
+      return page;
+    };
+    const all = await inspect({});
+    expect(all.items).toMatchObject([
+      {
+        kind: "method",
+        constant_pool_index: 7,
+        owner: "sample/Targets",
+        name: "read",
+        descriptor: "()I",
+      },
+      {
+        kind: "field",
+        constant_pool_index: 8,
+        owner: "sample/Targets",
+        name: "size",
+        descriptor: "I",
+      },
+      {
+        kind: "interface-method",
+        constant_pool_index: 9,
+        owner: "sample/Reader",
+        name: "read",
+        descriptor: "()I",
+      },
+      { kind: "method", constant_pool_index: 10, descriptor: "(I)I" },
+      { kind: "method", constant_pool_index: 11, name: "read" },
+    ]);
+    expect(all.items[0]).toMatchObject({
+      class_index: 13,
+      owner_index: 18,
+      name_and_type_index: 14,
+      name_index: 19,
+      descriptor_index: 20,
+    });
+    for (const row of all.items) {
+      expect(row.byte_length).toBe(5);
+      expect(bytes[row.byte_offset]).toBe(
+        { field: 9, method: 10, "interface-method": 11 }[row.kind],
+      );
+      expect(bytes.readUInt16BE(row.byte_offset + 1)).toBe(row.class_index);
+      expect(bytes.readUInt16BE(row.byte_offset + 3)).toBe(
+        row.name_and_type_index,
+      );
+    }
+    const query = { name: "read", descriptor: "()I", limit: 2 };
+    const first = await inspect(query);
+    expect(first).toMatchObject({
+      filter_coverage: { table_total: 5, unresolved: 0 },
+      items: [all.items[0], all.items[2]],
+      coverage: { total: 3, next_offset: 2 },
+    });
+    const last = await inspect({
+      ...query,
+      offset: first.coverage.next_offset,
+    });
+    expect(last.items).toEqual([all.items[4]]);
+    expect(last.coverage.exhausted).toBe(true);
+    const selected = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "references",
+        "--name",
+        query.name,
+        "--descriptor",
+        query.descriptor,
+        "--limit",
+        String(query.limit),
+        "--json",
+      ],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    expect(parseEvidence(selected.json).normalized_result).toEqual(first);
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
