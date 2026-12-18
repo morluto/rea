@@ -359,6 +359,21 @@ class WebsiteSearchChecks(unittest.TestCase):
                 _, errors = VERIFY.check_search_metadata(site, {site / "index.html": page})
                 self.assertIn("index.html: nonreciprocal or nonindexable hreflang: https://rea.tools/fr/", errors)
 
+    def test_social_preview_requires_an_intact_png(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            card = site / "assets/rea-social-card.png"
+            card.parent.mkdir()
+            Image.new("RGB", (1200, 630)).save(card)
+            self.assertFalse(any("Social preview" in e for e in VERIFY.check_search_metadata(site, {})[1]))
+            original = card.read_bytes()
+            for broken in (original[:24], original[:-12]):
+                card.write_bytes(broken)
+                errors = VERIFY.check_search_metadata(site, {})[1]
+                self.assertTrue(any("rea-social-card.png" in e for e in errors))
+
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

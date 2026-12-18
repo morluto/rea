@@ -4,7 +4,6 @@ from functools import cache
 from pathlib import Path
 import json
 import re
-import struct
 import sys
 import unicodedata
 from urllib.parse import unquote
@@ -320,13 +319,20 @@ def check_search_metadata(site, pages):
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    preview_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1200, 630)
+    from PIL import Image
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
-        elif not image.read_bytes().startswith(preview_header):
-            errors.append("Social preview must be a 1200 × 630 PNG")
+            continue
+        try:
+            with Image.open(image, formats=["PNG"]) as card:
+                if card.size != (1200, 630):
+                    errors.append(f"Social preview must be a 1200 × 630 PNG: {preview}")
+                else:
+                    card.verify()
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+            errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
 
 
