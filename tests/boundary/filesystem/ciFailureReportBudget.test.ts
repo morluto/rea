@@ -211,7 +211,7 @@ it.each([1, 2])(
   },
 );
 
-it.each([1, 51])(
+it.each([1, 50, 51])(
   "fetches only PR paths with %s PR diagnostics and noisy main evidence",
   async (count) => {
     const input = fixture([20], 1);
@@ -232,16 +232,17 @@ it.each([1, 51])(
       return evidence(args[1], [...noise, ...diagnostics]);
     };
     const result = await report(input);
-    expect(input.paths).toEqual([
-      diagnostics.slice(0, 50).map((item) => item.path),
-    ]);
-    expect(result.failures[0]!.classification).toBe(
-      count === 1 ? "matching-main-diagnostics" : "unknown",
+    const overLimit = count > 50;
+    expect(input.paths).toEqual(
+      overLimit ? [] : [diagnostics.map((item) => item.path)],
     );
-    if (count > 50)
-      expect(result.failures[0]!.reason).toBe(
-        "diagnostic_source_blob_identity_unavailable",
-      );
+    expect(result.failures[0]!.classification).toBe(
+      overLimit ? "unknown" : "matching-main-diagnostics",
+    );
+    if (overLimit) {
+      expect(input.jobs).toEqual([100]);
+      expect(result.failures[0]!.reason).toBe("diagnostic_path_limit_exceeded");
+    }
   },
 );
 
