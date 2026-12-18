@@ -26,6 +26,8 @@
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
+- Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
+
 ### Features
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.

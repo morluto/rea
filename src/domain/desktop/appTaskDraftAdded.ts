@@ -202,18 +202,8 @@ export const attributeChecks = (
   }
   const nested = element.children.some(isXmlElement);
   const likes = likeMembers(ends.final, pointer, element.name, element);
-  const shared = new Map<string, boolean>();
-  const everywhere = (key: string, value: string) => {
-    const id = JSON.stringify([key, value]);
-    let known = shared.get(id);
-    if (known === undefined) {
-      known = likes.every((item) => item.attributes[key] === value);
-      shared.set(id, known);
-    }
-    return known;
-  };
-  const usual = (key: string, value: string) =>
-    likes.length > 1 && everywhere(key, value) ? 1 : 0;
+  const everywhere = (key: string, value: string) =>
+    likes.every((item) => item.attributes[key] === value);
   const eligible = fields.filter(
     ({ key, value }) =>
       !(nested && everywhere(key, value)) &&
@@ -227,14 +217,20 @@ export const attributeChecks = (
   );
   const at = (key: string) =>
     `${pointer}/attributes/${escapeJsonPointerToken(key)}`;
+  let ranked = rankAttributes(
+    eligible.filter(({ key, value }) => checkFits(context, at(key), value)),
+  );
+  if (!nested && likes.length > 1 && ranked.length > 1) {
+    const distinct: typeof ranked = [];
+    const shared: typeof ranked = [];
+    for (const field of ranked) {
+      const group = everywhere(field.key, field.value) ? shared : distinct;
+      group.push(field);
+    }
+    ranked = distinct.concat(shared);
+  }
   return (
-    rankAttributes(
-      eligible.filter(({ key, value }) => checkFits(context, at(key), value)),
-    )
-      .toSorted(
-        (left, right) =>
-          usual(left.key, left.value) - usual(right.key, right.value),
-      )
+    ranked
       // generation-cap: suggested attribute checks
       .slice(0, MAX_ATTRIBUTE_CHECKS)
       .map(({ key, value }) => valueEqualsCheck(file, at(key), value))
