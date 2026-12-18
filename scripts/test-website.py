@@ -1045,6 +1045,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing local target: missing.html#:~:text=hello",
             ])
 
+    def test_named_anchors_are_link_targets_but_not_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="#old%20link">Jump</a><a name="old link"></a>'
+                '<button data-copy="old link">Copy</button><input name="other"><a href="#other">Bad</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertNotIn("index.html: missing HTML fragment: #old%20link", errors)
+            self.assertIn("index.html: missing HTML fragment: #other", errors)
+            self.assertIn("index.html: missing copy target: old link", errors)
+
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()

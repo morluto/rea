@@ -55,7 +55,7 @@ def markdown_ids(path):
             next_suffix[slug] += 1
         next_suffix[identifier] = 1
     parser.close()
-    return parser.ids.union(next_suffix)
+    return parser.ids.union(parser.named_anchors, next_suffix)
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
@@ -111,6 +111,7 @@ class HtmlReferences(HeadTitleParser):
     def __init__(self):
         super().__init__()
         self.ids = set()
+        self.named_anchors = set()
         self.references = []
         self.duplicate_ids = []
         self.meta = {}
@@ -149,6 +150,8 @@ class HtmlReferences(HeadTitleParser):
                         collection.setdefault(key, []).append(
                             attributes.get("content") or ""
                         )
+        if tag == "a" and attributes.get("name"):
+            self.named_anchors.add(attributes["name"])
         identifier = attributes.get("id")
         if identifier is not None:
             if identifier in self.ids:
@@ -390,7 +393,8 @@ def check_site(site):
                 errors.append(f"{label}: missing local target: {reference}")
             elif target in pages:
                 anchor = url.fragment.partition(":~:")[0]
-                if anchor and unquote(anchor) not in pages[target].ids:
+                identifier = unquote(anchor)
+                if identifier and identifier not in pages[target].ids and identifier not in pages[target].named_anchors:
                     errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
