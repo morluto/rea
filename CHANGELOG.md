@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
+
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.

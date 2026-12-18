@@ -307,11 +307,6 @@ it.each([
   ["wrong version", { packageVersion: "1.2.4" }, "package version mismatch"],
   ["wrong archive", { sha256: "c".repeat(64) }, "tarball SHA-256 mismatch"],
   [
-    "wrong release channel",
-    { releaseTag: "next" },
-    "Verified package release tag mismatch",
-  ],
-  [
     "unknown channel",
     { releaseTag: "beta\noutput=injection" },
     "manifest has an invalid release tag",
@@ -323,6 +318,18 @@ it.each([
     await expectFailure(fixture, preparePublication(fixture), diagnostic);
   },
 );
+
+it.each([
+  { version: "1.2.3", tag: "next" },
+  { version: "1.2.3-rc.1", tag: "latest" },
+])("refuses $version on $tag before querying npm", async ({ version, tag }) => {
+  const fixture = await createFixture({ version, tag });
+  await expectFailure(
+    fixture,
+    preparePublication(fixture, "unknown"),
+    "Verified package release tag mismatch",
+  );
+});
 
 it("retains same-run reuse and rejects failed registry lookups", async () => {
   const fixture = await createFixture({ override: { runAttempt: 1 } });

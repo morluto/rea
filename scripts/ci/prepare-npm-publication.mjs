@@ -2,6 +2,7 @@ import { appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  requireQualifiedPackageReleaseTag,
   validateVerifiedPackageEnvelope,
   workflowPackageIdentity,
 } from "./qualified-package-envelope.mjs";
@@ -15,11 +16,7 @@ export async function prepareNpmPublication(request = fetch) {
     directory: ".cache/verified-package",
     ...(await workflowPackageIdentity()),
   });
-  const expectedTag = manifest.packageVersion.split("+")[0].includes("-")
-    ? "next"
-    : "latest";
-  if (manifest.releaseTag !== expectedTag)
-    throw new Error("Verified package release tag mismatch");
+  requireQualifiedPackageReleaseTag(manifest);
   const published = await readQualifiedNpmRelease(
     manifest.packageVersion,
     manifest.releaseTag,
