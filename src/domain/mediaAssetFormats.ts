@@ -1,4 +1,5 @@
 import { matchesMagic, readUint32At } from "./binaryContainer.js";
+import { hasRiffXma2Filename } from "./artifactNameSelection.js";
 
 /**
  * Leading signatures of media and GPU-cache containers with public headers:
@@ -60,20 +61,26 @@ export const hasOggOpusHeader = (
   );
 };
 
-export const hasRiffXma2Header = (
+const RIFF_XMA2_SIGNATURE_BYTES = 22;
+const hasRiffXma2Prefix = (prefix: Uint8Array): boolean =>
+  matchesMagic(prefix, RIFF_MAGIC) &&
+  matchesAvailable(prefix, 8, WAVE_MAGIC) &&
+  matchesAvailable(prefix, 12, RIFF_FMT_MAGIC) &&
+  (prefix.length < 20 || readUint32At(prefix, 16, true) >= 16) &&
+  matchesAvailable(prefix, 20, XMA2_TAG_BYTES);
+
+export const hasRiffXma2Header = (prefix: Uint8Array): boolean =>
+  prefix.length >= RIFF_XMA2_SIGNATURE_BYTES && hasRiffXma2Prefix(prefix);
+
+export const isTruncatedRiffXma2Selection = (
+  selectedPath: string,
   prefix: Uint8Array,
-  fileSize: number = prefix.length,
-): boolean => {
-  if (!matchesMagic(prefix, RIFF_MAGIC)) return false;
-  const atFileEnd = prefix.length >= fileSize;
-  if (!matchesAvailable(prefix, 8, WAVE_MAGIC)) return false;
-  if (prefix.length < 12) return atFileEnd;
-  if (!matchesAvailable(prefix, 12, RIFF_FMT_MAGIC)) return false;
-  if (prefix.length < 20) return atFileEnd;
-  if (readUint32At(prefix, 16, true) < 16) return false;
-  if (!matchesAvailable(prefix, 20, XMA2_TAG_BYTES)) return false;
-  return prefix.length >= 22 || atFileEnd;
-};
+  fileSize: number,
+): boolean =>
+  hasRiffXma2Filename(selectedPath) &&
+  fileSize === prefix.length &&
+  fileSize < RIFF_XMA2_SIGNATURE_BYTES &&
+  hasRiffXma2Prefix(prefix);
 
 export const hasBink2Header = (prefix: Uint8Array): boolean => {
   const revision = prefix[3];

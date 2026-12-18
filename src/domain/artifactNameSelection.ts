@@ -1,5 +1,8 @@
 import { zipPackageFormatForPath } from "./zipPackageFormat.js";
 
+export const hasRiffXma2Filename = (path: string): boolean =>
+  /\.(?:xma|xma2)$/iu.test(path);
+
 export const namedArtifactFormat = (
   path: string,
 ): "asar" | "plist" | "source-map" | "javascript" | undefined => {
@@ -14,6 +17,7 @@ export const artifactNameForClassification = (
   selectedPath: string,
   canonicalPath: string,
 ): string =>
+  hasRiffXma2Filename(selectedPath) ||
   namedArtifactFormat(selectedPath) !== undefined ||
   zipPackageFormatForPath(selectedPath) !== undefined ||
   /\.(?:app|pkg|dmg)$/iu.test(selectedPath)

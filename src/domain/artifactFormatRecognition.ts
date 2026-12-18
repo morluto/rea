@@ -223,10 +223,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasOggOpusHeader(prefix, fileSize)
       ? { state: "recognized", format: "ogg-opus" }
       : undefined,
-  ({ prefix, fileSize }) =>
-    hasRiffXma2Header(prefix, fileSize)
-      ? { state: "recognized", format: "riff-xma2" }
-      : undefined,
+  when("riff-xma2", hasRiffXma2Header),
   when("bink2", hasBink2Header),
   when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
   when("uimage", hasUImageMagic),
