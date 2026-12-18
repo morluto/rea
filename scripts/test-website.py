@@ -1001,6 +1001,19 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('hreflang="zh-CN"', (site / "faq/index.html").read_text())
             self.assertIn("https://rea.tools/zh-CN/faq/", (site / "sitemap.xml").read_text())
 
+    def test_linked_figures_require_translations_even_without_an_image_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<a href="assets/figures/flow%20chart.svg?view=1#start">Open chart</a>'
+                            '<a href="https://example.org/assets/figures/other.svg">External</a>')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("flow chart.svg", "other.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:flow chart.svg", "Start"), keys)
+            self.assertNotIn(("figure:other.svg", "Start"), keys)
+
     def test_fallback_notice_direction_follows_its_own_language(self):
         with self.translated_project() as root:
             page = root / "website/public/faq/index.html"

@@ -612,12 +612,17 @@ def required_messages(root, path, template, *, runtime_labels=None):
     if runtime_labels is None:
         runtime_labels = read_runtime(root, path)
     required.update(("runtime", text) for text in runtime_labels)
+    figures = set()
+    figure_root = (site / "assets/figures").resolve()
     for node in Document(source).nodes:
-        reference = local_reference(node.attrs.get("src") or "")
-        if reference is not None:
-            target = (path.parent / unquote(reference.path)).resolve()
-            if target.parent == (site / "assets/figures").resolve():
-                required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt == "figure:" + target.name)
+        for attribute in ("src", "href"):
+            reference = local_reference(node.attrs.get(attribute) or "")
+            if reference is not None:
+                target = (path.parent / unquote(reference.path)).resolve()
+                if target.parent == figure_root:
+                    figures.add("figure:" + target.name)
+    if figures:
+        required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
     return required
 
 
