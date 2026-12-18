@@ -626,6 +626,25 @@ it("reports a short workflow inventory while still collecting valid observations
   ]);
 });
 
+it("keeps a complete 100-run workflow inventory complete at the first-page limit", async () => {
+  const recent = new Date().toISOString();
+  const workflowRuns = Array.from({ length: 100 }, (_, index) => ({
+    id: 52 + index,
+    run_attempt: 1,
+    status: "completed",
+    created_at: index === 0 ? recent : "2000-01-01T00:00:00.000Z",
+  }));
+  const fixture = await createFixture([
+    { total_count: 100, workflow_runs: workflowRuns },
+    { total_count: 0, workflow_runs: [] },
+    ["52-1", completedJobs(52, 1, "Build", "success", recent, 10)],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.runsListed).toBe(100);
+  expect(manifest.truncation).toEqual([]);
+});
+
 it.each([
   ["1", 1],
   [0, 1],

@@ -85,7 +85,9 @@ export async function collectJobTimingsBatch({
       if (!Array.isArray(runs))
         throw new Error("run listing must contain a workflow_runs array");
       const listed = runs.length;
-      const reachedPageLimit = listed >= MAX_RUNS_PER_WORKFLOW;
+      const reachedPageLimit =
+        listed > MAX_RUNS_PER_WORKFLOW ||
+        (listed === MAX_RUNS_PER_WORKFLOW && total !== listed);
       manifest.coverage.workflowsQueried.push(workflow.name);
       manifest.coverage.runsListed += listed;
       if (reachedPageLimit)
