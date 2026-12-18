@@ -4,16 +4,32 @@ import {
   artifactRootOccurrence,
   type ArtifactOccurrence,
 } from "../artifactGraph.js";
+import { rejectUnpairedSurrogates } from "../stringPatterns.js";
 import { err, ok, type Result } from "../result.js";
 
 const versionsPrefix = "META-INF/versions/";
 const maximumJavaRelease = 2 ** 31 - 1;
 
-export const jarClassSelectionSchema = z.strictObject({
-  internal_name: z
+const internalName = rejectUnpairedSurrogates(
+  z
     .string()
-    .min(1)
-    .describe("Case-sensitive JVM internal class name, such as app/Main"),
+    .min(1, "Supply an internal name such as app/Main")
+    .refine(
+      (name) =>
+        !name.startsWith("/") &&
+        !name.endsWith("/") &&
+        !name.includes("//") &&
+        !/[.;[\\]/u.test(name) &&
+        !name.includes("\0"),
+      "Use nonempty slash-separated names such as app/Main, without dots, semicolons, [, backslashes, NUL or the .class suffix",
+    ),
+  "Use a well-formed Unicode internal name such as app/Main",
+);
+
+export const jarClassSelectionSchema = z.strictObject({
+  internal_name: internalName.describe(
+    "Case-sensitive JVM internal class name, such as app/Main",
+  ),
   java_release: z.int().min(8).max(maximumJavaRelease),
 });
 export type JarClassSelection = z.infer<typeof jarClassSelectionSchema>;
@@ -62,17 +78,6 @@ export const selectJarClassOccurrence = (
   if (snapshot.coverage.status !== "complete")
     return err("The JAR directory has incomplete coverage");
   const { internal_name: name, java_release: javaRelease } = selection;
-  if (
-    name
-      .split("/")
-      .some(
-        (part) =>
-          part.length === 0 || /[.;[\\]/u.test(part) || part.includes("\0"),
-      )
-  )
-    return err(
-      "Supply an internal class name such as app/Main, without the .class suffix",
-    );
   const { multiRelease: declaration, storedName } = jarLookup(snapshot);
   if (javaRelease >= 9 && declaration === null)
     return err("The JAR multi-release manifest decision is unresolved");
