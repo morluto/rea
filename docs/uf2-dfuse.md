@@ -20,9 +20,12 @@ returns a fresh `output_root` containing one raw file per region.
 
 ## Recognition
 
-A file is UF2 only when its first 512 bytes are a complete block with all three
-magic numbers: `0x0A324655` and `0x9E5D5157` at the start and `0x0AB16F30` at
-the end.
+A UF2 inventory requires a complete first block of 512 bytes with
+`0x0A324655` and `0x9E5D5157` at the start and `0x0AB16F30` at the end.
+If both start values are present but the file ends before byte 512,
+inspection and extraction stop with the required block size and the
+observed end offset. A partial block after a complete first block instead
+leaves the earlier regions readable with unknown coverage.
 
 A DfuSe file of at least 27 bytes must begin with `DfuSe` and format version 1.
 It must end with a 16-byte DFU 1.1a suffix with `bcdDFU` `0x011A`, the `UFD`
@@ -127,9 +130,9 @@ absolute block still needs its declared block numbers.
 | File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
 | MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |
 
-Unlike a malformed Intel HEX record, which fails the whole file, an invalid UF2
-block is excluded and reported: each block carries its own framing and address,
-so its neighbours stay readable.
+After recognition, REA excludes and reports individual blocks with invalid
+framing. Each block carries its own framing and address, so its neighbours
+stay readable.
 
 The MD5 structure is not checked because it is not a checksum of the block's
 bytes in the file. It names a region of device flash, usually aligned to erase
