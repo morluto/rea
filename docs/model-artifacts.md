@@ -12,7 +12,12 @@ Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
 refused as "Big-endian GGUF requires version 3". Other versions are refused
 with the four version bytes and both UINT32 interpretations, byte order
 unknown, rather than inferring big-endian from an unrecognized little-endian
-value.
+value. A file that begins with the `GGUF` magic but ends before the fixed
+24-byte header (magic, version, tensor count and metadata count) fails with
+`failure_kind: "truncated"`, `details.format: "model"`, `details.offset: 0`,
+`details.field: "header"`, `details.available_bytes`, and
+`details.required_bytes: 24`. An unsupported version in a file of at least 8
+bytes is still reported as `unsupported`.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json

@@ -9,7 +9,7 @@ import type {
   ModelArtifactPartialTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
-import { unsupportedInput } from "../domain/parseFailure.js";
+import { truncatedInput, unsupportedInput } from "../domain/parseFailure.js";
 import {
   MODEL_ARRAY_PREVIEW,
   MODEL_METADATA_NESTING,
@@ -36,6 +36,8 @@ const NAMES = [
   "INT64",
   "FLOAT64",
 ] as const;
+const GGUF_HEADER_BYTES = 24;
+const VERSION_FIELD_END = 8;
 const STRING_LENGTH_BYTES = 8;
 const WIDTHS = [1, 1, 2, 2, 4, 4, 4, 1, STRING_LENGTH_BYTES, 12, 8, 8, 8];
 const MIN_METADATA_ROW_BYTES = STRING_LENGTH_BYTES + 4 + 1;
@@ -282,6 +284,21 @@ export class GgufHeader {
     limitations: string[];
     unindexed_trailing_bytes: number | null;
   }> {
+    const truncatedHeader = (): never => {
+      throw truncatedInput(
+        MODEL_FORMAT,
+        `GGUF header needs ${String(GGUF_HEADER_BYTES)} bytes; the file holds ${String(this.reader.size)}`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: this.reader.size,
+            requiredBytes: GGUF_HEADER_BYTES,
+          },
+        },
+      );
+    };
+    if (this.reader.size < VERSION_FIELD_END) truncatedHeader();
     const versionBytes = await this.reader.take(4);
     const littleVersion = new BinaryReader(versionBytes, true, "gguf").u32(0);
     const bigVersion = new BinaryReader(versionBytes, false, "gguf").u32(0);
@@ -300,6 +317,7 @@ export class GgufHeader {
     }
     if (!this.#little && version !== 3)
       rejectModel("Big-endian GGUF requires version 3");
+    if (this.reader.size < GGUF_HEADER_BYTES) truncatedHeader();
     const rawTensorCount = await this.#unsigned(8);
     const rawMetadataCount = await this.#unsigned(8);
     const minimumDirectoryBytes =
