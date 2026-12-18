@@ -23,11 +23,17 @@ captured UTF-16 units. On that page the summary was 7.5 KB. Page it with
 
 - `functions`: coverage rows, filtered by `script_ids` or `executed_only`;
 - `requests`: filtered by `methods`;
-- `sources`: script metadata with the lowercase SHA-256, UTF-8 byte count and
-  UTF-16 code-unit count for captured text, or a reason for unavailable or
-  excluded text;
+- `sources`: script metadata filtered by `script_ids`, with the lowercase
+  SHA-256, UTF-8 byte count and UTF-16 code-unit count for captured text,
+  or a reason for unavailable or excluded text;
 - `source-text`: one script's text by `script_id`, `offset` and `limit` in
   UTF-16 code units.
+
+For functions, requests and sources, `offset` counts matching rows. The page
+byte budget can shorten a page even when more rows match. Keep the same
+filters and use `coverage.next_offset` as the next `offset` until it is `null`.
+Adding the requested `limit` to the current offset can skip rows. For
+`source-text`, the continuation offset counts UTF-16 code units.
 
 Use `view.collection` to interpret every row in `items`. Both tools' full
 output schemas validate rows against that collection.
