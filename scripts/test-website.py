@@ -1594,41 +1594,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
     def test_raw_main_downloads_require_repository_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "website").mkdir()
+            root = Path(directory) / "repo"
+            (root / "website").mkdir(parents=True)
             (root / "docs").mkdir()
             (root / "docs/read me.md").write_text("# Read")
-            base = "https://raw.githubusercontent.com/morluto/rea/"
+            (root.parent / "outside.txt").touch()
             accepted = ["main/docs/read%20me.md?raw=true#example", "release/docs/other.txt"]
             rejected = [
                 "refs/heads/main/docs/gone.txt", "main/docs", "main/../outside.txt",
-                "main/docs/read%20me.md/", "refs/heads/main/", "main",
+                "main/docs/read%20me.md/", "main/docs/read%20me.md%2F", "refs/heads/main/", "main",
             ]
-            (root / "website/guide.md").write_text(
-                "\n".join(f"[file]({base}{link})" for link in accepted + rejected)
-            )
-            self.assertEqual(VERIFY.check_repository_links(root), [
-                f"website/guide.md: missing repository file: {base}{link}" for link in rejected
-            ])
-
-    def test_github_raw_main_downloads_require_repository_files(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "website").mkdir()
-            (root / "docs").mkdir()
-            (root / "docs/read me.md").write_text("# Read")
-            base = "https://github.com/morluto/rea/raw/"
-            accepted = ["main/docs/read%20me.md?raw=true#example", "release/docs/other.txt"]
-            rejected = [
-                "refs/heads/main/docs/gone.txt", "main/docs", "main/../outside.txt",
-                "main/docs/read%20me.md/", "refs/heads/main/", "main",
-            ]
-            (root / "website/guide.md").write_text(
-                "\n".join(f"[file]({base}{link})" for link in accepted + rejected)
-            )
-            self.assertEqual(VERIFY.check_repository_links(root), [
-                f"website/guide.md: missing repository file: {base}{link}" for link in rejected
-            ])
+            for base in ("https://raw.githubusercontent.com/morluto/rea/", "https://github.com/morluto/rea/raw/"):
+                with self.subTest(base=base):
+                    (root / "website/guide.md").write_text(
+                        "\n".join(f"[file]({base}{link})" for link in accepted + rejected)
+                    )
+                    self.assertEqual(VERIFY.check_repository_links(root), [
+                        f"website/guide.md: missing repository file: {base}{link}" for link in rejected
+                    ])
 
     def test_repository_root_links_preserve_fragments_and_containment(self):
         with tempfile.TemporaryDirectory() as directory:
