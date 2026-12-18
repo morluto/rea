@@ -1784,7 +1784,14 @@ setTimeout(() => process.exit(0), 2000);
   );
 
   it("refuses unimplemented operations and supports executable targets only", async () => {
-    const provider = new Radare2AnalysisProvider({});
+    const directory = await createTestTempDirectory("rea-r2-provider-");
+    const script = join(directory, "fake-radare2");
+    await writeFile(script, fakeProviderScript(defaultRespond));
+    await chmod(script, 0o755);
+    const provider = new Radare2AnalysisProvider({
+      REA_R2_COMMAND: script,
+      PATH: process.env.PATH ?? "",
+    });
     const client = provider.createClient(target);
     const refused = await client.execute(
       "not_a_radare2_operation" as never,
@@ -1805,10 +1812,28 @@ setTimeout(() => process.exit(0), 2000);
         format: "asar",
       }),
     ).toMatchObject({ status: "unsupported", code: "target_kind_unsupported" });
-    expect(await provider.resolveAnalysisProfile(target)).toEqual({
-      ok: true,
-      value: { profile: null },
-    });
+    const profiled = await provider.resolveAnalysisProfile(target);
+    expect(profiled.ok).toBe(true);
+    if (profiled.ok) {
+      const { profile } = profiled.value;
+      expect(profile).not.toBeNull();
+      if (profile !== null) {
+        expect(profile.provider).toMatchObject({
+          id: "radare2",
+          name: "Radare2",
+          version: expect.stringMatching(/^\d+\.\d+\.\d+/u),
+        });
+        expect(profile.parameters).toMatchObject({
+          target_sha256: target.sha256,
+          format: target.format,
+          architecture: target.architecture,
+        });
+        const reparsed = await provider.resolveAnalysisProfile(target);
+        expect(reparsed.ok).toBe(true);
+        if (reparsed.ok && reparsed.value.profile !== null)
+          expect(reparsed.value.profile).toEqual(profile);
+      }
+    }
     expect(await client.close()).toEqual({ ok: true, value: null });
   });
 
@@ -2414,26 +2439,34 @@ process.exit(3);
 
       const first = await client.execute("search_instructions", {
         mnemonic: "mov",
+        mode: "regex",
         limit: 1,
       });
       expect(first.ok).toBe(true);
       if (!first.ok) throw first.error;
       expect(first.value.result).toMatchObject({
         matches: [{ address: "0x1000", mnemonic: "mov" }],
-        truncated: false,
-        complete: true,
-        next_cursor: null,
+        truncated: true,
         budget: { max_instructions: 1 },
       });
+      const firstResult = first.value.result as {
+        next_cursor?: unknown;
+      };
+      const resumed =
+        typeof firstResult.next_cursor === "string"
+          ? firstResult.next_cursor
+          : undefined;
+      expect(resumed).toMatch(/^[0-9a-f]{64}:0x1004$/u);
       const second = await client.execute("search_instructions", {
         mnemonic: "mov",
+        mode: "regex",
         limit: 1,
-        cursor: "0x1004",
+        cursor: resumed ?? "",
       });
       expect(second.ok).toBe(true);
       if (!second.ok) throw second.error;
       expect(second.value.result).toMatchObject({
-        matches: [],
+        matches: [{ address: "0x1004", mnemonic: "movz" }],
         truncated: false,
         complete: true,
         next_cursor: null,
@@ -2442,15 +2475,96 @@ process.exit(3);
         (await commands()).filter((one) => one.startsWith("/amj")),
       ).toEqual([
         "/amj mov @e:search.in=io.maps,search.flags=false,search.from=0x1000,search.to=0x3000,search.maxhits=2",
-        "/amj mov @e:search.in=io.maps,search.flags=false,search.from=0x1008,search.to=0x3000,search.maxhits=2",
         "/amj mov @e:search.in=io.maps,search.flags=false,search.from=0x1004,search.to=0x3000,search.maxhits=2",
       ]);
+
+      const mismatched = await client.execute("search_instructions", {
+        mnemonic: "nop",
+        mode: "regex",
+        limit: 1,
+        cursor: resumed ?? "",
+      });
+      expect(mismatched.ok).toBe(false);
+      if (!mismatched.ok)
+        expect(mismatched.error.userMessage).toContain(
+          "does not match this search",
+        );
 
       const refused = await client.execute("search_instructions", {
         mnemonic: "mov",
         cursor: "not-an-address",
       });
       expect(refused.ok).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects a byte-search cursor bound to another query or target",
+    async () => {
+      const { client } = await startLoggedFakeClient(`
+        if (command === "aaa") res = "";
+        else if (command === "iSSj") res = JSON.stringify([{ name: "LOAD0", vaddr: 4096, vsize: 8192, perm: "-r-x" }]);
+        else if (command === "iSj") res = JSON.stringify([{ name: ".text", vaddr: 4096, vsize: 8192, paddr: 1024 }]);
+        else if (command === "omj") res = JSON.stringify([]);
+        else if (command.startsWith("/xj")) {
+          const from = Number.parseInt(command.match(/search.from=0x([0-9a-f]+)/u)[1], 16);
+          res = JSON.stringify([
+            ...(from <= 4096 ? [{ addr: 4096, type: "hexpair", data: "68656c6c6f" }] : []),
+            ...(from <= 4100 ? [{ addr: 4100, type: "hexpair", data: "68656c6c6f" }] : []),
+          ]);
+        }
+        else res = "";
+      `);
+      const first = await client.execute("search_bytes", {
+        pattern: "68656c6c6f",
+        limit: 1,
+      });
+      expect(first.ok).toBe(true);
+      if (!first.ok) throw first.error;
+      const firstResult = first.value.result as {
+        next_cursor?: unknown;
+        complete?: unknown;
+      };
+      const cursor =
+        typeof firstResult.next_cursor === "string"
+          ? firstResult.next_cursor
+          : undefined;
+      expect(firstResult.complete).toBe(false);
+      expect(cursor).toMatch(/^[0-9a-f]{64}:0x100[0-9a-f]+$/u);
+
+      const differentPattern = await client.execute("search_bytes", {
+        pattern: "9090",
+        limit: 1,
+        cursor: cursor ?? "",
+      });
+      expect(differentPattern.ok).toBe(false);
+      if (!differentPattern.ok)
+        expect(differentPattern.error.userMessage).toContain(
+          "does not match this search",
+        );
+
+      const differentTarget = await client.execute("search_bytes", {
+        pattern: "68656c6c6f",
+        limit: 1,
+        start: "0x1001",
+        cursor: cursor ?? "",
+      });
+      expect(differentTarget.ok).toBe(false);
+      if (!differentTarget.ok)
+        expect(differentTarget.error.userMessage).toContain(
+          "does not match this search",
+        );
+
+      const malformed = await client.execute("search_bytes", {
+        pattern: "68656c6c6f",
+        limit: 1,
+        cursor: "0x1005",
+      });
+      expect(malformed.ok).toBe(false);
+      if (!malformed.ok)
+        expect(malformed.error.userMessage).toContain(
+          "does not match this search",
+        );
     },
   );
 
@@ -2527,7 +2641,7 @@ process.exit(3);
         matches: [{ address: "0x1000", mnemonic: "mov" }],
         truncated: true,
         complete: false,
-        next_cursor: "0x1004",
+        next_cursor: expect.stringMatching(/^[0-9a-f]{64}:0x1004$/u),
         searched: { instructions: 2 },
         budget: { max_instructions: 1 },
       });
@@ -2556,7 +2670,7 @@ process.exit(3);
       expect(searched.value.result).toMatchObject({
         matches: [{ address: "0x1800", mnemonic: "mov" }],
         truncated: true,
-        next_cursor: "0x3800",
+        next_cursor: expect.stringMatching(/^[0-9a-f]{64}:0x3800$/u),
       });
       expect(
         (await commands()).filter((one) => one.startsWith("/amj")),
@@ -2699,7 +2813,7 @@ process.exit(3);
       expect(searched.value.result).toMatchObject({
         matches: [{ address: "0x2001", mnemonic: "mov" }],
         truncated: true,
-        next_cursor: "0x2100",
+        next_cursor: expect.stringMatching(/^[0-9a-f]{64}:0x2100$/u),
       });
       expect(
         (await commands()).filter((one) => one.startsWith("/amj")),
@@ -2729,7 +2843,7 @@ process.exit(3);
       expect(searched.value.result).toMatchObject({
         matches: [{ address: "0x1000", mnemonic: "mov" }],
         truncated: true,
-        next_cursor: "0x1150",
+        next_cursor: expect.stringMatching(/^[0-9a-f]{64}:0x1150$/u),
       });
       expect(
         (await commands()).filter((one) => one.startsWith("/amj")),

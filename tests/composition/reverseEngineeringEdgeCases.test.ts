@@ -1546,37 +1546,40 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("stops at a PATH entry the filesystem cannot enter instead of launching a helper", async () => {
-  const { directory, path } = await createArtifact();
-  await symlink(join(directory, "rafind2"), join(directory, "rafind2"));
-  const runOwned = vi.fn<typeof runOwnedCommand>();
-  const service = new ReverseEngineeringService({
-    runOwned,
-    environment: {
-      ...process.env,
-      RAFIND2_COMMAND: "rafind2",
-      PATH: directory,
-    },
-  });
-
-  try {
-    const searched = await service.inspectWithRafind2({
-      path,
-      operation: "magic",
-    });
-    expect(searched).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCapabilityUnavailableError",
-        message: expect.stringContaining("symlink loop"),
+it.skipIf(process.platform === "win32")(
+  "stops at a PATH entry the filesystem cannot enter instead of launching a helper",
+  async () => {
+    const { directory, path } = await createArtifact();
+    await symlink(join(directory, "rafind2"), join(directory, "rafind2"));
+    const runOwned = vi.fn<typeof runOwnedCommand>();
+    const service = new ReverseEngineeringService({
+      runOwned,
+      environment: {
+        ...process.env,
+        RAFIND2_COMMAND: "rafind2",
+        PATH: directory,
       },
     });
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+
+    try {
+      const searched = await service.inspectWithRafind2({
+        path,
+        operation: "magic",
+      });
+      expect(searched).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCapabilityUnavailableError",
+          message: expect.stringContaining("symlink loop"),
+        },
+      });
+      expect(runOwned).not.toHaveBeenCalled();
+    } finally {
+      await service.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 it("attaches a dependency probe's unconfirmed stop to the timeout it reports", async () => {
   const { directory, path } = await createArtifact();

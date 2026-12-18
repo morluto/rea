@@ -19,6 +19,10 @@ import {
   processInspectionFailure,
   processInspectionCancellationError,
 } from "../../providers/OwnedCommandCleanup.js";
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "../../providers/classifyProviderFailure.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   createReadStream,
@@ -2048,34 +2052,61 @@ export class ReverseEngineeringService {
       requestDeadlineAt,
     );
     if (dependency !== undefined) return err(dependency);
-    const preflightFailure = (
-      cause: unknown,
+    const preflightDialect = (
       field: "path" | "path_a" | "path_b",
       absolute: string,
-    ): AnalysisError => {
-      const code = commandFailureCode(cause);
-      if (preflightCancelled(signal, cause, code))
-        return cancelledBy(
+    ): ProviderFailureDialect => ({
+      providerId: profile.identity.id,
+      operation,
+      recognise: (cause, details) => {
+        const code = commandFailureCode(cause);
+        if (preflightCancelled(signal, cause, code))
+          return cancelledBy(
+            operation,
+            carriedReason(callerCancellationCause(signal, cause)),
+          );
+        if (code === "EACCES" || code === "EPERM")
+          return new AnalysisAccessDeniedError(operation, absolute, code, {
+            cause,
+          });
+        if (code === "ETIMEDOUT")
+          return new AnalysisTimeoutError(operation, timeoutMs, {
+            cause,
+            ...reverseCommandTimeoutGuidance(provider, timeoutMs),
+          });
+        if (
+          code !== "ENOENT" &&
+          code !== "ENOTDIR" &&
+          code !== "EINVAL" &&
+          code !== "ELOOP" &&
+          code !== "ENAMETOOLONG"
+        )
+          return undefined;
+        const targetReason =
+          code === "EINVAL"
+            ? "The selected target is not a regular file."
+            : code === "ELOOP"
+              ? "The selected target path contains a symbolic-link loop."
+              : code === "ENAMETOOLONG"
+                ? "The selected target path is too long."
+                : "The selected target was not found.";
+        return new AnalysisInputError(
           operation,
-          carriedReason(callerCancellationCause(signal, cause)),
+          {
+            cause,
+            userMessage: `${targetReason} Selected ${field}: ${absolute}. Check the path and choose a readable regular file before retrying.`,
+          },
+          [
+            {
+              path: [field],
+              reason: "invalid_value",
+              message: `${targetReason}${code === undefined ? "" : ` (host error ${code})`}`,
+            },
+          ],
         );
-      if (code === "EACCES" || code === "EPERM")
-        return new AnalysisAccessDeniedError(operation, absolute, code, {
-          cause,
-        });
-      if (code === "ETIMEDOUT")
-        return new AnalysisTimeoutError(operation, timeoutMs, {
-          cause,
-          ...reverseCommandTimeoutGuidance(provider, timeoutMs),
-        });
-      if (
-        code !== "ENOENT" &&
-        code !== "ENOTDIR" &&
-        code !== "EINVAL" &&
-        code !== "ELOOP" &&
-        code !== "ENAMETOOLONG"
-      ) {
-        if (cause instanceof AnalysisError) return cause;
+      },
+      unclassified: (cause) => {
+        const code = commandFailureCode(cause);
         return new ProviderAdapterError(profile.identity.id, operation, {
           cause,
           diagnostics: {
@@ -2083,30 +2114,9 @@ export class ReverseEngineeringService {
             ...(code === undefined ? {} : { system_code: code }),
           },
         });
-      }
-      const targetReason =
-        code === "EINVAL"
-          ? "The selected target is not a regular file."
-          : code === "ELOOP"
-            ? "The selected target path contains a symbolic-link loop."
-            : code === "ENAMETOOLONG"
-              ? "The selected target path is too long."
-              : "The selected target was not found.";
-      return new AnalysisInputError(
-        operation,
-        {
-          cause,
-          userMessage: `${targetReason} Selected ${field}: ${absolute}. Check the path and choose a readable regular file before retrying.`,
-        },
-        [
-          {
-            path: [field],
-            reason: "invalid_value",
-            message: `${targetReason}${code === undefined ? "" : ` (host error ${code})`}`,
-          },
-        ],
-      );
-    };
+      },
+      file: { path: absolute, description: "the selected target" },
+    });
     const absolutePath =
       path === undefined ? undefined : absoluteCallerPath(path);
     let digest: string | undefined;
@@ -2116,7 +2126,10 @@ export class ReverseEngineeringService {
       if (absolutePath !== undefined) digest = await hash(absolutePath);
     } catch (cause) {
       return err(
-        preflightFailure(cause, pathField ?? "path", absolutePath ?? command),
+        classifyProviderFailure(
+          cause,
+          preflightDialect(pathField ?? "path", absolutePath ?? command),
+        ),
       );
     }
     if (secondPath !== undefined) {
@@ -2125,7 +2138,12 @@ export class ReverseEngineeringService {
         secondDigest = await hash(secondAbsolute);
         secondDigestPath = secondAbsolute;
       } catch (cause) {
-        return err(preflightFailure(cause, "path_b", secondAbsolute));
+        return err(
+          classifyProviderFailure(
+            cause,
+            preflightDialect("path_b", secondAbsolute),
+          ),
+        );
       }
     }
     const identified = await this.#identifyProvider(

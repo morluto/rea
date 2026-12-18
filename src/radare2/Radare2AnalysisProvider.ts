@@ -31,6 +31,7 @@ import {
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
+import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import {
   analysisErrorWithCleanupDependencies,
   providerCleanupErrorFromFailures,
@@ -45,6 +46,7 @@ import {
 import { MAX_INSTRUCTION_SEARCH_MATCHES } from "../domain/native/nativeInstructionSearch.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { byteToHex } from "../kernel/byteToHex.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import { matchRegexValues } from "../process/RegexMatcher.js";
 import {
   execFileOutput,
@@ -394,6 +396,7 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
           | "unrecognized"
           | "unlaunchable";
         readonly reason?: string;
+        readonly version?: string;
       }
     | undefined;
   #versionProbe:
@@ -434,6 +437,7 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
               : satisfiesSessionFloor(version)
                 ? "supported"
                 : "unsupported",
+          ...(version === null ? {} : { version }),
         };
       })
       .catch((cause) => {
@@ -629,10 +633,97 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
   }
 
   async resolveAnalysisProfile(
-    _target: BinaryTarget,
-    _options?: AnalysisProfileResolutionOptions,
+    target: BinaryTarget,
+    options?: AnalysisProfileResolutionOptions,
   ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
-    return ok({ profile: null });
+    const support = this.inspectTargetSupport(target);
+    if (support.status === "unsupported")
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          RADARE2_ANALYSIS_PROVIDER_IDENTITY.id,
+          "open_binary",
+          support.reason ?? "This target is not admitted for radare2 analysis.",
+          { retry: "never" },
+        ),
+      );
+    const signal = options?.signal;
+    const resolved = await this.#ensureResolvedVersion(signal);
+    if (!resolved.ok) return resolved;
+    const identity = {
+      ...RADARE2_ANALYSIS_PROVIDER_IDENTITY,
+      version: resolved.value,
+    };
+    return ok({
+      profile: createAnalysisProfile(
+        identity,
+        target.kind === "executable"
+          ? {
+              target_sha256: target.sha256,
+              format: target.format,
+              architecture: target.architecture,
+            }
+          : { target_sha256: target.sha256, format: target.format },
+      ),
+    });
+  }
+
+  async #ensureResolvedVersion(
+    signal: AbortSignal | undefined,
+  ): Promise<Result<string, AnalysisError>> {
+    const skippable =
+      HOST_PLATFORM.platform !== "win32" &&
+      !(this.#environment.REA_R2_COMMAND ?? "radare2").includes("/");
+    for (;;) {
+      const resolution = await this.#availabilityExecutable();
+      if (!resolution.exhausted) this.#resolvedAvailability = resolution;
+      const cached = this.#resolvedAvailability;
+      const executable =
+        cached !== undefined && "executable" in cached
+          ? cached.executable
+          : undefined;
+      if (executable === undefined)
+        return err(
+          new AnalysisCapabilityUnavailableError(
+            RADARE2_ANALYSIS_PROVIDER_IDENTITY.id,
+            "open_binary",
+            `REA could not resolve ${this.#environment.REA_R2_COMMAND ?? "radare2"} on the search path; install radare2 or set REA_R2_COMMAND.`,
+          ),
+        );
+      const verdict = this.#versionSupport;
+      if (
+        skippable &&
+        verdict?.executable === executable &&
+        verdict.verdict === "unlaunchable"
+      ) {
+        this.#launches.unlaunchable.add(executable);
+        this.#launches.launchFailure = {
+          executable,
+          reason: verdict.reason ?? "spawn failed",
+        };
+        this.#versionSupport = undefined;
+        continue;
+      }
+      if (verdict?.executable === executable && verdict.verdict === "supported")
+        return ok(verdict.version ?? executable);
+      if (signal?.aborted) return err(cancelledBy("open_binary", signal));
+      this.#probeVersion(executable);
+      const probe = this.#versionProbe;
+      if (probe === undefined) continue;
+      if (signal !== undefined) {
+        const aborted = new Promise<void>((resolve) => {
+          const onAbort = (): void => resolve();
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort);
+          void probe.settled.then(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          });
+        });
+        await Promise.race([probe.settled, aborted]);
+      } else {
+        await probe.settled;
+      }
+    }
   }
 
   inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {
@@ -688,6 +779,19 @@ export class Radare2AnalysisProvider implements AnalysisProviderCandidate {
     return new Radare2AnalysisClient(target, this.#environment, this.#launches);
   }
 }
+
+const searchCursorMismatch = (
+  operation: AnalysisOperation,
+  details: {
+    readonly boundTo: readonly string[];
+    readonly remediation: string;
+  },
+): AnalysisInputError =>
+  new AnalysisInputError(operation, {
+    userMessage: `The continuation cursor does not match this search; it is bound to ${details.boundTo.join(", ")} and does not identify which of those differs.`,
+    remediationAction: details.remediation,
+    conformsToInputContract: true,
+  });
 
 const retainedSessionsCleanupFailure = (
   message: string,
@@ -759,6 +863,16 @@ class Radare2AnalysisClient implements AnalysisClient {
     };
   }
 
+  #searchCursorBinding(
+    operation: AnalysisOperation,
+    queryParts: readonly string[],
+  ): string {
+    const identity = [this.#target.sha256, operation, ...queryParts].join(
+      "\u0000",
+    );
+    return sha256Hex(identity);
+  }
+
   async #resolvedCommand(
     operation: AnalysisOperation,
   ): Promise<Result<string, AnalysisError>> {
@@ -783,7 +897,7 @@ class Radare2AnalysisClient implements AnalysisClient {
   async #ensureVersion(
     operation: AnalysisOperation,
     options: ExecutionOptions,
-  ): Promise<Result<string, AnalysisError>> {
+  ): Promise<Result<{ command: string; version: string }, AnalysisError>> {
     const bare = !(this.#environment.REA_R2_COMMAND ?? "radare2").includes("/");
     if (bare) this.#launches.unlaunchable.clear();
     for (;;) {
@@ -853,7 +967,7 @@ class Radare2AnalysisClient implements AnalysisClient {
             { retry: "never" },
           ),
         );
-      return ok(command);
+      return ok({ command, version });
     }
   }
 
@@ -937,7 +1051,7 @@ class Radare2AnalysisClient implements AnalysisClient {
       signal === undefined ? {} : { signal },
     );
     if (!supported.ok) return supported;
-    const command = supported.value;
+    const command = supported.value.command;
     if (this.#closed || this.#closing) return err(this.#clientRefusal());
     const retained = this.#manager;
     let manager =
@@ -3278,10 +3392,82 @@ class Radare2AnalysisClient implements AnalysisClient {
       typeof mask === "string" ? mask : undefined,
     );
     if (!grammar.ok) return err(grammar.error);
+    const start = parameters["start"];
+    const end = parameters["end"];
+    const startAddress =
+      start === undefined
+        ? undefined
+        : this.#addressSelector(operation, { address: start });
+    if (startAddress !== undefined && !startAddress.ok) return startAddress;
+    const endAddress =
+      end === undefined
+        ? undefined
+        : this.#addressSelector(operation, { address: end });
+    if (endAddress !== undefined && !endAddress.ok) return endAddress;
+    if (
+      startAddress !== undefined &&
+      endAddress !== undefined &&
+      parseHex(startAddress.value) > parseHex(endAddress.value)
+    )
+      return err(
+        new AnalysisInputError(operation, {
+          userMessage: "start must not exceed end.",
+        }),
+      );
+    const limit = parameters["limit"];
+    let budget = MAX_BYTE_SEARCH_MATCHES;
+    if (limit !== undefined) {
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1)
+        return err(
+          new AnalysisInputError(operation, {
+            userMessage: "limit must be a positive integer.",
+          }),
+        );
+      budget = limit;
+    }
+    const cursor = parameters["cursor"];
+    let resumeAfter: bigint | undefined;
+    if (cursor !== undefined) {
+      const mismatch = (): AnalysisInputError =>
+        searchCursorMismatch(operation, {
+          boundTo: ["target", "pattern", "mask", "bounds"],
+          remediation:
+            "Search the original target with the same pattern, mask and bounds, or start a new search without the cursor.",
+        });
+      if (typeof cursor !== "string") return err(mismatch());
+      const separator = cursor.indexOf(":");
+      if (separator <= 0) return err(mismatch());
+      const binding = this.#searchCursorBinding("search_bytes", [
+        pattern,
+        typeof mask === "string" ? mask : "",
+        startAddress?.value ?? "",
+        endAddress?.value ?? "",
+      ]);
+      if (cursor.slice(0, separator) !== binding) return err(mismatch());
+      const address = cursor.slice(separator + 1);
+      if (!HEX_ADDRESS.test(address)) return err(mismatch());
+      resumeAfter = parseHex(address);
+    }
     const needle = pattern.replace(/\s+/gu, "").replace(/\?\?/gu, "..");
     const patternLength = BigInt(needle.length / 2);
     const ranges = await this.#searchRanges(operation, options);
     if (!ranges.ok) return ranges;
+    if (resumeAfter !== undefined) {
+      const covering = ranges.value.some(
+        (range) =>
+          resumeAfter! >=
+            range.start - (patternLength - 1n > 0 ? patternLength - 1n : 0n) &&
+          resumeAfter! <= range.end,
+      );
+      if (!covering)
+        return err(
+          searchCursorMismatch(operation, {
+            boundTo: ["target", "pattern", "mask", "bounds"],
+            remediation:
+              "Search the original target with the same pattern, mask and bounds, or start a new search without the cursor.",
+          }),
+        );
+    }
     let scanRanges: readonly ScannedRange[] = ranges.value.map((range) => ({
       ...range,
       segment: range.name,
@@ -3311,6 +3497,20 @@ class Radare2AnalysisClient implements AnalysisClient {
     ) {
       return err(mapsOutput.error);
     }
+    if (startAddress !== undefined || endAddress !== undefined) {
+      const lower =
+        startAddress !== undefined ? parseHex(startAddress.value) : undefined;
+      const upper =
+        endAddress !== undefined ? parseHex(endAddress.value) + 1n : undefined;
+      scanRanges = scanRanges
+        .map((range) => ({
+          ...range,
+          start:
+            lower !== undefined && range.start < lower ? lower : range.start,
+          end: upper !== undefined && range.end > upper ? upper : range.end,
+        }))
+        .filter((range) => range.start < range.end);
+    }
     const found = new Map<bigint, string>();
     const mapped = scanRanges
       .filter((range) => range.mapped)
@@ -3322,7 +3522,11 @@ class Radare2AnalysisClient implements AnalysisClient {
     let oversized = false;
     let stray: { readonly first: bigint; count: number } | undefined;
     scan: for (const piece of mapped) {
-      let from = piece.start;
+      let from =
+        resumeAfter !== undefined && resumeAfter > piece.start
+          ? resumeAfter
+          : piece.start;
+      if (from >= piece.end) continue;
       for (;;) {
         const hitsOutput = await this.#run(
           operation,
@@ -3350,6 +3554,9 @@ class Radare2AnalysisClient implements AnalysisClient {
         }
         if (found.size > MAX_BYTE_SEARCH_MATCHES) {
           oversized = true;
+          break scan;
+        }
+        if (found.size > budget) {
           break scan;
         }
         if (addresses.value.length < MAX_BYTE_SEARCH_MATCHES + 1) break;
@@ -3419,7 +3626,7 @@ class Radare2AnalysisClient implements AnalysisClient {
         ),
       );
     const parsed = this.#project(operation, () => {
-      if (oversized)
+      if (oversized && found.size > MAX_BYTE_SEARCH_MATCHES)
         throw new TypeError(
           `byte search returned more than ${String(MAX_BYTE_SEARCH_MATCHES)} matches; narrow the pattern`,
         );
@@ -3431,6 +3638,18 @@ class Radare2AnalysisClient implements AnalysisClient {
           file_offset: null,
           procedure: null,
         }));
+      const truncated = matches.length > budget;
+      const page = truncated ? matches.slice(0, budget) : matches;
+      const resumeCandidate =
+        truncated && matches[budget] !== undefined
+          ? parseHex(matches[budget]!.address)
+          : undefined;
+      const binding = this.#searchCursorBinding("search_bytes", [
+        pattern,
+        typeof mask === "string" ? mask : "",
+        startAddress?.value ?? "",
+        endAddress?.value ?? "",
+      ]);
       const blocks = mapped.map((range) => ({
         segment: range.segment,
         start: hex(range.start),
@@ -3452,7 +3671,7 @@ class Radare2AnalysisClient implements AnalysisClient {
         reached = span.end;
       }
       return {
-        matches,
+        matches: page,
         searched: {
           blocks,
           bytes: covered,
@@ -3460,8 +3679,11 @@ class Radare2AnalysisClient implements AnalysisClient {
           skipped_not_loaded: [],
           skipped_overlays: [],
         },
-        complete: true,
-        next_cursor: null,
+        complete: !truncated,
+        next_cursor:
+          truncated && resumeCandidate !== undefined
+            ? `${binding}:${hex(resumeCandidate)}`
+            : null,
       };
     });
     return this.#execution(parsed, [
@@ -3699,19 +3921,37 @@ class Radare2AnalysisClient implements AnalysisClient {
         : caseSensitive
           ? providerMnemonic === mnemonic
           : providerMnemonic.toLowerCase() === foldedMnemonic;
+    const limit = parameters["limit"];
+    const startParameter = parameters["start"];
+    const endParameter = parameters["end"];
     const cursor = parameters["cursor"];
     let resumeAfter: bigint | undefined;
     if (cursor !== undefined) {
-      if (typeof cursor !== "string" || !HEX_ADDRESS.test(cursor))
-        return err(
-          new AnalysisInputError(operation, {
-            userMessage:
-              "cursor must be a next_cursor address of the form 0x… that the same query and scope returned.",
-          }),
-        );
-      resumeAfter = parseHex(cursor);
+      const mismatch = (): AnalysisInputError =>
+        searchCursorMismatch(operation, {
+          boundTo: ["target", "query", "scope"],
+          remediation:
+            "Repeat the original search on the original target with the same mnemonic, mode, case sensitivity, procedure or start/end bounds and limit, or start a new search without the cursor.",
+        });
+      if (typeof cursor !== "string") return err(mismatch());
+      const separator = cursor.indexOf(":");
+      if (separator <= 0) return err(mismatch());
+      const binding = this.#searchCursorBinding("search_instructions", [
+        mnemonic,
+        mode,
+        caseSensitive ? "1" : "0",
+        parameters["procedure"] === undefined
+          ? ""
+          : String(parameters["procedure"]),
+        startParameter === undefined ? "" : String(startParameter),
+        endParameter === undefined ? "" : String(endParameter),
+        limit === undefined ? "" : String(limit),
+      ]);
+      if (cursor.slice(0, separator) !== binding) return err(mismatch());
+      const address = cursor.slice(separator + 1);
+      if (!HEX_ADDRESS.test(address)) return err(mismatch());
+      resumeAfter = parseHex(address);
     }
-    const limit = parameters["limit"];
     let budget = MAX_INSTRUCTION_SEARCH_MATCHES;
     if (limit !== undefined) {
       if (
@@ -3727,8 +3967,6 @@ class Radare2AnalysisClient implements AnalysisClient {
         );
       budget = limit;
     }
-    const startParameter = parameters["start"];
-    const endParameter = parameters["end"];
     let windowStart: bigint | undefined;
     let windowEnd: bigint | undefined;
     if (startParameter !== undefined || endParameter !== undefined) {
@@ -3976,7 +4214,17 @@ class Radare2AnalysisClient implements AnalysisClient {
         complete: !truncated,
         next_cursor:
           truncated && resumeCandidate !== undefined
-            ? hex(resumeCandidate[0])
+            ? `${this.#searchCursorBinding("search_instructions", [
+                mnemonic,
+                mode,
+                caseSensitive ? "1" : "0",
+                parameters["procedure"] === undefined
+                  ? ""
+                  : String(parameters["procedure"]),
+                startParameter === undefined ? "" : String(startParameter),
+                endParameter === undefined ? "" : String(endParameter),
+                limit === undefined ? "" : String(limit),
+              ])}:${hex(resumeCandidate[0])}`
             : null,
       }),
       [

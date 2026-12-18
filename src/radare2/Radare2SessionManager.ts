@@ -287,6 +287,7 @@ interface Radare2SessionManagerOptions {
 export class Radare2SessionManager {
   readonly #sessions = new Map<string, Radare2Session>();
   readonly #pendingStagedDirectories = new Set<string>();
+  readonly #unsettledCopies = new Set<Promise<unknown>>();
   readonly #activeRetirements = new Set<Promise<StopOutcome>>();
   readonly #retiring = new Map<string, Promise<StopOutcome>>();
   readonly #closedStagedDirectories = new Map<string, string[]>();
@@ -1759,6 +1760,11 @@ export class Radare2SessionManager {
       );
       if (raced === "cancelled") {
         this.#pendingStagedDirectories.add(directory);
+        this.#unsettledCopies.add(
+          copy.finally(() => {
+            this.#unsettledCopies.delete(copy);
+          }),
+        );
         return err(cancelledBy(operation, signal));
       }
       if (raced === "failed") throw copyCause;
@@ -1834,6 +1840,8 @@ export class Radare2SessionManager {
   }
 
   async #pruneStagedDirectories(): Promise<AnalysisError | undefined> {
+    await Promise.allSettled(this.#unsettledCopies);
+    this.#unsettledCopies.clear();
     let failure: AnalysisError | undefined;
     for (const directory of [...this.#pendingStagedDirectories]) {
       try {

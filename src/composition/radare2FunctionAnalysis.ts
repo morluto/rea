@@ -59,12 +59,22 @@ const parseJson = (text: string): ParsedView => {
   }
 };
 
+const commandErrorLogs = (result: Radare2CommandResult): readonly string[] =>
+  result.command_logs
+    .filter((log) => log.type.toUpperCase() === "ERROR")
+    .map((log) => log.message);
+
 const viewFailure = (
   name: ViewName,
   result: Radare2CommandResult,
 ): string | null => {
-  if (result.command_error)
-    return `${name}: radare2 reported an error (${result.command_logs.map((log) => log.message).join("; ") || result.command}).`;
+  const errors = commandErrorLogs(result);
+  if (result.command_error || errors.length > 0)
+    return `${name}: radare2 reported an error (${
+      [...errors, ...(result.command_error ? [result.command] : [])].join(
+        "; ",
+      ) || result.command
+    }).`;
   if (result.completion_status !== "complete")
     return `${name}: the reply did not complete (output or frame limit reached).`;
   return null;
@@ -133,12 +143,17 @@ const gather = async (
     results[key] = executed.value.result;
     if (key === "analysis") {
       const setup = executed.value.result;
-      if (setup.command_error || setup.completion_status !== "complete") {
+      const errors = commandErrorLogs(setup);
+      if (
+        setup.command_error ||
+        errors.length > 0 ||
+        setup.completion_status !== "complete"
+      ) {
         const logs = setup.command_logs.map((log) => log.message).join("; ");
         const partial = partialAnalysis(request, results);
         const failure = new AnalysisOutputError(
           OPERATION,
-          setup.command_error
+          setup.command_error || errors.length > 0
             ? `analysis (aaa) failed: ${logs || "radare2 reported an error"}.`
             : "analysis (aaa) did not complete (output or frame limit reached); the dossier views would describe an unanalyzed database.",
           ...(partial === undefined
