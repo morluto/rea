@@ -18,7 +18,8 @@ it("checks covered text elements without rescanning the covered list", () => {
     for (let index = 0; index < some.mock.calls.length; index += 1) {
       const receiver = some.mock.instances[index] as unknown[] | undefined;
       const first = receiver?.[0] as
-        { element?: unknown; key?: unknown } | undefined;
+        | { element?: unknown; key?: unknown }
+        | undefined;
       if (
         receiver !== undefined &&
         first !== undefined &&

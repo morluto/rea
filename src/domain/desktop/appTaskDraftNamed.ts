@@ -465,8 +465,7 @@ const attributeTexts = (
   change: DesktopStateDifference,
 ) => {
   const { file, ends, tree, limit } = collected.context;
-  const covered: { element: string; key: string }[] = [];
-  const coveredElements = new Set<string>();
+  const covered = new Map<string, readonly string[]>();
   for (const { owner, key } of textAttributes(
     change,
     ends,
@@ -486,9 +485,8 @@ const attributeTexts = (
             key,
           )
         : undefined;
-    if (found !== undefined && !coveredElements.has(found.element)) {
-      coveredElements.add(found.element);
-      covered.push({ element: found.element, key });
+    if (found !== undefined && !covered.has(found.element)) {
+      covered.set(found.element, [key]);
       take(collected, "elements", [found.check]);
     }
   }
