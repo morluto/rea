@@ -423,7 +423,8 @@ def fields(text):
 def checked_catalog(root, language, template, strict=False):
     """Reject malformed catalogs and report missing or fuzzy messages independently."""
     path = root / "website/locales" / language["code"] / "messages.po"
-    catalog = polib.pofile(path, encoding="utf-8", check_for_duplicates=True)
+    catalog = polib.pofile(path, encoding="utf-8")
+    seen = set()
     if catalog.metadata.get("Language") != language["code"]:
         raise ValueError(f"{path}: wrong Language header")
     messages, missing = {}, []
@@ -432,6 +433,9 @@ def checked_catalog(root, language, template, strict=False):
         if entry.obsolete:
             continue
         key = entry.msgctxt, entry.msgid
+        if key in seen:
+            raise ValueError(f"{path}: Duplicate active message: {key!r}")
+        seen.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
         if entry.msgid_plural or entry.msgstr_plural:
@@ -451,7 +455,7 @@ def checked_catalog(root, language, template, strict=False):
             except ValueError as error:
                 raise ValueError(f"{path}: {entry.msgctxt}: invalid inline markup in {entry.msgid[:100]!r}: {error}") from error
         messages[key] = entry.msgstr.strip()
-    missing.extend(key for key in source if key not in messages and key not in missing)
+    missing.extend(key for key in source if key not in seen)
     if strict and missing:
         raise ValueError(f"{path}: {len(missing)} untranslated/fuzzy messages; first: {missing[0][1][:100]}")
     return messages, missing
