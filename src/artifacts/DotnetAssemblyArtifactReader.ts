@@ -25,6 +25,7 @@ import {
   artifactFormatFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
+  truncatedArtifact,
   unsupportedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -145,6 +146,8 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
         this.format,
         "The file is not a managed PE image with a CLI header",
       );
+    if (located.state === "malformed" && located.truncation !== undefined)
+      throw truncatedArtifact(this.format, located.reason, located.truncation);
     if (located.state === "malformed")
       throw malformedArtifact(this.format, located.reason, {
         field: "cli-header",

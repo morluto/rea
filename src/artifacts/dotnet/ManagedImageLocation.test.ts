@@ -76,16 +76,38 @@ it("rejects a Resources directory past the end of the file", async () => {
   });
 });
 
-it("rejects a CLI header that declares or holds fewer than 72 bytes", async () => {
+it("rejects a CLI header that declares fewer than 72 bytes", async () => {
   const short = buildManagedPeFixture();
   short.writeUInt32LE(48, cliHeader(short));
   expect(await locate(short)).toEqual({
     state: "malformed",
     reason: "The CLI header is truncated",
   });
+});
+
+it("reports a file cut inside the CLI header as truncated with its extent", async () => {
   const bytes = buildManagedPeFixture();
-  const cut = bytes.subarray(0, cliHeader(bytes) + 40);
-  expect(await locate(cut)).toMatchObject({ state: "malformed" });
+  const cli = cliHeader(bytes);
+  expect(await locate(bytes.subarray(0, cli + 8))).toEqual({
+    state: "malformed",
+    reason: "The CLI header is truncated",
+    truncation: {
+      offset: cli,
+      field: "cli-header",
+      availableBytes: 8,
+      requiredBytes: 72,
+    },
+  });
+  expect(await locate(bytes.subarray(0, cli + 40))).toEqual({
+    state: "malformed",
+    reason: "The CLI header is truncated",
+    truncation: {
+      offset: cli,
+      field: "cli-header",
+      availableBytes: 40,
+      requiredBytes: 72,
+    },
+  });
 });
 
 it("requires the header's whole declared size inside the file", async () => {
@@ -98,5 +120,11 @@ it("requires the header's whole declared size inside the file", async () => {
   expect(await locate(bytes.subarray(0, cli + 80))).toEqual({
     state: "malformed",
     reason: "The CLI header is truncated",
+    truncation: {
+      offset: cli,
+      field: "cli-header",
+      availableBytes: 80,
+      requiredBytes: 96,
+    },
   });
 });

@@ -262,3 +262,20 @@ it("reads the directories classification located for the same file", async () =>
     await source.handle.close();
   }
 });
+
+it("reports a file cut inside the CLI header as truncated", async () => {
+  const bytes = buildManagedPeFixture();
+  const cli = cliHeader(bytes);
+  const result = await inspect(bytes.subarray(0, cli + 40));
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "dotnet-assembly",
+      offset: cli,
+      field: "cli-header",
+      extent: { availableBytes: 40, requiredBytes: 72 },
+    },
+  });
+});

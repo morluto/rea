@@ -27,7 +27,16 @@ export interface ManagedImageLocation {
 export type ManagedImageLocationResult =
   | { readonly state: "located"; readonly location: ManagedImageLocation }
   | { readonly state: "absent" }
-  | { readonly state: "malformed"; readonly reason: string };
+  | {
+      readonly state: "malformed";
+      readonly reason: string;
+      readonly truncation?: {
+        readonly offset: number;
+        readonly field: "cli-header";
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    };
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
 
@@ -78,14 +87,25 @@ export const locateManagedImage = async (
   const cli = readManagedCliHeaderPrefix(
     await read(cliOffset, MANAGED_CLI_HEADER_RESOURCES_PREFIX_BYTES),
   );
+  const truncated = (requiredBytes: number) => ({
+    state: "malformed" as const,
+    reason: "The CLI header is truncated",
+    truncation: {
+      offset: cliOffset,
+      field: "cli-header" as const,
+      availableBytes: Math.max(0, fileSize - cliOffset),
+      requiredBytes,
+    },
+  });
+  if (!cli.ok) return truncated(CLI_HEADER_BYTES);
   if (
-    !cli.ok ||
-    cli.value.resources === undefined ||
     cli.value.headerSize < CLI_HEADER_BYTES ||
-    cli.value.headerSize > cliDirectory.size ||
-    cliOffset + cli.value.headerSize > fileSize
+    cli.value.headerSize > cliDirectory.size
   )
     return { state: "malformed", reason: "The CLI header is truncated" };
+  if (cliOffset + cli.value.headerSize > fileSize)
+    return truncated(cli.value.headerSize);
+  if (cli.value.resources === undefined) return truncated(cli.value.headerSize);
   const metadataOffset = mapped(
     cli.value.metadata.rva,
     cli.value.metadata.size,
