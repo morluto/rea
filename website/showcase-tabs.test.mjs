@@ -284,13 +284,22 @@ await test("reasoning captions align with the reading edge in narrow home pages"
       const page = await openShowcase(browser, route);
       t.after(() => page.close());
       await page.setViewportSize({ width: 390, height: 900 });
-      assert.equal(
-        await page
-          .locator(".expert-caption")
-          .first()
-          .evaluate((element) => getComputedStyle(element).textAlign),
-        align,
-      );
+      const gaps = await page
+        .locator(".expert-caption:visible")
+        .first()
+        .evaluate((element) => {
+          element.textContent = "Caption";
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const text = range.getBoundingClientRect();
+          const caption = element.getBoundingClientRect();
+          return {
+            left: text.left - caption.left,
+            right: caption.right - text.right,
+          };
+        });
+      assert.ok(Math.abs(gaps[align]) < 1);
+      assert.ok(gaps[align === "left" ? "right" : "left"] > 10);
     });
   }
 });
