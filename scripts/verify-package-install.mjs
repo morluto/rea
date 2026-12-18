@@ -59,7 +59,6 @@ export async function verifyPackageInstall({
       throw new Error(
         `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
       );
-    await verifyInstalledPackageCanRepack(commands, prefix, environment);
   };
   const verifyWithoutOptionalPty = async () => {
     const noOptionalPrefix = join(workspace, "prefix-no-optional");
@@ -99,11 +98,25 @@ export async function verifyPackageInstall({
         `packaged CLI did not degrade without the optional PTY binary: ${JSON.stringify(noOptionalCapability)}`,
       );
   };
-  await runSettledConcurrent(
-    [verifyInstalledPackage, verifyWithoutOptionalPty],
-    2,
-    (verify) => verify(),
-  );
+  const repack = () =>
+    verifyInstalledPackageCanRepack(commands, prefix, environment);
+  if (process.platform === "linux") {
+    await runSettledConcurrent(
+      [
+        async () => {
+          await verifyInstalledPackage();
+          await repack();
+        },
+        verifyWithoutOptionalPty,
+      ],
+      2,
+      (verify) => verify(),
+    );
+  } else {
+    await verifyInstalledPackage();
+    await verifyWithoutOptionalPty();
+    await repack();
+  }
   return { cli, packageRunnerCli };
 }
 
