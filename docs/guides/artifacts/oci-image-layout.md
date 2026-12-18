@@ -19,10 +19,14 @@ Evidence subject to the transport limit.
 
 If the complete report exceeds the budget, a summary can be returned when it
 fits and can be retained. It includes layout identity, coverage, and counts
-of indexes, images, blobs, findings and limitations. Follow `delivery.next`
-to page the complete report. If the summary is withheld, the CLI prints the
-delivery facts and MCP returns `resource_constraint` with the paging call at
-`details.reported_limits.agent_budget.next`.
+of indexes, images, blobs, findings and limitations. If the summary is withheld,
+the CLI prints the delivery facts and MCP returns `resource_constraint` with
+the paging call at `details.reported_limits.agent_budget.next`.
+
+Follow `delivery.next` when present to page the retained report. If the CLI
+returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
+rerun and save the report, or `delivery.rerun.complete` to rerun and print it
+inline.
 
 For explicit CLI summary delivery, combine `--detail summary` with
 `--evidence_output` to save the complete report as a bundle. Read it later
