@@ -7,6 +7,7 @@ import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognit
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { parseBinaryTarget } from "../../application/BinaryTargetResolver.js";
 import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
 import {
@@ -55,9 +56,35 @@ describe("GPU asset recognition", () => {
       "dds",
     );
   });
+
+  it("claims a magic-only GLB header and resolves the file as GLB", async () => {
+    const bytes = Buffer.from("glTF", "latin1");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format: "glb",
+    });
+    const path = await write("magic-only.bin", bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "glb" },
+    });
+  });
 });
 
 describe("GPU asset header truncation", () => {
+  it("reports a magic-only GLB header as truncated", async () => {
+    await expect(
+      read("glb", Buffer.from("glTF", "latin1")),
+    ).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "glb",
+        offset: 0,
+        extent: { availableBytes: 4, requiredBytes: 12 },
+      },
+    });
+  });
+
   it.each([
     ["dds", 127, 128, 4, ddsBc7Fixture(0)],
     ["dds", 147, 148, 128, ddsBc7Fixture(0)],
