@@ -1028,6 +1028,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing local target: https://rea.tools/app.js/?v=2",
             ])
 
+    def test_text_fragments_keep_element_and_file_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a href="guide.html#:~:text=hello">Text</a>'
+                '<a href="guide.html#intro:~:text=hello">Intro</a>'
+                '<a href="guide.html#gone:~:text=hello">Gone</a>'
+                '<a href="guide.html#literal%3A~%3Atext=hello">Literal</a>'
+                '<a href="missing.html#:~:text=hello">Missing</a>'
+            )
+            (site / "guide.html").write_text('<p id="intro">hello</p><p id="literal:~:text=hello">Literal</p>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e or "missing local target" in e], [
+                "index.html: missing HTML fragment: guide.html#gone:~:text=hello",
+                "index.html: missing local target: missing.html#:~:text=hello",
+            ])
+
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()

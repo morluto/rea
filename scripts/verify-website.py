@@ -388,12 +388,10 @@ def check_site(site):
                 continue
             if not target.is_file():
                 errors.append(f"{label}: missing local target: {reference}")
-            elif (
-                target in pages
-                and url.fragment
-                and unquote(url.fragment) not in pages[target].ids
-            ):
-                errors.append(f"{label}: missing HTML fragment: {reference}")
+            elif target in pages:
+                anchor = url.fragment.partition(":~:")[0]
+                if anchor and unquote(anchor) not in pages[target].ids:
+                    errors.append(f"{label}: missing HTML fragment: {reference}")
 
     for path in sorted(site.rglob("*.svg")):
         try:
