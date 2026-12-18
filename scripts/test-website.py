@@ -485,6 +485,39 @@ class WebsiteSearchChecks(unittest.TestCase):
                 errors = VERIFY.check_search_metadata(site, {})[1]
                 self.assertTrue(any("rea-social-card.png" in e for e in errors))
 
+    def test_sitemap_and_verifier_use_active_head_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            guide = site / "guide.html"
+            draft = site / "draft.html"
+            path_data = {
+                guide: '<template><template><title>Sample</title></template>'
+                       '<meta name="robots" content="noindex"><link rel="canonical" href="/sample">'
+                       '</template><title>Guide &amp; Help</title>'
+                       '<link rel="canonical" href="https://rea.tools/guide.html">',
+                draft: '<title>Using <template> &amp; examples</title>'
+                       '<meta name="robots" content="noindex">',
+            }
+            pages = {}
+            for path, head in path_data.items():
+                source = f'<html lang="en"><head>{head}</head><body><h1>Page</h1></body></html>'
+                path.write_text(source)
+                parser = VERIFY.HtmlReferences()
+                parser.feed(source)
+                pages[path] = parser
+            self.assertEqual(pages[guide].titles, ["Guide & Help"])
+            self.assertEqual(pages[guide].canonicals, ["https://rea.tools/guide.html"])
+            self.assertEqual(pages[draft].titles, ["Using <template> & examples"])
+            self.assertTrue(pages[draft].noindex)
+
+            PREPARE.prepare_sitemap(site)
+            sitemap = ET.parse(site / "sitemap.xml")
+            urls = {node.text for node in sitemap.findall(".//{*}loc")}
+            indexable, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertEqual(indexable, 1)
+            self.assertEqual(urls, {"https://rea.tools/guide.html"})
+            self.assertFalse(any("sitemap.xml:" in error for error in errors))
+
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -863,19 +896,6 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             page.write_text(updated.replace('    <!-- website:header:end -->', '', 1))
             with self.assertRaisesRegex(ValueError, "needs one header region"):
                 WEBSITE.sync_pages(root)
-
-    def test_template_metadata_cannot_hide_a_published_page(self):
-        with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
-            page = site / "guide.html"
-            page.write_text('<html><head><template><template><title>Sample</title></template>'
-                            '<meta name="robots" content="noindex"></template><title>Guide</title>'
-                            '</head><body>Guide</body></html>')
-            (_, _, metadata), = WEBSITE.indexable_pages(site)
-            self.assertEqual(metadata.titles, ["Guide"])
-            page.write_text('<html><head><template></template><meta name="robots" content="noindex">'
-                            '</head><body>Draft</body></html>')
-            self.assertEqual(list(WEBSITE.indexable_pages(site)), [])
 
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
@@ -1802,7 +1822,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 page = VERIFY.HtmlReferences()
                 page.feed(source)
                 self.assertFalse(page.translation_fallback)
-                self.assertFalse(page.noindex())
+                self.assertFalse(page.noindex)
                 pages[path] = page
             PREPARE.prepare_sitemap(site)
             self.assertEqual(VERIFY.check_search_metadata(site, pages), (2, []))
@@ -1972,7 +1992,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             fallback = VERIFY.HtmlReferences()
             fallback.feed((site / "zh-CN/faq/index.html").read_text())
             self.assertTrue(fallback.translation_fallback)
-            self.assertTrue(fallback.noindex())
+            self.assertTrue(fallback.noindex)
             self.assertEqual(fallback.lang, "en")
             self.assertNotIn("https://rea.tools/zh-CN/faq/", (site / "sitemap.xml").read_text())
             self.assertNotIn('hreflang="zh-CN"', (site / "faq/index.html").read_text())
@@ -2326,7 +2346,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     if code != "en" and not parser.translation_fallback:
                         self.assertEqual(parser.direction, language["dir"])
                     if parser.translation_fallback:
-                        self.assertTrue(parser.noindex())
+                        self.assertTrue(parser.noindex)
                         self.assertNotIn(code, parser.alternates)
                     else:
                         self.assertEqual(parser.alternates[code], WEBSITE.page_url(site, path))

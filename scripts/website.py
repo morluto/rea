@@ -3,7 +3,7 @@
 import argparse
 from datetime import date
 from functools import partial
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -243,7 +243,9 @@ def link_relations(attributes):
 
 
 class HeadTitleParser(HTMLParser):
-    """Track head scope and collect title text for authored pages."""
+    """Track active head scope and collect title text for authored pages."""
+
+    CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "title")
 
     def __init__(self):
         super().__init__()
@@ -264,6 +266,11 @@ class HeadTitleParser(HTMLParser):
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
+        if self.in_head:
+            self.handle_head_tag(tag, attrs)
+
+    def handle_head_tag(self, tag, attrs):
+        pass
 
     def handle_endtag(self, tag):
         if self.template_depth:
@@ -281,7 +288,12 @@ class HeadTitleParser(HTMLParser):
 
     def handle_data(self, data):
         if self.in_title:
+            data = unescape(data)
             self.titles[-1] += data
+        self.handle_page_text(data)
+
+    def handle_page_text(self, data):
+        pass
 
     def head_end_offset(self, source):
         """Locate the first explicit head end tag in the same source."""
@@ -316,23 +328,27 @@ class PageMetadata(HeadTitleParser):
 
     def __init__(self):
         super().__init__()
-        self.descriptions = []
+        self.meta = {}
+        self.properties = {}
         self.noindex = False
 
-    def handle_starttag(self, tag, attrs):
-        super().handle_starttag(tag, attrs)
-        if self.template_depth or not self.in_head:
+    @property
+    def descriptions(self):
+        return self.meta.get("description", [])
+
+    def handle_head_tag(self, tag, attrs):
+        if tag != "meta":
             return
-        if tag == "meta":
-            attributes = dict(attrs)
-            name, _ = head_meta_keys(attributes)
-            content = attributes.get("content") or ""
-            if name == "description":
-                self.descriptions.append(content)
-            if name in ("robots", "googlebot"):
-                self.noindex |= bool(
-                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
-                )
+        attributes = dict(attrs)
+        name, property_key = head_meta_keys(attributes)
+        content = attributes.get("content") or ""
+        for key, collection in ((name, self.meta), (property_key, self.properties)):
+            if key:
+                collection.setdefault(key, []).append(content)
+        if name in ("robots", "googlebot"):
+            self.noindex |= bool(
+                set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
+            )
 
 
 def page_route(site, path):

@@ -14,7 +14,7 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, head_meta_keys, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, reference_attributes, split_reference
 
@@ -141,7 +141,7 @@ def check_repository_links(root):
     return errors
 
 
-class HtmlReferences(HeadTitleParser):
+class HtmlReferences(PageMetadata):
     """Collect document IDs and references without fetching external URLs."""
 
     def __init__(self):
@@ -151,8 +151,6 @@ class HtmlReferences(HeadTitleParser):
         self.svg_scopes = []
         self.references = []
         self.duplicate_ids = []
-        self.meta = {}
-        self.properties = {}
         self.canonicals = []
         self.lang = None
         self.direction = None
@@ -181,22 +179,6 @@ class HtmlReferences(HeadTitleParser):
             self.empty_sources.append(tag)
             del attributes["src"]
         super().handle_starttag(tag, attrs)
-        if self.in_head:
-            relations = link_relations(attributes) if tag == "link" else []
-            if "alternate" in relations and attributes.get("hreflang"):
-                language = attributes["hreflang"]
-                if language in self.alternates:
-                    self.duplicate_ids.append("hreflang:" + language)
-                self.alternates[language] = attributes.get("href") or ""
-            if "canonical" in relations:
-                self.canonicals.append(attributes.get("href") or "")
-            if tag == "meta":
-                name, property_key = head_meta_keys(attributes)
-                for key, collection in ((name, self.meta), (property_key, self.properties)):
-                    if key:
-                        collection.setdefault(key, []).append(
-                            attributes.get("content") or ""
-                        )
         if tag == "a" and not inside_svg and attributes.get("name"):
             self.named_anchors.add(attributes["name"])
         identifier = attributes.get("id")
@@ -211,21 +193,27 @@ class HtmlReferences(HeadTitleParser):
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
 
+    def handle_head_tag(self, tag, attrs):
+        super().handle_head_tag(tag, attrs)
+        if tag != "link":
+            return
+        attributes = dict(attrs)
+        relations = link_relations(attributes)
+        if "alternate" in relations and attributes.get("hreflang"):
+            language = attributes["hreflang"]
+            if language in self.alternates:
+                self.duplicate_ids.append("hreflang:" + language)
+            self.alternates[language] = attributes.get("href") or ""
+        if "canonical" in relations:
+            self.canonicals.append(attributes.get("href") or "")
+
     def handle_endtag(self, tag):
         if self.svg_scopes and self.svg_scopes[-1] == tag:
             self.svg_scopes.pop()
         super().handle_endtag(tag)
 
-    def handle_data(self, data):
+    def handle_page_text(self, data):
         self.text.append(data)
-        super().handle_data(data)
-
-    def noindex(self):
-        """Recognize directives that exclude this page from Google's index."""
-        directives = ",".join(
-            self.meta.get("robots", []) + self.meta.get("googlebot", [])
-        ).lower()
-        return bool(set(re.split(r"[\s,]+", directives)) & {"noindex", "none"})
 
 
 def check_search_metadata(site, pages, unreadable=()):
@@ -244,7 +232,7 @@ def check_search_metadata(site, pages, unreadable=()):
         first = path.relative_to(site).parts[0]
         expected_language = first if is_language_code(first) else "en"
         if page.translation_fallback:
-            if page.lang != "en" or not page.noindex():
+            if page.lang != "en" or not page.noindex:
                 errors.append(f"{label}: English translation fallback needs lang=en and noindex")
         elif page.lang != expected_language:
             errors.append(f"{label}: needs lang={expected_language} and exactly one h1")
@@ -252,11 +240,11 @@ def check_search_metadata(site, pages, unreadable=()):
             errors.append(f"{label}: needs exactly one h1")
         if expected_language in ("ar", "fa") and not page.translation_fallback and page.direction != "rtl":
             errors.append(f"{label}: needs dir=rtl")
-        if label in NOTES_FIXTURES and not page.noindex():
+        if label in NOTES_FIXTURES and not page.noindex:
             errors.append(
                 f"{label}: example application must have a head noindex directive"
             )
-        if page.noindex():
+        if page.noindex:
             continue
         url = page_url(site, path)
         indexable.add(url)
@@ -327,7 +315,7 @@ def check_search_metadata(site, pages, unreadable=()):
                 if target_path in unreadable:
                     continue
                 other = pages.get(target_path)
-                if other is None or other.noindex() or other.alternates != page.alternates:
+                if other is None or other.noindex or other.alternates != page.alternates:
                     errors.append(f"{label}: nonreciprocal or nonindexable hreflang: {target}")
                 elif language != "x-default" and other.lang != language:
                     errors.append(f"{label}: hreflang={language} points to lang={other.lang}")
