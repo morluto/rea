@@ -563,6 +563,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertNotIn("open", menus[0].attrs)
         self.assertIn("data-home-nav", menus[0].attrs)
 
+    def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"original" * 30)
+            PREPARE.prepare_notes_example(site)
+            path = site / "examples/notes-example.zip"
+            with ZipFile(path) as archive:
+                member = archive.getinfo("notes-example/package.json")
+                offset = member.header_offset + 30 + len(member.filename.encode()) + len(member.extra)
+            payload = bytearray(path.read_bytes())
+            payload[offset] |= 0b110
+            path.write_bytes(payload)
+            (source / "main.js").unlink()
+            errors = VERIFY.check_example_archive(site)
+            self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
+            self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
+
     def test_archive_check_reports_missing_and_stale_sources_together(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -747,6 +769,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     WEBSITE.main()
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
+
+    def test_publisher_check_distinguishes_steps_from_run_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            publisher = workflows / "website-pages.yml"
+            publisher.write_text("jobs:\n  publish:\n    steps:\n      - uses: actions/deploy-pages@v4\n")
+            other = workflows / "examples.yaml"
+            other.write_text("jobs:\n  show:\n    steps:\n      - run: |\n          uses: actions/deploy-pages@v4\n")
+            self.assertEqual(VERIFY.check_publisher(root), [])
+            other.write_text('jobs: {ship: {steps: [{"uses": "actions/deploy-pages@v4"}]}}')
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+            other.write_text("jobs: [")
+            self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
     def test_sync_reuses_templates_and_reloads_edits_on_the_next_pass(self):
         with tempfile.TemporaryDirectory() as directory:
