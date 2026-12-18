@@ -471,6 +471,8 @@ def fields(text):
             if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", name) or specification or conversion:
                 raise ValueError(f"Unsupported translation placeholder: {name}")
             result.append(name)
+    if ":" in text and Counter(result) != Counter(PLACEHOLDER.findall(text)):
+        raise ValueError(f"Unsupported translation placeholder syntax: {text[:100]}")
     return Counter(result)
 
 

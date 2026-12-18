@@ -1477,6 +1477,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 entry = catalog.find(label, msgctxt="page:index.html")
                 self.assertEqual(entry.occurrences, [("website/public/index.html", line)])
 
+    def test_catalog_rejects_empty_format_specs_that_leave_raw_placeholders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            entry = polib.POEntry(msgctxt="runtime", msgid="Results ({count})", msgstr="Total ({count:})")
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            catalog.append(entry)
+            catalog.save(path)
+            with self.assertRaisesRegex(ValueError, "placeholder"):
+                checked_catalog(root, {"code": "fr"}, [entry])
+            entry.msgstr = "Total ({count})"
+            catalog.save(path)
+            messages, missing = checked_catalog(root, {"code": "fr"}, [entry])
+            self.assertEqual(missing, [])
+            self.assertEqual(messages[("runtime", entry.msgid)], entry.msgstr)
+
     def test_catalog_missing_order_and_duplicate_message_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
