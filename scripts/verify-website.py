@@ -94,6 +94,8 @@ def check_repository_links(root):
                 target = (root / unquote(match[1])).resolve()
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
+            elif url.path.startswith("/"):
+                target = (root / unquote(url.path.lstrip("/"))).resolve()
             else:
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():

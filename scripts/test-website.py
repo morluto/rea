@@ -915,6 +915,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "folder.md/more.Md").write_text("[Next](next.md)")
             self.assertEqual(len(VERIFY.check_repository_links(root)), 3)
 
+    def test_repository_root_links_preserve_fragments_and_containment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            (root / "website").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/start here.md").write_text("# Install")
+            (root.parent / "outside.md").write_text("Outside")
+            (root / "website/guide.md").write_text(
+                "[Good](/docs/start%20here.md#install) [Missing](/docs/start%20here.md#gone) "
+                "[Outside](/../outside.md) [CDN](//example.org/image)"
+            )
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                "website/guide.md: missing Markdown fragment: /docs/start%20here.md#gone",
+                "website/guide.md: missing repository target: /../outside.md",
+            ])
+
     def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
