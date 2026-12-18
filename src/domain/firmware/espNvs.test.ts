@@ -805,6 +805,39 @@ describe("parseEspNvsPartition", () => {
     expect(hasEspNvsHeader(badReserved, 4096)).toBe(false);
   });
 
+  it("reports a page cut inside its header or after it as truncated", async () => {
+    const parse = (sliceBytes: Buffer) =>
+      parseEspNvsPartition({
+        artifact: {
+          path: "nvs.bin",
+          sha256: "c".repeat(64),
+          bytes: sliceBytes.length,
+        },
+        partitionOffset: 0,
+        sliceBytes,
+      });
+    const headerRes = await parse(initActivePage(1).subarray(0, 20));
+    expect(headerRes.ok ? null : headerRes.error.failure).toMatchObject({
+      kind: "truncated",
+      format: "esp-nvs",
+      field: "page_header",
+      offset: 0,
+      extent: { availableBytes: 20, requiredBytes: 32 },
+    });
+    const pageRes = await parse(initActivePage(1).subarray(0, 64));
+    expect(pageRes.ok ? null : pageRes.error.failure).toMatchObject({
+      kind: "truncated",
+      format: "esp-nvs",
+      field: "page",
+      offset: 0,
+      extent: { availableBytes: 64, requiredBytes: 4096 },
+    });
+    const corrupt = Buffer.from(initActivePage(1).subarray(0, 64));
+    corrupt.writeUInt32LE(0, 28);
+    const corruptRes = await parse(corrupt);
+    expect(corruptRes.ok ? null : corruptRes.error.kind).toBe("malformed");
+  });
+
   it("keeps intact earlier settings active when a newer rewrite is damaged, skips unsupported page versions, handles copied BLOB_DATA chunks, and preserves -0 floats", async () => {
     const p0 = initActivePage(1, 0xfe);
     writeNamespaceSlot(p0, 0, "cfg", 1);
