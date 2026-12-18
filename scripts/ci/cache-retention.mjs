@@ -187,7 +187,7 @@ export async function listAllCaches(request, repository, prefix) {
     if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
       throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) {
+    if (body.actions_caches.length < PAGE_SIZE || caches.length === expected) {
       if (new Set(caches.map((cache) => cache?.id)).size !== expected)
         throw new Error("GitHub cache list is incomplete");
       return caches;
