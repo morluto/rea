@@ -47,6 +47,10 @@ import {
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
+import {
+  buildMatterOtaImage,
+  buildZigbeeOtaFile,
+} from "./firmware/otaImage.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
 import { parseRomfsImage } from "./firmware/romfs.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
@@ -811,6 +815,15 @@ it("recognizes EVTX by its complete signature, independently of structural valid
 it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
   expect(recognize(buildMcubootImage())).toMatchObject(
     recognizedFormat("mcuboot"),
+  );
+});
+
+it("recognizes Zigbee and Matter OTA files by their file identifiers", () => {
+  expect(recognize(buildZigbeeOtaFile())).toMatchObject(
+    recognizedFormat("zigbee-ota"),
+  );
+  expect(recognize(buildMatterOtaImage())).toMatchObject(
+    recognizedFormat("matter-ota"),
   );
 });
 

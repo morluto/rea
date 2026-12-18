@@ -932,8 +932,8 @@ editable setting or active worker telemetry.
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
 `node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
 `android_sparse_image`, `android_super_image`, `android_vbmeta`,
-`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
-`artifact_limits`. Their controls apply when
+`media_asset`, `android_dtbo`, `kubernetes_audit_log`, `zigbee_ota` and
+`matter_ota` groups in `artifact_limits`. Their controls apply when
 recognition or inventory encounters that format. Supplying a policy does not
 assert the format is present. Unsupported keys are rejected. Each group follows
 one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
@@ -944,8 +944,14 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
-[Android DTBO partition images](../android-dtbo.md) and
-[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
+[Android DTBO partition images](../android-dtbo.md),
+[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) and
+[Zigbee and Matter OTA images](../guides/firmware/zigbee-matter-ota.md) for format semantics.
+
+`artifact_limits.zigbee_ota.sub_element_count` bounds the Zigbee OTA
+sub-elements walked and listed (default 100,000), because the format declares
+no count. `artifact_limits.matter_ota.header_bytes` bounds the Matter OTA TLV
+header size read before parsing (default 1 MiB).
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot
@@ -1000,8 +1006,9 @@ bytes also count toward `artifact_limits.expanded_bytes`. See
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
-`node_sea.asset_count`, `deno.vfs_entries`, `zip.member_count`, `ar.header_count`, and
-`dotnet_resources.resource_count` and `dotnet_assembly.resource_count`. An explicit `artifact_limits`
+`node_sea.asset_count`, `deno.vfs_entries`, `zip.member_count`, `ar.header_count`,
+`dotnet_resources.resource_count`, `dotnet_assembly.resource_count` and
+`zigbee_ota.sub_element_count`. An explicit `artifact_limits`
 field wins for that call; otherwise the runtime override, then the launch
 seed, then the default applies (see [precedence](#precedence-and-lifetime)).
 A refusal at one of those fields also reports `details.limit` as that

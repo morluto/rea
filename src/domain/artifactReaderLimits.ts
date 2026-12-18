@@ -287,6 +287,26 @@ export type KubernetesAuditLogReaderLimits = z.output<
   typeof kubernetesAuditLogReaderLimitsSchema
 >;
 
+export const DEFAULT_ZIGBEE_OTA_READER_LIMITS = {
+  sub_element_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+};
+export const zigbeeOtaReaderLimitsSchema = z.strictObject({
+  sub_element_count: count,
+});
+export type ZigbeeOtaReaderLimits = z.output<
+  typeof zigbeeOtaReaderLimitsSchema
+>;
+
+export const DEFAULT_MATTER_OTA_READER_LIMITS = {
+  header_bytes: 1024 * 1024,
+};
+export const matterOtaReaderLimitsSchema = z.strictObject({
+  header_bytes: representedBytes,
+});
+export type MatterOtaReaderLimits = z.output<
+  typeof matterOtaReaderLimitsSchema
+>;
+
 export const artifactReaderLimitsInputSchema = z.strictObject({
   bun: z
     .strictObject({
@@ -545,6 +565,24 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. Line bytes bound one JSON record before decoding.`,
     ),
+  zigbee_ota: z
+    .strictObject({
+      sub_element_count:
+        zigbeeOtaReaderLimitsSchema.shape.sub_element_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Zigbee OTA admission; omitted fields use ${JSON.stringify(DEFAULT_ZIGBEE_OTA_READER_LIMITS)}. Sub-element count bounds the tag/length sub-elements walked and listed.`,
+    ),
+  matter_ota: z
+    .strictObject({
+      header_bytes:
+        matterOtaReaderLimitsSchema.shape.header_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Matter OTA admission; omitted fields use ${JSON.stringify(DEFAULT_MATTER_OTA_READER_LIMITS)}. Header bytes bound the declared TLV header read before parsing.`,
+    ),
   expanded_bytes: bytes
     .exactOptional()
     .describe(
@@ -574,6 +612,8 @@ const readerLimitGroups = {
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
+  zigbee_ota: zigbeeOtaReaderLimitsSchema,
+  matter_ota: matterOtaReaderLimitsSchema,
 } as const;
 
 const resolvedArtifactReaderLimitsSchema = z.strictObject({
@@ -597,6 +637,8 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    zigbee_ota: zigbeeOtaReaderLimitsSchema.exactOptional(),
+    matter_ota: matterOtaReaderLimitsSchema.exactOptional(),
   });
 
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
@@ -608,6 +650,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.ar.header_count",
   "artifact_limits.dotnet_resources.resource_count",
   "artifact_limits.dotnet_assembly.resource_count",
+  "artifact_limits.zigbee_ota.sub_element_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -683,6 +726,15 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,
   },
+  zigbee_ota: {
+    ...DEFAULT_ZIGBEE_OTA_READER_LIMITS,
+    sub_element_count: memberCount,
+    ...selected?.zigbee_ota,
+  },
+  matter_ota: {
+    ...DEFAULT_MATTER_OTA_READER_LIMITS,
+    ...selected?.matter_ota,
+  },
   ...(selected?.expanded_bytes === undefined
     ? {}
     : { expanded_bytes: selected.expanded_bytes }),
@@ -707,6 +759,8 @@ export const artifactMemberCountSelected = (
       return selected?.dotnet_resources?.resource_count !== undefined;
     case "artifact_limits.dotnet_assembly.resource_count":
       return selected?.dotnet_assembly?.resource_count !== undefined;
+    case "artifact_limits.zigbee_ota.sub_element_count":
+      return selected?.zigbee_ota?.sub_element_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
   }

@@ -69,6 +69,8 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "windows-prefetch": "archive",
   swf: "archive",
   mcuboot: "archive",
+  "zigbee-ota": "archive",
+  "matter-ota": "archive",
   "esp8266-image": "archive",
   "ntfs-mft": "archive",
   "systemd-journal": "archive",

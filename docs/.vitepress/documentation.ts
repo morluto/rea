@@ -413,6 +413,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Image4 containers", "/image4-containers", "guides/apple/"),
       guideAtRoute("MCUboot images", "/mcuboot-images", "guides/firmware/"),
+      guideAtRoute(
+        "Zigbee and Matter OTA images",
+        "/zigbee-matter-ota",
+        "guides/firmware/",
+      ),
       guideAtRoute("Intel HEX and S-record images", "/hex-records"),
       guideAtRoute("UF2 and DfuSe images", "/uf2-dfuse"),
       guideAtRoute("U-Boot legacy uImage containers", "/uimage"),

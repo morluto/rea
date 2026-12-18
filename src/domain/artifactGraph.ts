@@ -5,6 +5,7 @@ import {
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactNamedDigestPairSchema,
   signedAfterPackingExplanationSchema,
 } from "./artifactIntegrity.js";
 import { artifactFormatMetadataSchema } from "./artifactFormatMetadata.js";
@@ -135,6 +136,8 @@ export const ARTIFACT_FORMAT_IDS = [
   "windows-prefetch",
   "swf",
   "mcuboot",
+  "zigbee-ota",
+  "matter-ota",
   "qualcomm-mbn",
   "apple-img4",
   "apple-pef",
@@ -209,6 +212,8 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "windows-prefetch",
   "swf",
   "mcuboot",
+  "zigbee-ota",
+  "matter-ota",
   "qualcomm-mbn",
   "apple-img4",
   "apple-pef",
@@ -316,6 +321,7 @@ export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactNamedDigestPairSchema.shape),
 ]);
 
 export const artifactEdgeSchema = z.object({
