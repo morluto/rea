@@ -741,6 +741,7 @@
 * **unknowns:** describe invalid derived unknowns and history conflicts by what happened ([4692342](https://github.com/morluto/rea/commit/46923420d14d36b78a5f6d63205805031fa5de57))
 * **update:** release progress listeners after a synchronous write failure ([#19836](https://github.com/morluto/rea/issues/19836)) ([3249d97](https://github.com/morluto/rea/commit/3249d970e28b1d9d16199f00a57217b730c1838d))
 * **update:** require npm ownership before installing ([313e56a](https://github.com/morluto/rea/commit/313e56a17962b3eac852e91760f2acecd194286f))
+* **v8:** report a short V8 code cache header as truncated ([#20968](https://github.com/morluto/rea/issues/20968)) ([3cb9413](https://github.com/morluto/rea/commit/3cb94136d15a740f7e33f1139454c16e22fc7a54))
 * **verify:** commit disabled analyzers in the Windows Ghidra profile ([#20319](https://github.com/morluto/rea/issues/20319)) ([41c72f4](https://github.com/morluto/rea/commit/41c72f46ebb3e56e51a858891385c768c2934669))
 * **verify:** explain missing verifier outputs ([#19992](https://github.com/morluto/rea/issues/19992)) ([99f9ed2](https://github.com/morluto/rea/commit/99f9ed2d702b330777ed817765a127abee43a32d))
 * **verify:** preserve dSYM identity in the real Ghidra verifier ([#20314](https://github.com/morluto/rea/issues/20314)) ([2951294](https://github.com/morluto/rea/commit/29512949e41cc459fcff3d7df92f74f5da08f821))
