@@ -468,11 +468,15 @@ restart or recreate the server to apply changes. If a result cannot fit, REA ret
 `resource_constraint` with `details.resource: "transport"` before constructing
 a document-sized string. Analysis Evidence remains complete in the current
 session. Its exact reference is reported in
-`details.reported_limits.evidence_reference`; for supported parent operations,
-call `inspect_analysis_view` with that reference and a compatible view. To recover
-any retained record, export the complete session with `export_evidence_bundle`
-to a destination path. Complete bundle exports stream canonical JSON into an
-atomically published file.
+`details.reported_limits.evidence_reference`. When
+`details.reported_limits.continuation` is present, it is a ready-to-call
+`inspect_analysis_view` request for that record: a page of a compatible view for
+supported parent operations, and otherwise an `evidence-json` page of the exact
+record with `retain_page: false`. Follow `coverage.next_offset`; the
+`evidence-json` pages joined in offset order are the complete record. Without a
+continuation, the response names `export_evidence_bundle` when the session
+tool family is available. Pass a destination path to export the full session.
+Complete bundle exports stream canonical JSON into an atomically published file.
 
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
