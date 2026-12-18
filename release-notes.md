@@ -1932,6 +1932,7 @@
 * **browser:** list allowed file pages in target discovery rules ([#20347](https://github.com/morluto/rea/issues/20347)) ([3a558bc](https://github.com/morluto/rea/commit/3a558bcfec958fa7186555b84ef21f1babe15cf8))
 * **browser:** state budgeted delivery for omitted detail ([#20676](https://github.com/morluto/rea/issues/20676)) ([694a418](https://github.com/morluto/rea/commit/694a4182f010323401e198f07b3131b75d9001b9))
 * **cargo:** clarify manifest dependency defaults and null fields ([#20672](https://github.com/morluto/rea/issues/20672)) ([ab4224d](https://github.com/morluto/rea/commit/ab4224d74b5ee774ffb02520dc4644a8911bfe6b))
+* **ci:** explain when portable test shards run ([#21202](https://github.com/morluto/rea/issues/21202)) ([4994e0a](https://github.com/morluto/rea/commit/4994e0ac7bdbd6c6e4de088652c2777935ebbe30))
 * cite the currently pinned client SDK and Playwright versions ([#19716](https://github.com/morluto/rea/issues/19716)) ([e077fb1](https://github.com/morluto/rea/commit/e077fb172752daca7e0e0a8f94d9374b7b9f2e24))
 * clarify analyzer lifecycle and format boundaries ([#19373](https://github.com/morluto/rea/issues/19373)) ([dd34bdd](https://github.com/morluto/rea/commit/dd34bdd6039a9e4a5d5ea5ed941207ecbd0da528))
 * **cli:** avoid publishing null CycloneDX exports on failure ([#20650](https://github.com/morluto/rea/issues/20650)) ([b89a7b7](https://github.com/morluto/rea/commit/b89a7b747f77f7e943c6a4f32047bee3184ab859))
