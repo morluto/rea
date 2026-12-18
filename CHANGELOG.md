@@ -12,6 +12,8 @@
 
 - Skip native MCP registration runs for changes confined to the Vitest project inventory.
 
+- Keep macOS-gated tests in CI selection when their platform lists use read-only array aliases. [#21140](https://github.com/morluto/rea/pull/21140). Thanks @XiaoBinGan.
+
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
 
 ### Features
