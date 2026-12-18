@@ -17,7 +17,7 @@ import { JVM_MEMBER_FLAGS, jvmMemberFlagNames } from "./jvmAccessFlags.js";
 const unreadableText =
   "Null names or descriptors could not be decoded as JVM modified UTF-8.";
 const unresolvedText =
-  "Some rows could not be matched because a selected name or descriptor was undecodable. Omit the filters to inspect those rows.";
+  "Some rows could not be matched because a selected owner, name or descriptor was undecodable. Omit the filters to inspect those rows.";
 const unavailableCode =
   "Some requested method bytecode is unavailable. The affected rows retain the declaration and a reason.";
 const declarations = z.enum(["fields", "methods"]);
@@ -27,6 +27,7 @@ const u16 = z.int().min(0).max(65_535);
 export const jvmMemberInputSchema = requirePresence(
   z.strictObject({
     table,
+    owner: z.string().exactOptional(),
     name: z.string().exactOptional(),
     descriptor: z.string().exactOptional(),
     include_bytecode: z.boolean().exactOptional(),
@@ -34,6 +35,12 @@ export const jvmMemberInputSchema = requirePresence(
     limit: z.int().positive().default(32),
   }),
   [
+    {
+      when: "owner",
+      requires: "table",
+      requiresValue: "references",
+      message: 'Select table "references" to filter by symbolic owner.',
+    },
     {
       when: "include_bytecode",
       equals: true,
@@ -135,6 +142,7 @@ class MemberPage<
   Table extends Selection["table"],
   Row extends Member | Reference,
 > {
+  private readonly matchesOwner: ReturnType<typeof matchUtf8Constant>;
   private readonly matchesName: ReturnType<typeof matchUtf8Constant>;
   private readonly matchesDescriptor: ReturnType<typeof matchUtf8Constant>;
   private matches = 0;
@@ -148,6 +156,7 @@ class MemberPage<
     private readonly selection: Selection & { table: Table },
     protected readonly identity: JvmClassMetadata,
   ) {
+    this.matchesOwner = matchUtf8Constant(selection.owner);
     this.matchesName = matchUtf8Constant(selection.name);
     this.matchesDescriptor = matchUtf8Constant(selection.descriptor);
     this.budget = createRowByteBudget(
@@ -172,7 +181,9 @@ class MemberPage<
 
   private get filtered(): boolean {
     return (
-      this.matchesName !== undefined || this.matchesDescriptor !== undefined
+      this.matchesOwner !== undefined ||
+      this.matchesName !== undefined ||
+      this.matchesDescriptor !== undefined
     );
   }
 
@@ -188,13 +199,19 @@ class MemberPage<
     nameIndex: number,
     descriptorIndex: number,
     read: ReadUtf8Constant,
+    ownerIndex?: number,
   ): boolean {
     this.tableTotal += 1;
+    const owner =
+      ownerIndex === undefined
+        ? undefined
+        : this.matchesOwner?.(ownerIndex, read);
+    if (owner === false) return false;
     const name = this.matchesName?.(nameIndex, read);
     if (name === false) return false;
     const descriptor = this.matchesDescriptor?.(descriptorIndex, read);
     if (descriptor === false) return false;
-    if (name === null || descriptor === null) {
+    if (owner === null || name === null || descriptor === null) {
       this.unresolved += 1;
       return false;
     }
