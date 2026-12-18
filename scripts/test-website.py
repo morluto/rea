@@ -357,6 +357,17 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
 class WebsiteSearchChecks(unittest.TestCase):
     """Use authored pages and temporary fixtures to check the publishing boundary."""
 
+    def test_breadcrumb_metadata_follows_visible_inline_labels(self):
+        source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
+                  '<a href="../">Ho<span>me</span><span hidden>Old</span></a>'
+                  '<span aria-hidden="true"> → </span><!-- build note -->Start<br>here'
+                  '<a href="/other-decoration"><span hidden>Icon</span></a></p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guide/")
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Start here"},
+        ])
+
     def test_alternate_relation_tokens_reach_reciprocity_checks(self):
         for relations in ("ALTERNATE", "stylesheet AlTeRnAtE"):
             with self.subTest(relations=relations), tempfile.TemporaryDirectory() as directory:
