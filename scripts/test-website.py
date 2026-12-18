@@ -588,6 +588,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
 
+    def test_contributor_collection_decodes_both_gh_feeds_as_utf8(self):
+        if sys.flags.utf8_mode:
+            result = subprocess.run(
+                [sys.executable, "-X", "utf8=0", __file__, f"{type(self).__name__}.{self._testMethodName}"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return
+        sha = "a" * 40
+        person = {"id": 1, "login": "author", "type": "User", "html_url": "https://github.com/author",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1?label=雪"}
+        history = {"nodes": [{"oid": sha, "authors": {"totalCount": 1, "nodes": [{"user": person}]}}]}
+        responses = iter([{"object": {"sha": sha}}, {"sha": sha, "author": person},
+                          [{"data": {"repository": {"object": {"history": history}}}}]])
+        run = subprocess.run
+
+        def gh(command, **options):
+            payload = json.dumps(next(responses), ensure_ascii=False).encode("utf-8")
+            return run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(" + repr(payload) + ")"], **options)
+
+        with patch("locale.getencoding", return_value="ascii"), patch.object(WEBSITE.subprocess, "run", side_effect=gh):
+            snapshot = WEBSITE.collect_contributors()
+        self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
+
     def test_contributor_snapshot_rejects_malformed_identity_and_unsafe_links(self):
         original = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         for field, value in (("commits", 0), ("id", True), ("id", 0), ("login", ""), ("type", "unknown"),
