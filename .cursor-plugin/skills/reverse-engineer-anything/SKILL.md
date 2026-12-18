@@ -110,6 +110,8 @@ explicit path or endpoint and do not need it.
   re-signed unpacked companions, pass `integrity_policy: "record-and-continue"`
   starting with `inspect_artifact`. See the
   [JavaScript applications reference](references/javascript-applications.md).
+  For repack, re-sign and runtime-verification lessons, see the
+  [Electron packaging verification reference](references/electron-packaging-verification.md).
 - Archive/package member inventory (ZIP/APK/IPA/MSIX/AppX, DMG, or a PyInstaller
   executable): `open_binary` with the supplied local path; use `inspect_artifact`
   when its graph and findings help answer the question. A PyInstaller CArchive
