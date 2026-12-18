@@ -17,6 +17,7 @@ import { basename, dirname } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import {
+  absoluteArtifactPathBasename,
   type ArtifactResourceScope,
   normalizeArtifactPath,
   unsupportedArtifact,
@@ -538,16 +539,19 @@ const singleFileRefusal = (
 ): AnalysisError => {
   const accepted =
     "JavaScript application analysis accepts only a directory or an .asar file.";
-  const name = metadata.isFile()
-    ? normalizeArtifactPath(basename(resolvedPath))
-    : undefined;
-  if (name === undefined || !isJavaScriptSourcePath(name))
+  const filename = basename(resolvedPath);
+  if (
+    !metadata.isFile() ||
+    !isJavaScriptSourcePath(filename) ||
+    absoluteArtifactPathBasename(filename) !== undefined
+  )
     return unsupportedTarget(
       OPERATION,
       inputPath,
       "file",
       `${accepted} Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.`,
     );
+  const name = normalizeArtifactPath(filename);
   const directory = dirname(resolvedPath);
   const spelling = currentAnalysisRefusalSpelling();
   const recovery = `Select the containing directory ${JSON.stringify(directory)} and name this file in ${spelling.control("source_paths", OPERATION)} as ${JSON.stringify(name)} on ${spelling.call(OPERATION)}. Only the named file is analyzed, but the inventory still covers the whole directory; if that directory is large, select one that holds only the application files.`;

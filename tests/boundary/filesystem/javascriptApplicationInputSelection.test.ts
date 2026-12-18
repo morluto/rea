@@ -187,6 +187,26 @@ describe("JavaScript application input selection", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "keeps the unsupported-target refusal for names the inventory cannot select",
+    async () => {
+      const { directory } = await application();
+      for (const name of ["C:\\index.js", "C:\\notes.txt"]) {
+        const path = join(directory, name);
+        await writeFile(path, "module.exports = 1;\n");
+        const refusal = await analyzeFailure({ input_path: path });
+        expect(refusal).toMatchObject({
+          code: "unsupported_target",
+          details: { path, failure_kind: "unsupported" },
+        });
+        expect(refusal.details).not.toHaveProperty([
+          "diagnostics",
+          "suggested_arguments",
+        ]);
+      }
+    },
+  );
+
   it("names a decomposed file name in the inventory's composed spelling", async () => {
     const { root } = await application();
     const directory = join(root, "decomposed");
