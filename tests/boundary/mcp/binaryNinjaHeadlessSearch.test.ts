@@ -2,6 +2,7 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHeadless.js";
@@ -33,7 +34,12 @@ workspaceCliTest(
     expect(direct.exitCode, direct.stderr).toBe(0);
     const full = parseEvidence(direct.json);
     expect(full.normalized_result).toMatchObject([
-      { address: "0x1000", value: "main" },
+      {
+        address: "0x1000",
+        value: "main",
+        symbol: { primary: true, type: "FunctionSymbol" },
+        procedure: { external: false, thunk: false },
+      },
     ]);
     const cleanups: (() => Promise<void>)[] = [];
     await withVerifierCleanup(async () => {
@@ -79,15 +85,18 @@ workspaceCliTest(
         }),
       );
       expect(page.evidence_links).toEqual([full.evidence_id]);
-      expect(page.normalized_result).toMatchObject({
-        kind: "native-inventory",
+      const inventory = analysisViewResultSchema.parse(page.normalized_result);
+      if (inventory.kind !== "native-inventory")
+        throw new Error("Expected the retained procedure inventory");
+      expect(inventory).toMatchObject({
         parent_evidence_id: full.evidence_id,
         source_parameters: full.parameters,
         coverage: { total: 1, exhausted: true, next_offset: null },
-        rows: [
-          { source_index: 0, record: { address: "0x1000", value: "main" } },
-        ],
+        rows: [{ source_index: 0 }],
       });
+      expect(inventory.rows.map((row) => row.record)).toEqual(
+        full.normalized_result,
+      );
       const bundle = z
         .object({ result: evidenceBundleSchema })
         .parse(
