@@ -244,6 +244,8 @@
 
 - Report incomplete V8 code cache headers as truncated with their available and required byte counts. [#20968](https://github.com/morluto/rea/pull/20968). Thanks @2SinceJuly.
 
+- Report legacy Qualcomm `.mbn` files with a known version and a short header as truncated. [#21184](https://github.com/morluto/rea/pull/21184). Thanks @XiaoBinGan.
+
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
 
 - In model checkpoints, report the surviving value when equal numeric dictionary keys are written more than once. [#20522](https://github.com/morluto/rea/pull/20522). Thanks @mvanhorn.

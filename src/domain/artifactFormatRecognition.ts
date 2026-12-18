@@ -40,7 +40,11 @@ import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
-import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
+import {
+  hasQualcommMbnHeader,
+  inspectQualcommMbnImage,
+} from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
@@ -372,6 +376,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
 export type RecognizedArtifactFormat = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
 >["format"];
+
+export const isTruncatedQualcommMbnSelection = (
+  selectedPath: string,
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  hasQualcommMbnFilename(selectedPath) &&
+  inspectQualcommMbnImage(prefix, fileSize).kind === "truncated" &&
+  !claimsExecutableHeader(prefix, fileSize);
 
 export const recognizeArtifactFormat = (
   input: ArtifactRecognitionInput,

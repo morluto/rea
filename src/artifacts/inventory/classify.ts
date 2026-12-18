@@ -26,6 +26,7 @@ import {
   type EspFlashSelection,
 } from "../../domain/firmware/espFlashLocation.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
+import { isTruncatedQualcommMbnSelection } from "../../domain/artifactFormatRecognition.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import {
   ArtifactEmbeddedFormatProbes,
@@ -555,6 +556,15 @@ const classifyRootFormat = async (
     nativeFormat: asRootNativeFormat(format),
     malformedPe: content.malformedPe === true,
   };
+  if (
+    format === "file" &&
+    isTruncatedQualcommMbnSelection(
+      classificationPath,
+      evidence.prefix,
+      archiveBytes,
+    )
+  )
+    return { admission: "qualcomm-mbn", rootNativeFacts };
   if (
     (format === "file" || format === "unknown") &&
     !claimsExecutableHeader(evidence.prefix, archiveBytes) &&
