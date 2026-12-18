@@ -540,15 +540,17 @@ def render_prose(source, relative, messages):
     return apply_edits(source, edits)
 
 
-def relative_reference(reference, source_path, output_path, site, available, code, figures):
+def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolved_site=None):
     """Resolve links once, keeping assets shared and reading links in the selected edition."""
     parsed = local_reference(reference)
     if parsed is None:
         return reference
     target = (source_path.parent / unquote(parsed.path)).resolve()
-    if not target.is_relative_to(site.resolve()):
+    if resolved_site is None:
+        resolved_site = site.resolve()
+    if not target.is_relative_to(resolved_site):
         raise ValueError(f"Reference leaves the website: {reference}")
-    relative = target.relative_to(site.resolve())
+    relative = target.relative_to(resolved_site)
     lookup = relative / "index.html" if target.is_dir() else relative
     if lookup.as_posix() in available and code != "en":
         relative = Path(code) / relative
@@ -582,6 +584,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     code = language["code"]
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
+    resolved_site = site.resolve()
     replacements = []
     for node in Document(source, track_attribute_spans=True).nodes:
         if "data-language" in node.attrs:
@@ -608,7 +611,9 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if attribute == "href" and node.tag == "link" and "canonical" in link_relations(node.attrs):
                 value = canonical
             else:
-                value = relative_reference(reference, source_path, output_path, site, available, code, figures)
+                value = relative_reference(
+                    reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
+                )
             replacements.append(attribute_edit(node, attribute, value))
     return apply_edits(source, replacements)
 

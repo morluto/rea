@@ -1171,6 +1171,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
 
+    def test_edition_reuses_the_resolved_root_without_reusing_link_destinations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            page = site / "index.html"
+            source = '<a href="guide/?v=1#top">Read</a><img src="assets/cover.png">'
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                output = website_i18n.rewrite_edition_tags(
+                    root, page, source, {"code": "fr"}, available={"guide/index.html"},
+                )
+                self.assertEqual(sum(call.args == (site,) for call in resolve.call_args_list), 1)
+            self.assertEqual(output, '<a href="guide/?v=1#top">Read</a><img src="../assets/cover.png">')
+            with self.assertRaisesRegex(ValueError, "leaves the website"):
+                website_i18n.rewrite_edition_tags(root, page, '<a href="../outside">Bad</a>', {"code": "fr"})
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
