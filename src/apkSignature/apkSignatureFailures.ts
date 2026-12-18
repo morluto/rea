@@ -83,12 +83,9 @@ export const mapApkBlockError = (
         `Malformed APK Signing Block at byte ${String(error.offset)}: ${error.detail}.`,
         error.offset,
       );
-    case "truncated-block":
-      return new AnalysisTargetFailureError(OPERATION, path, {
-        kind: "truncated",
-        format: "zip",
-        detail: `Truncated APK Signing Block at byte ${String(error.offset)}: ${error.detail}.`,
-        extent: error.extent,
+    case "truncated":
+      return new AnalysisTargetFailureError(OPERATION, path, error.failure, {
+        cause: error,
       });
     case "limit": {
       const { name, maximum } = error.failure.limit;

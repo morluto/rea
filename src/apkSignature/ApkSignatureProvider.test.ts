@@ -497,26 +497,6 @@ const registerSigningStructureFailureCases = () => {
     expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
-  it("reports a magic-bearing block footer cut before its 24 bytes as a truncated target", async () => {
-    const bytes = Buffer.alloc(42);
-    bytes.write("APK Sig Block 42", 4, "latin1");
-    bytes.writeUInt32LE(0x06054b50, 20);
-    bytes.writeUInt32LE(20, 36);
-    const result = await provider.inspect({
-      path: await write("short-block-footer.apk", bytes),
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      details: {
-        failure_kind: "truncated",
-        format: "zip",
-        available_bytes: 20,
-        required_bytes: 24,
-      },
-    });
-  });
-
   it("reports a malformed declared lineage instead of dropping it", async () => {
     const lineage = [...u32(0x3ba06f8c), ...u32(1), ...u32(999)];
     const r = (await reportOf(

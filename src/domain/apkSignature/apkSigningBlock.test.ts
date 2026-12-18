@@ -217,8 +217,13 @@ describe("APK signing block locator", () => {
     expect(block.ok).toBe(false);
     if (block.ok) return;
     expect(block.error).toMatchObject({
-      kind: "truncated-block",
-      extent: { availableBytes: 20, requiredBytes: 24 },
+      failure: {
+        kind: "truncated",
+        format: "zip",
+        offset: 0,
+        field: "signing block footer",
+        extent: { availableBytes: 20, requiredBytes: 24 },
+      },
     });
   });
 
