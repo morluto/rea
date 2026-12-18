@@ -29,9 +29,19 @@ const EXCLUDED_PATTERNS = [
   "**/*.{go,sol,rs}",
 ];
 
+const visibleHiddenPath = (file) =>
+  file
+    .split("/")
+    .map((segment) => (segment.startsWith(".") ? `_${segment}` : segment))
+    .join("/");
+
 const isExcludedFromCodeql = (file) =>
   !file.startsWith("docs/.vitepress/") &&
-  EXCLUDED_PATTERNS.some((pattern) => matchesGlob(file, pattern));
+  EXCLUDED_PATTERNS.some(
+    (pattern) =>
+      matchesGlob(file, pattern) ||
+      matchesGlob(visibleHiddenPath(file), pattern),
+  );
 
 const isActionsInput = (file) =>
   /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(file) ||

@@ -330,3 +330,13 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
     ),
   ).toMatchObject({ run: true, languages: CODEQL_LANGUAGES });
 });
+
+it("excludes prose inside hidden directories from CodeQL language selection", () => {
+  expect(
+    selectPr([".agents/skills/reverse-engineer-anything/SKILL.md"]),
+  ).toMatchObject({ run: false, languages: [] });
+  expect(selectPr([".github/pull_request_template.md"])).toMatchObject({
+    run: false,
+    languages: [],
+  });
+});
