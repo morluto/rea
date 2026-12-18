@@ -37,12 +37,12 @@
   });
 
   const initializeToggle = async (button) => {
-    const { t } = await import("./i18n.js");
+    let translate = (message) => message;
     const updateLabel = () => {
       const label =
         root.dataset.theme === "dark"
-          ? t("Switch to light mode")
-          : t("Switch to dark mode");
+          ? translate("Switch to light mode")
+          : translate("Switch to dark mode");
       button.setAttribute("aria-label", label);
       button.title = label;
     };
@@ -56,6 +56,9 @@
       }
       applyTheme();
     });
+    updateLabel();
+    const { t } = await import("./i18n.js");
+    translate = t;
     updateLabel();
   };
   document.addEventListener("DOMContentLoaded", () => {
