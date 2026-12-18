@@ -120,6 +120,8 @@
 
 - Use the official Node distribution for the final CI gate and fall back to setup-node when downloads fail.
 
+- Release stalled HTTP fetches early enough for checkout to retry in change classification and the final CI gate.
+
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.

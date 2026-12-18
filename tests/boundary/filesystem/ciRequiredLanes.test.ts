@@ -1931,6 +1931,21 @@ it.skipIf(process.platform === "win32").each([
   },
 );
 
+it.each(["changes", "required"])(
+  "bounds silent Git transfers during %s checkout to allow retries",
+  async (job) => {
+    const steps = stepsSchema.parse((await workflow()).jobs[job]?.steps);
+    const checkout = steps.find(({ uses }) =>
+      uses?.startsWith("actions/checkout@"),
+    );
+    expect(checkout?.env).toMatchObject({
+      GIT_HTTP_LOW_SPEED_LIMIT: "1",
+      GIT_HTTP_LOW_SPEED_TIME: "30",
+    });
+    expect(checkout?.["continue-on-error"]).toBeUndefined();
+  },
+);
+
 it("tries setup-node only when downloading the official pinned Node release fails", async () => {
   const steps = z
     .array(
