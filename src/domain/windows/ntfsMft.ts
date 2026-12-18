@@ -194,8 +194,11 @@ const readRecordDeclarations = (reader: BinaryReader) => ({
 });
 
 export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
-  if (!hasMftFileRecordSignature(prefix)) return false;
-  if (prefix.length < NTFS_MFT_MIN_RECORD_BYTES) return true;
+  if (
+    prefix.length < RECORD_HEADER.totalBytes + 4 ||
+    !hasMftFileRecordSignature(prefix)
+  )
+    return false;
   const { totalBytes, updateSequence } = readRecordDeclarations(
     mftReader(prefix),
   );

@@ -510,9 +510,7 @@ describe("MFT record slots", () => {
 
 describe("parseMftIndex refusals and limits", () => {
   it("reports a FILE-signed file shorter than one record header as truncated", () => {
-    const parsed = parseMftIndex(
-      Buffer.concat([Buffer.from("FILE", "latin1"), Buffer.alloc(28)]),
-    );
+    const parsed = parseMftIndex(recordOf().subarray(0, 32));
     expect(parsed.ok).toBe(false);
     if (parsed.ok) return;
     expect(parsed.error).toMatchObject({
@@ -523,7 +521,7 @@ describe("parseMftIndex refusals and limits", () => {
   });
 
   it("recognizes a truncated FILE-signed stream as ntfs-mft", () => {
-    const bytes = Buffer.concat([Buffer.from("FILE"), Buffer.alloc(28)]);
+    const bytes = Buffer.from(recordOf().subarray(0, 32));
     expect(hasMftFileRecordHeader(bytes)).toBe(true);
     expect(
       recognizeArtifactFormat({
@@ -533,6 +531,20 @@ describe("parseMftIndex refusals and limits", () => {
       }),
     ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
   });
+
+  it.each(["FILE", "FILE NOT FOUND", "FILE NOT FOUND: no matching file"])(
+    "does not recognize plain text starting with FILE as ntfs-mft (%s)",
+    (text) => {
+      const bytes = Buffer.from(text);
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("ntfs-mft");
+    },
+  );
 
   it("refuses bytes that do not start with the FILE signature", () => {
     const parsed = parseMftIndex(Buffer.alloc(2048, 0x41));

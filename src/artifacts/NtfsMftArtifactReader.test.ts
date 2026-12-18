@@ -63,7 +63,7 @@ const writeMft = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-ntfs-mft-", name, bytes);
 
 it("reports a FILE-signed $MFT stream cut inside its first record header as truncated", async () => {
-  const bytes = Buffer.concat([Buffer.from("FILE"), Buffer.alloc(28)]);
+  const bytes = recordBytes({}).subarray(0, 32);
   const reader = new NtfsMftArtifactReader(await writeMft("$MFT", bytes));
   try {
     await expect(

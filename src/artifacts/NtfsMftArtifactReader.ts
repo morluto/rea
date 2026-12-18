@@ -86,14 +86,7 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
       return truncatedArtifact(
         "ntfs-mft",
         `$MFT stream is truncated: ${failure.message}`,
-        {
-          ...(failure.extent === undefined
-            ? {}
-            : {
-                availableBytes: failure.extent.availableBytes,
-                requiredBytes: failure.extent.requiredBytes,
-              }),
-        },
+        failure.extent,
       );
     return failure.kind === "malformed"
       ? malformedArtifact(
