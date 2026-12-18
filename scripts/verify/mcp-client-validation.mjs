@@ -102,8 +102,7 @@ export const countDefaultValidationClients = (content) => {
     const open = openCallAfterTypeArguments(tokens, index + 2);
     if (
       open !== undefined &&
-      tokens[open].kind === "punct" &&
-      tokens[open].text === "(" &&
+      isPunct(tokens[open], "(") &&
       !callNamesValidator(content, tokens, open)
     )
       count += 1;

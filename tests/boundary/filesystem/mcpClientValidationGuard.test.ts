@@ -28,6 +28,7 @@ it.each([
   ["new /* fixture */ Client(info)", 1],
   ["new Client /* fixture */ (info)", 1],
   ["new /* a */ Client /* b */ (info, { jsonSchemaValidator })", 0],
+  ["new Client<Options>", 0],
   ["new Client<Options>(info)", 1],
   ["new Client<Options>(info, { jsonSchemaValidator })", 0],
   ["new Client<Record<string, { note: '>' }>>(info)", 1],
