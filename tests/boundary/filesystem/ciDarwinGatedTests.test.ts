@@ -30,6 +30,8 @@ const FIXTURES = {
   "darwinPopulatedAlias.test.ts": `const rows = []; const alias = rows; if (process.platform === "darwin") alias.push("plist"); it.for(process.platform === "darwin" ? rows : [])("%s", () => {});`,
   "darwinWrappedEmpty.test.ts": `it.for(process.platform === "darwin" ? ([] as string[]) : [])("%s", () => {});`,
   "darwinSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const alias = extra; it.for(["portable", ...alias])("%s", () => {});`,
+  "darwinSpreadEmptyAlias.test.ts": `const extra = []; const noCases = [...extra]; it.for(process.platform === "linux" ? noCases : ["plist"])("%s", () => {});`,
+  "portableEmptySpread.test.ts": `it.each(process.platform === "linux" ? [] : [...[]])("%s", () => {});`,
   "darwinNestedSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const cases = process.platform === "win32" ? [] : ["portable", ...extra]; it.each(cases)("%s", () => {});`,
   "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
   "shadowedCases.test.ts": `const cases = process.platform === "darwin" ? ["plist"] : []; describe.runIf(process.platform === "win32")("local table", () => { const cases = ["portable"]; it.each(cases)("%s", () => {}); });`,
@@ -62,6 +64,7 @@ const GATED = [
   "darwinRun.test.ts",
   "darwinSkip.test.ts",
   "darwinSpread.test.ts",
+  "darwinSpreadEmptyAlias.test.ts",
   "notLinux.test.ts",
 ].map((name) => `${DIRECTORY}/${name}`);
 
