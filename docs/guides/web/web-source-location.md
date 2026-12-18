@@ -14,8 +14,10 @@ rea trace-web-source-location \
 ```
 
 The six positional arguments select the manifest, zero-based script index,
-absolute map path, absolute map URL context, one-based generated line and
-zero-based UTF-16 column. The MCP arguments are:
+local map path, absolute map URL context, one-based generated line and
+zero-based UTF-16 column. The CLI resolves relative manifest and map paths
+against the current working directory. In MCP, supply absolute local paths
+for both `manifest_path` and `source_map.path`:
 
 ```json
 {
