@@ -1,8 +1,9 @@
-import type { JvmMemberPage } from "./jvmMembers.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+import type { JvmBytecode, JvmMemberPage } from "./jvmMembers.js";
 import { BinaryReader, bufferView } from "../binaryContainer.js";
 import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
 import { JVM_CLASS_FLAGS } from "./jvmAccessFlags.js";
-import { decodeJvmModifiedUtf8 } from "./jvmModifiedUtf8.js";
+import { decodeJvmModifiedUtf8, matchUtf8Constant } from "./jvmModifiedUtf8.js";
 
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
 
@@ -203,14 +204,98 @@ const readAttributes = (
   cursor: ClassFileCursor,
   pool: ConstantPool,
   count: number,
+  visit?: (name: number, offset: number, length: number) => void,
 ): boolean => {
   for (let index = 0; index < count; index += 1) {
     const name = cursor.u2();
     const length = cursor.u4();
-    if (!poolHasTag(pool, name, 1) || length === null || !cursor.skip(length))
+    if (
+      name === null ||
+      !poolHasTag(pool, name, 1) ||
+      length === null ||
+      !cursor.skip(length)
+    )
       return false;
+    visit?.(name, cursor.position - length, length);
   }
   return true;
+};
+
+const codeBody = (
+  body: Uint8Array,
+  offset: number,
+  pool: ConstantPool,
+): JvmBytecode => {
+  const invalid = { status: "unavailable", reason: "malformed-code" } as const;
+  const cursor = new ClassFileCursor(body);
+  const stack = cursor.u2();
+  const locals = cursor.u2();
+  const length = cursor.u4();
+  const start = cursor.position;
+  if (
+    stack === null ||
+    locals === null ||
+    length === null ||
+    length === 0 ||
+    length > 65_535 ||
+    !cursor.skip(length)
+  )
+    return invalid;
+  const exceptions = cursor.u2();
+  if (exceptions === null || !cursor.skip(exceptions * 8)) return invalid;
+  const attributes = cursor.u2();
+  if (
+    attributes === null ||
+    !readAttributes(cursor, pool, attributes) ||
+    cursor.remaining !== 0
+  )
+    return invalid;
+  const code = cursor.bytesAt(start, length);
+  return {
+    status: "present",
+    byte_offset: offset + start,
+    byte_length: length,
+    max_stack: stack,
+    max_locals: locals,
+    exception_count: exceptions,
+    attribute_count: attributes,
+    sha256: sha256Hex(code),
+    bytes_hex: bufferView(code).toString("hex"),
+  };
+};
+
+const readMethodCode = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  count: number,
+  isCode: (index: number) => boolean | null,
+): JvmBytecode | null => {
+  let selected: { offset: number; length: number } | undefined;
+  let duplicate = false;
+  let unknown = false;
+  const complete = readAttributes(
+    cursor,
+    pool,
+    count,
+    (index, offset, length) => {
+      const match = isCode(index);
+      if (match === null) unknown = true;
+      else if (match) {
+        if (selected === undefined) selected = { offset, length };
+        else duplicate = true;
+      }
+    },
+  );
+  if (!complete) return null;
+  if (duplicate) return { status: "unavailable", reason: "duplicate-code" };
+  if (unknown)
+    return { status: "unavailable", reason: "unreadable-attribute-name" };
+  if (selected === undefined) return { status: "absent" };
+  return codeBody(
+    cursor.bytesAt(selected.offset, selected.length),
+    selected.offset,
+    pool,
+  );
 };
 
 const readMembers = (
@@ -219,6 +304,10 @@ const readMembers = (
   page?: JvmMemberPage,
 ): number | null => {
   const readText = (index: number) => utf8Constant(cursor, pool, index);
+  const codeMatch = page?.includeBytecode
+    ? matchUtf8Constant("Code")
+    : undefined;
+  const isCode = codeMatch && ((index: number) => codeMatch(index, readText));
   const count = cursor.u2();
   if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
@@ -233,11 +322,17 @@ const readMembers = (
       descriptor === null ||
       !poolHasTag(pool, name, 1) ||
       !poolHasTag(pool, descriptor, 1) ||
-      attributes === null ||
-      !readAttributes(cursor, pool, attributes)
+      attributes === null
     )
       return null;
-    page?.visit(
+    const selected = page?.select(name, descriptor, readText);
+    let bytecode: JvmBytecode | null | undefined;
+    if (selected && isCode) {
+      bytecode = readMethodCode(cursor, pool, attributes, isCode);
+      if (bytecode === null) return null;
+    } else if (!readAttributes(cursor, pool, attributes)) return null;
+    if (!selected) continue;
+    page?.add(
       {
         index,
         byte_offset: start,
@@ -246,6 +341,7 @@ const readMembers = (
         name_index: name,
         descriptor_index: descriptor,
         attribute_count: attributes,
+        ...(bytecode === undefined ? {} : { bytecode }),
       },
       readText,
     );

@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { requirePresence } from "../schemaConstraints.js";
+import { digestSchema } from "../digests.js";
+import { matchUtf8Constant, type ReadUtf8Constant } from "./jvmModifiedUtf8.js";
 import {
   analysisViewCoverageSchema,
   pageViewCoverage,
@@ -15,16 +18,54 @@ const unreadableText =
   "Null names or descriptors could not be decoded as JVM modified UTF-8.";
 const unresolvedText =
   "Some declarations could not be matched because a selected name or descriptor was undecodable. Omit the filters to inspect those rows.";
+const unavailableCode =
+  "Some requested method bytecode is unavailable. The affected rows retain the declaration and a reason.";
 const table = z.enum(["fields", "methods"]);
 const u16 = z.int().min(0).max(65_535);
 
-export const jvmMemberInputSchema = z.strictObject({
-  table,
-  name: z.string().exactOptional(),
-  descriptor: z.string().exactOptional(),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(32),
-});
+export const jvmMemberInputSchema = requirePresence(
+  z.strictObject({
+    table,
+    name: z.string().exactOptional(),
+    descriptor: z.string().exactOptional(),
+    include_bytecode: z.boolean().exactOptional(),
+    offset: z.int().nonnegative().default(0),
+    limit: z.int().positive().default(32),
+  }),
+  [
+    {
+      when: "include_bytecode",
+      equals: true,
+      requires: "table",
+      requiresValue: "methods",
+      message: 'Select table "methods" to include original JVM bytecode.',
+    },
+  ],
+);
+
+const jvmBytecodeSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("present"),
+    byte_offset: z.int().nonnegative(),
+    byte_length: u16.positive(),
+    max_stack: u16,
+    max_locals: u16,
+    exception_count: u16,
+    attribute_count: u16,
+    sha256: digestSchema,
+    bytes_hex: z.string().regex(/^(?:[0-9a-f]{2})+$/u),
+  }),
+  z.strictObject({ status: z.literal("absent") }),
+  z.strictObject({
+    status: z.literal("unavailable"),
+    reason: z.enum([
+      "duplicate-code",
+      "malformed-code",
+      "unreadable-attribute-name",
+    ]),
+  }),
+]);
+export type JvmBytecode = z.infer<typeof jvmBytecodeSchema>;
 
 const memberSchema = z.strictObject({
   index: u16,
@@ -45,6 +86,7 @@ const memberSchema = z.strictObject({
     ]),
   ),
   attribute_count: u16,
+  bytecode: jvmBytecodeSchema.exactOptional(),
 });
 
 export const jvmMemberResultSchema = z.strictObject({
@@ -62,24 +104,9 @@ export const jvmMemberResultSchema = z.strictObject({
 type Member = z.infer<typeof memberSchema>;
 type Selection = z.infer<typeof jvmMemberInputSchema>;
 
-type ReadText = (index: number) => string | null;
-
-const matchConstant = (expected: string | undefined) => {
-  if (expected === undefined) return undefined;
-  const results = new Map<number, boolean | null>();
-  return (index: number, read: ReadText) => {
-    const prior = results.get(index);
-    if (prior !== undefined) return prior;
-    const text = read(index);
-    const match = text === null ? null : text === expected;
-    results.set(index, match);
-    return match;
-  };
-};
-
 export class JvmMemberPage {
-  private readonly matchesName: ReturnType<typeof matchConstant>;
-  private readonly matchesDescriptor: ReturnType<typeof matchConstant>;
+  private readonly matchesName: ReturnType<typeof matchUtf8Constant>;
+  private readonly matchesDescriptor: ReturnType<typeof matchUtf8Constant>;
   private matches = 0;
   private unresolved = 0;
   private readonly items: Member[] = [];
@@ -90,19 +117,21 @@ export class JvmMemberPage {
     private readonly selection: Selection,
     private readonly identity: JvmClassMetadata,
   ) {
-    this.matchesName = matchConstant(selection.name);
-    this.matchesDescriptor = matchConstant(selection.descriptor);
+    this.matchesName = matchUtf8Constant(selection.name);
+    this.matchesDescriptor = matchUtf8Constant(selection.descriptor);
     this.budget = createRowByteBudget(
       {
         internal_name: identity.internal_name,
         table: selection.table,
         items: [],
+        limitations: [
+          unreadableText,
+          ...(this.filtered ? [unresolvedText] : []),
+          ...(this.includeBytecode ? [unavailableCode] : []),
+        ],
         ...(this.filtered
-          ? {
-              limitations: [unreadableText, unresolvedText],
-              filter_coverage: { table_total: 65_535, unresolved: 65_535 },
-            }
-          : { limitations: [unreadableText] }),
+          ? { filter_coverage: { table_total: 65_535, unresolved: 65_535 } }
+          : {}),
         coverage: WIDEST_VIEW_PAGE_COVERAGE,
         byte_limited: false,
       },
@@ -120,25 +149,35 @@ export class JvmMemberPage {
     return this.selection.table;
   }
 
-  visit(
-    facts: Omit<Member, "access_flag_names" | "name" | "descriptor">,
-    read: ReadText,
-  ): void {
-    const name = this.matchesName?.(facts.name_index, read);
-    if (name === false) return;
-    const descriptor = this.matchesDescriptor?.(facts.descriptor_index, read);
-    if (descriptor === false) return;
+  get includeBytecode(): boolean {
+    return this.table === "methods" && this.selection.include_bytecode === true;
+  }
+
+  select(
+    nameIndex: number,
+    descriptorIndex: number,
+    read: ReadUtf8Constant,
+  ): boolean {
+    const name = this.matchesName?.(nameIndex, read);
+    if (name === false) return false;
+    const descriptor = this.matchesDescriptor?.(descriptorIndex, read);
+    if (descriptor === false) return false;
     if (name === null || descriptor === null) {
       this.unresolved += 1;
-      return;
+      return false;
     }
     const position = this.matches++;
-    if (
-      position < this.selection.offset ||
-      this.items.length >= this.selection.limit ||
-      this.byteLimited
-    )
-      return;
+    return (
+      position >= this.selection.offset &&
+      this.items.length < this.selection.limit &&
+      !this.byteLimited
+    );
+  }
+
+  add(
+    facts: Omit<Member, "access_flag_names" | "name" | "descriptor">,
+    read: ReadUtf8Constant,
+  ): void {
     const row = {
       ...facts,
       name: read(facts.name_index),
@@ -182,6 +221,9 @@ export class JvmMemberPage {
       limitations: [
         ...(undecodable ? [unreadableText] : []),
         ...(this.unresolved > 0 ? [unresolvedText] : []),
+        ...(this.items.some((row) => row.bytecode?.status === "unavailable")
+          ? [unavailableCode]
+          : []),
       ],
     };
   }

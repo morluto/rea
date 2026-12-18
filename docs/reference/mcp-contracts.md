@@ -967,6 +967,16 @@ table index. With filters, `filter_coverage.table_total` counts all
 declarations and `filter_coverage.unresolved` counts rows where undecodable
 text prevented a decision. Omit the filters to see those rows.
 
+For methods, set `include_bytecode` to true to inspect the original
+`Code` array. A `present` row has `bytecode.bytes_hex`, its class-file
+byte offset, byte length, SHA-256, stack and local limits, and counts of
+exception handlers and nested attributes. The digest covers only the code
+array. These bytes are observations. REA does not verify instructions or
+infer Java source. An `absent` result means no `Code` attribute was found.
+An `unavailable` result reports duplicate attributes, an unreadable
+attribute name or malformed body framing. Other declarations remain
+available. Omit this option for declarations alone.
+
 The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.
 Continue at `coverage.next_offset` until null. Each request produces Evidence

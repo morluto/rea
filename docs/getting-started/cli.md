@@ -338,7 +338,7 @@ read the declarations without loading the class or installing a JDK.
 ```bash
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
-rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --json
+rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
 ```
 
 Use `--name` alone to find all overloads, or add `--descriptor` to narrow
@@ -348,6 +348,11 @@ omit the filters to examine rows with undecodable text. Each
 row identifies the original declaration by its zero-based index, byte offset
 and length in the class file. A null name or descriptor means its modified
 UTF-8 could not be decoded. The constant-pool index remains available.
+
+For methods, add `--include-bytecode` to inspect the original code array as
+hex with its file offset, length and SHA-256. A native or abstract method
+can have no `Code` attribute. If a body cannot be read, the declaration
+and a reason remain available. Omit this flag for declarations alone.
 
 The default page contains up to 32 entries. Pass the returned
 `coverage.next_offset` as `--offset` until it is null. A page can end before

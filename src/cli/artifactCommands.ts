@@ -76,6 +76,10 @@ export const registerInventoryCommands = (
       fields: {
         table: { description: "Declaration table to read" },
         name: { description: "Exact JVM member name, case-sensitive" },
+        include_bytecode: {
+          description:
+            "Include the original Code bytes and SHA-256 for selected methods",
+        },
         descriptor: { description: "Exact JVM descriptor, such as (I)V" },
         offset: {
           description: "Zero-based offset within matching declarations",
