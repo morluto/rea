@@ -98,7 +98,7 @@
 
 ### Changes
 
-- Show JAR, WAR and EAR archive names in artifact inventory while preserving the ZIP member paths, stored identities and extraction workflow.
+- Show JAR, WAR and EAR archive names in artifact inventory while preserving the ZIP member paths, stored identities and extraction workflow. Report the multi-release declaration for JAR manifests and preserve ambiguous, malformed and unreadable outcomes. Thanks @FerroLx.
 
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 

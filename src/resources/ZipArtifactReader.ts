@@ -20,6 +20,9 @@ import {
 } from "./ArtifactReader.js";
 import { Zip64TailReader } from "./Zip64TailReader.js";
 import { zipMemberSize } from "./boundedZipMember.js";
+import type { JarManifestMetadata } from "../domain/artifactFormatMetadata.js";
+import { isJarManifestName } from "../domain/java/jarManifest.js";
+import { observeZipJarManifest } from "./zipJarManifest.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -248,6 +251,12 @@ export class ZipArtifactReader implements ArtifactReader {
     { readonly source: Entry; readonly metadata: ArtifactEntry }
   >();
   readonly #memberCount: number;
+  #jarManifest: JarManifestMetadata | undefined;
+
+  formatMetadata(): JarManifestMetadata | undefined {
+    return this.#jarManifest;
+  }
+
   constructor(
     path: string,
     format: ZipPackageFormat,
@@ -296,6 +305,7 @@ export class ZipArtifactReader implements ArtifactReader {
     let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
     const records: ZipLocalRecord[] = [];
+    let manifest: Entry | null | undefined;
     const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
     this.#enumerations.add(enumeration);
     try {
@@ -310,6 +320,8 @@ export class ZipArtifactReader implements ArtifactReader {
             declaredEntries,
           );
         records.push(zipLocalRecord(entry));
+        if (this.format === "jar" && isJarManifestName(entry.rawFilename))
+          manifest = manifest === undefined ? entry : null;
         const metadata = projectZipEntry(entry, index++);
         if (metadata === undefined) continue;
         if (metadata.sourcePath !== undefined) prefixedMembers += 1;
@@ -362,7 +374,18 @@ export class ZipArtifactReader implements ArtifactReader {
       this.#assertOpen(signal);
       await this.#source.verify();
       this.#assertOpen(signal);
-      options?.onCoverage?.(zipListingCoverage(account, prefixedMembers));
+      const coverage = zipListingCoverage(account, prefixedMembers);
+      if (this.format === "jar") {
+        const observed = await observeZipJarManifest(
+          manifest,
+          coverage,
+          signal,
+        );
+        this.#assertOpen(signal);
+        await this.#source.verify();
+        this.#jarManifest = observed;
+      }
+      options?.onCoverage?.(coverage);
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();

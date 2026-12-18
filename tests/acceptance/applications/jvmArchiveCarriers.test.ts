@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryResult,
 } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
@@ -83,6 +84,95 @@ cliTest(
       });
       expect(inventory.occurrences).toContainEqual(
         expect.objectContaining({ logical_path: member }),
+      );
+
+      const mcp = await call("inspect_artifact", { path });
+      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+      expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
+    }
+  },
+);
+
+cliTest(
+  "reports JAR multi-release manifest decisions through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-manifest-");
+    const active = "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n";
+    const cases = [
+      {
+        members: [{ name: "meta-inf/Manifest.mf", data: active }],
+        expected: {
+          status: "present",
+          multi_release: true,
+          manifest_path: "meta-inf/Manifest.mf",
+        },
+      },
+      {
+        members: [
+          {
+            name: "META-INF/MANIFEST.MF",
+            data: "Manifest-Version: 1.0\r\n\r\nName: x\r\nMulti-Release: true\r\n\r\n",
+          },
+        ],
+        expected: {
+          status: "present",
+          multi_release: false,
+          manifest_path: "META-INF/MANIFEST.MF",
+        },
+      },
+      {
+        members: [{ name: "./META-INF/MANIFEST.MF", data: active }],
+        expected: {
+          status: "absent",
+          multi_release: false,
+          manifest_path: null,
+        },
+      },
+      {
+        members: [
+          { name: "META-INF/MANIFEST.MF", data: active },
+          { name: "meta-inf/manifest.mf", data: active },
+        ],
+        expected: {
+          status: "ambiguous",
+          multi_release: null,
+          manifest_path: null,
+        },
+      },
+      {
+        members: [
+          { name: "META-INF/MANIFEST.MF", data: "Multi-Release true\r\n\r\n" },
+        ],
+        expected: {
+          status: "malformed",
+          multi_release: null,
+          manifest_path: "META-INF/MANIFEST.MF",
+        },
+      },
+    ];
+    const { call } = await connectLocalToolsMcp();
+    for (const [index, { members, expected }] of cases.entries()) {
+      const path = join(root, `manifest-${index}.jar`);
+      await writeFile(
+        path,
+        zipArchive([
+          ...members,
+          { name: "META-INF/versions/11/App.class", data: "fixture" },
+        ]),
+      );
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const inventory = inventoryFromInspection(result.json);
+      expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
+        kind: "jar-manifest",
+        ...expected,
+      });
+      expect(inventory.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: "META-INF/versions/11/App.class",
+        }),
       );
 
       const mcp = await call("inspect_artifact", { path });
