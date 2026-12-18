@@ -391,7 +391,6 @@ export function createGitHubApi({
     budget.requests += 1;
     return await apiRequest("GET", endpoint, budget);
   };
-  // Do not retain GitHub file patches or reuse a verdict across checkouts.
   const comparisons = new Map();
   const commits = new Map();
   const blobs = new Map();
