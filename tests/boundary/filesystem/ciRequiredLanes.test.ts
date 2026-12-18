@@ -851,7 +851,7 @@ it("uses the planned Apple rows and keeps full verification steps independent", 
   expect(
     condition("Run native Apple, iNES, and process boundary regressions"),
   ).toBe("matrix.suite == 'tests'");
-  expect(condition("Run every macOS-gated test")).toBe(
+  expect(condition("Run macOS artifact tests with the packaged helper")).toBe(
     "matrix.suite == 'tests'",
   );
 });
