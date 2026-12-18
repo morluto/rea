@@ -712,3 +712,438 @@ Templates, Receiving/Inboxes), API nav (Templates, Broadcasts, Automations,
 Contacts/Segments/Suppressions). Limits: the pricing `Marketing emails` tab
 was not selected in capture, and per-plan checkmark cells render as icons in
 accessibility text (row presence yes, per-plan marks need DOM/screenshot).
+
+## H. P1 scenario specs (B2, 2026-12-18, claim #1742; doc-only prep)
+
+Spec-only slice: no capture was run, no credentials were used, and no verdict
+cell changed (P1 rows stay blank). B3 adopts these specs into
+`docs/study/resend-capture-plan.md` (not edited here); B1 runs them. Live
+scenario files holding secret references stay outside git (B3 section 3);
+this section carries env-var names and shapes only, never values. Evidence
+stays outside the repo (B3 section 4).
+
+Grounding: B1 canonical evidence via `EVIDENCE-INDEX-B1.md` and
+`RUN-LOG-B1.txt` (`/tmp/rea-evidence/`), B3 plan sections 2/3/6/7, and REA
+source shapes verified in-tree (`src/domain/browserScenarioValues.ts:395-443`
+request steps, `:449-494` storage/secrets; `browserScenario.test.ts:202-216`
+cookie-seed example). Every URL below is either captured, nav-confirmed in
+canonical evidence, or marked `RECON-FROZEN` (destination copied from recon
+evidence before any verdict run). Nothing is guessed from prototype paths:
+prototype routes such as `/v1/emails` are claims under test, never Resend
+destinations.
+
+### H1. Origins: what is confirmed, what recon must decide
+
+- **Origin R = `https://resend.com` (confirmed).** Marketing (`/`,
+  `/pricing`), docs (`/docs/...`), and the login wall are all on this origin
+  in canonical evidence. P0-C final URL is `https://resend.com/login`
+  (GET 200, no redirect chain observed, `EVIDENCE-INDEX-B1`), reached from
+  the exact `/login` href in P0-A evidence. Section I (P0-D) rides Origin R.
+- **Origin D = post-login dashboard origin (unknown).** No canonical run
+  passed the wall, so no landing URL, app host, or dashboard path is known.
+  Per B3 section 6 / G5, `request` steps and storage seeds bind to the
+  `start_url` origin, and cross-origin flows need separate scenario files.
+  The P1 specs below therefore carry one app page-group per file with
+  `start_url` = `<APP_LANDING_URL>` frozen by recon: if the landing stays
+  on Origin R, Origin D **is** R (one origin, cookies seeded for R); if
+  login redirects to a new host, that host is Origin D and each file's
+  `start_url`, cookie `destination`, and GET paths bind to D. Spec counts
+  are reported per page-group (49 claim rows + 3 probes, all app-group);
+  the R-vs-D split is a recon outcome, not a B2 guess.
+- **App page paths are likewise unknown.** Destinations below are written as
+  `goto-*` steps whose URL is frozen from recon nav/sidebar hrefs (exact
+  strings recorded in the freeze note, H3). B3's P1 order (emails, domains,
+  API keys, settings) is the starting order; B7.1's sidebar capture in recon
+  confirms the real page names/order before freezing.
+
+### H2. Auth variants (pick one per run; Pete gates in H6)
+
+All variants share the canonical capture config (H7) and differ only in the
+auth prefix. Secret values are never written anywhere in this file.
+
+**C1 — Exported session cookie (B1-recommended first attempt).** Pete logs
+in manually in his own browser, exports the session cookie, and records the
+final landing URL. The scenario seeds it via declared secret reference
+(no literal value in the file):
+
+```json
+"secrets": [
+  { "secret_id": "resend_session_cookie",
+    "environment_variable": "RESEND_SESSION_COOKIE" }
+],
+"storage": { "cookies": [{
+  "name": "<COOKIE_NAME_FROM_EXPORT>",
+  "value": { "source": "secret", "secret_id": "resend_session_cookie" },
+  "destination": { "url": "<APP_LANDING_URL>" },
+  "http_only": true, "secure": true, "same_site": "Lax"
+}] }
+```
+
+Field shape per `browserScenarioValues.ts:449-494` (cookie entries require
+`name`, `value`, `destination`, `http_only`, `secure`, `same_site`). The
+cookie name, flags, destination URL, and even the env-var name above are
+recon/Pete-confirmed placeholders (B2 draft), not observed facts. This exact
+shape validated on 2026-12-18 (`validate-browser-scenario`, env unset):
+`{"valid":true,"actions":1,"secrets":1}`. No fill or submit steps exist in
+C1; session proof is the authenticated landing wait + authed nav (H4).
+
+**C2 — Staged email/password via declared secrets.** Env names are the ones
+B3 section 3 and the B1 index already name, `RESEND_TEST_EMAIL` /
+`RESEND_TEST_PASSWORD` (secret_ids below are B2 draft strings):
+
+```json
+"secrets": [
+  { "secret_id": "resend_test_email",
+    "environment_variable": "RESEND_TEST_EMAIL" },
+  { "secret_id": "resend_test_password",
+    "environment_variable": "RESEND_TEST_PASSWORD" }
+]
+```
+
+Draft prefix steps (locators from P0-C wall evidence; password step is
+staged, so its locator is recon-only): `p1-login-settle`
+(`wait_for_timeout` 4000 ms, mirroring canonical `login-settle`),
+`p1-fill-email` (`fill` role `textbox` name `Email`, exact name from P0-C,
+value secret `resend_test_email`), `p1-password-ready` (`wait_for` password
+field visible; locator `RECON-FROZEN` — the wall DOM carries the password
+input hidden and absent from the accessibility tree, so no exact name is
+claimed here), `p1-fill-password` (`fill`, locator frozen in recon, value
+secret `resend_test_password`), `p1-submit-login` (`click` role `button`
+name `Log In`, the wall's disabled-until-email button). This prefix shape
+validated schema-only on 2026-12-18: `{"valid":true,"actions":4,"secrets":2}`
+(actions counted there as settle/fill/fill/click; the extra `wait_for` is
+added by recon and re-validated then). Validation proves shape, not that
+the Password locator or submit succeeds: the invisible hCaptcha may
+challenge at submit (G6, H6 Gate 1). `start_url` for C2 is the confirmed
+`https://resend.com/login`.
+
+**C3 — Google/GitHub SSO (manual only).** Both buttons exist at the wall
+(P0-C), but popup OAuth is not automatable here (B3 section 6). Spec: Pete
+drives a headed browser manually (connect/passive recon per B3 section 1),
+then exports a session cookie and continues as C1. No automated SSO fill
+steps are spec'd; do not retry harder against a challenge (B3 section 6).
+
+### H3. Step-id freeze draft and the G6 freeze rule
+
+Step_ids below are a **frozen draft**: reserved now so B3 can adopt them
+verbatim, but not frozen for verdicts until recon completes. Mechanics
+(G6 + B3 sections 3/7): (1) a non-verdict recon run harvests the landing
+URL/origin, sidebar names and hrefs, per-page ready locators, row-click
+selectors, detail destinations, and network GET paths; (2) B3 records the
+adopted strings (any change from this draft is written down with its
+evidence); B1's already-executed strings win wherever a step reuses one
+(P0-A `home-ready`/`goto-pricing`/`pricing-ready`; P0-C `login-settle`/
+`login-ready` — P1 reuses the settled pattern under `p1-` names so rerun
+comparison never conflates flows); (3) the verdict evidence run uses the
+frozen list unchanged, with identical `step_id`s and identical capture
+selections across reruns (different selections compare as unknown, B3
+section 7). Locator vocabulary follows canonical lessons: `role=heading`
+does not validate (use `css h1` where recon confirms an `h1`, else the
+exact role name copied from recon accessibility text — role names must be
+the element's exact full accessible name), and no page is assumed to have
+a `main` landmark (home/pricing had none; login had one).
+
+Ready-locator draft per page: `wait_for` `css h1` visible (timeout
+20000 ms, canonical pattern) followed by a 1500 ms settle step
+(`*-settle`, canonical `pricing-settle`/`api-settle` pattern). Recon
+replaces the locator per page if `h1` is absent or ambiguous there; goto
+steps use `wait_until: load`, timeout 30000 ms (canonical values). Create
+forms are **opened only** under read-only P1 (visit the form page, capture,
+leave without submitting; Gate 2 covers any submit).
+
+Detail access draft (G5): list steps first; detail steps click the row
+(`p1-open-email-detail`, `p1-open-domain-detail`,
+`p1-open-webhook-deliveries`; click locators `RECON-FROZEN` from recon
+accessibility/DOM) then wait at the E-planned `p1-*-detail-ready` step.
+Step_ids do not change when selectors are frozen; if a list is empty in
+the test account, the click cannot be frozen and its rows stay blocked
+(H6 Gate 0 seeding decision) — an empty-list capture is still verdict
+evidence for the list half of those rows.
+
+### H4. Scenario files by page-group (one file per group, shared auth prefix)
+
+Common file header (every file below, values from canonical B1 scenarios,
+reconfirmed at recon): `browser.mode=launch`,
+`browser.executable_path=/usr/bin/google-chrome` (B1 host value),
+`command_timeout_ms=30000`, capture config per H7. C2 files additionally
+carry the H2-C2 prefix verbatim (`p1-login-settle` … `p1-submit-login`,
+Gate 1) and `start_url=https://resend.com/login`; C1 files carry the
+cookie seed and `start_url=<APP_LANDING_URL>` (recon-frozen, H1). Splitting
+by page-group follows B3's size ceilings (one scenario per flow keeps
+failures attributable). `goto-*` destinations are recon-frozen hrefs
+(H1); ready step_ids are the E-planned strings, adopted per H3.
+
+**File `p1-emails.json`** — start at landing, then:
+
+| step_id (draft) | Action draft | Rows answered |
+|---|---|---|
+| `app-ready` | `wait_for` landing ready (recon locator), then `app-settle` 1500 ms | B7.1 (sidebar names/order in chrome DOM), B7.2 switcher half |
+| `goto-emails`, `p1-emails-ready` | goto emails list (recon href); wait ready | A1.7, A5.1 (list half), A5.4, B2.8 (dashboard-filter half), B7.2 (Emails CTA label) |
+| `p1-open-email-detail`, `p1-email-detail-ready` | click first row (recon selector); wait detail | A1.8, A5.1 (detail half), B1.1, B1.3, B1.4 (detail half), B2.7 |
+| `p1-get-emails`, `p1-get-email-detail` | read-only GET candidates (H5) | support A1.7/A5.4/B2.8, B1.4 |
+
+**File `p1-domains.json`** — same landing prefix, then:
+
+| step_id (draft) | Action draft | Rows answered |
+|---|---|---|
+| `goto-domains`, `p1-domains-ready` | goto domains list; wait ready | A4.1, A4.2, B1.2, B1.6 (list half), B7.2 (Domains CTA label) |
+| `goto-domain-add`, `p1-domain-add-ready` | goto add-domain page (recon href); wait ready; **open only, no submit** | A4.4 (flow half), A4.8, B3.1, B3.2 (pre-submit copy half) |
+| `p1-open-domain-detail`, `p1-domain-detail-ready` | click a domain row; wait detail | A4.3, A4.6, A4.7, B1.5, B1.6 (detail half), B3.3 (existing-domain records), B3.4 (mechanism copy), A10.9 (probe) |
+| `p1-get-domains`, `p1-get-domain-detail` | read-only GET candidates (H5) | support B1.6, A4.9 dashboard residual |
+
+**File `p1-credentials.json`** — same landing prefix, then:
+
+| step_id (draft) | Action draft | Rows answered |
+|---|---|---|
+| `goto-api-keys`, `p1-api-keys-ready` | goto API keys page; wait ready (names/metadata only; never reveal/copy a secret value) | A2.3 (list half), B1.7, B4.2, A10.8 (probe), B7.2 (Create-key CTA label) |
+| `p1-api-key-create-ready` | open create form (recon click/goto); wait ready; **open only** | A2.3 (form half), B4.1 (presentation half) |
+| `goto-smtp-creds`, `p1-smtp-creds-ready` | goto SMTP credentials page (recon href; page existence itself is a recon finding) | A3.3 (list/warning half), B1.8, B4.4 |
+| `p1-smtp-cred-create-ready` | open SMTP create form; wait ready; **open only** | B4.3 (presentation half) |
+| `p1-get-api-keys`, `p1-get-smtp-creds` | read-only GET candidates (H5), summaries only | support B4.2, B4.4 |
+
+**File `p1-webhooks.json`** — same landing prefix, then:
+
+| step_id (draft) | Action draft | Rows answered |
+|---|---|---|
+| `goto-webhooks`, `p1-webhooks-ready` | goto webhooks page; wait ready | A6.4, B1.9 (list half), B5.3 (list half), B5.4 (test-control label only), A10.10 (controls half), B7.2 (Add-endpoint CTA label) |
+| `p1-webhook-create-ready` | open create form; wait ready; **open only** | B5.1 (form half), A10.10 (create half) |
+| `p1-open-webhook-deliveries`, `p1-webhook-deliveries-ready` | open deliveries for an endpoint (recon selector); wait ready | B1.9 (delivery half), B5.3 (history half), B5.5 (replay-control label only) |
+| `p1-get-webhooks`, `p1-get-webhook-deliveries` | read-only GET candidates (H5) | support B5.3, B1.9 |
+
+**File `p1-usage.json`** — same landing prefix, then:
+
+| step_id (draft) | Action draft | Rows answered |
+|---|---|---|
+| `goto-usage`, `p1-usage-ready` | goto usage/metrics page (recon href); wait ready | A6.5, A6.6, A6.7, B1.12, B6.1 (in-account half), B7.3 (usage half) |
+| `goto-suppressions`, `p1-suppressions-ready` | goto suppressions page (recon href; may live inside usage — recon decides same-file steps vs separate page) | A5.3, B1.11, B6.2, B7.3 (suppression-table half) |
+| `p1-get-usage`, `p1-get-suppressions` | read-only GET candidates (H5) | support B6.1, B6.2 |
+
+**File `p1-settings.json`** — same landing prefix, then:
+
+| step_id (draft) | Action draft | Rows answered |
+|---|---|---|
+| `goto-settings`, `p1-settings-ready` | goto account/settings (recon href); wait ready; open team/roles area if present (recon click, name copied) | B1.13 (dashboard half), B7.2 (switchers residual, with `app-ready`) |
+| `p1-get-settings` | read-only GET candidate (H5), only if recon shows a settings read the page itself makes | support B1.13 |
+
+### H5. Read-only GET `request`-step candidates (paths frozen in recon)
+
+`request` steps run via the page's own `fetch` on the `start_url` origin
+only, follow no redirects, and cannot complete on 3xx
+(`browserScenarioValues.ts:395-443`). Candidates below name the **purpose**
+only; the exact `path` is the same-origin GET path recon observes in the
+page's own network events (B3 section 3: "after noting the exact API paths
+from network events"), frozen per H3. Draft invariants for every
+candidate: `method=GET`, no `json` body, `expected_status=[200]` draft
+(recon confirms; omit the field if recon shows another 2xx), `save` only
+non-secret identifiers needed to chain a detail GET (for example an email
+or domain id returned by the list GET, later sent as `{saved:name}`),
+never tokens, secret values, or full credential objects. If recon finds
+no underlying GET for a purpose (server-rendered page), drop that
+candidate and verdict from the rendered page alone — do not invent an
+endpoint to fill the table.
+
+| step_id (draft) | GET purpose (path recon-frozen) | Rows supported |
+|---|---|---|
+| `p1-get-emails` | emails list as loaded by the list page | A1.7, A5.4, B2.8 |
+| `p1-get-email-detail` | single email record for the opened detail row | B1.4 (field set), A1.8 |
+| `p1-get-domains` | domains list as loaded by the list page | B1.6, A4.9 residual |
+| `p1-get-domain-detail` | single domain + DNS records for the opened detail | B1.5, B1.6, B3.3 |
+| `p1-get-api-keys` | key summaries as loaded (prefix/last-used; credential headers and values stay redacted in Evidence) | B4.2, B1.7 |
+| `p1-get-smtp-creds` | SMTP credential summaries as loaded | B4.4, B1.8 |
+| `p1-get-webhooks` | webhook endpoints as loaded | B5.3, A6.4 |
+| `p1-get-webhook-deliveries` | recent deliveries for an endpoint | B5.3, B1.9 |
+| `p1-get-usage` | usage summary as loaded by the usage page | B6.1, B1.12 |
+| `p1-get-suppressions` | suppression list as loaded | B6.2, B1.11 |
+| `p1-get-settings` | settings/team read, only if recon observes one | B1.13 |
+
+Explicitly **not** candidates under read-only P1: any POST/PUT/PATCH/DELETE
+`request` step, and any UI submit (send, create-issue, revoke, delete,
+verify, test-event, replay). Those exist only as Gate 2 approvals (H6);
+without them their rows verdict at most PARTIAL on docs/UI copy (G4).
+
+### H6. Pete approval gates (nothing below is pre-approved by this spec)
+
+- **Gate 0 — provision (blocks all P1).** Pete chooses the auth variant
+  (C1 cookie export, C2 disposable test account, or C3 manual SSO then C1)
+  and decides the test-account state: a brand-new empty account answers
+  list/empty halves only, while detail rows (A1.8, A4.3, B1.1, B3.3, B5.5,
+  …) need at least one sent email, one domain with issued DNS records, and
+  ideally one webhook endpoint with a delivery. Seeding that state via
+  sends/creates is itself Gate 2 territory; an unseeded account is a valid
+  (if thinner) recon outcome, recorded as such.
+- **Gate 1 — one login submit (C2 only).** Pete approves a single
+  credential-submit attempt in that turn. The invisible hCaptcha may
+  challenge (G6); a challenge is a finding to record, not a signal to retry
+  harder (B3 section 6). Connect mode against Pete's headed, manually
+  verified browser needs its own go-ahead. C1 needs no Gate 1 (Pete logs in
+  manually outside REA and exports the cookie).
+- **Gate 2 — behavioural writes (each item separately; default NO).**
+  Issuing a shown-once value: API key (B4.1), SMTP credential password
+  (B4.3), webhook signing secret (B5.1). Revoke/delete: API keys (B4.2),
+  SMTP credentials (B4.4), domains (A10.9), webhook endpoints (A10.10).
+  Domain lifecycle: add-domain submit with a real test domain (A4.8,
+  B3.1), duplicate-domain probe (B3.2), verify action (B3.4). Webhook
+  actions: send-test-event (B5.4), replay delivery (B5.5). Sends: any real
+  send, including test-mode addresses and invalid/unverified/suppressed/
+  idempotent-replay probes (A1.5, A5.2, B2.3–B2.6 live halves) — P0-D
+  (section I) is spec'd to answer these from docs first, so live sends
+  should only be proposed if docs leave a row genuinely open. Without the
+  matching Gate 2 item, verdicts on that row stop at PARTIAL (form/copy
+  observed, behaviour not exercised), per G4.
+- **Gate 3 — freeze and retention.** Pete/B3 approval of the recon freeze
+  note (H3) before the verdict run, and confirmation that evidence and
+  live scenario files stay outside the repo (B3 sections 3/4, H7).
+
+### H7. Capture config and inspection discipline (canonical reuse)
+
+Identical capture selections to canonical P0 runs, so rerun comparison
+stays eligible: `after_each_step` and `at_end` =
+`[dom, accessibility, screenshot, url]`; events =
+`[console, page-errors, network]` (add `popups` only for an approved C3
+recon); network `request_body`/`response_body`/`header_values` all true;
+limits = canonical block (`max_events=50000`,
+`max_network_transactions=4096`, `max_network_body_bytes=2097152`,
+`max_network_body_allocation_bytes=67108864`,
+`max_network_header_allocation_bytes=8388608`,
+`max_network_metadata_allocation_bytes=8388608`,
+`max_event_allocation_bytes=67108864`,
+`max_total_event_allocation_bytes=268435456`). No `storage` snapshot by
+default (session proof is the landing wait plus authed chrome; declared
+secret and cookie values are auto-redacted regardless). Screenshots may
+be withheld once secret values are known (B3 section 4) — P1 verdicts
+rest on accessibility + DOM, screenshot as layout proof where present.
+Inspection per B3 section 5 (summary, per-step artifacts, paged text);
+G8 discipline applies unchanged: per-step `complete` with dropped=0
+required before any ABSENT call, and the known scenario-level `events`
+incompleteness (`equality_eligible=false` on all canonical runs) is noted
+on every P1 verdict that leans on network content.
+
+### H8. Coverage reconciliation (49 claim rows + 3 probes)
+
+| File | Claim rows | Probes |
+|---|---|---|
+| `p1-emails.json` | A1.7, A1.8, A5.1, A5.4, B1.1, B1.3, B1.4, B2.7, B2.8, B7.1 (10) | — |
+| `p1-domains.json` | A4.1, A4.2, A4.3, A4.4, A4.6, A4.7, A4.8, B1.2, B1.5, B1.6, B3.1, B3.2, B3.3, B3.4 (14) | A10.9 |
+| `p1-credentials.json` | A2.3, A3.3, B1.7, B1.8, B4.1, B4.2, B4.3, B4.4 (8) | A10.8 |
+| `p1-webhooks.json` | A6.4, B1.9, B5.1, B5.3, B5.4, B5.5 (6) | A10.10 |
+| `p1-usage.json` | A5.3, A6.5, A6.6, A6.7, B1.11, B1.12, B6.1, B6.2, B7.3 (9) | — |
+| `p1-settings.json` | B1.13, B7.2 (2) | — |
+| **Total** | **49** | **3** |
+
+B7.2 is counted once (settings/chrome row) with its per-page CTA-label
+sub-checks riding each list step in H4. Origin split: all 52 rows are
+app-group; Origin R vs D per file is decided by recon (H1), so the honest
+per-origin count today is "app-group 49+3, origin TBD-by-recon" — a
+two-origin split is spec'd (separate files already) but not pre-counted.
+
+### H9. Still unspecified (P1)
+
+Landing URL and origin decision; every app page href; per-page ready
+locator where `css h1` fails; row-click selectors and whether lists are
+seeded enough to click; every GET path and status; cookie name/flags and
+the C1 env-var name; C2 password-step locator and staged-flow behaviour
+after email entry; hCaptcha behaviour at submit; whether an SMTP
+credentials page exists as a separate page (B4.3/B4.4 assume a surface to
+find, not a known page); whether suppressions lives inside usage;
+settings/team surface shape for B1.13. Each item closes in recon (H3)
+or a H6 gate — none is silently assumed by these specs.
+
+## I. P0-D scenario specs for the 18 blank NOW rows (B2, 2026-12-18)
+
+Capture-ready specs B1 can run with no new planning and no Pete gate
+(public docs, Origin R, no credentials, no submits). B3 adopts them into
+the capture plan (closing G9); B1 runs them. No verdict changes here:
+these 18 claim rows (section G still-blank list) plus probe A10.1 stay
+blank until P0-D evidence lands and B2 grades it. URL provenance per
+destination: **captured** (canonical P0-B pages/steps), **nav-confirmed**
+(exact path named in captured navs, G2 update in section F), or
+**RECON-FROZEN** (destination copied from evidence in the recon procedure
+below before the verdict run). Wait pattern everywhere: `wait_for` +
+`css h1` visible, timeout 20000 ms (all captured docs pages expose an
+`h1`; `role=heading` does not validate), plus a 1500 ms `*-settle` step;
+gotos use `wait_until: load`, timeout 30000 ms. Capture config identical
+to canonical P0-B (H7 block; network bodies on — schema rows need `NET`
+per section E). Step_ids reuse executed P0-B strings where the step means
+the same thing (`docs-ready`) and reserve new `goto-*`/`*-ready`/`*-settle`
+strings in B1's style; freeze rule as H3 (identical ids + selections
+across reruns).
+
+Recon procedure for the two RECON-FROZEN destinations (Sending reference,
+Domains reference — behind collapsed nav groups in canonical text, URLs
+not captured, G2 update): (1) offline first — search canonical
+`p0b-run2-evidence.json` DOM/accessibility for `href`s containing
+`sending`/`domains` (collapsed-group links may still be in DOM); (2) if
+absent, a short non-verdict recon capture starting at
+`https://resend.com/docs/api-reference/introduction` that clicks the nav
+group buttons (click locators = exact accessible names copied from
+canonical accessibility text; the index lists sidebar groups `Emails`
+(Sending, Receiving, Templates) and `Platform` (Domains, …)) and records
+each resulting URL artifact; (3) freeze the exact destination strings in
+the plan amendment, then run the verdict files below unchanged. If no
+click path reaches a reference page, record that finding and verdict the
+guide-level fallback surfaces captured instead — B2 grades then, not now;
+this spec does not invent a URL to fill the gap. The same offline search
+covers SMTP: no SMTP link appeared in any captured nav (G2 update), so no
+SMTP file is spec'd; A3.1/A3.2 keep their PARTIAL docs-half status unless
+recon surfaces a real page.
+
+**File `p0d-errors.json`** (both destinations nav-confirmed; specimen
+validated 2026-12-18: `{"valid":true,"actions":6,"secrets":0}`):
+
+| step_id | Action | Destination | Rows answered |
+|---|---|---|---|
+| `docs-ready` | `wait_for` css `h1` | start `https://resend.com/docs/api-reference/introduction` (captured) | anchor/reuse |
+| `goto-errors`, `errors-ready` | goto; wait ready | `https://resend.com/docs/api-reference/errors` (nav-confirmed) | A1.5, B2.10 |
+| `goto-limits`, `limits-ready`, `limits-settle` | goto; wait ready; settle 1500 ms | `https://resend.com/docs/api-reference/rate-limit` (nav-confirmed) | residuals: A8.3, A10.13 |
+
+**File `p0d-webhooks.json`** (destination nav-confirmed; specimen validated
+2026-12-18: `{"valid":true,"actions":4,"secrets":0}`):
+
+| step_id | Action | Destination | Rows answered |
+|---|---|---|---|
+| `docs-ready` | `wait_for` css `h1` | start `https://resend.com/docs/api-reference/introduction` (captured) | anchor/reuse |
+| `goto-webhooks`, `webhooks-ready`, `webhooks-settle` | goto; wait ready; settle 1500 ms | `https://resend.com/docs/webhooks/introduction` (nav-confirmed) | A6.1, A6.2, B1.10, B5.2; residual A10.7 (signing method) |
+
+**File `p0d-sending.json`** (Sending reference RECON-FROZEN; guide
+destinations are stem+slug candidates from G2-update nav evidence —
+hrefs confirmed in recon step (1)/(2) before freezing):
+
+| step_id | Action | Destination | Rows answered |
+|---|---|---|---|
+| `docs-ready` | `wait_for` css `h1` | start `https://resend.com/docs/api-reference/introduction` (captured) | anchor/reuse |
+| `goto-sending-ref`, `sending-ref-ready` | goto; wait ready | Sending reference page (**RECON-FROZEN** per procedure above) | A1.2, A1.6, A1.10, B2.1, B2.2, B2.3, B2.5, B2.9; residuals A1.4 (send half), A4.10 (send half) |
+| `goto-idempotency-guide`, `idempotency-guide-ready` | goto; wait ready | `/docs/dashboard/emails/idempotency-keys` (candidate, href-confirm in recon) | B2.4; residual A9.2 |
+| `goto-suppressions-guide`, `suppressions-guide-ready`, `sending-settle` | goto; wait ready; settle 1500 ms | `/docs/dashboard/emails/email-suppressions` (candidate, href-confirm in recon) | B2.5 (guide half) |
+
+**File `p0d-domains.json`** (Domains reference RECON-FROZEN; add-domain
+guide path nav-confirmed per G2 update, href re-confirmed in recon):
+
+| step_id | Action | Destination | Rows answered |
+|---|---|---|---|
+| `docs-ready` | `wait_for` css `h1` | start `https://resend.com/docs/knowledge-base/introduction` (captured; its nav carries a Domains group) | anchor/reuse |
+| `goto-domains-ref`, `domains-ref-ready` | goto; wait ready | Domains reference page (**RECON-FROZEN** per procedure above) | A4.5, A4.9, A4.10 |
+| `goto-add-domain-guide`, `add-domain-guide-ready`, `domains-settle` | goto; wait ready; settle 1500 ms | `https://resend.com/docs/add-a-domain` (nav-confirmed) | supports A4.5/A4.10 (onboarding-sender wording) |
+
+Coverage: errors file 2 rows (A1.5, B2.10), webhooks file 4 (A6.1, A6.2,
+B1.10, B5.2), sending file 9 (A1.2, A1.6, A1.10, B2.1, B2.2, B2.3, B2.4,
+B2.5, B2.9) plus probe A10.1 (cc/bcc/replyTo in the same schema capture),
+domains file 3 (A4.5, A4.9, A4.10) — **18 claim rows + 1 probe**, all on
+Origin R, spec count per origin: R=18 (+1 probe), app-group=0. Residuals
+noted in-table (A1.4, A4.10, A9.2, A10.7, A8.3, A10.13) ride along but are
+already graded or probe-only; B2 counts them separately when grading.
+G8 applies with full force here: field-absence verdicts (A1.10 template
+fields, B2.2 closed schema, A10.1 cc/bcc/replyTo) require the paged
+full-text inspection of B3 section 5 plus per-step completeness on the
+captured schema page; a truncated capture supports no ABSENT call.
+
+## J. What remains unspecified overall
+
+P1: everything in H9 (origin/landing, hrefs, locators, GET paths, cookie
+facts, password-step behaviour, seeded account state) plus all H6 Pete
+gates. P0-D: the Sending and Domains reference destination strings
+(recon procedure, section I), href confirmation for the two
+dashboard-guide candidates, and whether an SMTP docs page exists at all.
+Plan-side: B3 adoption of sections H/I step_ids and destinations into
+`resend-capture-plan.md`, and the G6 freeze note after recon. Until those
+land, milestone 3 verdicts stay exactly as section G left them
+(NOW 4 CONFIRMED / 1 REFUTED / 12 PARTIAL / 18 blank; P1 blank).
