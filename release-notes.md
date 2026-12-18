@@ -99,6 +99,7 @@
 * **analysis-view:** fit web page collections to byte budget ([#19038](https://github.com/morluto/rea/issues/19038)) ([e6424c7](https://github.com/morluto/rea/commit/e6424c7885d2eb9cb04599a9cf76aee7c31adcc3))
 * **analysis-view:** read a summary's parent from the summary's own ID ([#19463](https://github.com/morluto/rea/issues/19463)) ([bfd5826](https://github.com/morluto/rea/commit/bfd582630a61beb4f0d51c93acd042d3b24e4f5f))
 * **analysis-view:** resolve a bundled summary's parent from the same file ([#19479](https://github.com/morluto/rea/issues/19479)) ([c471e19](https://github.com/morluto/rea/commit/c471e19d0f799a7ce53beb3eef1c833b97c00f6a))
+* **android-ota:** report truncated header, manifest and data extents ([#21157](https://github.com/morluto/rea/issues/21157)) ([ebe36ae](https://github.com/morluto/rea/commit/ebe36aebb6e8e3045238b2d9be8037c9e45e053d))
 * **android-sparse:** report truncated header and chunk extents ([#21134](https://github.com/morluto/rea/issues/21134)) ([6435e9f](https://github.com/morluto/rea/commit/6435e9fb7f85b88be0917b16024e86ed6d33c398))
 * **android-vbmeta:** report truncated header and image extents ([#21147](https://github.com/morluto/rea/issues/21147)) ([1c3de68](https://github.com/morluto/rea/commit/1c3de68fafc26b889ec20586bf7abf05c6bcd27e))
 * **android:** disable JVM perf data for JADX Java launches ([#3772](https://github.com/morluto/rea/issues/3772)) ([ad44193](https://github.com/morluto/rea/commit/ad441936092ed05e3e8e8290e74f96ddccbc6d20))
