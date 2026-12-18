@@ -62,6 +62,12 @@ const inspectedInventory = (raw: unknown) => {
   const report = artifactInspectionResultSchema.parse(
     envelope.normalized_result,
   );
+  expect(report.next_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_jvm_members",
+      authority: "artifact-bytes",
+    }),
+  );
   const substep = report.substeps.find(
     ({ operation }) => operation === "inventory_artifact",
   );
