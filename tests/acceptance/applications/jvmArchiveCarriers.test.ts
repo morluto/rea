@@ -97,6 +97,23 @@ cliTest(
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
+      for (const raw of [result.json, mcp.structuredContent]) {
+        const report = artifactInspectionResultSchema.parse(
+          parseEvidence(raw).normalized_result,
+        );
+        const extraction = report.next_probes.find(
+          (probe) => probe.operation === "extract_artifact",
+        );
+        if (format === "jar")
+          expect(extraction).toMatchObject({
+            authority: "artifact-bytes",
+            rationale: expect.stringContaining("jar_class"),
+          });
+        else if (format === "war" || format === "ear") {
+          expect(extraction?.rationale).toContain("occurrence_ids");
+          expect(extraction?.rationale).not.toContain("jar_class");
+        } else expect(extraction?.rationale ?? "").not.toContain("jar_class");
+      }
     }
   },
 );

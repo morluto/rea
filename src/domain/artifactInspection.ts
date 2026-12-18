@@ -554,20 +554,37 @@ const bfltProbes = (
 
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
-): ArtifactInspectionResult["next_probes"] =>
-  inventory.occurrences.some(
-    ({ logical_path, entry_kind }) =>
-      logical_path === "extension.vsixmanifest" && entry_kind === "file",
+): ArtifactInspectionResult["next_probes"] => {
+  const probes: ArtifactInspectionResult["next_probes"] = [];
+  if (
+    inventory.occurrences.some(
+      ({ logical_path, entry_kind }) =>
+        logical_path === "extension.vsixmanifest" && entry_kind === "file",
+    )
   )
-    ? [
-        {
-          operation: "inspect_vsix_package",
-          rationale:
-            "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
-          authority: "artifact-bytes",
-        },
-      ]
-    : [];
+    probes.push({
+      operation: "inspect_vsix_package",
+      rationale:
+        "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+      authority: "artifact-bytes",
+    });
+  const format = inventory.manifest.root_format;
+  if (
+    isZipJvmArchiveFormat(format) &&
+    inventory.coverage.status === "complete" &&
+    inventory.occurrences.some(
+      (row) => row.parent_occurrence_id !== null && row.entry_kind === "file",
+    )
+  )
+    probes.push(
+      extractionProbe(
+        format === "jar"
+          ? 'Use jar_class with a JVM internal name and Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+          : "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.",
+      ),
+    );
+  return probes;
+};
 
 const espFlashDumpProbes = (
   inventory: ArtifactInventoryResult,
