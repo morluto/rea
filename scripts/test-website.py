@@ -978,6 +978,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
+    def test_sync_rejects_nested_shared_regions_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            page = site / "guide.html"
+            source = ("    <!-- website:footer:start -->\n    <!-- website:header:start -->\n"
+                      "    <!-- website:header:end -->\nAuthored paragraph\n    <!-- website:footer:end -->")
+            page.write_text(source)
+            with patch.object(WEBSITE, "shared_blocks", return_value={"header": "H\n", "footer": "F\n"}):
+                with self.assertRaisesRegex(ValueError, "overlap"):
+                    WEBSITE.sync_pages(root)
+            self.assertEqual(page.read_text(), source)
+
     def test_sync_reads_language_inventory_once_and_refreshes_next_time(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
