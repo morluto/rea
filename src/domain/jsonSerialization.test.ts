@@ -62,6 +62,17 @@ describe("streamed JSON representation", () => {
     expect(bounded).toBeLessThan(exact);
   });
 
+  it("keeps bounded scalar sizes aligned with the first JSON part", () => {
+    for (const value of [null, true, -0, 1e21, "é😀\n", "\0".repeat(8192)]) {
+      expect(jsonByteLength(value, 0)).toBe(
+        Buffer.byteLength(JSON.stringify(value)),
+      );
+    }
+    const long = "x".repeat(8191) + "😀";
+    expect(jsonByteLength(long, 0)).toBe(1);
+    expect(jsonByteLength(long)).toBe(Buffer.byteLength(JSON.stringify(long)));
+  });
+
   it("preserves surrogate pairs across string and buffer boundaries", () => {
     const value = { text: `${"x".repeat(8190)}😀${'中文\n"'.repeat(20000)}` };
     expectNativeJson(value);

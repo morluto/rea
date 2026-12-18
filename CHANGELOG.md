@@ -617,6 +617,8 @@
 
 - Speed up JSON storage estimates for Evidence with long plain or escaped strings.
 
+- Reduce repeated JSON sizing work for source-map URLs and identifiers.
+
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
 - Scan long ASCII spans in batches when file string inspection selects UTF-8 only.
