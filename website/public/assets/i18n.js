@@ -37,9 +37,11 @@ document.querySelectorAll("[data-language]").forEach(followLanguage);
 
 const picker = document.querySelector(".language-picker");
 if (picker !== null) {
-  document.addEventListener("click", (event) => {
+  const closeOutside = (event) => {
     if (!picker.contains(event.target)) picker.open = false;
-  });
+  };
+  document.addEventListener("click", closeOutside);
+  document.addEventListener("focusin", closeOutside);
   picker.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       picker.open = false;
