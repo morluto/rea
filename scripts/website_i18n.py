@@ -2,7 +2,7 @@
 
 from collections import Counter
 from html import escape, unescape
-from html.parser import HTMLParser
+from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
 from pathlib import Path
@@ -132,6 +132,7 @@ class Node:
     def __init__(self, tag, attrs, start, open_end, line):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
+        self.quoted_spans = None
         self.children = []
         self.parent = None
 
@@ -139,9 +140,10 @@ class Node:
 class Document(HTMLParser):
     """Parse structure while retaining original start tags, text and source positions."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, track_attribute_spans=False):
         super().__init__(convert_charrefs=False)
         self.source = source
+        self.track_attribute_spans = track_attribute_spans
         self.offsets = [0]
         for match in re.finditer("\n", source):
             self.offsets.append(match.end())
@@ -159,7 +161,21 @@ class Document(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         start = self.position()
-        node = Node(tag, attrs, start, start + len(self.get_starttag_text()), self.getpos()[0])
+        raw = self.get_starttag_text()
+        node = Node(tag, attrs, start, start + len(raw), self.getpos()[0])
+        if self.track_attribute_spans and attrs:
+            node.quoted_spans = {}
+            cursor = tagfind_tolerant.match(raw, 1).end()
+            for name, _ in attrs:
+                match = attrfind_tolerant.match(raw, cursor)
+                if not match or match[1].lower() != name:
+                    raise ValueError(f"Cannot locate {name} on line {node.line}")
+                cursor = match.end()
+                value = match[3]
+                if name in node.quoted_spans or not value or value[0] not in ("'", '"'):
+                    node.quoted_spans[name] = None
+                else:
+                    node.quoted_spans[name] = start + match.start(3), start + match.end(3)
         node.parent = self.stack[-1]
         node.parent.children.append(node)
         self.nodes.append(node)
@@ -278,11 +294,11 @@ def prose_units(source, path):
     return units
 
 
-def attribute_units(source, path):
+def attribute_units(source, path, *, track_attribute_spans=False):
     """Extract accessibility labels and authored metadata without translating URLs."""
     from website import DEFAULT_IMAGE_ALT
     units = []
-    document = Document(source)
+    document = Document(source, track_attribute_spans=track_attribute_spans)
     for node in document.nodes:
         if skipped(node):
             continue
@@ -463,13 +479,11 @@ def checked_catalog(root, language, template, strict=False):
     return messages, missing
 
 
-def replace_attribute(raw, name, value):
-    """Change one parsed start-tag attribute without modifying adjacent markup."""
-    pattern = re.compile(r"(\s" + re.escape(name) + r"\s*=\s*)([\"'])(.*?)\2", re.DOTALL | re.IGNORECASE)
-    updated, count = pattern.subn(lambda match: match[1] + '"' + escape(value, quote=True) + '"', raw)
-    if count != 1:
-        raise ValueError(f"Expected one quoted {name} attribute: {raw[:100]}")
-    return updated
+def attribute_edit(node, name, value):
+    span = node.quoted_spans.get(name) if node.quoted_spans is not None else None
+    if span is None:
+        raise ValueError(f"Expected one quoted {name} attribute on line {node.line}")
+    return (*span, '"' + escape(value, quote=True) + '"')
 
 
 def apply_edits(source, edits):
@@ -545,22 +559,21 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
     replacements = []
-    for node in Document(source).nodes:
+    for node in Document(source, track_attribute_spans=True).nodes:
         if "data-language" in node.attrs:
             continue
-        raw = source[node.start:node.open_end]
         if metadata is not None:
             if node.tag == "html":
-                raw = replace_attribute(raw, "lang", code)
-                raw = raw[:-1] + f' dir="{language["dir"]}">'
+                replacements.append(attribute_edit(node, "lang", code))
+                replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
             if node.tag == "meta":
                 key = node.attrs.get("property") or node.attrs.get("name")
                 if key in {"og:title", "twitter:title"}:
-                    raw = replace_attribute(raw, "content", metadata.titles[0])
+                    replacements.append(attribute_edit(node, "content", metadata.titles[0]))
                 elif key in {"og:description", "twitter:description"}:
-                    raw = replace_attribute(raw, "content", metadata.descriptions[0])
+                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
                 elif key == "og:url":
-                    raw = replace_attribute(raw, "content", canonical)
+                    replacements.append(attribute_edit(node, "content", canonical))
         for attribute in ("href", "src"):
             if attribute not in node.attrs:
                 continue
@@ -569,14 +582,21 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 value = canonical
             else:
                 value = relative_reference(reference, source_path, output_path, site, available, code, figures)
-            raw = replace_attribute(raw, attribute, value)
+            replacements.append(attribute_edit(node, attribute, value))
         if metadata is None:
             if node.tag == "meta" and node.attrs.get("property") == "og:url":
-                raw = replace_attribute(raw, "content", canonical)
+                replacements.append(attribute_edit(node, "content", canonical))
             if node.tag == "html":
-                raw = raw[:-1] + ' data-translation-fallback="true">'
-        if raw != source[node.start:node.open_end]:
-            replacements.append((node.start, node.open_end, raw))
+                replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
+    return apply_edits(source, replacements)
+
+
+def render_attributes(source, relative, messages):
+    units = attribute_units(source, relative, track_attribute_spans=True)
+    replacements = [
+        attribute_edit(node, attribute, messages[(context, text)])
+        for context, text, _, node, attribute in units
+    ]
     return apply_edits(source, replacements)
 
 
@@ -589,11 +609,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
-    replacements = {}
-    for context, text, _, node, attribute in attribute_units(source, relative):
-        raw = replacements.get(node.start, source[node.start:node.open_end])
-        replacements[node.start] = replace_attribute(raw, attribute, messages[(context, text)])
-    source = apply_edits(source, [(node.start, node.open_end, replacements[node.start]) for node in Document(source).nodes if node.start in replacements])
+    source = render_attributes(source, relative, messages)
     metadata.feed(source)
     source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
