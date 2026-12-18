@@ -466,6 +466,93 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("counts a single configuration object as one entry", async () => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      ...basePackageJsonFields(),
+      contributes: {
+        configuration: {
+          title: "Hello",
+          order: 1,
+          properties: {
+            "hello.a": { type: "string" },
+            "hello.b": { type: "string" },
+          },
+        },
+      },
+    }),
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+  ]);
+});
+
+it("counts configuration categories in both forms the same way", async () => {
+  const single = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: { title: "Hello", properties: { "hello.a": {} } },
+        },
+      }),
+    }),
+  );
+  const arrayForm = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: [
+            { title: "Hello", properties: { "hello.a": {} } },
+            { title: "More", properties: { "hello.b": {} } },
+          ],
+        },
+      }),
+    }),
+  );
+  expect(single.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+  ]);
+  expect(arrayForm.contributes.keys).toEqual([
+    { name: "configuration", count: 2 },
+  ]);
+});
+
+it("counts a single keybinding object as one entry", async () => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      ...basePackageJsonFields(),
+      contributes: {
+        keybindings: {
+          command: "hello.run",
+          key: "ctrl+alt+h",
+          when: "editorTextFocus",
+        },
+      },
+    }),
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.contributes.keys).toEqual([{ name: "keybindings", count: 1 }]);
+});
+
+it("keeps map-shaped contribution points counted by their keys", async () => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      ...basePackageJsonFields(),
+      contributes: {
+        menus: {
+          "editor/title": [{ command: "hello.run" }],
+          "explorer/context": [{ command: "hello.run" }],
+        },
+      },
+    }),
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.contributes.keys).toEqual([{ name: "menus", count: 2 }]);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({

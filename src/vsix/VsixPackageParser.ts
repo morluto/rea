@@ -313,6 +313,17 @@ const contributeCount = (value: unknown): number => {
   return 1;
 };
 
+const ONE_OR_MANY_CONTRIBUTION_POINTS: ReadonlySet<string> = new Set([
+  "commands",
+  "configuration",
+  "keybindings",
+]);
+
+const oneOrManyEntries = (value: unknown): readonly unknown[] => {
+  if (Array.isArray(value)) return value;
+  return isRecord(value) ? [value] : [];
+};
+
 type PackageJsonEntry =
   | { readonly kind: "resolved"; readonly path: string }
   | { readonly kind: "escaped"; readonly path: string };
@@ -625,16 +636,14 @@ const parsePackageJsonDocument = (
   if (entries.some(([name]) => name.length === 0))
     limitations.push(VSIX_LIMITATIONS.emptyContributesKey);
   const commandsRaw = contributesRaw?.commands;
-  const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
-    ? commandsRaw
-    : isRecord(commandsRaw)
-      ? [commandsRaw]
-      : [];
+  const commandRows = oneOrManyEntries(commandsRaw);
   const keys = entries
     .filter(([name]) => name.length > 0)
     .map(([name, item]) => ({
       name,
-      count: name === "commands" ? commandRows.length : contributeCount(item),
+      count: ONE_OR_MANY_CONTRIBUTION_POINTS.has(name)
+        ? oneOrManyEntries(item).length
+        : contributeCount(item),
     }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
   const commands = listedCommands.items.map((command) => {
