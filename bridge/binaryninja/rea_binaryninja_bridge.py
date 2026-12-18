@@ -20,10 +20,10 @@ VIEW_TYPES_BY_FORMAT = {
 }
 
 STRING_ENCODINGS = {
-    "AsciiString": "ascii",
-    "Utf8String": "utf-8",
-    "Utf16String": "utf-16",
-    "Utf32String": "utf-32",
+    "AsciiString": ("ascii", 1),
+    "Utf8String": ("utf-8", 1),
+    "Utf16String": ("utf-16", 2),
+    "Utf32String": ("utf-32", 4),
 }
 
 FUNCTION_FACETS = (
@@ -756,22 +756,38 @@ class Session:
         return strings, names
 
     def _string(self, string: Any) -> Dict[str, Any]:
-        view = self.require_view()
         string_type = _enum_name(string.type)
+        encoding, unit_bytes = STRING_ENCODINGS.get(string_type, (None, 1))
+        length = int(string.length)
+        minimum_json_bytes = length // unit_bytes
+        if minimum_json_bytes > self.budget.remaining:
+            self.budget.charge(minimum_json_bytes)
+        raw = string.raw
+        if len(raw) != length:
+            raise BridgeError(
+                "incomplete_string",
+                "Binary Ninja returned a different byte count for a detected string",
+                {
+                    "address": hex_address(string.start),
+                    "expected_bytes": length,
+                    "observed_bytes": len(raw),
+                },
+            )
         item: Dict[str, Any] = {
             "address": hex_address(string.start),
             "type": string_type,
-            "encoding": STRING_ENCODINGS.get(string_type),
-            "byte_length": int(string.length),
+            "encoding": encoding,
+            "byte_length": length,
         }
-        try:
-            item["value"] = string.value
-        except Exception as cause:
-            if string.length > self.budget.remaining:
-                self.budget.charge(string.length)
-            raw = view.read(string.start, string.length)
-            item["value"] = raw.decode("latin-1", "replace")
-            item["decoding_failure"] = str(cause)
+        if encoding is None:
+            item["decoding_failure"] = "Unrecognized string type"
+        else:
+            try:
+                item["value"] = raw.decode(encoding)
+                return item
+            except UnicodeError as cause:
+                item["decoding_failure"] = str(cause)
+        item["value"] = raw.decode("latin-1")
         return item
 
 

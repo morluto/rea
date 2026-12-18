@@ -81,10 +81,34 @@ workspaceCliTest(
         { address: "0x1000", value: "main" },
         { address: "0x2000", value: "sub_2000" },
       ]);
+      const undecodable = {
+        address: "0x3020",
+        value: "badÿ",
+        string: { encoding: "utf-8", byte_length: 4 },
+        decoding: {
+          available: false,
+          reason: expect.stringContaining("Latin-1"),
+        },
+      };
       expect((await observe("list_strings")).normalized_result).toMatchObject([
         { address: "0x3000", value: "hello", string: { encoding: "ascii" } },
-        { address: "0x3010", value: "wide", string: { encoding: "utf-16" } },
+        {
+          address: "0x3010",
+          value: "wide",
+          string: { encoding: "utf-16", byte_length: 10 },
+        },
+        undecodable,
       ]);
+      const search = await observe("search_strings", { pattern: "badÿ" });
+      expect(search.normalized_result).toMatchObject([undecodable]);
+      expect(search.raw_result).toMatchObject({
+        bridge: expect.arrayContaining([
+          expect.objectContaining({
+            address: "0x3020",
+            decoding_failure: expect.any(String),
+          }),
+        ]),
+      });
       expect((await observe("procedure_address", main)).normalized_result).toBe(
         "0x1000",
       );
