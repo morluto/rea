@@ -725,7 +725,7 @@ async function main() {
   const createdAfter = batchManifest.selection?.createdAfter;
   const failureIndex =
     typeof createdAfter === "string" &&
-    Number.isFinite(Date.parse(createdAfter))
+    Number.isFinite(parseGitHubTimestamp(createdAfter))
       ? await api.listRecentFailures(repository, createdAfter, defaultBranch)
       : undefined;
   await reportCiFailures({
