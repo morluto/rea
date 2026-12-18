@@ -57,14 +57,16 @@ the CLI and an MCP session that retains Evidence and offers
 `inspect_analysis_view` return complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
 which defaults to 32,768 compact JSON bytes. Larger results include
-`delivery` facts and return the retained `summary` of identity, ar members,
+`delivery` facts and return a `summary` of identity, ar members,
 coverage and counts when it also fits. When the summary is withheld, the CLI
 prints the delivery facts and MCP returns `resource_constraint` with its
 paging call at `details.reported_limits.agent_budget.next`. Follow
 `delivery.next` when present to page the complete Evidence through
 `inspect_analysis_view` kind `evidence-json` without reopening the `.deb`.
 The response's `delivery.note` states the recovery, and a cache-file
-`delivery.next` names the retained file's path and Evidence ID.
+`delivery.next` names the retained file's path and Evidence ID. If the CLI
+reports `delivery.retained: "not-retained"`, use `delivery.rerun.complete`
+for full output or `delivery.rerun.retained` to save a new bundle.
 `--detail complete` / `detail: "complete"` requests the full Evidence inline
 even when it exceeds the agent result budget; the MCP transport limit still
 applies. Other MCP sessions deliver complete Evidence within that limit.
