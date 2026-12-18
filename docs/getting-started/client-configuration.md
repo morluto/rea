@@ -208,9 +208,15 @@ rea setup --client codex --tool-catalog-profile hot-cold
 The plan shows `REA_MCP_TOOL_CATALOG_PROFILE=hot-cold` before approval. This
 selects server catalog loading; enable and verify the client's catalog refresh
 separately. Setup preserves its existing feature flags and tool approval lists.
-To restore upfront advertisement, use `--tool-catalog-profile full`, then
-reconnect. Omitting the option preserves the saved profile and keeps `full` for
-a new registration. Existing explicit environment selections are also retained.
+To advertise all tools in the selected families upfront, use
+`--tool-catalog-profile full`, then reconnect. Omitting the option preserves
+the saved profile and keeps `full` for a new registration.
+
+Changing the profile leaves the family selection in place. For example, if you
+previously selected `--tool-families session`, switching to `full` still exposes
+only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
+from REA's registration and restart the client. Omitting `--tool-families`
+during setup preserves the saved selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit
