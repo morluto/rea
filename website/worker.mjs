@@ -37,7 +37,9 @@ function prefersMarkdown(accept) {
         const name = parameter.slice(0, separator).trim();
         const value = parameter.slice(separator + 1).trim();
         if (name === "q" && quality === undefined) {
-          quality = Number(value);
+          quality = /^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(value)
+            ? Number(value)
+            : NaN;
         } else if (name === "charset") {
           charset =
             value.startsWith('"') && value.endsWith('"')
@@ -45,14 +47,14 @@ function prefersMarkdown(accept) {
               : value;
         }
       }
-      const q = quality === undefined ? 1 : quality;
+      if (quality !== undefined && Number.isNaN(quality)) return null;
       return {
         type: type.trim(),
         charset,
-        q: q >= 0 && q <= 1 ? q : 0,
+        q: quality === undefined ? 1 : quality,
       };
     },
-  );
+  ).filter((range) => range !== null);
   const quality = (types) => {
     for (const match of types) {
       const matches = ranges.filter(
