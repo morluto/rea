@@ -742,8 +742,9 @@ lanes. Classification compares the PR head with its merge base, so later
 base-branch changes do not expand that scope. Static and portable-test aggregate jobs
 remain present and fail if classification fails.
 
-Pull requests with code changes run only the portable tests the change
-affects; main pushes, scheduled and manual runs, release qualification and
+Fast PRs with code changes run affected portable tests or the complete suite.
+Default pushes to `main` warm caches without running portable tests. Scheduled
+sweeps that need fresh results, manual runs, release qualification and
 `ci:full` run the complete suite. See
 [pull-request test selection](development/testing.md#pull-request-test-selection)
 for the selection rules, fallbacks and gate.
@@ -830,16 +831,17 @@ the PR; scheduled full qualification reports it after merge. Ownership globs do
 not follow imports. Use the `ci:full` label when a change may have native-host
 or provider effects outside its owners.
 
-Ordinary main pushes use the same owner scopes as PRs. Their diff starts at a
-successful ancestor push run of this CI workflow, rather than the preceding
-push: changes from failed or cancelled intermediate runs remain in scope.
-Missing, untrusted, or non-ancestor history selects the fast Linux x64
-baseline: portable checks and the Linux runtime lane. The lookup is
-bounded to the last 100 successful push runs; lookup failures broaden selection.
-Pull requests run their selected tests, or the complete suite when selection
-falls back; main pushes run the source group and every fast built shard, without coverage
-instrumentation in this fast tier. Ordinary PR matrices cancel remaining
-shards after the first failure. Main,
+Pushes to `main` default to the `warm` tier, which runs static checks, the
+build and advertised-schema verification to refresh shared caches. Set the
+repository variable `REA_CI_FULL_ON_PUSH=true` to enable fast verification on
+each push. In that mode, CI selects lanes by comparing the head with a
+successful ancestor from a scheduled CI run. It searches up to the last
+100 successful scheduled runs. Without a verified ancestor, push verification
+falls back to portable checks and the Linux runtime lane. When portable tests
+are selected on a fast push, the source group and all ten built shards run
+without coverage.
+
+Ordinary PR matrices cancel remaining shards after the first failure. Main,
 `ci:full`, scheduled, manual, and release qualification retain every shard's
 results after a failure. Available failed-shard reports remain diagnostic only:
 failed, cancelled, skipped, or missing selected shards cannot pass the gate or
@@ -857,11 +859,8 @@ Scheduled full qualification is admitted every six hours at minute 23 (03:23,
 sweeps run on the intervening two-hour slots (01:23, 05:23, 07:23, 11:23,
 13:23, 17:23, 19:23, and 23:23 UTC), running the complete portable suite,
 publishing `test-timings-fast`, and running changed host/provider lanes since
-the last verified scheduled ancestor. Pushes to `main` default to the `warm`
-tier (running `static`, `build`, advertised-schema verification, and refreshing
-shared caches without replaying the 12-shard portable suite); setting
-`REA_CI_FULL_ON_PUSH=true` restores per-push fast verification. Other scheduled
-runs can reuse a successful receipt for the exact source SHA
+the last verified scheduled ancestor. Other scheduled runs can reuse a
+successful receipt for the exact source SHA
 from the same repository's trusted CI workflow on its default branch (full
 qualification requires `ci-full-qualification-v1`; fast sweeps accept either
 `ci-full-qualification-v1` or `ci-fast-sweep-v1`). Both the
