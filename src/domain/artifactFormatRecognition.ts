@@ -199,8 +199,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
   when("zip", hasZipSignature),
-  ({ prefix }) =>
-    recognizeTarPrefix(prefix) === undefined
+  ({ prefix, fileSize }) =>
+    recognizeTarPrefix(prefix, fileSize) === undefined
       ? undefined
       : { state: "recognized", format: "tar" },
   when("godot-pck", hasGodotPckHeader),
