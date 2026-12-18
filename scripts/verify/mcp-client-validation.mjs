@@ -1,4 +1,4 @@
-import { tokenize } from "./source-tokens.mjs";
+import { callOpenAfterTypeArguments, tokenize } from "./source-tokens.mjs";
 import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
 
 // Skips files that never name Client. Comments between `new`, `Client` and
@@ -26,19 +26,6 @@ const keyName = (source, token) =>
   token.kind === "id" ? token.text : quotedText(source, token);
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
-
-const openCallAfterTypeArguments = (tokens, at) => {
-  if (!isPunct(tokens[at], "<")) return at;
-  let depth = 0;
-  for (let index = at; index < tokens.length; index += 1) {
-    if (isPunct(tokens[index], "<")) depth += 1;
-    else if (isPunct(tokens[index], ">")) {
-      depth -= 1;
-      if (depth === 0) return index + 1;
-    }
-  }
-  return undefined;
-};
 
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
@@ -99,12 +86,8 @@ export const countDefaultValidationClients = (content) => {
       tokens[index + 1].text !== "Client"
     )
       continue;
-    const open = openCallAfterTypeArguments(tokens, index + 2);
-    if (
-      open !== undefined &&
-      isPunct(tokens[open], "(") &&
-      !callNamesValidator(content, tokens, open)
-    )
+    const open = callOpenAfterTypeArguments(tokens, index + 2);
+    if (open !== undefined && !callNamesValidator(content, tokens, open))
       count += 1;
   }
   return count;

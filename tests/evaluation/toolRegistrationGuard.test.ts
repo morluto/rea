@@ -15,6 +15,18 @@ it.each([
     "a multi-line registration",
     "server\n  .registerTool(\n    contract.name,\n    options,\n    run,\n  );",
   ],
+  [
+    "a generic function-type argument",
+    "server.registerTool<() => void>(name, options, run);",
+  ],
+  [
+    "a generic object-type argument with a method signature",
+    "server.registerTool<{ run(): void }>(name, options, run);",
+  ],
+  [
+    "a nested generic function-type argument",
+    "server.registerTool<Wrapper<() => void>>(name, options, run);",
+  ],
 ])("counts %s", (_name, content) => {
   expect(toolRegistrationCount(content)).toBe(1);
 });
