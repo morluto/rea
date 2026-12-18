@@ -424,8 +424,9 @@ def new_page(root, route, title, description):
     if not route or parts.is_absolute() or ".." in parts.parts or "\\" in route or parts.suffix:
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
-    if parts.parts and parts.parts[0] in REDIRECT_ROUTES:
-        target, _ = REDIRECT_ROUTES[parts.parts[0]]
+    alias = parts.parts[0].casefold() if parts.parts else ""
+    if alias in REDIRECT_ROUTES:
+        target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):

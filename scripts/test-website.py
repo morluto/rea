@@ -907,7 +907,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             templates.mkdir(parents=True)
             (templates / "page.html").write_text("<main>$title</main>")
             with patch.object(WEBSITE, "shared_blocks", return_value={}):
-                for route in ("showcases", "environments/demo"):
+                for route in ("showcases", "environments/demo", "ShowCases", "Environments/demo"):
                     with self.subTest(route=route), self.assertRaisesRegex(ValueError, "redirect"):
                         WEBSITE.new_page(root, route, "Guide", "Example")
                 self.assertFalse((root / "website/public").exists())
