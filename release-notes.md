@@ -486,6 +486,7 @@
 * **javascript:** resolve __dirname template literal paths like concatenation ([#19326](https://github.com/morluto/rea/issues/19326)) ([5de57bb](https://github.com/morluto/rea/commit/5de57bb656d3544f9d69f13e1abfb20f90ab3cae))
 * **javascript:** resolve retained application summaries in graph workflows ([#19418](https://github.com/morluto/rea/issues/19418)) ([5d175bd](https://github.com/morluto/rea/commit/5d175bd9c093602117dc4e248a2173eb85027432))
 * **javascript:** skip export bindings when selecting a verifier module seed ([#20647](https://github.com/morluto/rea/issues/20647)) ([90eece3](https://github.com/morluto/rea/commit/90eece3e4087977c60f9c45f0cf808ac7b260737))
+* **json:** check escape expansion before allocating a sizing chunk ([#20761](https://github.com/morluto/rea/issues/20761)) ([01f6932](https://github.com/morluto/rea/commit/01f6932fef40c794b229d50886f5156528fba781))
 * **kernel:** keep cancelled queue reservations behind active work ([#19663](https://github.com/morluto/rea/issues/19663)) ([0690b7c](https://github.com/morluto/rea/commit/0690b7c426a346cd02ad48821417b990aefcec7c))
 * **keyed-archive:** keep colliding binary integers exact ([#20202](https://github.com/morluto/rea/issues/20202)) ([8b69576](https://github.com/morluto/rea/commit/8b695768ee2038932d4714e12065f3af82892f3d))
 * **keyed-archive:** require selectors for bundle archives ([#15879](https://github.com/morluto/rea/issues/15879)) ([7f25c37](https://github.com/morluto/rea/commit/7f25c37c9b02aff38958fc3a5f02d623259ed44d))
