@@ -17,23 +17,33 @@ export const WAVE_FORMAT_XMA2 = 0x166;
 export const VK_PIPELINE_CACHE_HEADER_VERSION_ONE = 1;
 export const VK_PIPELINE_CACHE_HEADER_SIZE = 32;
 
-export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
+export const hasOggOpusHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
   if (!matchesMagic(prefix, OGG_CAPTURE)) return false;
-  if (prefix.length < 5) return true;
-  if (prefix[4] !== 0) return false;
-  if (prefix.length < 27) return true;
-  const segments = prefix[26]!;
-  if (prefix.length < 27 + segments) return true;
-  let packet = 0;
-  for (let index = 0; index < segments; index++) {
-    const size = prefix[27 + index]!;
-    packet += size;
-    if (size < 255) break;
-  }
-  if (packet < OPUS_HEAD.length) return false;
+  const atFileEnd = prefix.length >= fileSize;
+  const version = prefix[4];
+  if (version !== undefined && version !== 0) return false;
+  const segments = prefix[26];
+  if (segments === undefined) return atFileEnd;
+
   const dataAt = 27 + segments;
-  if (prefix.length < dataAt + OPUS_HEAD.length) return true;
-  return matchesMagic(prefix.subarray(dataAt), OPUS_HEAD);
+  let packetSize = 0;
+  for (const size of prefix.subarray(27, dataAt)) {
+    packetSize += size;
+    if (size < 255) {
+      if (packetSize < OPUS_HEAD.length) return false;
+      break;
+    }
+  }
+  if (prefix.length < dataAt) return atFileEnd;
+  if (packetSize < OPUS_HEAD.length) return false;
+  const identifier = prefix.subarray(dataAt, dataAt + OPUS_HEAD.length);
+  return (
+    (identifier.length === OPUS_HEAD.length || atFileEnd) &&
+    matchesMagic(OPUS_HEAD, identifier)
+  );
 };
 
 const RIFF_XMA2_SIGNATURE_BYTES = 22;
