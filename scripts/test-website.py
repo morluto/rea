@@ -797,6 +797,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 class WebsiteTranslationChecks(unittest.TestCase):
     """Exercise source edits, translated evidence and language editions at their consumers."""
 
+    def test_localized_link_skips_attribute_examples_in_quoted_text(self):
+        from website_i18n import replace_attribute
+
+        raw = """<a title='Example href="old"' href="path/" data-href="other">"""
+        self.assertEqual(replace_attribute(raw, "href", "fr/?x=1&y=2"),
+                         """<a title='Example href="old"' href="fr/?x=1&amp;y=2" data-href="other">""")
+        with self.assertRaises(ValueError):
+            replace_attribute("""<a title='Example href="old"'>""", "href", "new")
+        with self.assertRaises(ValueError):
+            replace_attribute('<a href="first" HREF="second">', "href", "new")
+
     def test_translation_keeps_malformed_references_for_the_verifier(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -457,13 +457,17 @@ def checked_catalog(root, language, template, strict=False):
     return messages, missing
 
 
+QUOTED_ATTRIBUTE = re.compile(r"\s([^\s=/>]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
+
+
 def replace_attribute(raw, name, value):
     """Change one parsed start-tag attribute without modifying adjacent markup."""
-    pattern = re.compile(r"(\s" + re.escape(name) + r"\s*=\s*)([\"'])(.*?)\2", re.DOTALL | re.IGNORECASE)
-    updated, count = pattern.subn(lambda match: match[1] + '"' + escape(value, quote=True) + '"', raw)
-    if count != 1:
+    # Consume every quoted value before looking for the next attribute name.
+    matches = [match for match in QUOTED_ATTRIBUTE.finditer(raw) if match[1].lower() == name.lower()]
+    if len(matches) != 1:
         raise ValueError(f"Expected one quoted {name} attribute: {raw[:100]}")
-    return updated
+    start, end = matches[0].span(2)
+    return raw[:start] + '"' + escape(value, quote=True) + '"' + raw[end:]
 
 
 def apply_edits(source, edits):
