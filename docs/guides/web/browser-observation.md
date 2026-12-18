@@ -29,8 +29,13 @@ authority are validated independently before selection and connection.
   rows, 200 buttons and three libraries, the complete result was 4.6 MB, mostly
   6,423 DOM nodes and 10,614 accessibility nodes; the summary was 12.5 KB.
   Page `dom` (`node_names`), `accessibility` (`roles`), `console` (`types`),
-  `network` (`methods`), `scripts` or `resources` with
+  `network` (`methods`), `scripts`, `resources`, `frames` or `workers` with
   `inspect_analysis_view` view `{"kind":"web-page","collection":...}`.
+  The `scripts` rows contain metadata and omit source text. When
+  `source.included` is true, pass the row's `script_key` with
+  `kind: "web-page"` and `collection: "script-source"` on the same capture.
+  Read `items[0].text` and continue at `coverage.next_offset` until it is
+  `null`. Source offsets and limits count UTF-16 code units.
   To compare a summarized capture, pass
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
