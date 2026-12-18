@@ -813,6 +813,7 @@
 * **website:** locate the language picker by class token and reject ambiguous templates ([#21007](https://github.com/morluto/rea/issues/21007)) ([345116e](https://github.com/morluto/rea/commit/345116e09a5a29d28f9de185169e5d00b3565743))
 * **website:** match lowercase tool acronyms in Turkish guide search ([#20228](https://github.com/morluto/rea/issues/20228)) ([8686596](https://github.com/morluto/rea/commit/86865960f50ea078b79d024e2654c0c196935c81))
 * **website:** negotiate Markdown for case-varied HTML media types ([#21023](https://github.com/morluto/rea/issues/21023)) ([1230959](https://github.com/morluto/rea/commit/123095945d983e1ba3b0eb962e5ddf4a6c77c8f7))
+* **website:** pause the hero video while the page is hidden ([#21067](https://github.com/morluto/rea/issues/21067)) ([f39db4d](https://github.com/morluto/rea/commit/f39db4d8e76972b51749af2591e8ffa2fba3754b))
 * **website:** pause the hidden hero video when leaving dark mode ([#21032](https://github.com/morluto/rea/issues/21032)) ([1a4b00c](https://github.com/morluto/rea/commit/1a4b00c83109e8731b50405926d2f18771ae48bc))
 * **website:** point reasoning tails toward the illustration on narrow RTL pages ([#21047](https://github.com/morluto/rea/issues/21047)) ([00a7e64](https://github.com/morluto/rea/commit/00a7e64e51b687cab8b36a4639b22b7467e9bb4a))
 * **website:** preserve authored Cloudflare rules when generating redirects ([#21039](https://github.com/morluto/rea/issues/21039)) ([b327367](https://github.com/morluto/rea/commit/b327367448c07cd6c2fb471c41a4fa5ee872f931))
