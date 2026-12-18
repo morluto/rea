@@ -496,6 +496,7 @@
 * **kuna:** reject cancelled run-slot handoffs ([#19465](https://github.com/morluto/rea/issues/19465)) ([d2fc11f](https://github.com/morluto/rea/commit/d2fc11fbac6c0015b1720fae679fd760e5dae8a9))
 * **labview:** bound retained section pages by bytes ([#19036](https://github.com/morluto/rea/issues/19036)) ([d7a03fb](https://github.com/morluto/rea/commit/d7a03fb46bff8b94dd58237f99e8f4a4ad679810))
 * **limits:** mark occupied lock, capture capacity, heap headroom, and JVM OOM refusals as measured exhaustion ([#15252](https://github.com/morluto/rea/issues/15252)) ([9f8e3af](https://github.com/morluto/rea/commit/9f8e3afed4d97b7c3aa1deefd740d83a92ffe24f))
+* **lint:** check YAML, Python and native source comments ([#20759](https://github.com/morluto/rea/issues/20759)) ([3b77779](https://github.com/morluto/rea/commit/3b77779ec1cf1a62c3db5a0fbc8d8f000fd6b258))
 * **macho:** bound retained Mach-O inspection pages by bytes ([#19094](https://github.com/morluto/rea/issues/19094)) ([56072dd](https://github.com/morluto/rea/commit/56072ddc3e2f9a70b425ca857214fef0e8f8d23a))
 * **macos-pkg:** decode XAR filenames stored as base64 ([#18521](https://github.com/morluto/rea/issues/18521)) ([74ce5e2](https://github.com/morluto/rea/commit/74ce5e2b0d539e6b9845dabcd27306c86d16efb5))
 * **macos-pkg:** validate odc magic and octal fields without masking high bits ([#20078](https://github.com/morluto/rea/issues/20078)) ([b547041](https://github.com/morluto/rea/commit/b547041054ab5f19a59b8e1f2d081fd10d6a7429))
