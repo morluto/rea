@@ -154,6 +154,7 @@
 * **asar:** close idle packed members after caller cancellation ([#19743](https://github.com/morluto/rea/issues/19743)) ([2bba3f0](https://github.com/morluto/rea/commit/2bba3f01f6f60d43c86f42a1a8301eb718212f4d))
 * **baml:** mark coverage partial when serializer values go undecoded ([bbafb88](https://github.com/morluto/rea/commit/bbafb88e7f6cb4aa13e8910d3298d40bc4ed263c)), refs [#18805](https://github.com/morluto/rea/issues/18805)
 * **beam:** bound retained table pages by bytes ([#18564](https://github.com/morluto/rea/issues/18564)) ([b80e4b6](https://github.com/morluto/rea/commit/b80e4b604573a8e6f649afa495e11b5dd098aed6))
+* **bflt:** report a header cut short after its magic as truncated ([#20926](https://github.com/morluto/rea/issues/20926)) ([0820321](https://github.com/morluto/rea/commit/08203219855db93838edaffe1d1db4e49e65e94e))
 * **browser:** accept a browser socket in Electron tools ([#19909](https://github.com/morluto/rea/issues/19909)) ([c07206a](https://github.com/morluto/rea/commit/c07206a3fffd16167e336f11c0fae4c5adb1270a))
 * **browser:** accept a browser socket in scenario connect mode ([#19945](https://github.com/morluto/rea/issues/19945)) ([0af6e29](https://github.com/morluto/rea/commit/0af6e29105a3b31d0365bf7b7e963fbde1f5f7fa))
 * **browser:** accept a browser socket in website runtime tools ([#19576](https://github.com/morluto/rea/issues/19576)) ([eac0756](https://github.com/morluto/rea/commit/eac0756b682fcf05aa83b179f7600530c0d9ec1a))
