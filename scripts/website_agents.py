@@ -150,7 +150,8 @@ def prepare_markdown(site):
         for node in main.select("[href], [src]"):
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
-                    node[attribute] = urljoin(canonical, node[attribute])
+                    destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
+                    node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
