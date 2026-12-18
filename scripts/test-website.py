@@ -1043,7 +1043,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
     def test_rtl_edition_has_one_effective_root_direction(self):
         root = Path("project")
         page = root / "website/public/index.html"
-        for attr in (' dir="ltr"', " DIR='auto'", ""):
+        for attr in (' dir="ltr"', " DIR='auto'", " dir=ltr", ""):
             with self.subTest(attr=attr):
                 source = f'<html lang="en"{attr}><head></head><body dir="ltr"></body></html>'
                 output = website_i18n.rewrite_edition_tags(
