@@ -45,6 +45,11 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
   When the width is ambiguous, REA reports only RESET. Use the device layout
   to set both `avr_slot_bytes` and `max_entries` (including RESET). This also
   keeps trailing startup code out of the interrupt table.
+  Use the byte address of file offset zero for `base_address`. REA also reports
+  `slot_address`, `reset_code_address` and `target_code_address` in bytes.
+  For example, if a listing gives a target as program word `0x10`, look
+  for byte address `0x20` in REA. The conversion is the same for both slot
+  widths. If the listing already uses byte addresses, compare them directly.
 - Decode Motorola 68000 (`m68k`) 32-bit big-endian exception vector tables
   (`InitialSSP`, `Reset`, `BusError`, `AddressError`, `IllegalInstruction`,
   `ZeroDivide`, `CHK`, `TRAPV`, `PrivilegeViolation`, `Trace`, Line 1010/1111
