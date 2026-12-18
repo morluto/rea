@@ -1082,6 +1082,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing local target: missing.html#:~:text=hello",
             ])
 
+    def test_blank_asset_sources_are_not_current_page_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img src=""><script src="  "></script><video><source src></video>'
+                '<script>let value = 1</script><a href="">Reload</a><img src="missing.png">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([error for error in errors if "empty src" in error], [
+                "index.html: empty src on <img>", "index.html: empty src on <script>",
+                "index.html: empty src on <source>",
+            ])
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
     def test_site_resolution_is_shared_per_run_without_dropping_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()

@@ -138,9 +138,14 @@ class HtmlReferences(HeadTitleParser):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.empty_sources = []
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        if tag in {"img", "script", "video", "audio", "source", "track", "embed"}:
+            if "src" in attributes and not (attributes["src"] or "").strip():
+                self.empty_sources.append(tag)
+                del attributes["src"]
         if tag == "html":
             self.lang = attributes.get("lang")
             self.direction = attributes.get("dir")
@@ -389,6 +394,8 @@ def check_site(site):
         resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
+        for tag in page.empty_sources:
+            errors.append(f"{label}: empty src on <{tag}>")
         for identifier in page.copy_targets:
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
