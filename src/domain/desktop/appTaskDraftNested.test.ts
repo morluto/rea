@@ -92,4 +92,54 @@ describe("nested record checks", () => {
       },
     ]);
   });
+
+  it("does not read unrelated or missing attributes in sparse cousin rows", () => {
+    let reads = 0;
+    const other = Array.from({ length: 64 }, (_, i) =>
+      row(
+        new Proxy(
+          { [`extra${String(i)}`]: "other" },
+          {
+            get(target, key, receiver) {
+              if (typeof key === "string" && key.startsWith("extra")) reads++;
+              return Reflect.get(target, key, receiver);
+            },
+          },
+        ),
+      ),
+    );
+    expect(checksFor([row({ id: "a0", label: "First" })], other)).toEqual([
+      {
+        pointer:
+          "/root/children/0/children/[name=row][@id=a0]/attributes/label",
+        value: "First",
+      },
+    ]);
+    expect(reads).toBe(0);
+  });
+
+  it("keeps the first of equal varying columns in each record's own order", () => {
+    const local = [
+      row({ id: "a0", x: "First", y: "First" }),
+      row({ id: "a1", y: "Second", x: "Second" }),
+    ];
+    expect(
+      checksFor(local, [row({ id: "b0" })]).map(({ pointer }) => pointer),
+    ).toEqual([
+      "/root/children/0/children/[name=row][@id=a0]/attributes/x",
+      "/root/children/0/children/[name=row][@id=a1]/attributes/y",
+    ]);
+  });
+
+  it("distinguishes equal values present at different cousin positions", () => {
+    const local = [row({ id: "a0", x: "First", y: "First", stable: "Same" })];
+    const other = [
+      row({ x: "Second", stable: "Same" }),
+      row({ y: "Second", stable: "Same" }),
+    ];
+    expect(checksFor(local, other).map(({ pointer }) => pointer)).toEqual([
+      "/root/children/0/children/[name=row][@id=a0]/attributes/x",
+      "/root/children/0/children/[name=row][@id=a0]/attributes/y",
+    ]);
+  });
 });
