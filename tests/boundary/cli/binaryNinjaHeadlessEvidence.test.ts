@@ -62,6 +62,6 @@ workspaceCliTest(
     );
     expect(await fixture.events()).toBe("opened\nclosed\n");
     expect(await readdir(fixture.apiPackage)).toEqual(["__init__.py"]);
-    expect(await readFile(fixture.target)).toEqual(fixture.bytes);
+    expect((await readFile(fixture.target)).equals(fixture.bytes)).toBe(true);
   },
 );
