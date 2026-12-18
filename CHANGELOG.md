@@ -16,7 +16,7 @@
 
 - Reduce repeated property-key encoding overhead when computing canonical Evidence digests.
 
-- Reuse matching row key order when saving canonical Evidence bundles and snapshots.
+- Reuse matching row key order when hashing and saving Evidence and snapshots.
 
 - Show the category each Gradle dependency requests, including platform and enforced-platform, alongside its containing variant. [#15818](https://github.com/morluto/rea/pull/15818). Thanks @WoWHellgarve-HolyDeeW.
 
