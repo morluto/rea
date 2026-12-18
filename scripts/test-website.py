@@ -549,7 +549,10 @@ class WebsiteSearchChecks(unittest.TestCase):
             }
             pages = {}
             for path, head in path_data.items():
-                source = f'<html lang="en"><head>{head}</head><body><h1>Page</h1></body></html>'
+                source = (
+                    f'<html lang="en"><head>{head}</head><body><h1>Page</h1>'
+                    '<textarea><template> &amp; live text</textarea></body></html>'
+                )
                 path.write_text(source)
                 parser = VERIFY.HtmlReferences()
                 parser.feed(source)
@@ -559,7 +562,8 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertEqual(pages[draft].titles, ["Using <br/> <MARK>HTML</MARK> <template> & examples"])
             self.assertTrue(pages[draft].noindex)
             self.assertTrue(pages[template_draft].noindex)
-            self.assertIn("<template> & text", pages[template_draft].text)
+            self.assertNotIn("<template> & text", pages[template_draft].text)
+            self.assertIn("<template> & live text", pages[template_draft].text)
 
             PREPARE.prepare_sitemap(site)
             sitemap = ET.parse(site / "sitemap.xml")

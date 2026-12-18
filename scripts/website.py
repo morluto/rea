@@ -294,6 +294,8 @@ class HeadTitleParser(HTMLParser):
             self.in_title = False
 
     def handle_data(self, data):
+        if self.template_depth:
+            return
         if self.cdata_elem in self.TEXT_WITH_ENTITIES:
             data = unescape(data)
         if self.in_title:
