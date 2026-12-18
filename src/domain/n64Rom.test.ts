@@ -429,6 +429,8 @@ describe("Nintendo 64 ROM domain", () => {
     expect(n64RomRecognition(encoded.subarray(0, 4), 4)).toEqual({
       state: "recognized",
     });
+    expect(n64RomRecognition(encoded.subarray(0, 4), -1)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4.5)).toBeUndefined();
     expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toEqual({
       state: "recognized",
     });
