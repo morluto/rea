@@ -122,6 +122,18 @@ describe("Game Boy ROM reader", () => {
 });
 
 describe("Game Boy Advance ROM reader", () => {
+  it("reports the GBA header bounds when only the complete logo is available", async () => {
+    const path = await write(gbaRom().subarray(0, 0xa0), "short.bin");
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: false,
+      error: {
+        constraint: "file_format_rejected",
+        reason:
+          "GBA cartridge header ends at 0xc0; the file ends at offset 0xa0",
+      },
+    });
+  });
+
   it("serves the header and the whole image as stored ranges", async () => {
     const rom = gbaRom();
     const result = await readArtifactEntries(

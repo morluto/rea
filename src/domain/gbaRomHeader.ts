@@ -90,6 +90,7 @@ export const registerGbaTestLogo = (logo: Uint8Array): void => {
 
 const logoMatches = (header: Uint8Array): boolean => {
   const [start, end] = GBA_FIELD.logo;
+  if (header.length < end) return false;
   const digest = sha256Hex(header.subarray(start, end));
   return digest === LOGO_SHA256 || testLogos.has(digest);
 };
@@ -109,15 +110,12 @@ export type GbaRomClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
-const hasGbaLogo = (prefix: Uint8Array): boolean =>
-  prefix.length >= GBA_FIELD.logo[1] && logoMatches(prefix);
-
 export const gbaRomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): GbaRomClaim | undefined => {
   if (fileSize < GBA_HEADER_BYTES)
-    return hasGbaEntry(prefix) || hasGbaLogo(prefix)
+    return hasGbaEntry(prefix) || logoMatches(prefix)
       ? {
           state: "refused",
           reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
