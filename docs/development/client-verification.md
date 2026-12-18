@@ -31,8 +31,13 @@ The production REA server must expose the selected families. Two probes must
 receive the literal selector with both the short and structured `env_vars`
 spellings, and a third must start with the selector absent. Use
 `REA_VERIFY_CODEX_COMMAND` to select a specific executable, including a desktop
-build's bundled CLI. On a registration failure, the verifier prints the path to
-a JSON report with the status response and the last 64 KiB of client stderr.
+build's bundled CLI. If the app-server handshake or catalog checks fail,
+the verifier prints the path to a JSON report. Set
+`REA_VERIFY_CODEX_FAILURE_PATH` to a file in an existing writable directory
+to collect it at a known location. Read `error` and `stderr.text` (the last
+64 KiB of client stderr) when `statusResponse` is `null`: the verifier never
+received a reply to `mcpServerStatus/list`. Earlier failures such as a failed
+client version check or REA setup occur before this reporting step.
 The desktop Work window has its own registration path.
 
 Run `npm run verify:claude-client -- scoped-chat`,
