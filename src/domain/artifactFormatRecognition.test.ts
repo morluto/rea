@@ -703,6 +703,11 @@ it("does not claim Amiga Hunk words that fail header structure", () => {
     values.forEach((value, index) => bytes.writeUInt32BE(value, index * 4));
     return bytes;
   };
+  expect(recognize(words(0x3f3, 0, 2, 0))).toMatchObject(
+    recognizedFormat("amiga-hunk"),
+  );
+  expect(recognize(words(0x3f3, 0, 0))).toBeUndefined();
+  expect(recognize(words(0x3f3, 0, 1, 1))).toBeUndefined();
   expect(recognize(words(0x3f3, 0, 1, 0, 1, 2, 2))).toBeUndefined();
   expect(recognize(words(0x3e7, 1, 0x41424344, 0xdeadbeef))).toBeUndefined();
 });

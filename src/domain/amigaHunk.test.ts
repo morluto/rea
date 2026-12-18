@@ -102,6 +102,36 @@ it("asks for a unit name the prefix does not yet hold", () => {
   ).toEqual({ state: "recognized" });
 });
 
+it("distinguishes interior header cuts from bounded prefixes", () => {
+  const load = amigaLoadFile({
+    libraries: ["library"],
+    hunks: [{ type: "code", bytes: CODE }],
+  });
+  const object = amigaObjectFile([
+    { name: "object", hunks: [{ type: "code", bytes: CODE }] },
+  ]);
+  const cuts = [
+    { name: "resident library name", bytes: load, length: 9 },
+    { name: "load table size", bytes: load, length: 21 },
+    { name: "load first hunk", bytes: load, length: 26 },
+    { name: "load last hunk", bytes: load, length: 30 },
+    { name: "object unit name", bytes: object, length: 9 },
+    { name: "object block type", bytes: object, length: 17 },
+  ];
+  for (const { name, bytes, length } of cuts) {
+    const prefix = bytes.subarray(0, length);
+    expect(amigaHunkPrefixDecision(prefix), name).toEqual({
+      state: "recognized",
+    });
+    const bounded = amigaHunkPrefixDecision(prefix, bytes.length);
+    expect(bounded?.state, name).toBe("needs-prefix");
+    if (bounded?.state === "needs-prefix") {
+      expect(bounded.bytes, name).toBeGreaterThan(length);
+      expect(bounded.bytes, name).toBeLessThanOrEqual(bytes.length);
+    }
+  }
+});
+
 it("recognizes load and object files from header structure", () => {
   const load = amigaLoadFile({
     libraries: ["dos.library"],
