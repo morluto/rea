@@ -58,6 +58,18 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(download.read_text(), "Handwritten reference")
             self.assertNotIn('type="text/markdown"', page.read_text())
 
+    def test_section_payload_handles_optional_end_tags(self):
+        for ending in ("</html>", ""):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as fixture:
+                site = Path(fixture)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text('<html><head></head><body><main><section class="article-section" id="a">'
+                                '<h2>Example</h2><p>Copy me</p></section></main>' + ending)
+                prepare_markdown(site)
+                body = BeautifulSoup(page.read_text(), "html.parser").body
+                self.assertIn("Copy me", json.loads(body.find(id="section-markdown").string)["a"])
+
     def test_section_payload_ignores_body_examples_in_scripts(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
