@@ -90,6 +90,28 @@ describe("createJournalDecoder", () => {
     }
   });
 
+  it("keeps short input without a journal signature malformed", () => {
+    expect(decodeAll(Buffer.alloc(40))).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it("reports the bytes the decoder received when the journal header stream ends early", () => {
+    const decoder = createJournalDecoder(HEADER_SIZE);
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    const bytes = Buffer.alloc(40);
+    MAGIC.copy(bytes, 0);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    expect(decoder.value.finish()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: { availableBytes: bytes.length, requiredBytes: HEADER_SIZE },
+      },
+    });
+  });
+
   it("parses header facts and distinguishes boot_id from tail_entry_boot_id via compatible flags", () => {
     const legacy = decodeAll(makeJournalHeader({ compatibleFlags: 0 }));
     if (!legacy.ok) throw new Error(legacy.error.message);
