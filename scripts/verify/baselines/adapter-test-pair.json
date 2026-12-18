@@ -5,6 +5,5 @@
   "tests/boundary/cli/electronCli.test.ts + tests/boundary/mcp/electronMcp.test.ts": 1,
   "tests/boundary/cli/fridaCli.test.ts + tests/boundary/mcp/fridaMcp.test.ts": 1,
   "tests/boundary/cli/reconstructionCoverageCli.test.ts + tests/boundary/mcp/reconstructionCoverageMcp.test.ts": 1,
-  "tests/boundary/cli/reconstructionObligationLedgerCli.test.ts + tests/boundary/mcp/reconstructionObligationLedgerMcp.test.ts": 1,
-  "tests/boundary/process/processSnapshotCleanupCli.test.ts + tests/process-global/processSnapshotCleanupMcp.test.ts": 1
+  "tests/boundary/cli/reconstructionObligationLedgerCli.test.ts + tests/boundary/mcp/reconstructionObligationLedgerMcp.test.ts": 1
 }
