@@ -137,6 +137,41 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
                         )
 
 
+class WebsiteTemplateAnchorChecks(unittest.TestCase):
+    def test_template_named_anchors_do_not_satisfy_html_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<template><a name="draft"></a><template><a name="nested"></a></template></template>'
+                '<a name="live"></a><a href="#draft">Draft</a><a href="#nested">Nested</a>'
+                '<a href="#live">Live</a>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual(
+                [error for error in errors if "missing HTML fragment" in error],
+                [
+                    "index.html: missing HTML fragment: #draft",
+                    "index.html: missing HTML fragment: #nested",
+                ],
+            )
+
+    def test_template_named_anchors_do_not_satisfy_markdown_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                '<template><a name="draft"></a><template><a name="nested"></a></template></template>\n\n'
+                '[Draft](#draft) [Nested](#nested) [Live](#live)\n\n<a name="live"></a>\n'
+            )
+            self.assertEqual(
+                VERIFY.check_repository_links(root),
+                [
+                    "website/guide.md: missing Markdown fragment: #draft",
+                    "website/guide.md: missing Markdown fragment: #nested",
+                ],
+            )
+
+
 class WebsiteEditionAttributeChecks(unittest.TestCase):
     def test_localized_editions_rewrite_valid_unquoted_attributes(self):
         root = Path("project")
