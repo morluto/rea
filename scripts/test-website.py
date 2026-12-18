@@ -1518,11 +1518,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 authored = public / route
                 authored.parent.mkdir(parents=True, exist_ok=True)
                 original = (
-                    '<meta name="robots" content="noindex">Reserved'
+                    '<head><meta name="robots" content="noindex"></head><main>Reserved</main>'
                     if authored.suffix == ".html"
                     else "<svg><text>Reserved</text></svg>"
                 )
                 authored.write_text(original)
+                reading = website_i18n.reading_pages(public)
+                self.assertIn(public / "index.html", reading)
+                self.assertNotIn(authored, reading)
                 destination = root / "website/_site"
                 destination.mkdir()
                 (destination / "index.html").write_text("Previous")
