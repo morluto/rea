@@ -257,6 +257,7 @@ class HeadTitleParser(HTMLParser):
         self.in_head = False
         self.body_started = False
         self.template_depth = 0
+        self.foreign_depth = 0
         self.in_title = False
         self.titles = []
         self.head_end_position = None
@@ -270,10 +271,12 @@ class HeadTitleParser(HTMLParser):
                     self.in_head = True
             elif tag != "html" and not self.body_started:
                 self._start_body()
-        if tag == "template":
+        if tag == "template" and not self.foreign_depth:
             self.template_depth += 1
         if self.template_depth:
             return
+        if tag in ("svg", "math"):
+            self.foreign_depth += 1
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
@@ -281,10 +284,11 @@ class HeadTitleParser(HTMLParser):
             self.handle_head_tag(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
-        if tag == "template":
-            self.handle_starttag(tag, attrs)
-        else:
-            super().handle_startendtag(tag, attrs)
+        self.handle_starttag(tag, attrs)
+        if self.foreign_depth or tag in ("svg", "math"):
+            self.handle_endtag(tag)
+        elif tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
 
     def handle_head_tag(self, tag, attrs):
         pass
@@ -302,6 +306,10 @@ class HeadTitleParser(HTMLParser):
         if self.template_depth:
             if tag == "template":
                 self.template_depth -= 1
+            return
+        if self.foreign_depth:
+            if tag in ("svg", "math"):
+                self.foreign_depth -= 1
             return
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
