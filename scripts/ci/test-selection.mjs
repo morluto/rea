@@ -457,8 +457,11 @@ export function traceAffectedTests({ files, snapshot }) {
       )
         select(test, "beside");
   }
+  const checkedGlobs = new Set();
   for (const path of files) {
-    const patterns = ownedTests(path);
+    const patterns = ownedTests(path).filter((glob) => !checkedGlobs.has(glob));
+    if (!patterns.length) continue;
+    for (const glob of patterns) checkedGlobs.add(glob);
     for (const test of tests)
       if (patterns.some((glob) => matchesGlob(test, glob)))
         select(test, "owner");
