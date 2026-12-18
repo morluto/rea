@@ -79,6 +79,7 @@ import {
 import {
   CPIO_ODC_HEADER_BYTES,
   detectPayloadCompression,
+  inventoryCompressedArchive,
   parseCpioOdcPrefix,
 } from "./macosPkg/CpioOdc.js";
 
@@ -303,6 +304,72 @@ it("preserves a completed group before an ambiguous empty ._ file on a reused in
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
   expect(contents.get("._a2")).toBeNull();
   expect(contents.get("b1")?.toString()).toBe("B");
+});
+
+const gzipPayload = gzipCpio([
+  { name: "file", mode: 0o100644, data: Buffer.from("x") },
+]);
+
+it.each([
+  ["a gzip header cut after its magic", gzipPayload.subarray(0, 2)],
+  ["a gzip stream cut in its compressed data", gzipPayload.subarray(0, 20)],
+  ["a gzip stream cut in its trailer", gzipPayload.subarray(0, -1)],
+] as const)("reports %s as a truncated gzip payload", (_name, bytes) => {
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a corrupt gzip checksum malformed", () => {
+  const bytes = Buffer.from(gzipPayload);
+  const crcOffset = bytes.length - 8;
+  bytes.writeUInt32LE((bytes.readUInt32LE(crcOffset) ^ 1) >>> 0, crcOffset);
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a gzip decode limit distinct from truncation", () => {
+  expect(inventoryCompressedArchive(gzipPayload, 16)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: {
+        format: "macos-pkg",
+        field: "gzip",
+        limit: { name: "macos_pkg_cpio_archive_bytes", maximum: 16 },
+      },
+    },
+  });
+});
+
+it("reports a Payload cut inside its gzip header as a gzip-inflate refusal", async () => {
+  const { reader, coverage } = await entriesOf(
+    buildXar({
+      files: [{ path: "Payload", bytes: Buffer.from([0x1f, 0x8b]) }],
+    }),
+    "short-gzip-payload.pkg",
+  );
+  try {
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code: "gzip-inflate",
+        path: "Payload",
+        message: expect.stringContaining("truncated"),
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  } finally {
+    await reader.close();
+  }
 });
 
 it("recognizes only the exact odc magic at the start of a raw payload", () => {
