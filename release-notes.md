@@ -776,6 +776,7 @@
 * **website:** count actual Pages deployment steps instead of shell examples ([#21008](https://github.com/morluto/rea/issues/21008)) ([276bb40](https://github.com/morluto/rea/commit/276bb40755730c99795d9865650f280aa8760904))
 * **website:** distinguish incomplete release evidence from missing downloads ([#20921](https://github.com/morluto/rea/issues/20921)) ([24f45b0](https://github.com/morluto/rea/commit/24f45b0cce4196e9020be897072b1b98d0f433fb))
 * **website:** encode Unicode paths and queries for external HTTP checks ([#20985](https://github.com/morluto/rea/issues/20985)) ([ac92e70](https://github.com/morluto/rea/commit/ac92e708841136a5221afee0bcdd8412e77a186a))
+* **website:** exclude hidden inline variants from guide search labels ([#21026](https://github.com/morluto/rea/issues/21026)) ([9c044d7](https://github.com/morluto/rea/commit/9c044d7593d5c0753b813bda1e22e516fc7962a3))
 * **website:** exclude hidden navigation targets from guide search ([#20938](https://github.com/morluto/rea/issues/20938)) ([740d3ca](https://github.com/morluto/rea/commit/740d3ca3a0c94f8109238c80bd8e6dc5447eb6f1))
 * **website:** fill showcase progress from the reading edge in RTL editions ([#21022](https://github.com/morluto/rea/issues/21022)) ([ce7937a](https://github.com/morluto/rea/commit/ce7937af750622f998e601e1658e89f4100c49ec))
 * **website:** follow visual direction in showcase keyboard navigation ([#20349](https://github.com/morluto/rea/issues/20349)) ([ad5c064](https://github.com/morluto/rea/commit/ad5c064f82a0045633fbc42efe0f99c8faf4d1df))
