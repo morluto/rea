@@ -10,9 +10,8 @@ export const KTX2_IDENTIFIER = Buffer.from([
 ]);
 
 export const hasDdsHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= 8 &&
   matchesMagic(prefix, DDS_MAGIC) &&
-  readUint32At(prefix, 4, true) === 124;
+  (prefix.length < 8 || readUint32At(prefix, 4, true) === 124);
 
 export const hasGlbHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= GLB_MAGIC.length &&
