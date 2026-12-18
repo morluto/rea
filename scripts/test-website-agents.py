@@ -46,6 +46,18 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_markdown_collision_preserves_authored_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guide.html"
+            page.write_text("<html><head></head><body><main>Guide</main></body></html>")
+            download = page.with_suffix(".md")
+            download.write_text("Handwritten reference")
+            with self.assertRaisesRegex(ValueError, "guide.md"):
+                prepare_markdown(site)
+            self.assertEqual(download.read_text(), "Handwritten reference")
+            self.assertNotIn('type="text/markdown"', page.read_text())
+
     def test_section_payload_ignores_body_examples_in_scripts(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
