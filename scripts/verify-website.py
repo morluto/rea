@@ -148,7 +148,7 @@ class HtmlReferences(HeadTitleParser):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
-        uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed"} or (
+        uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
             tag == "input" and (attributes.get("type") or "").lower() == "image"
         )
         if uses_src and "src" in attributes and not (attributes["src"] or "").strip(" \t\n\r\f"):
