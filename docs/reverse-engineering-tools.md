@@ -91,32 +91,40 @@ close_gdb_session {"session_id":"…"}
 ### Retained GDB console results
 
 `gdb_console` is an [agent-budget operation](reference/limits-and-recovery.md#agent-result-budget).
-With `detail` omitted, the MCP call returns the complete ordered MI, console,
-target and log Evidence inline when its compact JSON fits the agent result
-budget (32768 bytes by default) and the session can retain Evidence; a larger
-result returns the retained summary instead. `detail: "complete"` always
-returns the full result inline.
+With `detail` omitted, MCP returns complete ordered MI, console, target and
+log Evidence inline when it fits the agent result budget (32768 bytes by
+default). If the complete result exceeds the budget and the session can retain
+Evidence, MCP returns a retained summary when it fits. If the summary also
+exceeds the budget, MCP returns `resource_constraint` and keeps the complete
+Evidence. Follow `details.reported_limits.agent_budget.next` to page the
+captured result.
 
-`detail: "summary"` retains the complete command Evidence and returns the
-command's completion facts, `records` (the ordered MI records other than the
-console, target and log stream records) and `available_counts`. The summary
-omits the console, target and log text, so read those streams from the
-retained parent or request `detail: "complete"`. This summary is available
-only from an MCP session that retains Evidence and advertises
-`inspect_analysis_view`; read it later without repeating the command:
+For the original call, `detail: "complete"` requests complete inline Evidence
+within the MCP response limit. Without retention, omitted detail delivers the
+complete result, and an explicit summary request is refused before the command
+runs.
+
+`detail: "summary"` retains the complete command Evidence and returns
+completion facts, the ordered non-stream MI `records`, and `available_counts`.
+Read the console, target and log text from the retained parent. The parent ID is
+in `normalized_result.parent_evidence_id` for an explicit summary or
+`summary.normalized_result.parent_evidence_id` for an omitted-detail summary.
+Use `delivery.next` when present or query `inspect_analysis_view` with that ID
+to read the captured output without repeating the command:
 
 ```json
 {
   "source": {
     "kind": "retained-evidence",
-    "evidence_id": "<normalized_result.parent_evidence_id>"
+    "evidence_id": "<parent evidence ID>"
   },
-  "view": { "kind": "summary" }
+  "view": { "kind": "evidence-json" },
+  "retain_page": false
 }
 ```
 
-The summary describes the captured command only; it does not establish the
-current target state, and reading it does not resume the session.
+The retained observation describes the captured command. Reading it leaves
+the debug session paused or running in its current state.
 
 ## Rizin
 
