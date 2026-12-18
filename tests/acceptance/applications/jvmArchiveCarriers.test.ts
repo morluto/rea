@@ -175,6 +175,7 @@ cliTest(
       const inventory = inventoryFromInspection(result.json);
       expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
         kind: "jar-manifest",
+        stored_name_overrides: "recorded",
         ...expected,
       });
       expect(inventory.occurrences).toContainEqual(

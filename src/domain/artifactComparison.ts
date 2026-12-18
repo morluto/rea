@@ -1,7 +1,7 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
-import { jarEntryName } from "./java/jarClassSelection.js";
+import { jarLookup } from "./java/jarClassSelection.js";
 import { isImmutableEvidence } from "./evidence.js";
 import { z } from "zod";
 
@@ -350,10 +350,16 @@ const compareOccurrences = (
     right.nodes.map((item) => [item.artifact_id, item]),
   );
   const comparableRootDigest = hasComparableRootDigest(left, right);
-  const commonFormat =
-    left.manifest.root_format === right.manifest.root_format
-      ? left.manifest.root_format
-      : undefined;
+  const names = {
+    directory:
+      left.manifest.root_format === "directory" &&
+      right.manifest.root_format === "directory",
+    jar:
+      left.manifest.root_format === "jar" &&
+      right.manifest.root_format === "jar"
+        ? { left: jarLookup(left), right: jarLookup(right) }
+        : undefined,
+  };
   const partialRootDigest =
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
@@ -404,7 +410,7 @@ const compareOccurrences = (
       rightStart < rightIndex ? rightRows[rightStart] : undefined;
     const metadata = occurrenceMetadata(
       { leftOccurrence, rightOccurrence },
-      commonFormat,
+      names,
     );
     if (leftOccurrence !== undefined && rightOccurrence !== undefined) {
       if (metadata.asarPacking === "unknown") hasUnknownAsarPacking = true;
@@ -702,7 +708,15 @@ const compareDirectorySourcePath = (
 
 const occurrenceMetadata = (
   input: OccurrencePair,
-  commonFormat: InventorySet["manifest"]["root_format"] | undefined,
+  names: {
+    readonly directory: boolean;
+    readonly jar:
+      | {
+          readonly left: ReturnType<typeof jarLookup>;
+          readonly right: ReturnType<typeof jarLookup>;
+        }
+      | undefined;
+  },
 ): OccurrenceMetadata => {
   const left = input.leftOccurrence;
   const right = input.rightOccurrence;
@@ -713,22 +727,23 @@ const occurrenceMetadata = (
     right.link_target !== undefined &&
     left.format_metadata?.kind === "tar-entry" &&
     right.format_metadata?.kind === "tar-entry";
+  const leftName =
+    left === undefined ? undefined : names.jar?.left.storedName(left);
+  const rightName =
+    right === undefined ? undefined : names.jar?.right.storedName(right);
   const compareJarNames =
-    commonFormat === "jar" &&
-    (left?.source_path !== right?.source_path ||
-      left?.format_metadata?.kind === "jar-entry" ||
-      right?.format_metadata?.kind === "jar-entry");
-  const declaration = (occurrence: ArtifactOccurrence | undefined) => {
+    leftName !== rightName ||
+    left?.format_metadata?.kind === "jar-entry" ||
+    right?.format_metadata?.kind === "jar-entry";
+  const declaration = (
+    occurrence: ArtifactOccurrence | undefined,
+    storedName: string | null | undefined,
+  ) => {
     const metadata = occurrence?.format_metadata;
-    if (
-      compareJarNames &&
-      occurrence !== undefined &&
-      occurrence.parent_occurrence_id !== null &&
-      metadata === undefined
-    )
+    if (compareJarNames && storedName !== undefined && metadata === undefined)
       return formatMetadataDeclaration({
         kind: "jar-entry",
-        stored_name: jarEntryName(occurrence),
+        stored_name: storedName,
       });
     return formatMetadataDeclaration(
       bothTarLinkTargets && metadata?.kind === "tar-entry"
@@ -742,9 +757,12 @@ const occurrenceMetadata = (
     directorySourcePath: compareDirectorySourcePath(
       left,
       right,
-      commonFormat === "directory",
+      names.directory,
     ),
-    ...compareFormatDeclarations(declaration(left), declaration(right)),
+    ...compareFormatDeclarations(
+      declaration(left, leftName),
+      declaration(right, rightName),
+    ),
   };
 };
 
