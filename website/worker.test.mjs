@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker from "./worker.mjs";
 
-function assets({ markdownStatus = 200 } = {}) {
+function assets({ markdownStatus = 200, htmlType = "text/html" } = {}) {
   return {
     ASSETS: {
       async fetch(request) {
@@ -13,7 +13,7 @@ function assets({ markdownStatus = 200 } = {}) {
         if (url.pathname === "/guide")
           return Response.redirect(`${url.origin}/guide/`, 307);
         const headers = {
-          "Content-Type": markdown ? "text/plain" : "text/html",
+          "Content-Type": markdown ? "text/plain" : htmlType,
           ETag: markdown ? '"markdown"' : '"html"',
           Link: '<https://rea.tools/.well-known/ard.json>; rel="ard"',
         };
@@ -77,6 +77,24 @@ await test("HTML is the default and explicit Accept preferences select Markdown"
       /<\/guide\/index.md>; rel="alternate"/,
     );
   }
+});
+
+await test("HTML media types match regardless of casing and parameters", async () => {
+  const response = await fetchAsset(
+    "/guide/",
+    { headers: { Accept: "text/markdown" } },
+    { htmlType: "Text/HTML; charset=utf-8" },
+  );
+  assert.equal(
+    response.headers.get("Content-Type"),
+    "text/markdown; charset=utf-8",
+  );
+  assert.equal(await response.text(), "# Guide");
+  assert.match(response.headers.get("Vary"), /Accept/);
+  assert.match(
+    response.headers.get("Link"),
+    /<\/guide\/index\.md>; rel="alternate"/,
+  );
 });
 
 await test("wildcard Accept ranges participate in Markdown selection", async () => {
