@@ -6,7 +6,7 @@
 
 ### Features
 
-- Recognize standalone JVM class files in artifact inspection and identify fully examined class members in archive inventories without loading the classes. Reuse standalone class identity after verifying the original digest. Show standalone class names, versions, access flags and declaration counts from the original bytes. Distinguish missing superclass references from undecodable names and label recognized class flags. Inspect paged JVM field and method declarations with exact descriptors and original byte ranges. Thanks @FerroLx and @nadezhdkov.
+- Recognize standalone JVM class files in artifact inspection and identify fully examined class members in archive inventories without loading the classes. Reuse standalone class identity after verifying the original digest. Show standalone class names, versions, access flags and declaration counts from the original bytes. Distinguish missing superclass references from undecodable names and label recognized class flags. Inspect paged JVM field and method declarations with exact descriptors and original byte ranges. Filter by exact name and descriptor to retrieve overloads without paging through other declarations. Thanks @FerroLx and @nadezhdkov.
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
 

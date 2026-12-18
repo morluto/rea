@@ -959,6 +959,14 @@ modified UTF-8. A decoding failure leaves the affected value null and
 preserves the other observations. Flag labels depend on the table and class
 version. The descriptor identifies overloads without inferring source types.
 
+Supply `name` or `descriptor` for an exact, case-sensitive match, or both
+to select one signature, for example
+`{"table":"methods","name":"read","descriptor":"(I)V"}`. Offsets and
+`coverage.total` count confirmed matches. Each row keeps its original
+table index. With filters, `filter_coverage.table_total` counts all
+declarations and `filter_coverage.unresolved` counts rows where undecodable
+text prevented a decision. Omit the filters to see those rows.
+
 The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.
 Continue at `coverage.next_offset` until null. Each request produces Evidence

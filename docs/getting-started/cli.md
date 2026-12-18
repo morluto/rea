@@ -338,9 +338,13 @@ read the declarations without loading the class or installing a JDK.
 ```bash
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --json
 ```
 
-Use the name and descriptor together to distinguish overloaded methods. Each
+Use `--name` alone to find all overloads, or add `--descriptor` to narrow
+the page to an exact signature. Both filters are case-sensitive. Offsets
+count matching declarations. If `filter_coverage.unresolved` is nonzero,
+omit the filters to examine rows with undecodable text. Each
 row identifies the original declaration by its zero-based index, byte offset
 and length in the class file. A null name or descriptor means its modified
 UTF-8 could not be decoded. The constant-pool index remains available.

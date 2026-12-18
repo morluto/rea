@@ -143,7 +143,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "inspect_jvm_members",
     evidenceEffects,
-    "Read field or method declarations from the active standalone JVM class without loading it. Returns exact names, descriptors, raw flags, constant-pool indexes and original byte ranges in table order. Follow coverage.next_offset for more rows. Extract a selected JAR class first. Use Android tools for DEX.",
+    "Read field or method declarations from the active standalone JVM class without loading it. Returns exact names, descriptors, raw flags, constant-pool indexes and original byte ranges in table order. Use an exact name, descriptor or both. Follow coverage.next_offset within matches. Check filter_coverage.unresolved for undecodable candidates. Extract a selected JAR class first. Use Android tools for DEX.",
     jvmMemberInputSchema,
   ),
   artifact(
