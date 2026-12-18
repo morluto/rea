@@ -130,7 +130,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "resolve_native_call_targets",
     evidenceEffects,
-    "Resolve one explicit static call site using typed provider call references. Preserves ambiguous targets as candidates and unresolved computed calls as unknown; does not execute code or traverse a call graph.",
+    "Resolve one call site from typed provider references. A direct result describes the provider's classification. Check the opcode with inspect_native_instruction. Ambiguous targets stay candidates and unresolved computed calls stay unknown. No code execution or graph traversal.",
     nativeInstructionInputSchema,
   ),
   official(
@@ -279,14 +279,14 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "procedure_callees",
     providerNetworkEvidenceEffects,
-    "Return the provider's resolved direct callees for one procedure identified by symbol or address. Unresolved indirect calls may be absent; use analyze_function and typed references to preserve available edge uncertainty. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    "List observed callees by symbol or address. Even a complete list of recorded targets can miss other destinations. Check relationship_coverage.discovery.callees.status in full Evidence when present. Ghidra can include thunk targets and computed candidates. Use analyze_function and typed references for unresolved calls. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
   official(
     "procedure_callers",
     providerNetworkEvidenceEffects,
-    "Return the provider's resolved direct callers for one procedure identified by symbol or address. For a symbol or address outside every procedure, such as an import or its address-table slot, returns the procedures containing its recorded references. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Results reflect completed static analysis and may omit unresolved indirect references. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
+    "List observed callers by symbol or address. Ghidra includes calls through thunks and may miss computed callers. For a symbol or address outside every procedure, such as an import or its address-table slot, returns the procedures containing its recorded references. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Results reflect completed static analysis and may omit unresolved indirect references. Ghidra terminal-call assumptions that may cut the analyzed body are reported in Evidence limitations. Select detail summary for selected facts and a context digest; native-observation and native-context views retain complete source access.",
     z.object({ procedure, document, detail: analysisDetailSchema }),
     { evidenceParameters: "omit-detail" },
   ),
