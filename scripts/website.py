@@ -268,6 +268,8 @@ class HeadTitleParser(HTMLParser):
             return
         if tag == "head":
             self.in_head = True
+        if tag in ("body", "frameset"):
+            self._close_head()
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
@@ -283,6 +285,11 @@ class HeadTitleParser(HTMLParser):
     def handle_head_tag(self, tag, attrs):
         pass
 
+    def _close_head(self):
+        if self.in_head and self.head_end_position is None:
+            self.head_end_position = self.getpos()
+        self.in_head = False
+
     def handle_endtag(self, tag):
         if self.template_depth:
             if tag == "template":
@@ -293,9 +300,7 @@ class HeadTitleParser(HTMLParser):
         if tag == "html" and self.html_end_position is None:
             self.html_end_position = self.getpos()
         if tag == "head":
-            if self.in_head and self.head_end_position is None:
-                self.head_end_position = self.getpos()
-            self.in_head = False
+            self._close_head()
         if tag == "title":
             self.in_title = False
 
@@ -312,7 +317,7 @@ class HeadTitleParser(HTMLParser):
         pass
 
     def head_end_offset(self, source):
-        """Locate the first explicit head end tag in the same source."""
+        """Locate the explicit or implicit head boundary in the same source."""
         return self.end_offset(source, self.head_end_position)
 
     def body_end_offset(self, source):
