@@ -15,6 +15,7 @@
     "scripts/verify/fridaBindingsCompatibility.ts",
     "scripts/verify/termux/browser.mjs",
     "scripts/verify/termux/jvm.mjs",
+    "scripts/fixtures/nuitka/generate.mjs",
     "scripts/verify-real-ghidra-noreturn.mjs",
     "scripts/package-portable-windows.mjs",
     "scripts/preview-swf.mjs",
