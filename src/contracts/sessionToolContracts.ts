@@ -171,7 +171,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "cluster_artifacts",
     evidenceEffects,
-    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources; detail selects summary/complete delivery, and offset/limit page families only.',
+    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources. Omitted detail returns complete Evidence inline when it fits the agent result budget and otherwise the retained summary; detail complete requests the full Evidence inline; detail summary retains complete Evidence and returns its inspect_analysis_view summary. offset/limit page families only.',
     artifactFamilyClusteringInputSchema,
   ),
   session(
