@@ -400,6 +400,7 @@ def sync_pages(root, check=False):
         blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
+        regions = []
         for name, block in blocks.items():
             start = f"    <!-- website:{name}:start -->\n"
             end = f"    <!-- website:{name}:end -->"
@@ -409,7 +410,13 @@ def sync_pages(root, check=False):
             _, found, after = remaining.partition(end)
             if not found:
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
-            source = before + start + block + end + after
+            regions.append((len(before) + len(start), len(original) - len(after) - len(end), block))
+        boundary = len(original)
+        for left, right, block in sorted(regions, reverse=True):
+            if right > boundary:
+                raise ValueError(f"{relative}: shared regions overlap")
+            source = source[:left] + block + source[right:]
+            boundary = left
         if source != original:
             changes.append((path, source))
     if check and changes:
