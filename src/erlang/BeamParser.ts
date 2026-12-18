@@ -23,14 +23,7 @@ const fail = (message: string): never => {
 
 const failTruncated = (
   message: string,
-  site?: {
-    readonly offset?: number;
-    readonly field?: string;
-    readonly extent?: {
-      readonly availableBytes: number;
-      readonly requiredBytes: number;
-    };
-  },
+  site?: Parameters<typeof truncatedInput>[2],
 ): never => {
   throw truncatedInput("beam", message, site);
 };
@@ -46,19 +39,21 @@ const RETAINED_TABLE_CHUNKS = new Set(["AtU8", "Atom", "ExpT", "ImpT", "FunT"]);
 const CODE_HEADER_BYTES = 20;
 
 const requireRange = (
-  fileSize: number,
+  boundary: number,
   offset: number,
   length: number,
   field: string,
+  detail?: string,
 ): void => {
-  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
+  if (!isSafeByteRange(offset, length) || offset > boundary - length)
     failTruncated(
-      `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
+      detail ??
+        `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
       {
         offset,
         field,
         extent: {
-          availableBytes: Math.max(0, fileSize - offset),
+          availableBytes: Math.max(0, boundary - offset),
           requiredBytes: length,
         },
       },
@@ -382,15 +377,13 @@ export const parseErlangBeamFromHandle = async (
   const payloads = new Map<string, RetainedBeamChunk>();
   let at = 12;
   while (at < formEnd) {
-    if (formEnd - at < 8)
-      failTruncated("BEAM chunk header is truncated.", {
-        offset: at,
-        field: "chunk_header",
-        extent: {
-          availableBytes: formEnd - at,
-          requiredBytes: 8,
-        },
-      });
+    requireRange(
+      formEnd,
+      at,
+      8,
+      "chunk_header",
+      "BEAM chunk header is truncated.",
+    );
     const chunkHeader = await readAdmittedRange("BEAM", handle, at, 8);
     const size = new BinaryReader(chunkHeader, false, "beam").u32(4);
     const payloadOffset = at + 8;

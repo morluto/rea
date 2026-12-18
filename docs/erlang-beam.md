@@ -138,19 +138,19 @@ value, range and default; raise it on the next call.
 
 Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.
-Truncated refusals report `details.failure_kind: "truncated"`,
-`details.format: "beam"`, the failing `offset` and `field`, and
-`details.available_bytes` and `details.required_bytes`: a file cut inside the
-12-byte `FOR1` header reports `offset: 0`, `field: "header"`, its bytes and 12;
-a declared form extending past the file reports offset 8, `field: "form"`, the
-bytes from offset 8 to the file end and the form size; a chunk header cut
-inside the form reports the chunk offset, `field: "chunk_header"`, the
-remaining form bytes and 8.
-The reader checks each encountered chunk's payload and alignment padding against
-the declared form before applying the chunk count limit.
-An atom count above `max_atoms` still checks the length fields of at most
-`max_atoms` entries. A length that leaves too few bytes for the remaining
-entries is a format failure.
+A truncated header, form, or chunk header reports `failure_kind: "truncated"`
+and `format: "beam"` in `details`. The refusal includes the following byte
+counts and locations.
+
+- `header` starts at offset 0 and requires 12 bytes.
+- `form` starts at offset 8 and requires the declared form size.
+- `chunk_header` starts at the chunk offset and requires 8 bytes. Its
+  available bytes stop at the declared form boundary.
+  The reader checks each encountered chunk's payload and alignment padding against
+  the declared form before applying the chunk count limit.
+  An atom count above `max_atoms` still checks the length fields of at most
+  `max_atoms` entries. A length that leaves too few bytes for the remaining
+  entries is a format failure.
 
 This workflow does not execute bytecode, inflate `LitT` literals, or decode
 `Attr`/`CInf` external-term payloads. Complete coverage describes this static

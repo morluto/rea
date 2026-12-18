@@ -314,6 +314,39 @@ export default targetFailureReaders([
         },
         identity: true,
       },
+      {
+        name: "beam-form-past-eof",
+        kind: "truncated",
+        bytes: () => Buffer.from("FOR1\0\0\0\x20BEAM", "latin1"),
+        facts: {
+          format: "beam",
+          offset: 8,
+          field: "form",
+          available_bytes: 4,
+          required_bytes: 32,
+        },
+        identity: true,
+      },
+      {
+        name: "beam-chunk-header-cut-by-form",
+        kind: "truncated",
+        bytes: () => {
+          const bytes = Buffer.alloc(24);
+          bytes.write("FOR1");
+          bytes.writeUInt32BE(10, 4);
+          bytes.write("BEAM", 8);
+          bytes.write("AtU8", 12);
+          return bytes;
+        },
+        facts: {
+          format: "beam",
+          offset: 12,
+          field: "chunk_header",
+          available_bytes: 6,
+          required_bytes: 8,
+        },
+        identity: true,
+      },
     ],
   },
   {
