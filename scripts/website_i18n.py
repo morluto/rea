@@ -19,6 +19,7 @@ from website_references import local_reference, reference_attributes
 
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+RAW_TEXT = {"script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes"}
 INLINE = {"a", "abbr", "b", "bdi", "br", "cite", "code", "em", "i", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "time", "u"}
 PROSE = {"a", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "figcaption", "summary", "label", "button", "th", "td", "span", "strong", "small", "cite", "blockquote", "output"}
 PROTECTED = {"code", "kbd", "pre", "script", "style", "svg", "math"}
@@ -193,10 +194,23 @@ class Document(HTMLParser):
         if tag not in VOID:
             self.stack.append(node)
 
+    def in_foreign_content(self):
+        for node in reversed(self.stack):
+            if node.tag in {"svg", "math"}:
+                return True
+            if node.tag in {"foreignobject", "desc", "title"}:
+                return False
+        return False
+
     def handle_startendtag(self, tag, attrs):
+        html = not self.in_foreign_content()
         self.handle_starttag(tag, attrs)
-        if tag not in VOID and tag != "template":
-            self.stack.pop()
+        if tag in VOID or tag == "template":
+            return
+        if html and tag in RAW_TEXT:
+            self.set_cdata_mode(tag)
+            return
+        self.stack.pop()
 
     def handle_endtag(self, tag):
         if len(self.stack) < 2 or self.stack[-1].tag != tag:

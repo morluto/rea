@@ -2723,6 +2723,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn("Draft template", entries)
             self.assertNotIn("Template label", entries)
 
+    def test_self_closing_title_and_script_keep_their_browser_content_for_translation(self):
+        source = (
+            '<html lang="en"><head><title/>Guide</title></head><body><main>'
+            '<p>Hello</p><script/>const label = "Draft";</script>'
+            '<style/>.draft { color: red; }</style><svg><title/></svg></main></body></html>'
+        )
+        units = prose_units(source, "guide")
+        self.assertEqual([(context, text) for context, text, *_ in units], [
+            ("page:guide", "Hello"), ("page:guide", "Guide"),
+        ])
+        messages = {("page:guide", "Hello"): "Bonjour", ("page:guide", "Guide"): "Guide traduit"}
+        result = website_i18n.render_prose(source, "guide", messages)
+        self.assertIn("<title/>Guide traduit</title>", result)
+        self.assertIn('<script/>const label = "Draft";</script>', result)
+        self.assertIn("<style/>.draft { color: red; }</style>", result)
+        Document(result)
+
     def test_plain_translations_avoid_fragment_parses_but_inline_slots_are_checked(self):
         source = "<p>Hello</p><p>Read <em>this</em></p>"
         messages = {("page:demo", "Hello"): "A < B & C",
