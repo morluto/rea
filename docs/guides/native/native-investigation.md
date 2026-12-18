@@ -330,13 +330,16 @@ decompilation: see [selected batch results](../../reference/mcp-contracts.md#sel
 returns the complete batch inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
 which defaults to 32,768 compact JSON bytes. Otherwise a retaining MCP session
-that offers `inspect_analysis_view` returns the retained summary. The summary
-keeps the counts, identities and sizes described above. Its
-`normalized_result.parent_evidence_id` identifies the complete batch for the
-item and pseudocode pages; an MCP session without retention receives the
-complete batch within its transport limit. Select `detail: "complete"` to
-request the complete batch inline regardless of the agent result budget; the
-MCP transport limit still applies.
+that offers `inspect_analysis_view` returns the summary when it fits the budget
+and can be retained. The summary keeps the counts, identities and sizes described
+above. Its `normalized_result.parent_evidence_id` identifies the complete batch
+for the item and pseudocode pages. If the summary is withheld, follow
+`details.reported_limits.agent_budget.next` to read the complete retained batch.
+
+When retention or paging is unavailable, MCP delivers the complete batch within
+its transport limit. Select `detail: "complete"` to request the complete batch
+inline regardless of the agent result budget. The MCP transport limit still
+applies.
 
 For a batch expected to exceed the default agent result budget, select
 `detail: "summary"` on the first request:
@@ -354,8 +357,9 @@ requested rows or pseudocode bodies.
 Each batch schedules one provider read at a time, but has no shared input-count
 or aggregate retained-output allowance. It retains every requested row and full
 pseudocode body through Evidence construction. The agent result budget and the
-MCP transport response budget are delivery limits; neither bounds provider work
-or retained batch state. Select small explicit batches when using this workflow.
+MCP transport response budget limit delivery. Provider work and retained batch
+state still grow with the number and size of requested bodies. Select small
+explicit batches when using this workflow.
 A general batch admission/output policy, including completed per-item facts when
 capacity is exhausted, remains unresolved.
 
