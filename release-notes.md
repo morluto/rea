@@ -805,6 +805,7 @@
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **captures:** cache tshark field glossary per tool identity ([#11342](https://github.com/morluto/rea/issues/11342)) ([e9e7336](https://github.com/morluto/rea/commit/e9e73368d1c7d2bdbdcc33ea502f984ee59ddaf1))
+* **ci:** avoid rewinding the package for Python bridge checks ([#20841](https://github.com/morluto/rea/issues/20841)) ([29c3255](https://github.com/morluto/rea/commit/29c3255b13e566d21fc9d3528798fbd17328fdcd))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
 * **ci:** batch locked plugin platform archives ([#20117](https://github.com/morluto/rea/issues/20117)) ([a5f8780](https://github.com/morluto/rea/commit/a5f878065219c4af116a449707c5fcdf3efd0c91))
 * **ci:** build the Windows OpenCode test package once ([#20564](https://github.com/morluto/rea/issues/20564)) ([8447efb](https://github.com/morluto/rea/commit/8447efbe47851510a2cd7948ed623c3d9bd63f96))
