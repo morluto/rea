@@ -225,6 +225,21 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
             self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
 
+    def test_image_label_delimiters_keep_the_original_resource(self):
+        from website_references import markdown_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="fig">'
+                            '<h2>Figure</h2><img src="trace.png" alt="array[0] and ](other.png) or [">'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["fig"]):
+                self.assertEqual(list(markdown_references(content)), ["https://rea.tools/guides/demo/trace.png"])
+
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
 
