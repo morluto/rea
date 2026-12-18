@@ -1,7 +1,7 @@
 # Electron packaging, re-sign and runtime-verification lessons (from Natively 3.3.1)
 
 Use this alongside [javascript-applications.md](javascript-applications.md) and
-[electron observation](../../../../docs/guides/javascript/electron-observation.md) when a shipped Electron app is
+[electron-observation.md](electron-observation.md) when a shipped Electron app is
 patched, repacked, re-signed or live-probed.
 
 These are field lessons, each tied to an observed failure; verify them again on the
@@ -74,6 +74,20 @@ Sequence for a safe install:
   requirement and Keychain ACL survive rebuilds; otherwise the prompt returns each
   time and startup can silently hang. An OS permission/SecurityAgent prompt belongs
   to the user: an agent must not answer it (stop and ask).
+- **A self-signed cert alone did not stop the prompt in this case.** Without an Apple
+  team id the keychain `partition_id` stays cdhash-based (`security dump-keychain` showed
+  old `cdhash:` entries), so the first rebuild under a new self-signed identity still blocked
+  on SecurityAgent even though the ACL requirement was certificate-based and matched
+  (`codesign -d -r- APP` → `certificate leaf = H"…"`, no cdhash). What finally made
+  rebuilds prompt-free: keep the stable cert, and force the app's own app-managed encrypted
+  credential fallback (`safeStorage.isEncryptionAvailable() => false` →
+  `credentials.fallback.enc` with a machine-bound salt). Log:
+  `[CredentialsManager] Loaded credentials from app-managed fallback`.
+- **Switching identity can leave `cstemp` in CodeResources.** `codesign --force --deep` then
+  fails verify with "a sealed resource is missing or invalid … Electron Framework.cstemp".
+  Repair: remove `…/Electron Framework.framework/Versions/Current/_CodeSignature`, re-sign the
+  framework, re-sign the app, then `codesign --verify --deep --strict` again. Automate the repair
+  in the build script instead of re-signing by hand.
 - Capture the recovery recipe for any lost provider *before* you rebuild: here it was
   a custom curl-template provider `id=splash`, base `http://127.0.0.1:8001/v1`,
   model `huihui-qwen4-35b-a3b-abliterated`, `responsePath=choices.0.message.content`.
