@@ -215,3 +215,52 @@ await test("showcase progress grows from the reading edge in right-to-left editi
     });
   }
 });
+
+const thoughtTail = (page, pseudo) =>
+  page
+    .locator(".expert-thought")
+    .first()
+    .evaluate((element, pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      return { left: style.left, right: style.right };
+    }, pseudo);
+
+await test("reasoning tails point toward the illustration in narrow home pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+
+  for (const [route, side] of [
+    ["/", "right"],
+    ["/ar/", "left"],
+  ]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+
+      if (side === "left") {
+        assert.equal((await thoughtTail(page, "::before")).right, "38px");
+        assert.equal((await thoughtTail(page, "::after")).right, "47px");
+      }
+
+      await page.setViewportSize({ width: 390, height: 900 });
+      const thought = await page
+        .locator(".expert-thought")
+        .first()
+        .boundingBox();
+      const illustration = await page
+        .locator(".expert-illustration")
+        .boundingBox();
+      assert.ok(thought && illustration);
+      assert.ok(
+        side === "left"
+          ? illustration.x + illustration.width <= thought.x
+          : thought.x + thought.width <= illustration.x,
+        "the illustration is on the side where the bubbles point",
+      );
+      assert.equal((await thoughtTail(page, "::before"))[side], "-18px");
+      assert.equal((await thoughtTail(page, "::after"))[side], "-30px");
+    });
+  }
+});
