@@ -123,6 +123,22 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["title"], "WebAssembly guide")
             self.assertEqual(guide["sections"], [["Read foo.js before editing", "file"]])
 
+    def test_search_skips_hidden_headings_and_sections_but_keeps_disclosures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/a/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><h1 hidden>Old</h1><h1>Guide</h1>'
+                            '<section hidden id="old"><h2>Old</h2></section>'
+                            '<div hidden><section id="nested"><h2>Nested</h2></section></div>'
+                            '<section id="draft"><h2 hidden>Draft</h2></section>'
+                            '<details><summary>More</summary><section id="more"><h2>More</h2></section></details>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            guide = json.loads((site / "guide-search.json").read_text())[0]
+            self.assertEqual(guide["title"], "Guide")
+            self.assertEqual(guide["sections"], [["More", "more"]])
+
     def test_guide_index_uses_only_published_headings_in_each_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

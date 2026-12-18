@@ -108,7 +108,7 @@ def index_guide(site, path, soup, main, indexes):
         parts = parts[1:]
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
-    title = main.find("h1")
+    title = main.select_one("h1:not([hidden], [hidden] *)")
     if not title:
         return ""
 
@@ -122,7 +122,7 @@ def index_guide(site, path, soup, main, indexes):
     route = "/".join(quote(part, safe="") for part in parts) + "/"
     sections = [
         [heading_text(heading), quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2") if heading.parent["id"]
+        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"]
     ]
     indexes.setdefault(edition, []).append({
         "title": heading_text(title), "path": route, "sections": sections,
