@@ -105,11 +105,20 @@ If `test:focused` reports `No test project owns`, it stopped before building
 or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
-Use `--dry-run` to check the selection and `needsBuild` without building or
-running tests. Source-only selections skip the build. Selecting any boundary,
-acceptance or process-global test requires a build. For `test:changed`,
-the plan also reports the merge base. A missing Git base reports how to fetch
-it or select another revision.
+Use `--dry-run` to inspect the plan without building or running tests.
+For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
+selections skip the build. Selecting any boundary, acceptance or process-global
+test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
+even when `artifactTasks` is empty. That list names tasks requested by specific
+test files. For example, to see why a focused run prepares the product catalog,
+inspect this plan for `artifacts:product-catalog`:
+
+```bash
+npm run test:focused -- tests/boundary/filesystem/documentationFacts.test.ts --dry-run
+```
+
+For `test:changed`, the plan also reports the merge base. A missing Git base
+reports how to fetch it or select another revision.
 
 Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
 broad test lock. Build and documentation writers retain checkout-local locks
