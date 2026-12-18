@@ -216,6 +216,31 @@ const hasExplicitCases = (path) =>
 const calleeMethod = (node) =>
   node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
+const unconditionalSuiteCallbacks = new Set(["describe", "suite"]);
+
+const isUnconditionalSuiteCallback = (path) => {
+  if (!path.isFunction()) return false;
+  const call = path.parentPath;
+  if (!call.isCallExpression()) return false;
+  const { callee } = call.node;
+  if (
+    callee.type !== "Identifier" ||
+    !unconditionalSuiteCallbacks.has(callee.name)
+  )
+    return false;
+  return call.get("arguments").at(-1) === path;
+};
+
+const isInConditionalSuite = (path) => {
+  for (
+    let fn = path.getFunctionParent();
+    fn !== null;
+    fn = fn.getFunctionParent()
+  )
+    if (!isUnconditionalSuiteCallback(fn)) return true;
+  return false;
+};
+
 function* caseConditions(argument) {
   const pending = new Set([argument]);
   for (const path of pending) {
@@ -243,7 +268,7 @@ const hasPlatformGate = (source, target) => {
   let gated = false;
   traverse(tree, {
     CallExpression(path) {
-      if (windows && path.getFunctionParent() !== null) return;
+      if (windows && isInConditionalSuite(path)) return;
       const method = calleeMethod(path.node);
       const [argument] = path.get("arguments");
       if (!argument) return;

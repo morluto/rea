@@ -771,6 +771,60 @@ it("requires Windows coverage for Windows-only modules in a mixed selection", as
   });
 });
 
+it("requires Windows coverage for Windows-only modules inside an unconditional suite", async () => {
+  const root = await createTestTempDirectory("rea-ci-report-nested-windows-");
+  const portable = "tests/portable.test.ts";
+  const windows = "tests/windows-suite.test.ts";
+  const optional = "tests/optional-suite.test.ts";
+  await mkdir(join(root, "tests"));
+  await writeFile(
+    join(root, windows),
+    [
+      'describe("Windows host", () => {',
+      '  it.skipIf(process.platform !== "win32" || process.arch !== "x64")("runs on Windows x64", () => {});',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  await writeFile(
+    join(root, optional),
+    [
+      'describe.runIf(process.env.OPTIONAL)("optional", () => {',
+      '  it.runIf(process.platform === "win32")("optional Windows", () => {});',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  const selection = JSON.stringify({
+    version: 3,
+    mode: "selected",
+    reason: "Affected tests: 1 changed",
+    files: [portable, windows, optional],
+    shards: 1,
+  });
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    files: [
+      { name: portable, durationMs: 1, state: "passed" },
+      { name: windows, durationMs: 1, state: "skipped" },
+      { name: optional, durationMs: 1, state: "skipped" },
+    ],
+  });
+  const inspect = await inventoryReport(root);
+  await expect(inspect(selection)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Selected Windows tests require a Windows lane",
+    ),
+  });
+  await inspect(selection, { windows: "true" });
+  expect(
+    JSON.parse(
+      await readFile(join(root, ".cache/ci-windows-test-files.json"), "utf8"),
+    ),
+  ).toEqual([windows]);
+});
+
 it("requires Windows execution evidence for an entirely skipped portable PR selection", async () => {
   const root = await createTestTempDirectory("rea-ci-report-windows-only-");
   const file = "tests/launcher.test.ts";
