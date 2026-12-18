@@ -1969,6 +1969,7 @@
 * **uefi:** state that flash admission accepts any aligned firmware volume ([#19328](https://github.com/morluto/rea/issues/19328)) ([d02cee1](https://github.com/morluto/rea/commit/d02cee1fac0b3d0dc4d445de3afbc4c23a63f53a))
 * **vsix:** say where extension_kind comes from without a declaration ([#20471](https://github.com/morluto/rea/issues/20471)) ([86b62d4](https://github.com/morluto/rea/commit/86b62d44898c8869ff726f87ed75b33877ac6552))
 * **vsix:** state budgeted delivery for package inspection ([#21100](https://github.com/morluto/rea/issues/21100)) ([07facab](https://github.com/morluto/rea/commit/07facabde3e3119dc4c31b19e4b262e1d0f23458))
+* **wasm:** state budgeted delivery for omitted detail ([#21112](https://github.com/morluto/rea/issues/21112)) ([46e6510](https://github.com/morluto/rea/commit/46e6510281f0d3f8e889d42097566adb03bcf9b2))
 * **website:** clarify macOS Node and Notes example requirements ([#19549](https://github.com/morluto/rea/issues/19549)) ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
 * **website:** correct the primary navigation list ([#20894](https://github.com/morluto/rea/issues/20894)) ([971cea2](https://github.com/morluto/rea/commit/971cea22afb1de1769e319ea725979c214d68034))
 * **website:** explain REA host prerequisites ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
