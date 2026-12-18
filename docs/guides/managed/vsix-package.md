@@ -10,11 +10,34 @@ or contact a marketplace.
 rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --json
 ```
 
-With `--detail summary --evidence_output /absolute/path/vsix.json`, the CLI
-saves the complete Evidence as a new bundle and prints a summary view with
-identity, engine, target platform, entry points, signature presence, coverage,
-and counts of activation events, commands, contents, interesting members and
-limitations.
+## Delivery budget
+
+`inspect_vsix_package` is an agent-budget operation. With `detail` omitted,
+the CLI and an MCP server that retains Evidence return the complete report
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger result returns a summary that keeps identity, engine, target
+platform, entry points, signature presence, coverage, and counts of activation
+events, commands, contents, interesting members and limitations. The complete
+report is retained, not truncated.
+
+Follow `delivery.next` to page the retained report. On MCP, the summary's
+`normalized_result.parent_evidence_id` identifies the retained report for
+`inspect_analysis_view` kind `evidence-json`. A CLI that retained the report
+in its Evidence cache includes an `evidence-file` source path in
+`delivery.next`. If a summary cannot be returned within the budget, MCP
+reports `resource_constraint` and puts the same recovery at
+`details.reported_limits.agent_budget.next`.
+
+Use `--detail complete` on the CLI or `detail: "complete"` on MCP to request
+the full report inline even above the budget; the MCP transport limit still
+applies. `detail: "summary"` retains the complete report and returns the
+summary directly. For explicit CLI summary delivery, combine `--detail summary`
+with `--evidence_output` to save the complete Evidence as a new bundle:
+
+```sh
+rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --detail summary --evidence_output /absolute/path/vsix.json --json
+```
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
