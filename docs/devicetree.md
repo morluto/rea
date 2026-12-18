@@ -51,6 +51,18 @@ resolve that node when the canonical declaration is malformed. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
 
+With `detail` omitted, the CLI and MCP return complete Evidence inline when it
+fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+A larger result returns the retained summary, whose `delivery` names the
+budget, complete size and paging call. The CLI normally keeps complete Evidence
+in its private retained-Evidence cache and publishes the path in
+`evidence_bundle`. MCP returns the budgeted summary when the session retains
+Evidence and offers `inspect_analysis_view`; otherwise it delivers the complete
+Evidence, subject to the transport limit. `detail: "complete"` (CLI
+`--detail complete`) requests full inline delivery. For explicit CLI
+`--detail summary`, pass `--evidence_output /absolute/path/board.evidence.json`
+to save the complete bundle at a chosen path.
+
 MCP `detail: summary` retains complete Evidence in the session. Follow its
 `parent_evidence_id` with `inspect_analysis_view`:
 

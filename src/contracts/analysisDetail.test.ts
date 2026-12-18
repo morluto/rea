@@ -210,3 +210,10 @@ it("describes artifact inspection omitted detail as budgeted delivery", () => {
     expect(description, name).not.toContain("Omitted or complete returns");
   }
 });
+
+it("describes inspect_devicetree's omitted detail as budgeted delivery", () => {
+  const description = toolContract("inspect_devicetree").description;
+  expect(description).toContain("agent result budget");
+  expect(description).toContain("detail complete requests full inline delivery");
+  expect(description).toContain("retained summary above the budget");
+});
