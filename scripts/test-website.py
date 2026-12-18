@@ -693,6 +693,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                                      "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
                         self.assertTrue(any(expected in error for error in errors), errors)
 
+    def test_unreadable_svg_does_not_hide_other_artifact_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<a href="missing.png">Missing</a>', encoding="ascii")
+            figure = site / "figure.svg"
+            figure.write_text("<svg/>", encoding="ascii")
+            (site / "sitemap.xml").write_text("<urlset/>", encoding="ascii")
+            parse_xml = VERIFY.ET.parse
+
+            def parse(path, *args, **kwargs):
+                if path == figure:
+                    raise PermissionError("fixture SVG is unreadable")
+                return parse_xml(path, *args, **kwargs)
+
+            with patch.object(VERIFY.ET, "parse", side_effect=parse):
+                errors = VERIFY.check_site(site)[3]
+            for expected in ("figure.svg: invalid SVG XML: fixture SVG is unreadable",
+                             "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
+                self.assertTrue(any(expected in error for error in errors), errors)
+
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
