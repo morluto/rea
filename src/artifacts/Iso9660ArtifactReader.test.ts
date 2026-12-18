@@ -6,6 +6,7 @@ import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
+import { DEFAULT_ISO9660_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { classifyArtifactContent } from "./inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "./ArtifactClassificationProbe.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
@@ -94,10 +95,12 @@ const rockRidgeFile = async ({
   enabled = true,
   fields,
   area = () => ST,
+  volumeBlocks,
 }: {
   readonly enabled?: boolean;
   readonly fields: (sector: number) => Buffer;
   readonly area?: (sector: number) => Buffer;
+  readonly volumeBlocks?: number;
 }) => {
   const areaLength = area(0).length;
   const { bytes, layout } = buildIso9660Image({
@@ -124,10 +127,13 @@ const rockRidgeFile = async ({
   const systemUse = fields(sector);
   systemUse.copy(bytes, at + length);
   bytes[at] = length + systemUse.length + (systemUse.length % 2);
-  const { entries } = await listing(await writeCarrier("names.iso", bytes));
+  if (volumeBlocks !== undefined)
+    bothEndian32(bytes, layout.primaryDescriptor + 80, volumeBlocks);
+  const carrier = await writeCarrier("names.iso", bytes);
+  const { entries } = await listing(carrier);
   const file = entries.find((entry) => entry.kind === "file")!;
   expect(file.formatMetadata).toMatchObject({ identifier: "INSTALLE.TXT;1" });
-  return file;
+  return { ...file, carrier };
 };
 
 it("reports a Rock Ridge alternate name, in the record or its continuation areas, only when System Use is enabled", async () => {
@@ -231,7 +237,27 @@ it("follows at most 32 Rock Ridge continuation areas for one record", async () =
 
 it("omits a Rock Ridge name whose continuation area cannot be read and says why", async () => {
   const head = nmField("installer-", 1);
+  const disagreeing = (sector: number) => {
+    const field = ceField(sector, 0, 34);
+    field.writeUInt32BE(sector + 1, 8);
+    return Buffer.concat([head, field]);
+  };
+  const imageBlocks = (sector: number) => sector + 1;
+  const pastFile = await rockRidgeFile({
+    fields: (sector) =>
+      Buffer.concat([head, ceField(imageBlocks(sector), 0, 10)]),
+    volumeBlocks: 4096,
+  });
+  expect(pastFile.formatMetadata).not.toHaveProperty("rock_ridge_name");
+  expect(pastFile.limitations.join(" ")).toContain(
+    "lies past the end of the file;",
+  );
   for (const [fields, area, reason] of [
+    [
+      disagreeing,
+      () => nmField("release-notes.txt", 0),
+      "is stored with little-endian and big-endian copies that disagree",
+    ],
     [
       () => Buffer.concat([head, ceField(0, 2040, 20)]),
       () => ST,
@@ -256,6 +282,47 @@ it("omits a Rock Ridge name whose continuation area cannot be read and says why"
       "rock_ridge_name is omitted and any alternate name continued there is unknown.",
     );
   }
+});
+
+it("charges an assembled Rock Ridge name to the path_bytes allowance", async () => {
+  const name = `${"n".repeat(1500)}.txt`;
+  const pieces = name.match(/.{1,200}/gu)!;
+  const area = Buffer.concat(
+    pieces.map((piece, index) =>
+      nmField(piece, index === pieces.length - 1 ? 0 : 1),
+    ),
+  );
+  const listed = await rockRidgeFile({
+    fields: (sector) => ceField(sector, 0, area.length),
+    area: () => area,
+  });
+  expect(listed.formatMetadata).toHaveProperty("rock_ridge_name", name);
+  const required =
+    Buffer.byteLength(listed.path) +
+    Buffer.byteLength(listed.sourcePath ?? "") +
+    name.length;
+  const entriesWithin = async (path_bytes: number) => {
+    const reader = new Iso9660ArtifactReader(
+      listed.carrier,
+      undefined,
+      undefined,
+      { ...DEFAULT_ISO9660_READER_LIMITS, path_bytes },
+    );
+    try {
+      return await collectEntries(reader);
+    } finally {
+      await reader.close();
+    }
+  };
+  await expect(entriesWithin(required)).resolves.toHaveLength(1);
+  await expect(entriesWithin(required - 1)).rejects.toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.iso9660.path_bytes",
+      effective_value: required - 1,
+      required_value: required,
+    },
+  });
 });
 
 it("lists the same tree from primary and Joliet names, with Joliet spellings winning", async () => {

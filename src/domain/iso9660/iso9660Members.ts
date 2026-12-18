@@ -9,14 +9,13 @@ import { win32 } from "node:path";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { unpairedSurrogateIndex } from "../../kernel/hasUnpairedSurrogate.js";
 import { logicalPathNfc } from "../artifactIdentity.js";
-import { BinaryReader } from "../binaryContainer.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import {
+  bothEndianHalves,
   extentOf,
   ISO9660_DIRECTORY_RECORD_HEADER_BYTES,
   ISO9660_FLAG_DIRECTORY,
   ISO9660_FLAG_MULTI_EXTENT,
-  ISO9660_FORMAT,
   ISO9660_MANDATORY_RECORDS,
   ISO9660_SECTOR_BYTES,
   iso9660Malformed,
@@ -121,6 +120,7 @@ export interface Iso9660ContinuationArea {
   readonly block: number;
   readonly offset: number;
   readonly length: number;
+  readonly halvesDisagree: boolean;
 }
 
 export interface Iso9660PendingAlternateName {
@@ -145,7 +145,6 @@ const alternateNameStep = (
   collected: readonly Buffer[],
 ): Iso9660AlternateNameStep => {
   const parts = [...collected];
-  const fields = new BinaryReader(area, true, ISO9660_FORMAT);
   let continuation: Iso9660ContinuationArea | undefined;
   for (let at = start; at + 4 <= area.length;) {
     const signature = area.toString("latin1", at, at + 2);
@@ -166,12 +165,20 @@ const alternateNameStep = (
       signature === "CE" &&
       length === SUSP_CE_BYTES &&
       area[at + 3] === 1
-    )
+    ) {
+      const block = bothEndianHalves(area, at + 4, 4);
+      const offset = bothEndianHalves(area, at + 12, 4);
+      const size = bothEndianHalves(area, at + 20, 4);
       continuation = {
-        block: fields.u32(at + 4),
-        offset: fields.u32(at + 12),
-        length: fields.u32(at + 20),
+        block: block.value,
+        offset: offset.value,
+        length: size.value,
+        halvesDisagree:
+          block.value !== block.copy ||
+          offset.value !== offset.copy ||
+          size.value !== size.copy,
       };
+    }
     at += length;
   }
   return continuation === undefined

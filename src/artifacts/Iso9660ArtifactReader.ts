@@ -247,7 +247,8 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     );
     const continuations = new RockRidgeContinuations(
       read,
-      Math.min(fileSize, volume.volumeSpaceSize * ISO9660_SECTOR_BYTES),
+      fileSize,
+      volume.volumeSpaceSize * ISO9660_SECTOR_BYTES,
     );
     let suspSkip: number | undefined;
     let records = 0;
@@ -329,7 +330,8 @@ class RockRidgeContinuations {
 
   constructor(
     private readonly read: ReturnType<typeof createExactArtifactRead>,
-    private readonly end: number,
+    private readonly fileEnd: number,
+    private readonly volumeEnd: number,
   ) {}
 
   async resolve(member: Iso9660Member): Promise<NamedMember> {
@@ -338,16 +340,21 @@ class RockRidgeContinuations {
     while (pending !== undefined) {
       const area = pending.continuation;
       const start = area.block * ISO9660_SECTOR_BYTES + area.offset;
-      const refusal =
-        area.offset + area.length > ISO9660_SECTOR_BYTES
+      const pastEnd = (end: number) =>
+        start >= end || start + area.length > end;
+      const refusal = area.halvesDisagree
+        ? "is stored with little-endian and big-endian copies that disagree"
+        : area.offset + area.length > ISO9660_SECTOR_BYTES
           ? "crosses its logical block"
-          : start >= this.end || start + area.length > this.end
+          : pastEnd(this.volumeEnd)
             ? "lies past the end of the volume"
-            : read.has(start)
-              ? "repeats an area already read for this record"
-              : read.size === ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD
-                ? `follows ${String(ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD)} continuation areas for one record, the most read`
-                : undefined;
+            : pastEnd(this.fileEnd)
+              ? "lies past the end of the file"
+              : read.has(start)
+                ? "repeats an area already read for this record"
+                : read.size === ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD
+                  ? `follows ${String(ROCK_RIDGE_CONTINUATION_AREAS_PER_RECORD)} continuation areas for one record, the most read`
+                  : undefined;
       if (refusal !== undefined)
         return { member, limitation: continuationLimitation(area, refusal) };
       read.add(start);
@@ -368,7 +375,7 @@ class RockRidgeContinuations {
       const offset = block * ISO9660_SECTOR_BYTES;
       this.#bytes = await this.read(
         offset,
-        Math.min(ISO9660_SECTOR_BYTES, this.end - offset),
+        Math.min(ISO9660_SECTOR_BYTES, this.fileEnd - offset),
       );
       this.#block = block;
     }
@@ -460,7 +467,9 @@ class IsoTree {
         ? member.identifier
         : `${directory.sourcePath}/${member.identifier}`;
     const pathBytes =
-      Buffer.byteLength(path, "utf8") + Buffer.byteLength(sourcePath, "utf8");
+      Buffer.byteLength(path, "utf8") +
+      Buffer.byteLength(sourcePath, "utf8") +
+      Buffer.byteLength(member.rockRidgeName ?? "", "utf8");
     this.#pathBytes.charge(pathBytes, () =>
       parseFailure(
         iso9660LimitFailure(
