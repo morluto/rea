@@ -8,6 +8,8 @@
 
 - Skip native MCP registration runs for changes confined to the Vitest project inventory.
 
+- Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
+
 ### Features
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
