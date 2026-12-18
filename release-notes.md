@@ -1080,6 +1080,7 @@
 * **views:** bound managed enum argument summary work ([#20456](https://github.com/morluto/rea/issues/20456)) ([5a1cb28](https://github.com/morluto/rea/commit/5a1cb28bd054a5c91ea77ed7692c2eefb16ae338))
 * **views:** retain oversized first rows without replaying selection ([#20708](https://github.com/morluto/rea/issues/20708)) ([16af780](https://github.com/morluto/rea/commit/16af7807067bbfd19ccec369d6577031203893ec))
 * **views:** skip byte scans for text ranges guaranteed to fit ([#20743](https://github.com/morluto/rea/issues/20743)) ([b0bd5dc](https://github.com/morluto/rea/commit/b0bd5dc5fc04fc7dc9720f3eeb9930bf5ba3965b))
+* **views:** skip rows outside an already ranked prefix ([#20788](https://github.com/morluto/rea/issues/20788)) ([13fda46](https://github.com/morluto/rea/commit/13fda46cd5d777cb3b00b1026d6b818399b00b2d))
 * **views:** skip sorting index sets already in source order ([#20740](https://github.com/morluto/rea/issues/20740)) ([5911340](https://github.com/morluto/rea/commit/59113409ca0a1ac2ffe49a15960fbdac7ae2cbd3))
 * **views:** skip sorting messages that cannot fit the response ([#20706](https://github.com/morluto/rea/issues/20706)) ([3832e89](https://github.com/morluto/rea/commit/3832e8932e27a4897f8359ee86c38399fcb528a7))
 * **zip:** avoid extra promises for source checks and writes ([#20424](https://github.com/morluto/rea/issues/20424)) ([bf8fb6d](https://github.com/morluto/rea/commit/bf8fb6de52be16af85788eb90285e959256595c3))
