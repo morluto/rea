@@ -1139,6 +1139,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             parse.assert_called_once_with(source, track_attribute_spans=True)
         self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
 
+    def test_standalone_text_uses_document_line_offsets(self):
+        class Source(str):
+            scans = 0
+
+            def count(self, value, *args):
+                if value == "\n" and args:
+                    self.scans += 1
+                return super().count(value, *args)
+
+        source = Source("<div>First</div>\n<div>\nSecond</div>\n<aside>Third</aside>")
+        units = prose_units(source, "guide")
+        self.assertEqual([(text, line) for _, text, _, _, _, line in units],
+                         [("First", 1), ("Second", 2), ("Third", 4)])
+        self.assertEqual(source.scans, 0)
+
     def test_entity_spans_stop_before_the_next_source_character(self):
         source = "<p>Go &#65! &copy, &#x42<b>now</b> &amp; wait</p>"
         context, text, slots, *_ = prose_units(source, "guide")[0]

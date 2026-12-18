@@ -1,5 +1,6 @@
 """Extract gettext catalogs and render language editions of authored static HTML."""
 
+from bisect import bisect_right
 from collections import Counter
 from html import escape, unescape
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
@@ -305,7 +306,7 @@ def document_prose_units(document, path):
                 raw = source[child[0]:child[1]]
                 text = re.sub(r"\s+", " ", unescape(raw)).strip()
                 if translatable(text):
-                    units.append((context(child[0]), text, {}, child[0], child[1], source.count("\n", 0, child[0]) + 1))
+                    units.append((context(child[0]), text, {}, child[0], child[1], bisect_right(document.offsets, child[0])))
     visit(document.root)
     for node in document.nodes:
         if node.tag == "title" and not skipped(node):
