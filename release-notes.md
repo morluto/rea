@@ -996,6 +996,7 @@
 * **json:** keep multiline text in bounded sizing chunks ([#20709](https://github.com/morluto/rea/issues/20709)) ([90adef6](https://github.com/morluto/rea/commit/90adef6636a590178b4ee04e9afa1af186b6c2c7))
 * **json:** reuse encoded keys across object rows ([#19586](https://github.com/morluto/rea/issues/19586)) ([b081472](https://github.com/morluto/rea/commit/b081472df7de5042edb6292d5efa7367db98e84b))
 * **json:** size escaped strings in bounded chunks ([#20122](https://github.com/morluto/rea/issues/20122)) ([7355501](https://github.com/morluto/rea/commit/73555012ef9f794f2b36ce8e7a335fbb4fd614b0))
+* **json:** size single-part scalars without starting a stream ([#20745](https://github.com/morluto/rea/issues/20745)) ([6386501](https://github.com/morluto/rea/commit/6386501a65cd9a820f138343312b6c68b8598555))
 * **json:** skip sorting keys already in canonical order ([#20174](https://github.com/morluto/rea/issues/20174)) ([2c1f16a](https://github.com/morluto/rea/commit/2c1f16afc74fb4e29eb3899ba3127c3409aa0dc6))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
