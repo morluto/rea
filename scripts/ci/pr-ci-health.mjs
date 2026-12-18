@@ -331,7 +331,9 @@ function classifyPullRequests(snapshot) {
 }
 
 async function resolveMergeability({ candidates, requestGet, identity }) {
-  const unresolved = candidates.filter((pull) => pull.mergeable === undefined);
+  const unresolved = candidates.filter(
+    (pull) => pull.identityValid && pull.mergeable === undefined,
+  );
   const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
   const lookups = [];
   for (

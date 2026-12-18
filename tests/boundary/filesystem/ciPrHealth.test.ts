@@ -1363,6 +1363,25 @@ it("quarantines overlapping PR pages while retaining unrelated candidates", asyn
   ]);
 });
 
+it("reserves mergeability lookups for PRs with a verifiable head", async () => {
+  const requests: string[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?"))
+      return [
+        rawPull(1, { head: { ...rawPull(1).head, repo: null } }),
+        ...Array.from({ length: 40 }, (_, i) => rawPull(i + 2)),
+      ];
+    if (endpoint.includes("/actions/")) return { workflow_runs: [] };
+    requests.push(endpoint);
+    const id = Number(endpoint.split("/").at(-1));
+    return rawPull(id, { mergeable: id !== 41 });
+  });
+  expect(report.pullRequests[40]?.ci.category).toBe("merge_conflict");
+  expect(report.pullRequests[0]?.ci.category).toBe("unknown");
+  expect(requests).toHaveLength(40);
+  expect(requests).not.toContain("repos/owner/rea/pulls/1");
+});
+
 it("keeps PR observations with unknown numbers separate", async () => {
   const report = await collectFixtureHealth(async (_method, endpoint) => {
     if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
