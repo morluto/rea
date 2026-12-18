@@ -8,6 +8,7 @@ import {
   type AnalysisOperation,
   type ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -96,8 +97,12 @@ const wasCancelled = (options: ExecutionOptions | undefined): boolean =>
 export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
   readonly #options: BinaryNinjaHeadlessSessionClientOptions;
   #tail: Promise<void> = Promise.resolve();
-  #startup: Promise<StartedBridge> | undefined;
-  #started: StartedBridge | undefined;
+  #owned:
+    | {
+        readonly bridge: BinaryNinjaHeadlessBridgeProcess;
+        readonly started?: StartedBridge;
+      }
+    | undefined;
   #closing = false;
   #closePromise: Promise<Result<null, AnalysisError>> | undefined;
 
@@ -161,19 +166,23 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       if (!parsed.ok) return parsed;
       admitted = parsed.value;
     }
+    let started: StartedBridge | undefined;
     try {
-      const started = await this.#start(operation, options);
+      started = await this.#start(operation, options);
       const outcome =
         operation === "health"
           ? await this.#health(started, options)
           : await started.runner.run(operation, admitted, options);
       return ok(this.#execution(operation, started, outcome));
     } catch (cause: unknown) {
+      const failure = classifyProviderFailure(
+        cause,
+        binaryNinjaFailureDialect(operation, this.#options.target, options),
+      );
       return err(
-        classifyProviderFailure(
-          cause,
-          binaryNinjaFailureDialect(operation, this.#options.target, options),
-        ),
+        started?.bridge.failed
+          ? await this.#retireFailed(operation, failure)
+          : failure,
       );
     }
   }
@@ -252,22 +261,15 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     operation: string,
     options?: ExecutionOptions,
   ): Promise<StartedBridge> {
-    if (this.#started !== undefined && !this.#started.bridge.failed)
-      return this.#started;
-    this.#started = undefined;
-    this.#startup ??= this.#startBridge(operation, options?.signal);
-    try {
-      this.#started = await this.#startup;
-      return this.#started;
-    } finally {
-      this.#startup = undefined;
+    const owned = this.#owned;
+    if (owned?.started !== undefined && !owned.bridge.failed)
+      return owned.started;
+    if (owned !== undefined) {
+      const cleanup = await this.#retire(operation);
+      if (cleanup !== undefined) throw cleanup;
     }
-  }
-
-  async #startBridge(
-    operation: string,
-    signal?: AbortSignal,
-  ): Promise<StartedBridge> {
+    const signal = options?.signal;
+    if (signal?.aborted) throw cancelledBy(operation, signal);
     const { installation, target } = this.#options;
     const deadline = new ProviderStartupDeadline(
       this.#options.startupTimeoutMs,
@@ -293,6 +295,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
           );
       },
     });
+    this.#owned = { bridge };
     try {
       const ready = await bridge.start(deadline.signal);
       const overview = bridgeOverviewSchema.parse(
@@ -310,7 +313,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
         },
         "Binary Ninja headless analysis completed",
       );
-      return {
+      const started = {
         bridge,
         ready,
         overview,
@@ -319,9 +322,10 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
           regexWorkerHeapRequest: this.#options.regexWorkerHeapRequest,
         }),
       };
+      this.#owned = { bridge, started };
+      return started;
     } catch (cause: unknown) {
-      await bridge.stop();
-      throw classifyProviderFailure(
+      const failure = classifyProviderFailure(
         cause,
         binaryNinjaFailureDialect(operation, target, undefined, {
           deadline,
@@ -329,43 +333,68 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
           pythonPath: installation.pythonPath,
         }),
       );
+      throw await this.#retireFailed(operation, failure);
     } finally {
       deadline.dispose();
     }
   }
 
+  async #retireFailed(
+    operation: string,
+    primary: AnalysisError,
+  ): Promise<AnalysisError> {
+    const cleanup = await this.#retire(operation);
+    return cleanup === undefined
+      ? primary
+      : analysisErrorWithCleanupDependencies(primary, cleanup, operation);
+  }
+
+  async #retire(operation: string): Promise<ProviderCleanupError | undefined> {
+    const bridge = this.#owned?.bridge;
+    if (bridge === undefined) return undefined;
+    this.#owned = { bridge };
+    const stopped = await bridge.stop();
+    if (stopped.status !== "incomplete") {
+      this.#owned = undefined;
+      return undefined;
+    }
+    const resources = [`binary-ninja-bridge:${bridge.runId}`];
+    const failure = new ProviderCleanupError(
+      PROVIDER_ID,
+      resources,
+      {
+        reason: stopped.reason,
+        stderr: bridge.diagnostics()?.stderr ?? "",
+      },
+      { operation },
+    );
+    const release = bridge.cleanupRelease;
+    if (release !== undefined)
+      failure.bindCleanupReleaseClaim(release).bindCleanupResourceOwner({
+        get cleanupResources() {
+          return release.cleanupReleased ? [] : resources;
+        },
+      });
+    return failure;
+  }
+
   close(): Promise<Result<null, AnalysisError>> {
-    this.#closePromise ??= this.#closeOnce();
+    this.#closing = true;
+    this.#closePromise ??= this.#closeOnce().then((result) => {
+      if (!result.ok) this.#closePromise = undefined;
+      return result;
+    });
     return this.#closePromise;
   }
 
   async #closeOnce(): Promise<Result<null, AnalysisError>> {
-    this.#closing = true;
     await this.#tail;
-    if (this.#startup !== undefined)
-      await this.#startup.then(
-        () => undefined,
-        () => undefined,
-      );
-    const started = this.#started;
-    this.#started = undefined;
-    if (started === undefined) return ok(null);
-    if (!started.bridge.failed)
+    const started = this.#owned?.started;
+    if (started !== undefined && !started.bridge.failed)
       await started.bridge
         .request("close", {}, AbortSignal.timeout(5_000))
         .catch(() => undefined);
-    const stopped = await started.bridge.stop();
-    if (stopped.status !== "incomplete") return ok(null);
-    return err(
-      new ProviderCleanupError(
-        PROVIDER_ID,
-        [`binary-ninja-bridge:${started.bridge.runId}`],
-        {
-          reason: stopped.reason,
-          stderr: started.bridge.diagnostics()?.stderr ?? "",
-        },
-        { operation: "close_binary" },
-      ),
-    );
+    const cleanup = await this.#retire("close_binary");
+    return cleanup === undefined ? ok(null) : err(cleanup);
   }
 }

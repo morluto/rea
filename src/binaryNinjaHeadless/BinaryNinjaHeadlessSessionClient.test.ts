@@ -22,6 +22,7 @@ import {
 import { elf } from "../domain/binaryTarget.fixture.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProcess.js";
 import type { BinaryNinjaHeadlessLauncher } from "./BinaryNinjaHeadlessBridgeProcess.js";
@@ -539,7 +540,124 @@ describe("Binary Ninja headless startup failures", () => {
   );
 });
 
-describe("Binary Ninja headless lifecycle", () => {
+const refusedCleanup = (firstMode: string) => {
+  let refused = true;
+  let launches = 0;
+  const launcher: BinaryNinjaHeadlessLauncher = async (options) => {
+    const spawned = await fixtureLauncher(
+      launches++ === 0 ? firstMode : "normal",
+    )(options);
+    return {
+      ...spawned,
+      cleanup: async () => {
+        const stopped = await spawned.cleanup!();
+        return refused
+          ? { cleaned: false, reason: "owned descendants unconfirmed" }
+          : stopped;
+      },
+    };
+  };
+  return {
+    launcher,
+    allow: () => {
+      refused = false;
+    },
+    get launches() {
+      return launches;
+    },
+  };
+};
+
+describe("Binary Ninja headless cleanup retention", () => {
+  it.each(["digest-mismatch", "invalid-line"])(
+    "retains incomplete %s cleanup before admitting another interpreter",
+    async (mode) => {
+      const controlled = refusedCleanup(mode);
+      const client = createClient(await createTarget(), "normal", controlled);
+      try {
+        const failed = expectFailure(
+          await client.execute("procedure_address", { procedure: "main" }),
+          ProviderAdapterError,
+        );
+        expect(failed.cleanupIncomplete).toBe(true);
+        expect(failed.cleanupPrimary).toBeInstanceOf(
+          mode === "digest-mismatch"
+            ? AnalysisArtifactChangedError
+            : ProviderAdapterError,
+        );
+        expect(failed.cleanupResources).toHaveLength(1);
+        const blocked = expectFailure(
+          await client.execute("list_procedures", {}),
+          ProviderCleanupError,
+        );
+        expect(blocked.cleanupResources).toEqual(failed.cleanupResources);
+        expect(controlled.launches).toBe(1);
+        controlled.allow();
+        expect(
+          unwrap(await client.execute("list_procedures", {})).result,
+        ).toHaveLength(2);
+        expect(controlled.launches).toBe(2);
+        expect(failed.cleanupIncomplete).toBe(false);
+        expect(blocked.cleanupIncomplete).toBe(false);
+      } finally {
+        controlled.allow();
+        await client.close();
+      }
+    },
+  );
+
+  it("waits for final cleanup when a failed operation is cancelled", async () => {
+    const gate = phaseGate();
+    const controller = new AbortController();
+    const client = createClient(await createTarget(), "normal", {
+      launcher: async (options) => {
+        const spawned = await fixtureLauncher("invalid-line")(options);
+        return {
+          ...spawned,
+          cleanup: async () => {
+            await gate.hold();
+            return spawned.cleanup!();
+          },
+        };
+      },
+    });
+    const pending = client.execute(
+      "procedure_address",
+      { procedure: "main" },
+      { signal: controller.signal },
+    );
+    try {
+      await gate.reached(pending, "retiring a failed bridge");
+      controller.abort();
+      const closing = client.close();
+      gate.release();
+      const failure = expectFailure(await pending, ProviderAdapterError);
+      expect(failure.diagnostics).toMatchObject({ bridge_stage: "protocol" });
+      expect(failure.cleanupIncomplete).toBe(false);
+      expect(await closing).toMatchObject({ ok: true });
+    } finally {
+      gate.release();
+      await client.close();
+    }
+  });
+
+  it("retries an incomplete close and releases the original failure", async () => {
+    const controlled = refusedCleanup("normal");
+    const client = createClient(await createTarget(), "normal", controlled);
+    unwrap(await client.execute("list_procedures", {}));
+    const first = client.close();
+    expect(client.close()).toBe(first);
+    const failure = expectFailure(await first, ProviderCleanupError);
+    expect(failure.cleanupIncomplete).toBe(true);
+    controlled.allow();
+    expect(await client.close()).toMatchObject({ ok: true });
+    expect(failure.cleanupIncomplete).toBe(false);
+    expect(failure.cleanupResources).toEqual([]);
+    expect(controlled.launches).toBe(1);
+  });
+});
+
+describe("Binary Ninja headless cancellation", () => {
   it("cancels a queued request without releasing another caller’s active turn", async () => {
     const gate = phaseGate();
     let launches = 0;
@@ -645,7 +763,9 @@ describe("Binary Ninja headless lifecycle", () => {
       expect(await client.close()).toMatchObject({ ok: true });
     }
   });
+});
 
+describe("Binary Ninja headless protocol and close", () => {
   it("fails a request whose bridge breaks the protocol and restarts afterwards", async () => {
     const target = await createTarget();
     const client = createClient(target, "invalid-line");

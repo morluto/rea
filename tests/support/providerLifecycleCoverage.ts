@@ -471,7 +471,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cleanup: covered(
         test(
           "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
-          "refuses work after close and keeps close idempotent",
+          "retries an incomplete close and releases the original failure",
         ),
       ),
       retry: covered(

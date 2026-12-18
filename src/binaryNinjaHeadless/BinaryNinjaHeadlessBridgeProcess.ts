@@ -160,7 +160,6 @@ export class BinaryNinjaHeadlessBridgeProcess {
       },
     );
     if (!this.#attach(spawned)) {
-      await this.stop();
       throw new BinaryNinjaBridgeProcessError(
         "spawn",
         "Binary Ninja bridge launcher supplied no protocol stdin/stdout",
@@ -176,7 +175,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
       }
       const onAbort = (): void => {
         this.#readyWaiter = undefined;
-        void this.stop();
+        void this.#beginStop();
         reject(signal?.reason);
       };
       this.#readyWaiter = {
@@ -241,7 +240,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
     return new Promise<JsonValue>((resolve, reject) => {
       const onAbort = (): void => {
         this.#pending.delete(id);
-        void this.stop();
+        void this.#beginStop();
         reject(signal?.reason);
       };
       this.#pending.set(id, {
@@ -271,7 +270,19 @@ export class BinaryNinjaHeadlessBridgeProcess {
     });
   }
 
-  stop(): Promise<ProviderProcessStopResult> {
+  get cleanupRelease() {
+    return this.#supervisor?.cleanupRelease;
+  }
+
+  async stop(): Promise<ProviderProcessStopResult> {
+    const pending = this.#beginStop();
+    const stopped = await pending;
+    if (stopped.status === "incomplete" && this.#stopping === pending)
+      this.#stopping = undefined;
+    return stopped;
+  }
+
+  #beginStop(): Promise<ProviderProcessStopResult> {
     this.#stopping ??= (async () => {
       const spawned = this.#spawned;
       const supervisor = this.#supervisor;
@@ -284,15 +295,13 @@ export class BinaryNinjaHeadlessBridgeProcess {
       const stopped = await supervisor.stop();
       input?.destroy();
       spawned.process.stdout?.off("data", this.#onStdout);
-      this.#rejectAll(
-        this.#failure ??
-          new BinaryNinjaBridgeProcessError(
-            "exit",
-            "Binary Ninja bridge was stopped",
-            undefined,
-            this.diagnostics(),
-          ),
+      this.#failure ??= new BinaryNinjaBridgeProcessError(
+        "exit",
+        "Binary Ninja bridge was stopped",
+        undefined,
+        this.diagnostics(),
       );
+      this.#rejectAll(this.#failure);
       return stopped;
     })();
     return this.#stopping;
@@ -424,7 +433,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
   #fail(failure: BinaryNinjaBridgeProcessError): void {
     this.#failure ??= failure;
     this.#rejectAll(this.#failure);
-    void this.stop();
+    void this.#beginStop();
   }
 
   #rejectAll(failure: BinaryNinjaBridgeProcessError): void {
