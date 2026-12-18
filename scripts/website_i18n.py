@@ -652,7 +652,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if metadata is None:
                 replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
             else:
-                replacements.append(attribute_edit(node, "lang", code))
+                replacements.append(attribute_edit(node, "lang", code, allow_unquoted=True))
                 if "dir" in node.attrs:
                     replacements.append(attribute_edit(node, "dir", language["dir"], allow_unquoted=True))
                 else:
@@ -660,12 +660,12 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
         if node.tag == "meta":
             name, property_key = head_meta_keys(node.attrs)
             if property_key == "og:url":
-                replacements.append(attribute_edit(node, "content", canonical))
+                replacements.append(attribute_edit(node, "content", canonical, allow_unquoted=True))
             elif metadata is not None:
                 if property_key == "og:title" or name == "twitter:title":
-                    replacements.append(attribute_edit(node, "content", metadata.titles[0]))
+                    replacements.append(attribute_edit(node, "content", metadata.titles[0], allow_unquoted=True))
                 elif property_key == "og:description" or name == "twitter:description":
-                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
+                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0], allow_unquoted=True))
         for attribute in reference_attributes(node.tag):
             if attribute not in node.attrs:
                 continue
@@ -676,7 +676,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 value = relative_reference(
                     reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
                 )
-            replacements.append(attribute_edit(node, attribute, value))
+            replacements.append(attribute_edit(node, attribute, value, allow_unquoted=True))
     return apply_edits(source, replacements)
 
 
