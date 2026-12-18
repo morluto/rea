@@ -285,6 +285,12 @@ it("schedules Windows capability, installed package, and portable checks indepen
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
     "matrix.suite == 'capabilities'",
   );
+  for (const path of [
+    "tests/boundary/cli/binaryNinjaHeadlessCli.test.ts",
+    "tests/boundary/cli/binaryNinjaHeadlessEvidence.test.ts",
+    "tests/boundary/mcp/binaryNinjaHeadlessEvidence.test.ts",
+  ])
+    expect(conditionOf(path), path).toBe("matrix.suite == 'capabilities'");
   const inspectorSteps = steps.filter(
     (step) =>
       step.run === "node scripts/verify/inspector/runtime-observation.mjs",
