@@ -22,10 +22,22 @@ requires an absolute filesystem path and preserves that exact selection:
 
 ## Observations
 
-With `detail` omitted, `inspect_rust_binary` returns complete Evidence inline
-when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. For a dependency question, select the
-needed records on the first call instead of returning the complete graph:
+`inspect_rust_binary` is an agent-budget operation. With `detail` omitted, the
+CLI and an MCP session that retains Evidence and offers `inspect_analysis_view`
+return complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Larger results return a summary
+with `delivery` facts; when `delivery.next` is present, use it to page the
+retained Evidence with `inspect_analysis_view`. When the summary also exceeds
+the budget, it is withheld: the CLI prints only `delivery` with its
+`rerun.complete` (`--detail complete`) or `rerun.retained` (`--evidence_output
+PATH`) recovery, and MCP returns `resource_constraint` with the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "complete"` returns all
+Evidence inline even above the agent result budget; the MCP transport limit
+still applies. `detail: "summary"` needs `--evidence_output` on the CLI.
+
+For a dependency question, select the needed records on the first call instead
+of returning the complete graph:
 
 ```json
 {
