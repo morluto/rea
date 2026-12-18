@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Skip portable test report processing after CI setup fails and keep reports from tests that ran.
-
 - Include scheduled CI runs in timing reports when busy PR and push traffic fills the recent run listing.
 
 - Run the Windows portable command regressions once in the capability job, saving the duplicate full-duplex test run.
@@ -119,6 +117,8 @@
 - Generate shell completion scripts and show `rea completions --help` without loading unrelated CLI commands.
 
 ### Fixes
+
+- Skip portable test report processing after CI setup fails and keep reports from tests that ran.
 
 - Identify wxapkg files cut after both header marks and report the available and required header bytes. [#21042](https://github.com/morluto/rea/pull/21042). Thanks @XiaoBinGan.
 
