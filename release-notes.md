@@ -1929,6 +1929,7 @@
 * **esp-flash-image:** state budgeted default delivery ([#21030](https://github.com/morluto/rea/issues/21030)) ([2d8d7a1](https://github.com/morluto/rea/commit/2d8d7a14a214c88e2b61c68a197db3aab5da1f3e))
 * **evidence:** explain which records a procedure search can find ([#20703](https://github.com/morluto/rea/issues/20703)) ([a15e7fe](https://github.com/morluto/rea/commit/a15e7feb4e977a45cec4f4f3b331700cfbcddf96))
 * **evidence:** reuse complete records across CLI calls and MCP target changes ([#19856](https://github.com/morluto/rea/issues/19856)) ([19911a8](https://github.com/morluto/rea/commit/19911a8c7b6730cd6a4b98ef625f410017d2165b))
+* **evidence:** state budgeted delivery for cluster_artifacts ([#21161](https://github.com/morluto/rea/issues/21161)) ([a5c4623](https://github.com/morluto/rea/commit/a5c4623f4a9455d030061ccdac148f54c8e48d3b))
 * **evm:** describe budgeted omitted detail ([#21049](https://github.com/morluto/rea/issues/21049)) ([82278b7](https://github.com/morluto/rea/commit/82278b7c3f53178421a763554629962085d724fd))
 * **evtx:** document budgeted default delivery ([#21020](https://github.com/morluto/rea/issues/21020)) ([0db7abf](https://github.com/morluto/rea/commit/0db7abf7f2f2dba4e0ff7ed6a248598ac296bdb0))
 * **evtx:** save each event page in a separate Evidence bundle ([#20681](https://github.com/morluto/rea/issues/20681)) ([1816610](https://github.com/morluto/rea/commit/1816610f40983b9b25a1ad579de2c9c872df83d7))
