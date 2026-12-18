@@ -517,9 +517,9 @@ def check_example_archive(site):
         )
     }
     path = site / "examples/notes-example.zip"
-    if not path.is_file():
-        return ["Notes example ZIP is missing; run python3 scripts/prepare-website.py."]
     try:
+        if not path.is_file():
+            return ["Notes example ZIP is missing; run python3 scripts/prepare-website.py."]
         with ZipFile(path) as archive:
             if sorted(archive.namelist()) != sorted(expected):
                 return [
@@ -529,18 +529,24 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     archived = archive.read(name)
-                except (DeflateError, EOFError) as error:
+                except (DeflateError, EOFError, OSError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {name}: {error}")
                 except (BadZipFile, RuntimeError) as error:
                     archived = None
                     errors.append(f"Notes example ZIP cannot be read: {error}")
-                if not original.is_file():
-                    errors.append(f"Notes example ZIP has missing source: {name}")
-                elif archived is not None and archived != original.read_bytes():
-                    errors.append(f"Notes example ZIP has stale source: {name}")
+                try:
+                    if not original.is_file():
+                        errors.append(f"Notes example ZIP has missing source: {name}")
+                        continue
+                    current = original.read_bytes()
+                except OSError as error:
+                    errors.append(f"Notes example ZIP cannot read source: {name}: {error}")
+                else:
+                    if archived is not None and archived != current:
+                        errors.append(f"Notes example ZIP has stale source: {name}")
             return errors
-    except (BadZipFile, RuntimeError) as error:
+    except (BadZipFile, RuntimeError, OSError) as error:
         return [f"Notes example ZIP cannot be read: {error}"]
 
 

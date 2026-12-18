@@ -617,6 +617,62 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
             self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_archive_io_failures_keep_later_mismatches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"initial")
+            PREPARE.prepare_notes_example(site)
+            (source / "renderer.js").write_bytes(b"changed")
+            read = Path.read_bytes
+
+            def read_source(path):
+                if path.name == "main.js":
+                    raise PermissionError("denied")
+                return read(path)
+
+            with patch.object(Path, "read_bytes", read_source):
+                self.assertCountEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot read source: notes-example/main.js: denied",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+            with patch.object(VERIFY.ZipFile, "read", side_effect=OSError("disk error")):
+                errors = VERIFY.check_example_archive(site)
+                self.assertEqual(len(errors), len(PREPARE.EXAMPLE_FILES))
+                self.assertIn("Notes example ZIP cannot be read: notes-example/main.js: disk error", errors)
+
+    def test_archive_metadata_failures_keep_later_mismatches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"initial")
+            PREPARE.prepare_notes_example(site)
+            (source / "renderer.js").write_bytes(b"changed")
+            (source / "package.json").write_bytes(b"changed")
+            stat = Path.stat
+
+            def denied(path):
+                def stat_path(candidate, *args, **kwargs):
+                    if candidate == path:
+                        raise PermissionError("denied")
+                    return stat(candidate, *args, **kwargs)
+                return patch.object(Path, "stat", stat_path)
+
+            with denied(source / "main.js"):
+                self.assertCountEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP has stale source: notes-example/package.json",
+                    "Notes example ZIP cannot read source: notes-example/main.js: denied",
+                    "Notes example ZIP has stale source: notes-example/renderer.js",
+                ])
+            with denied(site / "examples/notes-example.zip"):
+                self.assertEqual(VERIFY.check_example_archive(site), [
+                    "Notes example ZIP cannot be read: denied",
+                ])
+
     def test_archive_check_reports_missing_and_stale_sources_together(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
