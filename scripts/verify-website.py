@@ -20,6 +20,10 @@ from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, reference_attributes, split_reference, srcset_references
 
 LEGACY_ORIGIN = "morluto.github.io"
+RAW_REPOSITORY_ROUTES = {
+    "raw.githubusercontent.com": "/morluto/rea/",
+    "github.com": "/morluto/rea/raw/",
+}
 PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 SITE_TEXT_URL = re.compile(
     r"https?://(?:rea\.tools|morluto\.github\.io)/[^\s<>\"'`]+", re.IGNORECASE
@@ -123,11 +127,12 @@ def check_repository_links(root):
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url in checked_references(references, label, errors):
-            if url.hostname == "raw.githubusercontent.com":
-                match = re.fullmatch(r"/morluto/rea/(?:refs/heads/)?main(?:/(.*))?", url.path)
+            raw_prefix = RAW_REPOSITORY_ROUTES.get(url.hostname)
+            if raw_prefix is not None and url.path.startswith(raw_prefix):
+                match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
                 if match:
-                    file_path = match[1] or ""
-                    target = resolve_target(root / unquote(file_path))
+                    file_path = unquote(match[1] or "")
+                    target = resolve_target(root / file_path)
                     if not file_path or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
