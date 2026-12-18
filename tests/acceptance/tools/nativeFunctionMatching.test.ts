@@ -606,7 +606,7 @@ cliTest(
 );
 
 cliTest(
-  "native matching identifies retained reads whose address space cannot be verified",
+  "native matching identifies retained reads whose coordinates cannot be verified",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-matching-read-space-");
     const requestPath = join(root, "match.json");
@@ -620,17 +620,31 @@ cliTest(
     const cases = [
       {
         side: "left",
+        requested: "30",
+        reported: "0x30",
+        length: 1,
+        unverified: "requested_address_unverified",
+      },
+      {
+        side: "right",
+        requested: "30",
+        reported: "0x30",
+        length: 1,
+        unverified: "requested_address_unverified",
+      },
+      {
+        side: "left",
         requested: "CODE:0X0030",
         reported: "0x30",
         length: 1,
-        unverified: true,
+        unverified: "address_space_unverified",
       },
       {
         side: "right",
         requested: "0x30",
         reported: "CODE:0x30",
         length: 1,
-        unverified: true,
+        unverified: "address_space_unverified",
       },
       {
         side: "left",
@@ -686,7 +700,7 @@ cliTest(
         expect(error).toMatchObject({
           retry_class: "change_first",
           details: {
-            reason: "address_space_unverified",
+            reason: testCase.unverified,
             side,
             evidence_id: evidenceId,
             requested_address: requested,
