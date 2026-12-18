@@ -183,9 +183,12 @@ const addNames = async (
     addSymbol(symbol, observation.evidence_id, symbols);
   }
 };
-class ReadByteAddressSpaceUnverifiedError extends EvidenceIntegrityError {
+class ReadByteCoordinateUnverifiedError extends EvidenceIntegrityError {
   constructor(
     readonly selection: {
+      readonly reason:
+        | "address_space_unverified"
+        | "requested_address_unverified";
       readonly side: "left" | "right";
       readonly evidence_id: string;
       readonly requested_address: string;
@@ -193,7 +196,9 @@ class ReadByteAddressSpaceUnverifiedError extends EvidenceIntegrityError {
     },
   ) {
     super(
-      "REA cannot verify the address space of the selected read_bytes Evidence.",
+      selection.reason === "address_space_unverified"
+        ? "REA cannot verify the address space of the selected read_bytes Evidence."
+        : "REA cannot verify the requested address of the selected read_bytes Evidence.",
     );
   }
 
@@ -204,11 +209,8 @@ class ReadByteAddressSpaceUnverifiedError extends EvidenceIntegrityError {
       message: this.message,
       retry: "change_first",
       remediation:
-        "Verify the address-space mapping for this target and provider. Replace this observation with a read whose requested and reported coordinates agree, or omit it if you can compare without its bytes.",
-      details: {
-        reason: "address_space_unverified",
-        ...this.selection,
-      },
+        "Verify the address-space mapping and intended offset for this target and provider. Replace this observation with a read whose requested and reported coordinates agree, or omit it if you can compare without its bytes.",
+      details: this.selection,
     };
   }
 }
@@ -233,10 +235,20 @@ const addBytes = async (
     parsed.address,
   );
   if (typeof address === "string") {
-    const requested = sourcePayload(
-      nativeAddressCoordinateInputSchema,
-      address,
-    );
+    const selection = {
+      side,
+      evidence_id: observation.evidence_id,
+      requested_address: address,
+      reported_address: parsed.address,
+    };
+    const requestedCoordinate =
+      nativeAddressCoordinateInputSchema.safeParse(address);
+    if (!requestedCoordinate.success)
+      throw new ReadByteCoordinateUnverifiedError({
+        ...selection,
+        reason: "requested_address_unverified",
+      });
+    const requested = requestedCoordinate.data;
     if (
       requested.offset !== reported.offset ||
       (requested.space !== null &&
@@ -247,11 +259,9 @@ const addBytes = async (
         "Read-byte coordinates contradict the selected request",
       );
     if (requested.space !== reported.space)
-      throw new ReadByteAddressSpaceUnverifiedError({
-        side,
-        evidence_id: observation.evidence_id,
-        requested_address: address,
-        reported_address: parsed.address,
+      throw new ReadByteCoordinateUnverifiedError({
+        ...selection,
+        reason: "address_space_unverified",
       });
   }
   await bytes.add(reported, parsed, observation.evidence_id);
