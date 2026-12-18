@@ -386,7 +386,7 @@ export class ZipArtifactReader implements ArtifactReader {
         );
         this.#assertOpen(signal);
         await this.#source.verify();
-        this.#jarManifest = observed;
+        this.#jarManifest = { ...observed, stored_name_overrides: "recorded" };
       }
       options?.onCoverage?.(coverage);
     } finally {

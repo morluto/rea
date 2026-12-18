@@ -4,16 +4,32 @@ import {
   artifactRootOccurrence,
   type ArtifactOccurrence,
 } from "../artifactGraph.js";
+import { rejectUnpairedSurrogates } from "../stringPatterns.js";
 import { err, ok, type Result } from "../result.js";
 
 const versionsPrefix = "META-INF/versions/";
 const maximumJavaRelease = 2 ** 31 - 1;
 
-export const jarClassSelectionSchema = z.strictObject({
-  internal_name: z
+const internalName = rejectUnpairedSurrogates(
+  z
     .string()
-    .min(1)
-    .describe("Case-sensitive JVM internal class name, such as app/Main"),
+    .min(1, "Supply an internal name such as app/Main")
+    .refine(
+      (name) =>
+        !name.startsWith("/") &&
+        !name.endsWith("/") &&
+        !name.includes("//") &&
+        !/[.;[\\]/u.test(name) &&
+        !name.includes("\0"),
+      "Use nonempty slash-separated names such as app/Main, without dots, semicolons, [, backslashes, NUL or the .class suffix",
+    ),
+  "Use a well-formed Unicode internal name such as app/Main",
+);
+
+export const jarClassSelectionSchema = z.strictObject({
+  internal_name: internalName.describe(
+    "Case-sensitive JVM internal class name, such as app/Main",
+  ),
   java_release: z.int().min(8).max(maximumJavaRelease),
 });
 export type JarClassSelection = z.infer<typeof jarClassSelectionSchema>;
@@ -35,10 +51,23 @@ const parseVersionedJarEntry = (
     : { release, entry };
 };
 
-export const jarEntryName = (row: ArtifactOccurrence): string | null =>
-  row.format_metadata?.kind === "jar-entry"
-    ? row.format_metadata.stored_name
-    : (row.source_path ?? row.logical_path);
+export const jarLookup = (inventory: {
+  readonly occurrences: readonly ArtifactOccurrence[];
+}) => {
+  const metadata = artifactRootOccurrence(inventory)?.format_metadata;
+  const root = metadata?.kind === "jar-manifest" ? metadata : undefined;
+  return {
+    multiRelease: root?.multi_release ?? null,
+    storedName: (row: ArtifactOccurrence): string | null | undefined => {
+      if (row.parent_occurrence_id === null) return undefined;
+      if (row.format_metadata?.kind === "jar-entry")
+        return row.format_metadata.stored_name;
+      return root?.stored_name_overrides === "recorded"
+        ? (row.source_path ?? row.logical_path)
+        : undefined;
+    },
+  };
+};
 
 export const selectJarClassOccurrence = (
   snapshot: ArtifactInventorySnapshot,
@@ -49,20 +78,7 @@ export const selectJarClassOccurrence = (
   if (snapshot.coverage.status !== "complete")
     return err("The JAR directory has incomplete coverage");
   const { internal_name: name, java_release: javaRelease } = selection;
-  if (
-    name
-      .split("/")
-      .some(
-        (part) =>
-          part.length === 0 || /[.;[\\]/u.test(part) || part.includes("\0"),
-      )
-  )
-    return err(
-      "Supply an internal class name such as app/Main, without the .class suffix",
-    );
-  const manifest = artifactRootOccurrence(snapshot)?.format_metadata;
-  const declaration =
-    manifest?.kind === "jar-manifest" ? manifest.multi_release : null;
+  const { multiRelease: declaration, storedName } = jarLookup(snapshot);
   if (javaRelease >= 9 && declaration === null)
     return err("The JAR multi-release manifest decision is unresolved");
 
@@ -72,7 +88,9 @@ export const selectJarClassOccurrence = (
   let ambiguous = false;
   for (const row of snapshot.occurrences) {
     if (row.parent_occurrence_id === null) continue;
-    const path = jarEntryName(row);
+    const path = storedName(row);
+    if (path === undefined)
+      return err("The JAR inventory lacks stored entry names");
     if (path === null) return err("A stored JAR entry name is not valid UTF-8");
     const versioned =
       declaration === true ? parseVersionedJarEntry(path) : undefined;

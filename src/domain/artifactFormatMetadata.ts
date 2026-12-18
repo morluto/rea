@@ -135,6 +135,7 @@ import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const jarManifestMetadataSchema = z.strictObject({
   kind: z.literal("jar-manifest"),
+  stored_name_overrides: z.literal("recorded").exactOptional(),
   status: z.enum([
     "present",
     "absent",

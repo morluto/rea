@@ -2421,7 +2421,10 @@ MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. Two JARs compare the stored
 UTF-8 lookup name (`stored_name`), even if ZIP display names agree. An
-undecodable name stays unknown. A changed declaration is a
+undecodable name stays unknown. The JAR root records
+`stored_name_overrides: "recorded"` when the reader checked stored names and
+retained differences. Without this marker, a missing override in saved
+Evidence leaves the stored name unknown. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
 unknown and adds a limitation. A field that either side could not read is

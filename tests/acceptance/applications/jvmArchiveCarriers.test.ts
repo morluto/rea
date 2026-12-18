@@ -175,6 +175,7 @@ cliTest(
       const inventory = inventoryFromInspection(result.json);
       expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
         kind: "jar-manifest",
+        stored_name_overrides: "recorded",
         ...expected,
       });
       expect(inventory.occurrences).toContainEqual(
@@ -433,6 +434,74 @@ for (const { name, members, reason } of [
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 }
+
+cliTest(
+  "rejects invalid JAR class names at the request field before inventory",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-class-name-");
+    const path = join(root, "app.jar");
+    const output = join(root, "output");
+    await writeFile(path, zipArchive([base]));
+    const selection = { internal_name: "app.Main", java_release: 17 };
+    const error = {
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["jar_class", "internal_name"],
+            message: expect.stringContaining("app/Main"),
+          },
+        ],
+      },
+    };
+    const result = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--jar-class",
+        JSON.stringify(selection),
+        "--output-root",
+        output,
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "VALIDATION_ERROR",
+      fieldErrors: [
+        {
+          path: "jarClass.internal_name",
+          message: expect.stringContaining("app/Main"),
+        },
+      ],
+    });
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    await writeFile(path, "changed after admission");
+    for (const internal_name of [
+      "",
+      "app.Main",
+      "app/Main.class",
+      "app//Main",
+      "/Main",
+      "app/",
+      "app\\Main",
+      "[Lapp/Main",
+      "app/Main;",
+      "app/\0",
+      "app/\ud800",
+    ]) {
+      const response = await call("extract_artifact", {
+        jar_class: { ...selection, internal_name },
+        output_root: output,
+      });
+      expect(parseMcpToolError(response).error, internal_name).toMatchObject(
+        error,
+      );
+    }
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
 const realArchives = process.env.REA_TEST_JVM_ARCHIVES;
 
