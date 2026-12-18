@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote, urlunsplit
 
 import polib
 
-from website_references import local_reference
+from website_references import local_reference, reference_attributes
 
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -665,7 +665,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     replacements.append(attribute_edit(node, "content", metadata.titles[0]))
                 elif property_key == "og:description" or name == "twitter:description":
                     replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
-        for attribute in ("href", "src"):
+        for attribute in reference_attributes(node.tag):
             if attribute not in node.attrs:
                 continue
             reference = node.attrs[attribute]
@@ -734,7 +734,7 @@ def page_requirements(root, path, template, *, runtime_labels=None, units=None):
     figures = set()
     figure_root = (site / "assets/figures").resolve()
     for node in document.nodes:
-        for attribute in ("src", "href"):
+        for attribute in reference_attributes(node.tag):
             reference = local_reference(node.attrs.get(attribute) or "")
             if reference is not None:
                 target = (path.parent / unquote(reference.path)).resolve()
