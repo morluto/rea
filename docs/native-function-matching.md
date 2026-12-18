@@ -41,7 +41,9 @@ For unmatched candidates, optionally supply `left_observations` and
 give exact inclusive body ranges; `read_bytes` supplies memory bytes. An MCP
 `analyze_function` summary reply is not a dossier: pass its
 `parent_evidence_id` as a `retained-evidence` reference instead. Observations
-must belong to the side's exact target/provider/profile and document context.
+must match the target identity, provider, analysis profile and document context
+of the inventory on that side. Observations from a renamed or relocated copy
+can still match when the file digest and target selection agree.
 Adjacent, consistent overlapping and partially returned reads compose by their
 observed extent; conflicting intervals remain gaps. A byte match requires every
 body byte, equal total size, equal ordered range lengths, a unique SHA-256

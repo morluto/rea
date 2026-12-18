@@ -79,7 +79,20 @@ const exec = (command, args) =>
 let report;
 await withVerifierCleanup(async () => {
   const { app, executable } = await buildMacosBundleFixture(root);
-  const nativeProvenance = await verifyNativeProvenance(app, executable);
+  const [nativeProvenance, dyldEnvironment] = await Promise.allSettled([
+    verifyNativeProvenance(app, executable),
+    verifyDyldEnvironment(root),
+  ]);
+  if (nativeProvenance.status === "rejected") {
+    if (dyldEnvironment.status === "rejected") {
+      throw new AggregateError(
+        [nativeProvenance.reason, dyldEnvironment.reason],
+        "Native provenance and dyld environment verification failed",
+      );
+    }
+    throw nativeProvenance.reason;
+  }
+  if (dyldEnvironment.status === "rejected") throw dyldEnvironment.reason;
   const machoOccurrences = await verifyMachOOccurrences(app, executable);
   const zip = join(root, "MacFixture.zip");
   await exec("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zip]);
@@ -181,7 +194,6 @@ await withVerifierCleanup(async () => {
   const { stdout: attached } = await exec("/usr/bin/hdiutil", ["info"]);
   assert.ok(!attached.includes(dmg), "DMG remained attached after inventory");
   const dylibs = await verifyDylibResolution(app);
-  const dyldEnvironment = await verifyDyldEnvironment(root);
 
   report = {
     ok: true,
@@ -191,10 +203,10 @@ await withVerifierCleanup(async () => {
     containers: containers.map(({ format }) => format),
     bundles: EXPECTED_BUNDLES.length,
     dmg_detached: true,
-    native_provenance: nativeProvenance,
+    native_provenance: nativeProvenance.value,
     macho_occurrences: machoOccurrences,
     dylib_resolution: dylibs,
-    dyld_environment: dyldEnvironment,
+    dyld_environment: dyldEnvironment.value,
   };
 }, [() => commands.close()]);
 process.stdout.write(`${JSON.stringify(report)}\n`);
