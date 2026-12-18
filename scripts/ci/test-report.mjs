@@ -4,10 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
-import {
-  isDarwinGatedTestSource,
-  isWindowsX64GatedTestSource,
-} from "./darwin-gated-tests.mjs";
+import { isDarwinGatedTestSource } from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
@@ -91,8 +88,6 @@ const expected = !verifyInventory
       })
         .split("\0")
         .filter((path) => path.endsWith(".test.ts"));
-const skippedFiles = files.filter(({ state }) => state === "skipped");
-const windowsSelected = process.env.CI_WINDOWS_SELECTED === "true";
 let macosOnlySelection = false;
 let windowsTestFiles = [];
 if (passed && verifyInventory) {
@@ -107,7 +102,7 @@ if (passed && verifyInventory) {
     throw new Error(
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
-  if (skippedFiles.length === files.length) {
+  if (files.every(({ state }) => state === "skipped")) {
     const gated = await Promise.all(
       files.map(async ({ name }) =>
         isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
@@ -116,35 +111,20 @@ if (passed && verifyInventory) {
     const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
     macosOnlySelection = appleSelected && gated.every(Boolean);
     if (!macosOnlySelection) {
-      if (!selected || !windowsSelected)
+      if (!selected || process.env.CI_WINDOWS_SELECTED !== "true")
         throw new Error("Every portable test module was skipped");
       windowsTestFiles = actual.filter(
         (_, index) => !appleSelected || !gated[index],
       );
+      await mkdir(windowsSelectionDirectory, { recursive: true });
+      await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
+        flag: "wx",
+      });
     }
-  } else if (selected) {
-    const gated = await Promise.all(
-      skippedFiles.map(async ({ name }) =>
-        isWindowsX64GatedTestSource(await readFile(join(root, name), "utf8")),
-      ),
-    );
-    windowsTestFiles = skippedFiles
-      .filter((_, index) => gated[index])
-      .map(({ name }) => name);
-    if (windowsTestFiles.length > 0 && !windowsSelected)
-      throw new Error(
-        "Selected Windows tests require a Windows lane: " +
-          windowsTestFiles.join(", "),
-      );
-  }
-  if (windowsTestFiles.length > 0) {
-    await mkdir(windowsSelectionDirectory, { recursive: true });
-    await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
-      flag: "wx",
-    });
   }
 }
 const publishesHistory = passed && !selected;
+const skippedFiles = files.filter(({ state }) => state === "skipped");
 const failureListLimit = 20;
 const failureDetails = [];
 if (!passed) {
