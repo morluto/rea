@@ -1137,7 +1137,10 @@ session's advertised availability; individual guides describe prerequisites.
 With `auto`, REA chooses a provider when exactly one available provider
 supports both automatic selection and the target. Binary Ninja requires an
 explicit choice such as `--provider binary-ninja-headless`, even if it is
-the only provider installed.
+the only provider installed. In `rea providers --json`, the candidate's
+`availability.diagnostics.requires_explicit_selection` marks this requirement.
+Use the [installation check](installation.md#check-readiness-for-your-task)
+to check the paths without starting the engine or checking out a license.
 
 When several providers support a target, use `--provider` to choose one.
 This example selects Hopper.

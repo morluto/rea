@@ -42,10 +42,10 @@ export const inspectBinaryNinjaHeadlessProvider = (
     },
     systemBinaryNinjaHeadlessInstallationHost(platform, environment),
   );
-  const details = {
-    ...binaryNinjaHeadlessInstallationDiagnostics(installation, platform),
-    license_verified: false,
-  };
+  const details = binaryNinjaHeadlessInstallationDiagnostics(
+    installation,
+    platform,
+  );
   const common = {
     id: BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY.id,
     configured: binaryNinjaHeadlessConfigured(environment),

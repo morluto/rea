@@ -115,6 +115,28 @@ workspaceCliTest(
         }),
       ]),
     });
+    const providers = await cli.run({
+      arguments: ["providers", "--json"],
+      environment,
+    });
+    expect(providers.exitCode, providers.stderr).toBe(0);
+    expect(providers.json).toMatchObject({
+      analysis_provider_binding: null,
+      analysis_provider_candidates: expect.arrayContaining([
+        expect.objectContaining({
+          provider: expect.objectContaining({ id: "binary-ninja-headless" }),
+          selected: false,
+          availability: expect.objectContaining({
+            status: "available",
+            diagnostics: expect.objectContaining({
+              requires_explicit_selection: true,
+              engine_probed: false,
+              license_verified: false,
+            }),
+          }),
+        }),
+      ]),
+    });
     if (process.platform !== "win32")
       await expect(stat(`${pythonPath}.was-run`)).rejects.toMatchObject({
         code: "ENOENT",
