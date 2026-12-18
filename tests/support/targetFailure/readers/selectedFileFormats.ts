@@ -3,7 +3,10 @@ import {
   machoImage,
 } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
-import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
+import {
+  peCertificateFixture,
+  pkcs7SignedDataFixture,
+} from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
@@ -93,6 +96,17 @@ const truncatedUniversalMacho = (): Buffer =>
 const shortCertificateHeader = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
+  return bytes;
+};
+
+const certificatePaddingCutShort = (): Buffer => {
+  const bytes = peCertificateFixture(
+    false,
+    pkcs7SignedDataFixture("x".repeat(3)),
+  );
+  const directoryAt = 0x98 + 96 + 4 * 8;
+  const tableSize = bytes.readUInt32LE(directoryAt + 4);
+  bytes.writeUInt32LE(tableSize - 1, directoryAt + 4);
   return bytes;
 };
 
@@ -405,6 +419,19 @@ export default targetFailureReaders([
         kind: "malformed",
         bytes: shortCertificateHeader,
         facts: { format: "pe-certificate-table" },
+        identity: true,
+      },
+      {
+        name: "certificate-padding-cut-short",
+        kind: "truncated",
+        bytes: certificatePaddingCutShort,
+        facts: {
+          format: "pe-certificate-table",
+          offset: 870,
+          field: "WIN_CERTIFICATE alignment padding",
+          available_bytes: 1,
+          required_bytes: 2,
+        },
         identity: true,
       },
     ],

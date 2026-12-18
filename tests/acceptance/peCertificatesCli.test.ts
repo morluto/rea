@@ -98,6 +98,76 @@ cliTest(
   },
 );
 
+cliTest(
+  "reports certificate table and entry truncation extents through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pe-cert-extents-");
+    const path = join(root, "cut.exe");
+    const directoryAt = 0x98 + 96 + 4 * 8;
+    const payload = pkcs7SignedDataFixture("x".repeat(3));
+    const bytes = peCertificateFixture(false, payload);
+    const tableOffset = bytes.readUInt32LE(directoryAt);
+    const tableSize = bytes.readUInt32LE(directoryAt + 4);
+    const length = bytes.readUInt32LE(tableOffset);
+    const directoryCut = Buffer.from(bytes);
+    directoryCut.writeUInt32LE(tableSize + 8, directoryAt + 4);
+    const paddingCut = Buffer.from(bytes);
+    paddingCut.writeUInt32LE(tableSize - 1, directoryAt + 4);
+    const headerCut = Buffer.from(bytes);
+    headerCut.writeUInt32LE(4, directoryAt + 4);
+    headerCut.fill(0, tableOffset, tableOffset + 4);
+    for (const { input, details } of [
+      {
+        input: directoryCut,
+        details: {
+          offset: tableOffset,
+          field: "certificate table",
+          available_bytes: directoryCut.length - tableOffset,
+          required_bytes: tableSize + 8,
+        },
+      },
+      {
+        input: paddingCut,
+        details: {
+          offset: tableOffset + length,
+          field: "WIN_CERTIFICATE alignment padding",
+          available_bytes: tableSize - 1 - length,
+          required_bytes: 2,
+        },
+      },
+      {
+        input: headerCut,
+        details: {
+          offset: tableOffset,
+          field: "WIN_CERTIFICATE header",
+          available_bytes: 4,
+          required_bytes: 8,
+        },
+      },
+    ]) {
+      await writeFile(path, input);
+      const expected = {
+        code: "unsupported_target",
+        details: {
+          operation: "inspect_pe_certificates",
+          failure_kind: "truncated",
+          format: "pe-certificate-table",
+          ...details,
+        },
+      };
+      const result = await cli.run({
+        arguments: ["inspect-pe-certificates", path, "--json"],
+      });
+      expect.soft(result.exitCode, result.stdout).toBe(1);
+      expect.soft(result.json).toMatchObject(expected);
+      const call = await cli.sharedMcpCall!();
+      const response = await call("inspect_pe_certificates", { path });
+      expect.soft(response.isError, JSON.stringify(response)).toBe(true);
+      expect.soft(parseMcpToolError(response).error).toMatchObject(expected);
+    }
+  },
+);
+
 cliTest.for([false, true])(
   "rejects incomplete certificate alignment and recovers through CLI/MCP (PE32+ = %s)",
   async (plus, { cli }) => {
