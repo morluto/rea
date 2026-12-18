@@ -501,12 +501,11 @@ Use a license that allows headless Python analysis. Set
 [provider guide](providers/binary-ninja-headless.md). Free and Personal
 cannot run this check. An attached GUI has a separate lifecycle.
 
-Build the CLI and the repository's C fixture with symbols. On macOS arm64,
+Build the repository's C fixture with symbols. On macOS arm64,
 inspect the address of the `bl _rea_branch` instruction in `_rea_entry`
 with the platform disassembler. The address depends on the build.
 
 ```sh
-npm run build:cached
 mkdir -p build/conformance
 target=build/conformance/binary-ninja-probe
 clang -O0 -g -fno-inline tests/conformance/c/fixture.c -o "$target"
@@ -518,12 +517,14 @@ On Linux, use `objdump -d` to check the corresponding call site and pass
 the symbol names used by that build, typically `rea_entry` and `rea_branch`.
 
 ```sh
-node scripts/verify-real-binary-ninja-headless.mjs \
+npm run verify:binary-ninja:headless -- \
   --target "$target" --procedure _rea_entry --callee _rea_branch \
   --expected-string REA_C_ENTRY --expected-xref 0x100000660
 ```
 
-The verifier reads the fixture without running it. It compares complete
+The command builds REA and reads the fixture without running it. For JSON
+output alone after the build, use `node scripts/verify-real-binary-ninja-headless.mjs`
+with the same flags. The verifier compares complete
 CLI and repeated MCP function Evidence, checks function and string lookup,
 caller and callee relationships, the known reference, instructions and
 pseudocode, then verifies the file digest and process cleanup. Report the
