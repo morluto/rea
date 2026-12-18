@@ -95,3 +95,34 @@ cliTest(
     }
   },
 );
+
+const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
+
+cliTest.skipIf(realFixtureRoot === undefined)(
+  "matches javac class identity across Java releases through CLI and MCP",
+  async ({ cli }) => {
+    const { call } = await connectLocalToolsMcp();
+    for (const release of [8, 11, 17, 21]) {
+      const path = join(
+        realFixtureRoot!,
+        String(release),
+        "fixtures",
+        "Probe.class",
+      );
+      const bytes = await readFile(path);
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const inventory = inspectedInventory(result.json);
+      expect(inventory.manifest).toMatchObject({
+        root_format: "jvm-class",
+        root_sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+      const mcp = await call("inspect_artifact", { path });
+      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+      expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
+      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
+    }
+  },
+);
