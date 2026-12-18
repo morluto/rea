@@ -274,6 +274,12 @@ class HeadTitleParser(HTMLParser):
         if self.in_head:
             self.handle_head_tag(tag, attrs)
 
+    def handle_startendtag(self, tag, attrs):
+        if tag == "template":
+            self.handle_starttag(tag, attrs)
+        else:
+            super().handle_startendtag(tag, attrs)
+
     def handle_head_tag(self, tag, attrs):
         pass
 
