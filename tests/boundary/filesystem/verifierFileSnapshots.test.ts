@@ -1,7 +1,10 @@
 import {
   access,
   chmod,
+  lstat,
+  mkdir,
   readFile,
+  readlink,
   symlink,
   unlink,
   writeFile,
@@ -20,13 +23,66 @@ import {
   verifyInteractiveSetup,
   verifyRedirectedStdoutSetup,
 } from "../../../scripts/lib/verify-setup-terminal.mjs";
+import { verifyRepositorySkill } from "../../../scripts/verify-repository-skill.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
+import { workflowGit } from "../../support/workflowGit.js";
 
 const snapshotCommands = (root: string) =>
   createPackageVerifierCommands({
     workspace: { path: root, close: async () => {} },
   });
+
+it.skipIf(process.platform === "win32")(
+  "copies tracked working-tree bytes and preserves a dirty relative symlink",
+  async () => {
+    const root = await createTestTempDirectory("rea-repository-skill-source-");
+    const workspace = await createTestTempDirectory(
+      "rea-repository-skill-workspace-",
+    );
+    const file = join(root, "tracked file");
+    const link = join(root, "tracked link");
+    const tool = join(root, "scripts", "verify-tools", "skills");
+    await workflowGit(root, ["init", "--quiet", "--template="]);
+    await mkdir(tool, { recursive: true });
+    for (const name of ["package.json", "package-lock.json"])
+      await writeFile(join(tool, name), "{}");
+    await writeFile(file, "staged bytes");
+    await chmod(file, 0o755);
+    await writeFile(link, "staged regular file");
+    await workflowGit(root, ["add", "--", "."]);
+    await writeFile(file, "working tree bytes");
+    await unlink(link);
+    await symlink("tracked file", link);
+
+    const stopBeforeInstall = new Error("Snapshot ready for inspection");
+    const commands = await snapshotCommands(workspace);
+    await withVerifierCleanup(async () => {
+      await expect(
+        verifyRepositorySkill({
+          root,
+          workspace,
+          commands: {
+            exec: commands.exec.bind(commands),
+            execNpm: async () => {
+              throw stopBeforeInstall;
+            },
+          },
+        }),
+      ).rejects.toBe(stopBeforeInstall);
+      const snapshot = join(workspace, "repository");
+      expect(await readFile(join(snapshot, "tracked file"), "utf8")).toBe(
+        "working tree bytes",
+      );
+      expect((await lstat(join(snapshot, "tracked file"))).mode & 0o777).toBe(
+        0o755,
+      );
+      expect(await readlink(join(snapshot, "tracked link"))).toBe(
+        "tracked file",
+      );
+    }, [() => commands.close()]);
+  },
+);
 
 it("preserves selected path spelling, UTF-8 bytes and missing-file facts", async () => {
   const root = await createTestTempDirectory("rea-verifier-snapshot-");
