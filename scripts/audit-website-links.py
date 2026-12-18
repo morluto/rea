@@ -167,6 +167,18 @@ def probe_url(value):
                         return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
                     return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
+        if not url.path.isascii() or not url.query.isascii():
+            def encode_match(match):
+                return quote(match[0], safe="")
+
+            empty_query = not url.query and value.partition("#")[0].endswith("?")
+            value = url._replace(
+                path=re.sub(r"[^\x00-\x7f]+", encode_match, url.path),
+                query=re.sub(r"[^\x00-\x7f]+", encode_match, url.query),
+                fragment="",
+            ).geturl()
+            if empty_query:
+                value += "?"
         request = Request(value, headers={
             "User-Agent": "REA-Website-Verifier/1.0 (+https://github.com/morluto/rea)",
         })

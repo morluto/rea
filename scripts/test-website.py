@@ -305,6 +305,19 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 self.assertEqual(reports[url]["sources"], sorted([html, markdown] if index == 0 else [html]))
                 self.assertIn("Invalid URL", reports[url]["reason"])
 
+    def test_international_paths_are_encoded_only_for_transport(self):
+        for query, encoded in (("?q=café&v=1", "?q=caf%C3%A9&v=1"), ("?", "?")):
+            with self.subTest(query=query):
+                value = f"https://example.org/指南/a%20b{query}#章节"
+                with patch.object(AUDIT, "urlopen") as probe:
+                    reply = probe.return_value.__enter__.return_value
+                    reply.status = 200
+                    reply.url = "https://example.org/final"
+                    reports = AUDIT.audit_links({value: {AUDIT.AuthoredReference("guide.md", value)}})
+                self.assertEqual(probe.call_args.args[0].selector, f"/%E6%8C%87%E5%8D%97/a%20b{encoded}")
+                self.assertEqual(reports[0]["url"], value)
+                self.assertEqual(reports[0]["status"], "ok")
+
     def test_network_paths_use_the_published_site_scheme(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
