@@ -3,7 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from http.client import InvalidURL
+from http.client import HTTPException, InvalidURL
 import json
 from pathlib import Path
 import re
@@ -155,7 +155,7 @@ def audit_url(item):
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
         return dict(result, status="broken" if "HTTP 404" in str(error) else "unknown", reason=str(error))
-    except (OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
+    except (HTTPException, OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
         return dict(result, status="unknown", reason=str(error))
 
 

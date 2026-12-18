@@ -215,6 +215,17 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 with self.subTest(url=url):
                     self.assertEqual(AUDIT.audit_url((url, ["fixture.html"]))["status"], expected)
 
+    def test_protocol_failures_leave_other_audit_results_available(self):
+        from http.client import BadStatusLine, LineTooLong
+
+        urls = ["https://example.org/" + name for name in ("bad", "long", "missing")]
+        failures = [BadStatusLine("invalid"), LineTooLong("header"),
+                    HTTPError(urls[-1], 404, "Not Found", {}, None)]
+        with patch.object(AUDIT, "urlopen", side_effect=failures):
+            reports = [AUDIT.audit_url((url, ["guide.md"])) for url in urls]
+        self.assertEqual([report["status"] for report in reports], ["unknown", "unknown", "broken"])
+        self.assertEqual([report["url"] for report in reports], urls)
+
     def test_malformed_external_links_do_not_hide_other_audit_results(self):
         invalid = (
             "https://[::1/guide",
