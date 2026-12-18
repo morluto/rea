@@ -584,6 +584,16 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 with self.subTest(message=message):
                     self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
+    def test_invalid_paths_do_not_hide_other_missing_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text("[bad](a%00b) [missing](other.md)")
+            errors = VERIFY.check_repository_links(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("invalid URL 'a%00b'", errors[0])
+            self.assertIn("missing repository target: other.md", errors[1])
+
     def test_repository_fragments_use_rendered_headings_and_html_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
