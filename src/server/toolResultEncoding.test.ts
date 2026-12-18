@@ -21,6 +21,8 @@ const projectedResult = (candidate: JsonValue) => ({
 describe("MCP result encoding budget", () => {
   it.each([
     { result: ["中文", "😀", "\ud800", '"\\\n'] },
+    { result: ['"'.repeat(64), "x".repeat(70_000), "\\😀".repeat(8192)] },
+    { result: "\\".repeat(64) + "é".repeat(70_000) + '"\n\ud800' },
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
     { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
   ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {

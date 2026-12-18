@@ -1296,6 +1296,52 @@ it("retains zero-byte reads with unavailable addresses when no request coordinat
   );
 });
 
+it("accepts an observation recorded from a renamed copy of the inventory target", async () => {
+  const inventory = nativeMatchingInventory("1", [
+    { address: "0x10", value: "main" },
+  ]);
+  const details = nativeMatchingDetails("1", "0x10", "c3");
+  const info = details[0]!;
+  const detail = details[1]!;
+  const observeFrom = (target: Parameters<typeof createEvidence>[0]) =>
+    createEvidence(target, nativeMatchingProvider, {
+      operation: detail.operation,
+      parameters: detail.parameters,
+      result: detail.normalized_result,
+    });
+  const copied = observeFrom({
+    ...nativeMatchingTarget("1"),
+    path: "/tmp/elsewhere/renamed-copy.elf",
+  });
+  expect(copied.subject.identity).toEqual(inventory.subject.identity);
+  expect(copied.subject).not.toEqual(inventory.subject);
+  expect(copied.evidence_id).toBe(detail.evidence_id);
+  const input = { left: inventory, right: inventory };
+  for (const field of ["left_observations", "right_observations"] as const) {
+    const original = await compare({ ...input, [field]: [info, detail] });
+    const replay = await compare({ ...input, [field]: [info, copied] });
+    expect(original.report.summary.matched).toBe(1);
+    expect(replay.evidence.evidence_id).toBe(original.evidence.evidence_id);
+    expect(replay.report).toEqual(original.report);
+    expect(replay.sources).toContainEqual(copied);
+  }
+  const otherArchitecture = observeFrom({
+    ...nativeMatchingTarget("1"),
+    architecture: "arm64",
+  });
+  const rejected = await matchNativeFunctions({
+    ...input,
+    left_observations: [info, otherArchitecture],
+  });
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["left_observations", 1] }],
+    },
+  });
+});
+
 it.each(["left_observations", "right_observations"] as const)(
   "reports authentic mismatched provider/profile/document selections at %s without reauthentication advice",
   async (field) => {

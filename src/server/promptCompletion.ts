@@ -197,7 +197,7 @@ const evidenceIdCandidates = (
     )
       matches.push(record.evidence_id);
   }
-  return matches.sort(compareUtf16Strings);
+  return matches.sort();
 };
 
 const inventoryCandidates = (

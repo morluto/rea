@@ -40,9 +40,11 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
   ARMv5T–v7 interworking rules differ or violate A32 alignment), `MOV pc, #imm`,
   or `SUBS pc, lr, #imm` / `MOVS pc, lr`, checking 32-byte `VBAR` alignment and
   flagging infinite self-branches (`b .`).
-- Disassemble Atmel AVR (`avr`) 2-byte `RJMP` and 4-byte `JMP` / `RETI` flash
-  interrupt vector tables (detecting 2-byte vs 4-byte slot stride from `RESET`,
-  including `rjmp; nop` slots emitted by `avr-gcc`).
+- Decode Atmel AVR (`avr`) flash interrupt vectors with 2-byte or 4-byte slots.
+  A padded `RJMP` can look like two short slots with an empty interrupt.
+  When the width is ambiguous, REA reports only RESET. Use the device layout
+  to set both `avr_slot_bytes` and `max_entries` (including RESET). This also
+  keeps trailing startup code out of the interrupt table.
 - Decode Motorola 68000 (`m68k`) 32-bit big-endian exception vector tables
   (`InitialSSP`, `Reset`, `BusError`, `AddressError`, `IllegalInstruction`,
   `ZeroDivide`, `CHK`, `TRAPV`, `PrivilegeViolation`, `Trace`, Line 1010/1111

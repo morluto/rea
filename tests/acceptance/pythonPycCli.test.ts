@@ -15,6 +15,7 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { pythonPycEqualityGolden } from "../fixtures/python-pyc-equality/golden.js";
+// distinct-adapter: CLI checks code-member identity in public Evidence, check-source bits, Python 3.13/3.15 magics and negative first-line numbers. MCP boundary checks signed TYPE_INT64 constants, advertised schemas with nested code objects and unknown or unsupported magic handling.
 
 const completePycEvidenceSchema = toolContract(
   "inspect_python_pyc",

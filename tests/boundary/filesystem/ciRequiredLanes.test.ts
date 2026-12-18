@@ -828,17 +828,23 @@ async function assertProviderCacheCallers(
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
 
-it("requires both Apple verification rows and keeps their work independent", async () => {
+it("uses the planned Apple rows and keeps full verification steps independent", async () => {
   const { jobs } = await workflow();
   const apple = jobs["apple-artifacts"];
   expect(apple?.strategy).toEqual({
     "fail-fast": false,
-    matrix: { suite: ["tests", "formats"] },
+    matrix: { suite: "${{ fromJSON(needs.changes.outputs.apple_suites) }}" },
   });
   expect(jobs.required?.needs).toContain("apple-artifacts");
   const steps = stepsSchema.parse(apple?.steps);
   const condition = (name: string) =>
     steps.find((step) => step.name === name)?.if;
+  expect(
+    steps.find((step) => step.name === "Run affected tests on macOS"),
+  ).toMatchObject({
+    if: "matrix.suite == 'selected'",
+    run: "node scripts/ci/test-group.mjs focused-selected",
+  });
   expect(condition("Verify Apple artifact formats and metadata")).toBe(
     "matrix.suite == 'formats'",
   );
