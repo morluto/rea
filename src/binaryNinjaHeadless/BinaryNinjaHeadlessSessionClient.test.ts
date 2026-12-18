@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   AnalysisArtifactChangedError,
@@ -114,6 +116,7 @@ const createClient = (
   target: BinaryTarget,
   mode = "normal",
   options: {
+    readonly launcher?: BinaryNinjaHeadlessLauncher;
     readonly startupTimeoutMs?: number;
     readonly maxReplyBytes?: number;
     readonly observe?: (options: OwnedProviderProcessSpawnOptions) => void;
@@ -125,7 +128,7 @@ const createClient = (
     bridgeScriptPath,
     startupTimeoutMs: options.startupTimeoutMs ?? 20_000,
     hostEnvironment: { PATH: process.env.PATH ?? "" },
-    launcher: fixtureLauncher(mode, options.observe),
+    launcher: options.launcher ?? fixtureLauncher(mode, options.observe),
     maxReplyBytes: options.maxReplyBytes,
   });
 
@@ -537,6 +540,68 @@ describe("Binary Ninja headless startup failures", () => {
 });
 
 describe("Binary Ninja headless lifecycle", () => {
+  it("cancels a queued request without releasing another caller’s active turn", async () => {
+    const gate = phaseGate();
+    let launches = 0;
+    const client = createClient(await createTarget(), "normal", {
+      launcher: async (options) => {
+        launches++;
+        await gate.hold();
+        return fixtureLauncher("normal")(options);
+      },
+    });
+    const active = client.execute("list_procedures", {});
+    try {
+      await gate.reached(active, "active launch");
+      const controller = new AbortController();
+      const queued = client.execute(
+        "list_strings",
+        {},
+        { signal: controller.signal },
+      );
+      controller.abort();
+      await awaitAcknowledgement(queued, active, "queued cancellation", 1000);
+      expectFailure(await queued, AnalysisCancelledError);
+      const next = client.execute("list_procedures", {});
+      gate.release();
+      expect(unwrap(await active).result).toHaveLength(2);
+      expect(unwrap(await next).result).toHaveLength(2);
+      expect(launches).toBe(1);
+    } finally {
+      gate.release();
+      await active;
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  });
+
+  it("reclaims a late launch after cancellation without waiting for a handshake", async () => {
+    const gate = phaseGate();
+    const controller = new AbortController();
+    const client = createClient(await createTarget(), "normal", {
+      launcher: async (options) => {
+        const spawned = await fixtureLauncher("hang")(options);
+        await gate.hold();
+        return spawned;
+      },
+    });
+    const pending = client.execute(
+      "list_procedures",
+      {},
+      { signal: controller.signal },
+    );
+    try {
+      await gate.reached(pending, "late launch");
+      controller.abort();
+      gate.release();
+      expectFailure(await pending, AnalysisCancelledError);
+      for (const child of children)
+        expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+    } finally {
+      gate.release();
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  });
+
   it("times out startup under the configured deadline and names the setting", async () => {
     const target = await createTarget();
     const client = createClient(target, "hang", { startupTimeoutMs: 300 });

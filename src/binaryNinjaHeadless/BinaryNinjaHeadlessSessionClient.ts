@@ -11,6 +11,7 @@ import {
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
+  cancelledBy,
   AnalysisCapabilityUnavailableError,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -20,6 +21,7 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import {
   BinaryNinjaHeadlessBridgeProcess,
@@ -108,13 +110,19 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    const call = this.#tail.then(() =>
-      this.#execute(operation, parameters, options),
+    const previous = this.#tail;
+    const call = waitForAbortable(previous, options?.signal).then<
+      Result<AnalysisExecution, AnalysisError>
+    >((turn) =>
+      turn instanceof AbortedWait
+        ? err(cancelledBy(operation, turn))
+        : this.#execute(operation, parameters, options),
     );
-    this.#tail = call.then(
+    const settled = call.then(
       () => undefined,
       () => undefined,
     );
+    this.#tail = previous.then(() => settled);
     return call;
   }
 

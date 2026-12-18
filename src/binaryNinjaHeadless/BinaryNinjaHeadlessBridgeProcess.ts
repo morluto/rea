@@ -168,6 +168,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
         this.diagnostics(),
       );
     }
+    signal?.throwIfAborted();
     return new Promise<BinaryNinjaBridgeReadyFrame>((resolve, reject) => {
       if (this.#failure !== undefined) {
         reject(this.#failure);
