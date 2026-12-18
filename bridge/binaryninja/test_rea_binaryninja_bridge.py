@@ -436,6 +436,16 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(frames[5]["result"], {"address": "0x5000", "in_segment": False, "functions": []})
         self.assertEqual(frames[6]["error"]["code"], "invalid_address")
 
+    def test_callees_are_scoped_to_the_selected_function(self):
+        view = FakeView()
+        main = view.get_function_at(0x1000)
+        view.get_callees = lambda address, function=None: [0x2000] if function is main else [0x8000]
+        query = {"op": "function", "id": 2, "params": {"procedure": "main", "facets": ["callees"]}}
+        _, frames, _ = run([OPEN, query], lambda _: view)
+        resolved = frames[2]["result"]["callees"]["resolved"]
+        self.assertEqual(resolved[0]["target"]["kind"], "function")
+        self.assertEqual(resolved[0]["target"]["procedure"]["address"], "0x2000")
+
     def test_reference_owners_are_sent_once_and_expansion_is_bounded(self):
         view = FakeView()
         main = view.get_function_at(0x1000)

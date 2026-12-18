@@ -505,7 +505,7 @@ class Session:
         resolved = {}
         unresolved = []
         for site in function.call_sites:
-            targets = view.get_callees(site.address)
+            targets = view.get_callees(site.address, function)
             if not targets:
                 self.budget.append(unresolved, hex_address(site.address))
                 continue
