@@ -132,7 +132,7 @@ class Node:
     def __init__(self, tag, attrs, start, open_end, line):
         self.tag, self.attrs, self.start, self.open_end = tag, dict(attrs), start, open_end
         self.end_start, self.end, self.line = open_end, open_end, line
-        self.quoted_spans = None
+        self.attribute_spans = None
         self.children = []
         self.parent = None
 
@@ -164,7 +164,7 @@ class Document(HTMLParser):
         raw = self.get_starttag_text()
         node = Node(tag, attrs, start, start + len(raw), self.getpos()[0])
         if self.track_attribute_spans and attrs:
-            node.quoted_spans = {}
+            node.attribute_spans = {}
             cursor = tagfind_tolerant.match(raw, 1).end()
             for name, _ in attrs:
                 match = attrfind_tolerant.match(raw, cursor)
@@ -172,10 +172,12 @@ class Document(HTMLParser):
                     raise ValueError(f"Cannot locate {name} on line {node.line}")
                 cursor = match.end()
                 value = match[3]
-                if name in node.quoted_spans or not value or value[0] not in ("'", '"'):
-                    node.quoted_spans[name] = None
+                if name in node.attribute_spans or not value:
+                    node.attribute_spans[name] = None
                 else:
-                    node.quoted_spans[name] = start + match.start(3), start + match.end(3)
+                    node.attribute_spans[name] = (
+                        start + match.start(3), start + match.end(3), value[0] in ("'", '"')
+                    )
         node.parent = self.stack[-1]
         node.parent.children.append(node)
         self.nodes.append(node)
@@ -503,11 +505,13 @@ def checked_catalog(root, language, template, strict=False):
     return messages, missing
 
 
-def attribute_edit(node, name, value):
-    span = node.quoted_spans.get(name) if node.quoted_spans is not None else None
-    if span is None:
-        raise ValueError(f"Expected one quoted {name} attribute on line {node.line}")
-    return (*span, '"' + escape(value, quote=True) + '"')
+def attribute_edit(node, name, value, *, allow_unquoted=False):
+    span = node.attribute_spans.get(name) if node.attribute_spans is not None else None
+    if span is None or not (span[2] or allow_unquoted):
+        expected = "explicit" if allow_unquoted else "quoted"
+        raise ValueError(f"Expected one {expected} {name} attribute on line {node.line}")
+    start, end, _ = span
+    return (start, end, '"' + escape(value, quote=True) + '"')
 
 
 def apply_edits(source, edits):
@@ -598,7 +602,10 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
             else:
                 replacements.append(attribute_edit(node, "lang", code))
-                replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
+                if "dir" in node.attrs:
+                    replacements.append(attribute_edit(node, "dir", language["dir"], allow_unquoted=True))
+                else:
+                    replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
         if node.tag == "meta":
             name, property_key = head_meta_keys(node.attrs)
             if property_key == "og:url":
