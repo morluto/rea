@@ -138,6 +138,8 @@ def probe_url(value):
         if url.scheme not in ("http", "https"):
             return None
         host, port = url.hostname, url.port
+        if not host.isascii():
+            host = host.encode("idna").decode("ascii")
     except ValueError as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     if host in ("rea.tools", "localhost", "127.0.0.1", "::1"):
@@ -167,12 +169,18 @@ def probe_url(value):
                         return dict(result, status="unknown", reason="Incomplete GitHub release asset names")
                     return dict(result, status="broken", reason="Release asset is missing")
             return dict(result, status="ok", via="gh api", endpoint=target.endpoint)
-        if not url.path.isascii() or not url.query.isascii():
+        netloc = url.netloc
+        if not url.hostname.isascii():
+            userinfo, at, _ = netloc.rpartition("@")
+            hostport = host if port is None else f"{host}:{port}"
+            netloc = f"{userinfo}{at}{hostport}"
+        if netloc != url.netloc or not url.path.isascii() or not url.query.isascii():
             def encode_match(match):
                 return quote(match[0], safe="")
 
             empty_query = not url.query and value.partition("#")[0].endswith("?")
             value = url._replace(
+                netloc=netloc,
                 path=re.sub(r"[^\x00-\x7f]+", encode_match, url.path),
                 query=re.sub(r"[^\x00-\x7f]+", encode_match, url.query),
                 fragment="",
