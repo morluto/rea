@@ -296,6 +296,7 @@
 * **cli:** accept spaces between output selectors ([#20490](https://github.com/morluto/rea/issues/20490)) ([6ebd595](https://github.com/morluto/rea/commit/6ebd595535206a252a99e986cd3cdd4f2365c140))
 * **cli:** advertise the global timings flag as optional ([#20432](https://github.com/morluto/rea/issues/20432)) ([eee9376](https://github.com/morluto/rea/commit/eee9376bd5c479277320917203f4f498fe7f26f9))
 * **cli:** avoid argument overflow when parsing generated output filters ([#19781](https://github.com/morluto/rea/issues/19781)) ([972c9e6](https://github.com/morluto/rea/commit/972c9e66a36851d705544a6e65ddf2b3cd53aaa5))
+* **cli:** count the full output envelope for argument errors ([#20886](https://github.com/morluto/rea/issues/20886)) ([ef7881e](https://github.com/morluto/rea/commit/ef7881e500311b82159bc884a62e58601cf55a49))
 * **cli:** fall back for an empty Android cache home ([#8807](https://github.com/morluto/rea/issues/8807)) ([0e72df2](https://github.com/morluto/rea/commit/0e72df2d9c04589f69613728b2415a0b68858022))
 * **cli:** honor explicit result filters on terminals ([#18586](https://github.com/morluto/rea/issues/18586)) ([91cb1a8](https://github.com/morluto/rea/commit/91cb1a835874d7e6023543690dc4025d1663eaed))
 * **cli:** ignore relative update-notice cache roots ([#19530](https://github.com/morluto/rea/issues/19530)) ([f60d32a](https://github.com/morluto/rea/commit/f60d32a88844e0add0cc70b7a64ae3d206482d12))
