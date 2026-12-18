@@ -69,3 +69,15 @@ it("preserves byte counts when a surrogate pair crosses a measurement chunk", ()
   }
   expect(jsonStringByteLength(value)).toBe(exact);
 });
+
+it("counts sparse and dense controls across a chunk and a byte limit", () => {
+  for (const block of ["abc\b\t\n\f\r".repeat(1024), "\t".repeat(8192)]) {
+    const value = block + "\r\n" + block;
+    const bytes = Buffer.byteLength(JSON.stringify(block));
+    expect(jsonStringByteLength(value, bytes + 1)).toBe(bytes + 2);
+    expect(jsonStringByteLength(value, bytes + 3)).toBe(bytes + 4);
+    expect(jsonStringByteLength(value)).toBe(
+      Buffer.byteLength(JSON.stringify(value)),
+    );
+  }
+});
