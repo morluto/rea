@@ -154,6 +154,21 @@ class AgentPublishingChecks(unittest.TestCase):
             ])
             self.assertIn('content="../guide-search.json"', (guides / "step one.html").read_text())
 
+    def test_search_uses_visible_heading_text_without_editing_the_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main>'
+                            '<h1>Gu<span hidden>Draft<i hidden>Nested</i></span>ide</h1>'
+                            '<section id="intro"><h2>Get<br>started<span hidden>Legacy</span></h2></section>'
+                            '</main></body></html>')
+            prepare_markdown(site)
+            guide = json.loads((site / "guide-search.json").read_text())[0]
+            self.assertEqual(guide["title"], "Guide")
+            self.assertEqual(guide["sections"], [["Get started", "intro"]])
+            self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
+
     def test_guide_index_terms_survive_inline_markup(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
