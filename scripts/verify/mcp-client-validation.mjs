@@ -27,8 +27,6 @@ const keyName = (source, token) =>
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
-// Type assertions keep the object as the options argument, as in
-// `new Client(info, { jsonSchemaValidator } as ClientOptions)`.
 const wrappedOptionsFollow = (tokens, index) => {
   const next = tokens[index + 1];
   return (
