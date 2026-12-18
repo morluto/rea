@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -947,7 +948,16 @@ def main(argv: Sequence[str]) -> int:
     writer = ProtocolWriter()
     sys.path.insert(0, api_dir)
     try:
-        import binaryninja as bn  # noqa: WPS433
+        expected = os.path.join(api_dir, "binaryninja", "__init__.py")
+        spec = importlib.util.find_spec("binaryninja")
+        if (
+            spec is None
+            or spec.origin is None
+            or not os.path.isfile(expected)
+            or not os.path.samefile(spec.origin, expected)
+        ):
+            raise ImportError("Python did not select the Binary Ninja API at %s" % expected)
+        import binaryninja as bn
     except Exception as cause:
         writer.send(
             {
