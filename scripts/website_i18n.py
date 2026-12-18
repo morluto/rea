@@ -601,7 +601,7 @@ def replace_language_markup(source, root, relative, code, available, suggestions
     document = LanguageDocument(source)
     pickers = [
         node for node in document.nodes
-        if node.tag == "details" and "language-picker" in (node.attrs.get("class") or "").split()
+        if node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
     ]
     if len(pickers) != 1:
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")

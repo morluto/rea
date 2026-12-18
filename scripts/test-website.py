@@ -1336,7 +1336,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     def test_picker_lookup_handles_extra_classes_and_reports_ambiguous_pages(self):
         picker = '<details class="compact language-picker wide"></details>'
-        other = '<details class="language-picker-example"></details>'
+        other = ('<details class="language-picker-example"></details>'
+                 '<details class="compact&nbsp;language-picker"></details>')
         with patch.object(website_i18n, "language_markup", return_value=("SELECTOR", "")):
             def render(source):
                 return website_i18n.replace_language_markup(source, Path("."), "faq/index.html", "en", {"en"})
