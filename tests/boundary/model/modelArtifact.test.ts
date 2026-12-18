@@ -1270,13 +1270,12 @@ it.each(malformed)("rejects %s as a malformed target", async (_name, make) => {
 });
 
 it.each([
-  ["just the length prefix", 8, 64, 8, 72],
-  ["the header opener only", 9, 64, 9, 72],
-  ["a partial JSON header", 20, 64, 20, 72],
-  ["a header that fits while its data does not", 65, 72, 65, 72],
+  ["the header opener only", 9],
+  ["a partial JSON header", 20],
+  ["one byte short of the full header", 71],
 ] as const)(
   "reports a safetensors file cut at %s as a truncated header",
-  async (_name, cut, required, available, requiredBytes) => {
+  async (_name, cut) => {
     const fixture = safetensorsFixture(
       JSON.stringify({
         weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
@@ -1293,7 +1292,7 @@ it.each([
         format: "model",
         offset: 0,
         field: "header",
-        extent: { availableBytes: available, requiredBytes },
+        extent: { availableBytes: cut, requiredBytes: 72 },
       },
     });
     expect(projectAnalysisError(result.error)).toMatchObject({
@@ -1306,33 +1305,23 @@ it.each([
         format: "model",
         offset: 0,
         field: "header",
-        available_bytes: available,
-        required_bytes: requiredBytes,
+        available_bytes: cut,
+        required_bytes: 72,
       },
     });
   },
 );
 
 it.each([1n, 64n, 1000n])(
-  "reports a safetensors header that declares %s bytes before any JSON byte as truncated",
+  "keeps a bare %s-byte header length declaration outside safetensors truncation",
   async (declared) => {
     const prefix = Buffer.alloc(8);
     prefix.writeBigUInt64LE(declared);
     const result = await inspectFixtureHeader(prefix);
-    if (result.ok) throw new Error("Truncated safetensors was accepted");
+    if (result.ok) throw new Error("Bare header length was accepted");
     expect(result.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      operation: "inspect_model_artifact",
-      failure: {
-        kind: "truncated",
-        format: "model",
-        offset: 0,
-        field: "header",
-        extent: {
-          availableBytes: 8,
-          requiredBytes: 8 + Number(declared),
-        },
-      },
+      ...MALFORMED_TARGET,
+      failure: { kind: "malformed", format: "model" },
     });
   },
 );

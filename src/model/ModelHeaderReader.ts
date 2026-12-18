@@ -38,31 +38,16 @@ export class ModelHeaderReader {
     this.#headerPrefixBytes = 8;
   }
 
-  requireFileExtent(offset: number, length: bigint): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      offset < 0 ||
-      length < 0n ||
-      BigInt(offset) + length > BigInt(this.size)
-    )
-      rejectModel("Declared extent is outside the file");
-  }
-
-  requireFileRange(
-    start: number,
+  requireFileExtent(
+    offset: number,
     length: bigint,
-    site: { readonly offset: number; readonly field: string },
+    site?: { readonly offset: number; readonly field: string },
   ): void {
-    if (length === 0n) return;
-    if (
-      !Number.isSafeInteger(start) ||
-      start < 0 ||
-      length > BigInt(Number.MAX_SAFE_INTEGER)
-    )
+    if (!Number.isSafeInteger(offset) || offset < 0 || length < 0n)
       rejectModel("Declared extent is outside the file");
-    if (length <= BigInt(this.size - start)) return;
-    const requiredEnd = BigInt(start) + length;
-    if (requiredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+    const requiredEnd = BigInt(offset) + length;
+    if (requiredEnd <= BigInt(this.size)) return;
+    if (site === undefined || requiredEnd > BigInt(Number.MAX_SAFE_INTEGER))
       rejectModel("Declared extent is outside the file");
     throw truncatedInput(
       MODEL_FORMAT,
