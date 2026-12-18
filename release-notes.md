@@ -713,6 +713,7 @@
 * **progress:** reject nonfinite totals before publishing or throttling ([#19664](https://github.com/morluto/rea/issues/19664)) ([5759520](https://github.com/morluto/rea/commit/57595203a3511e318b9fd80749c2d3c69edf93d0))
 * **providers:** report pending cleanup under close_binary ([#20769](https://github.com/morluto/rea/issues/20769)) ([32bab36](https://github.com/morluto/rea/commit/32bab36c536e3d280445e0d89ddb5d2a1c10cae0))
 * **providers:** state FairPlay ciphertext ranges on results from an encrypted Mach-O slice ([#15175](https://github.com/morluto/rea/issues/15175)) ([e297cdb](https://github.com/morluto/rea/commit/e297cdb5443a5617a84431560982237162befea5))
+* **psx-exe:** report a magic-only header as truncated ([#21166](https://github.com/morluto/rea/issues/21166)) ([133cc0f](https://github.com/morluto/rea/commit/133cc0fd9a1e82540428a3b04f8e79004691552f))
 * **pyinstaller:** decode PYZ tables from Python 3.15 bundles ([#20440](https://github.com/morluto/rea/issues/20440)) ([a47c3ee](https://github.com/morluto/rea/commit/a47c3ee913578482676003e0c72d8307e9bcbc6e))
 * **pyinstaller:** report a short PYZ header as truncated ([#21015](https://github.com/morluto/rea/issues/21015)) ([8553d1f](https://github.com/morluto/rea/commit/8553d1fdd3d301f695a84c1f55402c8cee8e6115))
 * **python-pyc:** report truncated pyc magic and header as truncated ([#20967](https://github.com/morluto/rea/issues/20967)) ([12402f6](https://github.com/morluto/rea/commit/12402f66d787793641bf350981bfdf6eb728ee2c))
