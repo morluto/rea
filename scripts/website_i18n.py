@@ -182,7 +182,7 @@ class Document(HTMLParser):
                     node.attribute_spans[name] = None
                 else:
                     node.attribute_spans[name] = (
-                        start + match.start(3), start + match.end(3), value[0] in ("'", '"')
+                        start + match.start(3), start + match.end(3)
                     )
         node.parent = self.stack[-1]
         node.parent.children.append(node)
@@ -529,12 +529,11 @@ def checked_catalog(root, language, template, strict=False):
     return messages, missing
 
 
-def attribute_edit(node, name, value, *, allow_unquoted=False):
+def attribute_edit(node, name, value):
     span = node.attribute_spans.get(name) if node.attribute_spans is not None else None
-    if span is None or not (span[2] or allow_unquoted):
-        expected = "explicit" if allow_unquoted else "quoted"
-        raise ValueError(f"Expected one {expected} {name} attribute on line {node.line}")
-    start, end, _ = span
+    if span is None:
+        raise ValueError(f"Expected one explicit {name} attribute on line {node.line}")
+    start, end = span
     return (start, end, '"' + escape(value, quote=True) + '"')
 
 
@@ -652,20 +651,20 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if metadata is None:
                 replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
             else:
-                replacements.append(attribute_edit(node, "lang", code, allow_unquoted=True))
+                replacements.append(attribute_edit(node, "lang", code))
                 if "dir" in node.attrs:
-                    replacements.append(attribute_edit(node, "dir", language["dir"], allow_unquoted=True))
+                    replacements.append(attribute_edit(node, "dir", language["dir"]))
                 else:
                     replacements.append((node.open_end - 1, node.open_end - 1, f' dir="{language["dir"]}"'))
         if node.tag == "meta":
             name, property_key = head_meta_keys(node.attrs)
             if property_key == "og:url":
-                replacements.append(attribute_edit(node, "content", canonical, allow_unquoted=True))
+                replacements.append(attribute_edit(node, "content", canonical))
             elif metadata is not None:
                 if property_key == "og:title" or name == "twitter:title":
-                    replacements.append(attribute_edit(node, "content", metadata.titles[0], allow_unquoted=True))
+                    replacements.append(attribute_edit(node, "content", metadata.titles[0]))
                 elif property_key == "og:description" or name == "twitter:description":
-                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0], allow_unquoted=True))
+                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
         for attribute in reference_attributes(node.tag):
             if attribute not in node.attrs:
                 continue
@@ -676,7 +675,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 value = relative_reference(
                     reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
                 )
-            replacements.append(attribute_edit(node, attribute, value, allow_unquoted=True))
+            replacements.append(attribute_edit(node, attribute, value))
     return apply_edits(source, replacements)
 
 

@@ -1360,16 +1360,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
             replace_attribute('<a href=first HREF="second">', "href", "new")
 
     def test_translated_attributes_share_the_parsed_start_tag(self):
-        source = '<img alt="Open chart" src="a.svg" title="More details"><input placeholder="Search">'
+        sources = [
+            '<img alt="Open chart" src="a.svg" title="More details"><input placeholder="Search">',
+            '<img alt=Open&#32;chart src="a.svg" title=More&#32;details><input placeholder=Search>',
+        ]
         messages = {
             ("page:guide.html", "Open chart"): "Ouvrir",
             ("page:guide.html", "More details"): "A & B",
             ("page:guide.html", "Search"): "Rechercher",
         }
-        with patch("website_i18n.Document", wraps=Document) as parse:
-            translated = website_i18n.render_attributes(source, "guide.html", messages)
-            parse.assert_called_once_with(source, track_attribute_spans=True)
-        self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
+        for source in sources:
+            with self.subTest(source=source), patch("website_i18n.Document", wraps=Document) as parse:
+                translated = website_i18n.render_attributes(source, "guide.html", messages)
+                parse.assert_called_once_with(source, track_attribute_spans=True)
+                self.assertEqual(translated, '<img alt="Ouvrir" src="a.svg" title="A &amp; B"><input placeholder="Rechercher">')
 
     def test_standalone_text_uses_document_line_offsets(self):
         class Source(str):
