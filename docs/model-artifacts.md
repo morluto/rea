@@ -25,8 +25,8 @@ end of the file fails with `failure_kind: "truncated"`, `details.format:
 `details.required_bytes` as the minimum directory extent (13 bytes per metadata
 row and 24 bytes per tensor descriptor). A file cut inside a metadata row,
 tensor descriptor or metadata array row fails the same way with
-`details.field: "directory"` and `details.offset` where the missing bytes
-begin. A file that ends inside the alignment padding before the tensor data
+`details.field: "directory"` and `details.offset` at the start of the
+checked range. A file that ends inside the alignment padding before the tensor data
 section reports `details.offset` at the directory end, `details.field:
 "tensor_data_offset"`, `details.available_bytes` from that offset to the file
 end and `details.required_bytes` as the padding needed to reach the aligned
@@ -323,9 +323,9 @@ the fixed eight-byte length prefix; GGUF counts the complete header) and a separ
 retained representation budget before retaining rows or expanding strings.
 GGUF checks that a declared string leaves room for the minimum framing of
 later metadata rows, tensor descriptors and array elements before charging
-its representation budget. A file that ends before those declared directory
-rows or tensor data extents reports `truncated` before any representation
-budget refusal.
+its representation budget. A short checked header range reports `truncated`
+before that range is charged. A header that exhausts its representation budget
+can stop inspection before later tensor data extents are checked.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals
 are typed, rather than returned as complete empty inventories. Cancellation
