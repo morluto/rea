@@ -253,6 +253,13 @@ final `doctor.scope.skill_clients` records which skill destinations were
 checked; `doctor.scope.clients` continues to describe required registrations.
 An unselected shared skill does not affect a client-only refresh.
 
+When you combine `--client` and `--skill-client`, the latter sets the whole
+list of skill destinations. For example, `rea setup --client codex
+--skill-client claude_code --dry-run` previews a Codex registration and a
+Claude Code skill. To include the Codex skill too, add `--skill-client codex`.
+Leave out `--skill=false` when you want any skills installed, since it skips
+even explicitly selected destinations.
+
 `doctor --skill --json` verifies the selected copies against the bundled
 instructions and references. Consumers should use `identity.skill.state`,
 `installed_version`, and `installed_tool_count` for skill readiness. Catalog
