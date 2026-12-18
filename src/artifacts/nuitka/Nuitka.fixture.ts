@@ -36,6 +36,7 @@ export const peRdataCarrier = (
   options: {
     readonly coffCharacteristics?: number;
     readonly sizeOfHeaders?: number;
+    readonly directoryCount?: number;
   } = {},
 ): { readonly bytes: Buffer; readonly payloadOffset: number } => {
   const section = carrierRegionBytes(payload, context);
@@ -56,6 +57,7 @@ export const peRdataCarrier = (
   bytes.writeUInt16LE(0x20b, optionalAt);
   bytes.writeUInt32LE(options.sizeOfHeaders ?? sectionRva, optionalAt + 60);
   bytes.writeUInt32LE(0, optionalAt + 108);
+  bytes.writeUInt32LE(options.directoryCount ?? 0, optionalAt + 92);
   bytes.write(".rdata", sectionHeaderAt, "ascii");
   bytes.writeUInt32LE(section.length, sectionHeaderAt + 8);
   bytes.writeUInt32LE(sectionRva, sectionHeaderAt + 12);
@@ -300,6 +302,8 @@ const WIN_CERTIFICATE_HEADER_BYTES = 8;
 const WIN_CERTIFICATE_REVISION_2008 = 0x0200;
 const WIN_CERTIFICATE_TYPE_PKCS7 = 0x0002;
 const PE_SECURITY_DIRECTORY_AT = 0x80 + 4 + 20 + 112 + 4 * 8;
+const PE_DIRECTORY_COUNT_AT = PE_SECURITY_DIRECTORY_AT - 4 * 8 - 4;
+const PE_DIRECTORY_COUNT = 5;
 const CERTIFICATE_ALIGN = 8;
 
 export const peCertificateCarrier = (
@@ -320,6 +324,7 @@ export const peCertificateCarrier = (
     CERTIFICATE_ALIGN;
   const bytes = Buffer.concat([base.bytes, Buffer.alloc(certificateLength)]);
   const declaredLength = options.certificateLengthOverride ?? certificateLength;
+  bytes.writeUInt32LE(PE_DIRECTORY_COUNT, PE_DIRECTORY_COUNT_AT);
   bytes.writeUInt32LE(declaredLength, certificateOffset);
   bytes.writeUInt16LE(WIN_CERTIFICATE_REVISION_2008, certificateOffset + 4);
   bytes.writeUInt16LE(WIN_CERTIFICATE_TYPE_PKCS7, certificateOffset + 6);

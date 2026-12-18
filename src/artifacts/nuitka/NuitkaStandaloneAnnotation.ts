@@ -48,6 +48,7 @@ export const nuitkaAnnotationBudgets = (
 ): StandaloneAnnotationBudgets => ({
   metadataReadBytes: new Budget(limits.metadata_read_bytes),
   expandedBytes: new Budget(limits.expanded_bytes),
+  memberBytes: limits.member_bytes,
 });
 
 export type StandaloneMemberAnnotationOutcome =
@@ -339,15 +340,10 @@ export const annotateStandaloneDirectoryMember = async (input: {
     const confirmation = await confirmNuitkaStreamCandidate(image, candidate, {
       expandedBytesRemaining: budgets.expandedBytes.remaining,
       memberCount: DEFAULT_NUITKA_READER_LIMITS.member_count,
-      memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
+      memberBytes: budgets.memberBytes,
       ...(signal === undefined ? {} : { signal }),
     });
-    if (confirmation.status === "limited")
-      return exhausted(
-        confirmation.limit === "artifact_limits.nuitka.expanded_bytes"
-          ? ANNOTATION_EXPANDED_LIMIT_PARAMETER
-          : ANNOTATION_TRUNCATION_LIMIT_PARAMETER,
-      );
+    if (confirmation.status === "limited") return exhausted(confirmation.limit);
     if (!budgets.expandedBytes.tryCharge(confirmation.expandedBytesUsed))
       return exhausted(ANNOTATION_EXPANDED_LIMIT_PARAMETER);
     if (confirmation.status !== "located") return { status: "absent" };

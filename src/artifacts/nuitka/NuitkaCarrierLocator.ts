@@ -4,6 +4,7 @@ import {
 } from "../../domain/binaryContainer.js";
 import { readPeImage, type PeImage } from "../../domain/native/peImage.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
+import { admitPeSecurityDirectory } from "../../domain/pe/peSecurityDirectory.js";
 import {
   decompressKayGlobalPrefix,
   firstRecordParses,
@@ -185,8 +186,6 @@ const tocHeadPlausible = (
 
 const ELF_CARRIER_SECTIONS: readonly string[] = [".rodata"];
 const MACHO_CARRIER_SECTIONS: readonly string[] = ["__const"];
-const CERTIFICATE_DIRECTORY_INDEX = 4;
-const CERTIFICATE_ALIGN = 8;
 
 interface CarrierSpan {
   readonly carrier: NuitkaCarrierCandidate["carrier"];
@@ -634,27 +633,17 @@ const resourceCandidate = (
 };
 
 const peCertificateTable = (
-  image: Buffer,
-  reader: NuitkaRangeReader,
   peImage: PeImage,
+  fileSize: number,
 ): { offset: number | null; limitation: string | null } => {
-  const entryAt =
-    peImage.pe_data_directory_table_offset +
-    CERTIFICATE_DIRECTORY_INDEX * CERTIFICATE_ALIGN;
-  const entry = reader.read(entryAt, CERTIFICATE_ALIGN * 2);
-  if (entry === null || entry === undefined)
-    return { offset: null, limitation: null };
-  const words = new BinaryReader(entry, true, "pe");
-  const address = words.u32(0);
-  const size = words.u32(4);
-  if (address === 0 && size === 0) return { offset: null, limitation: null };
-  const valid =
-    address > 0 &&
-    address % CERTIFICATE_ALIGN === 0 &&
-    address >= peImage.pe_size_of_headers &&
-    address <= image.length &&
-    size <= image.length - address;
-  if (valid) return { offset: address, limitation: null };
+  const admitted = admitPeSecurityDirectory(
+    peImage.pe_data_directories[4],
+    peImage.pe_size_of_headers,
+    fileSize,
+  );
+  if (admitted.status === "table")
+    return { offset: admitted.offset, limitation: null };
+  if (admitted.status === "absent") return { offset: null, limitation: null };
   return {
     offset: null,
     limitation:
@@ -664,10 +653,9 @@ const peCertificateTable = (
 
 const peSectionSpans = (
   image: Buffer,
-  reader: NuitkaRangeReader,
   peImage: PeImage,
 ): { spans: CarrierSpan[]; limitations: readonly string[] } => {
-  const certificate = peCertificateTable(image, reader, peImage);
+  const certificate = peCertificateTable(peImage, image.length);
   const sections = peFileBackedSectionSpans(peImage);
   const spans: CarrierSpan[] = sections.map((section) => ({
     carrier:
@@ -901,7 +889,6 @@ const locatePeCarriers = async (
     );
   const { spans, limitations: certificateLimitations } = peSectionSpans(
     image,
-    reader,
     peImage,
   );
   const sections = await scanCarrierSpans(recognition, reader, spans);

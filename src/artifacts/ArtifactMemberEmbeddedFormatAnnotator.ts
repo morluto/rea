@@ -9,6 +9,7 @@ import {
 import type { ArtifactOccurrence } from "../domain/artifactGraph.js";
 import { DEFAULT_NUITKA_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import type { NuitkaNestedFormat } from "../domain/nuitka/nuitkaFacts.js";
+import { hasMachoMagic } from "../domain/apple/machoContainer.js";
 import {
   sameArtifactMemberIdentity,
   type ArtifactMemberIdentity,
@@ -95,17 +96,7 @@ const looksLikeNativeImage = (prefix: Buffer): boolean => {
   if (prefix.length >= 4 && reader.u32(0) === 0x7f454c46) return true;
   if (prefix.length >= 2 && prefix[0] === 0x4d && prefix[1] === 0x5a)
     return true;
-  if (prefix.length < 4) return false;
-  const little = new BinaryReader(prefix, true, "native image sniff").u32(0);
-  if (
-    little === 0xfeedface ||
-    little === 0xfeedfacf ||
-    little === 0xcefaedfe ||
-    little === 0xcffaedfe
-  )
-    return true;
-  const big = reader.u32(0);
-  return big === 0xcafebabe || big === 0xcafebabf;
+  return hasMachoMagic(prefix);
 };
 
 const imageHandle = (image: Buffer): Pick<FileHandle, "read"> => {
@@ -525,18 +516,12 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
         {
           expandedBytesRemaining: this.#budgets.expandedBytes.remaining,
           memberCount: DEFAULT_NUITKA_READER_LIMITS.member_count,
-          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
+          memberBytes: this.#budgets.memberBytes,
           ...(this.#signal === undefined ? {} : { signal: this.#signal }),
         },
       );
       if (confirmation.status === "limited")
-        return {
-          limited: true,
-          parameter:
-            confirmation.limit === "artifact_limits.nuitka.expanded_bytes"
-              ? ANNOTATION_EXPANDED_LIMIT_PARAMETER
-              : ANNOTATION_METADATA_LIMIT_PARAMETER,
-        };
+        return { limited: true, parameter: confirmation.limit };
       if (
         !this.#budgets.expandedBytes.tryCharge(confirmation.expandedBytesUsed)
       )
