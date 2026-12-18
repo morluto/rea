@@ -47,9 +47,16 @@ character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. A payload starting with a SWF signature gets a
 `.swf` suffix and reports the observed signature. Other payloads get `.bin`.
 Extract a selected candidate and inspect it separately to validate its
-structure. Equal payload bytes can share a digest while their occurrences
-remain distinct. Artifact comparison compares SymbolClass names at matching
+structure. Artifact comparison compares SymbolClass names at matching
 logical paths.
+
+Equal payloads with different character IDs can share a digest and still
+have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.
+Reusing ID 7 in a second top-level `DefineBinaryData` tag makes the whole
+inventory fail as malformed, even if the payloads match. For this error,
+check each tag's six-byte header inside the tag body. The first two bytes
+must give a nonzero little-endian ID unique among these tags, and the
+remaining four reserved bytes must be zero.
 
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
