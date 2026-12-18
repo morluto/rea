@@ -293,7 +293,7 @@ def check_search_metadata(site, pages):
             errors.append(
                 "sitemap.xml: keep entries to loc; do not invent lastmod or add priority/changefreq"
             )
-    except (OSError, ET.ParseError) as error:
+    except (OSError, ET.ParseError, LookupError, ValueError) as error:
         errors.append(
             f"sitemap.xml: cannot read sitemap ({error}); run scripts/prepare-website.py"
         )
@@ -387,7 +387,7 @@ def check_site(site):
     for path in sorted(site.rglob("*.svg")):
         try:
             ET.parse(path)
-        except ET.ParseError as error:
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
             errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
     indexable, metadata_errors = check_search_metadata(site, pages)
     errors.extend(metadata_errors)

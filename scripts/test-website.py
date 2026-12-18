@@ -679,6 +679,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 with self.subTest(message=message):
                     self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
+    def test_unknown_xml_encodings_do_not_hide_other_artifact_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<a href="missing.png">Missing</a>')
+            declaration = '<?xml version="1.0" encoding="unknown-rea-encoding"?>'
+            (site / "figure.svg").write_text(declaration + "<svg/>")
+            (site / "sitemap.xml").write_text(declaration + "<urlset/>")
+            errors = VERIFY.check_site(site)[3]
+            for expected in ("figure.svg: invalid SVG XML", "sitemap.xml: cannot read sitemap",
+                             "missing local target: missing.png", "robots.txt: authored crawl rules are missing"):
+                self.assertTrue(any(expected in error for error in errors), errors)
+
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
