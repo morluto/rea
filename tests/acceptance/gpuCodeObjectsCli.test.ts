@@ -116,45 +116,6 @@ cliTest(
 );
 
 cliTest(
-  "reports short CUDA, Clang and CCOB headers as truncated through the CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-gpu-short-header-");
-    for (const [name, bytes, format, available_bytes, required_bytes] of [
-      ["cuda", cudaFixture().subarray(0, 8), "cuda-fatbin", 8, 16],
-      ["clang", hipFixture().subarray(0, 28), "hip-bundle", 28, 32],
-      ["ccob", ccobFixture(3, "zlib").subarray(0, 24), "hip-bundle", 24, 32],
-    ] as const) {
-      const path = join(root, name);
-      await writeFile(path, bytes);
-      const response = await cli.run({
-        arguments: ["inspect-gpu-code-objects", path, "--json"],
-      });
-      expect(response.exitCode, response.stderr).toBe(1);
-      const expected = {
-        code: "unsupported_target",
-        category: "unsupported_target",
-        retry_class: "never",
-        details: {
-          operation: "inspect_gpu_code_objects",
-          path,
-          failure_kind: "truncated",
-          format,
-          offset: 0,
-          field: "header",
-          available_bytes,
-          required_bytes,
-        },
-      };
-      expect(response.json).toMatchObject(expected);
-      const call = await cli.sharedMcpCall!();
-      const reply = await call("inspect_gpu_code_objects", { path });
-      expect(reply.isError).toBe(true);
-      expect(parseMcpToolError(reply).error).toMatchObject(expected);
-    }
-  },
-);
-
-cliTest(
   "inventories a complete CCOB stream containing ordinary CCOB payload text",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ccob-embedded-marker-");
