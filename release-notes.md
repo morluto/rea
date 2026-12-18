@@ -293,6 +293,7 @@
 * **ci:** retry silent Interface Builder fixture exits ([#20380](https://github.com/morluto/rea/issues/20380)) ([a135913](https://github.com/morluto/rea/commit/a135913b2a0c63a57efa4d29528999fbadb24f3d))
 * **ci:** retry triage label reads after connection failures ([#20372](https://github.com/morluto/rea/issues/20372)) ([b3eb0a8](https://github.com/morluto/rea/commit/b3eb0a8574e93e27d872cc57affddf6e97864498))
 * **ci:** reuse verified timing history across repository name casing changes ([#19033](https://github.com/morluto/rea/issues/19033)) ([e3e332c](https://github.com/morluto/rea/commit/e3e332cd09b5a87708d7c71b2de1e513c87a4cc2))
+* **ci:** route Lua bytecode checks through portable CI ([#21120](https://github.com/morluto/rea/issues/21120)) ([c804da5](https://github.com/morluto/rea/commit/c804da5ae1c93dc16bb152a8fbbaeb09861c221b))
 * **ci:** run affected Windows tests in fast PR checks ([#20999](https://github.com/morluto/rea/issues/20999)) ([4638c82](https://github.com/morluto/rea/commit/4638c8252eb86c7655c4d930456b31bafe480c68))
 * **ci:** run docs checks when docs scripts change ([#19529](https://github.com/morluto/rea/issues/19529)) ([9125aaa](https://github.com/morluto/rea/commit/9125aaa5b718393aa73a239e170c14f5ebf3effb))
 * **ci:** run fixture and readiness checks when their npm scripts change ([#19801](https://github.com/morluto/rea/issues/19801)) ([60f645d](https://github.com/morluto/rea/commit/60f645d2c7de1ec7a0d4552253cd7b2c7b2eca83))
