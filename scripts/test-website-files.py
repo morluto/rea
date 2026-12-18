@@ -220,6 +220,43 @@ class WebsiteSrcsetChecks(unittest.TestCase):
         ])
 
 
+class WebsiteObjectDataChecks(unittest.TestCase):
+    def test_object_data_is_a_local_website_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1>'
+                '<object data="present.svg"></object>'
+                '<object data="missing.svg"></object>'
+                '<object data="https://example.com/external.svg"></object>'
+                '<template><object data="inert.svg"></object></template>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+            errors = [error for error in errors if error.startswith("index.html:")]
+        self.assertEqual(errors, ["index.html: missing local target: missing.svg"])
+        self.assertEqual(references, 2)
+
+    def test_localized_editions_rebase_object_data(self):
+        root = Path("project")
+        page = root / "website/public/guide/index.html"
+        source = (
+            '<html lang="en"><head></head><body>'
+            '<object data="diagram.svg"></object>'
+            '<object data="https://example.com/diagram.svg"></object>'
+            '</body></html>'
+        )
+        output = I18N.rewrite_edition_tags(
+            root, page, source, {"code": "fr", "dir": "ltr"},
+        )
+        self.assertIn('<object data="../../guide/diagram.svg"></object>', output)
+        self.assertIn('<object data="https://example.com/diagram.svg"></object>', output)
+
+
 class WebsiteUnreadableFileChecks(unittest.TestCase):
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
