@@ -313,6 +313,29 @@ export default targetFailureReaders([
     "inspect_managed_native_boundaries",
   ].map((operation) => ({ operation, cases: [managedCase] })),
   {
+    operation: "inspect_model_artifact",
+    cases: [
+      {
+        name: "gguf-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([
+            Buffer.from("GGUF"),
+            Buffer.from([3, 0, 0, 0]),
+            Buffer.alloc(8),
+          ]),
+        facts: {
+          format: "model",
+          offset: 0,
+          field: "header",
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+        identity: false,
+      },
+    ],
+  },
+  {
     operation: "inspect_windows_shortcut",
     cases: [
       {

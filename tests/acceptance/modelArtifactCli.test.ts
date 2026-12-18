@@ -15,7 +15,10 @@ import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import {
   ggufFixture,
   ggufKLayouts,
@@ -124,6 +127,44 @@ cliTest(
     expect(
       parseMcpToolError(await call("inspect_model_artifact", { path })).error,
     ).toMatchObject(expected);
+  },
+);
+
+cliTest(
+  "reports a short GGUF header as truncated through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-short-gguf-");
+    const path = join(root, "short.gguf");
+    const bytes = Buffer.concat([
+      Buffer.from("GGUF"),
+      Buffer.from([3, 0, 0, 0]),
+      Buffer.alloc(8),
+    ]);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const call = await modelMcp.session.call();
+    const { error } = parseMcpToolError(
+      await call("inspect_model_artifact", { path }),
+    );
+    expectAdapterErrorParity(error, result.json, "inspect_model_artifact");
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: bytes.length,
+        required_bytes: 24,
+      },
+    });
   },
 );
 
