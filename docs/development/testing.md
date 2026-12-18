@@ -1370,10 +1370,10 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs ten built-dependent shards after the build.
-These jobs select every portable test. Full qualification keeps twelve complete
-Vitest shards with coverage. Neither tier retries tests. Canonical
+When fast CI runs the complete portable suite, the source-only projects start
+after classification, independently of build and static checks. Ten shards run
+the built-dependent tests after the build. Full qualification keeps twelve
+complete Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
@@ -1429,9 +1429,14 @@ built process modules. Bridge tests are discovered from the source tree. The
 mitmproxy, native, and pwndbg families must each contain a test module and
 execute at least one non-skipped case or subtest. A parent case with only skipped
 subtests does not satisfy this requirement. A newly added failing test fails the job.
-Portable test shards and documentation checks remain independent of static results, so they can still provide
-diagnostic feedback. The required gate rejects skipped selected lanes when
-static checks fail; on the full tier it also requires the deep static job.
+
+When a fast PR falls back to the complete suite, its ten built-dependent shards
+(`test-shard-broad`) also wait for static checks to pass. If those checks fail,
+the source tests can still provide diagnostics. Selected PR shards and the
+shards on other runs (`test-shard`) wait for classification and build only.
+Documentation checks also run independently of static results. The required
+gate rejects skipped selected lanes when static checks fail. On the full tier
+it also requires the deep static job.
 Passing revisions retain all selected coverage. This ordering reduces peak
 demand on invalid revisions but can add static-check waiting to otherwise
 passing runs; it is not a measured reduction in end-to-end latency.
@@ -1463,9 +1468,9 @@ are retained in `ci-health-diagnostics`; its ten-minute job limit covers the
 existing four-minute timing collection plus the bounded diagnostic stages.
 
 Fast built shards target under ten minutes of uncontended shard-job execution.
-That figure is the `test-shard` job. The job waits for classification and the
-build, and the portable-test merge runs after the slowest shard. Runner queue is
-separate and grows when more shard jobs compete for runners. The npm download
+This target excludes time waiting for dependencies and the portable-test
+merge after the slowest shard. Queue time grows when more shard jobs compete
+for runners. The npm download
 cache stays the setup cache rather than a shared `node_modules` artifact.
 `process-boundary` stays serial because process-tree sampling shares the host.
 Hosted CI jobs use four workers; other hosts stay at two
