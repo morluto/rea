@@ -25,7 +25,7 @@ const UNKNOWN = Symbol("unknown");
 
 const known = (value) => value !== UNKNOWN;
 
-const constantInitializer = (path) => {
+const constantBinding = (path) => {
   if (!path.isIdentifier()) return undefined;
   const binding = path.scope.getBinding(path.node.name);
   if (
@@ -35,26 +35,21 @@ const constantInitializer = (path) => {
     !binding.path.get("id").isIdentifier()
   )
     return undefined;
-  const initializer = binding.path.get("init");
-  return initializer.node ? initializer : undefined;
+  return binding;
 };
 
-const constantArrayPath = (path, aliases = new Set()) => {
-  if (
-    path.isTSAsExpression() ||
-    path.isTSSatisfiesExpression() ||
-    path.isTSNonNullExpression() ||
-    path.isParenthesizedExpression()
-  )
-    return constantArrayPath(path.get("expression"), aliases);
-  if (path.isIdentifier()) {
-    const init = constantInitializer(path);
-    if (init === undefined || aliases.has(init.node)) return undefined;
-    aliases.add(init.node);
-    return constantArrayPath(init, aliases);
-  }
-  return path.isArrayExpression() ? path : undefined;
+const bindingInitializer = (binding) => {
+  const initializer = binding?.path.get("init");
+  return initializer?.node ? initializer : undefined;
 };
+
+const constantInitializer = (path) => bindingInitializer(constantBinding(path));
+
+const isExpressionWrapper = (path) =>
+  path.isTSAsExpression() ||
+  path.isTSSatisfiesExpression() ||
+  path.isTSNonNullExpression() ||
+  path.isParenthesizedExpression();
 
 const directMemberName = (node) =>
   node.type === "MemberExpression" &&
@@ -62,6 +57,38 @@ const directMemberName = (node) =>
   node.property.type === "Identifier"
     ? node.property.name
     : undefined;
+
+// A const binding can still expose a mutable array through any of its aliases.
+const hasReadOnlyArrayReferences = (binding, checked) => {
+  if (checked.has(binding)) return true;
+  checked.add(binding);
+  if (binding.path.parentPath.parentPath.isExportNamedDeclaration())
+    return false;
+  return binding.referencePaths.every((reference) => {
+    while (isExpressionWrapper(reference.parentPath))
+      reference = reference.parentPath;
+    const parent = reference.parentPath;
+    if (reference.key === "init" && parent.isVariableDeclarator()) {
+      const alias = constantBinding(parent.get("id"));
+      return (
+        alias?.path === parent && hasReadOnlyArrayReferences(alias, checked)
+      );
+    }
+    return (
+      reference.key === "object" &&
+      directMemberName(parent.node) === "includes" &&
+      parent.key === "callee" &&
+      parent.parentPath.isCallExpression()
+    );
+  });
+};
+
+const readOnlyArrayInitializer = (path) => {
+  const binding = constantBinding(path);
+  return binding && hasReadOnlyArrayReferences(binding, new Set())
+    ? bindingInitializer(binding)
+    : undefined;
+};
 
 const processMemberName = (node) =>
   node.object.type === "Identifier" && node.object.name === "process"
@@ -129,7 +156,11 @@ const evaluate = (path, platform, resolving = new Set()) => {
         node.arguments.length !== 1
       )
         return UNKNOWN;
-      const array = constantArrayPath(path.get("callee").get("object"));
+      const array = arrayLiteralPath(
+        path.get("callee").get("object"),
+        new Set(),
+        readOnlyArrayInitializer,
+      );
       if (array === undefined) return UNKNOWN;
       const items = array.get("elements").map(visit);
       const needle = visit(path.get("arguments")[0]);
@@ -147,28 +178,23 @@ const skipsOn = (gate, platform) => {
   return gate.kind === "skipIf" ? value : !value;
 };
 
-const caseArrayPath = (path, aliases) => {
-  if (
-    path.isTSAsExpression() ||
-    path.isTSSatisfiesExpression() ||
-    path.isTSNonNullExpression() ||
-    path.isParenthesizedExpression()
-  )
-    return caseArrayPath(path.get("expression"), aliases);
+const arrayLiteralPath = (path, aliases, initializer = constantInitializer) => {
+  if (isExpressionWrapper(path))
+    return arrayLiteralPath(path.get("expression"), aliases, initializer);
   if (aliases !== undefined && path.isIdentifier()) {
-    const init = constantInitializer(path);
+    const init = initializer(path);
     if (init === undefined || aliases.has(init.node)) return undefined;
     aliases.add(init.node);
-    return caseArrayPath(init, aliases);
+    return arrayLiteralPath(init, aliases, initializer);
   }
   return path.isArrayExpression() ? path : undefined;
 };
 
 const caseArray = (path, aliases) =>
-  caseArrayPath(path, aliases)?.node.elements;
+  arrayLiteralPath(path, aliases)?.node.elements;
 
 const isEmptyArray = (path, aliases) => {
-  const array = caseArrayPath(path, aliases);
+  const array = arrayLiteralPath(path, aliases);
   if (array === undefined) return false;
   return array
     .get("elements")
@@ -197,12 +223,7 @@ function* caseConditions(argument) {
     if (path.isIdentifier()) {
       const init = constantInitializer(path);
       if (init) pending.add(init);
-    } else if (
-      path.isTSAsExpression() ||
-      path.isTSSatisfiesExpression() ||
-      path.isTSNonNullExpression() ||
-      path.isParenthesizedExpression()
-    ) {
+    } else if (isExpressionWrapper(path)) {
       pending.add(path.get("expression"));
     } else if (path.isConditionalExpression()) {
       pending.add(path.get("consequent"));
