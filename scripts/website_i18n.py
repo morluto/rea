@@ -568,10 +568,11 @@ def render_prose(source, relative, messages):
         if fields(text) != fields(translated):
             raise ValueError(f"{relative}: changed placeholders")
         rendered = restore_inline(translated, slots)
-        try:
-            Document("<div>" + rendered + "</div>")
-        except ValueError as error:
-            raise ValueError(f"{relative}: invalid translated markup in {text[:100]!r}: {error}") from error
+        if slots:
+            try:
+                Document("<div>" + rendered + "</div>")
+            except ValueError as error:
+                raise ValueError(f"{relative}: invalid translated markup in {text[:100]!r}: {error}") from error
         raw = source[start:end]
         leading = re.match(r"\s*", raw)[0]
         trailing = re.search(r"\s*$", raw)[0]

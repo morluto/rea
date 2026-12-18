@@ -115,7 +115,7 @@ def breadcrumb_list(source, url):
     trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
     if trail is None:
         return None
-    for hidden in trail.select('[hidden], [aria-hidden="true"], script, style'):
+    for hidden in trail.select('[hidden], [aria-hidden="true"], template, script, style'):
         if hidden.parent is not None:
             hidden.decompose()
     for line_break in trail.find_all("br"):
@@ -202,20 +202,24 @@ def prepare_redirects(site):
     if redirects.exists() or redirects.is_symlink():
         raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
     rules = []
+    pages = {}
     for alias, (target, title) in REDIRECT_ROUTES.items():
         rules.extend(f"/{alias}{suffix} /{target}/ 301" for suffix in ("", "/"))
         directory = site / alias
-        directory.mkdir()
+        if directory.exists() or directory.is_symlink():
+            raise FileExistsError(f"Cannot replace existing redirect directory: {directory}")
         _, destination = parsed_page_head((site / target / "index.html").read_text(encoding="utf-8"))
         sharing = "\n".join(str(tag) for tag in destination.select('meta[property^="og:" i], meta[name^="twitter:" i]'))
-        directory.joinpath("index.html").write_text(
+        pages[directory] = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">\n'
             f'<title>{title}</title><meta name="robots" content="noindex">\n'
             f'<link rel="canonical" href="{SITE_ORIGIN}/{target}/">\n'
             f'{sharing}\n<meta http-equiv="refresh" content="0; url=../{target}/"></head>\n'
-            f'<body><h1><a href="../{target}/">{title}</a></h1></body></html>\n',
-            encoding="utf-8",
+            f'<body><h1><a href="../{target}/">{title}</a></h1></body></html>\n'
         )
+    for directory, markup in pages.items():
+        directory.mkdir()
+        (directory / "index.html").write_text(markup, encoding="utf-8")
     redirects.write_text("\n".join(rules) + "\n", encoding="utf-8")
 
 

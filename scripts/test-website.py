@@ -417,13 +417,41 @@ class WebsiteSearchChecks(unittest.TestCase):
     def test_breadcrumb_metadata_follows_visible_inline_labels(self):
         source = ('<p class="breadcrumb"><a href="/decorative"><span aria-hidden="true">Icon</span></a>'
                   '<a href="../">Ho<span>me</span><span hidden>Old</span></a>'
-                  '<span aria-hidden="true"> → </span><!-- build note -->Start<br>here'
+                  '<span aria-hidden="true"> → </span><!-- build note --><template>Draft name</template>Start<br>here'
                   '<a href="/other-decoration"><span hidden>Icon</span></a></p>')
         data = PREPARE.breadcrumb_list(source, "https://rea.tools/guide/")
         self.assertEqual(data["itemListElement"], [
             {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
             {"@type": "ListItem", "position": 2, "name": "Start here"},
         ])
+
+    def test_late_redirect_failure_leaves_no_partial_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for alias, (target, _) in PREPARE.REDIRECT_ROUTES.items():
+                page = site / target / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text("<html><head></head></html>")
+            page.unlink()
+            with self.assertRaises(FileNotFoundError):
+                PREPARE.prepare_redirects(site)
+            for name in PREPARE.REDIRECT_ROUTES:
+                self.assertFalse((site / name).exists())
+            page.write_text("<html><head></head></html>")
+            occupied = site / alias
+            occupied.write_text("authored")
+            with self.assertRaises(FileExistsError):
+                PREPARE.prepare_redirects(site)
+            self.assertEqual(occupied.read_text(), "authored")
+            self.assertFalse((site / "_redirects").exists())
+            for name in PREPARE.REDIRECT_ROUTES:
+                if name != alias:
+                    self.assertFalse((site / name).exists())
+            occupied.unlink()
+            PREPARE.prepare_redirects(site)
+            for name in PREPARE.REDIRECT_ROUTES:
+                self.assertTrue((site / name / "index.html").is_file())
+            self.assertTrue((site / "_redirects").is_file())
 
     def test_redirect_collision_preserves_authored_rules_and_skips_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -484,6 +512,45 @@ class WebsiteSearchChecks(unittest.TestCase):
                 card.write_bytes(broken)
                 errors = VERIFY.check_search_metadata(site, {})[1]
                 self.assertTrue(any("rea-social-card.png" in e for e in errors))
+
+    def test_sitemap_and_verifier_use_active_head_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            guide = site / "guide.html"
+            draft = site / "draft.html"
+            template_draft = site / "template-draft.html"
+            path_data = {
+                guide: '<template><template><title>Sample</title></template>'
+                       '<meta name="robots" content="noindex"><link rel="canonical" href="/sample">'
+                       '</template><title>Guide &amp; Help</title>'
+                       '<link rel="canonical" href="https://rea.tools/guide.html">',
+                draft: '<title>Using <br/> <MARK>HTML</MARK> <template> &amp; examples</title>'
+                       '<meta name="robots" content="noindex">',
+                template_draft: '<template><textarea><template> &amp; text</textarea>'
+                                '<iframe><template></iframe></template>'
+                                '<title>Template draft</title><meta name="robots" content="noindex">',
+            }
+            pages = {}
+            for path, head in path_data.items():
+                source = f'<html lang="en"><head>{head}</head><body><h1>Page</h1></body></html>'
+                path.write_text(source)
+                parser = VERIFY.HtmlReferences()
+                parser.feed(source)
+                pages[path] = parser
+            self.assertEqual(pages[guide].titles, ["Guide & Help"])
+            self.assertEqual(pages[guide].canonicals, ["https://rea.tools/guide.html"])
+            self.assertEqual(pages[draft].titles, ["Using <br/> <MARK>HTML</MARK> <template> & examples"])
+            self.assertTrue(pages[draft].noindex)
+            self.assertTrue(pages[template_draft].noindex)
+            self.assertIn("<template> & text", pages[template_draft].text)
+
+            PREPARE.prepare_sitemap(site)
+            sitemap = ET.parse(site / "sitemap.xml")
+            urls = {node.text for node in sitemap.findall(".//{*}loc")}
+            indexable, errors = VERIFY.check_search_metadata(site, pages)
+            self.assertEqual(indexable, 1)
+            self.assertEqual(urls, {"https://rea.tools/guide.html"})
+            self.assertFalse(any("sitemap.xml:" in error for error in errors))
 
     def test_sitemap_tracks_added_moved_removed_and_nonindexable_pages(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -938,6 +1005,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(VERIFY.check_publisher(root), [])
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
+
+    def test_sync_rejects_nested_shared_regions_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            page = site / "guide.html"
+            source = ("    <!-- website:footer:start -->\n    <!-- website:header:start -->\n"
+                      "    <!-- website:header:end -->\nAuthored paragraph\n    <!-- website:footer:end -->")
+            page.write_text(source)
+            with patch.object(WEBSITE, "shared_blocks", return_value={"header": "H\n", "footer": "F\n"}):
+                with self.assertRaisesRegex(ValueError, "overlap"):
+                    WEBSITE.sync_pages(root)
+            self.assertEqual(page.read_text(), source)
 
     def test_sync_reads_language_inventory_once_and_refreshes_next_time(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1896,7 +1977,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 page = VERIFY.HtmlReferences()
                 page.feed(source)
                 self.assertFalse(page.translation_fallback)
-                self.assertFalse(page.noindex())
+                self.assertFalse(page.noindex)
                 pages[path] = page
             PREPARE.prepare_sitemap(site)
             self.assertEqual(VERIFY.check_search_metadata(site, pages), (2, []))
@@ -2072,7 +2153,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             fallback = VERIFY.HtmlReferences()
             fallback.feed((site / "zh-CN/faq/index.html").read_text())
             self.assertTrue(fallback.translation_fallback)
-            self.assertTrue(fallback.noindex())
+            self.assertTrue(fallback.noindex)
             self.assertEqual(fallback.lang, "en")
             self.assertNotIn("https://rea.tools/zh-CN/faq/", (site / "sitemap.xml").read_text())
             self.assertNotIn('hreflang="zh-CN"', (site / "faq/index.html").read_text())
@@ -2304,6 +2385,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
         output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
         self.assertEqual(output, source.replace("Read ", "Lire "))
 
+    def test_plain_translations_avoid_fragment_parses_but_inline_slots_are_checked(self):
+        source = "<p>Hello</p><p>Read <em>this</em></p>"
+        messages = {("page:demo", "Hello"): "A < B & C",
+                    ("page:demo", "Read {ph0}this{ph1}"): "Lire {ph0}ceci{ph1}"}
+        with patch.object(website_i18n, "Document", wraps=Document) as parse:
+            result = website_i18n.render_prose(source, "demo", messages)
+        self.assertEqual(result, "<p>A &lt; B &amp; C</p><p>Lire <em>ceci</em></p>")
+        self.assertEqual(parse.call_count, 2)
+        messages[("page:demo", "Read {ph0}this{ph1}")] = "Lire {ph1}ceci{ph0}"
+        with self.assertRaisesRegex(ValueError, "invalid translated markup"):
+            website_i18n.render_prose(source, "demo", messages)
+
     def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
         from website_i18n import render_prose
 
@@ -2426,7 +2519,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     if code != "en" and not parser.translation_fallback:
                         self.assertEqual(parser.direction, language["dir"])
                     if parser.translation_fallback:
-                        self.assertTrue(parser.noindex())
+                        self.assertTrue(parser.noindex)
                         self.assertNotIn(code, parser.alternates)
                     else:
                         self.assertEqual(parser.alternates[code], WEBSITE.page_url(site, path))

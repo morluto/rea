@@ -378,4 +378,49 @@ export default targetFailureReaders([
       },
     ],
   },
+  {
+    operation: "inspect_gpu_code_objects",
+    cases: [
+      {
+        name: "ccob-header-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          Buffer.concat([Buffer.from("CCOB"), Buffer.from([3, 0, 1, 0])]),
+        facts: {
+          format: "hip-bundle",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 32,
+        },
+        identity: false,
+      },
+      {
+        name: "clang-bundle-header-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from("__CLANG_OFFLOAD_BUNDLE__\0\0\0\0"),
+        facts: {
+          format: "hip-bundle",
+          offset: 0,
+          field: "header",
+          available_bytes: 28,
+          required_bytes: 32,
+        },
+        identity: false,
+      },
+      {
+        name: "cuda-fatbin-header-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from([0x50, 0xed, 0x55, 0xba, 1, 0, 16, 0]),
+        facts: {
+          format: "cuda-fatbin",
+          offset: 0,
+          field: "header",
+          available_bytes: 8,
+          required_bytes: 16,
+        },
+        identity: false,
+      },
+    ],
+  },
 ]);

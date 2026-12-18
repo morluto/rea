@@ -15,7 +15,29 @@ rea extract-artifact /absolute/assembly/App.g.resources --output-root /absolute/
 rea inspect-baml /absolute/views/views/mainwindow.baml --json
 ```
 
-The report contains:
+`inspect_baml` is an agent-budget operation. With `detail` omitted, the CLI
+and an MCP server that retains Evidence return the complete report inline
+when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger result returns a summary with the artifact identity, format,
+`class_name`, coverage and counts of assemblies, types, elements, bindings and
+resource references. On MCP, the complete report stays retained for
+`inspect_analysis_view` kind `evidence-json`, using
+`normalized_result.parent_evidence_id`. If the CLI retains a file in its local
+Evidence cache, use `evidence_bundle.path` as the path for an `evidence-file`
+source. To save the full report to a path you choose, combine `--detail summary`
+with `--evidence_output`.
+
+`--detail complete` / `detail: "complete"` requests the full report inline
+even when it exceeds the budget. `detail: "summary"` retains the complete
+report and returns the summary without attempting inline delivery. Delivery
+detail does not change decoding, coverage or the per-call limits below.
+
+```sh
+rea inspect-baml /absolute/views/views/mainwindow.baml --detail complete --json
+```
+
+The complete report contains:
 
 - the BAML version, the declared assemblies and types, XML namespaces and
   their CLR mappings;

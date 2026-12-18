@@ -3,7 +3,7 @@
 import argparse
 from datetime import date
 from functools import partial
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -243,11 +243,18 @@ def link_relations(attributes):
 
 
 class HeadTitleParser(HTMLParser):
-    """Track head scope and collect title text for authored pages."""
+    """Track active head scope and collect title text for authored pages."""
+
+    TEXT_WITH_ENTITIES = ("title", "textarea")
+    CDATA_CONTENT_ELEMENTS = (
+        *HTMLParser.CDATA_CONTENT_ELEMENTS, *TEXT_WITH_ENTITIES,
+        "xmp", "iframe", "noembed", "noframes",
+    )
 
     def __init__(self):
         super().__init__()
         self.in_head = False
+        self.template_depth = 0
         self.in_title = False
         self.titles = []
         self.head_end_position = None
@@ -255,13 +262,26 @@ class HeadTitleParser(HTMLParser):
         self.html_end_position = None
 
     def handle_starttag(self, tag, attrs):
+        if tag == "template":
+            self.template_depth += 1
+        if self.template_depth:
+            return
         if tag == "head":
             self.in_head = True
         if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
+        if self.in_head:
+            self.handle_head_tag(tag, attrs)
+
+    def handle_head_tag(self, tag, attrs):
+        pass
 
     def handle_endtag(self, tag):
+        if self.template_depth:
+            if tag == "template":
+                self.template_depth -= 1
+            return
         if tag == "body" and self.body_end_position is None:
             self.body_end_position = self.getpos()
         if tag == "html" and self.html_end_position is None:
@@ -274,8 +294,14 @@ class HeadTitleParser(HTMLParser):
             self.in_title = False
 
     def handle_data(self, data):
+        if self.cdata_elem in self.TEXT_WITH_ENTITIES:
+            data = unescape(data)
         if self.in_title:
             self.titles[-1] += data
+        self.handle_page_text(data)
+
+    def handle_page_text(self, data):
+        pass
 
     def head_end_offset(self, source):
         """Locate the first explicit head end tag in the same source."""
@@ -312,23 +338,27 @@ class PageMetadata(HeadTitleParser):
 
     def __init__(self):
         super().__init__()
-        self.descriptions = []
+        self.meta = {}
+        self.properties = {}
         self.noindex = False
 
-    def handle_starttag(self, tag, attrs):
-        super().handle_starttag(tag, attrs)
-        if not self.in_head:
+    @property
+    def descriptions(self):
+        return self.meta.get("description", [])
+
+    def handle_head_tag(self, tag, attrs):
+        if tag != "meta":
             return
-        if tag == "meta":
-            attributes = dict(attrs)
-            name, _ = head_meta_keys(attributes)
-            content = attributes.get("content") or ""
-            if name == "description":
-                self.descriptions.append(content)
-            if name in ("robots", "googlebot"):
-                self.noindex |= bool(
-                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
-                )
+        attributes = dict(attrs)
+        name, property_key = head_meta_keys(attributes)
+        content = attributes.get("content") or ""
+        for key, collection in ((name, self.meta), (property_key, self.properties)):
+            if key:
+                collection.setdefault(key, []).append(content)
+        if name in ("robots", "googlebot"):
+            self.noindex |= bool(
+                set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
+            )
 
 
 def page_route(site, path):
@@ -405,6 +435,7 @@ def sync_pages(root, check=False):
         blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
+        regions = []
         for name, block in blocks.items():
             start = f"    <!-- website:{name}:start -->\n"
             end = f"    <!-- website:{name}:end -->"
@@ -414,7 +445,13 @@ def sync_pages(root, check=False):
             _, found, after = remaining.partition(end)
             if not found:
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
-            source = before + start + block + end + after
+            regions.append((len(before) + len(start), len(original) - len(after) - len(end), block))
+        boundary = len(original)
+        for left, right, block in sorted(regions, reverse=True):
+            if right > boundary:
+                raise ValueError(f"{relative}: shared regions overlap")
+            source = source[:left] + block + source[right:]
+            boundary = left
         if source != original:
             changes.append((path, source))
     if check and changes:

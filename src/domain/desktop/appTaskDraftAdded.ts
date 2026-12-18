@@ -139,11 +139,8 @@ const copiesSibling = (
 ) =>
   attributes.length >= MIN_COPIED &&
   [ends.baseline, ends.final].some((view) =>
-    memberList(view, pointer).some(
-      (item) =>
-        item !== element &&
-        sameTag(item, element.name) &&
-        attributes.every(({ key, value }) => item.attributes[key] === value),
+    likeMembers(view, pointer, element.name, element).some((item) =>
+      attributes.every(({ key, value }) => item.attributes[key] === value),
     ),
   );
 
