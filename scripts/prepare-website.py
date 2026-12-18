@@ -115,7 +115,7 @@ def breadcrumb_list(source, url):
     trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
     if trail is None:
         return None
-    for hidden in trail.select('[hidden], [aria-hidden="true"], script, style'):
+    for hidden in trail.select('[hidden], [aria-hidden="true"], template, script, style'):
         if hidden.parent is not None:
             hidden.decompose()
     for line_break in trail.find_all("br"):
