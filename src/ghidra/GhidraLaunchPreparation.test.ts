@@ -120,7 +120,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     const preparation = new GhidraLaunchPreparation();
     let probeCalls = 0;
 
-    // Mutate application.properties while the probe is running: result returns, not cached.
     const first = await preparation.observeJava({
       platform: process.platform,
       installDir: fixture.installDir,
@@ -140,7 +139,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     expect(first.ok).toBe(true);
     expect(probeCalls).toBe(1);
 
-    // Next call must re-probe and then cache once stable.
     const second = await preparation.observeJava({
       platform: process.platform,
       installDir: fixture.installDir,
@@ -156,7 +154,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     expect(second.ok).toBe(true);
     expect(probeCalls).toBe(2);
 
-    // Mutating the returned observation object must not corrupt the cached copy.
     if (second.ok) {
       (second.value as { version: string }).version = "mutated";
     }
@@ -177,7 +174,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       `${SUPPORTED_GHIDRA_JAVA_MAJOR}.0.2`,
     );
 
-    // Editing <javaHome>/release invalidates the cached Java observation.
     await writeFile(
       fixture.releaseFile,
       `JAVA_VERSION="${SUPPORTED_GHIDRA_JAVA_MAJOR}.0.3"\nIMPLEMENTOR="updated"\n`,
@@ -197,7 +193,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     expect(fourth.ok).toBe(true);
     expect(probeCalls).toBe(3);
 
-    // clear() while a probe is in flight prevents stale population.
     preparation.clear();
     const fifth = await preparation.observeJava({
       platform: process.platform,
@@ -240,7 +235,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       });
       const preparation = new GhidraLaunchPreparation();
 
-      // Warm both caches.
       const warmedJava = await preparation.observeJava({
         platform: process.platform,
         installDir: fixture.installDir,
@@ -357,7 +351,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       .split("\n");
     expect(countAfterHit).toEqual(["-envvars", "-vmargs"]);
 
-    // Non-empty JDK_JAVA_OPTIONS bypasses the cache without leaking across sessions.
     await ghidraJavaLaunch({
       platform: process.platform,
       analyzeHeadlessPath: fixture.analyzeHeadless,
@@ -379,7 +372,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       "-vmargs",
     ]);
 
-    // Helper output containing session homeRoot is never cached.
     const leaky = await createFakeInstallAndJdk(root, "leaky", {
       echoHomeRoot: true,
     });
@@ -414,7 +406,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     expect(stderrCalls[1]).toContain("unique-home-b");
     expect(stderrCalls[1]).not.toContain("unique-home-a");
 
-    // Mid-flight launch.properties mutation prevents caching stale LaunchSupport output.
     const mutating = await createFakeInstallAndJdk(root, "mutating", {
       mutateDuringLaunch: join(
         root,
@@ -459,7 +450,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     const fixture = await createFakeInstallAndJdk(root, "bounds");
     const preparation = new GhidraLaunchPreparation();
 
-    // Failed Java probes, non-host platforms, and relative commands bypass caching.
     let failProbeCalls = 0;
     const failed = await preparation.observeJava({
       platform: process.platform,
@@ -503,7 +493,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
     }
     expect(bypassedCalls).toBe(4);
 
-    // Bounded capacity evicts the oldest entry after > 8 distinct keys.
     const bounded = new GhidraLaunchPreparation();
     let boundedCalls = 0;
     for (let index = 0; index < 10; index += 1) {
@@ -521,7 +510,6 @@ describe.skipIf(process.platform === "win32")("GhidraLaunchPreparation", () => {
       });
     }
     expect(boundedCalls).toBe(10);
-    // Entry 0 was evicted, so re-querying it runs probe again; entry 9 is still cached.
     await bounded.observeJava({
       platform: process.platform,
       installDir: fixture.installDir,

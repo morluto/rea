@@ -106,11 +106,6 @@ interface CachedLaunchSupportObservation {
   readonly observation: GhidraLaunchSupportObservation;
 }
 
-/**
- * Installation-scoped launch preparation owner shared by one GhidraProvider.
- * Reuses validated Java probe and LaunchSupport outputs across sessions while
- * re-checking realpath and stat stamps for every result-affecting file on disk.
- */
 export class GhidraLaunchPreparation {
   #generation = 0;
   readonly #javaObservations = new Map<string, CachedJavaObservation>();

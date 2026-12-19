@@ -528,7 +528,6 @@ describe.skipIf(process.platform === "win32")(
         "-vmargs",
       ]);
 
-      // Updating launch.properties invalidates both Java and LaunchSupport preparation.
       await writeFile(
         fixture.launchPropertiesPath,
         "ENV=GHIDRA_MAXMEM=4G\nVMARG=-Dfile.encoding=UTF8\nVMARG=-XX:+UseG1GC\n",
@@ -547,7 +546,6 @@ describe.skipIf(process.platform === "win32")(
         2,
       );
 
-      // Updating LaunchSupport.jar invalidates LaunchSupport without forcing a new Java probe.
       await writeFile(fixture.launchSupportJarPath, "jar-v2-updated");
       expect((await launchTarget(target)).ok).toBe(true);
       const afterJar = await readInvocations(logPath);
@@ -555,7 +553,6 @@ describe.skipIf(process.platform === "win32")(
       expect(afterJar.filter((i) => i.kind === "-envvars")).toHaveLength(3);
       expect(afterJar.filter((i) => i.kind === "-vmargs")).toHaveLength(3);
 
-      // Updating application.properties invalidates both Java and LaunchSupport.
       await writeFile(
         fixture.appPropertiesPath,
         `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.release.name=PUBLIC\napplication.java.min=${SUPPORTED_GHIDRA_JAVA_MAJOR}\n# refreshed\n`,
@@ -567,7 +564,6 @@ describe.skipIf(process.platform === "win32")(
         4,
       );
 
-      // Replacing bin/java invalidates both Java and LaunchSupport.
       await writeFile(
         fixture.javaCommand,
         createFakeJavaWrapper("v2-updated"),
@@ -580,7 +576,6 @@ describe.skipIf(process.platform === "win32")(
       expect(afterJava.filter((i) => i.kind === "probe")).toHaveLength(4);
       expect(afterJava.filter((i) => i.kind === "-envvars")).toHaveLength(5);
 
-      // Removing bin/javac invalidates the cached JDK observation and reports JRE-only unavailability.
       await unlink(fixture.javacCommand);
       const afterJavacRemoved = await provider.inspectAvailability();
       expect(afterJavacRemoved.status).toBe("unavailable");
@@ -604,13 +599,11 @@ describe.skipIf(process.platform === "win32")(
         root,
       });
 
-      // Transient Java probe failure must not be cached.
       await writeFile(failFile, "probe");
       expect((await provider.inspectAvailability()).status).toBe("unavailable");
       await rm(failFile);
       expect((await provider.inspectAvailability()).status).toBe("available");
 
-      // Transient LaunchSupport failure must not be cached.
       await writeFile(failFile, "-vmargs");
       expect((await launchTarget(target)).ok).toBe(false);
       await rm(failFile);
@@ -655,11 +648,9 @@ describe.skipIf(process.platform === "win32")(
       });
 
       expect((await argfileHarness.launchTarget(target)).ok).toBe(true);
-      // Modify the argfile to a forbidden platform override; the next launch must inspect it freshly and reject it.
       await writeFile(argfilePath, "-Dos.arch=tampered\n");
       expect((await argfileHarness.launchTarget(target)).ok).toBe(false);
 
-      // Symlinked installDir/javaHome caches across launches and invalidates when retargeted.
       const secondInstall = await createInstallationFixture(root, "second", {
         logPath,
         failFile,
@@ -692,7 +683,6 @@ describe.skipIf(process.platform === "win32")(
         (await readInvocations(logPath)).filter((i) => i.kind === "-envvars"),
       ).toHaveLength(beforeRetarget + 1);
 
-      // Clearing + chmod -x on javac re-probes cleanly too.
       await chmod(secondInstall.javacCommand, 0o644);
       expect((await symlinkHarness.provider.inspectAvailability()).status).toBe(
         "unavailable",

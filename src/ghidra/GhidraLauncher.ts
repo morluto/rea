@@ -268,7 +268,6 @@ export interface GhidraHeadlessLauncherOptions {
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   readonly javaLaunch?: typeof ghidraJavaLaunch;
-  /** Installation-scoped preparation owner shared across launches on one provider. */
   readonly launchPreparation?: GhidraLaunchPreparation;
 }
 
