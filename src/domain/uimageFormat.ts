@@ -195,11 +195,18 @@ const truncated = (
     availableBytes: header.length,
     requiredBytes,
   });
-export const hasUImageMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 &&
-  ((prefix[0]! << 24) | (prefix[1]! << 16) | (prefix[2]! << 8) | prefix[3]!) >>>
-    0 ===
-    UIMAGE_MAGIC;
+const UIMAGE_MAGIC_BYTES = Buffer.from(
+  UIMAGE_MAGIC.toString(16).padStart(8, "0"),
+  "hex",
+);
+
+export const hasUImageMagic = (prefix: Buffer): boolean => {
+  const observed = prefix.subarray(0, UIMAGE_MAGIC_BYTES.length);
+  return (
+    observed.length >= UIMAGE_MAGIC_BYTES.length - 1 &&
+    observed.equals(UIMAGE_MAGIC_BYTES.subarray(0, observed.length))
+  );
+};
 
 export const parseUImageHeaderFields = (
   header: Buffer,
