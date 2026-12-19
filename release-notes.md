@@ -2477,6 +2477,7 @@
 * **web:** raise the source map retry allowance above the example size ([#21333](https://github.com/morluto/rea/issues/21333)) ([b223ff4](https://github.com/morluto/rea/commit/b223ff45b2a9a74547b00996a2b2f72dc0e39cf2))
 * **web:** read the exported script directory from CLI Evidence ([#21418](https://github.com/morluto/rea/issues/21418)) ([103c7d9](https://github.com/morluto/rea/commit/103c7d95057325067b617f14465c268d07fbd581))
 * **website:** clarify macOS Node and Notes example requirements ([#19549](https://github.com/morluto/rea/issues/19549)) ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
+* **website:** clarify which shared regions preview startup rewrites ([#21674](https://github.com/morluto/rea/issues/21674)) ([674e342](https://github.com/morluto/rea/commit/674e342d1c4c6d81ec2bf076eedc16b6a38d6aed))
 * **website:** correct the primary navigation list ([#20894](https://github.com/morluto/rea/issues/20894)) ([971cea2](https://github.com/morluto/rea/commit/971cea22afb1de1769e319ea725979c214d68034))
 * **website:** explain REA host prerequisites ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
 * **website:** reflect populated website catalogs for ml, ur-Latn, ro and bg ([#20554](https://github.com/morluto/rea/issues/20554)) ([e9353d4](https://github.com/morluto/rea/commit/e9353d494bfe17c6fa5886281557a50c401bcc40))
