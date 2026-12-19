@@ -672,6 +672,23 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
             "index.html: missing local target: ./attribute.png",
         ])
 
+    def test_document_conditions_do_not_request_the_matching_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "theme.css").write_text(
+                '@document url("https://example.org/match") { .hero { background: url(missing.png) } }'
+                '@media screen { @-moz-document url(https://example.org/other) {'
+                '.hero { background: url(https://cdn.example.org/hero.png) } } }'
+            )
+            links = AUDIT.external_links(root).links
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(list(links), ["https://cdn.example.org/hero.png"])
+        self.assertEqual([e for e in errors if e.startswith("theme.css:")], [
+            "theme.css: missing local target: missing.png",
+        ])
+
     def test_css_image_string_sources_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
