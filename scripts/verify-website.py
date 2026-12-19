@@ -241,6 +241,8 @@ class HtmlReferences(PageMetadata):
         self.form_targets = []
         self.header_ids = set()
         self.header_targets = []
+        self.image_maps = set()
+        self.image_map_targets = []
         self.command_targets = []
         self.popover_targets = []
         self.popover_ids = set()
@@ -305,6 +307,10 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if tag == "map":
+                self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
+            if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
+                self.image_map_targets.append(attributes["usemap"])
             if tag == "th" and identifier:
                 self.header_ids.add(identifier)
             if tag in ("td", "th") and attributes.get("headers"):
@@ -666,6 +672,9 @@ def check_site(site):
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
             elif target not in page.header_ids:
                 errors.append(f"{label}: {tag}[headers] requires a header cell: {target}")
+        for target in page.image_map_targets:
+            if target[1:] not in page.image_maps:
+                errors.append(f"{label}: missing image map: {target}")
         for target in page.command_targets:
             if not target:
                 errors.append(f"{label}: empty commandfor")

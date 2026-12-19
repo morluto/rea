@@ -41,6 +41,25 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: td[headers] requires a header cell: cell",
         ])
 
+    def test_image_maps_resolve_to_live_maps_in_the_same_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img usemap="#named"><map name="named"></map>'
+                '<img usemap="#by-id"><map id="by-id"></map>'
+                '<img usemap="#ordinary"><div id="ordinary"></div>'
+                '<img usemap="#inert"><template><map name="inert"></map>'
+                '<img usemap="#ignored"></template><img usemap="#Named">'
+                '<div usemap="#ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "image map" in error], [
+            "index.html: missing image map: #ordinary",
+            "index.html: missing image map: #inert",
+            "index.html: missing image map: #Named",
+        ])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
