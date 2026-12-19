@@ -962,6 +962,7 @@
 * **website:** report example ZIP and source I/O failures alongside stale files ([#21034](https://github.com/morluto/rea/issues/21034)) ([0e9a0a2](https://github.com/morluto/rea/commit/0e9a0a2472333e8365e284eb59dd2c468d5c900c))
 * **website:** report missing download sources without aborting website verification ([#20942](https://github.com/morluto/rea/issues/20942)) ([94640e8](https://github.com/morluto/rea/commit/94640e8438ad1365d2f4b511e6ff4fc00ee8423c))
 * **website:** report missing links in SVG template content ([#21199](https://github.com/morluto/rea/issues/21199)) ([19a42f5](https://github.com/morluto/rea/commit/19a42f55e526f1f548a807f62f9475405a5e9f94))
+* **website:** report missing local stylesheet references ([#21307](https://github.com/morluto/rea/issues/21307)) ([eeadc53](https://github.com/morluto/rea/commit/eeadc532cb1d2aaaa7a30e02763446ceb11122cd))
 * **website:** report the page and field for incomplete sharing metadata ([#21059](https://github.com/morluto/rea/issues/21059)) ([fd7abe4](https://github.com/morluto/rea/commit/fd7abe4bf381b00983669be2d97c9b8d62ce6b79))
 * **website:** report unreadable HTML and robots files without stopping verification ([#21003](https://github.com/morluto/rea/issues/21003)) ([3ea4a2e](https://github.com/morluto/rea/commit/3ea4a2eef36e55476c324fb8861c2d760ba91f18))
 * **website:** require an uploaded asset before confirming a release download ([#21205](https://github.com/morluto/rea/issues/21205)) ([9f67eb4](https://github.com/morluto/rea/commit/9f67eb4e7f1ab4967f6c456d3c6b2c2de49a8706))
