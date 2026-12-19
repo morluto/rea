@@ -178,6 +178,7 @@ it.each(["getOptions!\n  (request).offset", "pages!\n  [index].offset"])(
 it("counts property reads asserted non-null before the default", () => {
   expectDefaultCount("const n = report.count! ?? 0;", 1);
   expectDefaultCount("const n = report?.count! ?? 0;", 1);
+  expectDefaultCount("const n = report?.count!! ?? 0;", 1);
   expectDefaultCount("side?.omitted_fields! ?? [];", 1);
   expectDefaultCount("const flag = result.complete! ?? false;", 1);
   expectDefaultCount("const n = report.count!\n  ?? 0;", 1);
