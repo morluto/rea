@@ -51,6 +51,39 @@ const cases = [
   ["does not suggest the current edition", ["en-US"], undefined],
 ];
 
+await test("the language picker closes when focus moves outside it", async (t) => {
+  const link = {};
+  const picker = {
+    open: true,
+    contains: (target) => target === link,
+    addEventListener() {},
+  };
+  const events = {};
+  globalThis.document = {
+    getElementById: () => null,
+    querySelector: () => picker,
+    querySelectorAll: () => [],
+    addEventListener(type, handler) {
+      events[type] = handler;
+    },
+  };
+  globalThis.localStorage = { getItem: () => "en" };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.localStorage;
+  });
+
+  await import("./public/assets/i18n.js?picker");
+  events.focusin?.({ target: link });
+  assert.equal(picker.open, true);
+  events.focusin?.({ target: {} });
+  assert.equal(picker.open, false);
+
+  picker.open = true;
+  events.click({ target: {} });
+  assert.equal(picker.open, false);
+});
+
 const fixtureElement = () => ({
   dataset: {},
   addEventListener(name, handler) {
