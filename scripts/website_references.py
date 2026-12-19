@@ -133,10 +133,11 @@ def refresh_target(tag, attrs):
     if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
         return None
     content = attrs.get("content") or ""
-    delay, separator, target = content.partition(";")
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
-    if not separator or not re.fullmatch(delay_pattern, delay):
+    prefix = re.match(delay_pattern + r"[;,]", content)
+    if not prefix:
         return None
+    target = content[prefix.end():]
     match = re.match(r"[ \t\n\f\r]*(?:url[ \t\n\f\r]*=[ \t\n\f\r]*)?", target, re.IGNORECASE)
     start = match.end()
     if start >= len(target):
@@ -149,7 +150,7 @@ def refresh_target(tag, attrs):
         start += 1
     if start == end:
         return None
-    offset = len(content) - len(target)
+    offset = prefix.end()
     return offset + start, offset + end, target[start:end]
 
 
@@ -160,25 +161,14 @@ def refresh_references(tag, attrs):
         yield target[2]
 
 
-def first_attributes(attrs):
-    seen = set()
-    unique = []
-    for name, value in attrs:
-        if name not in seen:
-            seen.add(name)
-            unique.append((name, value))
-    return unique
-
-
 class _ReferenceParser(HeadTitleParser):
     def __init__(self, *, include_css=False):
         super().__init__()
         self.references = []
         self.include_css = include_css
 
-    def handle_starttag(self, tag, attrs):
-        attrs = first_attributes(attrs)
-        super().handle_starttag(tag, attrs)
+    def handle_element_start(self, tag, attrs):
+        super().handle_element_start(tag, attrs)
         if not self.template_depth:
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value

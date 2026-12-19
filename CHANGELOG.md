@@ -14,6 +14,10 @@
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 
+- Keep the full CI test fallback for fixture paths shown only in comments and for dynamic relative import arguments. [#21513](https://github.com/morluto/rea/pull/21513). Thanks @2SinceJuly.
+
+- Trace static Vitest template arguments when selecting affected tests. [#21519](https://github.com/morluto/rea/pull/21519). Thanks @XiaoBinGan.
+
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
 
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
@@ -72,11 +76,15 @@
 
 - Preserve website titles and page metadata that appear after an early head closure, up to the start of the body. [#21428](https://github.com/morluto/rea/pull/21428). Thanks @XiaoBinGan.
 
+- Reject social preview PNGs whose pixels cannot be decoded, even when their checksums pass. [#21532](https://github.com/morluto/rea/pull/21532). Thanks @2SinceJuly.
+
 - Preserve translation markers and message scripts when an HTML page omits the opening head tag. [#21493](https://github.com/morluto/rea/pull/21493). Thanks @XiaoBinGan.
 
 - Pause showcase rotation while the page is hidden and resume from the same progress.
 
 - Keep the dinosaur demo playable while labels load or when they fail. [#21406](https://github.com/morluto/rea/pull/21406). Thanks @XiaoBinGan.
+
+- Keep middle and right pointer presses from triggering the dinosaur demo. [#21521](https://github.com/morluto/rea/pull/21521). Thanks @XiaoBinGan.
 
 - Keep browser shortcuts available while the dinosaur demo canvas has focus. [#21482](https://github.com/morluto/rea/pull/21482). Thanks @XiaoBinGan.
 
@@ -114,9 +122,13 @@
 
 - Keep website copy controls usable when translations fail to load. [#21413](https://github.com/morluto/rea/pull/21413). Thanks @2SinceJuly.
 
+- Keep heading-link copy feedback tied to the latest clipboard attempt. [#21530](https://github.com/morluto/rea/pull/21530). Thanks @XiaoBinGan.
+
 - Update the reading-page contents highlight when a section link is copied. [#21491](https://github.com/morluto/rea/pull/21491). Thanks @XiaoBinGan.
 
 - Preserve HTML validators and ranges when a requested Markdown sidecar is unavailable. [#21430](https://github.com/morluto/rea/pull/21430). Thanks @2SinceJuly.
+
+- Keep the multipart boundary when a Markdown sidecar returns multiple byte ranges. [#21534](https://github.com/morluto/rea/pull/21534). Thanks @2SinceJuly.
 
 - Keep the website page available when an optional Markdown asset lookup fails. [#21459](https://github.com/morluto/rea/pull/21459). Thanks @2SinceJuly.
 
@@ -129,6 +141,8 @@
 - Preserve literal link and image examples in website Markdown exports. [#21471](https://github.com/morluto/rea/pull/21471). Thanks @ShuaixinHuang.
 
 - Use the active main region when building guide Markdown and search results. [#21498](https://github.com/morluto/rea/pull/21498). Thanks @ShuaixinHuang.
+
+- Include image alternative text in guide search titles and section labels. [#21545](https://github.com/morluto/rea/pull/21545). Thanks @ShuaixinHuang.
 
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
@@ -195,6 +209,8 @@
 - Keep home navigation open and focus in place when using browser shortcuts. [#21408](https://github.com/morluto/rea/pull/21408). Thanks @XiaoBinGan.
 
 - Close the home navigation overlay when keyboard focus leaves it. [#21432](https://github.com/morluto/rea/pull/21432). Thanks @2SinceJuly.
+
+- Move keyboard focus to the home navigation summary when resizing closes the sidebar, and keep the page at its current scroll position. [#21547](https://github.com/morluto/rea/pull/21547). Thanks @2SinceJuly.
 
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 
@@ -398,11 +414,15 @@
 
 - Report the available and required byte counts when Android vbmeta headers or image bodies are truncated. [#21147](https://github.com/morluto/rea/pull/21147). Thanks @2SinceJuly.
 
+- Report cut KTX identifiers as truncated when every observed byte matches the version signature. [#21522](https://github.com/morluto/rea/pull/21522). Thanks @XiaoBinGan.
+
 - Report truncated devicetree headers and blobs with their available and required byte counts. [#20929](https://github.com/morluto/rea/pull/20929). Thanks @2SinceJuly.
 
 - Report available and required byte counts when a PE overlay section or its declared headers extend past the file. [#21173](https://github.com/morluto/rea/pull/21173). Thanks @2SinceJuly.
 
 - Report the available and required byte counts when Android sparse headers, chunk tables, or chunks are truncated. [#21134](https://github.com/morluto/rea/pull/21134). Thanks @2SinceJuly.
+
+- Report truncated PEF headers when every observed signature byte matches. [#21515](https://github.com/morluto/rea/pull/21515). Thanks @XiaoBinGan.
 
 - Report cut .NET CLI headers as truncated with their available and required bytes during inspection and extraction. [#21101](https://github.com/morluto/rea/pull/21101). Thanks @XiaoBinGan.
 
@@ -428,7 +448,11 @@
 
 - Verify that a GitHub release asset upload completed before confirming a website download link. [#21205](https://github.com/morluto/rea/pull/21205). Thanks @2SinceJuly.
 
+- Reject a contributor snapshot when GitHub commit-page metadata shows missing history. [#21514](https://github.com/morluto/rea/pull/21514). Thanks @ShuaixinHuang.
+
 - Verify main-branch GitHub raw download links against repository files during offline website checks. [#21233](https://github.com/morluto/rea/pull/21233). Thanks @XiaoBinGan.
+
+- Check raw download links on github.com against GitHub file metadata during external link audits. [#21539](https://github.com/morluto/rea/pull/21539). Thanks @2SinceJuly.
 
 - Include external links from standalone SVGs in website audits and report skipped SVG files. [#21472](https://github.com/morluto/rea/pull/21472). Thanks @ShuaixinHuang.
 
@@ -440,15 +464,25 @@
 
 - Preserve committed guide search text when Escape cancels input-method composition. [#21201](https://github.com/morluto/rea/pull/21201). Thanks @2SinceJuly.
 
+- Rebuild guide search results when the browser restores a query during history navigation. [#21520](https://github.com/morluto/rea/pull/21520). Thanks @2SinceJuly.
+
 - Keep hidden and template-contained breadcrumb trails out of published search metadata. [#21079](https://github.com/morluto/rea/pull/21079). Thanks @ShuaixinHuang.
+
+- Use the first occurrence of repeated HTML attributes when publishing search images and evaluating page indexing. [#21541](https://github.com/morluto/rea/pull/21541). Thanks @XiaoBinGan.
 
 - Resolve form submission targets for each translated website edition and include them in link checks. [#21469](https://github.com/morluto/rea/pull/21469). Thanks @ShuaixinHuang.
 
 - Preserve literal placeholder text inside code examples in website translations. [#20917](https://github.com/morluto/rea/pull/20917). Thanks @ShuaixinHuang.
 
+- Reject duplicate copyable section IDs before writing a guide or its Markdown export. [#21525](https://github.com/morluto/rea/pull/21525). Thanks @ShuaixinHuang.
+
 - Translate live website text and labels after HTML exits SVG or MathML content.
 
 - Preserve pipes in evidence tables in published Markdown and copied website sections. [#21204](https://github.com/morluto/rea/pull/21204). Thanks @2SinceJuly.
+
+- Keep leading greater-than signs literal in exported and copied Markdown prose. [#21527](https://github.com/morluto/rea/pull/21527). Thanks @2SinceJuly.
+
+- Preserve Windows paths in exported Markdown and copied guide sections. [#21551](https://github.com/morluto/rea/pull/21551). Thanks @ShuaixinHuang.
 
 - Verify website links with surrounding URL whitespace while preserving the authored links in diagnostics. [#21142](https://github.com/morluto/rea/pull/21142). Thanks @XiaoBinGan.
 
@@ -456,9 +490,13 @@
 
 - Verify local targets of legacy SVG `xlink:href` references in website HTML and Markdown. [#21221](https://github.com/morluto/rea/pull/21221). Thanks @XiaoBinGan.
 
+- Report a present but empty destination on website link elements. [#21536](https://github.com/morluto/rea/pull/21536). Thanks @XiaoBinGan.
+
 - Report missing same-document SVG use targets during website verification. [#21470](https://github.com/morluto/rea/pull/21470). Thanks @ShuaixinHuang.
 
 - Point unsupported OpusHead version errors to the version byte after the Ogg page header and segment table.
+
+- During website verification, report missing IDs referenced by accessible names and descriptions. [#21540](https://github.com/morluto/rea/pull/21540). Thanks @2SinceJuly.
 
 - Report Ogg files cut before a compatible Opus header as truncated using the measured file extent. [#21168](https://github.com/morluto/rea/pull/21168). Thanks @XiaoBinGan.
 
@@ -472,11 +510,17 @@
 
 - Publish translated website pages when authored HTML uses valid unquoted attributes. [#21061](https://github.com/morluto/rea/pull/21061). Thanks @XiaoBinGan.
 
+- Reject duplicate translation keys before refreshing any catalog, including obsolete entries. [#21524](https://github.com/morluto/rea/pull/21524). Thanks @ShuaixinHuang.
+
 - Publish sharing metadata on website pages with an implied HTML head, including pages where body text ends the head. [#21151](https://github.com/morluto/rea/pull/21151). Thanks @XiaoBinGan.
 
 - Publish sharing metadata and Markdown links on website pages whose head ends at the body start tag. [#21139](https://github.com/morluto/rea/pull/21139). Thanks @XiaoBinGan.
 
 - Keep authored HTML templates out of website translation requirements, including messages from scripts inside templates. [#21109](https://github.com/morluto/rea/pull/21109). Thanks @XiaoBinGan.
+
+- Find translated runtime labels in nested website asset scripts. [#21523](https://github.com/morluto/rea/pull/21523). Thanks @ShuaixinHuang.
+
+- Check translation completeness for JavaScript modules loaded by website pages. [#21552](https://github.com/morluto/rea/pull/21552). Thanks @ShuaixinHuang.
 
 - Preserve self-closing text tags and literal examples when building website translations. [#21194](https://github.com/morluto/rea/pull/21194). Thanks @XiaoBinGan.
 
@@ -489,6 +533,8 @@
 - Report iNES ROMs with recognized magic and an incomplete header as truncated. [#21466](https://github.com/morluto/rea/pull/21466). Thanks @XiaoBinGan.
 
 - Preserve Markdown link destinations and visible labels when link text contains brackets or backslashes. [#21070](https://github.com/morluto/rea/pull/21070). Thanks @ShuaixinHuang.
+
+- Preserve download and image destinations when website Markdown exports trim URL edge spaces. [#21518](https://github.com/morluto/rea/pull/21518). Thanks @ShuaixinHuang.
 
 - Report incomplete V8 code cache headers as truncated with their available and required byte counts. [#20968](https://github.com/morluto/rea/pull/20968). Thanks @2SinceJuly.
 

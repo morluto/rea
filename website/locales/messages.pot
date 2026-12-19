@@ -15367,43 +15367,43 @@ msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:241
-#: website/public/assets/dino-demo.js:246
+#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:242
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:221
+#: website/public/assets/dino-demo.js:222
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:224
+#: website/public/assets/dino-demo.js:225
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:235
+#: website/public/assets/dino-demo.js:236
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:236
+#: website/public/assets/dino-demo.js:237
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:282
+#: website/public/assets/dino-demo.js:283
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-game check "
 "when rounded to three decimals."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:285
+#: website/public/assets/dino-demo.js:286
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed rule and "
@@ -15482,23 +15482,23 @@ msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
 
-#: website/public/assets/page.js:76
+#: website/public/assets/page.js:77
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:88
+#: website/public/assets/page.js:91
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:89 website/public/assets/page.js:92
+#: website/public/assets/page.js:95 website/public/assets/page.js:99
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:109 website/public/assets/page.js:114
+#: website/public/assets/page.js:116 website/public/assets/page.js:121
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""

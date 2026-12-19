@@ -20,7 +20,6 @@ from website_i18n import is_language_code
 from website_references import (
     css_references,
     declaration_urls,
-    first_attributes,
     markdown_references,
     parse_markdown,
     reference_attributes,
@@ -233,13 +232,13 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.aria_targets = []
         self.empty_asset_attributes = []
         self.style_references = []
 
-    def handle_starttag(self, tag, attrs):
-        attrs = first_attributes(attrs)
+    def handle_element_start(self, tag, attrs):
         inside_template = self.template_depth > 0
-        super().handle_starttag(tag, attrs)
+        super().handle_element_start(tag, attrs)
         if inside_template:
             return
         attributes = dict(attrs)
@@ -254,6 +253,7 @@ class HtmlReferences(PageMetadata):
         )
         for attribute, applies in (
             ("src", uses_src),
+            ("href", tag == "link"),
             ("poster", tag == "video"),
             ("data", tag == "object"),
         ):
@@ -277,6 +277,10 @@ class HtmlReferences(PageMetadata):
             self.style_references.extend(declaration_urls(style))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
+        for attribute in ("aria-labelledby", "aria-describedby"):
+            if value := attributes.get(attribute):
+                for target in re.findall(r"[^ \t\n\r\f]+", value):
+                    self.aria_targets.append((attribute, target))
 
     def handle_head_tag(self, tag, attrs):
         super().handle_head_tag(tag, attrs)
@@ -470,6 +474,9 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
                 stream.seek(-len(PNG_END_CHUNK), SEEK_END)
                 if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
                     errors.append(f"Social preview PNG has an invalid end chunk: {preview}")
+                    continue
+                with Image.open(stream, formats=["PNG"]) as pixels:
+                    pixels.load()
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
             errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
@@ -548,6 +555,9 @@ def check_site(site):
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
+        for attribute, target in page.aria_targets:
+            if target not in page.ids:
+                errors.append(f"{label}: missing {attribute} target: {target}")
         for identifier in page.copy_targets:
             if not identifier:
                 errors.append(f"{label}: empty copy target")

@@ -282,6 +282,24 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         self.assertEqual(reports[0]["url"], value)
         self.assertEqual(reports[0]["status"], "ok")
 
+    def test_github_raw_routes_share_contents_checks(self):
+        sha = "a" * 40
+        for base in ("https://github.com/example/project/raw", "https://raw.githubusercontent.com/example/project"):
+            with self.subTest(base=base):
+                url = f"{base}/{sha}/sample%20file.txt"
+                for response, status in (
+                    ({"type": "file"}, "ok"),
+                    ([], "broken"),
+                    ({"type": "file", "submodule_git_url": "https://github.com/example/library"}, "broken"),
+                ):
+                    with patch.object(AUDIT, "github_api", return_value=response) as lookup:
+                        self.assertEqual(AUDIT.probe_url(url)["status"], status)
+                        lookup.assert_called_once_with(f"repos/example/project/contents/sample%20file.txt?ref={sha}")
+                with patch.object(AUDIT, "github_api") as lookup:
+                    self.assertEqual(AUDIT.probe_url(f"{base}/{sha}")["status"], "broken")
+                    self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
+                    lookup.assert_not_called()
+
     def test_github_blob_routes_require_a_file_target(self):
         sha = "a" * 40
         repo = "https://github.com/morluto/rea"
@@ -364,6 +382,26 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing-quoted.html",
             "index.html: missing local target: missing.html",
             "index.html: missing local target: missing notes.html",
+        ])
+
+    def test_comma_separated_refresh_preserves_punctuation_in_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content="0, url=missing;v=1.html">'
+                '<meta http-equiv="refresh" content="5 , release,notes.html">'
+                '<meta http-equiv="refresh" content="0; url=semi,colon.html">'
+                '<meta http-equiv="refresh" content="bad, url=ignored.html">',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html: missing local target:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: missing local target: missing;v=1.html",
+            "index.html: missing local target: release,notes.html",
+            "index.html: missing local target: semi,colon.html",
         ])
 
     def test_meta_refresh_targets_without_url_prefix_are_local_references(self):

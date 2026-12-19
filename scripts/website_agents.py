@@ -14,6 +14,7 @@ from markdownify import MarkdownConverter
 import yaml
 
 from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_route, page_url, write_download_member
+from website_references import URL_EDGE_SPACE
 
 
 def write_json(path, value):
@@ -31,10 +32,11 @@ def escape_markdown_label(text):
 
 class ReadingMarkdown(MarkdownConverter):
     def escape(self, text, parent_tags):
-        if text and ("a" in parent_tags or "[" in text or "]" in text):
+        if text and ("\\" in text or "[" in text or "]" in text):
             text = escape_markdown_label(text)
         text = super().escape(text, parent_tags)
         text = escape_entity_prefixes(text)
+        text = re.sub(r"^([ \t]*)>", r"\1&gt;", text, flags=re.MULTILINE)
         return text.replace("<", "&lt;")
 
     def convert_th(self, el, text, parent_tags):
@@ -64,6 +66,8 @@ def section_payload(main, canonical):
     for section in main.select("section.article-section[id]"):
         if not section.find("h2", recursive=False):
             continue
+        if section["id"] in sections:
+            raise ValueError(f"Duplicate copyable section ID {section['id']!r} on {canonical}")
         source = canonical + "#" + quote(section["id"], safe="")
         sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
     if not sections:
@@ -139,9 +143,11 @@ def index_guide(site, path, soup, main, indexes):
         return ""
 
     def heading_text(node):
-        if node.select_one("br, [hidden]"):
+        if node.select_one("br, [hidden], img[alt]"):
             node = copy(node)
             remove_hidden_descendants(node)
+            for image in node.select("img[alt]"):
+                image.replace_with(image["alt"])
             for line_break in node.find_all("br"):
                 line_break.replace_with(" ")
         return " ".join(node.get_text().split())
@@ -199,7 +205,8 @@ def prepare_markdown(site):
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
-                    destination = urljoin(canonical, node[attribute]).replace(" ", "%20")
+                    reference = node[attribute].strip(URL_EDGE_SPACE)
+                    destination = urljoin(canonical, reference).replace(" ", "%20")
                     destination = escape_entity_prefixes(destination)
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
             if node.name in {"a", "img"} and node.get("title"):
@@ -207,7 +214,6 @@ def prepare_markdown(site):
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
-        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]
@@ -226,6 +232,7 @@ def prepare_markdown(site):
             source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
+        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():

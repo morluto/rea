@@ -172,7 +172,11 @@ def collect_contributors():
     for number, page in enumerate(pages, 1):
         if page.get("errors"):
             raise ValueError(f"Incomplete GitHub contributor attribution: GraphQL errors on page {number}")
-        for commit in page["data"]["repository"]["object"]["history"]["nodes"]:
+        history = page["data"]["repository"]["object"]["history"]
+        expect_more = number < len(pages)
+        if history.get("pageInfo", {}).get("hasNextPage") is not expect_more:
+            raise ValueError(f"Incomplete GitHub commit history: inconsistent pagination on page {number}")
+        for commit in history["nodes"]:
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
@@ -305,6 +309,16 @@ class ElementContext:
         return tag == "template"
 
 
+def first_attributes(attrs):
+    seen = set()
+    unique = []
+    for name, value in attrs:
+        if name not in seen:
+            seen.add(name)
+            unique.append((name, value))
+    return unique
+
+
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
@@ -337,6 +351,9 @@ class HeadTitleParser(HTMLParser):
         return namespace
 
     def handle_starttag(self, tag, attrs):
+        self.handle_element_start(tag, first_attributes(attrs))
+
+    def handle_element_start(self, tag, attrs):
         if self._templates:
             self._start_template_content(tag, attrs, self_closing=False)
             return
@@ -362,6 +379,7 @@ class HeadTitleParser(HTMLParser):
             self.handle_head_tag(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
+        attrs = first_attributes(attrs)
         if self._templates:
             namespace = self._start_template_content(tag, attrs, self_closing=True)
             if namespace == "html" and tag in self.CDATA_CONTENT_ELEMENTS:
@@ -370,15 +388,14 @@ class HeadTitleParser(HTMLParser):
             (tag == "template" or tag in self.CDATA_CONTENT_ELEMENTS)
             and self._elements.namespace_for(tag, attrs) == "html"
         ):
-            self.handle_starttag(tag, attrs)
+            self.handle_element_start(tag, attrs)
             if tag != "template":
                 self.set_cdata_mode(tag)
         else:
             namespace = self._elements.namespace_for(tag, attrs)
-            if namespace == "html" and tag not in self._elements.HTML_VOID_ELEMENTS:
-                self.handle_starttag(tag, attrs)
-            else:
-                super().handle_startendtag(tag, attrs)
+            self.handle_element_start(tag, attrs)
+            if namespace != "html" or tag in self._elements.HTML_VOID_ELEMENTS:
+                self.handle_endtag(tag)
 
     def set_cdata_mode(self, elem, *args, **kwargs):
         """Enter text mode only for HTML elements, not foreign SVG or MathML names."""

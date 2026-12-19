@@ -76,3 +76,71 @@ await test("copying a section link updates the current contents entry", async (t
   );
   assert.equal(await page.evaluate(() => window.location.hash), "#second");
 });
+
+await test("a late clipboard result does not replace the latest section link status", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/" && url.origin === origin)
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/page.js" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.goto(`${origin}/`);
+  await page.locator(".anchor-btn").first().waitFor();
+  const writes = await page.evaluate(() => {
+    window.pendingWrites = [];
+    navigator.clipboard.writeText = (text) =>
+      new Promise((resolve, reject) => {
+        window.pendingWrites.push({ text, resolve, reject });
+      });
+    document.querySelector("#first .anchor-btn").click();
+    document.querySelector("#second .anchor-btn").click();
+    return window.pendingWrites.map(({ text }) => text);
+  });
+  assert.deepEqual(writes, [
+    "https://rea.tools/#first",
+    "https://rea.tools/#second",
+  ]);
+
+  await page.evaluate(() => window.pendingWrites[1].resolve());
+  await page.waitForFunction(
+    () => document.querySelector(".toast").textContent === "Link copied",
+  );
+  await page.evaluate(() =>
+    window.pendingWrites[0].reject(new Error("late clipboard denial")),
+  );
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+
+  const toast = page.locator(".toast");
+  assert.equal(await toast.textContent(), "Link copied");
+  assert.equal(new URL(page.url()).hash, "#second");
+
+  await page.evaluate(() => {
+    document.querySelector("#first .anchor-btn").click();
+    document.querySelector("#second .anchor-btn").click();
+    window.pendingWrites[3].reject(new Error("latest clipboard denial"));
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".toast").textContent ===
+      "Link added to address bar",
+  );
+  await page.evaluate(() => window.pendingWrites[2].resolve());
+  assert.equal(await toast.textContent(), "Link added to address bar");
+  assert.equal(new URL(page.url()).hash, "#second");
+});

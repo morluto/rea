@@ -5,7 +5,7 @@ import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
-import { hasApplePefMagic } from "./apple/pef.js";
+import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
   hasDfuSePrefix,
   isDfuSeFile,
@@ -214,7 +214,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgMagic(prefix),
   ),
   when("apple-img4", hasImage4Prefix),
-  when("apple-pef", hasApplePefMagic),
+  ({ prefix, fileSize }) =>
+    hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
+      ? { state: "recognized", format: "apple-pef" }
+      : undefined,
   when("mql-program", hasMqlProgramMagic),
   when("romfs", hasRomfsMagic),
   ({ prefix }) => {
@@ -225,8 +228,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("dds", hasDdsHeader),
   when("glb", hasGlbHeader),
-  when("ktx", hasKtx1Identifier),
-  when("ktx2", hasKtx2Identifier),
+  ({ prefix, fileSize }) =>
+    hasKtx1Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasKtx2Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx2" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasOggOpusHeader(prefix, fileSize)
       ? { state: "recognized", format: "ogg-opus" }

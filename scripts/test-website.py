@@ -807,6 +807,24 @@ class WebsiteSearchChecks(unittest.TestCase):
                 errors = VERIFY.check_search_metadata(site, {})[1]
                 self.assertTrue(any("rea-social-card.png" in e for e in errors))
 
+    def test_social_preview_requires_decodable_pixels_even_with_valid_checksums(self):
+        from struct import pack
+        from PIL import Image, PngImagePlugin
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            card = site / "assets/rea-social-card.png"
+            card.parent.mkdir()
+            with card.open("wb") as stream:
+                stream.write(b"\x89PNG\r\n\x1a\n")
+                PngImagePlugin.putchunk(stream, b"IHDR", pack(">IIBBBBB", 1200, 630, 8, 2, 0, 0, 0))
+                PngImagePlugin.putchunk(stream, b"IDAT", b"invalid compressed pixels")
+                PngImagePlugin.putchunk(stream, b"IEND")
+            with Image.open(card) as image:
+                image.verify()
+            errors = VERIFY.check_search_metadata(site, {})[1]
+            self.assertTrue(any("Social preview PNG is invalid: assets/rea-social-card.png" in e for e in errors))
+
     def test_sitemap_and_verifier_use_active_head_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1115,11 +1133,12 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         primary = [{"sha": "first", "author": a}, {"sha": "second", "author": c}]
         commits = subprocess.CompletedProcess([], 0, stdout="\n".join(map(json.dumps, primary)))
 
-        def page(sha, authors):
+        def page(sha, authors, has_next):
             commit = {"oid": sha, "authors": {"totalCount": len(authors), "nodes": [{"user": p} for p in authors]}}
-            return {"data": {"repository": {"object": {"history": {"nodes": [commit]}}}}}
+            history = {"pageInfo": {"hasNextPage": has_next}, "nodes": [commit]}
+            return {"data": {"repository": {"object": {"history": history}}}}
 
-        pages = [page("first", [a, b]), page("second", [None, b])]
+        pages = [page("first", [a, b], True), page("second", [None, b], False)]
         with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, pages]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
             data = WEBSITE.collect_contributors()
@@ -1127,9 +1146,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual({p["id"]: p["commits"] for p in data["contributors"]}, {
             a["id"]: 1, b["id"]: 2, c["id"]: 1,
         })
-        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, pages[:1]]), \
+        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, [page("first", [a, b], False)]]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
-            with self.assertRaisesRegex(ValueError, "Incomplete GitHub commit history"):
+            with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
 
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
@@ -1157,12 +1176,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(grid.read_bytes(), b"old grid")
             self.assertEqual(set(snapshot.parent.iterdir()), {snapshot, grid})
 
+    def test_matching_truncated_histories_cannot_replace_contributor_snapshot(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        commit = json.dumps({"sha": sha, "author": author})
+        authors = {"totalCount": 1, "nodes": [{"user": author}]}
+        history = {"pageInfo": {"hasNextPage": True, "endCursor": "more"},
+                   "nodes": [{"oid": sha, "authors": authors}]}
+        page = {"data": {"repository": {"object": {"history": history}}}}
+        with (
+            patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": sha}}, [page]]),
+            patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+            self.assertRaisesRegex(ValueError, "Incomplete GitHub commit history"),
+        ):
+            WEBSITE.collect_contributors()
+
     def test_partial_graphql_errors_cannot_silently_drop_coauthors(self):
         sha = "a" * 40
         author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
                   "avatar_url": "https://avatars.githubusercontent.com/u/1"}
         authors = {"totalCount": 2, "nodes": [{"user": author}, {"user": None}]}
-        history = {"nodes": [{"oid": sha, "authors": authors}]}
+        history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": authors}]}
         page = {"data": {"repository": {"object": {"history": history}}}}
         commit = json.dumps({"sha": sha, "author": author})
         with (
@@ -1187,7 +1222,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         sha = "a" * 40
         person = {"id": 1, "login": "author", "type": "User", "html_url": "https://github.com/author",
                   "avatar_url": "https://avatars.githubusercontent.com/u/1?label=雪"}
-        history = {"nodes": [{"oid": sha, "authors": {"totalCount": 1, "nodes": [{"user": person}]}}]}
+        history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": {"totalCount": 1, "nodes": [{"user": person}]}}]}
         responses = iter([{"object": {"sha": sha}}, {"sha": sha, "author": person},
                           [{"data": {"repository": {"object": {"history": history}}}}]])
         run = subprocess.run
@@ -2575,6 +2610,31 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         checked_catalog(root, {"code": "fr"}, template)
                     catalog.pop()
 
+    def test_duplicate_translations_block_extraction_before_any_write(self):
+        for obsolete in ((False, False), (False, True), (True, True)):
+            with self.subTest(obsolete=obsolete), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / "website/locales/fr/messages.po"
+                path.parent.mkdir(parents=True)
+                catalog = polib.POFile()
+                catalog.metadata = {"Language": "fr"}
+                for value, archived in zip(("Lire", "Consulter"), obsolete, strict=True):
+                    catalog.append(polib.POEntry(
+                        msgctxt="page", msgid="Read", msgstr=value, obsolete=archived,
+                    ))
+                catalog.save(path)
+                original = path.read_bytes()
+                template = polib.POFile()
+                template.append(polib.POEntry(msgctxt="page", msgid="Read"))
+                with (
+                    patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                    patch.object(website_i18n, "source_catalog", return_value=template),
+                    self.assertRaisesRegex(ValueError, "Duplicate message"),
+                ):
+                    extract_catalogs(root)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertFalse((root / "website/locales/messages.pot").exists())
+
     def test_extract_does_not_relabel_another_languages_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3441,6 +3501,39 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing languages.json"):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
+
+    def test_module_script_labels_follow_page_imports_and_catalog_locations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            module = site / "assets/player/controls.mjs"
+            module.parent.mkdir(parents=True)
+            module.write_text('export function label() { return t("Resume playback"); }')
+            module.with_suffix(".js").write_text('t("Legacy controls")')
+            page = site / "index.html"
+            page.write_text('<script type="module" src="assets/player/controls.mjs?v=1"></script>')
+            self.assertEqual(read_runtime(root, page), ["Resume playback"])
+            keys = required_messages(root, page, [])
+            self.assertIn(("runtime", "Resume playback"), keys)
+            self.assertNotIn(("runtime", "Legacy controls"), keys)
+            entry = website_i18n.source_catalog(root).find("Resume playback", msgctxt="runtime")
+            self.assertEqual(entry.occurrences, [("website/public/assets/player/controls.mjs", "1")])
+
+    def test_nested_runtime_scripts_keep_distinct_page_requirements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            for folder, label in (("player", "Pause"), ("editor", "Save")):
+                script = site / "assets" / folder / "controls.js"
+                script.parent.mkdir(parents=True)
+                script.write_text(f't("{label}")')
+            page = site / "index.html"
+            page.write_text('<script src="assets/player/controls.js?v=2"></script>')
+            self.assertEqual(read_runtime(root, page), ["Pause"])
+            keys = required_messages(root, page, [])
+            self.assertIn(("runtime", "Pause"), keys)
+            self.assertNotIn(("runtime", "Save"), keys)
+            self.assertIn("Save", read_runtime(root))
 
     def test_spaced_runtime_calls_are_extracted_and_validated(self):
         with tempfile.TemporaryDirectory() as directory:
