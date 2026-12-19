@@ -207,7 +207,7 @@ def html_references(source, *, include_css=False):
 
 def markdown_references(source):
     """Yield active link and image destinations in authored order."""
-    html = _ReferenceParser()
+    html = _ReferenceParser(include_css=True)
 
     def destinations(tokens):
         for token in tokens:
