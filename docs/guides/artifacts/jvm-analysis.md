@@ -41,6 +41,11 @@ export REA_VINEFLOWER_COMMAND=/absolute/path/to/vineflower
 rea inspect-jvm-decompiler --json
 ```
 
+To use the same launcher in your MCP client, run `npx rea-agents@latest setup`
+with `REA_VINEFLOWER_COMMAND` set. You can ask your agent to run it.
+Review the planned changes before approving them. Restart your client and
+call `inspect_jvm_decompiler` to check the saved path and version.
+
 ## Public operations
 
 | MCP tool                 | CLI command                                    | Result                                                                                              |
@@ -66,6 +71,10 @@ Equivalent MCP input:
   "class_prefix": "org/example/Feature"
 }
 ```
+
+For a large export, add `--detail summary --evidence_output /work/export-evidence.json` to a fresh CLI request. The summary includes the manifest path and hash, source and dependency counts, the selected prefix, and the lengths of captured diagnostics. The Evidence bundle keeps every source and dependency hash and the captured diagnostic text. Choose a new bundle path outside the export directory.
+
+In MCP, request `"detail": "summary"` with a session that retains Evidence. Read the full inventory with `inspect_analysis_view` using `normalized_result.parent_evidence_id` and the `evidence-json` view. Use `complete` when you need the entire report inline. An export writes files once. Read the retained result instead of repeating a request against an existing destination.
 
 - Inputs and dependencies are absolute paths to regular local files.
 - The output directory must be absolute and absent; its parent must already exist. Existing destinations are rejected without overwriting caller files.
@@ -111,8 +120,13 @@ byte limit. To raise it, start REA with a larger heap using
 
 REA retries failed cleanup before accepting more work from the provider.
 If publication succeeded, keep the source files and manifest even when
-cleanup reports an error. In MCP, use the Evidence reference from the error
-to recover the publication record from the session bundle.
+cleanup reports an error. Check `details.partial_observation` first. If the
+CLI cannot save a completed export during interruption or cleanup failure,
+it returns the full observation there, even when it exceeds the inline
+budget. Keep that record. Repeating the command with the same destination
+will fail because the directory already exists. In MCP, use the Evidence
+reference from the error to recover the publication record from the session
+bundle.
 
 See the [real provider checks](../../testing-lanes.md#jvm-source-export)
 for the tested workflows and host requirements.

@@ -18,9 +18,11 @@ import {
 } from "./toolEffects.js";
 import { appleAssetCatalogInputSchema } from "../domain/apple/appleAssetCatalog.js";
 import { dylibResolutionInputSchema } from "../domain/apple/dylibResolution.js";
+import { jvmMemberInputSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveInputSchema } from "../domain/apple/keyedArchive.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
+import { jarClassSelectionSchema } from "../domain/java/jarClassSelection.js";
 import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
 export const artifactInventoryInputSchema = z.strictObject({
   integrity_policy: artifactIntegrityPolicySchema,
@@ -62,6 +64,11 @@ export const artifactExtractionInputSchema = z.strictObject({
     .describe(
       "Exact regular-file or slice occurrence IDs from the current inventory. Omit to extract all regular entries exposed by the active reader. Directories, links, the root and members inside nested archives cannot be selected.",
     ),
+  jar_class: jarClassSelectionSchema
+    .exactOptional()
+    .describe(
+      "Select one effective class in a JAR by its internal_name and java_release. Provide jar_class or occurrence_ids.",
+    ),
   detail: analysisDetailSchema,
 });
 
@@ -75,6 +82,7 @@ const exampleInputSchema = z.record(z.string(), jsonValueSchema);
 const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   inspect_artifact: { detail: "summary" },
   extract_artifact: {},
+  inspect_jvm_members: { table: "methods", limit: 8 },
   decode_interface_builder: {},
   inspect_asset_catalog: { offset: 0, limit: 1000 },
   inspect_keyed_archive: { path: "Contents/Resources/Model.plist" },
@@ -134,9 +142,15 @@ export const ARTIFACT_TOOL_CONTRACTS = [
       launchesProcess: true,
       idempotent: false,
     }),
-    "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
+    "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files, or jar_class to select one effective class for an explicit Java release from a complete JAR inventory. Supply one selector. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
     artifactExtractionInputSchema,
     { evidenceParameters: "omit-detail" },
+  ),
+  artifact(
+    "inspect_jvm_members",
+    evidenceEffects,
+    "Read field or method declarations from the active standalone JVM class without loading it. Returns exact names, descriptors, raw flags, constant-pool indexes and original byte ranges in table order. Follow coverage.next_offset for more rows. Extract a selected JAR class first. Use Android tools for DEX.",
+    jvmMemberInputSchema,
   ),
   artifact(
     "decode_interface_builder",

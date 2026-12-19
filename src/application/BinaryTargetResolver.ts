@@ -121,7 +121,7 @@ import {
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
-import { readJvmClassIdentity } from "../domain/apple/jvmClassFile.js";
+import { readJvmClassIdentity } from "../domain/java/jvmClassFile.js";
 import type { JvmClassMetadata } from "../domain/formatMetadata/jvmClassMetadata.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";

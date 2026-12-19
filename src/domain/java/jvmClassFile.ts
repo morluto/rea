@@ -1,6 +1,8 @@
+import type { JvmMemberPage } from "./jvmMembers.js";
 import { BinaryReader, bufferView } from "../binaryContainer.js";
 import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
-import { decodeJvmModifiedUtf8 } from "../java/jvmModifiedUtf8.js";
+import { JVM_CLASS_FLAGS } from "./jvmAccessFlags.js";
+import { decodeJvmModifiedUtf8 } from "./jvmModifiedUtf8.js";
 
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
 
@@ -214,23 +216,52 @@ const readAttributes = (
 const readMembers = (
   cursor: ClassFileCursor,
   pool: ConstantPool,
+  page?: JvmMemberPage,
 ): number | null => {
   const count = cursor.u2();
   if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
-    if (cursor.u2() === null) return null;
+    const start = cursor.position;
+    const access = cursor.u2();
     const name = cursor.u2();
     const descriptor = cursor.u2();
     const attributes = cursor.u2();
     if (
+      access === null ||
+      name === null ||
+      descriptor === null ||
       !poolHasTag(pool, name, 1) ||
       !poolHasTag(pool, descriptor, 1) ||
       attributes === null ||
       !readAttributes(cursor, pool, attributes)
     )
       return null;
+    if (page?.wants(index))
+      page.add({
+        index,
+        byte_offset: start,
+        byte_length: cursor.position - start,
+        access_flags: access,
+        name_index: name,
+        name: utf8Constant(cursor, pool, name),
+        descriptor_index: descriptor,
+        descriptor: utf8Constant(cursor, pool, descriptor),
+        attribute_count: attributes,
+      });
   }
   return count;
+};
+
+const utf8Constant = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  name: number,
+): string | null => {
+  const offset = pool.first[name] ?? null;
+  const length = pool.second[name] ?? null;
+  return offset === null || length === null
+    ? null
+    : decodeJvmModifiedUtf8(cursor.bytesAt(offset, length));
 };
 
 const className = (
@@ -239,16 +270,12 @@ const className = (
   reference: number,
 ): string | null => {
   const name = pool.first[reference] ?? null;
-  if (name === null) return null;
-  const offset = pool.first[name] ?? null;
-  const length = pool.second[name] ?? null;
-  return offset === null || length === null
-    ? null
-    : decodeJvmModifiedUtf8(cursor.bytesAt(offset, length));
+  return name === null ? null : utf8Constant(cursor, pool, name);
 };
 
 export const parseJvmClassMetadata = (
   bytes: Uint8Array,
+  page?: JvmMemberPage,
 ): JvmClassMetadata | null => {
   const cursor = new ClassFileCursor(bytes);
   const version = readClassVersion(cursor);
@@ -274,9 +301,17 @@ export const parseJvmClassMetadata = (
   for (let index = 0; index < interfaces; index += 1) {
     if (!poolHasTag(pool, cursor.u2(), 7)) return null;
   }
-  const fields = readMembers(cursor, pool);
+  const fields = readMembers(
+    cursor,
+    pool,
+    page?.table === "fields" ? page : undefined,
+  );
   if (fields === null) return null;
-  const methods = readMembers(cursor, pool);
+  const methods = readMembers(
+    cursor,
+    pool,
+    page?.table === "methods" ? page : undefined,
+  );
   if (methods === null) return null;
   const attributes = cursor.u2();
   if (
@@ -288,9 +323,15 @@ export const parseJvmClassMetadata = (
   return {
     kind: "jvm-class",
     internal_name: className(cursor, pool, thisClass),
+    this_class_index: thisClass,
+    super_class_index: superClass,
+    super_internal_name: className(cursor, pool, superClass),
     major_version: version.major,
     minor_version: version.minor,
     access_flags: accessFlags,
+    access_flag_names: JVM_CLASS_FLAGS.filter(
+      ([bit]) => (accessFlags & bit) !== 0,
+    ).map(([, name]) => name),
     constant_pool_slots: poolCount - 1,
     interface_count: interfaces,
     field_count: fields,

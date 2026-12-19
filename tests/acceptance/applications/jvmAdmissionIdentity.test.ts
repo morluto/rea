@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readFile, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
@@ -9,7 +9,7 @@ import {
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
-import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/apple/jvmClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/java/jvmClassFile.js";
 import {
   javaClassFile,
   javaClassFileWithDeclarations,
@@ -17,6 +17,7 @@ import {
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
@@ -61,6 +62,12 @@ const inspectedInventory = (raw: unknown) => {
   const report = artifactInspectionResultSchema.parse(
     envelope.normalized_result,
   );
+  expect(report.next_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_jvm_members",
+      authority: "artifact-bytes",
+    }),
+  );
   const substep = report.substeps.find(
     ({ operation }) => operation === "inventory_artifact",
   );
@@ -70,6 +77,14 @@ const inspectedInventory = (raw: unknown) => {
 };
 
 const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
+
+const javacReleases = async (root: string) => {
+  const releases = (await readdir(root))
+    .filter((name) => /^[1-9][0-9]*$/u.test(name))
+    .map(Number);
+  expect(releases).toEqual(expect.arrayContaining([8, 11, 17, 21]));
+  return releases;
+};
 
 cliTest.skipIf(realFixtureRoot === undefined)(
   "matches javac and desktop, server and nested JDK class identities through CLI and MCP",
@@ -82,7 +97,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       "lang",
       "String.class",
     );
-    const compiled = [8, 11, 17, 21].map((release) => ({
+    const compiled = (await javacReleases(realFixtureRoot!)).map((release) => ({
       path: join(realFixtureRoot!, String(release), "fixtures", "Probe.class"),
       major: release + 44,
     }));
@@ -161,6 +176,10 @@ cliTest(
       expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
         kind: "jvm-class",
         internal_name: "Hello",
+        this_class_index: 1,
+        super_class_index: 3,
+        super_internal_name: "java/lang/Object",
+        access_flag_names: ["public", "super"],
         major_version: major,
         minor_version: minor,
         access_flags: 0x21,
@@ -193,7 +212,7 @@ cliTest(
     const original = javaClassFile(9000, true);
     await writeFile(path, original);
     const { call } = await connectLocalToolsMcp();
-    expect((await call("open_binary", { path })).isError).toBeFalsy();
+    await callOk(call, "open_binary", { path });
 
     const before = inspectedInventory(
       (await call("inspect_artifact", {})).structuredContent,
@@ -212,7 +231,7 @@ cliTest(
       details: { integrity_check: "admitted-identity" },
     });
 
-    expect((await call("open_binary", { path })).isError).toBeFalsy();
+    await callOk(call, "open_binary", { path });
     const after = inspectedInventory(
       (await call("inspect_artifact", {})).structuredContent,
     );
@@ -237,6 +256,7 @@ cliTest(
     expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
       kind: "jvm-class",
       access_flags: 0x0421,
+      access_flag_names: ["public", "super", "abstract"],
       constant_pool_slots: 17,
       interface_count: 1,
       field_count: 2,
@@ -247,5 +267,41 @@ cliTest(
     const mcp = await call("inspect_artifact", { path });
     expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
     expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
+  },
+);
+
+cliTest(
+  "distinguishes an absent JVM superclass from an unreadable superclass name",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-super-");
+    const object = javaClassFile();
+    object.writeUInt16BE(3, object.length - 12);
+    object.writeUInt16BE(0, object.length - 10);
+    const undecodable = javaClassFile();
+    const nameOffset = undecodable.indexOf("java/lang/Object");
+    expect(nameOffset).toBeGreaterThan(0);
+    undecodable[nameOffset] = 0;
+    const { call } = await connectLocalToolsMcp();
+    for (const { bytes, name, superIndex } of [
+      { bytes: object, name: "java/lang/Object", superIndex: 0 },
+      { bytes: undecodable, name: "Hello", superIndex: 3 },
+    ]) {
+      const path = join(root, String(superIndex) + ".class");
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const inventory = inspectedInventory(result.json);
+      expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
+        kind: "jvm-class",
+        internal_name: name,
+        super_class_index: superIndex,
+        super_internal_name: null,
+      });
+      const mcp = await call("inspect_artifact", { path });
+      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+      expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
+    }
   },
 );
