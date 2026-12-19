@@ -303,6 +303,55 @@ class WebsiteObjectReferenceChecks(unittest.TestCase):
         self.assertIn('<object data="../diagram.svg"></object>', output)
 
 
+class WebsiteDirectoryReferenceChecks(unittest.TestCase):
+    def test_stylesheet_urls_cannot_require_an_existing_file_to_be_a_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "logo.svg").touch()
+            (site / "site.css").write_text(
+                ".a{background:url(logo.svg?v=2)}.b{background:url(logo.svg/?v=2)}"
+                ".c{background:url(logo.svg/.)}.d{background:url(logo.svg/%2e)}"
+                ".e{background:url(logo.svg/child/..)}",
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: logo.svg/?v=2",
+                "site.css: missing local target: logo.svg/.",
+                "site.css: missing local target: logo.svg/%2e",
+                "site.css: missing local target: logo.svg/child/..",
+            ],
+        )
+
+    def test_markdown_paths_preserve_terminal_directory_segments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide", encoding="utf-8")
+            (root / "website/index.md").write_text(
+                "[Directory](../docs/) [File](../docs/guide.md#guide) "
+                "[Relative](../docs/guide.md/#guide) [Root](/docs/guide.md/) "
+                "[Dot](../docs/guide.md/.#guide) [Encoded](/docs/guide.md/%2e) "
+                "[Parent](/docs/guide.md/child/..) "
+                "[Blob](https://github.com/morluto/rea/blob/main/docs/guide.md/.) "
+                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.)",
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/index.md: missing repository directory: ../docs/guide.md/#guide",
+            "website/index.md: missing repository directory: /docs/guide.md/",
+            "website/index.md: missing repository directory: ../docs/guide.md/.#guide",
+            "website/index.md: missing repository directory: /docs/guide.md/%2e",
+            "website/index.md: missing repository directory: /docs/guide.md/child/..",
+            "website/index.md: missing repository file: https://github.com/morluto/rea/blob/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.",
+        ])
+
+
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -399,6 +448,42 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 4)
+
+    def test_svg_presentation_attributes_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:meta="urn:example:metadata">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<path fill="url(#local)" stroke="url(present.svg#stroke)"/>'
+                '<path fill="url(missing-paint.svg#paint)" '
+                'filter="url(&quot;missing-filter.svg#blur&quot;)"/>'
+                '<g clip-path="url(present.svg#clip)" mask="url(missing-mask.svg#shape)"/>'
+                '<rect marker-end="url(missing-marker.svg#arrow)" '
+                'data-fill="url(metadata.svg)" meta:fill="url(meta.svg)"/>'
+                '<text fill="not-a-url(missing-text.svg)">Guide</text>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-paint.svg#paint",
+                "diagram.svg: missing local target: missing-filter.svg#blur",
+                "diagram.svg: missing local target: missing-mask.svg#shape",
+                "diagram.svg: missing local target: missing-marker.svg#arrow",
+            ],
+        )
+        self.assertEqual(references, 7)
 
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:

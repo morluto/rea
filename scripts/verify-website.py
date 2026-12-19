@@ -103,7 +103,9 @@ def checked_references(references, label, errors, *, obsolete_hint=""):
         if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
             errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
             continue
-        yield reference, url
+        final_segment = unquote(url.path.rsplit("/", 1)[-1])
+        requires_directory = bool(url.path) and final_segment in ("", ".", "..")
+        yield reference, url, requires_directory
 
 
 def check_repository_links(root):
@@ -136,14 +138,14 @@ def check_repository_links(root):
         sources[path] = parser.references
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
-        for reference, url in checked_references(references, label, errors):
+        for reference, url, requires_directory in checked_references(references, label, errors):
             raw_prefix = RAW_REPOSITORY_ROUTES.get(url.hostname)
             if raw_prefix is not None and url.path.startswith(raw_prefix):
                 match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
                 if match:
                     file_path = unquote(match[1] or "")
                     target = resolve_target(root / file_path)
-                    if not file_path or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
+                    if not file_path or requires_directory or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
             repository_kind = None
@@ -162,9 +164,9 @@ def check_repository_links(root):
                 target = resolve_target(path.parent / unquote(url.path)) if url.path else path
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
-            elif repository_kind == "blob" and (repository_path.endswith("/") or not target.is_file()):
+            elif repository_kind == "blob" and (requires_directory or repository_path.endswith("/") or not target.is_file()):
                 errors.append(f"{label}: missing repository file: {reference}")
-            elif repository_kind == "tree" and not target.is_dir():
+            elif (repository_kind == "tree" or requires_directory) and not target.is_dir():
                 errors.append(f"{label}: missing repository directory: {reference}")
             elif target.suffix.lower() == ".md" and url.fragment and target.is_file():
                 identifiers = browser_fragment_ids(url.fragment)
@@ -449,7 +451,7 @@ def check_site(site):
 
     def check_local_references(path, label, raw_references, *, document_links=False, obsolete_hint=""):
         nonlocal references
-        for reference, url in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
+        for reference, url, requires_directory in checked_references(raw_references, label, errors, obsolete_hint=obsolete_hint):
             target = local_target(path, label, reference, url)
             if target is None:
                 continue
@@ -459,7 +461,7 @@ def check_site(site):
                 continue
             if document_links and target.is_dir():
                 target /= "index.html"
-            elif document_links and url.path.endswith("/"):
+            elif requires_directory:
                 errors.append(f"{label}: missing local target: {reference}")
                 continue
             if not target.is_file():

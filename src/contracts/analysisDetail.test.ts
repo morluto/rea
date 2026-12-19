@@ -189,6 +189,23 @@ it("describes get_call_graph's budgeted delivery and withheld-summary recovery",
   expect(description).toContain("native-observation");
 });
 
+it("describes procedure_references's budgeted delivery and withheld-summary recovery", () => {
+  const description = toolContract("procedure_references").description;
+  expect(description).toContain(
+    "Omitted detail returns complete Evidence inline when it fits the agent result budget",
+  );
+  expect(description).toContain(
+    "MCP session that retains Evidence and offers inspect_analysis_view",
+  );
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain(
+    "Other sessions return complete Evidence within the transport limit",
+  );
+  expect(description).toContain(
+    "detail complete requests full inline Evidence within that limit",
+  );
+});
+
 it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
   const description = toolContract("inspect_erlang_beam").description;
   expect(description).toContain(
