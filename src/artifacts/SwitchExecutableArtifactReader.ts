@@ -101,6 +101,27 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#expandedBytes = expandedBytes;
   }
 
+  #recordTruncatedEntry(
+    adapterKey: string,
+    detail: string,
+    fileSize: number,
+    site: {
+      readonly offset: number;
+      readonly field: SwitchExecutableEntryMetadata["role"];
+      readonly requiredBytes: number;
+    },
+  ): void {
+    const format = this.format;
+    const extent = {
+      ...site,
+      availableBytes: Math.max(0, fileSize - site.offset),
+    };
+    const truncated = truncatedArtifactFor(format, format.toUpperCase());
+    this.#refusals.set(adapterKey, () =>
+      unavailable(detail, truncated(detail, extent)),
+    );
+  }
+
   protected override contentRefusal(
     entry: SwitchEntry,
   ): ArtifactReaderFailure | undefined {
@@ -223,18 +244,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       if (segment.truncated) {
         const detail = `${segment.name} segment is truncated: it declares ${String(segment.fileSize)} stored bytes at offset ${String(segment.fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
-        const extent = {
+        this.#recordTruncatedEntry(adapterKey, detail, fileSize, {
           offset: segment.fileOffset,
           field: segment.name,
-          availableBytes: Math.max(0, fileSize - segment.fileOffset),
           requiredBytes: segment.fileSize,
-        };
-        this.#refusals.set(adapterKey, () =>
-          unavailable(
-            detail,
-            truncatedArtifactFor("nso", "NSO")(detail, extent),
-          ),
-        );
+        });
       } else {
         const loaded = await this.#loadNsoSegment(segment, read, signal);
         if (loaded.ok) {
@@ -402,18 +416,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         const detail = `${role} ${memoryOffset === null ? "asset" : "segment"} is truncated: it declares ${String(size)} bytes at offset ${String(fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
         limitations.push(detail);
-        const extent = {
+        this.#recordTruncatedEntry(adapterKey, detail, fileSize, {
           offset: fileOffset,
           field: role,
-          availableBytes: Math.max(0, fileSize - fileOffset),
           requiredBytes: size,
-        };
-        this.#refusals.set(adapterKey, () =>
-          unavailable(
-            detail,
-            truncatedArtifactFor("nro", "NRO")(detail, extent),
-          ),
-        );
+        });
       }
       entries.push({
         path,

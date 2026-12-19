@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Report truncated NSO segments with their file offset and available and required byte counts.
+- Report truncated NSO segments with their file offset and available and required byte counts. [#21392](https://github.com/morluto/rea/pull/21392). Thanks @XiaoBinGan.
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
