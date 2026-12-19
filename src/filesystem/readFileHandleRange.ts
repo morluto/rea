@@ -31,10 +31,14 @@ export const readFileHandleRange = async (
   let filled = 0;
   while (filled < length) {
     assertActive(filled);
+    const chunkLength = Math.min(
+      length - filled,
+      MAX_FILE_HANDLE_READ_CHUNK_BYTES,
+    );
     const { bytesRead } = await handle.read(
-      bytes,
-      filled,
-      Math.min(length - filled, MAX_FILE_HANDLE_READ_CHUNK_BYTES),
+      bytes.subarray(filled, filled + chunkLength),
+      0,
+      chunkLength,
       position + filled,
     );
     if (bytesRead === 0) break;
