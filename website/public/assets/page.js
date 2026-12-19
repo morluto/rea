@@ -67,6 +67,7 @@ function initializeSectionEnhancements(t) {
   const announce = createToast();
   const labelUpdates = [];
   const relabel = () => labelUpdates.forEach((update) => update());
+  let syncCurrent = () => {};
   headings.forEach(({ section, heading, text }) => {
     const button = createElement("button", "anchor-btn", { type: "button" });
     const updateLabel = () =>
@@ -81,6 +82,7 @@ function initializeSectionEnhancements(t) {
       const base = `${window.location.origin}${window.location.pathname}`;
       const url = `${base}${window.location.search}#${section.id}`;
       window.history.replaceState(null, "", `#${section.id}`);
+      syncCurrent();
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(
           () => announce(t("Link copied")),
@@ -135,6 +137,17 @@ function initializeSectionEnhancements(t) {
     link: links.get(section.id),
   }));
   let scheduled = false;
+  const visibleHashEntry = () => {
+    const selected = entries.find(
+      (entry) => entry.link.hash === window.location.hash,
+    );
+    const selectedTop = selected?.section.getBoundingClientRect().top;
+    return selectedTop !== undefined &&
+      selectedTop >= 0 &&
+      selectedTop < window.innerHeight
+      ? selected
+      : undefined;
+  };
   const updateCurrent = () => {
     scheduled = false;
     const offset = Math.max(88, Math.round(window.innerHeight * 0.2));
@@ -144,20 +157,14 @@ function initializeSectionEnhancements(t) {
         current = entry;
       }
     });
-    if (
+    const selected = visibleHashEntry();
+    if (selected !== undefined) {
+      current = selected;
+    } else if (
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
-      const selectedTop = selected?.section.getBoundingClientRect().top;
-      current =
-        selectedTop !== undefined &&
-        selectedTop >= 0 &&
-        selectedTop < window.innerHeight
-          ? selected
-          : entries[entries.length - 1];
+      current = entries[entries.length - 1];
     }
     entries.forEach(({ link }) => {
       if (link === current.link) link.setAttribute("aria-current", "true");
@@ -169,6 +176,7 @@ function initializeSectionEnhancements(t) {
     scheduled = true;
     window.requestAnimationFrame(updateCurrent);
   };
+  syncCurrent = scheduleUpdate;
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
