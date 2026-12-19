@@ -3011,6 +3011,7 @@
 * **javascript:** share the socket acquisition helper across four cases ([#17603](https://github.com/morluto/rea/issues/17603)) ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
 * **javascript:** verify reachable and unrelated returns when paths grow ([a6bc1e3](https://github.com/morluto/rea/commit/a6bc1e316a4b99ce5cf7b7f0c40664fb3d016918))
 * **java:** share the Maven metadata refusal across adapters ([#20617](https://github.com/morluto/rea/issues/20617)) ([50eea20](https://github.com/morluto/rea/commit/50eea205862555a05886d4c37fc1a95183433cda))
+* **jvm:** check how an explicit dependency changes inferred source ([#21799](https://github.com/morluto/rea/issues/21799)) ([1851974](https://github.com/morluto/rea/commit/1851974d69ca0c88d8bb0ef851bfdb49202e9936))
 * **jvm:** compare batched JAR lookups with the native JDK ([#20915](https://github.com/morluto/rea/issues/20915)) ([2020f2a](https://github.com/morluto/rea/commit/2020f2a0c47ce2cd5844ed2f870c567378c3a79b))
 * **jvm:** compare Java bridge and Kotlin getter source views on native hosts ([#21782](https://github.com/morluto/rea/issues/21782)) ([b98ef0c](https://github.com/morluto/rea/commit/b98ef0cd39d196629424fe0cf4c299a11f3ef94b))
 * **jvm:** compare nested archive selection with JDK lookups on six hosts ([#20826](https://github.com/morluto/rea/issues/20826)) ([f1c92e6](https://github.com/morluto/rea/commit/f1c92e6fdc208625fbdf92df171dac17f6b66b52))
