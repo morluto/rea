@@ -1768,6 +1768,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_must_resolve_to_the_current_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "zh-CN/guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            (site / "guide-search.json").write_text("[]")
+            (site / "zh-CN/guide-search.json").write_text("[]")
+            for href, valid in (("../../guide-search.json?v=1", True), ("../../../guide-search.json", False),
+                                ("missing.json", False), ("", False)):
+                with self.subTest(href=href):
+                    page.write_text(f'<html lang="zh-cn"><head><meta name="guide-search" content="{href}">'
+                                    '</head><body><main>Guide</main></body></html>')
+                    errors = VERIFY.check_site(site)[3]
+                    issues = [error for error in errors if "guide-search" in error]
+                    self.assertEqual(bool(issues), not valid, issues)
+            (site / "zh-CN/guide-search.json").unlink()
+            page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
+            self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
+
     def test_blank_video_posters_are_not_current_page_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
