@@ -82,8 +82,7 @@ import {
   hasDfuSePrefix,
 } from "../../domain/firmware/dfuse.js";
 import {
-  DOS_MZ_FIXED_HEADER_BYTES,
-  hasDosMzMagic,
+  dosMzFixedHeaderTruncation,
   observeMzWindowsHeader,
   type MzWindowsHeaderRecordEvidence,
 } from "../../domain/dosMz.js";
@@ -478,19 +477,15 @@ const classifyRootFormat = async (
   }
   if (nesContainerFormat(evidence.prefix) !== undefined)
     return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
-  if (
-    archiveBytes < DOS_MZ_FIXED_HEADER_BYTES &&
-    hasDosMzMagic(evidence.prefix)
-  )
+  const mzTruncation = dosMzFixedHeaderTruncation(
+    evidence.prefix,
+    archiveBytes,
+  );
+  if (mzTruncation !== undefined)
     throw truncatedArtifact(
       "dos-mz",
-      `DOS MZ fixed header requires ${String(DOS_MZ_FIXED_HEADER_BYTES)} bytes, but the file is ${String(archiveBytes)} bytes.`,
-      {
-        offset: 0,
-        field: "header",
-        availableBytes: archiveBytes,
-        requiredBytes: DOS_MZ_FIXED_HEADER_BYTES,
-      },
+      `DOS MZ fixed header requires ${String(mzTruncation.requiredBytes)} bytes, but the file is ${String(mzTruncation.availableBytes)} bytes.`,
+      mzTruncation,
     );
   const classificationPath = artifactNameForClassification(
     selectedPath ?? path,

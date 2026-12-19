@@ -1953,7 +1953,16 @@ describe("DOS binary target I/O", () => {
   it("reports an MZ file cut inside its fixed header as truncated in target resolution and inventory", async () => {
     const directory = await createTestTempDirectory("rea-dos-truncated-");
     const path = join(directory, "cut.exe");
-    await writeFile(path, Buffer.from("MZ"));
+    const bytes = Buffer.from("MZ");
+    await writeFile(path, bytes);
+    expect(parseExecutableHeader(bytes, "x64")).toEqual({
+      ok: false,
+      error: "truncated DOS MZ header: 2 bytes available, at least 28 required",
+    });
+    expect(parseExecutableHeader(bytes, "x64", 28)).toEqual({
+      ok: false,
+      error: "invalid or truncated DOS MZ header",
+    });
     await expect(parseBinaryTarget(path)).resolves.toMatchObject({
       ok: false,
       error: {
