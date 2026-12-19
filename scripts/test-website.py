@@ -2052,6 +2052,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing form association input[list]: missing",
             ])
 
+    def test_empty_explicit_control_targets_are_distinct_from_omission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<form><label>Implicit<input></label><input form=""><label for>Broken</label>'
+                '<input list=" "><template><input form=""></template></form>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "form association" in e], [
+                "index.html: empty form association input[form]",
+                "index.html: empty form association label[for]",
+                "index.html: empty form association input[list]",
+            ])
+
     def test_invalid_paths_do_not_hide_other_missing_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
