@@ -239,6 +239,7 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.textless_ids = {}
         self.aria_targets = []
         self.owned_ids = set()
         self.ownership_errors = []
@@ -315,6 +316,8 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
+                self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
             if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
@@ -720,6 +723,8 @@ def check_site(site):
                 errors.append(f"{label}: empty copy target")
             elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
+            elif identifier in page.textless_ids:
+                errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
             check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
