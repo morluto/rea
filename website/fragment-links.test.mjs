@@ -199,6 +199,51 @@ await test("modified home navigation clicks keep the menu and focus in place", a
   }
 });
 
+await test("home navigation follows decoded fragment targets", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  t.after(() => page.close());
+  await page.route("https://rea.tools/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<details data-home-nav open>
+      <summary><span data-home-nav-current>Entry</span></summary>
+      <a href="#entry">Entry</a>
+      <a href="#item%20one">Spaced entry</a></details>
+      <section id="entry" style="min-height: 600px"><h2>Entry</h2></section>
+      <section id="item one" style="min-height: 600px"><h2>Spaced</h2></section>
+      <script type="module" src="/assets/home.js"></script>`,
+    }),
+  );
+  await page.route("https://rea.tools/assets/home.js", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("public/assets/home.js", import.meta.url)),
+    }),
+  );
+  await page.goto("https://rea.tools/");
+  await page.waitForFunction(
+    () => document.querySelector('a[href="#entry"]').getAttribute("aria-current") === "location",
+  );
+  await page.evaluate(() => document.getElementById("item one").scrollIntoView());
+  await page.waitForFunction(
+    () => document.querySelector('[data-home-nav-current]').textContent === "Spaced entry",
+    null,
+    { timeout: 2000 },
+  );
+  assert.equal(
+    await page.locator('a[href="#item%20one"]').getAttribute("aria-current"),
+    "location",
+  );
+  assert.equal(
+    await page.locator('a[href="#entry"]').getAttribute("aria-current"),
+    null,
+  );
+});
+
+
 await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
