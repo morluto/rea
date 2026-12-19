@@ -1565,6 +1565,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 with self.subTest(message=message):
                     self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
+    def test_svg_use_checks_symbols_in_other_local_files_after_parsing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text("<main>Demo</main>")
+            (site / "a.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<use href="z.svg#missing"/><use href="z.svg?v=2#ok%2Did"/>'
+                '<use href="https://example.org/z.svg#other"/><use href="#local"/>'
+                '<g id="local"/></svg>')
+            (site / "z.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><symbol id="ok-id"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "SVG fragment" in e],
+                             ["a.svg: missing SVG fragment: z.svg#missing"])
+
     def test_unknown_xml_encodings_do_not_hide_other_artifact_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
