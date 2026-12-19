@@ -67,6 +67,7 @@ import { artifactFormatDescriptor } from "../artifactFormats.js";
 import { admitEsp8266ImageHeader } from "../../domain/firmware/espImage.js";
 import { espImageReaderFailure } from "../EspImageArtifactReader.js";
 import { BinaryReader, hasXarMagic } from "../../domain/binaryContainer.js";
+import { hasTruncatedXarMagicPrefix } from "../../domain/macosPkgFormat.js";
 import {
   classifyStableRootArtifactHandle,
   type HashResult,
@@ -500,7 +501,11 @@ const classifyRootFormat = async (
       admission: zipRootPackageFormat(lower),
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
-  if (lower.endsWith(".pkg") && hasXarMagic(evidence.prefix))
+  if (
+    lower.endsWith(".pkg") &&
+    (hasXarMagic(evidence.prefix) ||
+      hasTruncatedXarMagicPrefix(evidence.prefix, archiveBytes))
+  )
     return { admission: "pkg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   if (lower.endsWith(".dmg")) {
     const truncation = gptHeaderTruncation(evidence.prefix, archiveBytes);
