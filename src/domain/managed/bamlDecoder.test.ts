@@ -911,3 +911,94 @@ it("preserves StaticExtension converter members and nested TypeExtension ancesto
     },
   ]);
 });
+
+it("refuses nested Binding extensions whose expanded text exceeds max_text_bytes", () => {
+  const depth = 60;
+  const openNest = Buffer.concat(
+    Array.from({ length: depth }, () =>
+      Buffer.concat([
+        baml.complexStart(1),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ]),
+    ),
+  );
+  const closeNest = Buffer.concat(
+    Array.from({ length: depth }, () =>
+      Buffer.concat([baml.elementEnd(), baml.complexEnd()]),
+    ),
+  );
+  const nestedInBinding = bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "RelativeSource",
+    ),
+    baml.attributeInfo(
+      1,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "AncestorType",
+    ),
+    baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+    baml.complexStart(knownProperty("TextBlock.Text")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.complexStart(0),
+    baml.elementStart(knownType("System.Windows.Data.RelativeSource")),
+    openNest,
+    closeNest,
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  const expanded = decode(nestedInBinding).bindings[0]?.relative_source ?? "";
+  expect(expanded.length).toBeGreaterThan(1000);
+  expect(
+    failure(nestedInBinding, {
+      max_text_bytes: Buffer.byteLength(expanded, "utf8"),
+    }),
+  ).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes" },
+  });
+});
+
+it("does not expand nested extensions outside a Binding against max_text_bytes", () => {
+  const depth = 250;
+  const nested = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Controls.ContentControl")),
+    ...Array.from({ length: depth }, () =>
+      Buffer.concat([
+        baml.complexStart(0),
+        baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ]),
+    ),
+    ...Array.from({ length: depth }, () =>
+      Buffer.concat([baml.elementEnd(), baml.complexEnd()]),
+    ),
+    baml.elementEnd(),
+  ]);
+  const document = bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "AncestorType",
+    ),
+    nested,
+  );
+  const decoded = decode(document);
+  expect(decoded.elements).toHaveLength(depth + 1);
+  expect(decoded.bindings).toEqual([]);
+  const tightBudget =
+    Buffer.byteLength("System.Windows.Controls.ContentControl", "utf8") +
+    depth *
+      (Buffer.byteLength("System.Windows.Markup.TypeExtension", "utf8") +
+        Buffer.byteLength("RelativeSource.AncestorType", "utf8")) +
+    256;
+  expect(
+    decode(document, { max_text_bytes: tightBudget }).elements,
+  ).toHaveLength(depth + 1);
+});

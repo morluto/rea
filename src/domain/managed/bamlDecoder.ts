@@ -352,12 +352,13 @@ export const decodeBaml = (
   const bindingTargets: (string | null)[] = [];
   const bindingChildClauses = new Map<
     number,
-    { converter?: string; relative_source?: string }
+    { converter?: BamlElement | string; relative_source?: BamlElement | string }
   >();
   const extensionChildren = new Map<
     number,
-    { property: string; value: string }[]
+    { property: string; element: BamlElement }[]
   >();
+  let bindingDepth = 0;
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
@@ -444,6 +445,7 @@ export const decodeBaml = (
     );
     charge(element.type, element.property, element.key);
     elements.push(element);
+    if (element.type === typeName(-KNOWN.binding)) bindingDepth += 1;
     const frame: ElementFrame = {
       kind: "element",
       element,
@@ -460,22 +462,81 @@ export const decodeBaml = (
   const isExtensionElement = (element: BamlElement): boolean =>
     element.property === "Binding.RelativeSource" ||
     element.property === "Binding.Converter" ||
-    element.role === "key" ||
-    element.role === "static-resource" ||
     element.type === typeName(-KNOWN.relativeSource) ||
     isConverterExtension(element.type);
-  const extensionText = (element: BamlElement): string => {
-    const args = [
-      ...element.content,
-      ...element.properties.map(
-        ({ property, value }) => `${shortName(property)}=${value ?? "?"}`,
-      ),
-      ...(extensionChildren.get(element.index) ?? []).map(
-        ({ property, value }) => `${shortName(property)}=${value}`,
-      ),
-    ];
+  const extensionTag = (element: BamlElement): string => {
     const type = shortName(element.type).replace(/Extension$/u, "");
-    return `{${type === "Type" ? "x:Type" : type === "Static" ? "x:Static" : type}${args.length > 0 ? ` ${args.join(", ")}` : ""}}`;
+    return type === "Type" ? "x:Type" : type === "Static" ? "x:Static" : type;
+  };
+  const visitExtension = (
+    element: BamlElement,
+    emit: (piece: string) => void,
+  ): void => {
+    const stack: (BamlElement | string)[] = [element];
+    while (stack.length > 0) {
+      const item = stack.pop()!;
+      if (typeof item === "string") {
+        emit(item);
+        continue;
+      }
+      const children = extensionChildren.get(item.index) ?? [];
+      const hasArgs =
+        item.content.length > 0 ||
+        item.properties.length > 0 ||
+        children.length > 0;
+      stack.push("}");
+      let remaining =
+        item.content.length + item.properties.length + children.length;
+      const pushSep = (): void => {
+        remaining -= 1;
+        if (remaining > 0) stack.push(", ");
+      };
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const child = children[i]!;
+        stack.push(child.element, "=", shortName(child.property));
+        pushSep();
+      }
+      for (let i = item.properties.length - 1; i >= 0; i -= 1) {
+        const { property, value } = item.properties[i]!;
+        stack.push(value ?? "?", "=", shortName(property));
+        pushSep();
+      }
+      for (let i = item.content.length - 1; i >= 0; i -= 1) {
+        stack.push(item.content[i]!);
+        pushSep();
+      }
+      if (hasArgs) stack.push(" ");
+      stack.push(extensionTag(item), "{");
+    }
+  };
+  const extensionText = (element: BamlElement): string => {
+    const parts: string[] = [];
+    visitExtension(element, (piece) => {
+      parts.push(piece);
+    });
+    return parts.join("");
+  };
+  const chargeExtension = (element: BamlElement): void => {
+    visitExtension(element, (piece) => {
+      textBytes += Buffer.byteLength(piece, "utf8");
+      if (textBytes > limits.max_text_bytes)
+        throw decodeLimit(
+          BAML_FORMAT,
+          `The report needs more than max_text_bytes=${String(limits.max_text_bytes)} bytes of text`,
+          { name: "max_text_bytes", maximum: limits.max_text_bytes },
+        );
+    });
+  };
+  const resolveChildClause = (
+    value: BamlElement | string | undefined,
+  ): string | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value === "string") {
+      charge(value);
+      return value;
+    }
+    chargeExtension(value);
+    return extensionText(value);
   };
   const closeElement = (): void => {
     const top = frames.at(-1);
@@ -490,15 +551,13 @@ export const decodeBaml = (
     const { element } = frame;
     const parentElement = elementFrames.at(-1)?.element;
     if (
+      bindingDepth > 0 &&
       parentElement !== undefined &&
       element.property !== null &&
       isExtensionElement(parentElement)
     ) {
       const children = extensionChildren.get(parentElement.index) ?? [];
-      children.push({
-        property: element.property,
-        value: extensionText(element),
-      });
+      children.push({ property: element.property, element });
       extensionChildren.set(parentElement.index, children);
     }
     if (
@@ -509,10 +568,10 @@ export const decodeBaml = (
     ) {
       const clauses = bindingChildClauses.get(parentElement.index) ?? {};
       if (element.property === "Binding.RelativeSource")
-        clauses.relative_source = extensionText(element);
+        clauses.relative_source = element;
       else
         clauses.converter = isConverterExtension(element.type)
-          ? extensionText(element)
+          ? element
           : element.type;
       bindingChildClauses.set(parentElement.index, clauses);
     }
@@ -523,6 +582,7 @@ export const decodeBaml = (
       const entry = keySection()?.keys.at(-1);
       entry?.statics.push(element.content[0] ?? extensionText(element));
     } else if (element.type === typeName(-KNOWN.binding)) {
+      bindingDepth -= 1;
       const clause = (name: string): string | undefined => {
         const value = element.properties.find(
           ({ property }) => property === `Binding.${name}`,
@@ -533,11 +593,18 @@ export const decodeBaml = (
       const path = clause("Path") ?? element.content[0] ?? null;
       const elementName = clause("ElementName");
       const mode = clause("Mode");
-      const converter = clause("Converter") ?? childClauses?.converter;
+      const converterProp = clause("Converter");
+      const converter =
+        converterProp === undefined
+          ? resolveChildClause(childClauses?.converter)
+          : (charge(converterProp), converterProp);
+      const relativeSourceProp = clause("RelativeSource");
       const relativeSource =
-        clause("RelativeSource") ?? childClauses?.relative_source;
+        relativeSourceProp === undefined
+          ? resolveChildClause(childClauses?.relative_source)
+          : (charge(relativeSourceProp), relativeSourceProp);
       const target = bindingTargets[element.index] ?? null;
-      charge(path, target, elementName, mode, converter, relativeSource);
+      charge(path, target, elementName, mode);
       bindings.push({
         element: element.index,
         property: target,
@@ -550,6 +617,7 @@ export const decodeBaml = (
           ? {}
           : { relative_source: relativeSource }),
       });
+      if (bindingDepth === 0) extensionChildren.clear();
     } else if (
       element.type === typeName(-KNOWN.staticResource) ||
       element.type === typeName(-KNOWN.dynamicResource)
