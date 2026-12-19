@@ -979,6 +979,24 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
 
 
 class WebsiteRepositoryFragmentChecks(unittest.TestCase):
+    def test_repository_owner_and_name_ignore_case_without_folding_refs_or_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            repo = "https://github.com/Morluto/REA"
+            raw = "https://raw.githubusercontent.com/MORLUTO/Rea"
+            (root / "website/guide.md").write_text(
+                f"[File]({repo}/blob/main/Absent.md) [Folder]({repo}/tree/main/Absent) "
+                f"[Download]({repo}/raw/main/Absent.txt) [Raw]({raw}/refs/heads/main/Absent.txt) "
+                f"[Other ref]({repo}/blob/Main/Other.md) [Other project]({repo}der/blob/main/Other.md)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository target: {repo}/blob/main/Absent.md",
+                f"website/guide.md: missing repository target: {repo}/tree/main/Absent",
+                f"website/guide.md: missing repository file: {repo}/raw/main/Absent.txt",
+                f"website/guide.md: missing repository file: {raw}/refs/heads/main/Absent.txt",
+            ])
+
     def test_repository_links_accept_browser_top_and_text_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
