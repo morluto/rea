@@ -41,3 +41,32 @@ it("ignores classes on the shared owners and unrelated names", () => {
     localLimitErrorClassCount("class ProbeLimit extends ErrorBase {}"),
   ).toBe(0);
 });
+
+it("counts limit-named variables assigned an anonymous or named class expression", () => {
+  expect(
+    localLimitErrorClassCount(
+      "const ProbeLimitFailure = class extends Error {};",
+    ),
+  ).toBe(1);
+  expect(
+    localLimitErrorClassCount(
+      "export const ProbeBudgetError = class Named<T> extends Error {};",
+    ),
+  ).toBe(1);
+  expect(
+    localLimitErrorClassCount(
+      "let ProbeExhausted = class extends BinaryResourceFailure {};",
+    ),
+  ).toBe(1);
+});
+
+it("does not double count a class expression whose own name also identifies it", () => {
+  expect(
+    localLimitErrorClassCount(
+      "const ProbeLimitFailure = class ProbeLimitFailure extends Error {};",
+    ),
+  ).toBe(1);
+  expect(
+    localLimitErrorClassCount("const ProbeFailure = class extends Error {};"),
+  ).toBe(0);
+});
