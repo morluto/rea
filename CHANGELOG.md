@@ -310,6 +310,8 @@
 
 - Report a recognized ESP flash partition table cut inside an entry as truncated, with its offset and byte counts. [#21410](https://github.com/morluto/rea/pull/21410). Thanks @XiaoBinGan.
 
+- Explain how to compare an ESP application's recorded build digest with a supplied ELF before using its symbols. [#21640](https://github.com/morluto/rea/pull/21640). Thanks @Entrpi.
+
 - Recognize Lua bytecode cut after its signature and report the missing version byte with its available and required byte counts. [#21107](https://github.com/morluto/rea/pull/21107). Thanks @XiaoBinGan.
 
 - Report fixed-width fields cut by the end of a Deno compile section with their section offset and available and required bytes. [#21186](https://github.com/morluto/rea/pull/21186). Thanks @XiaoBinGan.
