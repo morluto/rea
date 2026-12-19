@@ -1,16 +1,15 @@
 import { createHash } from "node:crypto";
 import { open, readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { expect } from "vitest";
-import {
-  artifactInventoryResultSchema,
-  artifactRootOccurrence,
-} from "../../../src/domain/artifactGraph.js";
-import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
+import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "../../../src/artifacts/ArtifactClassificationProbe.js";
+import { artifactRootOccurrence } from "../../../src/domain/artifactGraph.js";
+import { zipArchive } from "../../../src/domain/desktop/zipArchive.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { jvmMemberResultSchema } from "../../../src/domain/java/jvmMembers.js";
 
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/java/jvmClassFile.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import {
   javaClassFile,
   javaClassFileWithDeclarations,
@@ -20,6 +19,11 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { readArtifactInspection } from "../../support/cli/artifactInspection.js";
+import {
+  parseArtifactInspectionEvidence,
+  parseArtifactInventorySubstep,
+} from "../../support/parseArtifactInspectionEvidence.js";
 
 cliTest(
   "reports a FAT slice range error when the shared magic cannot identify a JVM class",
@@ -59,22 +63,14 @@ cliTest(
 );
 
 const inspectedInventory = (raw: unknown) => {
-  const envelope = parseEvidence(raw);
-  const report = artifactInspectionResultSchema.parse(
-    envelope.normalized_result,
-  );
+  const report = parseArtifactInspectionEvidence(raw);
   expect(report.next_probes).toContainEqual(
     expect.objectContaining({
       operation: "inspect_jvm_members",
       authority: "artifact-bytes",
     }),
   );
-  const substep = report.substeps.find(
-    ({ operation }) => operation === "inventory_artifact",
-  );
-  return artifactInventoryResultSchema.parse(
-    substep?.evidence.normalized_result,
-  );
+  return parseArtifactInventorySubstep(report);
 };
 
 const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
@@ -88,7 +84,7 @@ const javacReleases = async (root: string) => {
 };
 
 cliTest.skipIf(realFixtureRoot === undefined)(
-  "matches javac and desktop, server and nested JDK class identities through CLI and MCP",
+  "matches standalone and archived javac, desktop and server class identities through CLI and MCP",
   async ({ cli }) => {
     const { call } = await connectLocalToolsMcp();
     const runtimeClass = join(
@@ -120,10 +116,20 @@ cliTest.skipIf(realFixtureRoot === undefined)(
         major: 65,
       },
     ];
+    const members: { name: string; data: Buffer; sha256: string }[] = [];
     for (const { path, major } of samples) {
       const bytes = await readFile(path);
       expect(bytes.readUInt16BE(6)).toBe(major);
-      if (path === runtimeClass) expect(bytes.byteLength).toBeGreaterThan(8192);
+      if (path === runtimeClass)
+        expect(bytes.byteLength).toBeGreaterThan(
+          ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+        );
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      members.push({
+        name: relative(realFixtureRoot!, path).split(sep).join("/"),
+        data: bytes,
+        sha256,
+      });
       const result = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
@@ -131,7 +137,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       const inventory = inspectedInventory(result.json);
       expect(inventory.manifest).toMatchObject({
         root_format: "jvm-class",
-        root_sha256: createHash("sha256").update(bytes).digest("hex"),
+        root_sha256: sha256,
       });
       expect(inventory.nodes).toContainEqual(
         expect.objectContaining({
@@ -146,6 +152,36 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     }
+
+    const root = await createTestTempDirectory("rea-jdk-inventory-");
+    const path = join(root, "classes.jar");
+    const jar = zipArchive(members);
+    await writeFile(path, jar);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    const mcp = await callOk(call, "inspect_artifact", { path });
+    expect(
+      parseArtifactInventorySubstep(
+        parseArtifactInspectionEvidence(mcp.structuredContent),
+      ),
+    ).toEqual(graph);
+    for (const { name, sha256 } of members) {
+      const occurrence = artifactOccurrenceAt(graph, name);
+      expect(occurrence, name).toMatchObject({
+        artifact_format: "jvm-class",
+        hash_status: "verified",
+      });
+      expect(graph.nodes).toContainEqual(
+        expect.objectContaining({
+          artifact_id: occurrence.artifact_id,
+          format: "jvm-class",
+          sha256,
+          architecture: null,
+        }),
+      );
+    }
+    expect((await readFile(path)).equals(jar)).toBe(true);
   },
 );
 
