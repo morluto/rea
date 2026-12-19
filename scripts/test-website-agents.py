@@ -525,6 +525,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertIn(sample, [p.get_text() for p in rendered.find_all("p")])
                 self.assertEqual(rendered.select_one("pre code").get_text(), sample + "\n")
 
+    def test_literal_hash_lines_do_not_create_markdown_headings(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><p># Example comment</p><p>## Literal</p>'
+                            '<pre># Keep code</pre></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([h.text for h in rendered.select("h1,h2")], ["Guide"])
+                self.assertIn("# Example comment", [p.text for p in rendered.find_all("p")])
+                self.assertEqual(rendered.select_one("pre code").text, "# Keep code\n")
+
     def test_markdown_prose_keeps_literal_tags_and_entity_examples(self):
         from website_references import parse_markdown
 

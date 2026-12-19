@@ -37,6 +37,7 @@ class ReadingMarkdown(MarkdownConverter):
         text = super().escape(text, parent_tags)
         text = escape_entity_prefixes(text)
         text = re.sub(r"^([ \t]*)>", r"\1&gt;", text, flags=re.MULTILINE)
+        text = re.sub(r"^([ \t]*)(?=#{1,6}(?:[ \t]|$))", r"\1\\", text, flags=re.MULTILINE)
         return text.replace("<", "&lt;")
 
     def convert_th(self, el, text, parent_tags):
