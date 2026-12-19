@@ -487,6 +487,37 @@ describe("Ghidra request queue interruptible cancellation", () => {
     return { queue, execution, cleanup, executed, stop };
   };
 
+  it.each(["cancelled", "success"] as const)(
+    "keeps completed observations when a %s reply acknowledges cancellation",
+    async (reply) => {
+      const { queue, execution, stop } = interruptibleQueue(60_000);
+      const controller = new AbortController();
+      const reason = new Error("caller stopped after observations");
+      const observation = {
+        references: [{ address: "0x401000", matched: "flags" }],
+      };
+      const active = queue.run("decompile", {}, { signal: controller.signal });
+      const queued = queue.run("queued", {}, {});
+      controller.abort(reason);
+      execution.release(
+        reply === "success"
+          ? ok(observation)
+          : err(cancelledReply().withPartialObservation(observation)),
+      );
+      const result = await active;
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error.kind).toBe("cancelled");
+      expect(result.error.cancellation?.reason).toBe(reason);
+      expect(result.error.partialObservation).toEqual(
+        reply === "success"
+          ? { operation: "decompile", result: observation }
+          : observation,
+      );
+      await expect(queued).resolves.toEqual(ok({ method: "queued" }));
+      expect(stop).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { reply: "cancelled", order: "cancel-first" },
     { reply: "success", order: "cancel-first" },

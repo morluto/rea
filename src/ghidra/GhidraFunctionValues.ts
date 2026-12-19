@@ -20,6 +20,18 @@ import {
   NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
 import {
+  nativeDataTypeReferencesSchema,
+  nativeTypeReferenceCursorSchema,
+} from "../domain/native/nativeDataTypeReferences.js";
+import {
+  DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
+  DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES,
+  DEFAULT_NATIVE_TYPE_REFERENCE_PAGE,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE,
+} from "../domain/analysisResourceLimits.js";
+import {
   nativeInstructionSchema,
   nativeCallTargetsSchema,
 } from "../domain/native/nativeInstruction.js";
@@ -91,6 +103,31 @@ const inputSchemas = {
       (value) => (value.type === null) !== (value.address === null),
       NATIVE_DATA_TYPE_SELECTOR_RULE,
     ),
+  find_native_type_references: z
+    .object({
+      document,
+      type: z.string().min(1),
+      field: z.string().min(1).nullable().default(null),
+      procedure: ghidraIdentifierSchema.nullable().default(null),
+      discover_types: z.boolean().default(false),
+      max_functions: z
+        .int()
+        .min(1)
+        .max(MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS)
+        .default(DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS),
+      max_references: z
+        .int()
+        .min(1)
+        .max(MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES)
+        .default(DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES),
+      limit: z
+        .int()
+        .min(1)
+        .max(MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE)
+        .default(DEFAULT_NATIVE_TYPE_REFERENCE_PAGE),
+      cursor: nativeTypeReferenceCursorSchema.nullable().default(null),
+    })
+    .strict(),
   inspect_native_instruction: z
     .object({ document, address: ghidraInputAddressSchema })
     .strict(),
@@ -374,6 +411,7 @@ const resultSchemas = {
   inspect_native_instruction: ghidraInstruction,
   define_native_data_types: nativeDataTypeDefinitionsSchema,
   inspect_native_data_type: nativeDataTypeSchema,
+  find_native_type_references: nativeDataTypeReferencesSchema,
   resolve_native_call_targets: nativeCallTargetsSchema,
   procedure_references: procedureReferences,
   xrefs: z.array(nativeAddressObservationSchema),

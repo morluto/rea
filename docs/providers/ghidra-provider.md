@@ -210,6 +210,79 @@ CRLF each end a line, as in Ghidra's parser),
 what its parser would accept without applying; see the
 [native guide](../guides/native/native-investigation.md).
 
+## Type and field references
+
+`find_native_type_references` finds data and code that use one database type,
+selected by exact category path, or one of its struct, union or enum members
+(`field`). It reads these sources and labels each row with one:
+
+| `source`                | What it reads                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `listing-typed-data`    | Defined data of the type, or of a type containing it, and incoming references to that data                     |
+| `function-signature`    | Return types, parameters and variables of the type, and field tokens in those functions' decompiled C          |
+| `requested-procedure`   | Field tokens in the decompiled C of the function `procedure` selected when its signature does not use the type |
+| `decompiler-discovered` | Field tokens in the decompiled C of a function examined only because `discover_types` was true                 |
+
+The selected type is matched by its identity, through pointers, arrays and
+typedefs that lead to it: selecting a typedef such as `count_t` reports uses of
+`count_t`, not every use of its base type `unsigned long`. A `field` belongs to
+the type that owns the member, so a field query on a typedef of a struct
+matches uses of that struct. Field tokens match when their owning type is the
+member owner. `access` is `read`, `write` or `read-write` when
+the field address reaches a p-code `LOAD` or `STORE`, `address-of` when it
+flows elsewhere, `declaration` for typed data, parameters, locals and return
+types, and `unknown` otherwise; it describes the decompilation, not runtime
+behavior. Enum members match constant tokens the decompiler typed as the enum.
+Switch case labels on an operand typed as the enum also count. Defined enum
+values are searched for the selected member, including values stored outside
+functions. Signed and unsigned bit-field extractions are reads; memory and
+register bit-field insertions emitted as named field tokens are writes. Ghidra
+can lower a struct return to untyped arithmetic without a named field token;
+such a field use is not recovered, even when every candidate was examined.
+Incoming listing references use
+Ghidra's read/write flags; an unclassified reference is unknown access, while
+the defined data itself is a declaration. Entry-point metadata without a
+concrete source address is not a reference row.
+
+Run `npm run verify:ghidra:type-references` for real-Ghidra member, typed-data,
+budget and paging controls over a self-built fixture.
+
+Candidate functions are those whose applied signature or variables use the
+type. `discover_types: true` adds their callers, including callers that reach
+them through a thunk such as an ELF PLT entry, and functions that hold typed
+data of the type, the same lineage Ghidra's own data type reference finder
+decompiles. `max_functions` (default 64, at most 1024) bounds decompilation;
+candidates past it are counted in `coverage.functions_skipped_budget`, failed
+decompilations in `functions_failed`, and `coverage.complete` is false when
+either is non-zero. `max_references` (default 10000, at most 100000) bounds the
+distinct rows the bridge retains before paging; past it later observations are
+not retained, `coverage.references_budget_reached` is true, `total_references`
+counts only the retained rows and `coverage.complete` is false. Raise it,
+select one function with `procedure` or query one `field` to see the rest. `coverage.failed_functions` names the first 16 failed
+candidates with a `code` (`decompile_timed_out`, `decompile_failed` or
+`no_decompilation`) and Ghidra's `reason`; after a timeout, raise
+`ghidra.decompile_timeout_seconds` with `update_analysis_settings` and repeat
+the query. Each decompilation reuses the session's decompiler, deadline and
+cache. Results are not replayed from an analysis snapshot, so a raised timeout
+or payload allowance takes effect on the next query. An unknown type or field is refused with `invalid_request`
+naming `type` or `field`. Rows are ordered by address and paged with `limit`
+and `next_cursor`. Pass the returned opaque cursor unchanged. It binds the
+target bytes, analysis profile, provider, query, decompilation controls and ordered result;
+`limit` may change between pages, and equivalent fresh CLI analyses may
+continue the same cursor. An annotation edit that changes the result refuses
+the cursor with `invalid_request` naming `cursor`. Repeat without the cursor
+to start from the current analysis. If analysis changes during a query, wait
+for that change to finish and retry the call.
+
+Cancellation preserves the rows observed so far in the error's
+`details.partial_observation`, including completed functions. Its coverage names the
+interrupted stage and separates unexamined functions from budget skips and
+failed decompilations. Totals remain unknown (`null`), and the partial has no
+continuation cursor. At most `limit` rows are included;
+`omitted_observed_references` counts additional observed rows. Repeat the
+query to obtain a complete page. The operation does not change the database
+and is available on Windows P0.
+
 ## PE debug-symbol coverage
 
 The post-analysis handshake reports Ghidra's PDB Program Information attributes:

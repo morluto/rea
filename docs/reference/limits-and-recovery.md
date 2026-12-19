@@ -115,6 +115,24 @@ recursive container/AMDGPU MessagePack nesting caps and the 128-token PTX
 single-parameter syntax limit remain fixed ceilings; see
 [GPU code objects](../gpu-code-objects.md#work-and-limits).
 
+`find_native_type_references` accepts `max_functions` (default 64, at most
+1024), a decompilation budget that never refuses: candidates past it are
+counted in `coverage.functions_skipped_budget` and `coverage.complete` is
+false. Raise it, or select one function with `procedure`, to examine more.
+Candidates that fail to decompile are counted in `coverage.functions_failed`,
+and the first 16 are named in `coverage.failed_functions` with Ghidra's reason;
+a `decompile_timed_out` entry recovers by raising
+`ghidra.decompile_timeout_seconds`.
+`max_references` (default 10000, at most 100000) bounds the distinct rows the
+bridge retains across pages and never refuses: past it,
+`coverage.references_budget_reached` is true and `coverage.complete` is false.
+`limit` (default 100, at most 1000) sizes a page of rows; `next_cursor`
+continues with an opaque cursor bound to the target bytes, analysis profile, provider,
+query, decompilation controls and result. After a cursor refusal, repeat
+without the cursor. Cancellation returns observed rows in
+`details.partial_observation` with unknown totals and explicit omitted-row and
+unexamined-function counts. See [type and field references](../providers/ghidra-provider.md#type-and-field-references).
+
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 

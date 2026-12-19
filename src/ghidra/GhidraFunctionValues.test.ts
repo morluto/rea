@@ -1,3 +1,7 @@
+import {
+  TYPE_REFERENCE_CURSOR,
+  sessionMaskReferences,
+} from "../domain/native/nativeDataTypeReferences.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -9,6 +13,7 @@ import {
   compactCallTargets,
 } from "../domain/native/nativeInstruction.fixture.js";
 import {
+  parseGhidraFunctionInput,
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
@@ -1583,6 +1588,47 @@ it("accepts an address outside every function as an incoming-reference target, w
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 });
 
+describe("Ghidra type reference search values", () => {
+  it("sends every bridge key, with omitted options at their defaults", () => {
+    const parsed = parseGhidraFunctionInput("find_native_type_references", {
+      type: "/rea_caller_defined/session",
+      field: "mask",
+    });
+    expect(parsed).toEqual({
+      ok: true,
+      value: {
+        document: null,
+        type: "/rea_caller_defined/session",
+        field: "mask",
+        procedure: null,
+        discover_types: false,
+        max_functions: 64,
+        max_references: 10000,
+        limit: 100,
+        cursor: null,
+      },
+    });
+  });
+
+  it("returns the bridge reply unchanged and refuses unaccounted coverage", () => {
+    const reply = jsonValueSchema.parse(sessionMaskReferences());
+    const parsed = parseGhidraFunctionResult(
+      "find_native_type_references",
+      reply,
+    );
+    expect(parsed.ok && parsed.value.value).toEqual(reply);
+    const partial = sessionMaskReferences();
+    const refused = parseGhidraFunctionResult(
+      "find_native_type_references",
+      jsonValueSchema.parse({
+        ...partial,
+        coverage: { ...partial.coverage, functions_failed: 1 },
+      }),
+    );
+    expect(refused.ok).toBe(false);
+  });
+});
+
 describe("Ghidra instruction reference MMIO attribution", () => {
   const peripheral = {
     ...compactReference(),
@@ -1696,4 +1742,30 @@ describe("Ghidra instruction reference MMIO attribution", () => {
       expect("incoming_references" in result).toBe(incoming !== undefined);
     }
   });
+});
+
+it("carries opaque type-reference cursors without interpreting their binding", () => {
+  const input = {
+    type: "/rea_caller_defined/session",
+    cursor: TYPE_REFERENCE_CURSOR,
+  };
+  expect(
+    parseGhidraFunctionInput("find_native_type_references", input),
+  ).toMatchObject({
+    ok: true,
+    value: { cursor: TYPE_REFERENCE_CURSOR },
+  });
+  expect(
+    parseGhidraFunctionInput("find_native_type_references", {
+      ...input,
+      cursor: "1",
+    }).ok,
+  ).toBe(false);
+  const reply = sessionMaskReferences();
+  expect(
+    parseGhidraFunctionResult(
+      "find_native_type_references",
+      jsonValueSchema.parse({ ...reply, next_cursor: TYPE_REFERENCE_CURSOR }),
+    ).ok,
+  ).toBe(true);
 });
