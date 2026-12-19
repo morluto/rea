@@ -2,8 +2,45 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 
+import { javaClassFile } from "../../tests/fixtures/javaClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../domain/java/jvmClassFile.js";
 import { hashReadable, hashReadableToCompletion } from "./ArtifactHash.js";
-import { createArtifactClassificationProbe } from "./ArtifactClassificationProbe.js";
+import {
+  ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  createArtifactClassificationProbe,
+} from "./ArtifactClassificationProbe.js";
+
+it("uses the complete member at the JVM identity limit without exposing the class body as a prefix", async () => {
+  const header = javaClassFile(0, true);
+  header.writeUInt16BE(1, header.length - 2);
+  const attribute = Buffer.alloc(6);
+  attribute.writeUInt16BE(5);
+  const length =
+    MAX_JVM_CLASS_IDENTITY_BYTES - header.length - attribute.length;
+  attribute.writeUInt32BE(length, 2);
+  const chunks = [
+    header.subarray(0, 3),
+    header.subarray(3),
+    attribute,
+    Buffer.alloc(length),
+  ];
+  const exact = await hashReadable(Readable.from(chunks));
+  expect(exact.bytes).toBe(MAX_JVM_CLASS_IDENTITY_BYTES);
+  expect(exact.prefix).toHaveLength(ARTIFACT_CLASSIFICATION_PREFIX_BYTES);
+  expect(exact.fatHeader).toMatchObject({
+    state: "not-fat",
+    jvmClass: { kind: "jvm-class", internal_name: "Hello" },
+  });
+
+  const tail = Buffer.from([1]);
+  const over = await hashReadable(Readable.from([...chunks, tail]));
+  expect(over.bytes).toBe(exact.bytes + 1);
+  expect(over.prefix).toEqual(exact.prefix);
+  expect(over.fatHeader).not.toHaveProperty("jvmClass");
+  const digest = createHash("sha256");
+  for (const chunk of chunks) digest.update(chunk);
+  expect(over.sha256).toBe(digest.update(tail).digest("hex"));
+});
 
 it("hashes a completed empty stream and returns the normal detached classification", async () => {
   const chunks = [Buffer.alloc(0), Buffer.alloc(0)];
