@@ -225,7 +225,10 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      const lifecycleTarget = script.replace(
+        /^(?:pre|post)(?=(?:test|check|lint|format|knip)(?::|$)|jscpd$)/u,
+        "",
+      );
       if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;

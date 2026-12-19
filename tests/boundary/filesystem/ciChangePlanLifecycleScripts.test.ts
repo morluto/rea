@@ -34,6 +34,25 @@ it.each(["pretest:boundary", "posttest:boundary", "pretest:mcp"])(
   },
 );
 
+it.each([
+  "pretest",
+  "posttest",
+  "precheck",
+  "postcheck",
+  "prelint",
+  "postlint",
+  "preformat",
+  "postformat",
+  "preknip",
+  "postknip",
+  "prejscpd",
+  "postjscpd",
+])("treats a changed bare %s hook like its target script", (name) => {
+  const plan = classifyScript(name, "node old-hook.mjs", "node new-hook.mjs");
+  expect(plan).toMatchObject({ code: true, runtime: false });
+  expect(plan.reasons).toEqual([]);
+});
+
 it("keeps routing a test lifecycle hook that selects its own lane", () => {
   expect(
     classifyScript("pretest:python", "python -m pytest", "python -m pytest -q"),
