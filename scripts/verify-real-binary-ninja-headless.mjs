@@ -7,9 +7,13 @@ import { Client } from "@modelcontextprotocol/client";
 
 import { parseConfig } from "#dist/config/parseConfig.js";
 import { MCP_STARTUP_POLICY } from "#dist/config/mcpStartupPolicy.js";
-import { parseEvidence } from "#dist/domain/evidence.js";
+import {
+  evidenceSemanticContent,
+  parseEvidence,
+} from "#dist/domain/evidence.js";
 import { functionDossierSchema } from "#dist/domain/native/functionDossier.js";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
 import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -209,18 +213,18 @@ const verify = async (commands) => {
     expectedCommand: null,
     sweepTokenOwnedProcesses: true,
   });
-  const call = async (name, args = {}) =>
-    requireMcpOutput(
-      await client.callTool({ name, arguments: args }, { timeout }),
-      name,
-    );
+  const reply = (name, args = {}) =>
+    client.callTool({ name, arguments: args }, { timeout });
+  const call = async (name, args) =>
+    requireMcpOutput(await reply(name, args), name);
+  const sessionLimitations = linkedSessionLimitationReader(reply);
   const read = async (name, args) =>
     observe(await call(name, args), name).normalized_result;
   let opened = false;
   const close = async () => {
     if (opened) await call("close_binary");
   };
-  await withVerifierCleanup(async () => {
+  const mcpIds = await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout });
     const session = await call("open_binary", {
       path: target,
@@ -238,18 +242,23 @@ const verify = async (commands) => {
       await call("analyze_function", selected),
       "analyze_function",
     );
-    for (const record of [mcp, warm]) {
-      assert.ok(
-        isDeepStrictEqual(record.normalized_result, direct.normalized_result),
-        "CLI and MCP function results disagree",
-      );
-      assert.ok(
-        isDeepStrictEqual(record.raw_result, direct.raw_result),
-        "CLI and MCP raw observations disagree",
-      );
-      assert.equal(record.evidence_id, direct.evidence_id);
-    }
+    assert.equal(warm.evidence_id, mcp.evidence_id);
+    assert.equal(mcp.evidence_links.length, 1);
+    const shared = await sessionLimitations(mcp);
+    assert.ok(shared.length > 0, "Missing linked headless limitations");
+    assert.ok(
+      isDeepStrictEqual(evidenceSemanticContent(direct), {
+        ...evidenceSemanticContent(mcp),
+        limitations: [...shared, ...mcp.limitations.slice(0, -1)],
+        evidence_links: [],
+      }),
+      "CLI and MCP function Evidence disagree after restoring session limitations",
+    );
     await verifyQueries(read, dossier, direct.raw_result.bridge);
+    return {
+      mcp_evidence_id: mcp.evidence_id,
+      session_limitations_id: mcp.evidence_links[0],
+    };
   }, [close, () => client.close(), () => transport.close()]);
   return {
     sha256,
@@ -258,6 +267,7 @@ const verify = async (commands) => {
     procedure: address,
     call_site: site,
     evidence_id: direct.evidence_id,
+    ...mcpIds,
   };
 };
 

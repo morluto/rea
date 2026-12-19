@@ -1,4 +1,7 @@
 import { expect } from "vitest";
+import { z } from "zod";
+
+import { prefixedDigestSchema } from "../../../src/domain/digests.js";
 
 import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHeadless.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
@@ -35,7 +38,17 @@ workspaceCliTest.for([
     );
     if (correct && process.platform !== "win32") {
       expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
+      const report: unknown = JSON.parse(result.stdout);
+      const id = prefixedDigestSchema("ev");
+      const ids = z
+        .object({
+          evidence_id: id,
+          mcp_evidence_id: id,
+          session_limitations_id: id,
+        })
+        .parse(report);
+      expect(new Set(Object.values(ids)).size).toBe(3);
+      expect(report).toMatchObject({
         provider: "binary-ninja-headless",
         sha256: fixture.sha256,
         format: "elf",

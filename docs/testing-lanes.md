@@ -505,14 +505,15 @@ Build the repository's C fixture with symbols and get the call instruction's
 address from the host disassembler. It can change on each build. The verifier
 requires exactly one address for the call from `rea_entry` to `rea_branch`.
 
-On macOS arm64 with Xcode Command Line Tools, run the following.
+On macOS with Xcode Command Line Tools, use the Mach-O symbol names.
+The filter handles arm64 and x86-64 call instructions.
 
 ```sh
 mkdir -p build/conformance
 target=build/conformance/binary-ninja-probe
 clang -O0 -g -fno-inline tests/conformance/c/fixture.c -o "$target"
 site=$(xcrun otool -tvV "$target" | sed -n '/^_rea_entry:/,/^_main:/p' |
-  awk '$2 == "bl" && $3 == "_rea_branch" { print "0x" $1 }')
+  awk '$2 ~ /^(bl|callq?)$/ && $3 == "_rea_branch" { print "0x" $1 }')
 npm run verify:binary-ninja:headless -- \
   --target "$target" --procedure _rea_entry --callee _rea_branch \
   --expected-string REA_C_ENTRY --expected-xref "$site"
@@ -537,7 +538,9 @@ listing and pass the call instruction's hexadecimal address explicitly.
 The command builds REA and reads the fixture without running it. For JSON
 output alone after the build, use `node scripts/verify-real-binary-ninja-headless.mjs`
 with the same flags. The verifier compares complete
-CLI and repeated MCP function Evidence, checks function and string lookup,
+CLI and repeated MCP function Evidence after reading the linked MCP session
+limitations. The report keeps the CLI `evidence_id` and returns the separate
+`mcp_evidence_id` and `session_limitations_id`. It checks function and string lookup,
 caller and callee relationships, the known reference, instructions and
 pseudocode, then verifies the file digest and process cleanup. Report the
 host, engine version and licensed edition separately. Product type alone
