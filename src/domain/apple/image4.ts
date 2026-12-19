@@ -145,6 +145,32 @@ export const image4PrefixMagic = (
   return MAGICS.has(magic) ? (magic as Image4Magic) : undefined;
 };
 
+export const image4TruncatedMagicPrefix = (
+  prefix: Uint8Array,
+  fileSize = prefix.length,
+): readonly [Image4Magic, number, number] | undefined => {
+  if (prefix.length !== fileSize) return undefined;
+  for (const magic of MAGICS) {
+    for (let availableBytes = 1; availableBytes < 4; availableBytes += 1) {
+      const offset = prefix.length - availableBytes;
+      if (offset < 0) continue;
+      if (
+        !prefix
+          .subarray(offset)
+          .every((byte, index) => byte === magic.charCodeAt(index))
+      )
+        continue;
+      const padded = Buffer.concat([
+        prefix,
+        Buffer.from(magic.slice(availableBytes), "latin1"),
+      ]);
+      if (image4PrefixMagic(padded) === magic)
+        return [magic as Image4Magic, offset, availableBytes];
+    }
+  }
+  return undefined;
+};
+
 /** @see image4PrefixMagic */
 export const hasImage4Prefix = (prefix: Uint8Array): boolean =>
   image4PrefixMagic(prefix) !== undefined;
@@ -1721,11 +1747,23 @@ export const inspectImage4 = async (
     "header",
   );
   const magic = image4PrefixMagic(prefix);
-  if (magic === undefined)
+  if (magic === undefined) {
+    const cut = image4TruncatedMagicPrefix(prefix, source.length);
+    if (cut !== undefined)
+      throw truncatedInput(
+        FORMAT,
+        `Image4 ${cut[0]} magic is cut before its last byte.`,
+        {
+          offset: cut[1],
+          field: "magic",
+          extent: { availableBytes: cut[2], requiredBytes: 4 },
+        },
+      );
     return {
       kind: "unrecognized",
       detail: "Image4 magic is not IM4P, IMG4, or IM4M.",
     };
+  }
   const notes = new Notes();
   const counter = new PropertyCounter();
   const walk = new Walk(source, notes);
