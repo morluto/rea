@@ -53,9 +53,10 @@ JADX, Kuna, Binwalk, or Unblob. Use existing prerequisites; do not install unrel
 software to repair MCP registration. For an unsupported client, use manual stdio
 registration with an existing installation’s absolute runtime and entry script, or continue through the CLI.
 
-When a person asks you to update REA, first identify the installation owner. For
-a Claude Code, Codex, or Cursor Marketplace plugin, do not run setup: ask them to
-update the plugin through the client's plugin manager, then restart this agent.
+When a person asks you to update REA, first identify the installation owner.
+For a Claude Code, Codex, or Cursor Marketplace plugin, use the
+[client update steps](references/connection-and-recovery.md#update-a-client-plugin)
+and then restart the agent. Reserve setup for setup-owned registrations.
 
 For a global npm or Bun installation, run `rea update`. For a setup made with
 `npx rea-agents setup`, run
