@@ -23,16 +23,22 @@ configuration state:
   `i8`..`i64`, and `float`/`double` as `value_float`), UTF-8 strings (`sz`), v1
   single-page blobs, and v2 multi-chunk `BLOB_IDX` + `BLOB_DATA` payloads with
   SHA-256 digests and bounded hex previews.
-- Mark `superseded: true` on an older copy of a namespace, key and type that a
-  newer copy replaces: a higher page sequence number, or a later slot on the
-  same page. An interrupted rewrite or page move leaves both copies; ESP-IDF
-  reads the newer one.
+- Mark an older setting `superseded: true` when a complete replacement for the
+  same namespace, key and type has a higher page sequence number or occupies a
+  later slot on the same page.
 - Verify ESP-IDF `esp_rom_crc32_le(0xFFFFFFFF, ...)` checksums on every page
   header, 32-byte item header, and variable-length payload, and apply ESP-IDF's
   item-header consistency rules (`Item::checkHeaderConsistency`): span per
   type, chunk index, and a variable item's span matching its length. An item
   that fails either is not trusted; the walk advances one slot so later intact
   keys remain visible, and the page's `inconsistent_item_count` counts it.
+
+Check `completeness` before using `superseded` to choose a value. For example,
+if a newer copy of the string `host` fails its data CRC, both rows can show
+`superseded: false`. The earlier row remains `complete`. The later row can
+still show readable `value_text` with `completeness: "crc_mismatch"`. Treat
+the earlier copy as the last intact observation and check `anomalies` for
+the damaged page and slot.
 
 ## CLI and MCP usage
 
@@ -47,11 +53,24 @@ rea inspect-esp-nvs esp32_flash.bin --partition-offset 36864 --partition-bytes 2
 rea inspect-esp-nvs partitions/nvs.bin --detail summary --evidence_output nvs.evidence.json
 ```
 
-`max_entries` limits the inline entry array. Explicit summaries and the summaries
-MCP returns when an automatic response exceeds its budget count every decoded
-entry and omit entry rows. In MCP sessions, the complete decoded NVS Evidence
-remains available to `inspect_analysis_view` (`kind: "esp-nvs"` or
-`kind: "evidence-json"`). In the CLI, use `--evidence_output` to save it.
+## Delivery and retained entries
+
+`max_entries` limits the inline entry array. With `detail` omitted, the CLI and
+MCP return complete decoded Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger source returns the producer summary, which counts every decoded entry
+and omits entry rows; the complete parent remains retained. The CLI publishes it
+to its private retained-Evidence cache and reports the path in `evidence_bundle`,
+with the budget, complete size and paging call in `delivery`. Pass
+`--evidence_output /absolute/path/nvs.evidence.json` with `--detail summary` to
+save the complete bundle at a chosen path instead. MCP returns the over-budget
+summary when the session retains Evidence and offers `inspect_analysis_view`.
+
+`detail: "complete"` requests the complete decoded Evidence inline even when it
+exceeds the agent result budget; the MCP transport limit still applies.
+`detail: "summary"` retains the complete Evidence and returns the producer
+summary. Read retained entries, pages, namespaces or anomalies through
+`inspect_analysis_view` with `kind: "esp-nvs"` or `kind: "evidence-json"`.
 
 ## Provenance and limitations
 
@@ -60,8 +79,17 @@ remains available to `inspect_analysis_view` (`kind: "esp-nvs"` or
   against `max_decoded_bytes` (default 32 MiB, up to 128 MiB) before report
   allocation; narrow full-flash dumps to the NVS region with `partition_offset`
   and `partition_bytes`, or raise `max_decoded_bytes` within its ceiling.
-- Explicit `partition_offset` and `partition_bytes` selections that extend past
-  the input file are rejected rather than silently truncated.
+- With no explicit `partition_bytes`, a slice that ends at the file boundary
+  inside the first page can still be recognized from its header bytes.
+  `inspect_esp_nvs` reports
+  `details.failure_kind: "truncated"`. Compare `available_bytes` with
+  `required_bytes` for the reported field. A 20-byte header prefix needs
+  32 bytes for `page_header`. A valid header in a 64-byte file needs
+  4,096 bytes for `page`. Recover the missing bytes from the original dump.
+- A `partition_offset` at or past the end of the file, or an explicit
+  `partition_bytes` beyond the available bytes, is a malformed selection
+  even if the header looks valid. Check the offset and available file length
+  before retrying. Increasing the requested length cannot complete a short dump.
 - XTS-AES encrypted NVS partitions are not decrypted. NVS encryption keeps page
   headers and entry-state bitmaps in plaintext and encrypts each entry, so an
   encrypted page has a valid header and every written item header unreadable;

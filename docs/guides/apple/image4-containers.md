@@ -15,6 +15,19 @@ rea inspect-artifact ./kernelcache.im4p --json
 rea extract-artifact ./kernelcache.im4p --json
 ```
 
+## Interpret a cut identifier
+
+If the file ends inside the four-byte IA5String, REA can still recognize
+Image4 from one to three matching identifier bytes. For example, a file
+consisting of `30 27 16 04 49 4d 34` declares a four-byte string but
+contains only `IM4`.
+
+For this capture, `inspect-artifact --json` reports `truncated` with
+`details.field` set to `magic` and `details.offset` set to 4. The three
+available bytes and four required bytes refer to the identifier alone.
+Recover the complete file before deciding whether it contains a payload
+or a manifest. The prefix is shared by `IM4P` and `IM4M`.
+
 ## Payload (IM4P)
 
 Root `format_metadata` has kind `apple-img4`. For an IM4P, `magic` is `IM4P`
@@ -109,8 +122,16 @@ after a container whose end was found. When the root uses indefinite length
 and is not bounded within 256 KiB, that end was not found and
 `trailing_bytes` is null. Inventory coverage is `unknown`
 when any limitation is present and `complete` otherwise. A truncated value
-fails the read. Manifest and restore entries use PRIVATE-class tags whose
-high-tag number is the entry's four-character code, such as `MANB`, `MANP`
+fails the read with `failure_kind: "truncated"`, `format: "apple-img4"`,
+`offset`, `field`, `available_bytes` and `required_bytes`: a value whose
+declared length extends past its enclosing value or the file reports
+`offset` at that value's start, `field: "value"`, the bytes available from the
+start to the enclosing limit and the declared encoded length; a short
+element header reports `field: "header"` and the minimum bytes needed to
+complete the header; an indefinite value cut at its end-of-contents marker reports
+`field: "value"` and includes the missing marker bytes in its required length.
+Manifest and restore entries use PRIVATE-class tags whose high-tag number
+is the entry's four-character code, such as `MANB`, `MANP`
 or `BNCN`. A tag number whose code does not match the entry name is a
 limitation. A high-tag form that encodes a number below 31, has a leading
 zero octet, or needs more than five octets is malformed.

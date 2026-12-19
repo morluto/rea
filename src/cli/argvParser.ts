@@ -3,6 +3,7 @@ import { z } from "zod";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
+  hasOptionPath,
   isCountOption,
   optionFlagName,
   optionKeysByFlag,
@@ -106,16 +107,6 @@ const rejectedScalarLiteral = (
   return !field.safeParse(coerce(value, schema, name)).success;
 };
 
-const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
-  let current = data;
-  for (const part of path) {
-    if (typeof current !== "object" || current === null) return false;
-    if (!(part in current)) return false;
-    current = (current as Record<PropertyKey, unknown>)[part];
-  }
-  return true;
-};
-
 export const validateCliInputs = (
   schema: z.ZodObject,
   data: Readonly<Record<string, unknown>>,
@@ -130,7 +121,11 @@ export const validateCliInputs = (
       issues.map(({ message }) => message).join("; ") || "Validation failed",
     fieldErrors: issues.map((issue) => ({
       code: issue.code,
-      missing: !hasPath(data, issue.path),
+      missing:
+        "cliOptionPresent" in issue &&
+        typeof issue.cliOptionPresent === "boolean"
+          ? !issue.cliOptionPresent
+          : !hasOptionPath(data, issue.path),
       path: issue.path.join("."),
       expected: stringField(issue, "expected"),
       received: stringField(issue, "received"),

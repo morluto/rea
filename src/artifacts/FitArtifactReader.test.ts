@@ -331,6 +331,40 @@ it("fails an embedded devicetree above 16 MiB with a fixed limit", async () => {
   });
 });
 
+it("reports a FIT devicetree header cut short after its magic as truncated", async () => {
+  const bytes = Buffer.alloc(32);
+  bytes.writeUInt32BE(0xd00dfeed, 0);
+  bytes.writeUInt32BE(64, 4);
+  bytes.writeUInt32BE(40, 8);
+  bytes.writeUInt32BE(40, 12);
+  bytes.writeUInt32BE(40, 16);
+  bytes.writeUInt32BE(17, 20);
+  bytes.writeUInt32BE(16, 24);
+  bytes.writeUInt32BE(0, 28);
+  const reader = new FitArtifactReader(
+    await writeFit("short-header.itb", bytes),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      message:
+        "FIT devicetree is truncated: FDT header is truncated: 32 bytes, expected 40",
+      parseFailure: {
+        kind: "truncated",
+        format: "fit",
+        offset: 0,
+        field: "devicetree-header",
+        extent: {
+          availableBytes: 32,
+          requiredBytes: 40,
+        },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails a devicetree totalsize past the end of the file", async () => {
   await expect(
     scanCanonicalArtifactInventory(

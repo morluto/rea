@@ -61,6 +61,7 @@ const selectedProviderEnvironment = (home: string) => ({
   REA_KUNA_COMMAND: join(home, "offline-kuna"),
   REA_ADB_PATH: join(home, "offline-adb"),
   REA_APKTOOL_COMMAND: join(home, "offline-apktool"),
+  REA_VINEFLOWER_COMMAND: join(home, "offline vineflower"),
   REA_TSHARK_COMMAND: join(home, "offline-tshark"),
   REA_CAPINFOS_COMMAND: join(home, "offline-capinfos"),
   REA_TSHARK_PRLIMIT_COMMAND: join(home, "offline-prlimit"),
@@ -159,6 +160,7 @@ cliTest(
     const changed = {
       ...selected,
       REA_OBJDUMP_COMMAND: join(home, "replacement-objdump"),
+      REA_VINEFLOWER_COMMAND: join(home, "replacement vineflower"),
       HOPPER_LOADER_ARGS_JSON: "[]",
       GHIDRA_HEADLESS_MAXMEM: "",
       GHIDRA_MAXMEM: "768M",

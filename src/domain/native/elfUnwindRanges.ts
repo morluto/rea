@@ -126,6 +126,12 @@ export const ELF_UNWIND_BUDGETS = {
     default_value: 8192,
     unit: "count",
   },
+  max_text_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+    unit: "bytes",
+  },
   limit: {
     minimum: 1,
     maximum: MAX_INSPECT_ELF_UNWIND_PAGE,
@@ -154,6 +160,11 @@ export const inspectElfUnwindRangesInputSchema = z.strictObject({
   ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
   max_ranges: parameterBudgetSchema(ELF_UNWIND_BUDGETS.max_ranges).describe(
     "Maximum CIE records and, separately, maximum FDEs to decode; exceeding either budget fails without partial success",
+  ),
+  max_text_bytes: parameterBudgetSchema(
+    ELF_UNWIND_BUDGETS.max_text_bytes,
+  ).describe(
+    "Maximum symbol-name text bytes decoded for one returned page (default 16 MiB)",
   ),
   offset: z
     .number()
