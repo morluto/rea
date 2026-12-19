@@ -575,3 +575,22 @@ await test("finishing a keyboard calculation moves focus from disabled equals to
     true,
   );
 });
+
+await test("a queued showcase rotation cannot override the user's selected tab", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await setMotion(page, "no-preference");
+  const selected = page.locator("#showcase-tab-dino");
+  await selected.evaluate(async (tab) => {
+    document.querySelector(".showcase-progress").getAnimations()[0].finish();
+    tab.click();
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+  });
+  assert.equal(await selected.getAttribute("aria-selected"), "true");
+  assert.deepEqual(await progressAnimations(page), []);
+});
