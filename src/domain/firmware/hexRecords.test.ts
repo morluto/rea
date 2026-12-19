@@ -220,6 +220,63 @@ describe("Intel HEX malformed records", () => {
   });
 });
 
+describe("Hex record truncation at end of file", () => {
+  it.each([
+    {
+      label: "Intel HEX record header",
+      encoding: "intel-hex" as const,
+      text: `${intelHexRecord(0, 0, [0])}\n:02000004`,
+      line: 2,
+      detail: /record holds 4 bytes.*need 5/iu,
+    },
+    {
+      label: "Intel HEX odd hex digit",
+      encoding: "intel-hex" as const,
+      text: `${intelHexRecord(0, 0, [0])}\n:0200000`,
+      line: 2,
+      detail: /odd number of hex digits.*7/iu,
+    },
+    {
+      label: "S-record type character",
+      encoding: "srec" as const,
+      text: `${srecRecord(1, 0, [0x2a])}\nS`,
+      line: 2,
+      detail: /no type character/iu,
+    },
+    {
+      label: "S-record byte count",
+      encoding: "srec" as const,
+      text: `${srecRecord(1, 0, [0x2a])}\nS1`,
+      line: 2,
+      detail: /line holds 0/iu,
+    },
+  ])(
+    "reports a cut $label as truncated",
+    ({ encoding, text, line, detail }) => {
+      const decoded = decode(text, encoding, 1);
+      expect(decoded).toMatchObject({
+        ok: false,
+        error: {
+          kind: "truncated",
+          message: expect.stringMatching(new RegExp(`line ${line}.*`, "iu")),
+        },
+      });
+      if (decoded.ok) return;
+      expect(decoded.error.message).toMatch(detail);
+    },
+  );
+
+  it("keeps a newline-terminated short record malformed", () => {
+    expect(decode(":02000004\n")).toEqual({
+      ok: false,
+      error: {
+        kind: "malformed",
+        message: expect.stringMatching(/line 1.*record holds 4 bytes/iu),
+      },
+    });
+  });
+});
+
 describe("Intel HEX lines, termination and limits", () => {
   it("keeps regions with unknown termination when EOF is missing", () => {
     const decoded = image(INTEL_HEX_I32_GAP.replace(":00000001FF\n", ""));
