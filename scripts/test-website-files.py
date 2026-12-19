@@ -23,6 +23,24 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_table_headers_require_live_header_cell_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th headers="group missing">Name</th><th id="group">Group</th></tr>'
+                '<tr><td headers="group&#9;price inert cell">Value</td><td id="cell">Other</td></tr>'
+                '<tr><th id="price">Price</th></tr></table>'
+                '<template><table><tr><th id="inert" headers="ignored"></th></tr></table></template>'
+                '<div headers="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "headers]" in error], [
+            "index.html: missing th[headers] target: missing",
+            "index.html: missing td[headers] target: inert",
+            "index.html: td[headers] requires a header cell: cell",
+        ])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
