@@ -420,6 +420,8 @@
 
 - Report the available and required byte counts when Android sparse headers, chunk tables, or chunks are truncated. [#21134](https://github.com/morluto/rea/pull/21134). Thanks @2SinceJuly.
 
+- Report truncated PEF headers when every observed signature byte matches. [#21515](https://github.com/morluto/rea/pull/21515). Thanks @XiaoBinGan.
+
 - Report cut .NET CLI headers as truncated with their available and required bytes during inspection and extraction. [#21101](https://github.com/morluto/rea/pull/21101). Thanks @XiaoBinGan.
 
 - Report SQLite database files with a complete signature and a short database header as truncated. [#21174](https://github.com/morluto/rea/pull/21174). Thanks @XiaoBinGan.
