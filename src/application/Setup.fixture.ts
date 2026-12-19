@@ -3,6 +3,7 @@ import type {
   ClientConfigurationInspection,
   ClientConfigurationResult,
   SetupHost,
+  SetupInitialState,
   SetupOptions,
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
@@ -61,6 +62,9 @@ export class FakeSetupHost implements SetupHost {
   configurations = 0;
   skillInstalls = 0;
   skillDirectoryValidations: Array<readonly string[]> = [];
+  validatedPythonPaths: string[] = [];
+  pythonValidation: Awaited<ReturnType<SetupHost["validatePythonExecutable"]>> =
+    ok(undefined);
   doctorCalls = 0;
   doctorScopes: Array<DoctorScope | undefined> = [];
   checkedHopperPaths: Array<string | undefined> = [];
@@ -85,7 +89,9 @@ export class FakeSetupHost implements SetupHost {
     Promise.resolve(this.version);
   linuxDistribution = (): Promise<LinuxDistribution | undefined> =>
     Promise.resolve(this.distribution);
-  initialSetupState = async (scope?: DoctorScope) => ({
+  initialSetupState = async (
+    scope?: DoctorScope,
+  ): Promise<SetupInitialState> => ({
     ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
     ...(this.hopperLauncherConfigured
       ? { hopperLauncherConfigured: true }
@@ -153,6 +159,10 @@ export class FakeSetupHost implements SetupHost {
   ): Promise<Result<void, SetupSkillInstallError>> => {
     this.skillDirectoryValidations.push(clientIds);
     return Promise.resolve(ok(undefined));
+  };
+  validatePythonExecutable: SetupHost["validatePythonExecutable"] = (path) => {
+    this.validatedPythonPaths.push(path);
+    return Promise.resolve(this.pythonValidation);
   };
   installSkill = () => {
     this.skillInstalls += 1;

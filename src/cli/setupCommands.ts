@@ -1,4 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { cliDecimalField } from "./options.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { z } from "zod";
 
@@ -10,12 +11,18 @@ import {
 } from "../domain/doctorProviderIds.js";
 import {
   isSetupFailure,
+  DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS,
+  DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS,
   type SetupOptions,
 } from "../application/SetupTypes.js";
 import { isUninstallFailure } from "../application/UninstallFailure.js";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import {
+  MAX_NODE_TIMER_DELAY_MS,
+  timerDurationMsSchema,
+} from "../domain/analysisResourceLimits.js";
 import {
   mcpToolFamiliesSchema,
   toolFamiliesConstraint,
@@ -28,6 +35,7 @@ import {
 import {
   confirmInteractiveSetup,
   createSetupJourney,
+  promptSetupPreferences,
   renderSetupPlan,
   renderInteractiveSetupResult,
   renderSetupProgress,
@@ -128,6 +136,44 @@ const registerSetupCommand = (
         .boolean()
         .default(false)
         .describe("Use sequential accessible setup prompts"),
+      runtime: z
+        .enum(["node", "bun"])
+        .optional()
+        .describe(
+          "JavaScript runtime to use for agent registrations (node or bun)",
+        ),
+      pythonRunner: z
+        .enum(["standard", "uv", "none"])
+        .optional()
+        .describe(
+          "Python environment to connect for analysis tools (standard, uv, or none)",
+        ),
+      runtimeDiscoveryTimeoutMs: cliDecimalField(
+        timerDurationMsSchema
+          .default(DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS)
+          .describe(
+            "Deadline for alternate JavaScript runtime discovery in milliseconds; default 5000",
+          ),
+      ),
+      pythonDiscoveryTimeoutMs: cliDecimalField(
+        timerDurationMsSchema
+          .default(DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS)
+          .describe(
+            "Deadline for uv Python discovery in milliseconds; default 5000",
+          ),
+      ),
+      quick: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Run quick setup with upstream defaults without prompting for profile",
+        ),
+      custom: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Force custom setup prompts for runtime and Python environment",
+        ),
     }),
     alias: { yes: "y" },
     run: ({ options, structuredOutput, stdoutIsTerminal }) =>
@@ -288,6 +334,12 @@ interface SetupCommandOptions {
   readonly skill?: boolean | undefined;
   readonly dryRun: boolean;
   readonly accessible: boolean;
+  readonly runtime?: "node" | "bun" | undefined;
+  readonly pythonRunner?: "standard" | "uv" | "none" | undefined;
+  readonly pythonDiscoveryTimeoutMs?: number | undefined;
+  readonly runtimeDiscoveryTimeoutMs?: number | undefined;
+  readonly quick: boolean;
+  readonly custom: boolean;
 }
 
 const runSetupCommand = async (
@@ -307,6 +359,76 @@ const runSetupCommand = async (
     input.stdoutIsTerminal,
   );
   const journey = createSetupJourney();
+
+  let selectedRuntime = options.runtime ?? (options.quick ? "node" : undefined);
+  let selectedPythonRunner =
+    options.pythonRunner ?? (options.quick ? "standard" : undefined);
+
+  if (
+    interactive &&
+    !options.quick &&
+    (options.custom ||
+      (options.runtime === undefined && options.pythonRunner === undefined))
+  ) {
+    const preferences = await promptSetupPreferences(options.accessible);
+    if (preferences === undefined) {
+      return {
+        status: "cancelled" as const,
+        plannedActions: [],
+        appliedActions: [],
+        clients: {},
+        doctor: {
+          healthy: false,
+          environment_healthy: false,
+          availableProviders: [],
+          scope: {
+            mode: "explicit" as const,
+            clients: [],
+            providers: [],
+            skill: false,
+            target: null,
+          },
+        },
+        clientStates: [],
+      };
+    }
+    selectedRuntime = preferences.runtime;
+    selectedPythonRunner = preferences.pythonRunner;
+  }
+
+  let uvPythonPath: string | undefined;
+  if (selectedPythonRunner === "uv") {
+    const { resolveUvPythonPath } =
+      await import("../application/SetupPythonEnvironment.js");
+    const discovered = resolveUvPythonPath(
+      environment,
+      HOST_PLATFORM.platform,
+      options.pythonDiscoveryTimeoutMs ??
+        DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS,
+    );
+    if (!discovered.ok) {
+      const failure = discovered.error;
+      const reason =
+        failure.kind === "timeout"
+          ? "uv Python discovery timed out after " +
+            String(failure.timeoutMs) +
+            " ms."
+          : failure.kind === "invalid_timeout"
+            ? "The Python discovery deadline is invalid."
+            : "The selected uv Python interpreter is unavailable.";
+      const remediationAction =
+        failure.kind === "timeout" &&
+        failure.timeoutMs < MAX_NODE_TIMER_DELAY_MS
+          ? "Retry with a larger --python-discovery-timeout-ms value, or set REA_PWNTOOLS_PYTHON to a valid interpreter."
+          : "Set REA_PWNTOOLS_PYTHON to a valid interpreter, or use --python-runner standard.";
+      throw new ConfigurationError(reason, {
+        userMessage: reason,
+        remediationAction,
+      });
+    }
+    uvPythonPath = discovered.value;
+  }
+
   const [{ runSetup }, { systemSetupHost }, { createSystemDoctorHost }] =
     await Promise.all([
       import("../application/Setup.js"),
@@ -314,7 +436,16 @@ const runSetupCommand = async (
       import("../doctorRuntime.js"),
     ]);
   const result = await runSetup(
-    { ...setupRunOptions(input, interactive), signal },
+    {
+      ...setupRunOptions(
+        input,
+        interactive,
+        selectedRuntime,
+        selectedPythonRunner,
+        uvPythonPath,
+      ),
+      signal,
+    },
     systemSetupHost(
       createSystemDoctorHost(
         environment,
@@ -325,6 +456,10 @@ const runSetupCommand = async (
       ),
       environment,
       savedDefaults,
+      {
+        runtime: selectedRuntime,
+        runtimeDiscoveryTimeoutMs: options.runtimeDiscoveryTimeoutMs,
+      },
     ),
     interactive
       ? (actions, context) =>
@@ -362,6 +497,9 @@ const setupRunOptions = (
     readonly structuredOutput: boolean;
   },
   interactive: boolean,
+  runtime?: "node" | "bun",
+  pythonRunner?: "standard" | "uv" | "none",
+  uvPythonPath?: string,
 ): SetupOptions => {
   const { options } = input;
   const desktopBuild = options.desktopBuild || options.installAgentenv;
@@ -384,6 +522,9 @@ const setupRunOptions = (
     ...(desktopBuild
       ? { desktopBuild: true, installAgentenv: options.installAgentenv }
       : {}),
+    ...(runtime !== undefined ? { runtime } : {}),
+    ...(pythonRunner !== undefined ? { pythonRunner } : {}),
+    ...(uvPythonPath !== undefined ? { uvPythonPath } : {}),
     ...(hasSelectedClients ? { clientIds: options.client } : {}),
     ...(hasSkillClients ? { skillClientIds: options.skillClient } : {}),
     ...(hasExplicitScope ? { installSkill } : {}),

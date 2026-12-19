@@ -56,6 +56,7 @@ const PROJECT_POLICIES = {
     pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
   },
+  "services-isolated": { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
   adapters: { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
   composition: {
     pool: "forks" as const,
@@ -63,6 +64,11 @@ const PROJECT_POLICIES = {
   },
   boundary: { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
   "cli-boundary": {
+    pool: "forks" as const,
+    maxWorkers: MAX_TEST_WORKERS,
+    execArgv: ["--max-old-space-size=512"],
+  },
+  "cli-isolated": {
     pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
     execArgv: ["--max-old-space-size=512"],

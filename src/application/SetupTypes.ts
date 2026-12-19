@@ -1,3 +1,4 @@
+import type { ClientRegistrationExpectation } from "./ClientRegistrationIdentity.js";
 import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
@@ -22,6 +23,13 @@ import type {
   SetupFailureCode,
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
+import type { JavaScriptRuntime } from "../domain/runtimeVersion.js";
+
+/** Default deadline for the CLI's optional uv Python lookup. */
+export const DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS = 5_000;
+
+/** Default deadline for an explicitly selected alternate JavaScript runtime. */
+export const DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS = 5_000;
 
 export type SetupProviderEnvironment = Readonly<Record<string, string>>;
 
@@ -114,6 +122,16 @@ export interface SetupHost extends HostPlatform {
   readonly registrationCommand: readonly string[];
   readonly registrationCommandBlocker?: string;
   readonly nodeVersion: string;
+  readonly runtime?: JavaScriptRuntime;
+  /** Admit an explicitly selected alternate runtime before planning any writes. */
+  admitRegistrationRuntime?(
+    signal?: AbortSignal,
+  ): Promise<
+    Result<
+      ClientRegistrationExpectation | undefined,
+      { readonly remediation: string }
+    >
+  >;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
   initialSetupState(scope?: DoctorScope): Promise<SetupInitialState>;
@@ -143,8 +161,16 @@ export interface SetupHost extends HostPlatform {
   validateSkillDirectories(
     clientIds: readonly string[],
   ): Promise<Result<void, SetupSkillInstallError>>;
+  /** The host owns path syntax, regular-file and executable admission. */
+  validatePythonExecutable(
+    path: string,
+  ): Promise<Result<void, { readonly reason: "invalid_path" | "unavailable" }>>;
   installSkill(clientIds: readonly string[]): Promise<SkillInstallResult>;
-  doctor(scope?: DoctorScope): Promise<Awaited<ReturnType<typeof runDoctor>>>;
+  doctor(
+    scope?: DoctorScope,
+    expectedRuntime?: ClientRegistrationExpectation,
+  ): Promise<Awaited<ReturnType<typeof runDoctor>>>;
+  /** Present where setup can prepare this host for desktop builds. */
   readonly desktopBuild?: DesktopBuildSetupHost;
 }
 export interface SetupResult {
@@ -249,6 +275,12 @@ export interface SetupOptions {
   readonly allDetectedClients?: boolean;
   readonly desktopBuild?: boolean;
   readonly installAgentenv?: boolean;
+  /** JavaScript runtime to register for clients (node or bun). */
+  readonly runtime?: "node" | "bun";
+  /** Python environment runner for analysis tools (standard, uv, or none). */
+  readonly pythonRunner?: "standard" | "uv" | "none";
+  /** Caller or uv-discovered Python executable path. */
+  readonly uvPythonPath?: string;
   readonly onProgress?: (event: SetupProgressEvent) => void;
 }
 

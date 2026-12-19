@@ -49,6 +49,7 @@ import {
   transientClientLauncherPaths,
   type ClientRegistrationCommandFacts,
   type ClientRegistrationCommandIdentity,
+  type ClientRegistrationExpectation,
 } from "./ClientRegistrationIdentity.js";
 import {
   clientDeadlines,
@@ -130,6 +131,7 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
   );
 
 interface ClientRegistrationReadOptions {
+  readonly expectedRuntime?: ClientRegistrationExpectation;
   readonly platform: NodeJS.Platform;
   readonly environment?: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
@@ -195,6 +197,7 @@ export const readClientRegistrationInspections = async (
       ? undefined
       : process.cwd();
   const preferManaged =
+    options.expectedRuntime === undefined &&
     managedClientLauncher(
       currentCommandPath,
       options.environment ?? process.env,
@@ -519,12 +522,17 @@ export const readClientRegistrationInspections = async (
       const commandFacts = inspectClientRegistrationCommand(
         command,
         currentCommandPath,
-        clientRegistrationCommandLookup(
-          raw,
-          client,
-          options.environment ?? process.env,
-          parsed.environmentKey,
-        ),
+        {
+          ...clientRegistrationCommandLookup(
+            raw,
+            client,
+            options.environment ?? process.env,
+            parsed.environmentKey,
+          ),
+          ...(options.expectedRuntime === undefined
+            ? {}
+            : { expectedRuntime: options.expectedRuntime }),
+        },
       );
       const transientPaths = transientClientLauncherPaths(
         command,

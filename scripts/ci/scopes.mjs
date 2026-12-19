@@ -79,6 +79,7 @@ const CLI_LAUNCHER_INPUTS = [
   "scripts/lib/cli-compiled-runtime.mjs",
   "scripts/lib/cli-process-environment.mjs",
   "scripts/lib/runtime-admission.mjs",
+  "scripts/lib/runtime-policy.mjs",
   "scripts/lib/runtime-admission.d.mts",
 ];
 

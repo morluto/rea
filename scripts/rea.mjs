@@ -17,6 +17,7 @@ const { default: packageJson } = await import("../package.json", {
 const unsupportedRuntime = unsupportedRuntimeMessage(
   packageJson.engines?.node,
   process.versions.node,
+  process.versions.bun,
 );
 if (unsupportedRuntime !== undefined) {
   process.stderr.write(`${unsupportedRuntime}\n`);

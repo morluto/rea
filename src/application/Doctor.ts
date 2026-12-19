@@ -1,3 +1,4 @@
+import type { ClientRegistrationExpectation } from "./ClientRegistrationIdentity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -160,6 +161,7 @@ export interface DoctorHost {
     providerSettings?: Readonly<Record<string, string>>,
     ownedProviderSetting?: OwnedProviderSetting,
     observeProbeSetting?: (client: string, name: string, value: string) => void,
+    expectedRuntime?: ClientRegistrationExpectation,
   ): Promise<readonly ClientRegistrationStatus[]>;
   ilspyCmdVersion?(path: string): Promise<string | undefined>;
   desktopBuildFacts?(clientIds: readonly string[]): Promise<DesktopBuildFacts>;
@@ -1319,6 +1321,7 @@ export const systemDoctorHost = (
       providerSettings,
       ownedProviderSetting,
       observeProbeSetting,
+      expectedRuntime,
     ) =>
       runInChildResourceScope(resources, "client-registrations", (child) =>
         readClientRegistrationStatuses(homeDirectory, undefined, {
@@ -1326,6 +1329,7 @@ export const systemDoctorHost = (
           environment,
           signal: inspectionSignal,
           resources: child,
+          ...(expectedRuntime === undefined ? {} : { expectedRuntime }),
           ...(options.registrationScope === undefined
             ? {}
             : { scope: options.registrationScope }),

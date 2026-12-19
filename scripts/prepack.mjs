@@ -52,6 +52,7 @@ if (await pathExists(join(root, "src"))) {
     "scripts/lib/cli-compiled-runtime.mjs",
     "scripts/lib/cli-process-environment.mjs",
     "scripts/lib/runtime-admission.mjs",
+    "scripts/lib/runtime-policy.mjs",
     "dist/main.js",
     "dist/mcp/main.js",
     "dist/cli-runtime/cli.js",

@@ -1,3 +1,4 @@
+import { clientConfigurationRecordSchema } from "../../../src/application/ClientConfigurationValues.js";
 import { expectResultValue } from "../../support/expectResultValue.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
@@ -1249,5 +1250,52 @@ it.each([
         value: { values: { SELECTED: name === "cline" ? value : "outer" } },
       });
     }
+  },
+);
+
+it.each(["linux", "win32"] as const)(
+  "persists an explicit empty Python override on %s",
+  async (platform) => {
+    const root = await createTestTempDirectory("rea-python-disabled-");
+    const configPath = join(root, "mcp.json");
+    const pythonKey =
+      platform === "win32" ? "rea_pwntools_python" : "REA_PWNTOOLS_PYTHON";
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "npx",
+            args: ["-y", "rea-agents@6.6.0", "mcp"],
+            env: { [pythonKey]: "/saved/python", KEEP: "retained" },
+          },
+        },
+      }),
+    );
+    const client = cursorJsonClient(configPath);
+    const configure = () =>
+      configureClientConfiguration(
+        client,
+        { REA_PWNTOOLS_PYTHON: "" },
+        staleOwnedCommand,
+        undefined,
+        platform,
+        { REA_PWNTOOLS_PYTHON: "/ambient/python" },
+      );
+    expect(await configure()).toMatchObject({ status: "configured" });
+    const current = expectResultValue(
+      parseClientConfiguration(await readFile(configPath, "utf8"), "json"),
+    );
+    const registration = clientConfigurationRecordSchema.parse(
+      current.servers.rea,
+    );
+    const env = clientConfigurationRecordSchema.parse(registration.env);
+    expect(env).toMatchObject({ KEEP: "retained" });
+    expect(
+      Object.entries(env ?? {}).filter(
+        ([key]) => key.toUpperCase() === "REA_PWNTOOLS_PYTHON",
+      ),
+    ).toEqual([["REA_PWNTOOLS_PYTHON", ""]]);
+    expect(await configure()).toMatchObject({ status: "unchanged" });
   },
 );

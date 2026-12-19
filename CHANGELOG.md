@@ -390,6 +390,8 @@
 
 - Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
 
+- Configure setup with an installed Node or Bun runtime and a selected Python environment. Refuse unavailable interpreters before registration writes, clear saved Python selection when disabled, and apply quick-mode defaults. Give uv Python discovery a per-invocation deadline and distinct timeout recovery. [#6923](https://github.com/morluto/rea/pull/6923). Thanks @Ercaner1988. Validate the selected runtime before setup writes and compare final registrations with that admitted interpreter. Allow a per-call runtime discovery deadline and report timeout-specific recovery before setup writes. Keep isolated setup suites in boundary, integration and source-watch test commands.
+
 - Identify desktop crash reporting, analytics and update markers from shipped paths, with runtime presence kept unknown. [#16821](https://github.com/morluto/rea/pull/16821). Thanks @thehobbit85.
 
 - Use YARA-X for local artifact scans when classic YARA is unavailable, while honoring explicit command selection. [#19531](https://github.com/morluto/rea/pull/19531). Thanks @cameronaaron.

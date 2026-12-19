@@ -323,6 +323,7 @@ const createBuildCacheFixture = async (): Promise<string> => {
     "tsconfig.build.json",
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     "src/generatedPackageMetadata.ts",
+    "scripts/lib/runtime-policy.mjs",
   ];
   await Promise.all(
     paths.map(async (path) => {
