@@ -6,8 +6,9 @@ import {
 
 const KEY_FIELDS = ["name", "type", "cmd", "command", "tag"];
 const KEY = `(?:${KEY_FIELDS.join("|")})`;
-const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*=>`;
-const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*=>`;
+const RETURN_TYPE = String.raw`(?:\s*:\s*[^=]+?)?`;
+const PLAIN = String.raw`\(?\s*(\w+)\s*(?::[^)=]*)?\)?\s*${RETURN_TYPE}=>`;
+const DESTRUCTURED = String.raw`\(\s*\{[^}]*?\b(${KEY})\b(?!\s*:)[^}]*\}\s*(?::[^)]*)?\)\s*${RETURN_TYPE}=>`;
 const FIND = String.raw`\.find(?:Last)?\(\s*`;
 const FILTER = String.raw`\.filter\(\s*`;
 

@@ -50,6 +50,10 @@ it.each([
   "rows.filter((row) => row?.tag === wanted)?.at(0)",
   "rows.find((row) => row?.type === wanted)",
   "rows.filter(({ name }) => name === wanted)?.at(0)",
+  "rows.find((row): boolean => row.name === wanted)",
+  "rows.find((row): row is Row => row.name === wanted)",
+  "rows.filter((row): boolean => row.name === wanted).at(0)",
+  "rows.filter(({ name }): name is string => name === wanted)[0]",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -83,8 +87,33 @@ it.each([
   "rows.filter((row) => wanted === row.name)",
   "rows.some((row) => wanted === row.name)",
   "rows.filter((row) => row?.name === wanted).at(-1)",
+  "rows.find((row): boolean => row.name !== wanted)",
+  "rows.filter((row): boolean => row.name === wanted)",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
+});
+
+it("counts predicates with explicit return types", () => {
+  expect(
+    countKeyedFirstMatches(
+      [
+        "rows",
+        "  .find(",
+        "    (row): row is Row => row.name === wanted,",
+        "  )",
+      ].join("\n"),
+    ),
+  ).toBe(1);
+  expect(
+    countKeyedFirstMatches(
+      "rows.findLast(({ name }): name is string => wanted === name)",
+    ),
+  ).toBe(1);
+  expect(
+    countKeyedFirstMatches(
+      "rows.filter((row): boolean => row.name === wanted).shift()",
+    ),
+  ).toBe(1);
 });
 
 it("counts .at(0) after a multiline filter and mapping step", () => {
