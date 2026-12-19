@@ -733,6 +733,27 @@ it("traces shared script modules to their tests and falls back for other consume
   );
 });
 
+it("selects static URL template consumers alongside quoted fixture URLs", () => {
+  const fixture = "tests/fixtures/card.json";
+  const direct = "tests/boundary/mcp/card.test.ts";
+  const indirect = "tests/boundary/mcp/loader.test.ts";
+  const result = plan([fixture], {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/card.json", import.meta.url);',
+    [indirect]: 'import "../../fixtures/loader.js";',
+    "tests/boundary/mcp/example.test.ts":
+      'const example = "new URL(`../../fixtures/card.json`, base)";',
+    "tests/boundary/mcp/comment.test.ts":
+      "// new URL(`../../fixtures/card.json`, base)",
+    "tests/boundary/mcp/dynamic.test.ts":
+      "new URL(`../../fixtures/${name}`, base)",
+    "tests/fixtures/loader.ts": "new URL(`./card.json`, import.meta.url);",
+    "tests/boundary/mcp/unrelated.test.ts":
+      "new URL(`../../fixtures/card.json` + suffix, import.meta.url);",
+  });
+  expect(selectedFiles(result)).toEqual([direct, indirect]);
+});
+
 it("requires the complete fixture path on direct and transitive consumer edges", () => {
   const fixture = "tests/fixtures/card.json";
   const helper = "tests/fixtures/loadCard.ts";
