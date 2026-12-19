@@ -26,6 +26,17 @@ jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
 rea project-apple-application-graph projection-input.json --json
 ```
 
+If you saved the inventory with `--detail summary`, use the parent Evidence
+ID in the CLI reply. The bundle holds the complete inventory. Using the
+summary's own `summary.evidence_id` instead gives `invalid_request`.
+The projection can run after the IPA has moved:
+
+```sh
+rea inspect-artifact Example.ipa --detail summary --evidence_output inventory.json --json > summary.json
+jq '{inventory_evidence: [{kind: "retained-evidence", evidence_id: .summary.normalized_result.parent_evidence_id}]}' summary.json > projection-input.json
+rea project-apple-application-graph projection-input.json --evidence-bundle inventory.json --json
+```
+
 For MCP, call `inspect_artifact` with the package's absolute `path` and
 `detail: "summary"`. On the same connection, replace `ev_...` below with the
 summary's `normalized_result.parent_evidence_id`:
@@ -102,6 +113,15 @@ reports `<image>.dmg/<Volume>/<Name>.app`; DMG child inventory needs the native
 macOS mounting adapter. When a DMG has only its root identity, the projection is
 `partial` and says that bundle absence is unknown. Other inventory formats, such
 as APK or ASAR, are rejected as input errors.
+
+A raw disk image can fail before child inventory starts. For example, if
+`rea inspect-artifact ./capture.dmg --json` reports `target_unavailable`
+with `details.constraint` set to `file_format_rejected`, check
+`details.reason`. A capture ending just after `EFI PART` at offset 512
+has only 8 of the minimum 92 bytes of the GPT header. The byte counts
+refer to the header, even though the file is 520 bytes long. Recover the
+complete image before retrying. Changing the mounting adapter cannot
+supply the missing bytes.
 
 An inventoried directory whose name ends in `.app` is its own root even when its
 inventory is partial or lacks `Contents/`. For directory, ZIP, and DMG

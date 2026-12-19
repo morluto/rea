@@ -10,6 +10,29 @@ const GPT_REVISION_1_0 = 0x0001_0000;
 const HFS_PLUS_HEADER_END = 1028;
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
 
+export const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
+  const start = GPT_BLOCK_BYTES;
+  const signatureEnd = start + GPT_HEADER_SIGNATURE.length;
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < signatureEnd ||
+    fileSize >= start + GPT_MIN_HEADER_BYTES
+  )
+    return undefined;
+  const signature = prefix.subarray(start, signatureEnd);
+  if (
+    signature.length < GPT_HEADER_SIGNATURE.length ||
+    !signature.equals(GPT_HEADER_SIGNATURE)
+  )
+    return undefined;
+  return {
+    offset: start,
+    field: "header" as const,
+    availableBytes: fileSize - start,
+    requiredBytes: GPT_MIN_HEADER_BYTES,
+  };
+};
+
 export const hasDiskImageSignature = async (
   size: number,
   read: PositionalRead,

@@ -4,9 +4,18 @@
 cartridge ROM (`.gb`, `.gbc`) offline. The file name does not matter.
 Recognition reads the boot logo at `0x104`: at least its first 24 bytes, the
 half every boot ROM compares, must match. REA compares SHA-256 digests and
-does not carry the logo bytes. A file that has those logo bytes but ends
-before the header does (`0x150`) is refused as truncated, and the refusal
-names the offset where the file ends.
+does not carry the logo bytes. A file shorter than `0x11C` bytes cannot
+supply those 24 bytes, so the Game Boy reader cannot recognize it.
+
+For a recognized image, distinguish two kinds of short capture:
+
+- Below `0x150` bytes, inspection fails with `truncated` in the `header`
+  field. The counts start at file offset zero. For example, a file ending
+  at `0x140` has 320 bytes available and needs 336 to finish the header.
+  Obtain the complete image before retrying.
+- With a complete header but fewer bytes than the declared ROM size, REA
+  returns the inventory with `unknown` coverage. `program.bin` contains
+  only the bytes present in the file.
 
 Nothing is executed, decompressed or patched. A checksum, logo or size
 disagreement is reported and left unchanged.

@@ -52,13 +52,29 @@ in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
 `max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are
 unsupported. Package signatures (debsig/dpkg-sig) are not verified.
 
-With `detail` omitted, complete Evidence is returned when it fits the
+`inspect_deb_package` is an agent-budget operation. With `detail` omitted,
+the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and the retained `summary` of identity, ar members, coverage and counts
-otherwise; `detail: "complete"` always returns everything. The CLI accepts
-`--detail summary --evidence_output /absolute/path/deb.json` to save the
-complete Evidence and print the summary. `inspect_analysis_view` kind
-`evidence-json` pages the complete record without reopening the `.deb`.
+which defaults to 32,768 compact JSON bytes. Larger results include
+`delivery` facts and return a `summary` of identity, ar members,
+coverage and counts when it also fits. When the summary is withheld, the CLI
+prints the delivery facts and MCP returns `resource_constraint` with its
+paging call at `details.reported_limits.agent_budget.next`. Follow
+`delivery.next` when present to page the complete Evidence through
+`inspect_analysis_view` kind `evidence-json` without reopening the `.deb`.
+The response's `delivery.note` states the recovery, and a cache-file
+`delivery.next` names the retained file's path and Evidence ID. If the CLI
+reports `delivery.retained: "not-retained"`, use `delivery.rerun.complete`
+for full output or `delivery.rerun.retained` to save a new bundle.
+`--detail complete` / `detail: "complete"` requests the full Evidence inline
+even when it exceeds the agent result budget; the MCP transport limit still
+applies. Other MCP sessions deliver complete Evidence within that limit.
+
+The CLI accepts `--detail summary --evidence_output /absolute/path/deb.json`
+to save the complete Evidence in a bundle of your choosing and print the
+summary. An MCP server without Evidence retention refuses explicit summary
+and returns complete Evidence when `detail` is omitted.
 
 ## Failed inspection
 

@@ -62,15 +62,17 @@ describe("streamed JSON representation", () => {
     expect(bounded).toBeLessThan(exact);
   });
 
-  it("keeps bounded scalar sizes aligned with the first JSON part", () => {
+  it("sizes scalars and bounded UTF-8 output across the string chunk boundary", () => {
     for (const value of [null, true, -0, 1e21, "é😀\n", "\0".repeat(8192)]) {
-      expect(jsonByteLength(value, 0)).toBe(
-        Buffer.byteLength(JSON.stringify(value)),
-      );
+      const json = JSON.stringify(value);
+      expect(jsonByteLength(value, 0)).toBe(Buffer.byteLength(json));
+      expect(jsonTextCodeUnits(value)).toBe(json.length);
     }
     const long = "x".repeat(8191) + "😀";
+    const json = JSON.stringify(long);
     expect(jsonByteLength(long, 0)).toBe(1);
-    expect(jsonByteLength(long)).toBe(Buffer.byteLength(JSON.stringify(long)));
+    expect(jsonByteLength(long)).toBe(Buffer.byteLength(json));
+    expect(jsonTextCodeUnits(long)).toBe(json.length);
   });
 
   it("preserves surrogate pairs across string and buffer boundaries", () => {

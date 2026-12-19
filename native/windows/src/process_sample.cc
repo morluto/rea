@@ -135,8 +135,6 @@ ModulePathMap queryModulePathMap(const SampleSnapshot& snapshot) {
     if (!display.empty() && !actual->empty())
       paths.emplace_back(std::move(display), std::move(*actual));
   };
-  // Preserve the roots used by classification before choosing a drive alias.
-  // Query the parent itself: a symlinked executable may live elsewhere.
   addDirectory(snapshot.windowsDirectory);
   const auto separator = snapshot.executable.find_last_of(L"\\/");
   if (separator != std::wstring::npos)
@@ -155,7 +153,6 @@ std::optional<std::wstring> mappedModulePath(HANDLE process, HMODULE module,
                                            const ModulePathMap& paths) {
   const auto mapped = queryMappedImageNtPath(process, module);
   if (!mapped.value.has_value()) return std::nullopt;
-  // Resolve the section's device coordinate without opening or redirecting the file.
   for (const auto& [display, device] : paths) {
     const size_t length = device.size();
     if (mapped.value->size() > length && (*mapped.value)[length] == L'\\' &&
@@ -207,7 +204,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
   const TimePoint deadline =
       SteadyClock::now() + std::chrono::milliseconds(req.timeoutMs);
 
-  // 1. Open process read-only; degrade gracefully if only PROCESS_VM_READ is denied.
   bool hasVmRead = false;
   Handle process;
   std::vector<std::string> openingGaps;
@@ -242,7 +238,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
         "No accessible running process matches the selected PID");
   }
 
-  // 2. Verify process liveness, creation time, and live MEM_IMAGE backing file.
   VerifiedProcessImage verified;
   if (auto idErr = verifyTargetExecutableIdentity(
           process.get(), req.executable, req.sha256, req.launchTime,
@@ -265,7 +260,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
                           snap.mappedNtPath.size() * 6 +
                           snap.windowsDirectory.size() * 6;
 
-  // 3. Process memory counters (GetProcessMemoryInfo / K32GetProcessMemoryInfo).
   PROCESS_MEMORY_COUNTERS_EX mem{};
   mem.cb = sizeof(mem);
   if (K32GetProcessMemoryInfo(
@@ -284,7 +278,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     snap.truncated = true;
   }
 
-  // 4. Process CPU times (GetProcessTimes) + PID-reuse guard.
   FILETIME creation{}, exitTime{}, kernel{}, user{};
   if (GetProcessTimes(process.get(), &creation, &exitTime, &kernel, &user)) {
     const auto observedLaunch = filetimeToUnixSeconds(creation);
@@ -299,7 +292,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     snap.truncated = true;
   }
 
-  // 5. Handle count and GDI/USER GUI resource counts.
   DWORD handleCount = 0;
   if (GetProcessHandleCount(process.get(), &handleCount)) {
     snap.handleCount = static_cast<uint32_t>(handleCount);
@@ -331,7 +323,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     snap.truncated = true;
   }
 
-  // 6. Thread snapshot (CreateToolhelp32Snapshot + GetThreadTimes + GetThreadDescription).
   if (req.includeThreads) {
     if (isTimedOut(deadline)) {
       return sampleBoundaryError(
@@ -437,13 +428,11 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     }
   }
 
-  // 7. Loaded module inventory, using the mapped section's backing-file path.
   if (req.includeModules && hasVmRead) {
     if (isTimedOut(deadline)) {
       return sampleBoundaryError(
           "timeout", "Process sample reached its deadline before module enumeration");
     }
-    // Allocate strictly within the caller-controlled max_modules bound before querying.
     std::vector<HMODULE> handles(req.maxModules);
     DWORD neededBytes = 0;
     if (!K32EnumProcessModulesEx(
@@ -482,8 +471,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
         HMODULE mod = handles[i];
         const auto mappedPath = mappedModulePath(process.get(), mod, paths);
         DWORD pathLen = 0;
-        // Loader paths are usable for native targets, but WOW64 may record System32
-        // for a SysWOW64 image. Do not turn an unavailable mapped path into a guess.
         if (!mappedPath.has_value() && loaderPathReliable) {
           pathLen = K32GetModuleFileNameExW(
               process.get(), mod, pathBuf.data(),
@@ -562,8 +549,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     }
   }
 
-  // Re-check process liveness after collecting counters; record observed exit
-  // as a structured snapshot fact so single-snapshot and final-probe exits are preserved.
   if (auto deadAfter = checkProcessStillAlive(
           process.get(), "process-exited",
           "Selected process exited during sample collection")) {
@@ -825,7 +810,7 @@ void completeProcessSampleWork(napi_env env, napi_status status,
   }
 }
 
-}  // namespace
+}
 
 napi_value processSampleCall(napi_env env, const std::wstring& operation,
                              const std::vector<napi_value>& args) {
@@ -855,4 +840,4 @@ napi_value processSampleCall(napi_env env, const std::wstring& operation,
                 ERROR_INVALID_PARAMETER);
 }
 
-}  // namespace rea
+}

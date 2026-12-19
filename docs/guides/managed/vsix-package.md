@@ -10,11 +10,35 @@ or contact a marketplace.
 rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --json
 ```
 
-With `--detail summary --evidence_output /absolute/path/vsix.json`, the CLI
-saves the complete Evidence as a new bundle and prints a summary view with
-identity, engine, target platform, entry points, signature presence, coverage,
-and counts of activation events, commands, contents, interesting members and
-limitations.
+## Delivery budget
+
+With `detail` omitted, the CLI returns the complete report inline when it
+fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete
+Evidence subject to the transport limit.
+
+A report above the budget can return a summary when the summary fits and can
+be retained. It keeps identity, engine, target platform, entry points, signature
+presence, coverage, and counts of activation events, commands, contents,
+interesting members and limitations. If the summary is withheld, the CLI
+prints the delivery facts and MCP returns `resource_constraint` with the
+paging call at `details.reported_limits.agent_budget.next`.
+
+Follow `delivery.next` when present to page the retained report. If the CLI
+returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
+rerun and save the report, or `delivery.rerun.complete` to rerun and print it
+inline.
+
+Use `--detail complete` on the CLI or `detail: "complete"` on MCP to request
+the full report inline even above the budget. The MCP transport limit still
+applies. In an MCP session with retention, `detail: "summary"` requests the
+summary directly. For explicit CLI summary delivery, combine `--detail summary`
+with `--evidence_output` to save the complete report as a bundle.
+
+```sh
+rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --detail summary --evidence_output /absolute/path/vsix.json --json
+```
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:

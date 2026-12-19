@@ -20,7 +20,7 @@ import {
   type GpuPayloadTarget,
 } from "./GpuObject.js";
 import { readCudaTarget } from "./CudaTarget.js";
-import { readCudaFatbinary } from "./CudaFatbinary.js";
+import { CUDA_FATBINARY_MAGIC, readCudaFatbinary } from "./CudaFatbinary.js";
 import {
   decodeGpuPayload,
   decodeGpuPayloadStream,
@@ -286,7 +286,11 @@ export class GpuInventory {
       prefixLength,
       32,
     );
-    if (prefix.subarray(0, 4).equals(Buffer.from([0x50, 0xed, 0x55, 0xba]))) {
+    if (
+      prefix
+        .subarray(0, CUDA_FATBINARY_MAGIC.length)
+        .equals(CUDA_FATBINARY_MAGIC)
+    ) {
       await this.#cuda(source);
       return "cuda-fatbin";
     }
@@ -908,7 +912,9 @@ export class GpuInventory {
         assertArtifactReadActive(this.signal);
       }
       const prefix = await source.read(base, Math.min(32, source.size - base));
-      if (prefix.subarray(0, 24).equals(CLANG_BUNDLE_MAGIC)) {
+      if (
+        prefix.subarray(0, CLANG_BUNDLE_MAGIC.length).equals(CLANG_BUNDLE_MAGIC)
+      ) {
         const directory = await readClangBundleDirectory(
           source,
           base,
@@ -927,7 +933,7 @@ export class GpuInventory {
       }
       if (!prefix.subarray(0, CCOB_MAGIC.length).equals(CCOB_MAGIC))
         rejectGpu("Unexpected bytes between Clang offload bundles");
-      const header = readCcobHeader(prefix, source.size - base),
+      const header = readCcobHeader(prefix, source.size - base, base),
         { width, decoded: declaredDecodedSize, hash, version, method } = header;
       let total = header.total;
       let extentKnown = version !== 1;
