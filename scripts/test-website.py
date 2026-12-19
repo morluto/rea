@@ -2695,6 +2695,16 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(output.split(">")[0].lower(), '<html lang="ar" dir="rtl"')
                 self.assertIn('<body dir="ltr">', output)
 
+    def test_twitter_url_tracks_the_published_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            source = ('<meta name="Twitter:URL" content="https://rea.tools/guide/">'
+                      '<meta name="twitter:image" content="https://rea.tools/card.png">')
+            for metadata in (None, WEBSITE.PageMetadata()):
+                result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"}, metadata=metadata)
+                self.assertEqual(result, source.replace("/guide/", "/fr/guide/"))
+
     def test_edition_metadata_matches_head_tokens_case_insensitively(self):
         root = Path("project")
         page = root / "website/public/guide/index.html"
