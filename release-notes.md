@@ -999,6 +999,7 @@
 * **website:** keep external audit results when an HTTP response is malformed ([#20937](https://github.com/morluto/rea/issues/20937)) ([e2967bb](https://github.com/morluto/rea/commit/e2967bbbb9f90aa340238d77fb7c54397240e3b0))
 * **website:** keep gettext attribute order stable across Python hash seeds ([#20984](https://github.com/morluto/rea/issues/20984)) ([38c2499](https://github.com/morluto/rea/commit/38c249906d8b3b7082415b76fe5afa5ce30db2a3))
 * **website:** keep GitHub App pages out of repository link checks ([#21072](https://github.com/morluto/rea/issues/21072)) ([f0025f6](https://github.com/morluto/rea/commit/f0025f60744aecbc149c0c158d3eafe59ad9f84b))
+* **website:** keep GitHub feature and collection pages out of repository checks ([#21654](https://github.com/morluto/rea/issues/21654)) ([e4f9503](https://github.com/morluto/rea/commit/e4f95030481f9df4601ec969c2ae361291202115))
 * **website:** keep guide search and copy data when language tag casing differs ([#21560](https://github.com/morluto/rea/issues/21560)) ([35d9aa8](https://github.com/morluto/rea/commit/35d9aa8283ace995acc830088fd66f32e883f9a6))
 * **website:** keep guide search available when translation loading fails ([#21394](https://github.com/morluto/rea/issues/21394)) ([a8483ba](https://github.com/morluto/rea/commit/a8483babfc30ed678a82be79083acb38d8dc0efc))
 * **website:** keep hash-prefixed paragraphs out of exported heading outlines ([#21574](https://github.com/morluto/rea/issues/21574)) ([c7bd708](https://github.com/morluto/rea/commit/c7bd70865578b36a1a805fe40a7d9c3a987afd72))
@@ -1288,6 +1289,7 @@
 * **ci:** fetch PR mergeability details concurrently ([#20151](https://github.com/morluto/rea/issues/20151)) ([e476126](https://github.com/morluto/rea/commit/e4761263a76fd4462b0131526dfe99d638373265))
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
+* **ci:** hash the update fixture archive once per verification ([#21648](https://github.com/morluto/rea/issues/21648)) ([5b475fd](https://github.com/morluto/rea/commit/5b475fdabe452afb633b74165ce2b5f34f84dd8e))
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
@@ -2190,6 +2192,7 @@
 * **android-super:** explain geometry truncation before partition inventory ([#21335](https://github.com/morluto/rea/issues/21335)) ([27ee7cc](https://github.com/morluto/rea/commit/27ee7ccee720ddeaeaeea0a9775a85789207f748))
 * **android:** distinguish retained string offsets from Apktool decode offsets ([#21256](https://github.com/morluto/rea/issues/21256)) ([b1839ae](https://github.com/morluto/rea/commit/b1839aefe1301f55388c06e0aaeb7c236be87afe))
 * **android:** distinguish the boot magic check from versioned header sizes ([#21600](https://github.com/morluto/rea/issues/21600)) ([987aff8](https://github.com/morluto/rea/commit/987aff89c1664a6a6aec4a6a2d7508dfdf4b40d7))
+* **android:** explain sparse image recognition before the final magic byte ([#21652](https://github.com/morluto/rea/issues/21652)) ([eae076d](https://github.com/morluto/rea/commit/eae076d34f51cd582a09a7550dd9d5b31b05a999))
 * **android:** recover retained APK results when the summary is withheld ([#21240](https://github.com/morluto/rea/issues/21240)) ([dd6c755](https://github.com/morluto/rea/commit/dd6c75592f24199be80454929555d9b5e4e8d3b7))
 * **android:** state budgeted delivery for JNI bindings CLI ([#20881](https://github.com/morluto/rea/issues/20881)) ([f4c0098](https://github.com/morluto/rea/commit/f4c009898c372c12f2e10cff397e0cdc3fffca10))
 * **api:** distinguish OpenAPI YAML input from CLI output format ([#21362](https://github.com/morluto/rea/issues/21362)) ([a5383dc](https://github.com/morluto/rea/commit/a5383dc4ef32a667f22db885a9a2e7ae9bcbbe7a))
@@ -2398,6 +2401,7 @@
 * **oci:** select the layout root after extracting an image archive ([#20639](https://github.com/morluto/rea/issues/20639)) ([aef086d](https://github.com/morluto/rea/commit/aef086d6c53d08550d53a72b75f040999b2c618a))
 * **pcap:** state that Windows resolves tools to absolute PATH entries ([#20430](https://github.com/morluto/rea/issues/20430)) ([0f850dd](https://github.com/morluto/rea/commit/0f850ddd2f8f0ea4ff91fcba1494a438c6c27b4d))
 * **pcap:** state withheld-summary recovery for inspect_pcap_capture ([#21478](https://github.com/morluto/rea/issues/21478)) ([acc17a9](https://github.com/morluto/rea/commit/acc17a9a3d3c2744fda85ca849d2402a8d6df17c))
+* **pe-certificates:** distinguish unrecognized signatures from malformed MZ headers ([#21642](https://github.com/morluto/rea/issues/21642)) ([1c9284f](https://github.com/morluto/rea/commit/1c9284f14fa763e210d739c5f3648672339d2964))
 * **pe-imports:** name the max_text_bytes control for import name text ([#19537](https://github.com/morluto/rea/issues/19537)) ([b481e61](https://github.com/morluto/rea/commit/b481e61f68d3b9a2da1fb7397a54b4a0cdb4fd06))
 * **pe-resources:** document the per-call max_metadata_bytes budget ([#15304](https://github.com/morluto/rea/issues/15304)) ([2845357](https://github.com/morluto/rea/commit/284535753b98e6255b56a763af0bf1e17bc34c6b))
 * **pe:** distinguish omitted DLL rows from a withheld import summary ([#21338](https://github.com/morluto/rea/issues/21338)) ([58f1a56](https://github.com/morluto/rea/commit/58f1a56df1a141abb977e1fddc083d76486b3ffb))
@@ -2471,6 +2475,7 @@
 * **windows:** distinguish root inventory from shortcut argument coverage ([#21516](https://github.com/morluto/rea/issues/21516)) ([15c2666](https://github.com/morluto/rea/commit/15c2666e9fb3d1b1b716f1181549befe6501e06b))
 * **windows:** explain portable launcher template mismatches ([#21324](https://github.com/morluto/rea/issues/21324)) ([8b90232](https://github.com/morluto/rea/commit/8b9023295026cf74fbaf67970cf34936be566e59))
 * **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
+* **wxapkg:** distinguish truncated package data from malformed names ([#21653](https://github.com/morluto/rea/issues/21653)) ([13523b3](https://github.com/morluto/rea/commit/13523b3d5809d1dd549703fb0931c3bed862a621))
 
 
 ### Tests
