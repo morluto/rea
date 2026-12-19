@@ -266,8 +266,26 @@ for (const { title, root, internalName, name, declarations } of [
     internalName: "sample/Word",
     name: "compareTo",
     declarations: [
-      ["(Lsample/Word;)I", ["public"]],
-      ["(Ljava/lang/Object;)I", ["public", "bridge", "synthetic"]],
+      [
+        "(Lsample/Word;)I",
+        ["public"],
+        {
+          byte_length: 12,
+          bytes_hex: expect.stringMatching(
+            /^2ab4([0-9a-f]{4})2bb4\1b6[0-9a-f]{4}ac$/u,
+          ),
+        },
+      ],
+      [
+        "(Ljava/lang/Object;)I",
+        ["public", "bridge", "synthetic"],
+        {
+          byte_length: 9,
+          bytes_hex: expect.stringMatching(
+            /^2a2bc0[0-9a-f]{4}b6[0-9a-f]{4}ac$/u,
+          ),
+        },
+      ],
     ],
   },
   {
@@ -280,6 +298,12 @@ for (const { title, root, internalName, name, declarations } of [
       [
         "(Lkotlin/Pair;Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/Object;)Lkotlin/Pair;",
         ["public", "static", "synthetic"],
+        {
+          byte_offset: 2413,
+          byte_length: 29,
+          sha256:
+            "40526f2b4528a9595e5ffd54f5f255f97f29a495a17aa564599a55d566fc85e3",
+        },
       ],
     ],
   },
@@ -288,7 +312,18 @@ for (const { title, root, internalName, name, declarations } of [
     root: libraryRoot,
     internalName: "scala/Some",
     name: "copy$default$1",
-    declarations: [["()Ljava/lang/Object;", ["public"]]],
+    declarations: [
+      [
+        "()Ljava/lang/Object;",
+        ["public"],
+        {
+          byte_offset: 3453,
+          byte_length: 5,
+          sha256:
+            "059c854ea766d895e107d7f9b485b913b96401236616c582ab00790a673080d0",
+        },
+      ],
+    ],
   },
 ] as const) {
   cliTest.skipIf(root === undefined)(title, async ({ cli }) => {
@@ -326,7 +361,7 @@ for (const { title, root, internalName, name, declarations } of [
     });
     if (page.table !== "methods") throw new Error("Expected methods");
     expect(page.items).toHaveLength(declarations.length);
-    for (const [descriptor, flags] of declarations) {
+    for (const [descriptor, flags, expectedCode] of declarations) {
       const method = page.items.find((item) => item.descriptor === descriptor);
       if (method?.bytecode?.status !== "present")
         throw new Error(
@@ -336,6 +371,7 @@ for (const { title, root, internalName, name, declarations } of [
       expect(method.access_flags).toBe(bytes.readUInt16BE(method.byte_offset));
       expect(method.access_flag_names).toEqual(flags);
       const code = method.bytecode;
+      expect(code).toMatchObject(expectedCode);
       expect(code.byte_offset).toBeGreaterThan(method.byte_offset);
       expect(code.byte_offset + code.byte_length).toBeLessThanOrEqual(
         method.byte_offset + method.byte_length,
@@ -348,8 +384,6 @@ for (const { title, root, internalName, name, declarations } of [
       expect(code.sha256).toBe(
         createHash("sha256").update(original).digest("hex"),
       );
-      if (method.access_flag_names.includes("bridge"))
-        expect(code.bytes_hex).toMatch(/^2a2bc0[0-9a-f]{4}b6[0-9a-f]{4}ac$/u);
     }
     await callOk(call, "close_binary", {});
     expect((await readFile(path)).equals(bytes)).toBe(true);
