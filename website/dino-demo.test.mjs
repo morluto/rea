@@ -329,3 +329,43 @@ await test("canceled keyboard and pointer input leave the demo idle", async (t) 
   await canvas.click();
   assert.equal(await start.textContent(), "Pause");
 });
+
+await test("canceled control clicks leave the dinosaur demo idle", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const start = page.locator("[data-dino-start]");
+  const jump = page.locator("[data-dino-jump]");
+  const reset = page.locator("[data-dino-reset]");
+  const cancelNextClick = () =>
+    page.evaluate(() => {
+      document.addEventListener("click", (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    });
+  await cancelNextClick();
+  await start.click();
+  assert.equal(
+    await start.textContent(),
+    "Play",
+    "a canceled Play click does not start",
+  );
+  await cancelNextClick();
+  await jump.click();
+  assert.equal(
+    await start.textContent(),
+    "Play",
+    "a canceled Jump click does not start",
+  );
+  await start.click();
+  assert.equal(await start.textContent(), "Pause");
+  await cancelNextClick();
+  await reset.click();
+  assert.equal(
+    await start.textContent(),
+    "Pause",
+    "a canceled Reset click keeps the run",
+  );
+  await reset.click();
+  assert.equal(await start.textContent(), "Play");
+});
