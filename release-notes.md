@@ -897,6 +897,7 @@
 * **website:** keep checking download members after a deflate failure ([#21013](https://github.com/morluto/rea/issues/21013)) ([9d4b7ba](https://github.com/morluto/rea/commit/9d4b7bafb52ce1de356476e151536aea632be3de))
 * **website:** keep checking links after an encoded null in a path ([#20876](https://github.com/morluto/rea/issues/20876)) ([4b1e38b](https://github.com/morluto/rea/commit/4b1e38bf3b6946ddb1797c088e453ebc33811fab))
 * **website:** keep checking repository links after Markdown read errors ([#21033](https://github.com/morluto/rea/issues/21033)) ([f34fd29](https://github.com/morluto/rea/commit/f34fd29988d9c090cc312b8e8d2007d8f72abe33))
+* **website:** keep contributor search usable when translations fail ([#21330](https://github.com/morluto/rea/issues/21330)) ([daa0679](https://github.com/morluto/rea/commit/daa0679e063d1506cad43fc44c7cd40932ba3eb3))
 * **website:** keep decorative labels out of breadcrumb structured data ([#20960](https://github.com/morluto/rea/issues/20960)) ([5578225](https://github.com/morluto/rea/commit/5578225be85763c50ab0a7e79ac75226bcda0f0b))
 * **website:** keep draft breadcrumbs out of self-closing templates ([#21148](https://github.com/morluto/rea/issues/21148)) ([4b9112f](https://github.com/morluto/rea/commit/4b9112f9fbdb376651476ffe685d8766f4fd4209))
 * **website:** keep external audit results when an HTTP response is malformed ([#20937](https://github.com/morluto/rea/issues/20937)) ([e2967bb](https://github.com/morluto/rea/commit/e2967bbbb9f90aa340238d77fb7c54397240e3b0))
