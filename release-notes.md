@@ -921,6 +921,7 @@
 * **website:** audit external links in public stylesheets ([#21397](https://github.com/morluto/rea/issues/21397)) ([7581213](https://github.com/morluto/rea/commit/7581213043728506d04ba918b371a6cc3c501c3d))
 * **website:** audit github.com raw file links through the Contents API ([#21539](https://github.com/morluto/rea/issues/21539)) ([2de7759](https://github.com/morluto/rea/commit/2de775964d04196d0b6b17f87437107f446d556a))
 * **website:** avoid counting translation examples inside a runtime label as calls ([#21570](https://github.com/morluto/rea/issues/21570)) ([45f360c](https://github.com/morluto/rea/commit/45f360c0939c42224ad372f4eba2ac668d9b3a6a))
+* **website:** avoid repository probes for GitHub discovery pages ([#21616](https://github.com/morluto/rea/issues/21616)) ([e4a4195](https://github.com/morluto/rea/commit/e4a4195119c7c630fbbd394cea2f130a91b5101d))
 * **website:** avoid serving an HTML fallback as Markdown ([#21005](https://github.com/morluto/rea/issues/21005)) ([f87b9da](https://github.com/morluto/rea/commit/f87b9daf0cadf7c138fb97aa34e259b23a45b327))
 * **website:** catch reciprocal hreflang clusters pointing x-default at the wrong edition ([#21558](https://github.com/morluto/rea/issues/21558)) ([a60e16f](https://github.com/morluto/rea/commit/a60e16f6ccbedc5a7ee55a0c1c75751d8035fbba))
 * **website:** check comma-separated meta refresh targets ([#21549](https://github.com/morluto/rea/issues/21549)) ([7cd0203](https://github.com/morluto/rea/commit/7cd0203151013f28d8e1ce518ad0e13cfa4f89e7))
