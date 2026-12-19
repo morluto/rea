@@ -496,7 +496,11 @@ const readCount = (
 ): number => {
   const count = header.u32(offset);
   if (count > header.bytes.length)
-    throw malformedNib(`${label} count exceeds the archive length`);
+    throw truncatedInput(
+      "nib-archive",
+      `NIBArchive ${label} count ${String(count)} exceeds the ${String(header.bytes.length)}-byte archive`,
+      { offset, field: `${label} table count` },
+    );
   return count;
 };
 
@@ -506,8 +510,13 @@ const readOffset = (
   label: string,
 ): number => {
   const value = header.u32(offset);
-  if (value < 50 || value > header.bytes.length)
-    throw malformedNib(`${label} table offset is invalid`);
+  if (value < 50) throw malformedNib(`${label} table offset is invalid`);
+  if (value > header.bytes.length)
+    throw truncatedInput(
+      "nib-archive",
+      `NIBArchive ${label} table offset ${String(value)} lies past the ${String(header.bytes.length)}-byte archive`,
+      { offset, field: `${label} table offset` },
+    );
   return value;
 };
 

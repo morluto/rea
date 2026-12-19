@@ -167,7 +167,12 @@ const compareText = (
   const identical = left === right;
   const changes = identical
     ? []
-    : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
+    : diffLines(left, right, {
+        maxEditLength: 10_000,
+        ...(left.includes("\n") || right.includes("\n")
+          ? { timeout: 100 }
+          : {}),
+      });
   if (changes === undefined)
     return unresolvedText(
       "Bounded line diff exceeded its time or edit-distance limit.",

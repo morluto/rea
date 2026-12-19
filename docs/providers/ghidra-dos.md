@@ -23,6 +23,15 @@ not name its entry function `entry`. MCP uses `open_binary`, `list_procedures`,
 `procedure_info`, `read_function_instructions`, and `analyze_function` with the
 same admitted target and provider semantics.
 
+If the file begins with `MZ` but is shorter than the 28-byte fixed header,
+REA rejects it before Ghidra import. Check the file with
+`rea inspect-artifact /absolute/path/to/legacy.exe --json`. For a 27-byte
+file, the CLI returns `target_unavailable` with `details.constraint` set to
+`file_format_rejected` and `details.reason` set to
+`truncated DOS MZ header: 27 bytes available, at least 28 required`.
+Retrieve a complete copy before retrying. The 28-byte minimum covers only
+the fixed fields, so padding the file cannot recover the missing declarations.
+
 The DOS MZ parser validates page counts, initialized module length, header and
 relocation-table bounds, relocation destinations, and the initialized entry
 point using the available structural bytes and actual file length. It reports

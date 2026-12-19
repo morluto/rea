@@ -1,4 +1,5 @@
 import { throwIfCancelled } from "../domain/throwIfCancelled.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
@@ -22,9 +23,9 @@ import {
   tarStoredDataBytes,
   walkPaxRecords,
 } from "../domain/tarFormat.js";
-import { constants, zstdDecompressSync } from "node:zlib";
+import { constants, gunzipSync, zstdDecompressSync } from "node:zlib";
 
-import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
+import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import {
   countDebianRelationshipItems,
@@ -196,6 +197,14 @@ type ArParse = {
 };
 
 const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
+  if (
+    bytes.length === AR_MAGIC.length - 1 &&
+    AR_MAGIC.subarray(0, bytes.length).equals(bytes)
+  )
+    throw new DebPackageFormatFailure(
+      "truncated",
+      `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
+    );
   if (
     bytes.length < AR_MAGIC.length ||
     !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
@@ -714,25 +723,17 @@ const expandArchive = async (
     }
     return decoded.value;
   }
-  if (compression === "gzip") {
-    const result = gunzip(member.bytes, limit);
-    if (!result.ok)
-      throw result.error === "too_large"
-        ? oversize(true)
-        : new DebPackageFormatFailure(
-            "malformed",
-            `${member.name} is not a readable gzip stream.`,
-          );
-    return result.value;
-  }
-  if (compression === "zstd") {
+  if (compression === "gzip" || compression === "zstd") {
+    const format = compression === "gzip" ? "gzip" : "Zstandard";
     try {
-      return zstdDecompressSync(member.bytes, {
-        maxOutputLength: Math.max(1, limit),
-        params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
-      });
+      return compression === "gzip"
+        ? gunzipSync(member.bytes, { maxOutputLength: limit })
+        : zstdDecompressSync(member.bytes, {
+            maxOutputLength: Math.max(1, limit),
+            params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
+          });
     } catch (cause: unknown) {
-      const code = (cause as { readonly code?: unknown }).code;
+      const code = reportedSystemCode(cause);
       if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
       if (code === "ZSTD_error_frameParameter_windowTooLarge")
         throw new DebPackageAllowanceFailure(
@@ -742,9 +743,12 @@ const expandArchive = async (
           undefined,
           { cause },
         );
+      const truncated = code === "Z_BUF_ERROR";
       throw new DebPackageFormatFailure(
-        "malformed",
-        `${member.name} is not a readable Zstandard stream.`,
+        truncated ? "truncated" : "malformed",
+        truncated
+          ? `${member.name} is a truncated ${format} stream.`
+          : `${member.name} is not a readable ${format} stream.`,
         undefined,
         { cause },
       );

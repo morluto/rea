@@ -813,6 +813,18 @@ it("recognizes a file ending inside the first descriptor and fails it as truncat
   });
 });
 
+it("reports a file ending after the CD001 identifier as truncated", async () => {
+  const { bytes } = image();
+  await expect(
+    scanCanonicalArtifactInventory(
+      await fixture(bytes.subarray(0, 16 * SECTOR + 6)),
+    ),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    message: expect.stringContaining("first volume descriptor"),
+  });
+});
+
 it("reports complete coverage for a primary-only image and names the unwalked primary tree under Joliet", async () => {
   const primary = await scanCanonicalArtifactInventory(
     await fixture(image().bytes),
