@@ -23,14 +23,17 @@ analyzer selects extracted files by suffix.
 ## Delivery when detail is omitted
 
 `inspect_artifact` and `extract_artifact` are
-[agent-budget operations](../../reference/limits-and-recovery.md#agent-result-budget).
+[agent-budget operations](reference/limits-and-recovery.md#agent-result-budget).
 With `detail` omitted, the CLI returns complete Evidence inline when it fits
 the agent result budget. A larger CLI result returns the delivery facts and a
 retained summary when it fits, saving the complete record to the
 `evidence_bundle.path` it reports. Follow `delivery.next` to page that record.
-When the CLI saved no copy (`delivery.retained: "not-retained"`), use
-`delivery.rerun.retained` to rerun and save it, or `delivery.rerun.complete` to
-rerun and print it inline.
+If inspection reports `delivery.retained: "not-retained"`, use
+`delivery.rerun.retained` to repeat the inspection and save it, or
+`delivery.rerun.complete` to print it inline. Extraction writes files and
+cannot recover the same result by rerunning. If automatic retention cannot
+save a completed extraction, the CLI delivers its complete Evidence inline.
+Failures while publishing a bundle are reported separately.
 
 MCP applies the same budget when the session retains Evidence and offers
 `inspect_analysis_view`. A larger result returns a retained summary and
