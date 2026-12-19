@@ -252,6 +252,8 @@
 
 - Keep the homepage section label and current navigation link in sync for encoded fragment IDs. [#21655](https://github.com/morluto/rea/pull/21655). Thanks @XiaoBinGan.
 
+- Keep focusable headings in the homepage tab order after navigating to them. [#21689](https://github.com/morluto/rea/pull/21689). Thanks @2SinceJuly.
+
 - Report empty website copy-button targets during verification. [#21485](https://github.com/morluto/rea/pull/21485). Thanks @2SinceJuly.
 
 - Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.
