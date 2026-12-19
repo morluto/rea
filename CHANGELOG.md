@@ -430,6 +430,8 @@
 
 - Verify main-branch GitHub raw download links against repository files during offline website checks. [#21233](https://github.com/morluto/rea/pull/21233). Thanks @XiaoBinGan.
 
+- Check raw download links on github.com against GitHub file metadata during external link audits. [#21539](https://github.com/morluto/rea/pull/21539). Thanks @2SinceJuly.
+
 - Include external links from standalone SVGs in website audits and report skipped SVG files. [#21472](https://github.com/morluto/rea/pull/21472). Thanks @ShuaixinHuang.
 
 - Keep external link audit results when HTML, CSS, or Markdown sources cannot be read. [#21512](https://github.com/morluto/rea/pull/21512). Thanks @2SinceJuly.
