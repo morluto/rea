@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report ESP32-family images with a known chip ID and a cut fixed header as truncated. [#21386](https://github.com/morluto/rea/pull/21386). Thanks @XiaoBinGan.
+
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
