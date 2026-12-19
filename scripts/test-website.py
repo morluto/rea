@@ -1991,6 +1991,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_checks_each_language_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for lang, edition in (("en", site), ("fr", site / "fr")):
+                edition.mkdir(exist_ok=True)
+                (edition / "guide-search.json").write_text("[")
+                for name in ("index.html", "other.html"):
+                    (edition / name).write_text(
+                        f'<html lang="{lang}"><head><meta name="guide-search" content="guide-search.json"></head></html>'
+                    )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e.split(":")[0] for e in errors if "guide-search.json: invalid JSON" in e],
+                                  ["guide-search.json", "fr/guide-search.json"])
+
     def test_guide_search_reports_invalid_data_once_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
