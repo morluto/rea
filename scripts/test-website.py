@@ -2517,6 +2517,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
             extract_catalogs(root)
             yield root
 
+    def test_catalog_deduplicates_locations_per_message_in_first_seen_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<p>Next</p><p>Back</p><p>Next</p>\n' + '<p>Next</p>\n' * 12)
+            other = page.with_name("other.html")
+            other.write_text('<p>Next</p>')
+            catalog = website_i18n.source_catalog(root)
+            entry = catalog.find("Next", msgctxt="page:index.html")
+            self.assertEqual(entry.occurrences, [
+                ("website/public/index.html", str(line)) for line in range(1, 14)
+            ])
+            back = catalog.find("Back", msgctxt="page:index.html")
+            self.assertEqual(back.occurrences, [("website/public/index.html", "1")])
+            second = catalog.find("Next", msgctxt="page:other.html")
+            self.assertEqual(second.occurrences, [("website/public/other.html", "1")])
+
     def test_source_catalog_extracts_text_and_attributes_from_one_document(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -651,6 +651,7 @@ def source_catalog(root):
     catalog = polib.POFile(wrapwidth=88)
     catalog.metadata = {"Project-Id-Version": "REA website", "MIME-Version": "1.0", "Content-Type": "text/plain; charset=UTF-8", "Content-Transfer-Encoding": "8bit"}
     entries = {}
+    seen_locations = set()
 
     def add(context, text, slots, reference, line):
         key = context, text
@@ -660,7 +661,9 @@ def source_catalog(root):
             entries[key] = entry
             catalog.append(entry)
         occurrence = (reference, str(line))
-        if occurrence not in entries[key].occurrences:
+        location = key, occurrence
+        if location not in seen_locations:
+            seen_locations.add(location)
             entries[key].occurrences.append(occurrence)
 
     for path in reading_pages(site):
