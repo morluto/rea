@@ -2978,6 +2978,32 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(polib.pofile(first).find("Read").msgstr, "Lire")
             self.assertEqual(polib.pofile(last).metadata["Language"], "de")
 
+    def test_svg_tspan_labels_preserve_positioning_and_protected_text(self):
+        source = ('<svg><text>Read <tspan x="10" dy="2">the guide</tspan>'
+                  '<tspan translate="no">ID</tspan></text></svg>')
+        units = list(website_i18n.figure_units(source, "guide.svg"))
+        self.assertEqual([key for key, _, _ in units], [
+            ("figure:guide.svg", "Read {ph0}the guide{ph1}{ph2}"),
+        ])
+        _, node, slots = units[0]
+        translated = website_i18n.restore_inline("Lire {ph0}le guide{ph1}{ph2}", slots)
+        self.assertEqual(source[:node.open_end] + translated + source[node.end_start:],
+                         source.replace("Read", "Lire").replace("the guide", "le guide"))
+
+    def test_catalog_accepts_self_closing_tspan_in_svg_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figure = root / "website/public/assets/figures/guide.svg"
+            figure.parent.mkdir(parents=True)
+            figure.write_text('<svg><text>Read<tspan dx="2"/> more</text></svg>')
+            template = website_i18n.source_catalog(root)
+            key = ("figure:guide.svg", "Read{ph0} more")
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            catalog.append(polib.POEntry(msgctxt=key[0], msgid=key[1], msgstr="Lire{ph0} plus"))
+            messages, _ = checked_catalog(root, {"code": "fr"}, template, catalog=catalog)
+            self.assertEqual(messages[key], "Lire{ph0} plus")
+
     def test_figure_labels_respect_inherited_translation_exclusions(self):
         source = ('<svg><title>Diagram</title><g translate="NO"><g><text>Protocol</text></g></g>'
                   '<desc data-i18n-skip="">Evidence</desc><text>Results</text></svg>')

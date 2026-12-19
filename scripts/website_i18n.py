@@ -644,6 +644,13 @@ def document_runtime(root, page, document, units):
 
 def figure_units(source, name, *, document=None):
     """Yield gettext keys and source nodes for translatable SVG labels."""
+    def label_content(node):
+        return all(
+            not isinstance(child, Node) or child.tag == "!--"
+            or (child.tag == "tspan" and label_content(child))
+            for child in node.children
+        )
+
     context = "figure:" + name
     if document is None:
         document = Document(source)
@@ -651,7 +658,7 @@ def figure_units(source, name, *, document=None):
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
         children = [child for child in node.children if isinstance(child, Node)]
-        if any(child.tag != "!--" for child in children):
+        if not label_content(node):
             continue
         if children:
             text, slots = unit_text(document, node)
@@ -802,7 +809,8 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         if slots:
             fragment = restore_inline(entry.msgstr, slots)
             try:
-                Document("<div>" + fragment + "</div>")
+                wrapper = "svg" if (entry.msgctxt or "").startswith("figure:") else "div"
+                Document(f"<{wrapper}>{fragment}</{wrapper}>")
             except ValueError as error:
                 raise ValueError(f"{path}: {entry.msgctxt}: invalid inline markup in {entry.msgid[:100]!r}: {error}") from error
         messages[key] = entry.msgstr.strip()
