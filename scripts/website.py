@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
@@ -97,6 +97,9 @@ def checked_contributors(data):
             url = urlsplit(value)
             if url.scheme != "https" or url.netloc != host or not url.path:
                 raise ValueError(f"Invalid public {key}: {login}")
+            if key == "html_url" and person["type"] == "User":
+                if unquote(url.path).rstrip("/").casefold() != "/" + login.casefold():
+                    raise ValueError(f"Contributor profile does not match login: {login}")
         ids.add(identity)
         logins.add(login.casefold())
     return data
