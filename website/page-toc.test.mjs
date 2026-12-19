@@ -397,7 +397,7 @@ await test("reading progress adjusts when a disclosure adds content below the re
   );
 });
 
-await test("contents use a visible heading after a hidden heading in the same section", async (t) => {
+await test("contents use each section's own visible heading", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -411,6 +411,7 @@ await test("contents use a visible heading after a hidden heading in the same se
           `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
       )
       .join("") +
+    '<section class="article-section" id="wrapper"><section class="article-section" id="nested"><h2>Nested heading</h2></section></section>' +
     '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><h2>Visible heading</h2></section>';
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -432,8 +433,12 @@ await test("contents use a visible heading after a hidden heading in the same se
     "first",
     "second",
     "third",
+    "Nested heading",
     "Visible heading",
   ]);
+  assert.equal(await page.locator("#nested .anchor-btn").count(), 1);
+  assert.equal(await page.locator('.toc a[href="#wrapper"]').count(), 0);
+  assert.equal(await page.locator('.toc a[href="#nested"]').count(), 1);
   assert.equal(
     await page.locator("#variants h2[hidden] .anchor-btn").count(),
     0,

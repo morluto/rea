@@ -87,6 +87,7 @@ function initializeSectionEnhancements(t) {
   const headings = sections
     .map((section) => {
       for (const heading of section.querySelectorAll("h2")) {
+        if (heading.closest(".article-section[id]") !== section) continue;
         const text = headingLabel(heading);
         if (text !== "") return { section, heading, text };
       }
