@@ -3010,6 +3010,7 @@
 * **java:** share the Maven metadata refusal across adapters ([#20617](https://github.com/morluto/rea/issues/20617)) ([50eea20](https://github.com/morluto/rea/commit/50eea205862555a05886d4c37fc1a95183433cda))
 * **jvm:** compare batched JAR lookups with the native JDK ([#20915](https://github.com/morluto/rea/issues/20915)) ([2020f2a](https://github.com/morluto/rea/commit/2020f2a0c47ce2cd5844ed2f870c567378c3a79b))
 * **jvm:** compare nested archive selection with JDK lookups on six hosts ([#20826](https://github.com/morluto/rea/issues/20826)) ([f1c92e6](https://github.com/morluto/rea/commit/f1c92e6fdc208625fbdf92df171dac17f6b66b52))
+* **jvm:** distinguish Java 8 bridge methods from typed declarations ([#21735](https://github.com/morluto/rea/issues/21735)) ([992d859](https://github.com/morluto/rea/commit/992d859f870e87b51a18f1dbe0517c4b42c305ff))
 * **jvm:** fetch pinned Vineflower from its upstream release ([#22037](https://github.com/morluto/rea/issues/22037)) ([9dcd247](https://github.com/morluto/rea/commit/9dcd24705aa65d522f0ecd3a5e2ebfb02aeda436))
 * **jvm:** recover a Java 8 class from a partially readable JAR ([#22042](https://github.com/morluto/rea/issues/22042)) ([8f3dbf9](https://github.com/morluto/rea/commit/8f3dbf99cb786175e1af99448d14771d94f5b49d))
 * **jvm:** verify classes from installed JDK compilers ([#20903](https://github.com/morluto/rea/issues/20903)) ([934046b](https://github.com/morluto/rea/commit/934046b162a62618690b61bf2f191a72614b0075))
