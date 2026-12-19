@@ -1,4 +1,8 @@
-import { afterTypeArguments, tokenize } from "./source-tokens.mjs";
+import {
+  afterTypeArguments,
+  isMemberAccess,
+  tokenize,
+} from "./source-tokens.mjs";
 
 const matches = (tokens, start, pattern) =>
   pattern.every((text, offset) => tokens[start + offset]?.text === text);
@@ -109,6 +113,7 @@ export const recordPredicateCounts = (source) => {
     if (
       (token.text === "const" && binding) ||
       (token.text === "function" &&
+        !isMemberAccess(tokens[index - 1]) &&
         (binding || tokens[index + 1]?.text === "("))
     ) {
       if (tokens[index + 1]?.text === "isRecord") named += 1;
