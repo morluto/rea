@@ -60,6 +60,34 @@ it("counts a field outside Budget classes compared with a limit once", () => {
   expect(budgetArithmeticCount(reader)).toBe(2);
 });
 
+it("counts a field updated by assigning its own sum or difference", () => {
+  for (const operator of ["+", "-"])
+    expect(
+      budgetArithmeticCount(
+        [
+          "class Reader {",
+          "  read(size: number): void {",
+          `    this.#seen = this.#seen ${operator} size;`,
+          "    if (this.#seen > LIMIT) throw failure();",
+          "  }",
+          "}",
+        ].join("\n"),
+      ),
+    ).toBe(1);
+});
+
+it("does not count assigning one field from arithmetic on another", () => {
+  const reader = [
+    "class Reader {",
+    "  read(position: number): void {",
+    "    this.#end = this.#position + position;",
+    "    if (this.#end > LIMIT) throw failure();",
+    "  }",
+    "}",
+  ].join("\n");
+  expect(budgetArithmeticCount(reader)).toBe(0);
+});
+
 it("counts the same field name separately in each class", () => {
   const readers = [
     "class First {",

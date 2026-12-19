@@ -7,7 +7,8 @@ const memberDeclaration =
 const namedAllowance =
   /this\.#?\w*(?:[Rr]emaining|[Rr]etained|[Uu]sed)\w*\s*[-+]=/gu;
 
-const adjusted = /(?:\+\+|--)this\.(#?\w+)|this\.(#?\w+)\s*(?:[-+]=|\+\+|--)/gu;
+const adjusted =
+  /(?:\+\+|--)this\.(#?\w+)|this\.(#?\w+)\s*(?:[-+]=|\+\+|--)|this\.(#?\w+)\s*=\s*this\.\3\s*[-+]/gu;
 
 const escape = (name) => name.replaceAll("$", "\\$");
 
@@ -41,7 +42,7 @@ const topLevelClass =
 const limitedFields = (scope, exempt) => {
   const limited = new Set();
   for (const match of scope.matchAll(adjusted)) {
-    const name = match[1] ?? match[2];
+    const name = match[1] ?? match[2] ?? match[3];
     if (isNamedAllowance(match[0]) || limited.has(name) || exempt.has(name))
       continue;
     if (comparedWithLimit(scope, name)) limited.add(name);
@@ -96,7 +97,7 @@ export const budgetArithmeticCount = (content, file) => {
     count += namedAllowances(body, fields);
     if (name.endsWith("Budget")) {
       for (const match of body.matchAll(adjusted)) {
-        const field = match[1] ?? match[2];
+        const field = match[1] ?? match[2] ?? match[3];
         if (isNamedAllowance(match[0]) || fields.has(field)) continue;
         if (comparedIn(body, field)) count += 1;
       }
