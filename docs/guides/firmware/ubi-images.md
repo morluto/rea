@@ -5,8 +5,9 @@ file from `ubinize` or a NAND dump of a UBI partition) by the `UBI#`
 erase-counter header at offset 0 with a valid header CRC, independent of the
 file name. They read the erase-counter (EC) and volume-identifier (VID)
 headers and the volume table, then reassemble each volume from its logical
-eraseblocks (LEBs). Nothing is mounted, attached or written, and UBIFS or
-SquashFS contents inside a volume are not decoded.
+eraseblocks (LEBs). Extraction writes reassembled volumes to the output
+directory. Neither operation mounts or attaches the image, modifies the
+source, or decodes UBIFS or SquashFS contents inside a volume.
 
 The same domain facts and artifact reader serve CLI and MCP. The root is an
 archive with unknown executable architecture. A `UBI#` header whose CRC does
@@ -112,6 +113,17 @@ data, so it is refused the same way (with `used_ebs: null` for unmapped static
 volumes). LEBs of volumes without
 a volume table record, and LEB numbers outside their volume, are counted in
 `ignored_leb_count`. A full extract fails when any volume is refused.
+
+For example, if `volumes/rootfs` is missing LEB 1 between LEBs 0 and 2,
+a full extraction reports `details.reason: "unavailable"`. To recover an
+intact `volumes/config`, run `rea inspect-artifact ./nand.ubi --detail complete --json`.
+In the `inventory_artifact` substep, find the occurrence with that logical
+path and `hash_status: "verified"`. Substitute its `occurrence_id` below
+and choose a fresh output directory.
+
+```sh
+rea extract-artifact ./nand.ubi --occurrence-id occ_EXAMPLE --output-root /absolute/config-only --json
+```
 
 Other VID `data_crc` values are not verified (`data_crc_verified: false`).
 
