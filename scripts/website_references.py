@@ -220,7 +220,6 @@ def render_markdown(tokens):
 
 
 def svg_reference_attributes(root):
-    """Yield each SVG URL with whether its selected fragment needs an ID check."""
     xlink_href = "{http://www.w3.org/1999/xlink}href"
     for element in root.iter():
         selected_href = None
