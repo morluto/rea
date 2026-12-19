@@ -80,11 +80,13 @@ function initializeSectionEnhancements(t) {
   );
   const headings = sections
     .map((section) => {
-      const heading = section.querySelector("h2");
-      if (heading === null) return null;
-      return { section, heading, text: headingLabel(heading) };
+      for (const heading of section.querySelectorAll("h2")) {
+        const text = headingLabel(heading);
+        if (text !== "") return { section, heading, text };
+      }
+      return null;
     })
-    .filter((heading) => heading !== null && heading.text !== "");
+    .filter((heading) => heading !== null);
 
   const announce = createToast();
   const labelUpdates = [];
