@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -107,10 +108,17 @@ await test("the theme switch stays usable when translated labels fail to load", 
 });
 
 await test("the theme switch works without theme-color metadata", async (t) => {
+  const template = await readFile(
+    new URL("templates/theme.html.tmpl", import.meta.url),
+    "utf8",
+  );
+  const bootstrap = template
+    .replace(/<meta name="theme-color"[^>]*>/u, "")
+    .replace("${base}", "/");
   const page = await openThemePage(
     t,
     (route) => route.abort(),
-    '<!doctype html><html lang="en"><head><script defer src="/assets/theme.js"></script></head><body><button type="button" data-theme-toggle>Theme</button></body></html>',
+    `<!doctype html><html lang="en"><head>${bootstrap}</head><body><button type="button" data-theme-toggle>Theme</button></body></html>`,
   );
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
