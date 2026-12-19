@@ -385,6 +385,13 @@ const completedSet = (
   };
 };
 
+const descriptorExtent = (fileSize: number, start: number) => {
+  const availableBytes = Math.max(0, fileSize - start);
+  return availableBytes < ISO9660_SECTOR_BYTES
+    ? { extent: { availableBytes, requiredBytes: ISO9660_SECTOR_BYTES } }
+    : {};
+};
+
 export const parseIso9660VolumeDescriptors = (
   bytes: Buffer,
   fileSize: number,
@@ -395,7 +402,11 @@ export const parseIso9660VolumeDescriptors = (
       throw truncatedInput(
         ISO9660_FORMAT,
         "ISO 9660 image is truncated: it ends before its first volume descriptor",
-        { offset: fileSize, field: "volume_descriptor" },
+        {
+          offset: fileSize,
+          field: "volume_descriptor",
+          ...descriptorExtent(fileSize, ISO9660_DESCRIPTOR_OFFSET),
+        },
       );
     const state: DescriptorState = {
       primary: undefined,
@@ -412,7 +423,11 @@ export const parseIso9660VolumeDescriptors = (
         throw truncatedInput(
           ISO9660_FORMAT,
           "ISO 9660 image is truncated: the volume descriptor set has no terminator",
-          { offset: base, field: "volume_descriptor" },
+          {
+            offset: base,
+            field: "volume_descriptor",
+            ...descriptorExtent(fileSize, base),
+          },
         );
       const sector = bytes.subarray(
         index * ISO9660_SECTOR_BYTES,
