@@ -280,7 +280,7 @@ class HtmlReferences(PageMetadata):
         attributes = dict(attrs)
         relations = link_relations(attributes)
         if "alternate" in relations and attributes.get("hreflang"):
-            language = attributes["hreflang"]
+            language = attributes["hreflang"].lower()
             if language in self.alternates:
                 self.duplicate_ids.append("hreflang:" + language)
             self.alternates[language] = attributes.get("href") or ""
@@ -374,7 +374,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
             if len(values) != 1 or not values[0].strip():
                 errors.append(f"{label}: needs exactly one nonempty {key}")
         if page.alternates:
-            if page.alternates.get(page.lang) != url:
+            if page.alternates.get((page.lang or "").lower()) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
             for language, target in page.alternates.items():
                 try:
@@ -395,7 +395,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
                 other = pages.get(target_path)
                 if other is None or other.noindex or other.alternates != page.alternates:
                     errors.append(f"{label}: nonreciprocal or nonindexable hreflang: {target}")
-                elif language != "x-default" and other.lang != language:
+                elif language != "x-default" and (other.lang or "").lower() != language:
                     errors.append(f"{label}: hreflang={language} points to lang={other.lang}")
 
     sitemap_path = site / "sitemap.xml"
