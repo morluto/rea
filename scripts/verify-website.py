@@ -103,7 +103,6 @@ def checked_references(references, label, errors, *, obsolete_hint=""):
         if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
             errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
             continue
-        # Path resolution drops terminal dot segments that require a directory in a URL.
         final_segment = unquote(url.path.rsplit("/", 1)[-1])
         requires_directory = bool(url.path) and final_segment in ("", ".", "..")
         yield reference, url, requires_directory
