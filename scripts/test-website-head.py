@@ -204,6 +204,19 @@ class OmittedHeadStartChecks(unittest.TestCase):
 
 
 class DuplicateSharingAttributeChecks(unittest.TestCase):
+    def test_link_relations_split_only_on_html_ascii_whitespace(self):
+        verify = load_script("verify-website")
+        page = verify.HtmlReferences()
+        page.feed(
+            '<head><link rel="canonical&nbsp;alternate" hreflang="fr" href="ignored.html">'
+            '<link rel="preload&#x2003;icon" as="image" imagesrcset="ignored.png 2x">'
+            '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
+            '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
+        )
+        self.assertEqual(page.canonicals, ["guide.html"])
+        self.assertEqual(page.alternates, {"de": "de.html"})
+        self.assertNotIn("ignored.png", page.references)
+
     def test_indexing_metadata_uses_the_first_duplicate_attribute(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

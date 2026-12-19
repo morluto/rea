@@ -246,7 +246,7 @@ def head_meta_keys(attributes):
 
 def link_relations(attributes):
     """Read the case-insensitive relation tokens of a parsed link."""
-    return (attributes.get("rel") or "").lower().split()
+    return re.findall(r"[^ \t\n\r\f]+", (attributes.get("rel") or "").lower())
 
 
 HTML_RAW_TEXT = (*HTMLParser.CDATA_CONTENT_ELEMENTS, "xmp", "iframe", "noembed", "noframes")
