@@ -26,6 +26,7 @@ from website_references import (
     reference_attributes,
     refresh_references,
     split_reference,
+    srcset_attribute,
     srcset_references,
     svg_css_references,
     svg_reference_attributes,
@@ -252,8 +253,10 @@ class HtmlReferences(PageMetadata):
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
             tag == "input" and (attributes.get("type") or "").lower() == "image"
         )
+        candidate_attribute = srcset_attribute(tag, attributes)
         for attribute, applies in (
             ("src", uses_src),
+            (candidate_attribute, candidate_attribute is not None),
             ("href", tag == "link"),
             ("poster", tag == "video"),
             ("data", tag == "object"),
