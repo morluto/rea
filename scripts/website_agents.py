@@ -196,6 +196,8 @@ def prepare_markdown(site):
                 node.name = "div"
             elif node.name == "img" and node.has_attr("alt"):
                 node["alt"] = escape_markdown_label(node["alt"])
+            if node.name in {"a", "img"} and node.get("title"):
+                node["title"] = escape_entity_prefixes(node["title"].replace("\\", "\\\\"))
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     destination = urljoin(canonical, node[attribute]).replace(" ", "%20")

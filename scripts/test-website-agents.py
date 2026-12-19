@@ -362,6 +362,22 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([link.get_text() for link in rendered.find_all("a")], list(labels))
                 self.assertIn('`[literal]`', content)
 
+    def test_resource_titles_with_trailing_backslashes_keep_links_and_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from website_references import markdown_references
+
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="paths">'
+                            '<h2>Paths</h2><a href="/docs/" title="C:\\">Docs</a>'
+                            '<img src="/chart.png" title="D:\\" alt="Chart"></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["paths"]):
+                self.assertEqual(list(markdown_references(content)),
+                                 ["https://rea.tools/docs/", "https://rea.tools/chart.png"])
+
     def test_markdown_destinations_survive_commonmark_parsing(self):
         from website_references import markdown_references
 
