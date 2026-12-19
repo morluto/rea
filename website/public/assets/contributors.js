@@ -24,6 +24,9 @@ if (search && input && status && empty) {
     empty.hidden = count !== 0;
   }
 
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && event.isComposing) event.preventDefault();
+  });
   input.addEventListener("input", filterContributors);
   input.addEventListener("search", filterContributors);
   filterContributors();
