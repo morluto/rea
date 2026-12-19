@@ -886,8 +886,17 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
 
     const { through, count } = first.split;
     const midpoint = Math.floor((start + through) / 2);
-    const recent = await scan(midpoint + 1, through);
-    const earlier = await scan(start, midpoint);
+    const oldest = Math.min(
+      ...first.items.map(({ run }) => parseGitHubTimestamp(run.created_at)),
+    );
+    const remainingFits =
+      count - first.items.length <= MAX_WORKFLOW_RUN_WINDOW_PAGES * PAGE_SIZE;
+    const boundary =
+      remainingFits && oldest > midpoint && oldest < through
+        ? oldest - 1
+        : midpoint;
+    const recent = await scan(boundary + 1, through);
+    const earlier = await scan(start, boundary);
     const rows = [...recent.items, ...earlier.items];
     const known = new Map(
       rows.map((row) => [positiveInteger(row.run.id), row]),
