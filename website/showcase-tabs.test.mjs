@@ -569,7 +569,9 @@ await test("finishing a keyboard calculation moves focus from disabled equals to
     "220",
   );
   assert.equal(
-    await key("percent").evaluate((button) => button === document.activeElement),
+    await key("percent").evaluate(
+      (button) => button === document.activeElement,
+    ),
     true,
   );
 });
