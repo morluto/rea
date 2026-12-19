@@ -167,7 +167,7 @@ await test("guide search displays results for a restored query", async (t) => {
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: "ar-EG" });
   const origin = "https://rea.tools";
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -197,5 +197,19 @@ await test("guide search displays results for a restored query", async (t) => {
   await page.goBack();
   assert.equal(await input.inputValue(), "setup");
   await page.getByRole("link", { name: "Setup" }).waitFor({ timeout: 3000 });
-  assert.equal(await page.getByRole("status").textContent(), "Results (1)");
+  const status = page.getByRole("status");
+  assert.equal(await status.textContent(), "Results (1)");
+
+  await t.test(
+    "search falls back to the browser locale without a page language",
+    async () => {
+      await page.evaluate(() =>
+        document.documentElement.removeAttribute("lang"),
+      );
+      await input.fill("SETUP");
+      await status.filter({ hasText: /\S/ }).waitFor({ timeout: 3000 });
+      assert.equal(await status.textContent(), "Results (١)");
+      assert.equal(await page.getByRole("link", { name: "Setup" }).count(), 1);
+    },
+  );
 });

@@ -163,3 +163,18 @@ await test("mixed-case theme-color metadata follows the saved choice and toggle"
   await page.locator("[data-theme-toggle]").click();
   assert.equal(await page.locator("meta").getAttribute("content"), "#0b0e11");
 });
+
+await test("the theme switch initializes when the script loads after DOMContentLoaded", async (t) => {
+  const page = await openThemePage(
+    t,
+    (route) => route.abort(),
+    '<!doctype html><html lang="en"><body><button data-theme-toggle>Theme</button></body></html>',
+  );
+  await page.goto(origin + "/");
+  await page.addScriptTag({ url: "/assets/theme.js" });
+  const toggle = page.locator("[data-theme-toggle]");
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to light mode");
+  await toggle.press("Enter");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
+});

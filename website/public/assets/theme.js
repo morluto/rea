@@ -67,12 +67,18 @@
       console.error("Theme label translation failed", cause);
     }
   };
-  document.addEventListener("DOMContentLoaded", () => {
+  const setupToggle = () => {
     const button = document.querySelector("[data-theme-toggle]");
     if (button === null) return;
     initializeToggle(button).catch((cause) => {
       button.hidden = true;
       console.error("Theme toggle initialization failed", cause);
     });
-  });
+  };
+  if (
+    document.readyState === "interactive" ||
+    document.readyState === "complete"
+  )
+    setupToggle();
+  else document.addEventListener("DOMContentLoaded", setupToggle);
 })();
