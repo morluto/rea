@@ -68,6 +68,22 @@ export const registerInventoryCommands = (
   registerContractCommand(
     cli,
     logger,
+    contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
+    {
+      description:
+        "Read field or method declarations from a standalone JVM class",
+      sessionTarget: { description: "JVM class file" },
+      fields: {
+        table: { description: "Declaration table to read" },
+        offset: { description: "First zero-based declaration index" },
+        limit: { description: "Maximum declarations to return" },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "extract_artifact"),
     {
       description:

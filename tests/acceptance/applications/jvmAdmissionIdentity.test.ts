@@ -9,7 +9,7 @@ import {
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
-import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/apple/jvmClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../../src/domain/java/jvmClassFile.js";
 import {
   javaClassFile,
   javaClassFileWithDeclarations,
@@ -61,6 +61,12 @@ const inspectedInventory = (raw: unknown) => {
   const envelope = parseEvidence(raw);
   const report = artifactInspectionResultSchema.parse(
     envelope.normalized_result,
+  );
+  expect(report.next_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_jvm_members",
+      authority: "artifact-bytes",
+    }),
   );
   const substep = report.substeps.find(
     ({ operation }) => operation === "inventory_artifact",

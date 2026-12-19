@@ -803,7 +803,11 @@ const probesForFormat = (
         authority: "artifact-bytes",
       },
     ];
-  if (format === "uefi" || isStandaloneArtifactFormat(format))
+  if (
+    format === "jvm-class" ||
+    format === "uefi" ||
+    isStandaloneArtifactFormat(format)
+  )
     return [
       {
         ...STANDALONE_FORMAT_READERS[format],
@@ -814,6 +818,11 @@ const probesForFormat = (
 };
 
 const STANDALONE_FORMAT_READERS = {
+  "jvm-class": {
+    operation: "inspect_jvm_members",
+    rationale:
+      'Open this class with open_binary and select table "methods" or "fields" for exact declarations, descriptors and byte ranges without loading the class.',
+  },
   evtx: {
     operation: "inspect_evtx_archive",
     rationale:
@@ -865,7 +874,7 @@ const STANDALONE_FORMAT_READERS = {
       "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
 } as const satisfies Record<
-  "uefi" | StandaloneArtifactFormat,
+  "jvm-class" | "uefi" | StandaloneArtifactFormat,
   { readonly operation: string; readonly rationale: string }
 >;
 
