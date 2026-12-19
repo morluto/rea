@@ -77,7 +77,10 @@ If a raw `Payload` ends partway through the odc magic (for example, `07070`),
 the reader keeps the stored member and reports `unknown` coverage. Check
 `format_metadata.refusals` on the root for `cpio-malformed` with the message
 `cpio odc header is truncated`. A mismatched prefix such as `07071` instead
-produces `unsupported-compression`.
+produces `unsupported-compression`. A `Payload` that holds only the first gzip
+magic byte (`1f`) is treated as a cut gzip stream: the refusal is
+`gzip-inflate` with the message
+`gzip payload is truncated before the gzip stream ends`.
 
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,

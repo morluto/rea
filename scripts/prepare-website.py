@@ -13,6 +13,7 @@ from website import (
     head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
 )
 from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
+from website_references import URL_EDGE_SPACE
 
 
 SITEMAP_PATH = "sitemap.xml"
@@ -165,7 +166,10 @@ def breadcrumb_list(source, url):
         _, current = links.pop()
     if not current:
         return None
-    items = [{"name": name, "item": urljoin(url, link["href"])} for link, name in links]
+    items = [
+        {"name": name, "item": urljoin(url, link["href"].strip(URL_EDGE_SPACE)).replace(" ", "%20")}
+        for link, name in links
+    ]
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",

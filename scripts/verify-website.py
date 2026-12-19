@@ -70,7 +70,7 @@ def markdown_ids(source):
             for child in token.children or ():
                 if child.type == "html_inline":
                     parser.feed(child.content)
-        if token.type != "heading_open" or parser.template_depth:
+        if token.type != "heading_open" or parser.template_depth or parser.cdata_elem is not None:
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")
@@ -239,12 +239,14 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.textless_ids = {}
         self.aria_targets = []
         self.owned_ids = set()
         self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
         self.header_targets = []
+        self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
         self.command_targets = []
@@ -315,6 +317,8 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
+                self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
             if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
@@ -324,8 +328,15 @@ class HtmlReferences(PageMetadata):
                 if tag == "th" and identifier:
                     self.header_ids[identifier] = table
             if tag in ("td", "th") and attributes.get("headers"):
+                seen = set()
                 for target in HTML_IDREF_TOKENS.findall(attributes["headers"]):
-                    self.header_targets.append((tag, target, table))
+                    if target in seen:
+                        self.header_errors.append(f"repeated {tag}[headers] target: {target}")
+                    elif tag == "th" and target == identifier:
+                        self.header_errors.append(f"th[headers] references itself: {target}")
+                    else:
+                        self.header_targets.append((tag, target, table))
+                    seen.add(target)
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
             if "popovertarget" in attributes and (
@@ -693,6 +704,7 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        errors.extend(f"{label}: {error}" for error in page.header_errors)
         for tag, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
@@ -720,6 +732,8 @@ def check_site(site):
                 errors.append(f"{label}: empty copy target")
             elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
+            elif identifier in page.textless_ids:
+                errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
             check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")

@@ -239,7 +239,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "apple-pef" }
       : undefined,
   when("mql-program", hasMqlProgramMagic),
-  when("romfs", hasRomfsMagic),
+  ({ prefix, fileSize }) =>
+    hasRomfsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "romfs" }
+      : undefined,
   ({ prefix }) => {
     const reason = tarHeaderRefusal(prefix);
     return reason === undefined
@@ -267,7 +270,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasTruncatedVulkanPipelineCacheMagic(prefix, fileSize)
       ? { state: "recognized", format: "vulkan-pipeline-cache" }
       : undefined,
-  when("uimage", hasUImageMagic),
+  ({ prefix, fileSize }) =>
+    hasUImageMagic(prefix, fileSize)
+      ? { state: "recognized", format: "uimage" }
+      : undefined,
   ({ prefix }) => {
     const mcuboot = recognizeMcubootPrefix(prefix);
     if (mcuboot === undefined) return undefined;
@@ -275,8 +281,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
-  when("nso", hasNsoMagic),
-  when("nro", hasNroMagic),
+  ({ prefix, fileSize }) =>
+    hasNsoMagic(prefix, fileSize)
+      ? { state: "recognized", format: "nso" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasNroMagic(prefix, fileSize)
+      ? { state: "recognized", format: "nro" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
     (fileSize < ANDROID_BOOT_MAGIC.length &&
@@ -288,7 +300,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasTruncatedAndroidDtboMagic(prefix, fileSize)
       ? { state: "recognized", format: "android-dtbo" }
       : undefined,
-  when("android-vbmeta", hasAndroidVbmetaMagic),
+  ({ prefix, fileSize }) =>
+    hasAndroidVbmetaMagic(prefix, fileSize)
+      ? { state: "recognized", format: "android-vbmeta" }
+      : undefined,
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
   whenClaimed("ubi-image", recognizeUbiImage),
   whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
@@ -360,7 +375,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "swf" }
       : undefined,
   when("ntfs-mft", hasMftFileRecordHeader),
-  when("systemd-journal", hasSystemdJournalHeader),
+  ({ prefix, fileSize }) =>
+    hasSystemdJournalHeader(prefix, fileSize)
+      ? { state: "recognized", format: "systemd-journal" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasAuditdLogRecord(prefix) ||
     (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
@@ -378,7 +396,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("evtx", hasEvtxHeader),
   when("sqlite", hasSqliteHeader),
-  when("hermes-bytecode", hasHermesBytecodeHeader),
+  ({ prefix, fileSize }) =>
+    hasHermesBytecodeHeader(prefix, fileSize)
+      ? { state: "recognized", format: "hermes-bytecode" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasWindowsShortcutHeader(prefix, fileSize)
       ? { state: "recognized", format: "windows-shortcut" }

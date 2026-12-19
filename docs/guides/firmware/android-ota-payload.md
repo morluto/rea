@@ -78,7 +78,13 @@ or decompressing them. A mismatch prevents reconstruction. The reconstructed
 image is checked against `new_partition_info.hash` when that hash is
 present. Any other operation type leaves the occurrence inventoried with
 `hash_status: unavailable` and refuses extraction of that member.
-Delta payloads therefore inventory completely and fail a full extract.
+A full extraction fails if any partition is unavailable.
+
+Check each partition's `extractable` and `operation_counts` fields before
+ruling out extraction. A `delta` payload with `minor_version: 4` can
+still yield a complete `boot.img` using only REPLACE operations. A partition
+that requires SOURCE_COPY needs bytes from an earlier image and remains
+unavailable. REA does not apply the update to that earlier image.
 
 A truncated file whose header and manifest still fit keeps the partition
 table and records that the blob was truncated. An incomplete signature is

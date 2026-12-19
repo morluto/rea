@@ -1586,6 +1586,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn("messages.po", error.getvalue())
                     self.assertNotIn("untranslated/fuzzy", error.getvalue())
 
+    def test_blank_language_selector_does_not_check_every_catalog(self):
+        for action in ("status", "check"):
+            for value in ("", " \t"):
+                with (
+                    self.subTest(action=action, value=value),
+                    patch.object(sys, "argv", ["website.py", "translations", action, "--language", value]),
+                    patch.object(website_i18n, "extract_catalogs") as extract,
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    with self.assertRaises(SystemExit) as failure:
+                        WEBSITE.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn("--language", error.getvalue())
+                    extract.assert_not_called()
+
     def test_extract_rejects_check_only_flags_before_writing_catalogs(self):
         for flags in (["--language", "fr"], ["--strict"]):
             with (
@@ -2113,6 +2128,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing aria-activedescendant target: removed",
                 "index.html: missing aria-owns target: stale-option",
                 "index.html: missing aria-activedescendant target: option other",
+            ])
+
+    def test_table_headers_reject_self_links_and_duplicate_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th id="a" headers="a">Name</th><th id="b">Date</th></tr>'
+                '<tr><td headers="a b a">Value</td><td headers="b">Today</td></tr></table>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "[headers]" in e], [
+                "index.html: th[headers] references itself: a",
+                "index.html: repeated td[headers] target: a",
             ])
 
     def test_table_headers_must_belong_to_the_same_table(self):

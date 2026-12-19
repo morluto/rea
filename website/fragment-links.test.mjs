@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-async function openFragmentPage(browser, body) {
-  const page = await browser.newPage({ reducedMotion: "reduce" });
+async function openFragmentPage(browser, body, locale) {
+  const page = await browser.newPage({ reducedMotion: "reduce", locale });
   await page.route("https://rea.tools/", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -650,4 +650,51 @@ await test("home navigation tracks sections shifted by disclosures without scrol
   await expectSection("First");
   await page.locator("#more summary").click();
   await expectSection("Second");
+});
+
+await test("opening a suggested language by keyboard in a new tab keeps focus on the picker", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><base target="_blank"><link rel="alternate" hreflang="en" href="/en/">
+     <style>body { min-height: 300vh } .language-suggestion { position: fixed; bottom: 0 }</style>
+     <details class="language-picker">
+       <summary>Language</summary>
+       <a href="/" data-language="hi" aria-current="true">Hindi</a>
+       <a href="/en/" data-language="en">English</a>
+     </details>
+     <script type="module" src="i18n.js"></script>`,
+    "en-US",
+  );
+  await page
+    .context()
+    .route("https://rea.tools/en/", (route) =>
+      route.fulfill({ body: "English" }),
+    );
+  const offer = page.locator(".language-suggestion a");
+  await offer.focus({ timeout: 3000 });
+  const before = await page.evaluate(() => {
+    window.scrollTo(0, window.innerHeight);
+    return window.scrollY;
+  });
+  assert.ok(before > 0);
+  assert.ok(
+    await page
+      .locator("summary")
+      .evaluate((el) => el.getBoundingClientRect().bottom < 0),
+  );
+  const [tab] = await Promise.all([
+    page.waitForEvent("popup", { timeout: 3000 }),
+    page.keyboard.press("Enter"),
+  ]);
+  assert.equal(tab.url(), "https://rea.tools/en/");
+  assert.equal(await page.evaluate(() => window.scrollY), before);
+  assert.equal(await offer.count(), 0);
+  assert.equal(
+    await page.evaluate(() => document.activeElement.tagName),
+    "SUMMARY",
+  );
 });

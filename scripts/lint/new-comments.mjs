@@ -22,12 +22,16 @@ const languages = new Map(
   [
     ["javascript", "js jsx mjs cjs ts tsx mts cts"],
     ["yaml", "yaml yml"],
+    ["toml", "toml"],
     ["python", "py pyi"],
+    ["ruby", "rb"],
     ["shellscript", "sh bash"],
     ["powershell", "ps1"],
     ["bat", "cmd bat"],
     ["css", "css"],
-    ["c", "c"],
+    ["c", "c S ld"],
+    ["go", "go"],
+    ["solidity", "sol"],
     ["cpp", "h cc cpp cxx hh hpp hxx"],
     ["objective-c", "m mm"],
     ["csharp", "cs"],
@@ -88,7 +92,52 @@ function requiredJSDoc(path, text) {
   return !hasProse(doc);
 }
 
-const required = (path, language, text, before, line) => {
+function rubyMagicComment(text, before, line, inHeader) {
+  if (!text.startsWith("#")) return false;
+  const body = text.slice(1).trim();
+  const modeline = body.startsWith("-*-") && body.endsWith("-*-");
+  const directives = modeline
+    ? body.slice(3, -3).trim().replace(/;$/u, "").split(";")
+    : [body];
+  return directives.every((part) => {
+    const directive = part.trim();
+    if (modeline && /^(?:mode:\s*)?ruby$/iu.test(directive)) return true;
+    if (
+      inHeader &&
+      line <= 2 &&
+      /^(?:en)?coding[:=]\s*[-\w.]+$/iu.test(directive)
+    )
+      return true;
+    const match = /^([\w-]+):\s*("?)(\w+)\2$/u.exec(directive);
+    if (!match) return false;
+    const name = match[1].toLowerCase().replaceAll("-", "_");
+    const value = match[3].toLowerCase();
+    if (name === "shareable_constant_value")
+      return (
+        !before.trim() &&
+        /^(?:none|literal|experimental_copy|experimental_everything)$/u.test(
+          value,
+        )
+      );
+    return (
+      (name === "warn_indent" ||
+        (inHeader && name === "frozen_string_literal")) &&
+      (value === "true" || value === "false")
+    );
+  });
+}
+
+function requiredHeader(path, text) {
+  return (
+    text.startsWith("#!") ||
+    (path === "bridge/ghidra/ReaGhidraBridge.java" &&
+      text === "// @category REA") ||
+    (/^tests\/conformance\/ghidra\/Rea\w+Probe\.java$/u.test(path) &&
+      text === "//@category REA Verification")
+  );
+}
+
+function required(path, language, text, { before, line, inHeader }) {
   if (
     /^(?:<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
       text,
@@ -103,7 +152,13 @@ const required = (path, language, text, before, line) => {
         text,
       )
     );
-  if (line === 1 && !before && text.startsWith("#!")) return true;
+  if (line === 1 && !before && requiredHeader(path, text)) return true;
+  if (language === "ruby")
+    return rubyMagicComment(text, before, line, inHeader);
+  if (language === "go")
+    return /^(?:\/\/go:\w+|\/\/\s*\+build\s|\/\/line\s|\/\*line\s|\/\/nolint\b)/u.test(
+      text,
+    );
   if (language === "shellscript")
     return /^#\s*shellcheck\s+[\w-]+=/u.test(text);
   if (language === "powershell") return /^#requires\s+-\w/iu.test(text);
@@ -120,19 +175,14 @@ const required = (path, language, text, before, line) => {
         text,
       )
     );
-  if (
-    line === 1 &&
-    !before &&
-    ((path === "bridge/ghidra/ReaGhidraBridge.java" &&
-      text === "// @category REA") ||
-      (/^tests\/conformance\/ghidra\/Rea\w+Probe\.java$/u.test(path) &&
-        text === "//@category REA Verification"))
-  )
-    return true;
   if (language !== "javascript")
     return /^(?:\/\/|\/\*)\s*(?:NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:on|off)\b|swiftlint:|swift-tools-version:)/u.test(
       text,
     );
+  return requiredJavaScript(path, text);
+}
+
+function requiredJavaScript(path, text) {
   if (text === "/** @alias */") return true;
   if (path.endsWith(".test.ts") && text === "// @module-tag long-running")
     return true;
@@ -146,7 +196,7 @@ const required = (path, language, text, before, line) => {
     );
   }
   return requiredJSDoc(path, text);
-};
+}
 
 function* yamlComments(token) {
   if (!token || typeof token !== "object") return;
@@ -191,8 +241,11 @@ function* grammarComments(grammar, source, language) {
     for (const { startIndex, endIndex, scopes } of tokens) {
       if (
         scopes.some((scope) => scope.startsWith("string.regexp.")) ||
-        !scopes.some((scope) =>
-          scope.startsWith("punctuation.definition.comment."),
+        !scopes.some(
+          (scope) =>
+            scope.startsWith("punctuation.definition.comment.") ||
+            (language === "solidity" &&
+              (scope === "comment.line" || scope === "comment.block")),
         )
       )
         continue;
@@ -203,10 +256,15 @@ function* grammarComments(grammar, source, language) {
           yield { start, end: offset + line.length };
           break;
         }
-        if (!marker.startsWith("/*") && !marker.startsWith("<#")) continue;
+        if (
+          !marker.startsWith("/*") &&
+          !marker.startsWith("<#") &&
+          marker !== "=begin"
+        )
+          continue;
         block = start;
       }
-      if (marker.endsWith("*/") || marker.endsWith("#>")) {
+      if (marker.endsWith("*/") || marker.endsWith("#>") || marker === "=end") {
         yield { start: block, end: offset + endIndex };
         block = undefined;
       }
@@ -244,7 +302,11 @@ async function prose(path, source) {
   const result = [];
   let line = 1;
   let lineStart = 0;
+  let inHeader = language === "ruby";
+  let previousEnd = 0;
   for (const { start, end } of await comments(path, language, source)) {
+    if (inHeader && source.slice(previousEnd, start).trim()) inHeader = false;
+    previousEnd = end;
     while (lineStart <= start) {
       const next = source.indexOf("\n", lineStart);
       if (next < 0 || next >= start) break;
@@ -253,7 +315,7 @@ async function prose(path, source) {
     }
     const text = source.slice(start, end);
     const before = source.slice(lineStart, start);
-    if (required(path, language, text, before, line)) continue;
+    if (required(path, language, text, { before, line, inHeader })) continue;
     const newline = source.indexOf("\n", end);
     const after = source.slice(end, newline < 0 ? undefined : newline);
     const kind = before.trim() || after.trim() ? "inline" : "standalone";
