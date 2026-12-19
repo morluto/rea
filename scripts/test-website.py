@@ -2791,7 +2791,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
                 self.assertEqual(read_runtime(root, page), ["Pause", "Reset"])
             paths = [call.args[0] for call in resolve.call_args_list]
-            self.assertEqual(paths.count(script), 1)
+            scripts = [path for path in paths if path in (script, assets / "toolbar.js")]
+            self.assertEqual(scripts, [script, assets / "toolbar.js"])
             self.assertEqual(paths.count(site), 1)
             page.write_text('<script src="assets/toolbar.js"></script>')
             self.assertEqual(read_runtime(root, page), ["Reset"])
