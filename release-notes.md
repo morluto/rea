@@ -61,6 +61,7 @@
 * **javascript:** resolve package exports and imports wildcard patterns ([#2018](https://github.com/morluto/rea/issues/2018)) ([770ff69](https://github.com/morluto/rea/commit/770ff6979f71df5ec93276ff2fe5543e1d6d5b3a))
 * **jvm:** export Vineflower sources with explicit dependencies ([#3753](https://github.com/morluto/rea/issues/3753)) ([5a742f1](https://github.com/morluto/rea/commit/5a742f13f622360f8f63159d77b582d6174b67ee))
 * **jvm:** identify class files in artifact inspection ([#20812](https://github.com/morluto/rea/issues/20812)) ([ca2428d](https://github.com/morluto/rea/commit/ca2428d12b91cb6f892c8b21a59aedddca242a05))
+* **jvm:** inspect class constants by original slot and name ([#21708](https://github.com/morluto/rea/issues/21708)) ([1f6aaf2](https://github.com/morluto/rea/commit/1f6aaf230e75c600b4a190d7bd45e85b67e79dbf))
 * **jvm:** inspect direct interfaces in class-file order ([#21699](https://github.com/morluto/rea/issues/21699)) ([d22beb2](https://github.com/morluto/rea/commit/d22beb258521846654ef4e8be2eefe6da6747341))
 * **jvm:** inspect field and method declarations in bounded pages ([#20846](https://github.com/morluto/rea/issues/20846)) ([affefa4](https://github.com/morluto/rea/commit/affefa41872dc82f4f0a618915caa176541f0f33))
 * **jvm:** inspect symbolic field and method references ([#20897](https://github.com/morluto/rea/issues/20897)) ([f819baa](https://github.com/morluto/rea/commit/f819baaa77b310238bda77ccf1d2da49993783ce))
