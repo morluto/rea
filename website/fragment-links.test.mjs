@@ -208,6 +208,7 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
     browser,
     `<!doctype html><link rel="stylesheet" href="styles.css">
     <button>Before</button>
+    <div style="height: 1800px"></div>
     <details class="home-page-nav" data-home-nav>
       <summary><span data-home-nav-current>Entry</span></summary>
       <nav class="home-nav-links"><a href="#entry">Entry</a></nav>
@@ -236,6 +237,19 @@ await test("tabbing out closes the home navigation overlay but keeps the sidebar
   await link.press("Tab");
   assert.equal(await page.locator(":focus").textContent(), "After");
   assert.equal(await isOpen(), true);
+
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await menu.locator("a").waitFor({ state: "hidden", timeout: 3000 });
+  assert.equal(await page.locator(":focus").textContent(), "After");
+
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await link.focus({ timeout: 3000 });
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await page.waitForFunction(() => window.scrollY === 600);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await menu.locator("a").waitFor({ state: "hidden", timeout: 3000 });
+  assert.ok(await summary.evaluate((node) => node === document.activeElement));
+  assert.equal(await page.evaluate(() => window.scrollY), 600);
 });
 
 await test("new-tab fragment links leave disclosures closed in the current tab", async (t) => {
