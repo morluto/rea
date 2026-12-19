@@ -1684,3 +1684,27 @@ it("skips main verification when there are no PR failures to compare", async () 
   expect(report.failures).toEqual([]);
   expect(report.boundedInput.mainCandidateRuns).toBe(0);
 });
+
+it("releases redirect and error streams even when cancellation rejects", async () => {
+  const cancelled: number[] = [];
+  const response = (status: number) =>
+    new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled.push(status);
+          if (status === 503) throw new Error("close failed");
+        },
+      }),
+      { status, headers: { location: "https://example.invalid/file.zip" } },
+    );
+  await expect(
+    readStaticCheckArtifact({
+      repository: "owner/rea",
+      artifactId: 12,
+      token: "fixture-token",
+      fetchImpl: async (url) =>
+        String(url).endsWith("/zip") ? response(302) : response(503),
+    }),
+  ).rejects.toThrow("github_http_503");
+  expect(cancelled).toEqual([302, 503]);
+});
