@@ -23,6 +23,22 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_accessible_names_and_descriptions_require_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<nav aria-labelledby="product&#9;missing" aria-describedby="hint inert named"></nav>'
+                '<span id="product">Product</span><p hidden id="hint">More information</p>'
+                '<a name="named"></a><template><div id="inert" aria-labelledby="ignored"></div></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "aria-" in error], [
+            "index.html: missing aria-labelledby target: missing",
+            "index.html: missing aria-describedby target: inert",
+            "index.html: missing aria-describedby target: named",
+        ])
+
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
