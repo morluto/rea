@@ -719,6 +719,7 @@ def check_publisher(root):
     """Detect a second Pages action that could replace the website."""
     expected = root / ".github/workflows/website-pages.yml"
     workflows = root / ".github/workflows"
+    errors = []
     publishers = []
     for path in sorted(workflows.iterdir()):
         if path.suffix not in (".yml", ".yaml"):
@@ -726,7 +727,8 @@ def check_publisher(root):
         try:
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError) as error:
-            return [f"Cannot check publisher in {path.relative_to(root)}: {error}"]
+            errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
+            continue
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
         if not isinstance(jobs, dict):
             continue
@@ -736,10 +738,10 @@ def check_publisher(root):
             for step in job["steps"]
         ):
             publishers.append(path)
-    if publishers != [expected]:
+    if publishers != [expected] and (publishers or not errors):
         actual = ", ".join(str(path.relative_to(root)) for path in publishers) or "none"
-        return [f"Pages must have one publisher, website-pages.yml; found: {actual}"]
-    return []
+        errors.append(f"Pages must have one publisher, website-pages.yml; found: {actual}")
+    return errors
 
 
 def check_example_archive(site):
