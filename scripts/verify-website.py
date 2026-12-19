@@ -70,7 +70,7 @@ def markdown_ids(source):
             for child in token.children or ():
                 if child.type == "html_inline":
                     parser.feed(child.content)
-        if token.type != "heading_open" or parser.template_depth:
+        if token.type != "heading_open" or parser.template_depth or parser.cdata_elem is not None:
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")

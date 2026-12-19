@@ -1185,6 +1185,21 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
                 "website/index.md: missing repository target: ../docs/missing.md#top",
             ])
 
+    def test_markdown_headings_in_html_text_do_not_claim_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                "<iframe>\n\n## Example\n\n## Setup\n\n</iframe>\n\n## Setup\n"
+            )
+            (root / "website/index.md").write_text(
+                "[Hidden](guide.md#example) [Live](guide.md#setup) [Extra](guide.md#setup-1)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: guide.md#example",
+                "website/index.md: missing Markdown fragment: guide.md#setup-1",
+            ])
+
     def test_repository_links_ignore_headings_inside_inert_templates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
