@@ -239,6 +239,10 @@ const refuseInvalidLaunch = (
   );
 };
 
+export const isConfiguredKunaCommand = (
+  command: string | undefined,
+): command is string => command !== undefined && command.length > 0;
+
 export const readKunaConfiguration = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -248,7 +252,7 @@ export const readKunaConfiguration = (
   if (platform !== "darwin" && platform !== "linux")
     return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
   const command = environment.REA_KUNA_COMMAND;
-  if (command === undefined || command.length === 0)
+  if (!isConfiguredKunaCommand(command))
     return failure("not_configured", "REA_KUNA_COMMAND is not set.");
   if (!isAbsolute(command))
     return failure(
