@@ -42,7 +42,11 @@ it("counts the same predicate with spaced arguments in both block forms", () => 
     'typeof input === "object" && input !== null && !Array.isArray( input )';
   const source = `const arrow = (input) => { return ${predicate}; };
 function declaration(input) { return ${predicate}; }`;
-  expect(recordPredicateCounts(source)).toEqual({ named: 0, bodies: 2 });
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 2,
+    inline: 0,
+  });
 });
 
 it("counts a single-parameter arrow without parentheses", () => {
@@ -50,5 +54,48 @@ it("counts a single-parameter arrow without parentheses", () => {
     'typeof input === "object" && input !== null && !Array.isArray(input)';
   const source = `const expression = input => ${predicate};
 const block = input => { return ${predicate}; };`;
-  expect(recordPredicateCounts(source)).toEqual({ named: 0, bodies: 2 });
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 2,
+    inline: 0,
+  });
+});
+
+const canonicalCheck =
+  'typeof value === "object" && value !== null && !Array.isArray(value)';
+
+it("ignores declarations and predicates inside quoted source, comments, and regexes", () => {
+  const helper = `const isRecord = value => ${canonicalCheck};`;
+  const source = [
+    `const quoted = '${helper}';`,
+    `const template = \`${helper}\`;`,
+    `/* ${helper} */`,
+    `const regex = /${helper}/;`,
+  ].join("\n");
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 0,
+    inline: 0,
+  });
+});
+
+it("counts standalone checks separately from actual helpers", () => {
+  const propertyCheck = canonicalCheck.replaceAll("value", "input.value");
+  const source = `const isRecord = value => ${canonicalCheck};
+const direct = ${propertyCheck};`;
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 1,
+    bodies: 1,
+    inline: 1,
+  });
+});
+
+it("keeps a predicate after a bare return in the inline count", () => {
+  const source = `const arrow = value => { return
+${canonicalCheck}; };`;
+  expect(recordPredicateCounts(source)).toEqual({
+    named: 0,
+    bodies: 0,
+    inline: 1,
+  });
 });
