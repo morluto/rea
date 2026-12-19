@@ -3334,6 +3334,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertEqual(path.read_text(), source.replace("../chart", "../../../chart"))
                 self.assertEqual((path.parent / "../../../chart one.png").read_bytes(), b"shared")
 
+    def test_mixed_case_svg_labels_reach_catalog_and_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/public/assets/figures/chart.SvG"
+            path.parent.mkdir(parents=True)
+            path.write_text("<svg><text>Start</text></svg>")
+            key = ("figure:chart.SvG", "Start")
+            self.assertIsNotNone(website_i18n.source_catalog(root).find(key[1], msgctxt=key[0]))
+            output = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
+                patch.object(website_i18n, "checked_catalog", return_value=({key: "Début"}, [])),
+            ):
+                build_translations(root, output)
+            self.assertEqual((output / "assets/localized/fr/figures/chart.SvG").read_text(),
+                             "<svg><text>Début</text></svg>")
+
     def test_figure_parse_is_shared_but_translations_stay_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

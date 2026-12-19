@@ -713,6 +713,10 @@ def figure_units(source, name, *, document=None):
             yield (context, text), node, slots
 
 
+def figure_files(site):
+    return sorted((site / "assets/figures").glob("*.[sS][vV][gG]"))
+
+
 def source_catalog(root):
     """Build a deterministic POT with source references and protected-placeholder notes."""
     site = root / "website/public"
@@ -745,7 +749,7 @@ def source_catalog(root):
         add("runtime", text, {}, reference, line)
     for text, note in SUGGESTION_NOTES.items():
         entries[("runtime", text)].comment = note
-    for path in sorted((site / "assets/figures").glob("*.svg")):
+    for path in figure_files(site):
         source = path.read_text(encoding="utf-8")
         for (context, text), node, slots in figure_units(source, path.name):
             add(context, text, slots, "website/public/assets/figures/" + path.name, node.line)
@@ -1207,7 +1211,7 @@ def build_translations(root, destination, finalize=None):
     template = extract_catalogs(root, check=True, inspect_catalog=collect_messages, inventory=inventory)
     pages = reading_pages(site)
     editions = inventory[1:]
-    figure_paths = sorted((site / "assets/figures").glob("*.svg")) if editions else []
+    figure_paths = figure_files(site) if editions else []
     for language in editions:
         code = language["code"]
         routes = [localized_path(path.relative_to(site), code) for path in pages]
