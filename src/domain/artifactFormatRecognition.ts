@@ -387,7 +387,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasEspNvsHeader(prefix, fileSize)
       ? { state: "recognized", format: "esp-nvs" }
       : undefined,
-  when("baml", hasBamlHeader),
+  ({ prefix, fileSize }) =>
+    hasBamlHeader(prefix, fileSize)
+      ? { state: "recognized", format: "baml" }
+      : undefined,
   when("lua-bytecode", hasLuaBytecodeHeader),
   when("python-pyc", (prefix) => {
     const observed = observePythonBytecodePrefix(prefix);
