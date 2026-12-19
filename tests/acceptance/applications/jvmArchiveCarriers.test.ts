@@ -594,6 +594,11 @@ cliTest.skipIf(realArchives === undefined)(
       );
       const outputs = new Map([[entry, expected]]);
       if (release === 17) {
+        expect(inventory.occurrences).toContainEqual(
+          expect.objectContaining({
+            logical_path: "META-INF/versions/11/example/Version.class",
+          }),
+        );
         const base = await readFile(fixture("companion.class"));
         const name = await readFile(fixture("companion.entry"), "utf8");
         expect(name).toBe("example/Companion.class");
@@ -671,11 +676,8 @@ cliTest.skipIf(realArchives === undefined)(
       "app.war",
       await readFile(fixture("app.war")),
     );
-    await extract(
-      war,
-      "WEB-INF/classes/example/Version.class",
-      await readFile(fixture("8.class")),
-    );
+    const baseClass = await readFile(fixture("8.class"));
+    await extract(war, "WEB-INF/classes/example/Version.class", baseClass);
     const nested = await extract(war, "WEB-INF/lib/library.jar", library);
     for (const release of [8, 11, 17, 21]) {
       const entry = await readFile(fixture(String(release) + ".entry"), "utf8");
@@ -685,5 +687,10 @@ cliTest.skipIf(realArchives === undefined)(
       );
       await extract(nested, entry, expected, release);
     }
+    const inactiveEntry = await readFile(fixture("inactive.entry"), "utf8");
+    const inactiveClass = await readFile(fixture("inactive.class"));
+    expect(inactiveEntry).toBe("example/Version.class");
+    expect(inactiveClass.equals(baseClass)).toBe(true);
+    await extract(fixture("inactive.jar"), inactiveEntry, inactiveClass, 17);
   },
 );

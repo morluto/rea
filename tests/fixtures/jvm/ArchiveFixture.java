@@ -16,10 +16,14 @@ public class ArchiveFixture {
             "package example; public final class Version { public int value() { return 42; } }"
             + " final class Companion {}");
         Path library = root.resolve("library.jar");
+        Path inactive = root.resolve("inactive.jar");
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
         manifest.getMainAttributes().putValue("Multi-Release", "true");
-        try (var jar = new JarOutputStream(Files.newOutputStream(library), manifest)) {
+        Manifest disabled = new Manifest(manifest);
+        disabled.getMainAttributes().putValue("Multi-Release", "false");
+        try (var jar = new JarOutputStream(Files.newOutputStream(library), manifest);
+             var plain = new JarOutputStream(Files.newOutputStream(inactive), disabled)) {
             for (int release : new int[]{8, 11, 21}) {
                 String version = Integer.toString(release);
                 Path classes = Files.createDirectory(root.resolve(version));
@@ -27,8 +31,10 @@ public class ArchiveFixture {
                     "-proc:none", "--release", version, "-d", classes.toString(), source.toString());
                 if (status != 0) throw new IllegalStateException("javac failed for " + release);
                 String prefix = release == 8 ? "" : "META-INF/versions/" + release + "/";
-                add(jar, prefix + ENTRY, classes.resolve(ENTRY));
-                if (release == 8) add(jar, COMPANION, classes.resolve(COMPANION));
+                for (var output : java.util.List.of(jar, plain)) {
+                    add(output, prefix + ENTRY, classes.resolve(ENTRY));
+                    if (release == 8) add(output, COMPANION, classes.resolve(COMPANION));
+                }
             }
         }
 
@@ -37,6 +43,10 @@ public class ArchiveFixture {
                 record(root, jar, release, ENTRY);
                 if (release.equals("17")) record(root, jar, "companion", COMPANION);
             }
+        }
+        try (var jar = new JarFile(inactive.toFile(), false, JarFile.OPEN_READ, Runtime.Version.parse("17"))) {
+            if (jar.isMultiRelease()) throw new IllegalStateException("unexpected multi-release lookup");
+            record(root, jar, "inactive", ENTRY);
         }
         pack(root.resolve("desktop.jar"), "lib/library.jar", library);
         Path war = root.resolve("app.war");
