@@ -31,10 +31,32 @@ export const javaClassFile = (
   return Buffer.concat([headerAndPool, ...constants, classBody]);
 };
 
-export const javaClassFileWithDeclarations = (): Buffer => {
+const declarationFixture = (
+  constants: readonly Buffer[],
+  structure: readonly number[],
+): Buffer => {
   const base = javaClassFile();
   const header = Buffer.from(base.subarray(0, 10));
-  header.writeUInt16BE(18, 8);
+  const extraSlots = constants.reduce(
+    (slots, entry) => slots + (entry[0] === 5 || entry[0] === 6 ? 2 : 1),
+    0,
+  );
+  header.writeUInt16BE(header.readUInt16BE(8) + extraSlots, 8);
+  const body = Buffer.alloc(structure.length * 2);
+  structure.forEach((value, index) => body.writeUInt16BE(value, index * 2));
+  return Buffer.concat([header, base.subarray(10, -14), ...constants, body]);
+};
+
+export const javaClassFileWithOverloads = (): Buffer =>
+  declarationFixture(
+    [utf8("read"), utf8("()I"), utf8("Read"), utf8("(I)I")],
+    [
+      0x0421, 1, 3, 0, 0, 3, 0x0401, 5, 6, 0, 0x0401, 7, 6, 0, 0x0401, 5, 8, 0,
+      0,
+    ],
+  );
+
+export const javaClassFileWithDeclarations = (): Buffer => {
   const constants = [
     Buffer.alloc(9, 0).fill(5, 0, 1),
     utf8("java/lang/Cloneable"),
@@ -54,7 +76,5 @@ export const javaClassFileWithDeclarations = (): Buffer => {
     12, 1, 13, 0, 0, 0x0401, 15, 12, 0, 0x0401, 2, 12, 0, 4, 13, 0, 0, 14, 0, 0,
     16, 0, 0, 17, 0, 0,
   ];
-  const body = Buffer.alloc(structure.length * 2);
-  structure.forEach((value, index) => body.writeUInt16BE(value, index * 2));
-  return Buffer.concat([header, base.subarray(10, -14), ...constants, body]);
+  return declarationFixture(constants, structure);
 };

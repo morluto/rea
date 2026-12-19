@@ -75,7 +75,11 @@ export const registerInventoryCommands = (
       sessionTarget: { description: "JVM class file" },
       fields: {
         table: { description: "Declaration table to read" },
-        offset: { description: "First zero-based declaration index" },
+        name: { description: "Exact JVM member name, case-sensitive" },
+        descriptor: { description: "Exact JVM descriptor, such as (I)V" },
+        offset: {
+          description: "Zero-based offset within matching declarations",
+        },
         limit: { description: "Maximum declarations to return" },
       },
     },
