@@ -26,8 +26,8 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 
 | Check                           | Exposed when                                                                   | Severity |
 | ------------------------------- | ------------------------------------------------------------------------------ | -------- |
-| `javascript.source_map_sources` | A shipped source map has `sourcesContent`                                      | high     |
-| `javascript.source_maps`        | A shipped source map has no embedded sources                                   | medium   |
+| `javascript.source_map_sources` | A shipped source map embeds nonempty text for a declared source                | high     |
+| `javascript.source_maps`        | A fully parsed source map has no embedded source text                          | medium   |
 | `electron.run_as_node`          | The fuse implication is honored                                                | high     |
 | `electron.asar_integrity`       | Embedded ASAR integrity is not enforced                                        | medium   |
 | `electron.only_load_from_asar`  | Loading is not restricted to `app.asar`                                        | medium   |
@@ -41,6 +41,12 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 | `native.hardening`              | Not assessed in this audit                                                     |          |
 | `macho.hardened_runtime`        | Not assessed in this audit                                                     |          |
 | `android.manifest`              | Not assessed in this audit                                                     |          |
+
+For the two JavaScript checks, read `observation.counts`. A map with one
+source and `"sourcesContent":[""]` counts toward `without_sources`, as does
+a map with only a null entry. Text past the end of the `sources` array does
+not count as embedded. If the only map ends at the anti-XSSI prefix `)]}'`,
+it counts toward `unparsed` and both checks remain `unknown`.
 
 `native.pdb_path` retains undecodable CodeView paths as hex in
 `observation.pdb_path_bytes` with the containing image path and an explicit

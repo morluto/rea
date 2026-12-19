@@ -41,6 +41,7 @@ import {
 } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 import { withPairingCache } from "./memberPairing.js";
+import { withSiblingCache } from "./appTaskDraftAdded.js";
 import { resolvePointer, withPointerCache } from "./viewPointer.js";
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -418,7 +419,11 @@ export const draftTaskFiles = (
   ends: StateEnds,
   isLeftOut: (home: string) => boolean,
 ): readonly TaskDraftFile[] =>
-  withPairingCache(() => draftTaskFilesWithin(files, served, ends, isLeftOut));
+  withPairingCache(() =>
+    withSiblingCache(() =>
+      draftTaskFilesWithin(files, served, ends, isLeftOut),
+    ),
+  );
 
 const draftTaskFilesWithin = (
   files: ReadonlyMap<string, DesktopStatePath>,

@@ -22,10 +22,22 @@ requires an absolute filesystem path and preserves that exact selection:
 
 ## Selected code objects
 
-With `detail` omitted, `inspect_python_pyc` returns complete Evidence inline
-when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise. To read selected code objects from a large
-report, request MCP `detail: "summary"`. The summary contains artifact/header
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
+subject to the transport limit.
+
+Above the budget, REA can return a summary with delivery facts. Follow
+`delivery.next` when present to page the complete report. If the summary is
+withheld, the CLI prints the delivery facts and MCP returns
+`resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. `detail: "complete"` requests the
+full Evidence inline even when it exceeds the agent result budget; the MCP
+transport limit still applies.
+
+To read selected code objects from a large report, request MCP
+`detail: "summary"`. The summary contains artifact/header
 identity, source coverage and a limitation count; its
 `normalized_result.parent_evidence_id` identifies the complete retained report.
 Use that parent ID with `inspect_analysis_view` and:
@@ -200,11 +212,24 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned identity table, truncated
-headers, trailing marshal bytes, and a non-code top-level object are typed
-failures. A recognized magic with no pinned marshal code layout is a typed
-unsupported failure too: the header is qualified from its packed 16-byte
-fields, but no code object is reported and the result is never partial success.
+against the string budget. Magics outside the pinned identity table, trailing
+marshal bytes, and a non-code top-level object are typed failures.
+
+For a short file, check `details.failure_kind`. An incorrect CR or LF byte
+in the magic yields `malformed` as soon as that byte is present. Otherwise:
+
+- Before the four-byte magic is complete, the result is `truncated` at
+  `details.field: "magic"`.
+- A complete magic identifying an unsupported header size yields
+  `unsupported` immediately. For example, CPython 3.7 alpha magics 3390 and
+  3391 identify 12-byte headers even when only four bytes are available.
+- For other magics, including unknown ones, a file shorter than 16 bytes
+  yields `truncated` at `details.field: "header"`. Check `details.offset`,
+  `details.available_bytes` and `details.required_bytes` for the extent.
+
+A complete 16-byte header can still identify a magic with no pinned marshal
+layout. REA then reports `unsupported` without returning a partial code
+object.
 
 A decoded header does not prove the matching `.py` is present. `python_version`
 is the magic table, not a running interpreter. This workflow does not recover

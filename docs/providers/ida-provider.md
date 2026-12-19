@@ -47,6 +47,12 @@ was established; failed registrations remain unavailable. Correct
 launch environment. Restart/reconnect that server after changing its environment;
 an export in another shell does not update a running server.
 
+The file selected by `REA_IDA_MCP_CONFIG` is limited to 64 KiB (65,536
+bytes). The limit includes JSON whitespace and the three bytes of an
+optional leading UTF-8 byte order mark. If `rea doctor --provider ida --json`
+reports `invalid_configuration` for the registration size, remove unnecessary
+whitespace and rerun doctor. Changing `timeoutMs` cannot raise this limit.
+
 An HTTP registration's `url` must use `http` or `https` without URL credentials,
 and its host must be `localhost`, `127.0.0.1`, `[::1]`, or the Docker/Podman
 host-gateway name `host.docker.internal` or `host.containers.internal`. Use a
@@ -177,6 +183,8 @@ $env:REA_IDA_MCP_CONFIG = 'D:\analysis\ida-mcp.json'
 $env:REA_ANALYSIS_PROVIDER = 'ida'
 rea function 'D:\samples\program.exe' main --json
 ```
+
+REA reads the registration as UTF-8 and ignores one leading byte order mark, so a file saved by Windows PowerShell 5.1 with `Set-Content -Encoding utf8` works as written. Save it as UTF-8: a path with non-ASCII characters saved in another encoding does not reach IDA unchanged.
 
 Headless REA and the configured supervisor must share the host filesystem and native path syntax. Run REA on Windows when the supervisor runs on Windows. The attached profile can span WSL and a Windows GUI because it binds recorded input hashes instead of asking the GUI to open a WSL path.
 

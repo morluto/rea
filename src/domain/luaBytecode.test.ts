@@ -66,6 +66,9 @@ const refusal = (bytes: Uint8Array): ParseFailureError => {
 describe("hasLuaBytecodeHeader", () => {
   it("claims the Lua signature and nothing shorter", () => {
     expect(hasLuaBytecodeHeader(chunk("5.4"))).toBe(true);
+    expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75, 0x61]))).toBe(
+      true,
+    );
     expect(hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x75]))).toBe(false);
     expect(
       hasLuaBytecodeHeader(Buffer.from([0x1b, 0x4c, 0x4a, 0x02, 0x0a])),
@@ -217,6 +220,16 @@ describe("parseLuaBytecode refusals", () => {
     expect(refusal(bytes.subarray(0, 20)).failure).toMatchObject({
       kind: "truncated",
       field: "LUAC_INT",
+    });
+  });
+
+  it("refuses a chunk truncated after the Lua signature as truncated", () => {
+    expect(refusal(chunk("5.4").subarray(0, 4)).failure).toMatchObject({
+      kind: "truncated",
+      format: "lua-bytecode",
+      field: "version",
+      offset: 4,
+      extent: { availableBytes: 4, requiredBytes: 5 },
     });
   });
 

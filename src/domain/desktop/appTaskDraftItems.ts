@@ -34,7 +34,9 @@ interface SiblingTexts {
 interface PlacedSiblings {
   readonly placed: number;
   readonly indexed: readonly (readonly [JsonValue, number])[];
+  readonly indices: Map<JsonValue, number>;
   texts: readonly SiblingTexts[] | undefined;
+  textSet: ReadonlySet<string> | undefined;
 }
 
 const siblingCache = new WeakMap<
@@ -54,16 +56,20 @@ const placedSiblingsOf = (
   const known = byName.get(name);
   if (known !== undefined) return known;
   const indexed: (readonly [JsonValue, number])[] = [];
+  const indices = new Map<JsonValue, number>();
   let placedCount = 0;
   for (const [index, sibling] of list.entries())
     if (isXmlElement(sibling) && sibling.name === name) {
       if (placed(sibling)) placedCount += 1;
       indexed.push([sibling, index]);
+      if (!indices.has(sibling)) indices.set(sibling, index);
     }
   const result: PlacedSiblings = {
     placed: placedCount,
     indexed,
+    indices,
     texts: undefined,
+    textSet: undefined,
   };
   byName.set(name, result);
   return result;
@@ -75,6 +81,11 @@ const placedTexts = (siblings: PlacedSiblings): readonly SiblingTexts[] =>
     index,
     element,
   })));
+
+const EMPTY_TEXTS: ReadonlySet<string> = new Set();
+
+const siblingTextSet = (siblings: PlacedSiblings): ReadonlySet<string> =>
+  (siblings.textSet ??= new Set(placedTexts(siblings).map(({ text }) => text)));
 
 export const isPlacedItem = (
   view: JsonValue | null,
@@ -141,10 +152,24 @@ export const placedItemCheck = (
     return undefined;
   const children = `${owner}/children`;
   const baseline = resolvePointer(ends.baseline, children, "xml");
-  const kept = new Set(siblingTexts(baseline, item).map(({ text }) => text));
+  const prior = Array.isArray(baseline)
+    ? placedSiblingsOf(baseline, item.name)
+    : undefined;
+  const kept =
+    prior === undefined
+      ? EMPTY_TEXTS
+      : prior.indices.has(item)
+        ? new Set(
+            placedTexts(prior)
+              .filter(({ element }) => element !== item)
+              .map(({ text }) => text),
+          )
+        : siblingTextSet(prior);
   if (kept.has(value)) return undefined;
   const list = resolvePointer(ends.final, children, "xml");
-  const here = Array.isArray(list) ? list.indexOf(item) : 0;
+  const here = Array.isArray(list)
+    ? (placedSiblingsOf(list, item.name).indices.get(item) ?? -1)
+    : 0;
   const textCheck = (text: string): DesktopTaskCheckInput => ({
     kind: "member_count",
     file,

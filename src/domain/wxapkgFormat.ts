@@ -4,6 +4,7 @@ import { err, ok, type Result } from "./result.js";
 export const WXAPKG_FIRST_MARK = 0xbe;
 export const WXAPKG_LAST_MARK = 0xed;
 export const WXAPKG_HEADER_BYTES = 18;
+const WXAPKG_LAST_MARK_OFFSET = 13;
 
 export const WXAPKG_MIN_ROW_BYTES = 12;
 
@@ -11,18 +12,27 @@ const WXAPKG_MEMBER_COUNT_BYTES = 4;
 
 export const WXAPKG_ENCRYPTED_MAGIC = Buffer.from("V1MMWX", "latin1");
 
-export const hasWxapkgEncryptedMagic = (bytes: Uint8Array): boolean =>
-  bytes.length >= WXAPKG_ENCRYPTED_MAGIC.length &&
-  Buffer.from(
-    bytes.buffer,
-    bytes.byteOffset,
-    WXAPKG_ENCRYPTED_MAGIC.length,
-  ).equals(WXAPKG_ENCRYPTED_MAGIC);
+export const hasWxapkgEncryptedMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean => {
+  const observed = bytes.subarray(0, WXAPKG_ENCRYPTED_MAGIC.length);
+  const complete = observed.length === WXAPKG_ENCRYPTED_MAGIC.length;
+  return (
+    (complete ||
+      (fileSize === WXAPKG_ENCRYPTED_MAGIC.length - 1 &&
+        observed.length === fileSize)) &&
+    WXAPKG_ENCRYPTED_MAGIC.subarray(0, observed.length).equals(observed)
+  );
+};
+
+export const hasWxapkgMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= WXAPKG_LAST_MARK_OFFSET + 1 &&
+  bytes[0] === WXAPKG_FIRST_MARK &&
+  bytes[WXAPKG_LAST_MARK_OFFSET] === WXAPKG_LAST_MARK;
 
 export const hasWxapkgHeader = (bytes: Uint8Array): boolean =>
-  bytes.length >= WXAPKG_HEADER_BYTES &&
-  bytes[0] === WXAPKG_FIRST_MARK &&
-  bytes[13] === WXAPKG_LAST_MARK;
+  bytes.length >= WXAPKG_HEADER_BYTES && hasWxapkgMagic(bytes);
 
 export interface WxapkgHeaderFacts {
   readonly info: number;

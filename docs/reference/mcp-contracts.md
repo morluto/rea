@@ -16,8 +16,9 @@ Evidence.
 
 ## Tool results
 
-Evidence-producing tools return the complete canonical Evidence record in both
-text and structured content. Read `structuredContent.normalized_result` for the
+For complete delivery, Evidence-producing tools return the canonical Evidence
+record in both text and structured content. Read
+`structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
 as an upstream tool's original report, and is `null` when there is none. The same
@@ -36,10 +37,23 @@ content or only text. Failures omit `structuredContent` and carry their facts
 in text (see
 [error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
 and a forwarded provider tool can append upstream content after REA's value.
-When a tool
-whose `detail` was omitted produces Evidence over the agent result budget, that
-value is `{"summary": …, "delivery": …}`: the retained summary record and the
-facts that say it is a summary and how to page the complete record. See
+
+An explicit JavaScript application summary can append a second text block
+with a [ready-to-use fact query](../guides/javascript/javascript-application-workflows.md#retained-file-and-native-facts).
+This optional example uses the retained parent ID and leaves the Evidence
+record and first text block unchanged. REA omits it if `inspect_analysis_view`
+is disabled or the example would exceed the MCP response limit. In the
+`hot-cold` profile, load the reader with `discover_tools` before requesting
+the summary to receive the example.
+
+When you omit `detail` on a budgeted tool, a session that retains Evidence
+and offers `inspect_analysis_view` can summarize an oversized result.
+If the summary and delivery facts fit together and the session retains the
+summary, read `structuredContent.summary` and use `structuredContent.delivery.next` to page the
+complete record. If the pair exceeds the budget or the session cannot retain
+the summary, the reply is a `resource_constraint` error. The complete Evidence
+is still available. Pass `details.reported_limits.agent_budget.next.arguments`
+to `inspect_analysis_view` to read it without repeating the operation. See
 [agent result budget](limits-and-recovery.md#agent-result-budget).
 
 `compare_artifacts` does not need that Evidence sent back. Name each side once
@@ -468,11 +482,15 @@ restart or recreate the server to apply changes. If a result cannot fit, REA ret
 `resource_constraint` with `details.resource: "transport"` before constructing
 a document-sized string. Analysis Evidence remains complete in the current
 session. Its exact reference is reported in
-`details.reported_limits.evidence_reference`; for supported parent operations,
-call `inspect_analysis_view` with that reference and a compatible view. To recover
-any retained record, export the complete session with `export_evidence_bundle`
-to a destination path. Complete bundle exports stream canonical JSON into an
-atomically published file.
+`details.reported_limits.evidence_reference`. When
+`details.reported_limits.continuation` is present, it is a ready-to-call
+`inspect_analysis_view` request for that record: a page of a compatible view for
+supported parent operations, and otherwise an `evidence-json` page of the exact
+record with `retain_page: false`. Follow `coverage.next_offset`; the
+`evidence-json` pages joined in offset order are the complete record. Without a
+continuation, the response names `export_evidence_bundle` when the session
+tool family is available. Pass a destination path to export the full session.
+Complete bundle exports stream canonical JSON into an atomically published file.
 
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
@@ -542,7 +560,12 @@ total; historical saved views remain valid.
 `procedure_address`, `procedure_callees`, `procedure_callers`,
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
-[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes up to the first 64 recorded
+[agent result budget](limits-and-recovery.md#agent-result-budget). The complete
+result is returned inline when it fits. For a larger result, a session that
+retains Evidence and offers `inspect_analysis_view` retains the complete result
+and returns a summary when the summary fits. If it withholds the summary, follow
+`details.reported_limits.agent_budget.next` to page the retained result. Sessions
+without retention return complete Evidence within the transport limit. The summary includes up to the first 64 recorded
 observations within the analysis-view page byte budget (continuing via
 `coverage.next_offset`), exact source parameters and provider/profile identity, relationship
 coverage where recorded, and the retained complete parent's ID. Continue from

@@ -3,7 +3,7 @@ import {
   functionProcedureFixture as procedure,
   functionSnapshotFixture,
 } from "./functionDossierEvidence.fixture.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
@@ -981,6 +981,35 @@ describe("function comparison", () => {
 });
 
 describe("function comparison normalization and provenance", () => {
+  it("keeps one-line changes exact when the comparison clock advances", () => {
+    const left = FUNCTION_COMPARISON_EXAMPLE.left;
+    const right = FUNCTION_COMPARISON_EXAMPLE.right;
+    const multilineLeft = observe("0", dossier("int x;\nreturn 0;", "0x1000"));
+    const multilineRight = observe("1", dossier("int x;\nreturn 1;", "0x1000"));
+    const pseudocode = (before: Evidence, after: Evidence) =>
+      compareFixtureEvidence(before, after).dimensions.find(
+        ({ dimension }) => dimension === "pseudocode",
+      );
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 101));
+
+    try {
+      expect(pseudocode(left, right)).toMatchObject({
+        status: "changed",
+        text_delta: { added_lines: 1, removed_lines: 1, hunks: 2 },
+      });
+      expect(pseudocode(multilineLeft, multilineRight)).toMatchObject({
+        status: "unknown",
+        text_delta: null,
+        limitations: expect.arrayContaining([
+          "Bounded line diff exceeded its time or edit-distance limit.",
+        ]),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("normalizes CFG relocation but preserves changed edges and constants", () => {
     const left = observe("2", dossier("return 0x10; /* 🎨 */", "0x1000"));
     const relocated = observe("3", dossier("return 0x10; /* 🎨 */", "0x2000"));

@@ -394,7 +394,11 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
 const runMonitoredDiscoveryCli = (
   processes: TestProcesses,
   cliArguments: readonly string[],
-  options: { readonly home: string; readonly compileCache: string },
+  options: {
+    readonly home: string;
+    readonly compileCache: string;
+    readonly completionIndex?: number;
+  },
 ) =>
   processes.run(
     process.execPath,
@@ -408,6 +412,12 @@ const runMonitoredDiscoveryCli = (
         ...ENVIRONMENT,
         HOME: options.home,
         NODE_COMPILE_CACHE: options.compileCache,
+        ...(options.completionIndex === undefined
+          ? {}
+          : {
+              COMPLETE: "bash",
+              _COMPLETE_INDEX: String(options.completionIndex),
+            }),
       },
     },
   );
@@ -428,6 +438,40 @@ describe("lazy CLI discovery", () => {
       await removeTestWorkspace(compileCacheRoot);
     }
   });
+
+  processTest.for([
+    {
+      words: ["cutter-command", "--json-"],
+      index: 2,
+      expected: "--json-output",
+      complete: false,
+    },
+    {
+      words: ["mcp", "d"],
+      index: 2,
+      expected: "doctor",
+      complete: false,
+    },
+    {
+      words: ["cutter-command", "--json-"],
+      index: 1,
+      expected: "cutter-command",
+      complete: true,
+    },
+  ])(
+    "completes $expected using the command before the cursor",
+    async ({ words, index, expected, complete }, { processes }) => {
+      const home = await createTestTempDirectory("rea-cli-completion-");
+      const result = await runMonitoredDiscoveryCli(
+        processes,
+        ["--", "rea", ...words],
+        { home, compileCache, completionIndex: index },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toBe(expected);
+      expect(result.stderr.includes(COMPLETE_CLI_IMPORT)).toBe(complete);
+    },
+  );
 
   processTest.for(LAZY_DISCOVERY_CASES)(
     "answers $label without loading the complete CLI",
