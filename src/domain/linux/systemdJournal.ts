@@ -152,8 +152,17 @@ const isUsableHeaderSize = (declared: bigint, fileBytes: number): boolean =>
   declared % BigInt(JOURNAL_OBJECT_ALIGNMENT) === 0n &&
   declared <= BigInt(fileBytes);
 
-export const hasSystemdJournalHeader = (prefix: Uint8Array): boolean =>
-  hasJournalSignature(prefix);
+const isCutJournalSignature = (bytes: Uint8Array, fileSize: number): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  fileSize < JOURNAL_SIGNATURE_BYTES &&
+  JOURNAL_SIGNATURE.startsWith(Buffer.from(bytes).toString("latin1"));
+
+export const hasSystemdJournalHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  hasJournalSignature(prefix) || isCutJournalSignature(prefix, fileSize);
 
 const journalFields = (bytes: Uint8Array, length = bytes.byteLength) =>
   new BinaryReader(
@@ -314,6 +323,7 @@ class JournalScanner {
   readonly #objectHeaderStart: number;
   readonly #headerBytes = new Uint8Array(JOURNAL_HEADER_BYTES);
   #headerTarget = JOURNAL_HEADER_SIZE_PROBE_BYTES;
+  #receivedBytes = 0;
   #headerFilled = 0; // not-an-allowance: cursor over the header bytes already read.
   #phase: ScanPhase = "header";
   #resolvingProbe = true;
@@ -349,6 +359,7 @@ class JournalScanner {
   }
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
+    this.#receivedBytes += chunk.length;
     let index = 0;
     while (index < chunk.length) {
       if (this.#phase === "closed") return ok(undefined);
@@ -550,18 +561,32 @@ class JournalScanner {
   }
 
   finish(): Result<JournalInventory, RegionDecodeFailure> {
-    if (this.#refusal !== null) return err(this.#refusal);
-    if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES)
-      return err(
-        failure(
-          `file is ${String(this.#fileBytes)} bytes, shorter than the ${String(JOURNAL_HEADER_MIN_BYTES)}-byte journal header`,
-        ),
-      );
-    if (!hasJournalSignature(this.#headerBytes))
+    const observed = this.#headerBytes.subarray(0, this.#headerFilled);
+    if (isCutJournalSignature(observed, this.#fileBytes))
+      return err({
+        kind: "truncated",
+        message: `journal ends inside its 8-byte "LPKSHHRH" signature after ${String(observed.length)} bytes`,
+        extent: {
+          availableBytes: observed.length,
+          requiredBytes: JOURNAL_SIGNATURE_BYTES,
+        },
+      });
+    if (!hasJournalSignature(observed))
       return err(failure('file does not begin with the "LPKSHHRH" signature'));
+    if (this.#refusal !== null) return err(this.#refusal);
     const header = this.#header;
-    if (header === null)
-      return err(failure("stream ended before the journal header was read"));
+    if (this.#fileBytes < JOURNAL_HEADER_MIN_BYTES || header === null) {
+      const availableBytes = Math.min(this.#fileBytes, this.#receivedBytes);
+      const requiredBytes = Math.max(
+        JOURNAL_HEADER_MIN_BYTES,
+        this.#headerTarget,
+      );
+      return err({
+        kind: "truncated",
+        message: `journal header needs ${String(requiredBytes)} bytes, but only ${String(availableBytes)} were available`,
+        extent: { availableBytes, requiredBytes },
+      });
+    }
     const tailUnreached =
       !this.#emptyChainDeclared &&
       this.#tailObjectOffset !== null &&

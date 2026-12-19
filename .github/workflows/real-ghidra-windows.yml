@@ -6,8 +6,6 @@ on:
 
 env:
   HUSKY: "0"
-  # Writes only on the default branch for push, schedule, manual dispatch,
-  # and workflow_call. Pull requests get an empty token and remote read-only mode.
   TURBO_TOKEN: "${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')) && 'local:rw,remote:rw' || 'local:rw,remote:r' }}"
@@ -43,9 +41,6 @@ jobs:
           name: real-ghidra-windows-native
           path: native/windows/build/
           if-no-files-found: error
-      # The boundary observations need a separate Windows executable, which the
-      # native lane skips when it is absent. Cross-build it here, where MinGW is
-      # already installed, so the proof run observes them too.
       - name: Build Windows process boundary fixture
         run: |
           mkdir -p .cache/windows-process-boundary
@@ -63,8 +58,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: native-artifact
     environment: real-ghidra-windows
-    # The fleet label is unchanged. The machine must provide verified Ghidra
-    # 12.2 and a JDK inside that install's declared range (JDK 25+).
     runs-on: [self-hosted, Windows, x64, ghidra-12-1-2]
     timeout-minutes: 20
     steps:

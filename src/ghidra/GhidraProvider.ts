@@ -74,6 +74,7 @@ import {
   type GhidraInstallationHost,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import {
   AnalysisCancelledError,
   cancelledBy,
@@ -143,6 +144,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     | SharedStartupAttempt<Result<GhidraInstallationInspection, AnalysisError>>
     | undefined;
   readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
+  readonly #launchPreparation = new GhidraLaunchPreparation();
   #closing: Promise<Result<null, AnalysisError>> | undefined;
   private readonly environment: NodeJS.ProcessEnv;
 
@@ -347,6 +349,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   closeOwnedResources() {
     this.#closing ??= Promise.resolve()
       .then(async () => {
+        this.#launchPreparation.clear();
         this.#lifetime.abort(OwnerCancellation.startupOwnerClosed);
         this.#inspectionAttempt?.close();
         await Promise.allSettled([
@@ -355,6 +358,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
             ? []
             : [this.#inspectionAttempt.promise]),
         ]);
+        this.#launchPreparation.clear();
         return this.#closeInspectionResources();
       })
       .finally(() => {
@@ -683,6 +687,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         admission: admitted.value,
         ...(context === undefined ? {} : { context }),
         installation,
+        launchPreparation: this.#launchPreparation,
         signal,
       });
       if (!created.ok) throw created.error;
@@ -796,6 +801,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       resourceOwner,
       signal,
       environment: this.environment,
+      launchPreparation: this.#launchPreparation,
       ...(this.config.ghidraInstallDir === undefined
         ? {}
         : { installDir: this.config.ghidraInstallDir }),

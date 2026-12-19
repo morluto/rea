@@ -79,6 +79,13 @@ const replySchema = z.discriminatedUnion("ok", [
       selected_columns: z.int().positive(),
       engine_column_limit: z.int().positive(),
     }),
+    z.strictObject({
+      ok: z.literal(false),
+      reason: z.literal("truncated"),
+      message: z.string(),
+      available_bytes: z.int().nonnegative(),
+      required_bytes: z.int().positive(),
+    }),
   ]),
 ]);
 export type SqliteWorkerLauncher = NonNullable<
@@ -197,6 +204,23 @@ const rejectedReply = (
           },
         ),
       },
+    );
+  if (reply.reason === "truncated")
+    return new AnalysisTargetFailureError(
+      operation,
+      selectedPath,
+      {
+        kind: "truncated",
+        format: "sqlite",
+        detail: reply.message,
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: reply.available_bytes,
+          requiredBytes: reply.required_bytes,
+        },
+      },
+      { capturedOutput },
     );
   if (reply.reason === "malformed" || reply.reason === "unrecognized")
     return new AnalysisTargetFailureError(

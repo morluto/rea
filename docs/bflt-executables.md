@@ -66,7 +66,9 @@ limitation names the cause, and the stored bytes are served as
 
 The reader admits files up to a fixed 128 MiB, as the DfuSe and Intel HEX
 readers do. Only a missing magic or a header shorter than 64 bytes refuses
-the file. Other problems become limitations beside the facts that still hold:
+the file. A header cut short, including a file that ends inside the magic, is
+reported as truncated with its available and required byte counts. Other
+problems become limitations beside the facts that still hold:
 
 - an unknown revision, reported with the revision 4 layout;
 - revision 2, whose loaders ignore stored flags and whose relocation entries

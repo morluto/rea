@@ -20,8 +20,11 @@ const unresolvedText =
   "Some rows could not be matched because a selected owner, name or descriptor was undecodable. Omit the filters to inspect those rows.";
 const unavailableCode =
   "Some requested method bytecode is unavailable. The affected rows retain the declaration and a reason.";
-const declarations = z.enum(["fields", "methods"]);
-const table = z.enum([...declarations.options, "references"]);
+const declarationTables = ["fields", "methods"] as const;
+const declarations = z.enum(declarationTables);
+const descriptorTables = [...declarationTables, "references"] as const;
+const classNameTables = z.enum(["interfaces", "class_constants"]);
+const table = z.enum([...descriptorTables, ...classNameTables.options]);
 const u16 = z.int().min(0).max(65_535);
 
 export const jvmMemberInputSchema = requirePresence(
@@ -35,6 +38,13 @@ export const jvmMemberInputSchema = requirePresence(
     limit: z.int().positive().default(32),
   }),
   [
+    {
+      when: "descriptor",
+      requires: "table",
+      requiresValue: descriptorTables,
+      message:
+        'Select "fields", "methods" or "references" to filter by descriptor.',
+    },
     {
       when: "owner",
       requires: "table",
@@ -75,15 +85,23 @@ const jvmBytecodeSchema = z.discriminatedUnion("status", [
 ]);
 export type JvmBytecode = z.infer<typeof jvmBytecodeSchema>;
 
-const memberIdentity = {
+const namedEntry = {
   index: u16,
   byte_offset: z.int().nonnegative(),
   byte_length: z.int().positive(),
   name_index: u16.positive(),
   name: z.string().nullable(),
+} as const;
+const memberIdentity = {
+  ...namedEntry,
   descriptor_index: u16.positive(),
   descriptor: z.string().nullable(),
 } as const;
+
+const classNameEntrySchema = z.strictObject({
+  ...namedEntry,
+  class_index: u16.positive(),
+});
 
 const memberSchema = z.strictObject({
   ...memberIdentity,
@@ -124,6 +142,11 @@ const resultFacts = {
 export const jvmMemberResultSchema = z.discriminatedUnion("table", [
   z.strictObject({
     ...resultFacts,
+    table: classNameTables,
+    items: z.array(classNameEntrySchema),
+  }),
+  z.strictObject({
+    ...resultFacts,
     table: declarations,
     items: z.array(memberSchema),
   }),
@@ -135,12 +158,13 @@ export const jvmMemberResultSchema = z.discriminatedUnion("table", [
 ]);
 
 type Reference = z.infer<typeof referenceSchema>;
+type ClassNameEntry = z.infer<typeof classNameEntrySchema>;
 type Member = z.infer<typeof memberSchema>;
 type Selection = z.infer<typeof jvmMemberInputSchema>;
 
 class MemberPage<
   Table extends Selection["table"],
-  Row extends Member | Reference,
+  Row extends Member | Reference | ClassNameEntry,
 > {
   private readonly matchesOwner: ReturnType<typeof matchUtf8Constant>;
   private readonly matchesName: ReturnType<typeof matchUtf8Constant>;
@@ -197,7 +221,7 @@ class MemberPage<
 
   select(
     nameIndex: number,
-    descriptorIndex: number,
+    descriptorIndex: number | undefined,
     read: ReadUtf8Constant,
     ownerIndex?: number,
   ): boolean {
@@ -209,7 +233,10 @@ class MemberPage<
     if (owner === false) return false;
     const name = this.matchesName?.(nameIndex, read);
     if (name === false) return false;
-    const descriptor = this.matchesDescriptor?.(descriptorIndex, read);
+    const descriptor =
+      descriptorIndex === undefined
+        ? undefined
+        : this.matchesDescriptor?.(descriptorIndex, read);
     if (descriptor === false) return false;
     if (owner === null || name === null || descriptor === null) {
       this.unresolved += 1;
@@ -234,7 +261,7 @@ class MemberPage<
       this.items.some(
         (row) =>
           row.name === null ||
-          row.descriptor === null ||
+          ("descriptor" in row && row.descriptor === null) ||
           ("owner" in row && row.owner === null),
       );
     return {
@@ -265,6 +292,16 @@ class MemberPage<
           : []),
       ],
     };
+  }
+}
+
+export class JvmClassNamePage extends MemberPage<
+  z.infer<typeof classNameTables>,
+  ClassNameEntry
+> {
+  add(facts: Omit<ClassNameEntry, "name">, read: ReadUtf8Constant): void {
+    if (this.select(facts.name_index, undefined, read))
+      this.admit({ ...facts, name: read(facts.name_index) });
   }
 }
 

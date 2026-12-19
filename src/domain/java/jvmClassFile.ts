@@ -1,6 +1,7 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type {
   JvmBytecode,
+  JvmClassNamePage,
   JvmMemberPage,
   JvmReferencePage,
 } from "./jvmMembers.js";
@@ -428,7 +429,7 @@ const readMemberReferences = (
 
 export const parseJvmClassMetadata = (
   bytes: Uint8Array,
-  page?: JvmMemberPage | JvmReferencePage,
+  page?: JvmMemberPage | JvmReferencePage | JvmClassNamePage,
 ): JvmClassMetadata | null => {
   const cursor = new ClassFileCursor(bytes);
   const version = readClassVersion(cursor);
@@ -436,12 +437,32 @@ export const parseJvmClassMetadata = (
   const poolCount = cursor.u2();
   if (poolCount === null || poolCount === 0) return null;
   const offsets =
-    page?.table === "references" ? new Uint32Array(poolCount) : undefined;
+    page?.table === "references" || page?.table === "class_constants"
+      ? new Uint32Array(poolCount)
+      : undefined;
   const pool = readConstantPool(cursor, poolCount, offsets);
   if (pool === null || !hasValidPoolReferences(pool, version.major))
     return null;
   if (offsets && page?.table === "references")
     readMemberReferences(cursor, pool, offsets, page);
+  const readName = (index: number) => utf8Constant(cursor, pool, index);
+  if (offsets && page?.table === "class_constants") {
+    let index = 0;
+    for (let slot = 1; slot < poolCount; slot += 1) {
+      if (pool.tags[slot] !== 7) continue;
+      page.add(
+        {
+          index,
+          byte_offset: offsets[slot]!,
+          byte_length: 3,
+          class_index: slot,
+          name_index: pool.first[slot]!,
+        },
+        readName,
+      );
+      index += 1;
+    }
+  }
   const accessFlags = cursor.u2();
   if (accessFlags === null) return null;
   const thisClass = cursor.u2();
@@ -456,7 +477,20 @@ export const parseJvmClassMetadata = (
   const interfaces = cursor.u2();
   if (interfaces === null) return null;
   for (let index = 0; index < interfaces; index += 1) {
-    if (!poolHasTag(pool, cursor.u2(), 7)) return null;
+    const offset = cursor.position;
+    const reference = cursor.u2();
+    if (reference === null || !poolHasTag(pool, reference, 7)) return null;
+    if (page?.table === "interfaces")
+      page.add(
+        {
+          index,
+          byte_offset: offset,
+          byte_length: 2,
+          class_index: reference,
+          name_index: pool.first[reference]!,
+        },
+        readName,
+      );
   }
   const fields = readMembers(
     cursor,
