@@ -138,8 +138,9 @@ await test("a stale code copy cannot replace another button's announcement or se
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
+  const origin = "https://rea.tools/";
   const page = await browser.newPage();
-  await page.route("https://rea.tools/", (route) =>
+  await page.route(origin, (route) =>
     route.fulfill({
       contentType: "text/html",
       body: `<!doctype html>
@@ -150,20 +151,20 @@ await test("a stale code copy cannot replace another button's announcement or se
     }),
   );
   for (const file of ["main.js", "i18n.js"]) {
-    await page.route("https://rea.tools/" + file, (route) =>
+    await page.route(new URL(file, origin).href, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
       }),
     );
   }
-  await page.goto("https://rea.tools/");
-  await page.evaluate(async () => {
-    await import("/i18n.js");
+  await page.goto(origin);
+  await page.evaluate(async (moduleUrl) => {
+    await import(moduleUrl);
     const first = Promise.withResolvers();
     window.finishFirst = () => first.reject(new Error("Denied"));
     navigator.clipboard.writeText = (text) =>
       text === "one" ? first.promise : Promise.resolve();
-  });
+  }, new URL("i18n.js", origin).href);
   const first = page.locator('[data-copy="first"]');
   const second = page.locator('[data-copy="second"]');
   await first.press("Enter");
