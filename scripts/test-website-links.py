@@ -530,5 +530,24 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
         ])
 
 
+    def test_css_image_string_sources_are_external_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "index.html").write_text(
+                '<style>.hero { background-image: image("https://example.com/hero.png"); }</style>'
+                '<p style="background-image: image(rtl \'https://example.com/inline.png\', blue)"></p>',
+                encoding="utf-8",
+            )
+            links, skipped = AUDIT.external_links(root)
+
+        self.assertEqual(links, {
+            url: {AUDIT.AuthoredReference("website/public/index.html", url)}
+            for url in ("https://example.com/hero.png", "https://example.com/inline.png")
+        })
+        self.assertEqual(skipped, [])
+
+
 if __name__ == "__main__":
     unittest.main()
