@@ -239,6 +239,21 @@ Node Inspector verification does not establish Electron GUI or other engine
 behavior. Browser and Inspector share CDP transport/value and file-location
 helpers; their producer workflows remain distinct.
 
+## JVM class identity
+
+`.github/workflows/real-jvm-class-identity.yml` compiles
+fixtures with the host JDK and checks the class files through CLI and MCP. It
+also downloads two test archives from Maven Central, verifies their SHA-256
+digests and extracts only `kotlin/Pair.class` from Kotlin stdlib 2.2.21 and
+`scala/Some.class` from Scala library 2.13.17. Neither archive goes on a classpath.
+
+To check the library classes locally, set `REA_TEST_JVM_LIBRARIES` to the
+directory containing those two relative paths and run
+`npm run test:focused -- tests/acceptance/applications/jvmAdmissionIdentity.test.ts`.
+Without that setting, the library checks skip and local tests download nothing.
+The independent `REA_TEST_JVM_CLASSES` fixture directory supplies the JDK cases.
+Use the Android lane below for DEX.
+
 ## Android APK analysis
 
 The real Android lane also runs on Windows x64 with its matching bundled native
