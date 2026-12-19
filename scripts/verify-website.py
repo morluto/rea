@@ -416,7 +416,21 @@ def check_search_metadata(site, pages, unreadable=()):
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
-    resolve_absolute = cache(Path.resolve)
+    resolve = cache(Path.resolve)
+
+    def local_target(path, label, reference, url):
+        if url.hostname == "rea.tools":
+            if url.scheme != "https" or url.netloc != "rea.tools":
+                errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
+                return None
+            return resolve(site / unquote(url.path).lstrip("/"))
+        if url.scheme or url.netloc:
+            return None
+        if url.path.startswith("/"):
+            errors.append(f"{label}: use a relative site reference: {reference}")
+            return None
+        return resolve(path.parent / unquote(url.path)) if url.path else path
+
     pages = {}
     unreadable = set()
     errors = []
@@ -438,7 +452,6 @@ def check_site(site):
 
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
-        resolve_relative = cache(Path.resolve)
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for tag, attribute in page.empty_asset_attributes:
@@ -448,18 +461,9 @@ def check_site(site):
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, url in checked_references(page.references + text_urls, label, errors, obsolete_hint="; use rea.tools"):
-            if url.hostname == "rea.tools":
-                if url.scheme != "https" or url.netloc != "rea.tools":
-                    errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
-                    continue
-                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
-            elif url.scheme or url.netloc:
+            target = local_target(path, label, reference, url)
+            if target is None:
                 continue
-            elif url.path.startswith("/"):
-                errors.append(f"{label}: use a relative site reference: {reference}")
-                continue
-            else:
-                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
             references += 1
             if not target.is_relative_to(site):
                 errors.append(f"{label}: reference leaves the website: {reference}")
@@ -486,18 +490,9 @@ def check_site(site):
         if source is None:
             continue
         for reference, url in checked_references(css_references(source), label, errors):
-            if url.hostname == "rea.tools":
-                if url.scheme != "https" or url.netloc != "rea.tools":
-                    errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
-                    continue
-                target = resolve_absolute(site / unquote(url.path).lstrip("/"))
-            elif url.scheme or url.netloc:
+            target = local_target(path, label, reference, url)
+            if target is None:
                 continue
-            elif url.path.startswith("/"):
-                errors.append(f"{label}: use a relative site reference: {reference}")
-                continue
-            else:
-                target = resolve_relative(path.parent / unquote(url.path)) if url.path else path
             references += 1
             if not target.is_relative_to(site):
                 errors.append(f"{label}: reference leaves the website: {reference}")

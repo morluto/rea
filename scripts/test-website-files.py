@@ -306,6 +306,9 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
                 '.present{background:url("../present.png")}\n'
                 '.missing{background-image:url("../missing.png")}\n'
                 '.string::before{content:"url(\\"../string.png\\")"}\n'
+                '.escaped{background:url("../pres\\65 nt.png")}\n'
+                '.other{background:not-url("../not-a-reference.png")}\n'
+                '@import/**/"../missing-quoted.css";\n'
                 '@import url("../missing-import.css");\n',
                 encoding="utf-8",
             )
@@ -319,10 +322,20 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
             [error for error in errors if error.startswith("assets/site.css:")],
             [
                 "assets/site.css: missing local target: ../missing.png",
+                "assets/site.css: missing local target: ../missing-quoted.css",
                 "assets/site.css: missing local target: ../missing-import.css",
             ],
         )
-        self.assertEqual(references, 3)
+        self.assertEqual(references, 5)
+
+    def test_stylesheet_errors_survive_a_missing_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "site.css").write_text('.guide{background:url("missing.png")}', encoding="utf-8")
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(references, 1)
+        self.assertIn("site.css: missing local target: missing.png", errors)
+        self.assertTrue(any("index.html is missing" in error for error in errors))
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
