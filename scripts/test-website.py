@@ -1102,9 +1102,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual({p["id"]: p["commits"] for p in data["contributors"]}, {
             a["id"]: 1, b["id"]: 2, c["id"]: 1,
         })
-        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, pages[:1]]), \
+        with patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": revision}}, [page("first", [a, b], False)]]), \
                 patch.object(WEBSITE.subprocess, "run", return_value=commits):
-            with self.assertRaisesRegex(ValueError, "Incomplete GitHub commit history"):
+            with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
 
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
