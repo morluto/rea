@@ -263,6 +263,7 @@ export function jvmScenarios(fixture) {
     },
     {
       name: "prefix",
+      summary: true,
       path: fixture.jarPath,
       classpath: fixture.classpath,
       class_prefix: "fixture/Probe",
