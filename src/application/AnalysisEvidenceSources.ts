@@ -21,6 +21,8 @@ const SOURCE_CLOSURE_INLINE_BYTES = 64 * 1024;
 const SOURCE_CLOSURE_LISTED_OMISSIONS = 64;
 const SOURCE_CLOSURE_RECOVERY =
   "No bundle was written and this invocation retains nothing after exit. Keep any records shown here, or run the operation again after following remediation; that is a new observation and may differ.";
+const DELIVERED_SOURCE_CLOSURE_RECOVERY =
+  "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save the next result and its available linked records. This is a new observation and may differ.";
 
 export type SourceClosureOmission = {
   readonly evidence_id: string;
@@ -47,14 +49,20 @@ export type UnavailableSourceClosure = {
 const collectSourceClosure = (
   observation: Evidence,
   captured: readonly Evidence[],
-  options: { readonly inlineRecords: boolean },
+  options: {
+    readonly inlineRecords: boolean;
+    readonly recovery?: string;
+    readonly includeCaptured?: boolean;
+  },
 ): UndeliveredSourceClosure | undefined => {
+  const recovery = options.recovery ?? SOURCE_CLOSURE_RECOVERY;
   const inspection = analysisEvidenceSources(observation);
   const embedded = indexEvidenceById(inspection.ok ? inspection.value : []);
   const held = indexEvidenceById(captured);
   const closure = new Set([observation.evidence_id]);
   for (const evidenceId of observation.evidence_links) closure.add(evidenceId);
-  for (const evidenceId of held.keys()) closure.add(evidenceId);
+  if (options.includeCaptured !== false)
+    for (const evidenceId of held.keys()) closure.add(evidenceId);
   const records: Evidence[] = [];
   const omitted: SourceClosureOmission[] = [];
   let omittedCount = 0;
@@ -88,7 +96,7 @@ const collectSourceClosure = (
     records,
     omitted_count: omittedCount,
     omitted,
-    recovery: SOURCE_CLOSURE_RECOVERY,
+    recovery,
   };
 };
 
@@ -108,6 +116,29 @@ export const undeliveredSourceClosure = (
       complete: false,
       collection_failure: cause instanceof Error ? cause.name : "unknown",
       recovery: SOURCE_CLOSURE_RECOVERY,
+    };
+  }
+};
+
+export const deliveredSourceClosure = (
+  observation: unknown,
+  captured: readonly Evidence[],
+): UndeliveredSourceClosure | UnavailableSourceClosure | undefined => {
+  try {
+    const record = recognizeEvidence(observation);
+    if (!record.ok || record.value === undefined) return undefined;
+    const closure = collectSourceClosure(record.value, captured, {
+      inlineRecords: false,
+      includeCaptured: false,
+      recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
+    });
+    return closure?.complete === true ? undefined : closure;
+  } catch (cause: unknown) {
+    return {
+      publication: "not_published",
+      complete: false,
+      collection_failure: cause instanceof Error ? cause.name : "unknown",
+      recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
     };
   }
 };

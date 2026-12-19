@@ -501,7 +501,7 @@ it("defers to the published file when staging cleanup stays incomplete after com
   expect(output).not.toHaveProperty("details.source_closure");
 });
 
-it("keeps the complete observation inline and writes its sources only when requested", async () => {
+it("annotates inline delivery and saves its sources only when requested", async () => {
   const root = await createTestTempDirectory("rea-closure-success-");
   const held = source("held");
   const observation = observed([held.evidence_id]);
@@ -510,7 +510,17 @@ it("keeps the complete observation inline and writes its sources only when reque
     ...requested,
     evidenceOutput: undefined,
   });
-  expect(withoutOutput).toEqual(observation);
+  expect(withoutOutput).toEqual({
+    ...observation,
+    source_closure: {
+      publication: "not_published",
+      complete: false,
+      records: [],
+      omitted_count: 1,
+      omitted: [{ evidence_id: held.evidence_id, reason: "not_inlined" }],
+      recovery: expect.stringContaining("--evidence_output"),
+    },
+  });
   expect(await readdir(root)).toEqual([]);
   const delivered = await publishCliAnalysisEvidence(
     ok(observation),

@@ -619,6 +619,35 @@ the delivery facts describe how to recover the complete result:
     fails keeps its receipt, paging cursor, and `retention_failure`. The
     rerun arrays contain only recovery flags, so reuse the original inputs.
 
+### Sources a complete one-shot result cites
+
+A complete CLI result that fits the agent result budget is delivered as its own
+record. When that record cites linked Evidence this invocation does not carry,
+the delivery adds a sibling `source_closure` block, the same shape a failed
+publication uses:
+
+- `publication` is `not_published`: no bundle was written, and the cited
+  records do not survive the invocation.
+- `records` stays empty and `omitted` names each cited identity, `not_inlined`
+  when this invocation captured it without delivering it and `not_captured`
+  when it never held it, such as a provider source the session released.
+  `omitted_count` counts every identity and `omitted` lists up to 64 of them.
+- `recovery` names the option that keeps them: rerun the same command with
+  `--evidence_output <new-bundle-path>` to save the next result and the linked
+  records available to that run. The new observation may differ.
+
+The record's bytes, its Evidence ID and its `--filter-output` paths are
+unchanged: the note is a sibling of the record, never a field inside it, and
+nothing is written for a caller who selected no bundle. A requested bundle, a
+retained summary (`retained: "cache-file"`), and a filtered result that drops
+the note already either carry the sources or say where they are. The note's own
+bytes count against the agent result budget, so a record that fits only without
+them takes the over-budget delivery instead, whose bundle or cache file holds
+the sources. Stored Evidence stays strict: a reader separates this one field
+before authenticating. Use the same `--json` document as an inline Evidence
+input or save it as an `evidence-file` source. A record that already embeds every source it cites, as
+`inspect-artifact` does, carries no note.
+
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
 with the budget the rest of the failure leaves. When it fits, it is delivered as

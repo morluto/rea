@@ -1615,6 +1615,8 @@
 
 - Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
 
+- Explain which linked Evidence records are missing from a one-shot CLI result and let callers reuse that result as an Evidence input. [#19324](https://github.com/morluto/rea/pull/19324). Thanks @StrikeRougeAgent.
+
 - Format only the reported EVTX record IDs and timestamps while keeping full-log validation and chunk facts.
 
 - Report Bun standalone inventory coverage as unknown when declared module-graph bytes are not referenced by any module, the module table, or `compile_exec_argv`, while keeping referenced modules available. [#20354](https://github.com/morluto/rea/issues/20354). Thanks @PCTEJA.

@@ -53,6 +53,9 @@ import { isRecord } from "../kernel/isRecord.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
+import { SOURCE_CLOSURE_FIELD } from "../domain/sourceClosure.js";
+
+const NOTE_MEMBER_OVERHEAD_BYTES = 1;
 
 interface CliEvidencePublication {
   readonly view?: AnalysisViewRequest;
@@ -190,10 +193,25 @@ export const publishCliAnalysisEvidence = async (
     inputError.retainPartialObservation(complete);
     return projectFailure(inputError);
   }
-  const overBudget = budgetDelivery(complete, input);
+  const sourceClosure =
+    evidenceOutput === undefined
+      ? await deliveredSourceClosureOf(complete, closureInput)
+      : undefined;
+  const noteBytes =
+    sourceClosure === undefined
+      ? undefined
+      : jsonValueByteLength({
+          [SOURCE_CLOSURE_FIELD]: sourceClosure,
+        } as JsonValue) - NOTE_MEMBER_OVERHEAD_BYTES;
+  const overBudget = budgetDelivery(complete, input, noteBytes);
   if (evidenceOutput === undefined)
     return overBudget === undefined
-      ? complete
+      ? sourceClosure === undefined
+        ? complete
+        : ({
+            ...complete,
+            source_closure: sourceClosure,
+          } as unknown as JsonValue)
       : deliverRetainedSummary(
           complete,
           closureInput,
@@ -238,6 +256,21 @@ export const publishCliAnalysisEvidence = async (
         ),
       )
     : answer;
+};
+
+const deliveredSourceClosureOf = async (
+  complete: Evidence,
+  input: CliEvidencePublication,
+): Promise<
+  Awaited<
+    ReturnType<
+      (typeof import("../application/AnalysisEvidenceSources.js"))["deliveredSourceClosure"]
+    >
+  >
+> => {
+  const { deliveredSourceClosure } =
+    await import("../application/AnalysisEvidenceSources.js");
+  return deliveredSourceClosure(complete, input.sourceEvidence ?? []);
 };
 
 const deliverRetainedSummary = async (
