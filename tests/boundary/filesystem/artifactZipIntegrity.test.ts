@@ -709,18 +709,16 @@ it.each([
   ["ZIP64 EOCD record", 0x06064b50, 56],
 ] as const)(
   "reports a cut %s as truncated through artifact inventory",
-  async (label, signature, requiredBytes) => {
+  async (_label, signature, requiredBytes) => {
     const root = await createTestTempDirectory("rea-zip-malformed-");
     const path = join(root, "truncated.zip");
     const bytes = Buffer.alloc(4);
     bytes.writeUInt32LE(signature);
     await writeFile(path, bytes);
 
-    await expectInventoryFailure(
-      path,
-      "truncated",
-      `${label} needs ${String(requiredBytes)} bytes; the file holds 4`,
-    );
+    await expectInventoryFailure(path, "truncated", {
+      extent: { availableBytes: bytes.length, requiredBytes },
+    });
   },
 );
 
@@ -772,7 +770,10 @@ it("reports a member with an unsupported compression method as unavailable and k
 const expectInventoryFailure = async (
   path: string,
   kind: "malformed" | "truncated",
-  detail: string | RegExp,
+  expected:
+    | string
+    | RegExp
+    | { readonly extent: { availableBytes: number; requiredBytes: number } },
 ): Promise<void> => {
   const target = await parseBinaryTarget(path);
   if (!target.ok) throw target.error;
@@ -786,8 +787,14 @@ const expectInventoryFailure = async (
       failure: {
         kind,
         format: "zip",
-        detail:
-          typeof detail === "string" ? detail : expect.stringMatching(detail),
+        ...(typeof expected === "object" && !(expected instanceof RegExp)
+          ? expected
+          : {
+              detail:
+                typeof expected === "string"
+                  ? expected
+                  : expect.stringMatching(expected),
+            }),
       },
     },
   });
