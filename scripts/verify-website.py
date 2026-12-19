@@ -242,7 +242,7 @@ class HtmlReferences(PageMetadata):
 
     def handle_element_start(self, tag, attrs):
         inside_template = self.template_depth > 0
-        super().handle_element_start(tag, attrs)
+        namespace = super().handle_element_start(tag, attrs)
         if inside_template:
             return
         attributes = dict(attrs)
@@ -281,16 +281,17 @@ class HtmlReferences(PageMetadata):
         self.references.extend(refresh_references(tag, attrs))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
-        if tag == "form" and identifier:
-            self.form_ids.add(identifier)
-        if tag == "datalist" and identifier:
-            self.datalist_ids.add(identifier)
-        if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and attributes.get("form"):
-            self.form_targets.append((f"{tag}[form]", attributes["form"]))
-        if tag == "label" and attributes.get("for"):
-            self.form_targets.append(("label[for]", attributes["for"]))
-        if tag == "input" and attributes.get("list"):
-            self.form_targets.append(("input[list]", attributes["list"]))
+        if namespace == "html":
+            if tag == "form" and identifier:
+                self.form_ids.add(identifier)
+            if tag == "datalist" and identifier:
+                self.datalist_ids.add(identifier)
+            if tag in ("button", "fieldset", "input", "object", "output", "select", "textarea") and attributes.get("form"):
+                self.form_targets.append((f"{tag}[form]", attributes["form"]))
+            if tag == "label" and attributes.get("for"):
+                self.form_targets.append(("label[for]", attributes["for"]))
+            if tag == "input" and attributes.get("list"):
+                self.form_targets.append(("input[list]", attributes["list"]))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         for attribute in ("aria-labelledby", "aria-describedby"):
