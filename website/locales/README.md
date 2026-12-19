@@ -135,6 +135,10 @@ missing, and fuzzy counts for every catalog; any page that needs a missing or
 fuzzy translation uses the labeled, nonindexable English fallback described
 above.
 
+Azerbaijani (`az`) has a complete translated README. Its website catalog is
+pending and uses the same labeled, nonindexable English fallback; the
+Azerbaijani README does not establish website translation coverage.
+
 The first catalogs started with machine-assisted drafts. They include editorial
 corrections to navigation, prompts and technical terminology. Traditional Chinese
 started from the Simplified Chinese draft and is maintained independently.
