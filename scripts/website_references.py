@@ -151,7 +151,7 @@ def refresh_target(tag, attrs):
         return None
     content = attrs.get("content") or ""
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
-    prefix = re.match(delay_pattern + r"[;,]", content)
+    prefix = re.match(delay_pattern + r"(?:[;,]|(?<=[ \t\n\f\r]))", content)
     if not prefix:
         return None
     target = content[prefix.end():]
