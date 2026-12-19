@@ -562,4 +562,14 @@ await test("finishing a keyboard calculation moves focus from disabled equals to
     await page.locator("[data-percent-display]").textContent(),
     "10",
   );
+  await key("percent").press("Enter");
+  await key("equals").evaluate((button) => button.click());
+  assert.equal(
+    await page.locator("[data-percent-display]").textContent(),
+    "220",
+  );
+  assert.equal(
+    await key("percent").evaluate((button) => button === document.activeElement),
+    true,
+  );
 });
