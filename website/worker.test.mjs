@@ -381,3 +381,51 @@ await test("Accept charset constraints and specificity apply to HTML ranges too"
     );
   }
 });
+
+await test("conditional sidecar responses require an actual Markdown asset", async () => {
+  for (const [condition, status] of [
+    [{ "If-None-Match": '"fallback"' }, 304],
+    [{ "If-Match": '"html"' }, 412],
+    [{ Range: "bytes=10-" }, 416],
+  ]) {
+    for (const type of ["text/html", "text/markdown"]) {
+      const env = assets();
+      const fetch = env.ASSETS.fetch;
+      const [header, value] = Object.entries(condition)[0];
+      const htmlConditions = [];
+      env.ASSETS.fetch = async (request) => {
+        if (!request.url.endsWith(".md")) {
+          htmlConditions.push(request.headers.get(header));
+          if (request.headers.has("Range"))
+            return new Response("/h1>", {
+              status: 206,
+              headers: { "Content-Type": "text/html" },
+            });
+          return fetch(request);
+        }
+        if (request.method === "HEAD") {
+          assert.equal(request.headers.has(header), false);
+          return new Response(null, { headers: { "Content-Type": type } });
+        }
+        return new Response(null, { status });
+      };
+      const response = await worker.fetch(
+        new Request("https://rea.tools/guide/", {
+          headers: { Accept: "text/markdown", ...condition },
+        }),
+        env,
+      );
+      const fallback = type === "text/html";
+      assert.deepEqual(htmlConditions, fallback ? [null, value] : [null]);
+      assert.equal(
+        response.status,
+        fallback ? (status === 416 ? 206 : 200) : status,
+      );
+      assert.equal(response.headers.get("Vary"), fallback ? null : "Accept");
+      assert.equal(
+        response.headers.get("Link")?.includes("text/markdown") ?? false,
+        !fallback,
+      );
+    }
+  }
+});
