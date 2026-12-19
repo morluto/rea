@@ -281,3 +281,30 @@ await test("the speed check remains available without Path2D", async (t) => {
     "6.000",
   );
 });
+
+await test("a second touch on the canvas does not start the demo", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 2,
+  });
+  const box = await canvas.boundingBox();
+  const outside = { x: box.x + box.width + 100, y: box.y + 40, id: 0 };
+  const inside = { x: box.x + 40, y: box.y + 40, id: 1 };
+  const touch = (touchPoints) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: touchPoints.length ? "touchStart" : "touchEnd",
+      touchPoints,
+    });
+  await touch([outside]);
+  await touch([outside, inside]);
+  assert.equal(await start.textContent(), "Play");
+  await touch([]);
+  await touch([inside]);
+  assert.equal(await start.textContent(), "Pause");
+  await touch([]);
+});
