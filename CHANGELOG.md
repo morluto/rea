@@ -574,6 +574,8 @@
 
 - Include visible heading image alternatives and line breaks in guide contents and copy-link labels. [#21565](https://github.com/morluto/rea/pull/21565). Thanks @XiaoBinGan.
 
+- Keep copy-link controls out of guide heading names and preserve authored accessible labels. [#21612](https://github.com/morluto/rea/pull/21612). Thanks @XiaoBinGan.
+
 - Preserve pipes in evidence tables in published Markdown and copied website sections. [#21204](https://github.com/morluto/rea/pull/21204). Thanks @2SinceJuly.
 
 - Keep leading greater-than signs literal in exported and copied Markdown prose. [#21527](https://github.com/morluto/rea/pull/21527). Thanks @2SinceJuly.

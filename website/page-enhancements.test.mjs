@@ -17,6 +17,9 @@ const element = (tag, onAttribute) => ({
     this.attributes[name] = String(value);
     onAttribute?.(name, value);
   },
+  hasAttribute(name) {
+    return Object.hasOwn(this.attributes, name);
+  },
   appendChild(child) {
     this.children.push(child);
     return child;
