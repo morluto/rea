@@ -698,6 +698,7 @@ const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "measure_build_task task": "0",
   "start_build_capture state_paths.[]": "~5 ",
   "verify_reconstruction specification.name": " ",
+  ...(process.platform === "win32" ? {} : { "inspect_apple_ips path": "\\\\" }),
 };
 
 it("keeps the refinement gaps current", async () => {

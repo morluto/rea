@@ -95,6 +95,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_apk_signature: CONTRACT_DETAIL,
   inspect_model_artifact: CONTRACT_DETAIL,
   inspect_gpu_code_objects: CONTRACT_DETAIL,
+  inspect_otlp_trace: CONTRACT_DETAIL,
   match_native_functions: {
     parentEvidence: "function-matching",
     agentBudget: false,
