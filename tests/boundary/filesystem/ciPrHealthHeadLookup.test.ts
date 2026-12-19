@@ -341,3 +341,60 @@ it("finds conflicts beyond the REST detail cap with a complete PR inventory", as
   expect(batches.map((batch) => batch.length)).toEqual([16, 16, 13]);
   expect(details).toEqual(["repos/owner/rea/pulls/2"]);
 });
+
+it.each([true, false])(
+  "checks pending REST mergeability against the exact head (moved=%s)",
+  async (moved) => {
+    const refsRead: string[][] = [];
+    const result = await collectPrCiHealth({
+      repository: "owner/rea",
+      repositoryId,
+      defaultBranch: "main",
+      now: observedAt,
+      apiRequest: async (_method, endpoint) => {
+        if (endpoint.includes("/pulls?"))
+          return ["first", "second", "known", "draft"].map((ref, i) => ({
+            ...pull(i + 1, ref),
+            mergeable: null,
+          }));
+        if (endpoint.includes("/runs?"))
+          return { total_count: 0, workflow_runs: [] };
+        const n = Number(endpoint.split("/").at(-1));
+        return {
+          ...pull(n, ["first", "second", "known", "draft"][n - 1]!, n === 4),
+          mergeable: n === 3 ? true : null,
+        };
+      },
+      apiHeadLookup: async (_repository, refs) => {
+        refsRead.push([...refs]);
+        return {
+          data: {
+            repository: {
+              databaseId: repositoryId,
+              head0: connection([
+                {
+                  ...graphHead(1, "first"),
+                  headRefOid: moved ? otherSha : sha,
+                  mergeable: "CONFLICTING",
+                },
+              ]),
+              head1: connection([
+                { ...graphHead(2, "second"), mergeable: "MERGEABLE" },
+              ]),
+            },
+          },
+        };
+      },
+    });
+    expect(refsRead).toEqual([["first", "second"]]);
+    expect(result.pullRequests.map(({ ci }) => ci.category)).toEqual([
+      moved ? "unknown" : "merge_conflict",
+      "missing",
+      "missing",
+      "unknown",
+    ]);
+    expect(
+      result.scan.errors.includes("pull_request_mergeability_unknown"),
+    ).toBe(moved);
+  },
+);

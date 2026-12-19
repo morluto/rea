@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
+import { summaryCell } from "./summary-text.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -339,7 +340,7 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
   const jobRows = report.jobs
     .map(
       (job) =>
-        `| ${escapeCell(job.name)} | ${job.status} | ${job.conclusion ?? "unknown"} | ${display(job.queue.seconds)} | ${job.queue.seconds === null ? job.queue.reason : ""} | ${display(job.execution.seconds)} | ${job.execution.seconds === null ? job.execution.reason : ""} |`,
+        `| ${summaryCell(job.name)} | ${job.status} | ${job.conclusion ?? "unknown"} | ${display(job.queue.seconds)} | ${job.queue.seconds === null ? job.queue.reason : ""} | ${display(job.execution.seconds)} | ${job.execution.seconds === null ? job.execution.reason : ""} |`,
     )
     .join("\n");
   const costRows = STEP_COSTS.map(({ key }) => {
@@ -382,10 +383,6 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
 
 function display(value) {
   return value === null ? "unknown" : String(value);
-}
-
-function escapeCell(value) {
-  return value.replaceAll("|", "\\|").replace(/\r?\n|\r/gu, " ");
 }
 
 if (

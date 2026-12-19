@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import polib
+
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -294,6 +296,78 @@ class DuplicateTranslationAttributeChecks(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Expected one explicit content attribute"):
             I18N.render_attributes(source, "guide/index.html", messages)
+
+
+class TranslatedStyleReferenceChecks(unittest.TestCase):
+    def test_localized_style_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/hero.png").touch()
+            source = (
+                '<p style="background: url(../assets/hero.png)">Hero</p>'
+                '<p style="background: url(https://example.com/hero.png)">Remote</p>'
+                '<p style="background-image: image(\'../assets/hero.png\')">Image</p>'
+                '<div style="--cover: url(../assets/hero.png); color: red">Cover</div>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "zh-CN"})
+        self.assertEqual(
+            output,
+            '<p style="background: url(&quot;../../assets/hero.png&quot;)">Hero</p>'
+            '<p style="background: url(https://example.com/hero.png)">Remote</p>'
+            '<p style="background-image: image(&quot;../../assets/hero.png&quot;)">Image</p>'
+            '<div style="--cover: url(&quot;../../assets/hero.png&quot;); color: red">Cover</div>',
+        )
+
+
+    def test_root_relative_style_urls_remain_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            source = '<p style="background: url(/assets/hero.png)">Hero</p>'
+            self.assertEqual(
+                I18N.rewrite_edition_tags(root, page, source, {"code": "fr"}),
+                source,
+            )
+
+    def test_style_figure_references_require_its_translation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<p style="background: image-set(\'../assets/figures/flow.svg\' 1x)">Flow</p>'
+                '<template><p style="background: url(../assets/figures/inert.svg)">Inert</p></template>',
+                encoding="utf-8",
+            )
+            template = [
+                polib.POEntry(msgctxt="figure:flow.svg", msgid="A label"),
+                polib.POEntry(msgctxt="figure:inert.svg", msgid="An inert label"),
+            ]
+            required = I18N.required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:flow.svg", "A label"), required)
+            self.assertNotIn(("figure:inert.svg", "An inert label"), required)
+            output = I18N.rewrite_edition_tags(
+                root, page, page.read_text(encoding="utf-8"), {"code": "fr"},
+                figures={"assets/figures/flow.svg", "assets/figures/inert.svg"},
+            )
+            self.assertIn("image-set(&quot;../../assets/localized/fr/figures/flow.svg&quot; 1x)", output)
+            self.assertIn("url(../assets/figures/inert.svg)", output)
+
+    def test_style_rewrite_keeps_ignored_declaration_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            source = '<p style="background: url(../assets/hero.png); invalid">Hero</p>'
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr"})
+            self.assertEqual(
+                output,
+                '<p style="background: url(&quot;../../assets/hero.png&quot;); invalid">Hero</p>',
+            )
 
 
 if __name__ == "__main__":

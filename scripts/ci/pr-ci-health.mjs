@@ -160,6 +160,17 @@ async function collectApiSnapshot({
     candidates,
     requestGet,
     identity,
+    lookupPending:
+      apiHeadLookup && pulls.complete && !batchDetails
+        ? (pending) =>
+            queryHeadDetails({
+              candidates: pending,
+              proveRunHeads: false,
+              identity,
+              request,
+              apiHeadLookup,
+            })
+        : undefined,
   });
   return {
     budget,
@@ -378,7 +389,13 @@ function needsMergeability(pull) {
   return pull.identityValid && pull.mergeable === undefined;
 }
 
-async function resolveMergeability({ candidates, requestGet, identity }) {
+async function resolveMergeability({
+  candidates,
+  requestGet,
+  identity,
+  lookupPending,
+}) {
+  const pending = [];
   const unresolved = candidates.filter(needsMergeability);
   const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
   const lookups = [];
@@ -425,10 +442,17 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
     } else {
       pull.mergeable = detail.mergeable;
       pull.detailFetched = true;
-      if (detail.mergeable === undefined)
+      if (detail.pending) pending.push(pull);
+      else if (detail.mergeable === undefined)
         errors.add("pull_request_mergeability_unknown");
     }
   }
+  if (lookupPending && pending.length) {
+    const lookup = await lookupPending(pending);
+    for (const error of lookup.errors) errors.add(error);
+  }
+  if (pending.some(needsMergeability))
+    errors.add("pull_request_mergeability_unknown");
   if (unresolved.length > selected.length)
     errors.add("pull_request_mergeability_lookup_budget_exhausted");
   return { fetched: selected.length, errors: [...errors] };
@@ -862,8 +886,17 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
 
     const { through, count } = first.split;
     const midpoint = Math.floor((start + through) / 2);
-    const recent = await scan(midpoint + 1, through);
-    const earlier = await scan(start, midpoint);
+    const oldest = Math.min(
+      ...first.items.map(({ run }) => parseGitHubTimestamp(run.created_at)),
+    );
+    const remainingFits =
+      count - first.items.length <= MAX_WORKFLOW_RUN_WINDOW_PAGES * PAGE_SIZE;
+    const boundary =
+      remainingFits && oldest > midpoint && oldest < through
+        ? oldest - 1
+        : midpoint;
+    const recent = await scan(boundary + 1, through);
+    const earlier = await scan(start, boundary);
     const rows = [...recent.items, ...earlier.items];
     const known = new Map(
       rows.map((row) => [positiveInteger(row.run.id), row]),
@@ -1017,6 +1050,7 @@ async function getPullRequestDetails({ requestGet, identity, pull }) {
       return { detail: null, error: "pull_request_detail_malformed" };
     return {
       detail: {
+        pending: response.mergeable === null,
         closed: response.state === "closed",
         draft: response.draft === true,
         mergeable:

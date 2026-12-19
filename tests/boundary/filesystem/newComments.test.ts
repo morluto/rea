@@ -132,6 +132,76 @@ it("distinguishes Python and native comments from directives and literal data", 
   ]);
 });
 
+it("checks shell, hook and CSS notes without treating script or stylesheet data as prose", async () => {
+  const root = await fixture();
+  await mkdir(join(root, ".husky"));
+  const samples = {
+    ".husky/pre-commit": ["# note", "echo ok"],
+    ".husky/pre-push": ["echo ok # note"],
+    "build.bash": ["echo a#b # note"],
+    "build.bat": [":: note", "rem SPDX-License-Identifier: MIT"],
+    "run.sh": [
+      "#!/bin/sh",
+      "# shellcheck disable=SC2086",
+      'echo "$#" "${name#prefix}" "# data"',
+      "cat <<'END'",
+      "# data",
+      "END",
+      "# note",
+      "echo ok # note",
+    ],
+    "run.ps1": [
+      "#Requires -Version 7",
+      "$s = @'",
+      "# data",
+      "'@",
+      "<# multi",
+      "line #>",
+      "$s # note",
+    ],
+    "run.cmd": [
+      "@echo off",
+      "echo rem data",
+      "echo ok ^& rem data",
+      "@REM note",
+      "echo ok & rem note",
+    ],
+    "site.css": [
+      'a { content: "/* data */"; color: #fff; }',
+      "/* note",
+      " */",
+      "a { /* note */ color: red; }",
+      "/* stylelint-disable-next-line color-no-hex */",
+      "/*# sourceMappingURL=site.css.map */",
+    ],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\r\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /pre-commit:1:1: new standalone.*run\.sh:8:9: new inline.*site\.css:4:5: new inline/su,
+    ),
+  });
+  await workflowGit(root, ["commit", "-qm", "record scripts and styles"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    ".husky/pre-commit:1:1: standalone",
+    ".husky/pre-push:1:9: inline",
+    "build.bash:1:10: inline",
+    "build.bat:1:1: standalone",
+    "run.cmd:4:1: standalone",
+    "run.cmd:5:11: inline",
+    "run.ps1:5:1: standalone",
+    "run.ps1:7:4: inline",
+    "run.sh:7:1: standalone",
+    "run.sh:8:9: inline",
+    "site.css:2:1: standalone",
+    "site.css:4:5: inline",
+  ]);
+});
+
 it("recognizes Ghidra category headers only on REA scripts", async () => {
   const root = await fixture();
   const bridge = "bridge/ghidra/ReaGhidraBridge.java";

@@ -17,7 +17,10 @@ from urllib.parse import quote, unquote, urlunsplit
 import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
-from website_references import local_reference, reference_attributes, refresh_target, split_reference, srcset_attribute, srcset_candidates, srcset_references
+from website_references import (
+    declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
+    split_reference, srcset_attribute, srcset_candidates, srcset_references,
+)
 
 
 TEXT_ELEMENTS = frozenset((*HTML_RAW_TEXT, *HTML_TEXT_WITH_ENTITIES))
@@ -1022,6 +1025,12 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
+        if style := node.attrs.get("style"):
+            value = rewrite_declaration_urls(style, lambda reference: relative_reference(
+                reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
+            ))
+            if value != style:
+                replacements.append(attribute_edit(node, "style", value))
     return apply_edits(source, replacements)
 
 
@@ -1092,6 +1101,7 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        references.extend(declaration_urls(node.attrs.get("style") or ""))
         refresh = refresh_target(node.tag, node.attrs)
         if refresh is not None:
             references.append(refresh[2])

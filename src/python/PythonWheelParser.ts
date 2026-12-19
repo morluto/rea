@@ -9,6 +9,7 @@ import { joinCoverageStatus } from "../domain/coverage.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -33,7 +34,7 @@ import {
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import { hasZipSignature, ZIP_SIGNATURES } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
@@ -179,6 +180,21 @@ const hashMember = async (
   return { digest: hash.digest("base64url"), bytes };
 };
 
+const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+
+const hasTruncatedZipSignaturePrefix = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  prefix.length > 0 &&
+  prefix.length < ZIP_SIGNATURE_BYTES &&
+  ZIP_SIGNATURES.some((signature) =>
+    signature
+      .slice(0, prefix.length)
+      .every((byte, index) => byte === prefix[index]),
+  );
+
 export const parsePythonWheel = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -190,11 +206,25 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix))
+  if (!hasZipSignature(source.prefix)) {
+    if (hasTruncatedZipSignaturePrefix(source.prefix, source.size))
+      throw truncatedInput(
+        PYTHON_WHEEL_FORMAT,
+        "Python wheel ends inside its four-byte ZIP signature.",
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: source.prefix.length,
+            requiredBytes: ZIP_SIGNATURE_BYTES,
+          },
+        },
+      );
     throw unrecognizedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected file is not a ZIP archive (Python wheel).",
     );
+  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,

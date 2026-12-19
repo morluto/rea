@@ -128,7 +128,10 @@ function suggestLanguage() {
   const translated = new Set(
     [...document.querySelectorAll("link[hreflang]")]
       .filter((link) =>
-        link.rel.toLowerCase().split(/\s+/).includes("alternate"),
+        link.rel
+          .toLowerCase()
+          .split(/[ \t\n\f\r]+/)
+          .includes("alternate"),
       )
       .map((link) => link.hreflang.toLowerCase()),
   );

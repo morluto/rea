@@ -543,6 +543,62 @@ it("discloses unindexed bytes after the last declared GGUF extent as partial ten
   expect(report.totals.tensor_bytes).toBe(34);
 });
 
+it("discloses unindexed bytes between declared GGUF extents as partial tensor ranges", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 0n, bytes: 16 },
+      { name: "quant", type: 2, shape: [32n], offset: 4096n, bytes: 18 },
+    ],
+  });
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.limitations).toContainEqual(
+    `4080 unindexed byte(s) between declared GGUF extents, starting at offset ${String(fixture.dataOffset + 16)}, were not decoded.`,
+  );
+  expect(report.coverage.tensor_ranges).toBe("partial");
+  expect(report.coverage.storage_sizes).toBe("complete");
+});
+
+it("discloses unindexed bytes before the first declared GGUF extent as partial tensor ranges", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 4096n, bytes: 16 },
+    ],
+  });
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.limitations).toContainEqual(
+    `4096 unindexed byte(s) before the first declared GGUF extent, starting at offset ${String(fixture.dataOffset)}, were not decoded.`,
+  );
+  expect(report.coverage.tensor_ranges).toBe("partial");
+  expect(report.coverage.storage_sizes).toBe("complete");
+});
+
+it("keeps exact alignment padding between GGUF tensors at complete tensor ranges", async () => {
+  const report = await readFixtureHeader(ggufFixture({ alignment: 64 }).bytes);
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(
+    report.limitations.some((line) => line.includes("unindexed byte(s)")),
+  ).toBe(false);
+});
+
+it("discloses a proven GGUF gap before an unknown-length tensor without naming later bytes", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 0n, bytes: 16 },
+      { name: "future", type: 999, shape: [1n], offset: 4096n, bytes: 4096 },
+    ],
+  });
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.limitations).toContainEqual(
+    `4080 unindexed byte(s) between declared GGUF extents, starting at offset ${String(fixture.dataOffset + 16)}, were not decoded.`,
+  );
+  expect(
+    report.limitations.some((line) =>
+      line.includes("after the last declared GGUF extent"),
+    ),
+  ).toBe(false);
+  expect(report.coverage.tensor_ranges).toBe("partial");
+});
+
 it.each([
   { version: 2, bigEndian: false, blockBytes: 36 },
   { version: 2, bigEndian: false, blockBytes: 40 },

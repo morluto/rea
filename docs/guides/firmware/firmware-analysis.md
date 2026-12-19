@@ -215,9 +215,18 @@ UEFI operations accept up to 128 MiB per image, with a shared limit of 100,000
 structural records. Artifact inventory applies the same ceiling to volume
 candidates, block maps, extension entries, and FFS headers. Inventory reports
 unknown coverage when a volume exceeds the readable range, metadata conflicts
-with the bytes, the file walk meets an unparsed suffix, or a scan limit is reached.
+with the bytes, the file walk meets an unparsed suffix, a scan limit is reached,
+or non-erased bytes lie outside every located firmware volume. Uniformly erased
+(`0xff` or `0x00`) ranges outside the volumes keep complete coverage.
 
-For example, an aligned first volume can declare 4096 bytes in a capture
+An `unknown-region-0x1000` limitation identifies the start of an omitted
+range. For example, suppose a 4096-byte volume is followed by 4096 bytes
+of `0xff` except for one byte at `0x1080`. The inventory reports the entire
+4096-byte suffix starting at `0x1000`. The volume and its readable FFS
+files remain listed. Inspect that range in the original image to locate
+the non-erased bytes.
+
+An aligned first volume can also declare 4096 bytes in a capture
 that ends after 68 bytes. If the header is plausible, artifact inventory
 can still identify `uefi` and report `coverage.status` as `unknown`. Check
 `limitations` for the declared and observed lengths. Acquire the missing
