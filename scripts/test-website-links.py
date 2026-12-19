@@ -108,6 +108,51 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             reports[image]["authored_references"],
         )
 
+    def test_inline_style_links_are_audited_and_skip_templates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            (public / "index.html").write_text(
+                '<style>@import "https://cdn.example.org/theme.css";'
+                '.hero { background: url(//cdn.example.org/hero.png); }</style>'
+                '<div style="background: url(\'https://cdn.example.org/inline.png\')"></div>'
+                '<textarea><style>x{background:url(https://example.org/text.png)}</style></textarea>'
+                '<div style="color:red;} x{background:url(https://example.org/nondeclaration.png)}"></div>'
+                '<div style="background:url(https://cdn.example.org/first.png)" '
+                'style="background:url(https://example.org/duplicate.png)"></div>'
+                '<div style="" style="background:url(https://example.org/after-empty.png)"></div>'
+                '<template><style>.hidden { background: url(https://example.org/inert.png); }</style>'
+                '<div style="background: url(https://example.org/inert-inline.png)"></div></template>',
+                encoding="utf-8",
+            )
+            links = AUDIT.external_links(root)
+        self.assertEqual(
+            sorted(links),
+            [
+                "https://cdn.example.org/first.png",
+                "https://cdn.example.org/hero.png",
+                "https://cdn.example.org/inline.png",
+                "https://cdn.example.org/theme.css",
+            ],
+        )
+        self.assertEqual(
+            [reference.url for reference in links["https://cdn.example.org/theme.css"]],
+            ['https://cdn.example.org/theme.css'],
+        )
+        self.assertEqual(
+            [reference.url for reference in links["https://cdn.example.org/hero.png"]],
+            ["//cdn.example.org/hero.png"],
+        )
+        self.assertEqual(
+            [reference.url for reference in links["https://cdn.example.org/inline.png"]],
+            ["https://cdn.example.org/inline.png"],
+        )
+        self.assertEqual(
+            {reference.source for reference in links["https://cdn.example.org/inline.png"]},
+            {"website/public/index.html"},
+        )
+
     def test_github_app_pages_are_ui_routes_not_repositories(self):
         for value in (
             "https://github.com/apps/github-actions",

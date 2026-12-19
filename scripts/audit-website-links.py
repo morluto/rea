@@ -229,10 +229,12 @@ def external_links(root):
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
     public = root / "website/public"
-    for pattern, extract in (("*.html", html_references), ("*.css", css_references)):
-        for path in sorted(public.rglob(pattern)):
-            for value in extract(path.read_text(encoding="utf-8")):
-                add(value, path)
+    for path in sorted(public.rglob("*.html")):
+        for value in html_references(path.read_text(encoding="utf-8"), include_css=True):
+            add(value, path)
+    for path in sorted(public.rglob("*.css")):
+        for value in css_references(path.read_text(encoding="utf-8")):
+            add(value, path)
     for path in authored_markdown(root):
         for value in markdown_references(path.read_text(encoding="utf-8")):
             add(value, path)
