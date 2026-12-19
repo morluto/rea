@@ -449,6 +449,8 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
     def test_missing_contents_and_unavailable_github_probes_remain_distinct(self):
         cases = (
             (ValueError("gh: Not Found (HTTP 404)"), "broken"),
+            (ValueError("gh: Gone (HTTP 410)"), "broken"),
+            (ValueError("gh: Too Many Requests (HTTP 429)"), "unknown"),
             (ValueError("gh: Forbidden (HTTP 403)"), "unknown"),
             (subprocess.TimeoutExpired(["gh", "api"], 20), "unknown"),
         )
