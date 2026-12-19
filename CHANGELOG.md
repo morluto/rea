@@ -250,6 +250,8 @@
 
 - Match literal percent-encoded website fragment targets before decoding them. [#21382](https://github.com/morluto/rea/pull/21382). Thanks @2SinceJuly.
 
+- Keep the homepage section label and current navigation link in sync for encoded fragment IDs. [#21655](https://github.com/morluto/rea/pull/21655). Thanks @XiaoBinGan.
+
 - Report empty website copy-button targets during verification. [#21485](https://github.com/morluto/rea/pull/21485). Thanks @2SinceJuly.
 
 - Verify and localize meta refresh targets written without a URL prefix. [#21381](https://github.com/morluto/rea/pull/21381). Thanks @XiaoBinGan.

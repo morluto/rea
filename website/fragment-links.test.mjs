@@ -199,6 +199,52 @@ await test("modified home navigation clicks keep the menu and focus in place", a
   }
 });
 
+await test("home navigation resolves fragment targets in browser order", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav open>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#entry">Entry</a>
+      <a href="#item%20one">Decoded entry</a>
+      <a href="#missing%">Missing entry</a>
+      <a href="#item%20two">Literal entry</a>
+      <a href="#item%20three:~:text=Directive">Directive entry</a>
+    </details>
+    <section id="entry" style="min-height: 600px"><h2>Entry</h2></section>
+    <section id="item one" style="min-height: 600px"><h2>Decoded</h2></section>
+    <section id="item%20two" style="min-height: 600px"><h2>Literal</h2></section>
+    <section id="item two" style="min-height: 600px"><h2>Decoded decoy</h2></section>
+    <section id="item three" style="min-height: 600px"><h2>Directive</h2></section>
+    <footer style="min-height: 900px"></footer>
+    <script type="module" src="home.js"></script>`,
+  );
+  const currentLink = page.locator('[data-home-nav] [aria-current="location"]');
+  for (const [id, href, label] of [
+    ["entry", "#entry", "Entry"],
+    ["item one", "#item%20one", "Decoded entry"],
+    ["item%20two", "#item%20two", "Literal entry"],
+    ["item three", "#item%20three:~:text=Directive", "Directive entry"],
+  ]) {
+    await page.evaluate(
+      (target) => document.getElementById(target).scrollIntoView(),
+      id,
+    );
+    await page.waitForFunction(
+      (expected) =>
+        document.querySelector("[data-home-nav-current]").textContent ===
+        expected,
+      label,
+      { timeout: 2000 },
+    );
+    assert.equal(await currentLink.getAttribute("href"), href);
+  }
+});
+
 await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
