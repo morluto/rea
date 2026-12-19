@@ -3085,6 +3085,7 @@
 * share strict fixture notes reader ([#19182](https://github.com/morluto/rea/issues/19182)) ([93bdb01](https://github.com/morluto/rea/commit/93bdb0132ace094135172eaa46c190934e5c54fa))
 * **snapshot:** make the replay Evidence copy editable ([#20491](https://github.com/morluto/rea/issues/20491)) ([2fa0326](https://github.com/morluto/rea/commit/2fa03267b0c95d86f6555fea14030bdd97861858))
 * **swf:** cover SWF decoder framing refusals and chunked input ([#19022](https://github.com/morluto/rea/issues/19022)) ([12648a8](https://github.com/morluto/rea/commit/12648a8d078baf69156c481d5c34cbfe22562fbd))
+* **swf:** distinguish one-byte files from incomplete probes ([#22032](https://github.com/morluto/rea/issues/22032)) ([6472dc5](https://github.com/morluto/rea/commit/6472dc5973c9dccf2bc4882997fa88fb5dee6bd5))
 * **uefi:** cover suppressed abort during worker startup ([#19774](https://github.com/morluto/rea/issues/19774)) ([f4fbec9](https://github.com/morluto/rea/commit/f4fbec9624c54760f0fde4f10d42ca473cbb777d))
 * **v8:** match cache headers and budget refusals across CLI and MCP ([#20484](https://github.com/morluto/rea/issues/20484)) ([0fb3db4](https://github.com/morluto/rea/commit/0fb3db4ed4f447c76eac14d255861281606d3b23))
 * **verification:** force out-of-order file reads without timing assumptions ([#19307](https://github.com/morluto/rea/issues/19307)) ([5cd4789](https://github.com/morluto/rea/commit/5cd4789a9b7897a2a1e7d98c5433f0f10af45a7a))
