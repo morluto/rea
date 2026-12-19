@@ -3477,6 +3477,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 build_translations(root, site)
             self.assertEqual((site / "zh-CN/index.html").read_bytes(), before)
 
+    def test_nested_runtime_scripts_keep_distinct_page_requirements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            for folder, label in (("player", "Pause"), ("editor", "Save")):
+                script = site / "assets" / folder / "controls.js"
+                script.parent.mkdir(parents=True)
+                script.write_text(f't("{label}")')
+            page = site / "index.html"
+            page.write_text('<script src="assets/player/controls.js?v=2"></script>')
+            self.assertEqual(read_runtime(root, page), ["Pause"])
+            keys = required_messages(root, page, [])
+            self.assertIn(("runtime", "Pause"), keys)
+            self.assertNotIn(("runtime", "Save"), keys)
+            self.assertIn("Save", read_runtime(root))
+
     def test_spaced_runtime_calls_are_extracted_and_validated(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

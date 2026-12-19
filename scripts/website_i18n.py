@@ -592,14 +592,15 @@ def runtime_units(root):
     for text in SUGGESTION_NOTES:
         yield "suggestion", text, "scripts/website_i18n.py", ""
     site = root / "website/public"
-    for path in sorted((site / "assets").glob("*.js")):
-        if path.name == "i18n.js":
+    assets = site / "assets"
+    for path in sorted(assets.rglob("*.js")):
+        if path == assets / "i18n.js":
             continue
         source = path.read_text(encoding="utf-8")
         call_start = r"\bt\s*\("
         calls = list(re.finditer(call_start + r'\s*("(?:[^"\\]|\\.)*")(?=\s*[,)])', source))
         if len(calls) != len(re.findall(call_start, source)):
-            raise ValueError(f'{path.name}: use t("one literal message", namedValues)')
+            raise ValueError(f'{path.relative_to(site).as_posix()}: use t("one literal message", namedValues)')
         script = path.relative_to(site).as_posix()
         for call in calls:
             yield script, json.loads(call[1]), "website/public/" + script, source.count("\n", 0, call.start()) + 1
