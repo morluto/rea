@@ -17,8 +17,8 @@ from urllib.request import Request, urlopen
 
 import idna
 
-from website import authored_markdown
-from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references
+from website import authored_markdown, html_documents
+from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references, url_path_requires_directory
 
 
 @lru_cache(maxsize=None)
@@ -46,9 +46,10 @@ SOURCE_ROUTE_LABELS = {
     "tree": "GitHub tree URL",
 }
 FILE_SOURCE_ROUTES = {"blob", "raw"}
+RAW_FILE_PATH_REQUIRED = "Raw GitHub URL needs a repository, ref, and file path"
 
 
-def github_contents(repo, parts, source_route):
+def github_contents(repo, parts, source_route, *, requires_directory):
     """Resolve the ref and source path shared by raw, blob and tree URLs."""
     namespace = None
     if len(parts) >= 2 and parts[0] == "refs" and parts[1] in ("heads", "tags"):
@@ -56,11 +57,15 @@ def github_contents(repo, parts, source_route):
         parts = parts[2:]
     label = SOURCE_ROUTE_LABELS[source_route]
     requires_file = source_route in FILE_SOURCE_ROUTES
-    if requires_file and len(parts) < 2:
+    if requires_file and (len(parts) < 2 or requires_directory):
+        if source_route == "raw" and requires_directory:
+            raise InvalidLink(RAW_FILE_PATH_REQUIRED)
         raise InvalidLink(f"{label} needs a file path")
     if not parts:
         return None
     ref = parts[0]
+    if not ref:
+        raise InvalidLink(f"{label} has an empty ref")
     suffix = "/".join(parts)
     if namespace or not re.fullmatch(r"[0-9a-f]{40}", ref):
         scopes = (namespace,) if namespace else ("heads", "tags")
@@ -97,8 +102,8 @@ def github_target(url):
         raw_parts = parts[2:]
     elif parts[2:3] == ["raw"]:
         raw_parts = parts[3:]
-    if raw_parts is not None and (len(raw_parts) < 2 or url.path.endswith("/")):
-        raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
+    if raw_parts is not None and len(raw_parts) < 2:
+        raise InvalidLink(RAW_FILE_PATH_REQUIRED)
     if len(parts) < 2:
         return None
     if not raw_host and len(parts) == 2 and parts[0] in {
@@ -107,17 +112,22 @@ def github_target(url):
         return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_parts is not None:
-        return github_contents(repo, raw_parts, "raw")
+        return github_contents(repo, raw_parts, "raw", requires_directory=url_path_requires_directory(url.path))
     if len(parts) == 2:
         return GitHubTarget(repo)
     kind = parts[2]
     if kind in ("blob", "tree"):
-        return github_contents(repo, parts[3:], kind)
+        return github_contents(repo, parts[3:], kind, requires_directory=url_path_requires_directory(url.path))
     if kind in ("issues", "pull") and len(parts) == 4 and parts[3].isdigit():
         return GitHubTarget(f"{repo}/{'pulls' if kind == 'pull' else 'issues'}/{parts[3]}")
     if kind == "commit" and len(parts) == 4:
         return GitHubTarget(f"{repo}/commits/{quote(parts[3], safe='')}")
     if kind == "releases":
+        if parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]:
+            if len(parts) < 6 or url_path_requires_directory(url.path):
+                raise InvalidLink("GitHub release download needs a file path")
+            if not parts[4]:
+                raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
             return GitHubTarget(f"{repo}/releases/latest")
         if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
@@ -232,7 +242,8 @@ def probe_url(value):
     except (InvalidURL, InvalidLink) as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
-        return dict(result, status="broken" if "HTTP 404" in str(error) else "unknown", reason=str(error))
+        missing = re.search(r"\bHTTP (?:404|410)\b", str(error))
+        return dict(result, status="broken" if missing else "unknown", reason=str(error))
     except (HTTPException, OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
         return dict(result, status="unknown", reason=str(error))
 
@@ -249,7 +260,7 @@ def external_links(root):
 
     def add(value, source):
         authored = value
-        value = value.strip(URL_EDGE_SPACE)
+        value = re.sub(r"[\t\r\n]", "", value.strip(URL_EDGE_SPACE))
         if value.startswith("//") and not value.startswith("///"):
             value = "https:" + value
         if re.match(r"\s*https?:", value, re.IGNORECASE):
@@ -276,13 +287,13 @@ def external_links(root):
             yield path, text
 
     public = root / "website/public"
-    for path, text in text_sources(sorted(public.rglob("*.html"))):
+    for path, text in text_sources(html_documents(public)):
         for value in html_references(text, include_css=True):
             add(value, path)
-    for path, text in text_sources(sorted(public.rglob("*.css"))):
+    for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):
         for value in css_references(text):
             add(value, path)
-    for path in sorted(public.rglob("*.svg")):
+    for path in sorted(public.rglob("*.[sS][vV][gG]")):
         try:
             document = ET.parse(path).getroot()
         except (OSError, ET.ParseError, LookupError, ValueError) as error:

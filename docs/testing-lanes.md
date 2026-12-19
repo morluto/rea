@@ -239,6 +239,28 @@ Node Inspector verification does not establish Electron GUI or other engine
 behavior. Browser and Inspector share CDP transport/value and file-location
 helpers; their producer workflows remain distinct.
 
+## JVM source export
+
+Run `npm run verify:jvm` on Linux or macOS with a trusted
+[Vineflower launcher](guides/artifacts/jvm-analysis.md) and a full JDK
+17 or newer. Set `REA_VINEFLOWER_COMMAND` to the absolute executable or
+put `vineflower` on `PATH`. Set `JAVA_HOME` or make `javac` and `jar`
+available on `PATH`. The verifier requires a verified process lineage,
+which is unavailable on Windows.
+
+The compiled CLI and stdio MCP analyze a Java 17 class, a JAR containing
+a nested class and a lambda, and a prefix selection with two explicit
+dependencies. It checks which overload gains an inferred `@Override` with
+the matching interface, compares omitted and unrelated dependencies, and
+refuses a missing dependency at its exact classpath index. It also compares
+source hashes, schemas, session
+availability, retained and exported Evidence, durability after shutdown
+and unchanged inputs. Case-distinct classes must both survive or publication
+must fail cleanly. The verifier never executes fixture code.
+
+`npm run test:focused -- tests/acceptance/jvmCli.test.ts` checks missing
+tools and occupied destinations without installing Vineflower.
+
 ## Android APK analysis
 
 The real Android lane also runs on Windows x64 with its matching bundled native
@@ -274,7 +296,21 @@ For a native arm64 check, manually run **Real Android metadata bridge** with
 `npm run verify:android` with the same JDK and verified fixtures. Windows 11
 arm64 runs the built-in APK signature inspection tests through the CLI and
 MCP. Those tests exercise a portable reader without starting a JADX process.
-The optional checks install locked npm dependencies on the arm64 runners.
+
+For x64, select `verify_x64` in the same workflow. Linux and Windows Server
+run `npm run verify:android` against the pinned APK and engine. The Windows
+job uses the matching native controls built and verified from the same
+revision on Linux.
+
+For Intel macOS and Windows 11 Arm with x64 Node, select
+`verify_additional_x64`. The Windows runner uses its native arm64 JDK 21
+and runs x64 Node with the verified x64 helper. This exercises Windows'
+x64 emulation. Native arm64 Node still takes the APK signature path above.
+Selecting this option alone runs just these two hosts and the Windows
+cross-build.
+
+The workflow installs locked npm dependencies only for selected application
+checks. Leave all options off for the original five metadata checks alone.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
@@ -805,13 +841,15 @@ affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows 
 helpers select the package matrix and curated Windows job. Changes to host
 identity, shared command launch or process ownership select both. Full
 qualification still selects every lane.
-CI timing collection, timing history, and test-report helper edits retain static
-checks and the complete portable suite without selecting unrelated host/provider
-lanes. Classification, qualification, gate, release receipt, and unknown CI
-scripts keep that fast baseline.
+CI timing collection, timing history, Markdown summary formatting, and test-report
+helper edits retain static checks and the complete portable suite without
+selecting unrelated host/provider lanes. Classification, qualification, gate,
+release receipt, and unknown CI scripts keep that fast baseline.
 Package script-only edits select their owning verifier when its entrypoint is
-identifiable; unknown or shared script changes select the fast baseline. Android
-build-script edits retain the Linux suite and workflow validation; real Android
+identifiable; unknown or shared script changes select the fast baseline.
+Changes to `jscpd`, `jscpd:details`, or their npm pre/post hooks select code
+checks without selecting the installed-package runtime lane.
+Android build-script edits retain the Linux suite and workflow validation; real Android
 verification stays manual. Renames account for both paths.
 
 The `agentenv` scope owns the environment application and server modules, the
@@ -1030,11 +1068,13 @@ cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
 is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
 `rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
-`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
-two generations plus the key that run saved. A fast run that did
-not publish a deep or Knip snapshot still leaves the two newest entries in
-those families. It
-deletes an npm download record only when another record has the same key, cache
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v2` entries. It keeps
+the two newest snapshots for each Git ref and cache version. If both have the
+same key, the newest snapshot with a different key also stays as a fallback,
+when one exists. Static and Knip families also keep the triggering run's
+explicit key. Portable build snapshots follow only the snapshot and fallback
+rules. A fast run that saves no deep or Knip snapshot still leaves those
+snapshots and fallbacks in place. It deletes an npm download record only when another record has the same key, cache
 version, and git ref, and it keeps the most recently accessed copy. A different
 version or ref is a different restore target and stays. One cache id is one
 record: a repeated id keeps the later access time when its key, version, ref,

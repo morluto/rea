@@ -51,8 +51,12 @@ export interface BfltExecutable {
   readonly complete: boolean;
 }
 
-export const hasBfltMagic = (prefix: Uint8Array): boolean =>
-  BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
+export const hasBfltMagic = (prefix: Uint8Array, fileSize: number): boolean =>
+  (prefix.length >= BFLT_MAGIC.length ||
+    (prefix.length > 0 && prefix.length === fileSize)) &&
+  BFLT_MAGIC.every(
+    (byte, index) => index >= prefix.length || prefix[index] === byte,
+  );
 
 const hex = hexLiteral;
 
@@ -153,7 +157,7 @@ export const parseBflt = (
   expandedBytes = artifactExpansionBudgetBytes(bytes.length),
   maxInflatedBytes = BFLT_MAX_INFLATED_BYTES,
 ): Result<BfltExecutable, RegionDecodeFailure> => {
-  if (!hasBfltMagic(bytes))
+  if (!hasBfltMagic(bytes, bytes.length))
     return err({
       kind: "malformed",
       message: "the file does not begin with the bFLT magic",

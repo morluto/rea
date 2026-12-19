@@ -144,6 +144,17 @@ it("selects PR failures before the cap even after a day of scheduled main failur
 
 it("reuses five main job/artifact observations across twenty completed PR comparisons", async () => {
   const input = fixture([20, 21, 22, 23, 24], 20);
+  let comparisons = 0;
+  let sourceChecks = 0;
+  const compare = input.api.getAncestry;
+  input.api.getAncestry = async (...args) => {
+    comparisons++;
+    return compare(...args);
+  };
+  input.api.verifyExecutionSource = async () => {
+    sourceChecks++;
+    return true;
+  };
   const load = input.api.getStaticEvidence;
   input.api.getStaticEvidence = async (...args) => {
     const result = await load(...args);
@@ -159,6 +170,8 @@ it("reuses five main job/artifact observations across twenty completed PR compar
   expect(input.paths).toEqual(
     Array.from({ length: 20 }, () => [diagnostic.path]),
   );
+  expect(comparisons).toBe(20);
+  expect(sourceChecks).toBe(40);
   expect(input.jobs).toHaveLength(25);
   expect(input.artifacts).toHaveLength(25);
   for (const id of [20, 21, 22, 23, 24]) {
@@ -478,3 +491,22 @@ it.each([
     expect(input.artifacts).toEqual([100, matchedRun]);
   },
 );
+
+it("skips main evidence requests when a PR artifact has no diagnostics", async () => {
+  const input = fixture([20, 21, 22, 23, 24], 1);
+  const load = input.api.getStaticEvidence;
+  input.api.getStaticEvidence = async (...args) => {
+    await load(...args);
+    return evidence(args[1], []);
+  };
+  const result = await report(input);
+  expect(result.failures).toMatchObject([
+    {
+      classification: "unknown",
+      reason: "structured_diagnostics_missing_or_invalid",
+    },
+  ]);
+  expect(input.jobs).toEqual([100]);
+  expect(input.artifacts).toEqual([100]);
+  expect(input.paths).toEqual([]);
+});

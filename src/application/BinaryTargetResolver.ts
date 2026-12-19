@@ -84,8 +84,8 @@ import {
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
 import {
-  gptHeaderTruncation,
   hasDiskImageSignature,
+  rawDiskImageHeaderTruncation,
 } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
@@ -122,6 +122,7 @@ import {
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
+import { readJvmClassIdentity } from "../domain/apple/jvmClassFile.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -535,6 +536,7 @@ const readOpenedBinaryTarget = async (
       artifactFormat !== "uefi" &&
       artifactFormat !== "plist" &&
       artifactFormat !== "iso9660" &&
+      artifactFormat !== "jvm-class" &&
       databaseEngine !== null)
   )
     return ok({
@@ -816,6 +818,8 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
+  if (await readJvmClassIdentity(magic, initial.size, readCachedRange))
+    return "jvm-class";
   const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
   let recognitionPrefix =
     gzipProbeBytes > magic.length
@@ -924,11 +928,11 @@ const detectArtifactFormat = async (
     return "riff-xma2";
   if (lower.endsWith(".pkg") && hasXarMagic(magic)) return "pkg";
   if (lower.endsWith(".dmg")) {
-    const truncation = gptHeaderTruncation(magic, initial.size);
+    const truncation = rawDiskImageHeaderTruncation(magic, initial.size);
     if (truncation !== undefined)
       throw new BinaryTargetError(
         path,
-        `truncated GPT header: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
+        `truncated ${truncation.label}: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
         { constraint: "file_format_rejected" },
       );
     if (await hasDiskImageSignature(initial.size, readCachedRange))

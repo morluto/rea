@@ -78,14 +78,20 @@ or decompressing them. A mismatch prevents reconstruction. The reconstructed
 image is checked against `new_partition_info.hash` when that hash is
 present. Any other operation type leaves the occurrence inventoried with
 `hash_status: unavailable` and refuses extraction of that member.
-Delta payloads therefore inventory completely and fail a full extract.
+A full extraction fails if any partition is unavailable.
+
+Check each partition's `extractable` and `operation_counts` fields before
+ruling out extraction. A `delta` payload with `minor_version: 4` can
+still yield a complete `boot.img` using only REPLACE operations. A partition
+that requires SOURCE_COPY needs bytes from an earlier image and remains
+unavailable. REA does not apply the update to that earlier image.
 
 A truncated file whose header and manifest still fit keeps the partition
 table and records that the blob was truncated. An incomplete signature is
 skipped, with its declared size retained and its count left unknown. Manifest
 and signature size limits apply only when those regions fit in the file. A
-payload cut inside the 24-byte header or before the declared manifest ends
-returns `unsupported_target` with `details.failure_kind` `truncated`,
+payload cut inside the 24-byte header, including one that ends inside the
+`CrAU` magic, or before the declared manifest ends returns `unsupported_target` with `details.failure_kind` `truncated`,
 `details.offset` and `details.field` (`header` at 0, or `manifest` at 24),
 and `details.available_bytes` and `details.required_bytes`. If the manifest
 shows that operation bytes end beyond the payload, inventory reports unknown

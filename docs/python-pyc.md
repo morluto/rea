@@ -213,14 +213,23 @@ Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
 against the string budget. Magics outside the pinned identity table, trailing
-marshal bytes, and a non-code top-level object are typed failures. If a file ends
-before the 4-byte magic or the 16-byte CPython 3.7+ header is complete, the reader
-reports `truncated` with `details.offset`, `details.field`,
-`details.available_bytes`, and `details.required_bytes`. A wrong CR or LF byte
-in the magic yields `malformed` even when the header is short. A recognized magic
-with no pinned marshal code layout is a typed unsupported failure too: the
-header is qualified from its packed 16-byte fields, but no code object is
-reported and the result is never partial success.
+marshal bytes, and a non-code top-level object are typed failures.
+
+For a short file, check `details.failure_kind`. An incorrect CR or LF byte
+in the magic yields `malformed` as soon as that byte is present. Otherwise:
+
+- Before the four-byte magic is complete, the result is `truncated` at
+  `details.field: "magic"`.
+- A complete magic identifying an unsupported header size yields
+  `unsupported` immediately. For example, CPython 3.7 alpha magics 3390 and
+  3391 identify 12-byte headers even when only four bytes are available.
+- For other magics, including unknown ones, a file shorter than 16 bytes
+  yields `truncated` at `details.field: "header"`. Check `details.offset`,
+  `details.available_bytes` and `details.required_bytes` for the extent.
+
+A complete 16-byte header can still identify a magic with no pinned marshal
+layout. REA then reports `unsupported` without returning a partial code
+object.
 
 A decoded header does not prove the matching `.py` is present. `python_version`
 is the magic table, not a running interpreter. This workflow does not recover

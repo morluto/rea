@@ -112,7 +112,7 @@ const parseConfigSnapshot = (
   snapshot: ConfigSnapshot | undefined,
 ): Result<UserSettings, ConfigurationError> => {
   if (snapshot === undefined) return ok({});
-  const result = parseUserConfigText(snapshot.text);
+  const result = parseUserConfigText(snapshot.text.replace(/^\uFEFF/u, ""));
   if (result.ok) return result;
   const detail = result.error.settings
     .map(({ setting, constraint }) => `${setting}: ${constraint}`)

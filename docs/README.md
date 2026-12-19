@@ -154,6 +154,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline API contract inventory](api-contracts.md)
 - [CycloneDX dependencies](guides/native/cyclonedx-view.md)
+- [Export Java source with Vineflower](guides/artifacts/jvm-analysis.md)
 - [Maven POM and Gradle module metadata](maven-gradle-metadata.md)
 - [OCI image layouts](guides/artifacts/oci-image-layout.md)
 - [Release exposure](release-exposure.md)
