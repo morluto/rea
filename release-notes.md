@@ -303,6 +303,7 @@
 * **ci:** preserve later failed runs after malformed creation dates ([#20579](https://github.com/morluto/rea/issues/20579)) ([8664a76](https://github.com/morluto/rea/commit/8664a768ab21c402236350ce522ed97904dd4bfc))
 * **ci:** preserve merge conflict lookups when a fork is unavailable ([#20831](https://github.com/morluto/rea/issues/20831)) ([d74f76e](https://github.com/morluto/rea/commit/d74f76ee9704f4505c577644b8d4fe33d5ac7a66))
 * **ci:** preserve qualification and failure evidence across repository casing ([#19090](https://github.com/morluto/rea/issues/19090)) ([2620326](https://github.com/morluto/rea/commit/2620326dc6142268334f1b9d2d99d4b30cc35a26))
+* **ci:** preserve qualification lookup slots across overlapping artifact pages ([#21665](https://github.com/morluto/rea/issues/21665)) ([96f8b1f](https://github.com/morluto/rea/commit/96f8b1f308b02b2fe6949af8887020514ce04939))
 * **ci:** preserve queued daily full qualification ([#20674](https://github.com/morluto/rea/issues/20674)) ([c3d699e](https://github.com/morluto/rea/commit/c3d699e8f65028c3aca7927b8ce044ead97762aa))
 * **ci:** preserve valid timing runs after malformed listing entries ([#19632](https://github.com/morluto/rea/issues/19632)) ([65fb9f3](https://github.com/morluto/rea/commit/65fb9f31fa4c7f25883db5aa0cedbdac06b5aca4))
 * **ci:** prevent conflicting cache families from deleting protected generations ([#19970](https://github.com/morluto/rea/issues/19970)) ([1c6cbe6](https://github.com/morluto/rea/commit/1c6cbe6d61f8a3658580709032330555e74dd9ec))
