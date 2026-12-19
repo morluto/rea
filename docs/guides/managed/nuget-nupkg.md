@@ -126,10 +126,11 @@ only the three bytes `50 4B 03` ends inside the ZIP signature. REA reports
 `truncated` at offset 0 with `field: "header"`, `available_bytes: 3` and
 `required_bytes: 4`. A file that holds the whole signature but ends inside
 the fixed ZIP record it opens is also `truncated` at offset 0 with
-`field: "header"`. `required_bytes` is that record's size: 30 for a local
-file header (`50 4B 03 04`) and 22 for an end-of-central-directory record
-(`50 4B 05 06`). Obtain the complete package before retrying. A file containing the text `PK example`
-instead yields `unrecognized`. Check that you selected the intended package.
+`field: "header"`. `required_bytes` is that record's size, for example 30
+for a local file header (`50 4B 03 04`) or 22 for an end-of-central-directory
+record (`50 4B 05 06`). Obtain the complete package before retrying. A file
+containing the text `PK example` instead yields `unrecognized`. Check that you
+selected the intended package.
 
 `max_nuspec_bytes` limits the uncompressed size of each metadata member
 REA reads, separately for the OPC relationships part (`_rels/.rels`) and the
