@@ -104,15 +104,12 @@ describe("NIBArchive decoder", () => {
   });
 
   it("reads boolean value tags with AppKit's polarity", () => {
-    // Raw tags, independent of the fixture encoder's boolean encoding: AppKit's
-    // decodeBoolForKey: returns NO for tag 4 and YES for tag 5 in compiled nibs.
     const archive = singleObjectArchive("NSButton", {
       NSControlContinuous: null,
       NSControlRefusesFirstResponder: null,
       NSEnabled: 0,
     });
     const values = archive.readUInt32LE(38);
-    // Value records: key varint, then type tag; both fields start as nil (9).
     expect([...archive.subarray(values, values + 4)]).toEqual([
       0x80, 9, 0x81, 9,
     ]);
@@ -249,6 +246,37 @@ it.each([
   },
 );
 
+it("reports a header-only NIBArchive cut before its tables as truncated", () => {
+  const valid = singleObjectArchive("NSObject", { x: true });
+  for (const length of [50, 51, 52, 53, 54, 55, 56])
+    expect(
+      () => decodeNibArchive(valid.subarray(0, length)),
+      `length ${String(length)}`,
+    ).toThrow(expect.objectContaining({ kind: "truncated" }));
+});
+
+it("reports a limited archive whose count exceeds its surviving bytes as truncated", () => {
+  const valid = encodeArchive({
+    classes: ["NSObject"],
+    objects: Array.from({ length: 60 }, () => ({
+      classIndex: 0,
+      values: {},
+    })),
+  });
+  expect(() => decodeNibArchive(valid.subarray(0, 51))).toThrow(
+    expect.objectContaining({ kind: "truncated" }),
+  );
+});
+
+it("keeps a table offset inside the header malformed", () => {
+  const valid = singleObjectArchive("NSObject", { x: true });
+  const corrupted = Buffer.from(valid);
+  corrupted.writeUInt32LE(49, 22);
+  expect(() => decodeNibArchive(corrupted)).toThrow(
+    expect.objectContaining({ kind: "malformed" }),
+  );
+});
+
 it("checks that a NIBArchive value leaves room for the next row", () => {
   const valid = singleObjectArchive("NSObject", { x: null, y: null });
   const invalid = Buffer.from(valid);
@@ -308,6 +336,5 @@ it("classifies NIBArchive input faults through ParseFailure", () => {
   expect(failureOf(valid.subarray(0, valid.length - 1))).toMatchObject({
     kind: "truncated",
   });
-  // Intact magic with a header cut short is missing bytes, not bad bytes.
   expect(failureOf(valid.subarray(0, 20))).toMatchObject({ kind: "truncated" });
 });

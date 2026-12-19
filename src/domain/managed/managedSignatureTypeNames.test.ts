@@ -39,9 +39,6 @@ describe("nested signature type digests", () => {
   });
 
   it("reads shared parents once when many types are nested past the cap", () => {
-    // Rows 1..64 form a chain; rows 1001..2000 are each nested in row 64, one
-    // level past the cap. Naming the deepest types first must not reread the
-    // chain for each of them.
     const calls: number[] = [];
     const children = 1_000;
     const link = (row: number) => {

@@ -291,8 +291,6 @@ it("classifies a bundle module by its loader, not by its name", async () => {
   );
   expect(external.electronSemantics).toBe("recovered");
 
-  // A factory keyed `"electron"` whose body loads the real package is still a
-  // real load, so the name alone must not suppress it.
   const externalUnderKey = await graphFor(
     shell(
       `"electron":(e,t,n)=>{"use strict";e.exports=require("electron")},` +

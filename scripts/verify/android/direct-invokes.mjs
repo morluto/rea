@@ -4,7 +4,6 @@ import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
-/** The public result keeps one using node and exposes its two raw DEX invokes. */
 export const verifyAndroidDirectInvokes = async ({
   apk,
   dexEntry,

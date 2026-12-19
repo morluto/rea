@@ -865,8 +865,6 @@ describe("setup tool family scope", () => {
       host,
     );
 
-    // The advertised family scope is a registration setting, not provider
-    // discovery; it must not suppress the Hopper installation offer.
     expect(result.plannedActions.map(({ kind }) => kind)).toContain(
       "install_hopper",
     );

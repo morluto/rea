@@ -18,6 +18,7 @@ import {
 } from "./toolEffects.js";
 import { appleAssetCatalogInputSchema } from "../domain/apple/appleAssetCatalog.js";
 import { dylibResolutionInputSchema } from "../domain/apple/dylibResolution.js";
+import { jvmMemberInputSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveInputSchema } from "../domain/apple/keyedArchive.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
@@ -42,7 +43,7 @@ export const artifactInspectionInputSchema =
       .unwrap()
       .optional()
       .describe(
-        "Omitted or complete returns the complete inspection Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for inventory views.",
+        "Omitted returns complete inspection Evidence inline within the agent result budget. Over-budget MCP results become a summary when the session retains Evidence and offers inspect_analysis_view. complete requests inline Evidence. summary requests retained Evidence and its summary; use normalized_result.parent_evidence_id for inventory views.",
       ),
   });
 
@@ -75,6 +76,7 @@ const exampleInputSchema = z.record(z.string(), jsonValueSchema);
 const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   inspect_artifact: { detail: "summary" },
   extract_artifact: {},
+  inspect_jvm_members: { table: "methods", limit: 8 },
   decode_interface_builder: {},
   inspect_asset_catalog: { offset: 0, limit: 1000 },
   inspect_keyed_archive: { path: "Contents/Resources/Model.plist" },
@@ -121,7 +123,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "inspect_artifact",
     artifactInspectionEffects,
-    "Inventory an archive, app package, directory, firmware container or supported packaged executable without running it: the path given, else the open target. A directory's subject is its content-addressed root digest; a walk a limit stops is partial and has none. Returns nested content-addressed inventory Evidence with integrity observations, unexplored branches and next probes. Default complete returns the full graph; detail summary retains it for inspect_analysis_view kind inventory using parent_evidence_id, exact paths/IDs, path globs, size order, fields and paging. Summary changes delivery, not inventory coverage. Bun/Node SEA/Deno carriers expose stored modules/assets and recorded metadata; opaque bytecode and npm snapshots are not decoded. Local Evidence can include environment-file values and certificate bytes. iNES and NES 2.0 add file-region/reconstruction facts, not mapper execution. Integrity mismatches fail unless record-and-continue explicitly retains untrusted contradictions. Supported macOS DMGs are mounted read-only. Use extract_artifact to materialize regular contents; DMGs instead need a caller-managed read-only mount.",
+    "Inventory an archive, app package, directory, firmware container or supported packaged executable without running it: the path given, else the open target. A directory's subject is its content-addressed root digest; a walk a limit stops is partial and has none. Returns nested content-addressed inventory Evidence with integrity observations, unexplored branches and next probes. Omitted detail follows the agent result budget. Use detail complete to request the full graph inline. Use detail summary to retain it for inspect_analysis_view kind inventory using parent_evidence_id, exact paths/IDs, path globs, size order, fields and paging. Summary changes delivery, not inventory coverage. Bun/Node SEA/Deno carriers expose stored modules/assets and recorded metadata; opaque bytecode and npm snapshots are not decoded. Local Evidence can include environment-file values and certificate bytes. iNES and NES 2.0 add file-region/reconstruction facts, not mapper execution. Integrity mismatches fail unless record-and-continue explicitly retains untrusted contradictions. Supported macOS DMGs are mounted read-only. Use extract_artifact to materialize regular contents; DMGs instead need a caller-managed read-only mount.",
     artifactInspectionInputSchema,
     { evidenceParameters: "preserve-detail" },
     "request-dependent",
@@ -139,6 +141,12 @@ export const ARTIFACT_TOOL_CONTRACTS = [
     { evidenceParameters: "omit-detail" },
   ),
   artifact(
+    "inspect_jvm_members",
+    evidenceEffects,
+    "Read field or method declarations from the active standalone JVM class without loading it. Returns exact names, descriptors, raw flags, constant-pool indexes and original byte ranges in table order. Follow coverage.next_offset for more rows. Extract a selected JAR class first. Use Android tools for DEX.",
+    jvmMemberInputSchema,
+  ),
+  artifact(
     "decode_interface_builder",
     evidenceEffects,
     "Decode compiled storyboard and nib archives inside the active Apple app bundle, including keyed property lists and NIBArchive object tables, into a bounded object, hierarchy, and connection graph. This is static archive parsing; unrecognized archive classes and unresolved code handlers remain explicit unknowns. A full app graph is often several megabytes; detail summary retains it and returns documents with node, edge and coverage counts, then page rows, optionally one document's, with inspect_analysis_view kind interface-builder.",
@@ -150,7 +158,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
         .unwrap()
         .optional()
         .describe(
-          "Omitted or complete returns the complete decoded graph Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for interface-builder pages.",
+          "Omitted returns complete decoded graph Evidence inline within the agent result budget. Over-budget MCP results become a summary when the session retains Evidence and offers inspect_analysis_view. complete requests inline Evidence. summary requests retained Evidence and its summary; use normalized_result.parent_evidence_id for interface-builder pages.",
         ),
     }),
     { evidenceParameters: "omit-detail" },

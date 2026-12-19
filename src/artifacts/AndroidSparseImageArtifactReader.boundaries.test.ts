@@ -98,8 +98,6 @@ const payloadOffset = (
 const WINDOW_BYTES = 64 * 1024;
 
 it("walks many small RAW chunks through a bounded number of window reads", async () => {
-  // 8-byte payloads leave a gap after the first window, which must not
-  // degrade the walk to one header-sized read per chunk.
   const chunks = Array.from({ length: 20_000 }, (_, index) => ({
     type: "raw" as const,
     data: Buffer.alloc(8, index),

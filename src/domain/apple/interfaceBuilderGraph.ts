@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { knownCoverage } from "../coverageAccumulator.js";
+import type { JsonValue } from "../jsonValue.js";
 import {
   bundleResourceBoundResultSchema,
   type BundleResourceRoot,
@@ -49,6 +50,7 @@ export interface InterfaceBuilderDocumentInput {
   readonly documentKind: "nib" | "storyboard_scene";
   readonly raw: unknown;
   readonly numberLiterals?: PlistNumberLiterals;
+  readonly exactIntegers?: ReadonlyMap<unknown, JsonValue>;
   readonly omittedSerializedHierarchyReferences?: number;
 }
 
@@ -76,11 +78,17 @@ export const buildInterfaceBuilderAnalysis = (input: {
   let truncated = false;
   let omittedGraphNodes = 0;
   for (const document of input.documents.slice(0, input.limits.max_documents)) {
-    const parsed = parseInterfaceBuilderRecords(document.raw);
+    const parsed = parseInterfaceBuilderRecords(
+      document.raw,
+      document.exactIntegers,
+    );
     const numbers =
       document.numberLiterals === undefined
         ? undefined
-        : createPlistNumberProjection(document.numberLiterals);
+        : createPlistNumberProjection(
+            document.numberLiterals,
+            document.exactIntegers,
+          );
     const prefix = `ib:${JSON.stringify(document.relativePath)}:`;
     const graphId = (kind: string, parts: readonly unknown[] = []): string =>
       `${prefix}${kind}:${JSON.stringify(parts)}`;

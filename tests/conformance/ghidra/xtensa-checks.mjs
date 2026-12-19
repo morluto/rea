@@ -11,10 +11,6 @@ const field = (text, expression, label) => {
   return matches[0][1].trim();
 };
 
-/**
- * Parse the GNU or LLVM `readelf -h -s -n -W` fields the lane compares with
- * REA: header declarations, symbol values, and the `Xtensa_Info` note text.
- */
 export function parseXtensaReadelf(text, names) {
   assert.equal(field(text, /^\s*Class:\s*(.+)$/gmu, "class"), "ELF32");
   const byteOrder = field(
@@ -79,10 +75,6 @@ export function parseXtensaReadelf(text, names) {
   };
 }
 
-/**
- * Independent reader is a bounded lane prerequisite, never an REA provider; it
- * runs as a process tree that the lane's commands own.
- */
 export async function inspectXtensaReadelf(path, names, commands) {
   const command = fixtureCommand(FIXTURE_TOOLS.xtensaReadelf);
   const options = {
@@ -109,7 +101,6 @@ export async function inspectXtensaReadelf(path, names, commands) {
   };
 }
 
-/** Decoded fixture instructions, as annotated in xtensa-fixture.mjs. */
 export function assertXtensaFixtureInstructions(instructions, addresses) {
   const at = (name) => instructions[name];
   for (const [name, mnemonic, bytes] of [
@@ -130,7 +121,6 @@ export function assertXtensaFixtureInstructions(instructions, addresses) {
     "call8 does not target the leaf",
   );
   assert.equal(at("retw").flow.kind, "return");
-  // The literal load reads the word below it; Ghidra records that read.
   assert.ok(
     at("l32r").references.some(
       (reference) =>
@@ -142,12 +132,6 @@ export function assertXtensaFixtureInstructions(instructions, addresses) {
 
 const RETURN = /^return\b(.*)$/su;
 const ASSIGNMENT = /^(\w+)\s*=(?!=)(.*)$/su;
-/**
- * A cast Ghidra prints before an operand that keeps its 32-bit value: a
- * 32-bit integer type of Xtensa's ILP32 ABI, such as `(int)` or
- * `(undefined4)`. Any other cast, such as a narrowing `(char)` or a pointer
- * type, stays part of the operand's text, so no check can match through it.
- */
 const CAST =
   /^\(\s*(?:(?:un)?signed\s+)?(?:int|uint|long|ulong|undefined4|dword|u?int32_t)\s*\)\s*(?=[\w(])/u;
 const INTEGER = /^(0x[\da-f]+|\d+)[lu]*$/iu;
@@ -164,7 +148,6 @@ const closingParenthesis = (text, open) => {
   return -1;
 };
 
-/** Operands separated by `separator` outside parentheses. */
 const topLevel = (text, separator) => {
   const parts = [];
   let depth = 0;
@@ -181,7 +164,6 @@ const topLevel = (text, separator) => {
   return parts;
 };
 
-/** An operand without casts or enclosing parentheses: an integer or its text. */
 const operand = (text) => {
   const value = text.trim();
   const cast = CAST.exec(value);
@@ -195,7 +177,6 @@ const operand = (text) => {
   return integer === null ? value : BigInt(integer[1]);
 };
 
-/** Parse the fixture's restricted arithmetic with C operator precedence. */
 const expression = (text) => {
   const value = typeof text === "bigint" ? text : operand(text);
   if (typeof value !== "string") return { value };
@@ -215,10 +196,6 @@ const expressionOperands = (parsed, operator) =>
     ? parsed.operands.flatMap((part) => expressionOperands(part, operator))
     : [parsed.value];
 
-/**
- * Whether `text` computes `expected`: an operand, or `[operator, left, right]`
- * for a commutative `+` or `*`. Expected trees nest `*` under `+` only.
- */
 const computes = (text, expected) => {
   if (!Array.isArray(expected))
     return (typeof text === "bigint" ? text : operand(text)) === expected;
@@ -233,15 +210,9 @@ const computes = (text, expected) => {
   );
 };
 
-/** A statement that labels a jump target or transfers control. */
 const CONTROL_FLOW =
   /^(?:[A-Za-z_]\w*\s*:(?!:)|(?:goto|if|else|while|for|do|switch|case|default|break|continue)\b)/u;
 
-/**
- * Parameter names and statements of a straight-line decompiled function: no
- * label, jump, branch or loop, and its only return is its last statement, so
- * every statement runs, in order, on the one path to that return.
- */
 const decompiledFunction = (code, name) => {
   const match = new RegExp(
     `\\b${name}\\s*\\(([^)]*)\\)\\s*\\{([^{}]*)\\}`,
@@ -270,24 +241,14 @@ const decompiledFunction = (code, name) => {
   };
 };
 
-/**
- * A local declaration, which Ghidra prints before the body's statements: a
- * type and a name, with no initializer, call or operator.
- */
 const isDeclaration = (statement) =>
   /^(?!(?:return|goto)\b)[A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*\s+\**[A-Za-z_]\w*(?:\[\d*\])?$/u.test(
     statement,
   );
 
-/** The statements of a function body other than its declarations. */
 const bodyStatements = (statements) =>
   statements.filter((statement) => !isDeclaration(statement));
 
-/**
- * The expression a straight-line function returns, in terms of its
- * parameters' incoming values: the body holds only declarations and that one
- * return, so no statement can change a parameter or the result first.
- */
 const returnedExpression = (code, name) => {
   const { parameters, statements } = decompiledFunction(code, name);
   const body = bodyStatements(statements);
@@ -299,10 +260,6 @@ const returnedExpression = (code, name) => {
   return { parameters, expression: returned[1] };
 };
 
-/**
- * The statement returns `call`, or assigns it to a temporary that the next
- * statement returns, so nothing can change the result in between.
- */
 const returnsResult = (statements, index, call) => {
   const direct = RETURN.exec(statements[index]);
   if (direct !== null) return operand(direct[1]) === call;
@@ -316,10 +273,6 @@ const returnsResult = (statements, index, call) => {
 const display = (value) =>
   typeof value === "bigint" ? `0x${value.toString(16)}` : value;
 
-/**
- * The caller calls `callee` once with exactly `args` and returns its result,
- * directly or through a temporary; Ghidra prints either form.
- */
 const assertReturnedCall = (code, { caller, callee, args }) => {
   const { statements } = decompiledFunction(code, caller);
   const calls = statements.flatMap((statement, index) =>
@@ -354,10 +307,6 @@ const assertReturnedCall = (code, { caller, callee, args }) => {
   );
 };
 
-/**
- * The windowed caller passes the l32r literal through call8 (a10 becomes the
- * callee's a2) and returns the callee's result; the leaf adds its addend.
- */
 export function assertXtensaFixturePseudocode(entry, leaf, values) {
   const callee = returnedExpression(leaf, "rea_xtensa_leaf");
   assert.ok(
@@ -375,10 +324,6 @@ export function assertXtensaFixturePseudocode(entry, leaf, values) {
   });
 }
 
-/**
- * The C caller passes the volatile global and the factor through call8 and
- * returns the result; the callee adds its l32r constant to the product.
- */
 export function assertXtensaCFixturePseudocode(entry, scale, values) {
   const callee = returnedExpression(scale, "rea_xtensa_c_scale");
   const [value, factor] = callee.parameters;
@@ -397,7 +342,6 @@ export function assertXtensaCFixturePseudocode(entry, scale, values) {
   });
 }
 
-/** Decoded call0 fixture instructions, as annotated in xtensa-fixture.mjs. */
 export function assertXtensaCall0FixtureInstructions(instructions, addresses) {
   const at = (name) => instructions[name];
   for (const [name, mnemonic, bytes] of [
@@ -430,13 +374,11 @@ export function assertXtensaCall0FixtureInstructions(instructions, addresses) {
   );
 }
 
-/** The operands a top-level `operator` chain combines, without casts or parentheses. */
 const chain = (text, operator) => {
   const parsed = expression(text);
   return parsed === undefined ? [] : expressionOperands(parsed, operator);
 };
 
-/** Whether two operand lists hold the same values, in any order. */
 const sameOperands = (left, right) => {
   const remaining = [...right];
   for (const value of left) {
@@ -447,10 +389,6 @@ const sameOperands = (left, right) => {
   return remaining.length === 0;
 };
 
-/**
- * The one call to `callee` in `caller`: its statement index, call text and
- * arguments, and what names its result afterwards (a temporary or the call).
- */
 const singleCall = (code, caller, callee) => {
   const { parameters, statements } = decompiledFunction(code, caller);
   const calls = statements.flatMap((statement, index) =>
@@ -482,11 +420,6 @@ const singleCall = (code, caller, callee) => {
   };
 };
 
-/**
- * The expression the caller returns: the call's own statement when it is the
- * return, or else the next statement after declarations, so nothing can
- * change the call's result before the caller returns it.
- */
 const returnedAfterCall = (call, code, name) => {
   const own = RETURN.exec(call.statements[call.index]);
   const after = bodyStatements(call.statements.slice(call.index + 1));
@@ -505,14 +438,6 @@ const returnedAfterCall = (call, code, name) => {
   return value[1];
 };
 
-/**
- * How decompiled code carries a value that `caller` keeps in callee-saved
- * a12 across its call, its parameter plus `kept`: "folded" when the return
- * adds the call's result, the parameter and the constant, which needs a12 to
- * survive the call; "before-call" when a statement first computes the sum
- * into a variable, as Ghidra does when the call's prototype does not
- * preserve a12.
- */
 const keptValue = (code, caller, call, kept) => {
   const [parameter] = call.parameters;
   const before = call.statements
@@ -533,7 +458,6 @@ const keptValue = (code, caller, call, kept) => {
   });
 };
 
-/** How the call0 caller carries its a12 value across call0 to the leaf. */
 export function xtensaCall0KeptValue(entry, values) {
   const name = "rea_xtensa_call0_entry";
   const call = singleCall(entry, name, "rea_xtensa_call0_leaf");
@@ -545,12 +469,6 @@ export function xtensaCall0KeptValue(entry, values) {
   return keptValue(entry, name, call, BigInt(values.kept));
 }
 
-/**
- * How the second caller carries its a12 value across callx0 to the mask-ROM
- * address, where the program has no function. Ghidra prints the call through
- * the address, a label at it such as `SUB_40002000`, or the literal, and
- * assigns the result.
- */
 export function xtensaCall0RomKeptValue(code, values) {
   const name = "rea_xtensa_call0_rom_caller";
   const { parameters, statements } = decompiledFunction(code, name);
@@ -577,10 +495,6 @@ export function xtensaCall0RomKeptValue(code, values) {
   );
 }
 
-/**
- * The call0 caller passes the l32r literal in a2, and Ghidra's `__call0`
- * prototype keeps the a12 value across call0; the leaf adds its addend.
- */
 export function assertXtensaCall0FixturePseudocode(entry, leaf, values) {
   const callee = returnedExpression(leaf, "rea_xtensa_call0_leaf");
   assert.ok(
@@ -597,15 +511,9 @@ export function assertXtensaCall0FixturePseudocode(entry, leaf, values) {
   );
 }
 
-/** `text` is the parameter XOR `mask`, in either order. */
 const xorOf = (text, parameter, mask) =>
   sameOperands(chain(text, "^"), [parameter, mask]);
 
-/**
- * The compiled call0 caller passes `value ^ mask` and the factor and returns
- * the result plus `value ^ mask`, which the compiler keeps in a callee-saved
- * register: under `__call0` both uses fold to the parameter expression.
- */
 export function assertXtensaCall0CFixturePseudocode(entry, scale, values) {
   const callee = returnedExpression(scale, "rea_xtensa_call0_c_scale");
   assert.ok(

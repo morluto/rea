@@ -410,8 +410,6 @@ process.stdin.on("data", (chunk) => {
     try {
       third = await manager.start();
     } finally {
-      // A failed assertion must not leave the second start gated, or the
-      // manager cleanup that drains starts waits for the test timeout.
       releaseSecondSpawn?.();
     }
     expect(third).toMatchObject({

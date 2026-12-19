@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  createJsonValueByteSizer,
   jsonValueByteLength,
   rememberJsonValueByteLength,
 } from "./jsonValueByteLength.js";
@@ -69,4 +70,23 @@ it("does not read array elements after structure or a prior value proves overflo
     const budget = prefix.length === 0 ? 1 : 10;
     expect(jsonValueByteLength(values, budget)).toBeGreaterThan(budget);
   }
+});
+
+it("reuses only complete key measurements across row budgets", () => {
+  const size = createJsonValueByteSizer();
+  const name = '雪🧪"\\\n\u0001\ud800';
+  const row = { [name]: "value" };
+  const exact = Buffer.byteLength(JSON.stringify(row));
+  const tight = 4;
+
+  expect(size(row, tight)).toBeGreaterThan(tight);
+  expect(size(row, exact)).toBe(exact);
+  expect(size([row, row])).toBe(Buffer.byteLength(JSON.stringify([row, row])));
+
+  const later = {
+    get [name](): never {
+      throw new Error("A key that exceeds the budget must skip its value");
+    },
+  };
+  expect(size(later, tight)).toBeGreaterThan(tight);
 });

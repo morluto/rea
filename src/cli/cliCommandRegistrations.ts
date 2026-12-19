@@ -214,6 +214,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./apktoolCommands.js"),
     "registerApktoolCommands",
   ),
+  jvm: cliRegistrarWithEnvironment(
+    () => import("./jvmCommands.js"),
+    "registerJvmCommands",
+  ),
   jeb: cliRegistrarWithEnvironment(
     () => import("./jebCommands.js"),
     "registerJebCommands",
@@ -383,6 +387,7 @@ const CLI_FAMILY_REGISTRATIONS: {
   flutter: ["flutter"],
   frida: ["frida"],
   apktool: ["apktool"],
+  jvm: ["jvm"],
   jeb: ["jeb"],
   adb: ["adb"],
   browser: [

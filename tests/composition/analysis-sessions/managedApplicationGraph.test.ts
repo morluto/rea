@@ -46,7 +46,6 @@ const managedMemberEvidence = (
     limitations,
   });
 
-/** Tiny-format CIL method body. */
 const tinyIl = (il: readonly number[]): Buffer =>
   Buffer.from([(il.length << 2) | 2, ...il]);
 
@@ -196,7 +195,6 @@ describe("managed application graph cancellation", () => {
           kind: "retained-evidence",
           evidence_id: members.evidence_id,
         },
-        // Never read: cancellation is observed before this lookup.
         managed_native_boundaries: {
           kind: "retained-evidence",
           evidence_id: `ev_${"b".repeat(64)}`,
@@ -571,7 +569,6 @@ describe("managed application graph identity facts", () => {
       managedPeFixtureTarget(bytes),
     );
     if (control.module === null) throw new Error("Expected a Module row");
-    // Point the Module row's Name at the string heap's empty entry.
     bytes.writeUInt16LE(0, control.module.row_offset + 2);
     const { members, graph } = memberGraph(bytes);
     expect(members.module?.name).toBe("");
@@ -1000,7 +997,6 @@ describe("managed application graph coverage", () => {
     expect(unavailable.limitations).not.toContainEqual(
       expect.stringMatching(/partial coverage/iu),
     );
-    // A known gap alone stays partial.
     expect(project("partial").coverage).toEqual({ status: "partial" });
   });
 });
@@ -1042,23 +1038,22 @@ describe("managed application graph type selection", () => {
 });
 
 describe("managed call and field-access relations", () => {
-  // Both fixture methods share this body: 0x06000001 and 0x06000002.
   const relationsFixture = () =>
     buildManagedPeFixture({
       methodRowCount: 2,
       ilBody: tinyIl([
-        ...[0x28, 0x02, 0, 0, 0x06], // call 0x06000002
-        ...[0x6f, 0x02, 0, 0, 0x06], // callvirt 0x06000002
-        ...[0x28, 0x01, 0, 0, 0x06], // call 0x06000001
-        ...[0xfe, 0x06, 0x02, 0, 0, 0x06], // ldftn 0x06000002
-        ...[0x28, 0x01, 0, 0, 0x0a], // call MemberRef 0x0a000001
+        ...[0x28, 0x02, 0, 0, 0x06],
+        ...[0x6f, 0x02, 0, 0, 0x06],
+        ...[0x28, 0x01, 0, 0, 0x06],
+        ...[0xfe, 0x06, 0x02, 0, 0, 0x06],
+        ...[0x28, 0x01, 0, 0, 0x0a],
         0x02,
-        ...[0x7b, 0x01, 0, 0, 0x04], // ldfld 0x04000001
+        ...[0x7b, 0x01, 0, 0, 0x04],
         0x02,
         0x02,
-        ...[0x7d, 0x01, 0, 0, 0x04], // stfld 0x04000001
+        ...[0x7d, 0x01, 0, 0, 0x04],
         0x02,
-        ...[0x7c, 0x01, 0, 0, 0x04], // ldflda 0x04000001
+        ...[0x7c, 0x01, 0, 0, 0x04],
         0x26,
         0x2a,
       ]),
@@ -1084,7 +1079,6 @@ describe("managed call and field-access relations", () => {
           properties: edge.properties,
           evidence_ids: edge.evidence.evidence_ids,
         }));
-    // These distinct metadata methods intentionally have the same display name.
     expect(
       members.methods.map(
         ({ declaring_type, name }) => `${declaring_type}.${name}`,
@@ -1136,7 +1130,6 @@ describe("managed call and field-access relations", () => {
         evidence_ids,
       });
     expect(result.summary).toMatchObject({ calls: 2, field_accesses: 2 });
-    // Two MemberRef calls, two ldftn loads and three self-calls stay counted.
     expect(result.coverage).toEqual({ status: "partial" });
     expect(result.graph.coverage).toEqual({
       status: "partial",
@@ -1164,7 +1157,6 @@ describe("managed call and field-access relations", () => {
     const projection = projectManagedApplicationGraphEvidence({
       managed_members: managedMemberEvidence(
         binary,
-        // Drop the second method, as a narrower selection would.
         { ...members, methods: members.methods.slice(0, 1) },
         [],
       ),

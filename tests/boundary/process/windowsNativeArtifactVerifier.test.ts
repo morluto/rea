@@ -10,7 +10,6 @@ import { windowsNativeArtifactFixture } from "../../fixtures/windowsNativeArtifa
 
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
 
-/** Copy the selected entry's relative ESM graph; package dependencies stay absent. */
 const copyModuleGraph = async (root: string, entry: string): Promise<void> => {
   const pending = [join(repository, entry)];
   const copied = new Set<string>();
@@ -63,14 +62,14 @@ const delayImportFixture = () => {
   const delaySlots = descriptors + 192;
   const bytes = Buffer.alloc(delaySlots + 32);
   identity.copy(bytes);
-  bytes.writeUInt16LE(2, 70); // NumberOfSections
-  bytes.writeUInt16LE(240, 84); // SizeOfOptionalHeader
+  bytes.writeUInt16LE(2, 70);
+  bytes.writeUInt16LE(240, 84);
   bytes.writeUInt32LE(16, optional + 108);
   bytes.writeUInt32LE(0x1000, directory);
   bytes.writeUInt32LE(64, directory + 4);
-  bytes.writeUInt32LE(192, section + 8); // VirtualSize
+  bytes.writeUInt32LE(192, section + 8);
   bytes.writeUInt32LE(0x1000, section + 12);
-  bytes.writeUInt32LE(192, section + 16); // SizeOfRawData
+  bytes.writeUInt32LE(192, section + 16);
   bytes.writeUInt32LE(descriptors, section + 20);
   bytes.writeUInt32LE(0xc000_0040, section + 36);
   bytes.writeUInt32LE(1, descriptors);
@@ -169,12 +168,10 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         ...manifest,
         artifactBytes: bytes.length,
       });
-      // A module handle can be backed by zero-filled writable image data.
       bytes.writeUInt32LE(200, section + 8);
       bytes.writeUInt32LE(0x10c0, descriptors + 8);
       await writeArtifact();
       expect((await run()).exitCode).toBe(0);
-      // A partially file-backed slot keeps its virtual tail zero-filled.
       bytes.writeUInt32LE(0x10bc, descriptors + 8);
       await writeArtifact();
       expect((await run()).exitCode).toBe(0);
@@ -227,7 +224,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       bytes.writeUInt32LE(0, descriptors + 32);
       bytes.writeUInt32LE(64, directory + 4);
 
-      // A writable IAT cannot rescue a read-only module-handle slot.
       bytes.writeUInt32LE(0x4000_0040, section + 36);
       await writeArtifact();
       expect((await run()).stderr).toContain(
@@ -235,7 +231,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       );
       bytes.writeUInt32LE(0xc000_0040, section + 36);
 
-      // Read-only names are valid when both loader write locations stay writable.
       const readOnlyNames = Buffer.alloc(bytes.length + 8);
       bytes.copy(readOnlyNames);
       readOnlyNames.writeUInt16LE(3, 70);
@@ -266,7 +261,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       );
       bytes.writeUInt32LE(0xc000_0040, section + 36);
 
-      // Padding belongs to the checked section even after both tables end.
       const padding = bytes.length - 1;
       bytes[padding] = 1;
       await writeArtifact();
@@ -289,7 +283,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect((await run()).stderr).toContain("outside writable PE data");
       bytes.writeUInt32LE(0xc000_0040, delaySection + 36);
 
-      // Keep the package identity valid so the verifier reaches the table checks.
       const originalName = bytes[descriptors + 106]!;
       bytes[descriptors + 106] = 0;
       await writeArtifact();
@@ -353,7 +346,6 @@ processTest.skipIf(process.platform !== "linux")(
         mode: 0o755,
       },
     );
-    // Stop at extraction so this test needs neither a real tarball nor MinGW.
     await writeFile(
       join(bin, "tar"),
       '#!/bin/sh\nprintf "extraction received: " >&2\ncat "$2" >&2\nexit 1\n',

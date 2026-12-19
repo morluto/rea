@@ -9,11 +9,9 @@ import {
   type ApkV1Entry,
 } from "./apkV1Signature.js";
 
-// Fixed examples keep the entry and output-sample limits independently checked.
 const MAX_V1_SIGNATURE_ENTRIES = 4096;
 const MAX_DUPLICATE_NAME_SAMPLE = 5;
 
-/** A central-directory entry with no stored data. */
 const entry = (name: string): ApkV1Entry => ({
   name,
   rawName: new TextEncoder().encode(name),
@@ -26,14 +24,13 @@ const entry = (name: string): ApkV1Entry => ({
 });
 const entries = (names: readonly string[]): ApkV1Entry[] => names.map(entry);
 
-/** A central-directory file header (46 fixed bytes) for one entry name. */
 const cdRecord = (name: string | readonly number[]): number[] => {
   const nameBytes =
     typeof name === "string" ? [...name].map((c) => c.charCodeAt(0)) : name;
   const buf = new Uint8Array(46);
   const view = new DataView(buf.buffer);
-  view.setUint32(0, 0x02014b50, true); // signature
-  view.setUint16(28, nameBytes.length, true); // file name length
+  view.setUint32(0, 0x02014b50, true);
+  view.setUint16(28, nameBytes.length, true);
   return [...buf, ...nameBytes];
 };
 
@@ -41,7 +38,6 @@ const centralDirectory = (
   names: readonly (string | readonly number[])[],
 ): Uint8Array => Uint8Array.from(names.flatMap((name) => cdRecord(name)));
 
-/** Duplicate-name samples for ASCII names. */
 const named = (names: readonly string[]) =>
   names.map((name) => ({ name, storedBytes: name.length }));
 
@@ -110,7 +106,6 @@ describe("APK v1 (JAR) signature detection", () => {
         },
       ],
     });
-    // A block without its own .SF partner is not a v1 signer.
     expect(
       detectV1Signature(
         entries([
@@ -120,7 +115,6 @@ describe("APK v1 (JAR) signature detection", () => {
         ]),
       ).present,
     ).toBe(false);
-    // Suffixes are case-sensitive.
     expect(
       detectV1Signature(entries(["META-INF/CERT.sf", "META-INF/CERT.rsa"]))
         .present,
@@ -265,7 +259,6 @@ describe("APK v1 duplicate signing names", () => {
   });
 
   it("compares the names whose hashes collide instead of trusting the hash", () => {
-    // These two distinct names share their 29-bit FNV-1a sort hash.
     const [a, b] = ["res/c52831", "res/c112929"];
     expect(scan([a, b]).duplicates).toMatchObject(NO_DUPLICATES);
     expect(scan([b, a, "x", b, a]).duplicates).toMatchObject({
@@ -276,8 +269,6 @@ describe("APK v1 duplicate signing names", () => {
 
   it("compares malformed names as apksig's Java decoding does", () => {
     const dup = [0x64, 0x75, 0x70];
-    // dup\xff, dup\xfe and dup + U+FFFD all decode to "dup\uFFFD"; an encoded
-    // surrogate is one replacement for Java (three for WHATWG's TextDecoder).
     const { duplicates } = scan([
       [...dup, 0xff],
       "x",
@@ -297,7 +288,6 @@ describe("APK v1 duplicate signing names", () => {
   });
 
   it("counts for apksig only duplicates within the records apksig reads", () => {
-    // apksig reads the classic 16-bit count (3 here) of a Zip64 directory.
     expect(scan(["a", "b", "a", "c", "b", "c", "a"], 3).duplicates).toEqual({
       count: 1,
       sample: named(["a"]),
@@ -343,11 +333,9 @@ describe("APK v1 duplicate signing names", () => {
       v1.signers.map(({ block, duplicate }) => [block.name, duplicate]),
     ).toEqual([
       ["META-INF/CERT.RSA", "META-INF/CERT.RSA"],
-      // The duplicated manifest affects every signer.
       ["META-INF/OK.EC", "META-INF/MANIFEST.MF"],
       ["META-INF/TWO.DSA", "META-INF/TWO.SF"],
     ]);
-    // The observed names stay as the central directory lists them.
     expect(v1.blockFiles).toEqual([
       "META-INF/CERT.RSA",
       "META-INF/CERT.RSA",
@@ -357,7 +345,6 @@ describe("APK v1 duplicate signing names", () => {
   });
 });
 
-/** A local file header for `block`, then `extra` and the stored data. */
 const localRecord = (
   block: ApkV1Entry,
   data: readonly number[],
@@ -489,8 +476,6 @@ describe("APK v1 signature block locations", () => {
     expect(refusal(localRecord(block, data, { name: "META-INF/A.RS" }))).toBe(
       "local header name differs from the central directory's",
     );
-    // Names that decode alike: apksig accepts a local name no longer in bytes
-    // than the directory's and refuses a longer one before decoding.
     const malformed = (tail: number[]) =>
       Uint8Array.from([...new TextEncoder().encode("META-INF/K"), ...tail]);
     const short = { ...block, rawName: malformed([0xed, 0xa0, 0x80]) };
@@ -507,7 +492,6 @@ describe("APK v1 signature block locations", () => {
     expect(refusal(localRecord(block, data, { flags: 0x8 }))).toBe(
       "local header and central directory disagree on the data-descriptor flag",
     );
-    // With a data descriptor on both sides the local sizes are not declared.
     const described = { ...block, flags: 0x8 };
     expect(
       refusal(
@@ -530,7 +514,6 @@ describe("APK v1 signature block locations", () => {
     ).toEqual(data);
     expect(read.ok && read.value.declaresEncryption).toBe(true);
     expect(centralDeclaresEncryption(flagged)).toBe(true);
-    // Either header's flag is reported.
     const local = localRecord(block, data, { flags: 0x1 });
     const localOnly = parseHeader(local, block);
     expect(localOnly.ok && localOnly.value.declaresEncryption).toBe(true);

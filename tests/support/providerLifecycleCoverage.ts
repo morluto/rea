@@ -70,6 +70,8 @@ const inProcess = (
 const typedFailures = (path: string) =>
   covered(test(path, "returns typed resource and cancellation failures"));
 
+const VINEFLOWER = "tests/boundary/jvm/VineflowerProvider.boundary.test.ts";
+
 const HISTORICAL_DECODER =
   "tests/boundary/browser/historicalCaptureDecoder.test.ts";
 const historicalCapture = (
@@ -1424,7 +1426,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/elfNotesCli.test.ts",
-        "resolves section note names from a compressed string table through the CLI",
+        "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
     typedFailures("tests/boundary/filesystem/elfNotes.test.ts"),
@@ -1824,7 +1826,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/nugetNupkgMcp.test.ts",
-        "advertises inspect_nuget_nupkg and reads package identity",
+        "summarizes a package over the agent result budget and keeps complete Evidence retained",
       ),
     ),
     covered(
@@ -1921,8 +1923,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-oci-image-layout": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/ociImageLayoutMcp.test.ts",
-        "advertises inspect_oci_image_layout and reads layout version",
+        "tests/acceptance/ociImageLayoutCli.test.ts",
+        "advertises inspect_oci_image_layout and matches CLI limits and recovery",
       ),
     ),
     covered(
@@ -1935,8 +1937,12 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-python-pyc": inProcess(
     covered(
       test(
+        "tests/acceptance/pythonPycCli.test.ts",
+        "preserves signed constants across relative CLI paths and absolute stdio MCP paths",
+      ),
+      test(
         "tests/boundary/mcp/pythonPycMcp.test.ts",
-        "reads signed TYPE_INT64 constants and rejects a truncated payload",
+        "rejects a truncated TYPE_INT64 payload",
       ),
     ),
     covered(
@@ -1959,7 +1965,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/v8CodeCacheCli.test.ts",
-        "reports wide, synthetic narrow and synthetic six-word header extents through the public CLI",
+        "reports wide, synthetic narrow and synthetic six-word header extents through CLI and MCP",
       ),
     ),
     covered(
@@ -2409,6 +2415,36 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           FIRMWARE_INTEGRATION,
           "retains a setup-failed publication tree for provider cleanup retry",
         ),
+      ),
+    },
+  },
+  vineflower: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          VINEFLOWER,
+          "reports an explicit missing executable without falling back",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          VINEFLOWER,
+          "publishes verified sources and provenance from a copied input",
+        ),
+      ),
+      cancel: covered(
+        test(VINEFLOWER, "cancels an owned worker and rolls back output"),
+      ),
+      cleanup: covered(
+        test(
+          VINEFLOWER,
+          "preserves process diagnostics and removes an uncommitted output",
+        ),
+      ),
+      retry: covered(
+        test(VINEFLOWER, "retains failed output cleanup for close to retry"),
       ),
     },
   },

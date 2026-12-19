@@ -1,8 +1,11 @@
 # iNES and NES 2.0 container inspection
 
 REA recognizes iNES from the `NES` + `0x1a` byte signature, independently
-of the file extension. Header byte 7 bits 2–3 equal to `0b10` select NES 2.0;
-other headers are read as classic iNES. Both report the `ines` artifact format.
+of the file extension. Header byte 7 bits 2–3 equal to `0b10` select NES 2.0,
+and bits 2–3 equal to `0b00` are read as classic iNES; both report the `ines`
+artifact format. The remaining values, `0b01` and `0b11`, keep the `ines`
+container identity but are refused as an unsupported iNES header variant at
+byte 7.
 This read-only container inspection uses portable Node.js file reads; it needs
 neither Ghidra nor an emulator.
 
@@ -17,7 +20,14 @@ by its result. The caller owns that successful extraction directory.
 
 ## Header and file regions
 
-Inspection returns `container-header` and `reconstruction` observations inline.
+The four signature bytes identify the container even if the file ends before
+the 16-byte header is complete. For files of 4 to 15 bytes with that signature,
+`inspect-artifact --json` returns `unsupported_target` with `details.format`
+set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
+The reported offset of 0 marks the start of the header. Obtain a complete
+dump before interpreting mapper flags or extracting PRG and CHR regions.
+
+On success, inspection returns `container-header` and `reconstruction` observations inline.
 The single inventory Evidence under `substeps[].evidence.normalized_result`
 contains the complete graph and an `ines` object:
 

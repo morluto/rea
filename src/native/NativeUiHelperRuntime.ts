@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   ArtifactResourceScope,
   AnalysisCleanupLease,
@@ -115,7 +116,8 @@ export const createNativeUiHelperRuntime = (
         callerSignal === undefined
           ? deadlineSignal
           : AbortSignal.any([callerSignal, deadlineSignal]);
-      if (signal.aborted) throw new ExecFileOutputCancelledError(signal.reason);
+      if (isAborted(signal))
+        throw new ExecFileOutputCancelledError(signal.reason);
       preparation ??= prepare(signal);
       const executable = await preparation;
       const output = await execFileOutput(

@@ -18,9 +18,7 @@ const workerPath = fileURLToPath(
   new URL("./cliCommandSessionWorker.mjs", import.meta.url),
 );
 const SHUTDOWN_GRACE_MS = 1_000;
-/** Restart after this many commands so one file cannot retain every heap. */
 const COMMAND_REUSE_LIMIT = 32;
-/** Restart when the worker reports a resident set at least this large. */
 const RESIDENT_REUSE_LIMIT_BYTES = 1024 * 1024 * 1024;
 
 const responseSchema = z.object({
@@ -34,19 +32,15 @@ const responseSchema = z.object({
   fatal: z.boolean().optional(),
 });
 
-/** One compiled CLI command sent to the shared process. */
 export interface CliCommandRequest {
   readonly arguments: readonly string[];
   readonly cwd: string;
   readonly environment: Readonly<Record<string, string>>;
-  /** The harness requests complete Evidence unless this is `"budgeted"`. */
   readonly delivery?: TestDelivery;
 }
 
-/** File-scoped compiled CLI process. */
 export interface CliCommandSession {
   run(request: CliCommandRequest): Promise<CliResult>;
-  /** PID of the live process, when one is running. */
   processId(): number | undefined;
   close(): Promise<void>;
 }
@@ -55,14 +49,10 @@ interface CliCommandSessionDependencies {
   readonly spawnWorker?: (
     environment: Readonly<Record<string, string>>,
   ) => ChildProcessWithoutNullStreams;
-  /** Commands served by one process before the next command starts a new one. */
   readonly commandLimit?: number;
-  /** Resident-set bytes, reported by the worker, that start a new process. */
   readonly residentLimitBytes?: number;
-  /** Optional caller-selected startup and command deadlines; unset by default. */
   readonly startTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
-  /** Grace for EOF cleanup and each signal before escalation. */
   readonly shutdownGraceMs?: number;
 }
 
@@ -112,10 +102,6 @@ const signalChild = (
   }
 };
 
-/**
- * Stop an owned test child process via EOF, SIGTERM, and SIGKILL, throwing
- * when the process still has not exited so the caller retains ownership.
- */
 export const stopOwnedChildProcess = async (
   child: ChildProcessWithoutNullStreams,
   graceMs: number,
@@ -508,9 +494,6 @@ class SharedCliProcess implements CliCommandSession {
     if (this.#child !== owner) return;
     this.#failReady(error);
     this.#failPending(error);
-    // Clear the worker before the queued command runs. SIGTERM does not set
-    // signalCode until the process actually exits, so #reusable would still
-    // accept this process and write into it.
     this.#retire(owner);
   }
 
@@ -529,11 +512,6 @@ class SharedCliProcess implements CliCommandSession {
   }
 }
 
-/**
- * Keep one compiled CLI process for commands that share an environment.
- * The process restarts after its command limit, after a reported resident-set
- * limit, when the environment changes, or when a command fails fatally.
- */
 export const createCliCommandSession = (
   dependencies: CliCommandSessionDependencies = {},
 ): CliCommandSession => new SharedCliProcess(dependencies);

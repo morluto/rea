@@ -12,6 +12,7 @@ import {
   cancelledBy,
   carriedReason,
   type CancellationReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -76,7 +77,7 @@ export async function mapHopperFileOffset(
       "The selected database digest does not identify its original executable bytes. Open that executable to verify original-file coordinates; read_bytes still exposes the database's native bytes.",
     );
   const signal = ownership.signal;
-  if (signal?.aborted) return err(cancelled(partial, signal));
+  if (isAborted(signal)) return err(cancelled(partial, signal));
   const publish = (marker: ProviderCleanupError): ProviderCleanupError => {
     ownership.onCleanupMarker(marker);
     return marker;

@@ -108,7 +108,6 @@ const registerScreenshot = (
       const input = admitted.value;
       const { signal } = context;
       if (isOwnedWebScreenshotInput(input)) {
-        // Load Playwright only for an owned capture, after admission.
         const { createBrowserScenarioProvider } =
           await import("../composition/browserScenario.js");
         const provider = createBrowserScenarioProvider(environment);

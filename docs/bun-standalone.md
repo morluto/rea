@@ -18,6 +18,12 @@ then read selected node fields with the returned content identity. This also
 works for names mapped to indexed extraction paths. The complete Evidence stays
 retained; no source-name normalization is needed in the caller.
 
+Bun standalone inspection and extraction use the
+[agent result budget and recovery rules](reference/limits-and-recovery.md#agent-result-budget).
+For a large graph, follow the result's delivery details to page the complete
+inventory or extraction record. Set `--evidence_output` during the original
+extraction to save the complete record to a path you choose.
+
 The root reports the carrier, layout, module count, entry point, raw flags and
 compile exec-argv. Each module retains its source name, loader and encoding values,
 entry-point status, sizes and SHA-256. Sourcemaps, bytecode and module-info regions
@@ -37,7 +43,11 @@ are malformed. A named Mach-O section is also malformed when it declares zero-fi
 or falls outside its containing segment's file or virtual address range. A confirmed
 section graph requires a complete Mach-O load command table. An absent
 trailer without a named section does not establish a Bun graph. Unknown enum values
-remain raw, with a null name.
+remain raw, with a null name. Bytes inside the declared graph data that no module
+region, the module table, or `compile_exec_argv` references are reported with
+unknown coverage and a limitation naming their count and first offset, while the
+referenced modules remain available. This includes zero-filled alignment padding
+written before bytecode, which no pointer references.
 
 Bun 1.4.3 and later can write one linked bytecode payload for all modules
 (`flags` bit 13, `HAS_LINKED_BYTECODE_PAYLOAD`). Each module's bytecode pointer

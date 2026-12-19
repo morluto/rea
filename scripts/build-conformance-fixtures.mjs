@@ -73,8 +73,6 @@ process.stdout.write(
   `${JSON.stringify({ outputRoot, fixtureCount: fixtures.length, platform: hostPlatform, architecture })}\n`,
 );
 
-// Only a new directory, an interrupted build or a previous fixture build
-// may supply replaceable output names. Preserve every other directory entry.
 async function prepareOutputDirectory() {
   await mkdir(outputRoot, { recursive: true });
   if (!(await lstat(outputRoot)).isDirectory())
@@ -92,7 +90,6 @@ async function prepareOutputDirectory() {
     if (!owner.isFile() || (await readFile(markerPath, "utf8")) !== identity)
       throw unowned();
   } else {
-    // Builds predating the marker have a versioned manifest and the standard C fixture.
     if (entries.length) {
       if (
         !entries.some(
@@ -110,7 +107,6 @@ async function prepareOutputDirectory() {
       )
         throw unowned();
     }
-    // Leave ownership in place if the compiler fails before writing a manifest.
     await writeFile(markerPath, identity, { flag: "wx" });
   }
   await rm(manifestPath, { force: true });
@@ -249,7 +245,6 @@ async function build(toolchain, input) {
   const artifactName = input.artifact ?? input.name;
   const artifactPath = join(outputRoot, artifactName);
   const args = [...input.arguments, "-o", artifactPath];
-  // Remove the old directory entry so the compiler never follows an output symlink.
   await rm(artifactPath, { force: true });
   await commands.exec(compiler, args, { maxBuffer: 20 * 1024 * 1024 });
   const artifact = await readFile(artifactPath);

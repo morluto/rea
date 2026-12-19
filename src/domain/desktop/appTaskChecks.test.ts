@@ -17,6 +17,47 @@ import { elementText } from "./viewPointer.js";
 
 import { redactSecretsInJson } from "./buildSecrets.js";
 
+it("resolves a wide row check once and uses the first column with each name", () => {
+  const columns = Array.from({ length: 128 }, (_, i) => `field_${String(i)}`);
+  const where = Object.fromEntries(
+    columns.map((name, i) => [name, i]).reverse(),
+  );
+  const row = columns.map((_, i) => i);
+  columns.splice(1, 0, "field_0");
+  row.splice(1, 0, -1);
+  let reads = 0;
+  Object.defineProperty(columns, 0, {
+    get() {
+      reads += 1;
+      return "field_0";
+    },
+  });
+  const views = new Map<string, TaskFileView>([
+    [
+      "data.db",
+      {
+        format: "sqlite",
+        view: { tables: { entries: { columns, rows: [row] } } },
+      },
+    ],
+  ]);
+  const check = {
+    id: "c",
+    kind: "row_present" as const,
+    file: "data.db",
+    table: "entries",
+    where,
+  };
+  expect(evaluateTaskChecks([check], views)[0]?.passed).toBe(true);
+  expect(reads).toBe(1);
+  expect(
+    evaluateTaskChecks(
+      [{ ...check, where: { ...where, missing: null } }],
+      views,
+    )[0]?.passed,
+  ).toBe(false);
+});
+
 it("redacts full check values before shortening descriptions without changing the verdict", () => {
   const secret = "e-Plum7-Kite-Throwaway-42";
   const actual = `${"x".repeat(180)}${secret}`;
@@ -378,6 +419,25 @@ describe("evaluateTaskChecks", () => {
     expect(outcomes[15]?.description).toBe(
       '2 line(s) of Documents/todo.txt match "buy milk", expected at least 3',
     );
+  });
+
+  it("counts only string lines and preserves duplicate and empty lines", () => {
+    const file = "state.log";
+    const checks = [
+      { id: "whole", kind: "line_count", file, exact: "log", equals: 2 },
+      { id: "part", kind: "line_count", file, contains: "log", equals: 3 },
+      { id: "blank", kind: "line_count", file, exact: "", equals: 1 },
+      { id: "miss", kind: "line_count", file, exact: "other", equals: 0 },
+    ] as const;
+    const lines = ["log", "", "logs", "log"];
+    for (const input of [lines, [null, ...lines, 3, ["log"]]]) {
+      const views = new Map([
+        [file, { format: "text", view: { lines: input } }],
+      ]);
+      expect(
+        evaluateTaskChecks(checks, views).map(({ passed }) => passed),
+      ).toEqual([true, true, true, true]);
+    }
   });
 
   it("reports the first mismatched request in wide line checks", () => {

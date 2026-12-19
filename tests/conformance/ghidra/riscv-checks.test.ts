@@ -12,9 +12,6 @@ import {
   riscvStorageLocations,
 } from "./riscv-checks.mjs";
 
-// `llvm-objdump -d --no-show-raw-insn` of rea_riscv_abi_caller in the soft-float
-// fixture, built by LLVM 19 at -O0 (tabs and runs of spaces collapsed). The real
-// lane disassembles its own build; this tests the oracle, not Ghidra.
 const LISTING = `
 00011408 <rea_riscv_abi_caller>:
 11408: addi sp, sp, -0xe0
@@ -169,10 +166,6 @@ const LISTING = `
 11606: ret
 `;
 
-// Ghidra 12.1.4 HighFunction prototypes of the same build, printed as
-// `name return | parameter:type@storage`. DERIVED uses __rea_ilp32. The two
-// stock lines are Ghidra's ilp32d prototype, and the ilp32 prototype before it
-// passed values over 8 bytes by reference.
 const DERIVED = `
 rea_riscv_abi_pick float@a0:4 | a:float@a0:4 | b:float@a1:4 | sel:int@a2:4
 rea_riscv_abi_wide double@a1:4,a0:4 | a:double@a1:4,a0:4 | sel:int@a2:4
@@ -200,7 +193,6 @@ rea_riscv_abi_quad void@<VOID> | param_1:undefined4 *@a0:4 | param_2:undefined4 
 rea_riscv_abi_variadic uint@a0:4 | param_1:int@a0:4
 `;
 
-/** Rebuild inspect_native_api boundaries from the recorded prototype lines. */
 const boundaries = (text: string, calling_convention = "__rea_ilp32") =>
   Object.fromEntries(
     text
@@ -230,7 +222,6 @@ const boundaries = (text: string, calling_convention = "__rea_ilp32") =>
       }),
   );
 
-// Call lines of rea_riscv_abi_caller's pseudocode from the same Ghidra runs.
 const TYPED_CALLER = `
   local_10 = rea_riscv_abi_pick(1.5,2.5,sel);
   local_18 = rea_riscv_abi_wide(3.25,local_c);
@@ -273,8 +264,6 @@ const ADDRESSES = {
   rea_riscv_abi_variadic: "0x1136a",
 };
 
-// The single-float fixture's callers, built by LLVM 19 at -O0 with ESP32-H4's
-// -march=rv32imafc_zicsr_zifencei -mabi=ilp32f.
 const SINGLE_LISTING = `
 00011408 <rea_riscv_abi_caller>:
 11408: addi sp, sp, -0xe0
@@ -496,8 +485,6 @@ const SINGLE_LISTING = `
 11796: ret
 `;
 
-// Ghidra 12.1.4 HighFunction prototypes of the same build with __rea_ilp32f,
-// typed and stripped.
 const SINGLE_DERIVED = `
 rea_riscv_abi_pick float@fa0:4 | a:float@fa0:4 | b:float@fa1:4 | sel:int@a0:4
 rea_riscv_abi_wide double@a1:4,a0:4 | a:double@a1:4,a0:4 | sel:int@a2:4
@@ -544,8 +531,6 @@ const SINGLE_TYPED_CALLERS = {
   rVar2 = (*rea_riscv_abi_tagged_callback)((rea_riscv_abi_tagged)0x2041fc0000,sel);
 `,
 };
-// The stripped caller reads tagged's float half as extraout_fa0: without types
-// Ghidra cannot recover a return split between fa0 and a0.
 const SINGLE_STRIPPED_CALLERS = {
   rea_riscv_abi_caller: `
   undefined4 extraout_fa0;
@@ -576,8 +561,6 @@ const SINGLE_ADDRESSES = {
   rea_riscv_abi_fill: "0x11666",
 };
 
-// The same tool's listing of rea_riscv_stop_caller, whose object -mno-relax
-// built. rea_riscv_stop is at 0x11644.
 const FAR_LISTING = `
 11660: addi sp, sp, -0x10
 11662: sw ra, 0xc(sp)
@@ -607,7 +590,6 @@ const FAR_CALL = {
   entered: false,
   fallthrough: "0x11680",
 };
-// The same build's listing of the callers in riscv-noreturn-proof.S.
 const PROOF_LISTING = `
 0001168e <rea_riscv_window4_caller>:
 1168e: auipc t1, 0x0
@@ -642,11 +624,6 @@ const STOP = { name: "rea_riscv_stop", address: "0x11644" };
 const TERMINAL_LIMITATION =
   "Ghidra Listing reports a terminal call at 0x1167c to 0x11644 rea_riscv_stop (external=false, thunk=false, hasNoReturn=true); fallthrough is excluded by Ghidra's flow model. This records Ghidra's FunctionManager flag, not an independent verification that the callee cannot return.";
 
-/**
- * REA's reading of that call through `rea inspect-native-instruction` and
- * `rea function` on Ghidra 12.1.4, trimmed to the fields the check reads.
- * The pseudocode was the same with and without the no-return repair.
- */
 const reading = (
   flow: string,
   successors: readonly string[],
@@ -687,13 +664,11 @@ const RETURNING = reading("COMPUTED_CALL", ["0x11680"], []);
 describe("RISC-V unrelaxed call to a no-return function", () => {
   it("computes each auipc+jalr target from the pair's immediates", () => {
     expect(parseRiscvFarCalls(FAR_LISTING)).toEqual([FAR_CALL]);
-    // `-M no-aliases` names the link register; the call is the same.
     expect(
       parseRiscvFarCalls(
         FAR_LISTING.replace("jalr -0x34(ra)", "jalr ra, -0x34(ra)"),
       ),
     ).toEqual([FAR_CALL]);
-    // A negative upper immediate wraps within the 32-bit address space.
     expect(
       parseRiscvFarCalls(
         FAR_LISTING.replace(
@@ -710,7 +685,6 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
         FAR_LISTING.replace(FAR_PAIR, "11678: jal 0x11644 <rea_riscv_stop>"),
       ),
     ).toEqual([]);
-    // A tail call through the pair links no return address.
     expect(
       parseRiscvFarCalls(
         FAR_LISTING.replace(
@@ -719,7 +693,6 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
         ),
       ),
     ).toEqual([]);
-    // rea_riscv_abi_caller makes direct calls and one call through a3.
     expect(parseRiscvFarCalls(LISTING)).toEqual([]);
   });
 
@@ -749,7 +722,6 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
       ),
     );
     expect(calls[2]).toMatchObject({ jalr: "0x116b6", fallthrough: "0x116b8" });
-    // Another write to the base register between them ends the computed value.
     expect(
       parseRiscvFarCalls(
         PROOF_LISTING.replace("addi a2, a2, 0x1", "lw t1, 0x0(sp)"),
@@ -759,7 +731,6 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
       "rea_riscv_join_caller",
       "rea_riscv_reuse_caller",
     ]);
-    // A mask with another register is not an identity.
     expect(
       parseRiscvFarCalls(
         PROOF_LISTING.replace("116cc: and t1, t1, t1", "116cc: and t1, t1, a0"),
@@ -775,7 +746,6 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
     expect(() => assertRiscvFarCall({ ...RETURNING, ...terminal })).toThrow(
       /Listing flow/u,
     );
-    // Each fact is checked on its own.
     expect(() =>
       assertRiscvFarCall({
         ...reading(
@@ -849,7 +819,6 @@ describe("RISC-V ilp32 conformance checks", () => {
       new Set(["rea_riscv_abi_caller"]),
     );
     expect(() => assertRiscvCallSites("ilp32", calls)).not.toThrow();
-    // The variadic pairs skip a1, which still holds the stack argument.
     expect(calls[8]?.words).toMatchObject({
       a1: { word: 19 },
       a3: { word: 0x40318000 },
@@ -863,7 +832,6 @@ describe("RISC-V ilp32 conformance checks", () => {
     expect(() =>
       assertRiscvCallSites("ilp32", parseRiscvCallSites(moved)),
     ).toThrow(/rea_riscv_abi_pick: a1/u);
-    // The long double copy that a1 points at must hold 22.5L's words.
     const copied = LISTING.replace("lui a1, 0x40037", "lui a1, 0x40038");
     expect(() =>
       assertRiscvCallSites("ilp32", parseRiscvCallSites(copied)),
@@ -903,7 +871,6 @@ describe("RISC-V ilp32 conformance checks", () => {
     expect(() =>
       stripped(STRIPPED.replaceAll("undefined8@", "ulonglong@")),
     ).not.toThrow();
-    // A register-pair return that loses its high word is refused.
     expect(() =>
       stripped(
         STRIPPED.replace(
@@ -975,7 +942,6 @@ describe("RISC-V ilp32f conformance checks", () => {
       ),
     ]);
     expect(() => assertRiscvCallSites("ilp32f", calls)).not.toThrow();
-    // A byte store read back by lbu, and float registers set by fmv.w.x.
     expect(calls[10]?.words).toMatchObject({
       a0: { word: 42 },
       fa0: { word: 0x41b40000 },
@@ -1023,7 +989,6 @@ describe("RISC-V ilp32f conformance checks", () => {
       });
     expect(() => assertRiscvStorage("ilp32f", derived)).not.toThrow();
     expect(() => stripped(SINGLE_STRIPPED)).not.toThrow();
-    // A stripped float-pair return that loses its high word is refused.
     expect(() =>
       stripped(
         SINGLE_STRIPPED.replace(
@@ -1036,17 +1001,14 @@ describe("RISC-V ilp32f conformance checks", () => {
       Object.keys(RISCV_ABIS.ilp32f.functions),
     );
     for (const [label, wrong] of [
-      // The integer part first: the float takes the more significant word.
       [
         "flagged",
         "rea_riscv_abi_flagged rea_riscv_abi_flagged@a0:4,fa0:4 | value:rea_riscv_abi_flagged@a0:4,fa0:4 | scale:float@fa1:4",
       ],
-      // Ghidra's stock ilp32d model joins a float and an int into a pair.
       [
         "tagged",
         "rea_riscv_abi_tagged rea_riscv_abi_tagged@a1:4,a0:4 | value:rea_riscv_abi_tagged@a1:4,a0:4 | tag:int@a2:4",
       ],
-      // Stock float entries take a double whole.
       [
         "wide",
         "rea_riscv_abi_wide double@fa0:8 | a:double@fa0:8 | sel:int@a0:4",
@@ -1092,7 +1054,6 @@ describe("RISC-V ilp32f conformance checks", () => {
         SINGLE_ADDRESSES,
       ),
     ).toThrow(/rea_riscv_abi_flagged call arguments/u);
-    // A typed caller names no register value outside a prototype.
     expect(() =>
       assertRiscvCaller(
         "ilp32f",

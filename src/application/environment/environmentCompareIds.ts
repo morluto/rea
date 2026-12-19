@@ -21,6 +21,7 @@ export class IdMap {
     string,
     { byLive: Map<string, string | number>; envKeys: Set<string> }
   >();
+  readonly #scopedLiveKeys = new Set<string>();
   readonly #envValues = new Set<string>();
   readonly #stateReferenceFields = new Map<string, Set<string>>();
   readonly #ambiguousEnvValues = new Set<string>();
@@ -80,6 +81,7 @@ export class IdMap {
       return false;
     }
     scoped.byLive.set(liveKey, env);
+    this.#scopedLiveKeys.add(liveKey);
     scoped.envKeys.add(envKey);
     this.#scoped.set(scope, scoped);
     this.#envValues.add(envKey);
@@ -101,10 +103,7 @@ export class IdMap {
 
   hasLive(value: string | number): boolean {
     const key = String(value);
-    return (
-      this.#toEnv.has(key) ||
-      [...this.#scoped.values()].some((scoped) => scoped.byLive.has(key))
-    );
+    return this.#toEnv.has(key) || this.#scopedLiveKeys.has(key);
   }
 
   hasEnv(value: string | number): boolean {
@@ -427,17 +426,20 @@ export const environmentArguments = (
   call: ProbeToolCall,
   map: IdMap,
   bulk?: BulkIds,
-): Record<string, JsonValue> =>
-  Object.fromEntries(
+): Record<string, JsonValue> => {
+  const literal = new Set(call.pathArguments);
+  for (const name of call.pagingArguments) literal.add(name);
+  return Object.fromEntries(
     Object.entries(call.args).map(([name, value]) => [
       name,
-      call.pathArguments.includes(name) || call.pagingArguments.includes(name)
+      literal.has(name)
         ? value
         : bulk !== undefined && name === bulk.body
           ? translateBulkBody(value, map, bulk)
           : translateValue(value, map),
     ]),
   );
+};
 
 export const translatePath = (
   path: string,

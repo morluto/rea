@@ -6,30 +6,20 @@ import {
   fixtureCommand,
 } from "../../../tests/conformance/ghidra/fixture-toolchain.mjs";
 
-// Optional verification tools only; the runtime reader starts no tool. The
-// lanes check the RISC-V commands with requireLaneToolchain("esp") before
-// they create a workspace.
 const compiler = fixtureCommand(FIXTURE_TOOLS.riscvClang);
 const linker = fixtureCommand(FIXTURE_TOOLS.riscvLinker);
 const python = process.env.REA_ESPTOOL_PYTHON ?? "python3";
-// Optional: an Xtensa ESP32 build when Espressif's GCC is supplied.
 export const xtensa = process.env.REA_XTENSA_ESP32_GCC;
-/**
- * Every tool runs as an owned process tree, so a timeout or close also stops
- * the children a compiler driver starts. Close it before removing outputs.
- */
 export const commands = await createVerifierCommands();
 export const options = { maxBuffer: 16 * 1024 * 1024, timeout: 120_000 };
 export const execute = (command, args, settings = options) =>
   commands.exec(command, args, settings);
 
-/** The output of a command that exited nonzero; other failures propagate. */
 export const exitOutput = (failure) => {
   if (typeof failure?.code !== "number" || failure.code === 0) throw failure;
   return `${failure.snapshot.stdout.text}${failure.snapshot.stderr.text}`;
 };
 
-/** Reject a command that had to succeed, with the output it exited with. */
 export const failedCommand = (label) => (failure) => {
   throw new Error(`${label} failed: ${exitOutput(failure)}`, {
     cause: failure,
@@ -41,10 +31,8 @@ export const source = (name) =>
   );
 const entrypoint = fileURLToPath(new URL("../../rea.mjs", import.meta.url));
 
-/** The esptool release whose sources the reader's layout facts cite. */
 const PINNED_ESPTOOL = "v5.6.0";
 
-/** Run esptool or espsecure through the caller-supplied Python. */
 export const tool = async (module, args) => {
   const { stdout, stderr } = await execute(
     python,
@@ -54,10 +42,8 @@ export const tool = async (module, args) => {
   return `${stdout}${stderr}`;
 };
 
-/** The npm script whose tools are checked, named in each failure. */
 let lane = "verify:esp-images";
 
-/** Check one tool before any work; a failure names the variable to set. */
 const prerequisite = async (needed, variable, check) => {
   try {
     return await check();
@@ -71,17 +57,12 @@ const prerequisite = async (needed, variable, check) => {
 
 const firstLine = ({ stdout }) => stdout.split("\n")[0];
 
-/** Set by checkTools: esptool v5 spells commands and options with hyphens. */
 let v5;
 export const spell = (v4, later) => {
   assert.notEqual(v5, undefined, "checkTools must run first");
   return v5 ? later : v4;
 };
 
-/**
- * Check esptool, espsecure and the optional Xtensa compiler, and report the
- * versions; the lane has already checked the RISC-V toolchain.
- */
 export const checkTools = async (script = "verify:esp-images") => {
   lane = script;
   const compilerVersion = firstLine(
@@ -161,7 +142,6 @@ export const elf2image = (chip, elf, output, extra = []) =>
     elf,
   ]);
 
-/** Facts esptool image-info prints, read from its documented line formats. */
 export const imageInfo = async (file, chip) => {
   const text = await tool("esptool", [
     ...(chip === undefined ? [] : ["--chip", chip]),
@@ -230,7 +210,6 @@ const inspectArtifact = (file, flags) =>
     { ...options, env: { ...process.env, REA_LOG_LEVEL: "silent" } },
   );
 
-/** REA's complete inline inventory for one file through the built CLI. */
 export const inspect = async (file, flags = []) => {
   const { stdout } = await inspectArtifact(file, flags).catch(
     failedCommand(`inspect-artifact ${file}`),
@@ -251,7 +230,6 @@ export const inspect = async (file, flags = []) => {
   };
 };
 
-/** REA's output for a file it must refuse; opening the file fails the lane. */
 export const refusal = (file, flags = []) =>
   inspectArtifact(file, flags).then(() => {
     throw new Error(`inspect-artifact opened ${file}, which it must refuse`);
@@ -263,7 +241,6 @@ const oracleDescriptorKind = (oracle) => {
   return null;
 };
 
-/** Extract every entry through the built CLI into a new directory in `root`. */
 export const extract = async (file, root, flags = []) => {
   const { stdout } = await execute(
     process.execPath,
@@ -283,7 +260,6 @@ export const extract = async (file, root, flags = []) => {
 };
 
 const assertDescriptorAgrees = (name, oracle, descriptor) => {
-  // Both directions, so a descriptor esptool does not print fails the lane.
   assert.equal(
     descriptor?.kind ?? null,
     oracleDescriptorKind(oracle),
@@ -308,7 +284,6 @@ const assertDescriptorAgrees = (name, oracle, descriptor) => {
   }
 };
 
-/** Every fact both tools report for an image esptool can load. */
 export const assertAgrees = (name, oracle, rea) => {
   assert.equal(rea.inventory.manifest.root_format, "esp-image", name);
   assert.equal(rea.root.header.entry_addr, oracle.entry, `${name} entry`);
@@ -336,10 +311,8 @@ export const assertAgrees = (name, oracle, rea) => {
   assertDescriptorAgrees(name, oracle, rea.root.descriptor);
 };
 
-/** Read a file as an ESP8266 image; its bytes do not name the chip. */
 export const ESP8266_SELECTION = ["--target-format", "esp8266-image"];
 
-/** esptool `ESP8266ROM.FLASH_SIZES`, `FLASH_FREQUENCY` and `FLASH_MODES`. */
 const ESP8266_FLASH_SIZES = new Map([
   [0, "512KB"],
   [1, "256KB"],
@@ -359,7 +332,6 @@ const FLASH_FREQUENCIES = new Map([
 ]);
 const FLASH_MODES = ["QIO", "QOUT", "DIO", "DOUT"];
 
-/** REA's ESP8266 facts agree with `image-info --chip esp8266` field by field. */
 export const assertEsp8266Agrees = (name, oracle, rea) => {
   assert.equal(rea.inventory.manifest.root_format, "esp8266-image", name);
   assert.equal(rea.root.kind, "esp8266-image", name);

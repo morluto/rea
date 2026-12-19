@@ -23,7 +23,6 @@ import {
 
 const exec = promisify(execFile);
 
-/** Exercise the OpenJDK Unix-socket boundary through real Ghidra and REA. */
 export async function verifyGhidraSocketBoundary({
   target,
   procedure,
@@ -195,7 +194,6 @@ export async function verifyGhidraSocketBoundary({
       target_unchanged: true,
     };
   } finally {
-    // A failed cleanup retains its exact workspace for investigation and retry.
     if (!cleanupIncomplete) await rm(root, { recursive: true, force: true });
   }
 }

@@ -70,7 +70,6 @@ const evidence = {
   evidence_links: ["ev_" + "b".repeat(64)],
 };
 
-/** Shared stand-in state for one native verifier cleanup process. */
 export const nativeCleanupState = {
   fault: "none",
   events: [],

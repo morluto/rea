@@ -2,7 +2,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { realpath, stat } from "node:fs/promises";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { basename, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lt, valid } from "semver";
 
@@ -39,40 +39,22 @@ export const detectNpmInstallation = async (
   packageRoot: string,
   host: NpmInstallationHost,
 ): Promise<NpmInstallation | undefined> => {
-  let canonicalPackageRoot: string;
   try {
-    canonicalPackageRoot = await host.canonicalPath(packageRoot);
-  } catch (cause: unknown) {
-    void cause;
-    return undefined;
-  }
-  try {
+    const canonicalPackageRoot = await host.canonicalPath(packageRoot);
     const npmRoot = await host.globalRoot();
     const globalPackageRoot = await host.canonicalPath(
       resolve(npmRoot, PRODUCT_IDENTITY.packageName),
     );
-    if (canonicalPackageRoot === globalPackageRoot) {
-      const prefix = await host.globalPrefix();
-      return prefix.length === 0
-        ? undefined
-        : { manager: "npm", prefix, packageRoot: canonicalPackageRoot };
-    }
+    if (canonicalPackageRoot !== globalPackageRoot) return undefined;
+
+    const prefix = await host.globalPrefix();
+    return prefix.length === 0
+      ? undefined
+      : { manager: "npm", prefix, packageRoot: canonicalPackageRoot };
   } catch (cause: unknown) {
     void cause;
-  }
-  const nodeModules = dirname(canonicalPackageRoot);
-  const library = dirname(nodeModules);
-  if (
-    basename(canonicalPackageRoot) !== PRODUCT_IDENTITY.packageName ||
-    basename(nodeModules) !== "node_modules" ||
-    basename(library) !== "lib"
-  )
     return undefined;
-  return {
-    manager: "npm",
-    prefix: dirname(library),
-    packageRoot: canonicalPackageRoot,
-  };
+  }
 };
 
 const nonemptyEnvironment = (value: string | undefined): string | undefined =>

@@ -9,9 +9,10 @@ import type {
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import type { Evidence } from "../domain/evidence.js";
 import { ok } from "../domain/result.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 
@@ -27,11 +28,14 @@ export const deliverApplicationExecution = async (
   delivery: ToolResultDelivery,
   records: ApplicationExecutionRecords,
   contract: ToolContract,
-  execution: InvestigationWorkflowExecution,
+  execution:
+    | InvestigationWorkflowExecution
+    | { readonly retainedEvidence: Evidence },
   view: AnalysisViewRequest | undefined,
   signal: AbortSignal,
 ): Promise<CallToolResult> => {
-  const parent = execution.evidence;
+  const retained = "retainedEvidence" in execution;
+  const parent = retained ? execution.retainedEvidence : execution.evidence;
   const selected =
     view === undefined
       ? ok(parent)
@@ -48,20 +52,34 @@ export const deliverApplicationExecution = async (
           delivery.agentBudgetSeed,
         );
   await setImmediate();
-  if (signal.aborted)
+  if (isAborted(signal))
     return delivery.toErrorToolResult(
-      cancelledBy(contract.name, signal),
+      cancelledBy(
+        contract.name,
+        signal,
+        retained
+          ? {
+              partialObservation: {
+                kind: "retained-evidence",
+                evidence_id: parent.evidence_id,
+              },
+            }
+          : {},
+      ),
       contract.returnsTargetContent,
     );
   if (!selected.ok) return delivery.toCallToolResult(selected, contract);
-  const sources = recordEvidenceSources(
-    records.recordEvidence,
-    execution.sources,
-    { evidence: selected.value },
-  );
-  if (!sources.ok) return delivery.toCallToolResult(sources, contract);
-  const saved =
-    execution.unknown === undefined
+  if (!retained) {
+    const sources = recordEvidenceSources(
+      records.recordEvidence,
+      execution.sources,
+      { evidence: selected.value },
+    );
+    if (!sources.ok) return delivery.toCallToolResult(sources, contract);
+  }
+  const saved = retained
+    ? undefined
+    : execution.unknown === undefined
       ? records.recordEvidence?.(parent)
       : records.recordEvidenceWithUnknown?.(parent, execution.unknown);
   if (view === undefined)

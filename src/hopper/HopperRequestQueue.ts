@@ -19,6 +19,7 @@ import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProviderRequestCallerState } from "../domain/providerOperationHealth.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { err, type Result } from "../domain/result.js";
 
 export type HopperRequestFailure =
@@ -92,7 +93,7 @@ export class HopperRequestQueue {
     params: JsonValue,
     options: HopperRequestQueueOptions,
   ): Promise<HopperRequestResult> {
-    if (options.signal?.aborted === true)
+    if (isAborted(options.signal))
       return Promise.resolve(err(hopperCancelledBySignal(options.signal)));
     const timeoutMs = options.timeoutMs;
     if (
@@ -249,7 +250,7 @@ export class HopperRequestQueue {
     const entry = this.#queue.shift();
     if (entry === undefined) return;
     if (this.#expireIfElapsed(entry)) return;
-    if (entry.signal?.aborted === true) {
+    if (isAborted(entry.signal)) {
       this.#abandon(entry, { kind: "cancelled" });
       return;
     }

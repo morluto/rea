@@ -35,7 +35,6 @@ import {
   type UefiInspectResult,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 
-/** Compiled worker lane; the unit tests without dist skip real decodes. */
 const distUefiLzmaWorker = fileURLToPath(
   new URL("../../dist/uefi/UefiLzmaWorker.js", import.meta.url),
 );
@@ -97,7 +96,6 @@ const writeTestImage = async (options?: {
   return { imagePath, directory };
 };
 
-/** Schema-validated admission, identical to the shared provider execution. */
 const inspectRequest = (path: string) =>
   uefiRequestSchema.parse({
     operation: "inspect_uefi_firmware",
@@ -195,7 +193,6 @@ it("retains the unsupported guided observation with either carrier publication p
           detail: expect.stringMatching(/^max_output_files 1 prevented/u),
         }),
       ]);
-      // One limitation names the control that stopped publication.
       expect(execution.limitations?.[0]).toBe(
         `The output budget kept 2 payload(s) (${String(GUIDED_BODY.length + RAW_BODY.length)} bytes) from publication: max_output_files 1 (maximum 10000) stopped 2. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
       );
@@ -494,7 +491,6 @@ it("extracts embedded raw-file volume files and targets the nested volume by off
     payload: buildSection(0x10, Buffer.from("HOLE-NESTED-PAYLOAD", "utf8")),
   });
   const holeFv = buildFv({ files: [holeInner] });
-  // Raw file body = full FV (zero vector first): the AMI ROM-hole pattern.
   const hole = buildFfsFile({
     guid: "27111111-2222-3333-4444-555555555555",
     typeCode: 0x01,
@@ -666,7 +662,6 @@ it("rolls back staged files if the receipts cannot form a valid extraction resul
     });
   try {
     const result = await provider.execute(extractRequest(imagePath, output));
-    // The invalid receipt fails result validation, not cleanup.
     expect(result).toMatchObject({
       ok: false,
       error: {
@@ -675,7 +670,6 @@ it("rolls back staged files if the receipts cannot form a valid extraction resul
         diagnostics: { path: output },
       },
     });
-    // The retained schema failure names the invalid receipt field.
     if (result.ok) return;
     expect(result.error.cause).toMatchObject({
       issues: [expect.objectContaining({ path: ["files", 0, "sha256"] })],
@@ -888,7 +882,6 @@ it.skipIf(!lzmaWorkerAvailable)(
           }),
         ),
       ).value.result as UefiExtractResult;
-      // Validated scan summary is reused across inspect -> extract without spawning another worker.
       expect(lzmaRootsCreated).toBe(1);
       expect(
         extracted.files
@@ -1002,7 +995,6 @@ it("preserves caller cancellation and cleans up the runtime root when worker sta
       expect(result.error._tag).toBe("AnalysisCancelledError");
       expect(result.error.cleanupIncomplete).toBe(false);
       expect(result.error.secondaryFailures).toEqual([]);
-      // The caller's reason stays in the cancellation's cause chain.
       const causes: unknown[] = [];
       for (
         let cause: unknown = result.error.cause;
@@ -1786,7 +1778,7 @@ it.each(["standalone", "pad-file"] as const)(
       typeCode: 1,
       payload: Buffer.alloc(104),
     }).subarray(0, 24);
-    invalid[23] = 0x1f; // Effective HEADER_INVALID with erase polarity one.
+    invalid[23] = 0x1f;
     const sibling = buildFfsFile({
       guid: GUID_RAW,
       typeCode: 1,
@@ -2211,7 +2203,7 @@ it.skipIf(!lzmaWorkerAvailable)(
           }),
         ),
       ).value.result as UefiExtractResult;
-      const carrierStart = 120; // 72-byte FV, 24-byte FFS and 24-byte guided headers.
+      const carrierStart = 120;
       expect(result.coverage).toBe("partial");
       expect(result.derivations).toMatchObject([
         {
@@ -2290,14 +2282,14 @@ it.each([
     const incomplete = Buffer.alloc(32, 0xff);
     incomplete[19] = 1;
     incomplete.fill(0, 20, 23);
-    incomplete[23] = 0x1f; // Header invalid. Its ExtendedSize cannot establish an extent.
+    incomplete[23] = 0x1f;
     incomplete.writeBigUInt64LE(size, 24);
     const pending = buildFfsFile({
       guid: GUID_DRIVER,
       typeCode: 1,
       payload: Buffer.from([0x31]),
     });
-    pending[23] = 0x3c; // Header valid, data validity not set.
+    pending[23] = 0x3c;
     const intact = buildFfsFile({
       guid: GUID_RAW,
       typeCode: 1,

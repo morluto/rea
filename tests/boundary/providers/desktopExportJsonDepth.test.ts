@@ -148,8 +148,6 @@ print(json.dumps({"entry": entry, "peak": peak, "recursion_unchanged": sys.getre
     error: "nested deeper than the 500 levels a JSON view keeps",
   });
   expect(output.recursion_unchanged).toBe(true);
-  // Python heap only, excluding source construction and interpreter/OS memory.
-  // A value retained only to refuse it must not allocate every input container.
   expect(output.peak).toBeLessThan(1024 * 1024);
 });
 

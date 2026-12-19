@@ -149,7 +149,6 @@ describe("HopperClient startup/close coordination characterization", () => {
       expect(client.isReady()).toBe(false);
       await expectRemoved(launcher.sessions[0]?.directory);
 
-      // Next start initiates attempt #2 because cleanup was clean.
       const third = await client.start();
       expect(third).toMatchObject({
         ok: false,
@@ -325,10 +324,8 @@ describe("HopperClient startup/close coordination characterization", () => {
         throw new Error("Expected retained Hopper cleanup failure");
       expect(retryResult.error).toBe(firstResult.error);
       expect(launcher.launchCalls).toBe(1);
-      // Hopper clears #startupAttempt on failure so health reports failure, not busy.
       expect(client.operationHealth().state).not.toBe("busy");
 
-      // A later start still observes the retained failure via #startupFailureResult.
       const blocked = await client.start();
       if (blocked.ok) throw new Error("Expected replacement startup to block");
       expect(blocked.error).toBe(firstResult.error);
@@ -388,7 +385,6 @@ describe("HopperClient startup/close coordination characterization", () => {
     launcher.allowCleanup = false;
     const client = createClient({ launcher, startupTimeoutMs: 100 });
 
-    // Trigger a failed startup that retains owned process + runtime root.
     const initial = await client.start();
     expect(initial).toMatchObject({
       ok: false,
@@ -422,7 +418,6 @@ describe("HopperClient startup/close coordination characterization", () => {
       if (closedResult.ok || startResult.ok)
         throw new Error("Expected failed close and blocked start");
       expect(closedResult.error).toBeInstanceOf(ProviderCleanupError);
-      // Hopper returns the close result itself, unlike Ghidra's wrapper error.
       expect(startResult).toBe(closedResult);
       expect(startResult.error).toBe(closedResult.error);
       expect(launcher.launchCalls).toBe(1);
@@ -434,7 +429,6 @@ describe("HopperClient startup/close coordination characterization", () => {
       if (!initial.ok) expect(initial.error.cleanupIncomplete).toBe(false);
       await expectRemoved(sessionDir);
 
-      // Next start launches fresh attempt #2.
       launcher.beforeLaunch = async () => "fail-clean";
       const next = await client.start();
       expect(next).toMatchObject({
@@ -455,7 +449,6 @@ describe("HopperClient startup/close coordination characterization", () => {
       const launchGate = phaseGate();
       const launcher = new ControlledHopperLauncher();
       launcher.beforeLaunch = async () => {
-        // Deliberately ignore signal so the launch resolves AFTER interruption.
         await launchGate.hold();
         return "proceed";
       };

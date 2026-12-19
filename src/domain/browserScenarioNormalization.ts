@@ -47,29 +47,28 @@ export const normalizeScenarioValue = (
   rules: readonly BrowserScenarioNormalizationRule[],
 ): unknown => {
   if (artifact === "screenshot") return value;
-  if (typeof value === "string")
-    return rules
-      .filter(({ artifacts }) => artifacts.includes(artifact))
-      .reduce(
+  const applicable = rules.filter(({ artifacts }) =>
+    artifacts.includes(artifact),
+  );
+  const normalize = (value: unknown): unknown => {
+    if (typeof value === "string")
+      return applicable.reduce(
         (normalized, rule) =>
           normalized.split(rule.match).join(rule.replacement),
         value,
       );
-  if (Array.isArray(value)) {
-    const normalized = value.map((item) =>
-      normalizeScenarioValue(item, artifact, rules),
+    if (Array.isArray(value)) {
+      const normalized = value.map(normalize);
+      return artifact === "storage"
+        ? normalized.sort(compareStorageEntries)
+        : normalized;
+    }
+    if (typeof value !== "object" || value === null) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, normalize(item)]),
     );
-    return artifact === "storage"
-      ? normalized.sort(compareStorageEntries)
-      : normalized;
-  }
-  if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      normalizeScenarioValue(item, artifact, rules),
-    ]),
-  );
+  };
+  return normalize(value);
 };
 
 const compareStorageEntries = (left: unknown, right: unknown): number => {

@@ -19,11 +19,6 @@ interface ClientConfigPathFileSystem {
 
 const systemFileSystem: ClientConfigPathFileSystem = { lstat, realpath };
 
-/**
- * Windows has no process.getuid, so ownership there comes from the bundled
- * native authority (#19466). An unavailable authority or a failed native
- * lookup stays unverified (undefined); callers refuse, never admit.
- */
 const systemWindowsOwnerChecker = (path: string): boolean | undefined => {
   const loaded = systemWindowsNativeAuthority();
   if (!loaded.available) return undefined;
@@ -43,13 +38,6 @@ const systemWindowsOwnerChecker = (path: string): boolean | undefined => {
   }
 };
 
-/**
- * Resolve one stable transaction path for a configuration file.
- * An existing user-owned config symlink resolves to its target file.
- * Parent-directory aliases resolve for regular and missing files, so a
- * directory symlink and its real directory share one queue key. Missing
- * paths stay eligible for first-run creation.
- */
 export const resolveClientConfigTransactionPath = async (
   requestedPath: string,
   fileSystem: ClientConfigPathFileSystem = systemFileSystem,
@@ -80,8 +68,6 @@ const resolveOwnedConfigSymlink = async (
 ): Promise<string | undefined> => {
   if (fileSystem.realpath === undefined) return undefined;
 
-  // Windows has no process.getuid. Its owner check is a native fallback that
-  // asks the bundled windows authority; POSIX keeps the UID comparison.
   const currentUid =
     typeof process.getuid === "function" ? process.getuid() : undefined;
   const ownedByCurrentUser = (path: string, uid: number | undefined): boolean =>
@@ -102,16 +88,11 @@ const resolveOwnedConfigSymlink = async (
       ? canonicalPath
       : undefined;
   } catch (cause: unknown) {
-    // best-effort cleanup: unreadable or vanishing config paths mean no registration.
     void cause;
     return undefined;
   }
 };
 
-/**
- * Resolve parent-directory aliases, including when the file or an intermediate
- * directory is absent. A realpath failure keeps the requested spelling.
- */
 const canonicalRegularConfigPath = async (
   requestedPath: string,
   fileSystem: ClientConfigPathFileSystem,
@@ -124,15 +105,12 @@ const canonicalRegularConfigPath = async (
   while (true) {
     try {
       const canonical = join(await fileSystem.realpath(ancestor), ...missing);
-      // Reconstructing missing children must retain the caller's directory
-      // requirement; otherwise a missing `config.json/` becomes a writable file.
       return directoryRequired && !canonical.endsWith("/")
         ? `${canonical}/`
         : canonical;
     } catch (cause: unknown) {
       if (!isMissingPathError(cause) || dirname(ancestor) === ancestor)
         return requestedPath;
-      // An absent directory before '..' cannot establish the selected parent.
       if (basename(ancestor) === "..") return undefined;
       missing.unshift(basename(ancestor));
       ancestor = dirname(ancestor);
@@ -140,6 +118,5 @@ const canonicalRegularConfigPath = async (
   }
 };
 
-/** Only ENOENT means a missing entry can qualify for first-run configuration. */
 export const isEnoentError = (cause: unknown): boolean =>
   systemCodeFromError(cause) === "ENOENT";

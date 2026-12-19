@@ -235,7 +235,7 @@ describe("MachOSliceArtifactReader hidden architectures", () => {
     const root = await createTestTempDirectory("rea-hidden-arm64-mismatch-");
     const binary = join(root, "fat");
     const { bytes, runner } = hiddenArm64Fixture();
-    bytes.writeUInt32LE(7, 8196); // Hidden FAT row claims ARM64; thin header says x86.
+    bytes.writeUInt32LE(7, 8196);
     await writeFile(binary, bytes);
     const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
@@ -376,7 +376,6 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
     };
     if (result.bytesRead === 0) {
       if (eofCount++ === 0) await eof.hold();
-      // After the real read returns, let the stream publish its coverage.
       else setImmediate(() => returnedEof.arrive());
     }
     return result;
@@ -415,7 +414,6 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
 
 describe("universal slices outside the structural index", () => {
   const PPC = { type: 18, subtype: 0 } as const;
-  /** A minimal big-endian 32-bit Mach-O header, as a PowerPC slice stores it. */
   const bigEndianImage = (): Uint8Array => {
     const bytes = Buffer.alloc(32);
     bytes.writeUInt32BE(0xfeed_face, 0);
@@ -423,7 +421,6 @@ describe("universal slices outside the structural index", () => {
     bytes.writeUInt32BE(1, 12);
     return bytes;
   };
-  /** An arm64 image whose load commands claim more bytes than the slice holds. */
   const malformedImage = (): Uint8Array => {
     const bytes = machoImage({ cpu: CPU.arm64 });
     new DataView(bytes.buffer).setUint32(20, 4096, true);

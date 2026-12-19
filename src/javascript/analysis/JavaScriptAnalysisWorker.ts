@@ -119,13 +119,7 @@ const OPERATION = "analyze_javascript_application";
 const PROVIDER = "javascript-static-analysis";
 const MIB = 1024 * 1024;
 const STATIC_CHECKPOINT_RETENTION_EXPANSION = 6;
-/**
- * Share of the parent's free heap that static checkpoints may fill once the
- * result budget is used. Unlike the live heap, the charges also cover application
- * relationships that are reserved but not yet materialized.
- */
 const STATIC_CAPACITY_SHARE = 0.75;
-/** The worker runs on this executable; Bun accepts but ignores V8 heap flags. */
 const WORKER_HEAP_FLAGS_ENFORCED =
   javaScriptRuntime(process.versions).id === "node";
 
@@ -144,17 +138,9 @@ type WorkerPrimaryFailure =
       readonly code: number | null;
       readonly signal: NodeJS.Signals | null;
       readonly heapExhaustion: boolean;
-      /** The runtime's own report, kept once the supervisor observed it. */
       readonly exhaustion?: RuntimeExhaustion;
     };
 
-/** One sequential owned worker, retained between source files and closed after analysis. */
-/**
- * Preload discovery skips a source whose member-mutation allowance the worker
- * refused and reported; the normal pass recomputes and reports it. That
- * refusal leaves the process healthy, so it does not block reuse and the
- * static checkpoints discovery retained survive.
- */
 export const isRecoverableJavaScriptWorkerFailure = (
   purpose: "analysis" | "preload-discovery" | "structure-only",
   result: Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>,
@@ -190,16 +176,10 @@ export class JavaScriptAnalysisWorker {
   #parentCapacityExhaustion: Readonly<Record<string, number>> | undefined;
   #sourcesRemaining: number | undefined;
   #deadline: ProviderStartupDeadline | undefined;
-  /**
-   * Estimated retained result bytes against the result budget. Static
-   * checkpoints may over-commit it up to the static capacity; the worker
-   * reports that exhaustion itself rather than refusing the checkpoint.
-   */
   #retained = new Budget(0);
   #staticCapacityBytes = 0;
   #lastTransferMetrics: JavaScriptSourceTransferMetrics | undefined;
   #lastGraphCharge = 0;
-  /** Null when the runtime enforces the V8 heap flags instead. */
   readonly #processMemoryLimitBytes: number | null;
   readonly #onStdout = (chunk: Buffer | string): void => {
     if (this.#deadline?.interruption !== undefined) return;
@@ -255,8 +235,6 @@ export class JavaScriptAnalysisWorker {
       supervisorOptions: {
         captureStdout: false,
         maxDiagnosticBytes: 256 * 1024,
-        // V8's heap report is observed as output streams, so a retention
-        // budget or a stack trace that overflowed it cannot hide it.
         runtime: "v8",
         onDiagnostic: (event) => this.#observeProcessDiagnostic(event),
         onMemoryLimit: () => this.#observeMemoryLimit(),
@@ -328,7 +306,6 @@ export class JavaScriptAnalysisWorker {
     return true;
   }
 
-  /** Refund parent result-budget bytes discarded when fitting into application graph ceilings. */
   settleGraphRetention(
     retainedProjection: JavaScriptSemanticFileProjection | null,
   ): void {
@@ -358,7 +335,6 @@ export class JavaScriptAnalysisWorker {
     if (refund > 0) this.#retained.refund(refund);
   }
 
-  /** Keep the limit and usage in one V8 observation for every admission path. */
   #remainingJsonDecodeBytes(): number {
     return Math.max(
       0,
@@ -371,14 +347,6 @@ export class JavaScriptAnalysisWorker {
     return heap_size_limit - used_heap_size;
   }
 
-  /**
-   * Reserve host-side control, schema/Evidence work, and a maximum record's
-   * transient copies. Everything retained is charged against what is left.
-   *
-   * Semantic and application results stop at half of it. Static checkpoints
-   * may go on to a larger share while the live heap has room for them, so a
-   * charge for earlier results cannot cost a later source its static facts.
-   */
   #refreshResultBudget(): void {
     const capacity = Math.max(
       0,
@@ -393,7 +361,6 @@ export class JavaScriptAnalysisWorker {
     return this.#lastTransferMetrics;
   }
 
-  /** Analyze inert source; hard worker failure does not terminate this process. */
   async analyze(
     file: JavaScriptArtifactFile,
     capacity: JavaScriptSemanticProjectionCapacity,
@@ -429,7 +396,6 @@ export class JavaScriptAnalysisWorker {
         throw new TypeError(
           "JavaScript analysis worker requires included JavaScript text",
         );
-      // Host ownership preparation is outside the parser execution deadline.
       await this.#inspectionResources.run(async () => {
         try {
           await prepareProcessOwnershipInspection(signal);
@@ -507,9 +473,6 @@ export class JavaScriptAnalysisWorker {
       );
       for (;;) {
         const response = await this.#next(deadline, file.path);
-        // A ready frame is outside this job. A frame for another job is not
-        // this request's result; keep waiting so a later caller abort is
-        // still cancellation.
         if (response.kind === "ready")
           throw new AnalysisOutputError(
             OPERATION,
@@ -598,8 +561,6 @@ export class JavaScriptAnalysisWorker {
           break;
         }
         const descriptor = response.descriptor;
-        // JSON bytes alone omit object/array overhead and the later graph/Evidence
-        // sealing/serialization copies. Reserve a conservative expansion budget.
         const moduleEstimate = javaScriptTransferRetentionBytes(
           descriptor.module_bytes,
           descriptor.module_records,
@@ -693,8 +654,6 @@ export class JavaScriptAnalysisWorker {
             });
         break;
       }
-      // An allocation failure may surface as a protocol failure or be caught
-      // inside the worker; any reached limit makes this file's result partial.
       this.#observeMemoryLimit();
       if (this.#primaryFailure?.kind === "memory")
         throw this.#projectPrimaryFailure(file.path);
@@ -711,12 +670,10 @@ export class JavaScriptAnalysisWorker {
         deadline?.interruption === "timeout" &&
         !(error instanceof AnalysisTimeoutError)
       )
-        // The primary failure already carries the captured output.
         error.retainSecondaryFailure(
           this.#timeoutError(deadline.signal.reason, false),
         );
       this.#lastFailure = error;
-      // Complete checkpoints remain readable after a child crash or cancellation.
       const cleanup = await this.#stop(error);
       if (
         cleanup === undefined &&
@@ -739,8 +696,6 @@ export class JavaScriptAnalysisWorker {
       this.#lastFailure = undefined;
     else if (!(result.error.error instanceof ProviderCleanupError))
       this.#lastFailure = result.error.error;
-    // Child stop must be verified before temporary files are released. On
-    // cleanup uncertainty, close retains this owner for a later retry.
     const rootPath = this.#runtime.rootPath;
     if (rootPath !== undefined && !this.#runtime.hasPendingCleanup) {
       try {
@@ -784,7 +739,6 @@ export class JavaScriptAnalysisWorker {
     return result;
   }
 
-  /** Admit a cached source result through the same parent heap and result budgets as a worker run. */
   async admitCachedSource(
     file: JavaScriptArtifactFile,
     purpose: "analysis" | "preload-discovery" | "structure-only",
@@ -974,7 +928,6 @@ export class JavaScriptAnalysisWorker {
       : err({ ...outcome.error, ...projectionFields });
   }
 
-  /** Verify process cleanup, then release the private runtime; failed close is retryable. */
   async close(): Promise<void> {
     const [inspection, runtime] = await Promise.allSettled([
       this.#inspectionResources.close(),
@@ -1099,8 +1052,6 @@ export class JavaScriptAnalysisWorker {
         snapshot !== undefined &&
         (snapshot.exitCode !== undefined || snapshot.signal !== undefined)
       ) {
-        // Exit does not complete the protocol: descendants may still hold its pipes
-        // or write a final response. The operation deadline bounds this wait.
         const outcome = await this.#waitForFrameOrOutputClose(
           supervisor,
           deadline,
@@ -1229,26 +1180,17 @@ export class JavaScriptAnalysisWorker {
     sourceIndex: number,
   ): JavaScriptStaticAnalysis {
     const retainedBytes = bytes * STATIC_CHECKPOINT_RETENTION_EXPANSION;
-    // Application relationships are materialized only after all source files
-    // have been examined. Reclaim their pending reservations to keep room for
-    // later static observations, without relaxing the actual retained bound.
     const { heap_size_limit, used_heap_size } = getHeapStatistics();
     const liveAvailable =
       heap_size_limit -
       used_heap_size -
       24 * JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES;
-    // Past the result budget, the live heap must also keep room for another
-    // copy of what it holds, which final graph and Evidence work needs. The
-    // limit read here counts young-generation capacity that retained objects
-    // cannot use, so being merely below it does not protect the parent.
     const staticCeiling =
       retainedBytes + used_heap_size <= liveAvailable
         ? this.#staticCapacityBytes
         : this.#retained.maximum;
     const needed = retainedBytes - (staticCeiling - this.#retained.used);
     if (needed > 0 && retainedBytes <= liveAvailable) {
-      // Plan all revocations first so an insufficient set leaves the earlier
-      // relationships intact rather than sacrificing them for a failed read.
       let start = this.#staticProjectionReservations.length;
       let reclaimable = 0;
       while (start > 0 && reclaimable < needed) {
@@ -1275,8 +1217,6 @@ export class JavaScriptAnalysisWorker {
         }
       }
     }
-    // Use the same live-heap observation for the reclamation decision and
-    // admission so a second read cannot reject after revocations commit.
     const remaining = Math.max(
       0,
       Math.min(staticCeiling - this.#retained.used, liveAvailable),
@@ -1352,8 +1292,7 @@ export class JavaScriptAnalysisWorker {
               ? {}
               : { worker_heap_limit_bytes: this.#heapLimitBytes }),
           }
-        : // Bun enforces no worker heap limit; report it as unavailable.
-          { worker_heap_limit_bytes: null }),
+        : { worker_heap_limit_bytes: null }),
       ...(this.#processMemoryLimitBytes === null
         ? {}
         : {
@@ -1382,12 +1321,6 @@ export class JavaScriptAnalysisWorker {
     );
   }
   #remainingResultBudget(): number {
-    // One sequential worker produces one next checkpoint at a time. Reserve
-    // its maximum protocol size at the same retained expansion used on receipt;
-    // earlier checkpoints are already charged to the retained budget.
-    // Reserving every unexamined source's maximum would reject useful results
-    // merely because many small files remain. Actual retained growth and live
-    // heap capacity are checked again for every checkpoint and transfer.
     const checkpointReserve =
       DEFAULTS.checkpointBytes * STATIC_CHECKPOINT_RETENTION_EXPANSION;
     const staticReserve =
@@ -1578,10 +1511,6 @@ export class JavaScriptAnalysisWorker {
           capturedOutput: this.#captured(),
         });
   }
-  /**
-   * The per-source deadline failure, with the setting that raises it and its
-   * effective value. Every path that reports this deadline uses it.
-   */
   #timeoutError(
     cause: unknown,
     withCapturedOutput = true,
@@ -1703,8 +1632,6 @@ export class JavaScriptAnalysisWorker {
                 remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
               }
             : undefined);
-      // The member-mutation allowance names its own setting; worker heap
-      // and other remediation do not admit the same source.
       if (reportsJavaScriptMemberMutationRefusal(reported))
         return javaScriptMemberMutationRefusal(
           OPERATION,
@@ -1782,8 +1709,6 @@ export class JavaScriptAnalysisWorker {
       (deadline === undefined || this.#phase === "startup")
     )
       return cause;
-    // Protocol waits retain the owned deadline; inspection/launch failures were
-    // already normalized at their producing boundary above.
     if (
       this.#phase !== "checkpoint-read" &&
       deadline?.interruption !== undefined
@@ -1796,8 +1721,6 @@ export class JavaScriptAnalysisWorker {
         `Owned JavaScript worker request stream failed during ${this.#phase}`,
         { cause: inputFailure, capturedOutput: this.#captured() },
       );
-    // A reached process limit explains the worker's exit, broken pipe or
-    // truncated frame better than the symptom it produced.
     if (
       this.#memoryLimitReached() &&
       !(cause instanceof AnalysisResourceConstraintError)

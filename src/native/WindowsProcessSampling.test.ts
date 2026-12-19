@@ -448,7 +448,6 @@ describe("Windows read-only process sampling", () => {
           return {
             ok: true,
             result: makeSnapshot({
-              // Lower memory on module-only probe must NOT replace the 180 MiB peak sample.
               memory: {
                 private_usage_bytes: 30_000_000,
                 working_set_bytes: 35_000_000,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -6,7 +6,8 @@ import {
   diffStateViews,
   sqliteRowKey,
 } from "./stateChanges.js";
-import { keyfileView } from "./stateFormats.js";
+import { keyfileView, xmlView } from "./stateFormats.js";
+import * as memberPairing from "./memberPairing.js";
 import { locatePointer, resolvePointer } from "./viewPointer.js";
 
 const xmlArchive = (
@@ -697,5 +698,83 @@ describe("diffStateViews zip archives", () => {
     expect(diffStateViews("zip", listing(read), listing(read)).complete).toBe(
       true,
     );
+  });
+});
+
+describe("diffStateViews member pairing reuse", () => {
+  const view = (text: string): JsonValue => {
+    const parsed = xmlView(text);
+    if (parsed === undefined) throw new Error(`not XML: ${text}`);
+    return parsed;
+  };
+
+  it("pairs each sibling list once for both directions of a named XML comparison", () => {
+    const unchanged = '<Cell id="d" text="same"/><Cell id="e" text="same"/>';
+    const before = view(
+      `<Sheet><Cells><Cell id="a" text="one"/><Cell id="b" text="two"/>${unchanged}</Cells></Sheet>`,
+    );
+    const after = view(
+      `<Sheet><Cells><Cell id="a" text="changed"/><Cell id="c" text="new"/>${unchanged}</Cells></Sheet>`,
+    );
+    const spy = vi.spyOn(memberPairing, "pairMembers");
+    try {
+      const difference = diffNamedMembers(before, after, "xml");
+      const calls = spy.mock.calls;
+      expect(calls.length).toBeGreaterThan(0);
+      for (const [index, [newer, older]] of calls.entries())
+        expect(
+          calls.findIndex(
+            ([candidateNewer, candidateOlder]) =>
+              candidateNewer === newer && candidateOlder === older,
+          ),
+        ).toBe(index);
+      expect(difference.changed).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=a]/attributes/text",
+      );
+      expect(difference.added).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=c]",
+      );
+      expect(difference.removed).toContain(
+        "/root/children/[name=Cells]/children/[name=Cell][@id=b]",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("pairs a renamed layer's children once across its old and new selectors", () => {
+    const stack = (top: string) =>
+      view(
+        `<image w="800" h="600"><stack>${[
+          [top, "576", "true"],
+          ["Sky", "0", "false"],
+          ["Background", "0", "false"],
+        ]
+          .map(
+            ([name, x, selected], index) =>
+              `<layer composite-op="svg:src-over" name="${name}" opacity="1.0" selected="${selected}" src="data/layer-0${index}.png" visibility="visible" x="${x}" y="0">${index === 0 ? '<meta value="x"/>' : ""}</layer>`,
+          )
+          .join("")}</stack></image>`,
+      );
+    const before = stack("Untitled");
+    const after = stack("Sun");
+    const childList = "/root/children/0/children/0/children";
+    const olderChildren = resolvePointer(before, childList, "xml");
+    const newerChildren = resolvePointer(after, childList, "xml");
+    const spy = vi.spyOn(memberPairing, "pairMembers");
+    try {
+      const difference = diffNamedMembers(before, after, "xml");
+      expect(difference.changed).toEqual([
+        "/root/children/[name=stack]/children/[name=layer][@name=Sun]/attributes/name",
+      ]);
+      expect(
+        spy.mock.calls.filter(
+          ([newer, older]) =>
+            newer === newerChildren && older === olderChildren,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

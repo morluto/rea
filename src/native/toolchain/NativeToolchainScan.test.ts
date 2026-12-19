@@ -92,8 +92,6 @@ it("matches an exact marker on a final run that reaches the end of the image", a
 });
 
 it("does not match an exact marker on a run cut by the scan budget", async () => {
-  // GHCRTSX is a near miss; examining only its first 7 bytes must not
-  // report GHCRTS, while a full scan reports hs_init only.
   const bytes = Buffer.from("\0GHCRTSX\0hs_init\0", "latin1");
   const source = bufferByteSource(bytes, 0);
   const empty = container([]);

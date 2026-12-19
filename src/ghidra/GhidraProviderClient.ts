@@ -136,6 +136,7 @@ import {
   unverifiedGhidraBuildLimitation,
 } from "./GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
 import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
@@ -162,6 +163,7 @@ import {
 } from "./GhidraMachoEntryHint.js";
 import {
   machoEncryptionUnknownLimitation,
+  machoProgramKeepsDeclaredAddresses,
   machoTargetEncryptionLimitations,
   machoTargetSliceOffset,
   type MachoProgramInput,
@@ -351,6 +353,7 @@ export const createGhidraProviderClient = (input: {
   readonly admission: GhidraClientAdmission;
   readonly context?: AnalysisClientContext;
   readonly installation: GhidraInstallationInspection;
+  readonly launchPreparation?: GhidraLaunchPreparation;
   readonly signal: AbortSignal;
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
@@ -687,7 +690,9 @@ export const createGhidraProviderClient = (input: {
     target.architecture === "arm" &&
     target.format === "elf"
       ? [
-          "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+          pinnedLanguage === undefined
+            ? "The ELF float ABI declaration does not verify Ghidra's modeled calling convention."
+            : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
         ]
       : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
@@ -785,6 +790,9 @@ export const createGhidraProviderClient = (input: {
       ...(installation.javaVmName === undefined
         ? {}
         : { javaVmName: installation.javaVmName }),
+      ...(input.launchPreparation === undefined
+        ? {}
+        : { launchPreparation: input.launchPreparation }),
       bridgeScriptPath: fileURLToPath(
         new URL(
           `../../bridge/ghidra/${GHIDRA_BRIDGE_SOURCES.bridge}`,
@@ -912,6 +920,10 @@ export const createGhidraProviderClient = (input: {
       : target.format === "mach-o"
         ? { kind: "rea-thin-image" }
         : { kind: "rea-universal-container", engine: "Ghidra" };
+  const keepsDeclaredAddresses = machoProgramKeepsDeclaredAddresses(
+    target,
+    machoProgram,
+  );
   const machoMainEntryHint = async (
     failure: GhidraSessionError,
     request: Readonly<Record<string, JsonValue>>,
@@ -921,8 +933,7 @@ export const createGhidraProviderClient = (input: {
     readonly cleanupFailure?: AnalysisError;
   }> => {
     if (
-      target.format !== "mach-o" ||
-      machoProgram.kind !== "rea-thin-image" ||
+      !keepsDeclaredAddresses ||
       failure.kind !== "remote" ||
       failure.remoteCode !== "procedure_not_found" ||
       !isGhidraMainSelector(request.procedure) ||
@@ -1211,6 +1222,9 @@ export const createGhidraProviderClient = (input: {
   ) => {
     return createAnalysisExecution(normalized, committedProfile.provider, {
       ...observation,
+      ...(keepsDeclaredAddresses
+        ? { imageDeclaredAddresses: true as const }
+        : {}),
       ...(operation === "analyze_function"
         ? {
             requiresSourceEvidence: true as const,

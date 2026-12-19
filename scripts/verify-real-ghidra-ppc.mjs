@@ -34,7 +34,6 @@ import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
 import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
-// Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-ppc.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -44,7 +43,6 @@ if (!["linux", "darwin"].includes(process.platform))
 const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("ppc");
 const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
   "rea-ppc-proof-",
@@ -83,9 +81,6 @@ try {
       });
       assert.equal(target.architecture, "powerpc");
       assert.equal(target.sha256, fixture.sha256);
-      // ELF load-image verification is not the DOS comparison lane. Its retained
-      // observations still expose the actual Ghidra language and loaded bytes;
-      // the plain loader would have chosen e500 for this header.
       const image = await call("inspect_native_load_image");
       assertPowerPcLoadedImage(image.observations, fixture.sha256);
       const names = await call("list_names");
@@ -200,7 +195,6 @@ try {
         );
       await assertReplay(call, fixture.path, snapshotPath, procedures);
 
-      // Same public operation through CLI, not a private injected provider.
       const cli = await commands.exec(
         process.execPath,
         [

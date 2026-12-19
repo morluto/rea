@@ -1,6 +1,10 @@
+import {
+  isAborted,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 export const KUNA_EXPORT_READY = Symbol("kuna-export-ready");
@@ -44,7 +48,7 @@ export class KunaSingleFunctionCache {
     signal: AbortSignal | undefined,
     start: (runSignal: AbortSignal) => Promise<KunaSingleFunctionOutcome>,
   ): Promise<KunaSingleFunctionOutcome> {
-    if (signal?.aborted)
+    if (isAborted(signal))
       return Promise.resolve(err(cancelledBy(operation, signal)));
     const kept = this.#texts.get(address);
     if (kept !== undefined) {

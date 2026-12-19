@@ -58,8 +58,6 @@ const PASSIVE_MODE_VIEWPORT_RULE =
   "Passive mode inherits the page viewport; pass url to use owned mode";
 const MODE_SELECTION_RULE =
   "Passive mode requires cdp_endpoint and target_id, or pass url for owned mode";
-// The compact advertisement drops root refinement detail, so each refusal
-// and URL constraint is also stated in the tool's advertised guidance.
 const CAPTURE_WEB_SCREENSHOT_INPUT_RULES = [
   BROWSER_PAGE_URL_ABSOLUTE_RULE,
   BROWSER_PAGE_URL_CREDENTIALS_RULE,
@@ -73,7 +71,6 @@ const CAPTURE_WEB_SCREENSHOT_INPUT_RULES = [
   .map((rule) => `${rule}.`)
   .join(" ");
 
-/** Input for one visible-viewport screenshot, passive or REA-owned. */
 export const captureWebScreenshotInputSchema = z
   .strictObject({
     cdp_endpoint: browserObservationEndpointSchema.optional(),
@@ -184,7 +181,6 @@ export const webScreenshotSchema = z.object({
       bytes: z.int().min(0).nullable(),
     })
     .optional(),
-  /** Recorded browser ownership when REA launched the browser for this capture. */
   lifecycle: z
     .strictObject({
       mode: z.literal("owned"),

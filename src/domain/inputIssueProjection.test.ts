@@ -574,7 +574,6 @@ describe("discriminated union input issue projection", () => {
       message:
         "Provide only one of these argument sets: before and after, or left and right and rules.",
     };
-    // Key order must not select which alternative's arguments are refused.
     expect(
       project({ before: "a", after: "b", left: "c", right: "d", rules: "e" }),
     ).toEqual([conflict]);

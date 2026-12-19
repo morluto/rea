@@ -281,8 +281,6 @@ describe("native export text capacity", () => {
         const bytes = elfExportImage({
           symbols: [],
           versionDefinitions: Array<string>(count).fill("v".repeat(60_000)),
-          // Definitions replace requirements at the same indices; released
-          // names must not remain charged against the live map's allowance.
           ...(count === 279
             ? {
                 versionRequirements: Array.from(

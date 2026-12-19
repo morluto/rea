@@ -232,7 +232,6 @@ const completeCapture = async (
   }
 };
 
-/** Launch a disposable Chromium, load one HTTP(S) URL, capture its viewport, and tear it down. */
 export const captureOwnedPlaywrightScreenshot = async (
   input: CaptureWebScreenshotInput,
   environment: Readonly<Record<string, string | undefined>>,

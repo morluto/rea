@@ -1,12 +1,7 @@
 import { countedFindings, readBaseline } from "./counted-findings.mjs";
 
-/**
- * Files that predate the rule, with their count of untyped constructions. A
- * count may only shrink: the rule reports a file above or below its entry.
- */
 const baseline = readBaseline("./typed-resource-refusal-baseline.json");
 
-/** Option keys that type a resource constraint's recovery. */
 const TYPED_KEYS = new Set([
   "fixedAllowance",
   "limit",
@@ -21,10 +16,6 @@ const keyName = (property) =>
       ? String(property.key.value)
       : undefined;
 
-/**
- * Options typed elsewhere (a helper call, a variable or a spread) are trusted;
- * the rule flags only constructions that visibly name no recovery.
- */
 const isTyped = (options) => {
   if (options === undefined) return false;
   if (options.type !== "ObjectExpression") return true;

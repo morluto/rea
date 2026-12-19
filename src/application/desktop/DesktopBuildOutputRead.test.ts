@@ -204,3 +204,65 @@ describe("endedCapture", () => {
     }
   });
 });
+
+const retainedStderrLines = Array.from(
+  { length: 8 },
+  (_, i) => `line-${i + 1}`,
+).join("\n");
+const tailCases = [
+  ["eight lines", retainedStderrLines, retainedStderrLines],
+  ["nine lines", `older\n${retainedStderrLines}`, `…\n${retainedStderrLines}`],
+  ["interior blank", "first\n\nlast", "first\n\nlast"],
+  ["character budget", `x\n${"y".repeat(798)}`, `…\n${"y".repeat(798)}`],
+  ["long last line", "x".repeat(801), `…${"x".repeat(800)}`],
+  ["Unicode tail", "😀".repeat(801), `…${"😀".repeat(800)}`],
+] as const;
+
+it.each(tailCases)(
+  "preserves the stderr tail for %s",
+  async (_name, stderr, tail) => {
+    const base = seedEndCapture();
+    const recorded = {
+      ...base,
+      session: {
+        ...base.session,
+        end_reason: "application_exited" as const,
+        exit: { code: 1, signal: null },
+        stderr,
+      },
+    };
+    const body = Buffer.from(
+      JSON.stringify(
+        createEvidence(unknownTarget("not-observed"), DESKTOP_PROVIDER, {
+          predicateType: "rea.desktop-application-capture",
+          operation: DESKTOP_OPERATION,
+          parameters: {},
+          result: recorded,
+          confidence: "observed",
+          authority: "controlled-replay",
+        }),
+      ),
+    );
+    const computer = {
+      homeFiles: () =>
+        Promise.resolve(new Map([["capture/capture.out", body]])),
+      redacted: (text: string) => text,
+      exec: () => Promise.reject(new Error("unused")),
+    };
+    const failure = await endedCapture(
+      computer,
+      {
+        operation: "desktop_build_capture_start",
+        when: "before checkpoint seed",
+        afterAppExit: "Start the capture again.",
+        folder: "capture",
+      },
+      { exited: 0, output_bytes: body.length },
+      new AbortController().signal,
+    );
+    expect(failure.userMessage?.split("; its stderr ends: ")).toEqual([
+      expect.stringContaining("exited with code 1"),
+      tail,
+    ]);
+  },
+);
