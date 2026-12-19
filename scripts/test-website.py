@@ -3474,6 +3474,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
             "<table><caption>Légende</caption><tr><td>Suivant</td></tr></table></main>",
         )
 
+    def test_braille_labels_and_aria_placeholders_are_translated(self):
+        source = (
+            '<div role="textbox" aria-placeholder="Search guides" aria-describedby="help"></div>'
+            '<button aria-braillelabel="Play" aria-brailleroledescription="Media control"></button>'
+            '<div translate="no" aria-placeholder="Original"></div>'
+            '<template><span aria-braillelabel="Example"></span></template>'
+        )
+        messages = {
+            ("page:guide", "Search guides"): "Rechercher des guides",
+            ("page:guide", "Play"): "Lire",
+            ("page:guide", "Media control"): "Commande multimédia",
+        }
+        units = website_i18n.attribute_units(source, "guide")
+        self.assertEqual({unit[:2] for unit in units}, set(messages))
+        self.assertEqual(
+            website_i18n.render_attributes(source, "guide", messages),
+            source.replace("Search guides", "Rechercher des guides")
+            .replace("Play", "Lire").replace("Media control", "Commande multimédia"),
+        )
+
     def test_spoken_control_text_translates_without_changing_machine_values(self):
         source = ('<div role="slider" aria-valuenow="2" aria-valuetext="Two minutes" '
                   'aria-roledescription="Playback position" aria-labelledby="player"></div>'
