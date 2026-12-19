@@ -809,12 +809,18 @@ def render_prose(source, relative, messages, *, units=None):
     return apply_edits(source, edits)
 
 
-def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolved_site=None):
+def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolved_site=None, resolved_paths=None):
     """Resolve links once, keeping assets shared and reading links in the selected edition."""
     parsed = local_reference(reference)
     if parsed is None:
         return reference
-    target = (source_path.parent / unquote(parsed.path)).resolve()
+    path = source_path.parent / unquote(parsed.path)
+    if resolved_paths is None:
+        target = path.resolve()
+    else:
+        if path not in resolved_paths:
+            resolved_paths[path] = path.resolve()
+        target = resolved_paths[path]
     if resolved_site is None:
         resolved_site = site.resolve()
     if not target.is_relative_to(resolved_site):
@@ -881,6 +887,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
     resolved_site = site.resolve()
+    resolved_paths = {}
     replacements = []
     for node in Document(source, track_attribute_spans=True).nodes:
         if node.in_template:
@@ -903,7 +910,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 content = node.attrs["content"]
                 value = relative_reference(
                     reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
+                    available, code, figures, resolved_site=resolved_site, resolved_paths=resolved_paths,
                 )
                 if value != reference:
                     replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
@@ -926,7 +933,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 if reference is None:
                     continue
                 value = relative_reference(
-                    reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
+                    reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site, resolved_paths=resolved_paths,
                 )
             replacements.append(attribute_edit(node, attribute, value))
         srcset_key = srcset_attribute(node.tag, node.attrs)
@@ -936,7 +943,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             for reference, start, end in srcset_candidates(srcset):
                 value = relative_reference(
                     reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
+                    available, code, figures, resolved_site=resolved_site, resolved_paths=resolved_paths,
                 )
                 if value != reference:
                     edits.append((start, end, value))

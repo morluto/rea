@@ -2072,6 +2072,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
 
+    def test_edition_resolves_repeated_paths_once_without_sharing_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "index.html"
+            target = site / "manual"
+            target.mkdir(parents=True)
+            source = ''.join(f'<a href="manual/?v={i}#s{i}">Read</a>' for i in range(12))
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                output = website_i18n.rewrite_edition_tags(
+                    root, page, source, {"code": "fr"}, available={"manual/index.html"},
+                )
+                self.assertEqual(sum(call.args == (target,) for call in resolve.call_args_list), 1)
+            self.assertEqual(output, source)
+            shared = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"})
+            self.assertEqual(shared, source.replace('href="manual/', 'href="../manual/'))
+
     def test_edition_reuses_the_resolved_root_without_reusing_link_destinations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
