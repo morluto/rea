@@ -108,6 +108,8 @@
 
 - Move keyboard focus to Reset after finishing a calculation in the percentage demo. [#21484](https://github.com/morluto/rea/pull/21484). Thanks @2SinceJuly.
 
+- Keep the current page’s disclosures closed when a fragment opens in a new tab through an inherited target. [#21598](https://github.com/morluto/rea/pull/21598). Thanks @2SinceJuly.
+
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
