@@ -1033,6 +1033,27 @@ class WebsiteLanguageTagChecks(unittest.TestCase):
             ]
         self.assertEqual(errors, [])
 
+    def test_duplicate_search_titles_group_case_variants_of_a_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (
+                ("index.html", "en"),
+                ("sections/index.html", "EN"),
+                ("fr/index.html", "fr"),
+            ):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Shared title</title></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            duplicates = [
+                error for error in VERIFY.check_site(site)[3]
+                if "duplicate search title" in error
+            ]
+        self.assertEqual(duplicates, ["sections/index.html: duplicate search title 'Shared title'"])
+
     def test_mismatched_language_tags_still_report_the_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
