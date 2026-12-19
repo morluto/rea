@@ -100,6 +100,8 @@
 
 ### Fixes
 
+- Restore disassembly and pseudocode from the Binary Ninja Free GUI when the server counts blank lines it omits at page boundaries. Thanks to @coygeek for the [original reproduction](https://github.com/morluto/rea/pull/5794#issuecomment-6755444428).
+
 - Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
 
 - Keep values such as `--json` attached to the CLI option that takes them. [#20510](https://github.com/morluto/rea/pull/20510). Thanks @Anurag-5ingh.
