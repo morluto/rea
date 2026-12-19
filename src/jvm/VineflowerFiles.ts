@@ -15,6 +15,7 @@ import {
   SafeOutputTree,
   ZipArtifactReader,
 } from "../resources/index.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { hasJvmClassHeader } from "../domain/apple/jvmClassFile.js";
 import {
   AnalysisArtifactChangedError,
@@ -69,10 +70,16 @@ export class JvmMetadataBudget {
         "memory",
         "JVM inventory exceeds its heap-derived metadata budget",
         { metadata_bytes: JVM_METADATA_BYTES },
-        {
-          retryable: false,
-          remediationAction: `The JVM metadata allowance is ${String(JVM_METADATA_BYTES)} bytes, derived as 1/32 of the V8 heap at REA startup. Set NODE_OPTIONS=--max-old-space-size=<MiB> to a larger Node.js heap and restart REA to raise it, or select a smaller complete artifact. Worker memory settings do not change this already captured allowance; do not truncate required input bytes.`,
-        },
+        fixedAllowanceOptions(
+          "The JVM inventory metadata budget at REA startup",
+          "bytes",
+          {
+            limit: JVM_METADATA_BYTES,
+            unit: "bytes",
+            narrowing:
+              "The allowance is 1/32 of the V8 heap at startup. Set NODE_OPTIONS=--max-old-space-size=<MiB> to a larger Node.js heap and restart REA to raise it, or select a smaller complete artifact. Do not truncate required input bytes.",
+          },
+        ),
       );
   }
 }

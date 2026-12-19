@@ -33,8 +33,14 @@ export const vineflowerFailureDialect = (
       reason: "Vineflower diagnostics exceeded the retained output budget",
       limits: { diagnostic_bytes: DIAGNOSTIC_BYTES },
       recovery: fixedAllowanceOptions(
-        `Vineflower diagnostic capture allowance of ${String(DIAGNOSTIC_BYTES)} bytes (no runtime override)`,
+        "The Vineflower diagnostic capture",
         "capture",
+        {
+          limit: DIAGNOSTIC_BYTES,
+          unit: "bytes",
+          narrowing:
+            "Check that the launcher writes only Vineflower diagnostics. Select a smaller complete artifact when it answers the same question.",
+        },
       ),
     },
     dialect: (outcome, details) =>
