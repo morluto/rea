@@ -132,6 +132,60 @@ it("distinguishes Python and native comments from directives and literal data", 
   ]);
 });
 
+it("preserves Ruby magic comments without exempting prose or inactive directives", async () => {
+  const root = await fixture();
+  const samples = {
+    "header.rb": [
+      "#!/usr/bin/env ruby",
+      "# encoding: utf-8",
+      "# frozen_string_literal: true",
+      "puts 'ok'",
+      "# warn_indent: false",
+      "# shareable_constant_value: literal",
+      "DATA = []",
+    ],
+    "modeline.rb": [
+      "# -*- coding: utf-8; mode: ruby; frozen_string_literal: true -*-",
+      "# shareable_constant_value: experimental_copy",
+      "# shareable_constant_value: experimental_everything",
+      "# shareable_constant_value: none",
+    ],
+    "simple.rb": [
+      "# -*- frozen_string_literal: true -*-",
+      "# warn_indent: true",
+    ],
+    "quoted.rb": [
+      '# frozen-string-literal: "true"',
+      "puts 'ok' # warn_indent: true",
+    ],
+  };
+  for (const [name, lines] of Object.entries(samples))
+    await writeFile(join(root, name), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).resolves.toMatchObject({ stderr: "" });
+
+  await writeFile(
+    join(root, "notes.rb"),
+    [
+      "# -*- frozen_string_literal: true; note -*-",
+      "# warn_indent: true for the next method",
+      "# shareable_constant_value: sometimes",
+      "puts 'ok' # shareable_constant_value: literal",
+      "# frozen_string_literal: true",
+    ].join("\n"),
+  );
+  await workflowGit(root, ["add", "notes.rb"]);
+  await workflowGit(root, ["commit", "-qm", "record Ruby comments"]);
+  const { stdout } = await lint(root, "--audit", "notes.rb");
+  expect(stdout.trim().split("\n")).toEqual([
+    "notes.rb:1:1: standalone",
+    "notes.rb:2:1: standalone",
+    "notes.rb:3:1: standalone",
+    "notes.rb:4:11: inline",
+    "notes.rb:5:1: standalone",
+  ]);
+});
+
 it("checks build and fixture sources while preserving directives, literals and assembly operands", async () => {
   const root = await fixture();
   const samples = {
