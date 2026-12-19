@@ -136,6 +136,25 @@ it("discovers gates that reference short-circuited constants", async () => {
   ]);
 });
 
+it("handles shared empty case spreads without losing populated siblings or following cycles", async () => {
+  const table = [
+    "const rows0 = [];",
+    ...Array.from({ length: 22 }, (_, i) => {
+      const prev = "rows" + String(i);
+      return `const rows${String(i + 1)} = [...${prev}, ...${prev}];`;
+    }),
+  ].join("\n");
+  const cases = (other: string) =>
+    `${table}\nit.each(process.platform === "darwin" ? ["plist"] : ${other})("%s", () => {});`;
+  const path = `${DIRECTORY}/empty.test.ts`;
+  const directory = await fixtureRepository({
+    [path]: cases("rows22"),
+    [`${DIRECTORY}/populated.test.ts`]: cases('[...rows22, "portable"]'),
+    [`${DIRECTORY}/cycle.test.ts`]: "const loop = [...loop];\n" + cases("loop"),
+  });
+  expect((await discover(directory)).stdout.trim()).toBe(path);
+});
+
 it("lists exactly the tracked tests that run on macOS but never on Linux", async () => {
   const directory = await fixtureRepository(
     Object.fromEntries(

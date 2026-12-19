@@ -23,7 +23,7 @@ import {
   RUST_AUDITABLE_FORMAT,
 } from "./RustAuditableReader.js";
 import {
-  hasWasmPreamble,
+  startsWasmModule,
   readRustWasmSectionsFromReader,
 } from "./RustWasmImage.js";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
@@ -78,7 +78,7 @@ export const readRustBinaryImageFromHandle = async (
     0,
     Math.min(source.size, 8),
   );
-  const layout: RustImageLayout = hasWasmPreamble(preamble)
+  const layout: RustImageLayout = startsWasmModule(preamble, source.size)
     ? await wasmLayoutFromReader(source, pause, maxWasmSections)
     : nativeLayoutFromContainer(
         await readBinaryContainerFromReader(

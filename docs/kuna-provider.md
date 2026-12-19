@@ -41,10 +41,22 @@ registration, save it once with
 `rea config --set REA_KUNA_COMMAND=/absolute/path/to/kuna`. An environment value
 still wins over the saved one.
 
+In `rea doctor --provider kuna --json`, find Kuna in `providerInspections`.
+`configured: true` means the effective `REA_KUNA_COMMAND` is nonempty.
+If `available` is false, check the `installation` code before changing the path:
+
+- On Linux and macOS, `not_configured` means the command is unset or empty.
+  With `executable_missing`, check the configured path on the host running REA.
+- On native Windows, `unsupported_host` takes precedence even if the command is
+  empty. Doctor reports the same `configured` value in the check's
+  `details.configured` and skips the executable probe. Follow
+  [Windows with WSL2](#windows-with-wsl2) and run doctor there.
+
 Doctor and runtime share one readiness decision: valid Kuna settings and a
 `REA_KUNA_COMMAND` that is an executable regular file. Doctor reports it as the
-`installation` check, and the provider is available when it passes. Doctor also
-reports two health checks beside it that do not decide availability: `version`
+`installation` check. If it fails, doctor stops there. If it passes, the
+provider is available and doctor reports two additional health checks
+that do not decide availability. The `version` check
 runs `kuna --version` and fingerprints the executable, and `cache` inspects the
 cache root without creating it. Runtime does not run these probes when it
 reports availability; opening a target runs the version probe. `rea setup`

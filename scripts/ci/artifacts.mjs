@@ -244,6 +244,7 @@ export async function readStaticCheckArtifact({
     redirect: "manual",
   });
   if ([301, 302, 303, 307, 308].includes(response.status)) {
+    await discardBody(response);
     const location = response.headers.get("location");
     if (!location || new URL(location).protocol !== "https:")
       throw new Error("static_artifact_redirect_invalid");
@@ -252,7 +253,10 @@ export async function readStaticCheckArtifact({
       redirect: "error",
     });
   }
-  if (!response.ok) throw new Error(`github_http_${response.status}`);
+  if (!response.ok) {
+    await discardBody(response);
+    throw new Error(`github_http_${response.status}`);
+  }
   const bytes = await readLimitedBytes(response, MAX_ARCHIVE_BYTES);
   const directory = await mkdtemp(join(tmpdir(), "rea-ci-static-artifact-"));
   const archive = join(directory, "artifact.zip");
@@ -347,6 +351,10 @@ function normalizeDuplicates(report) {
       throw new Error("jscpd duplicate paths are malformed");
     return { kind: "jscpd", paths };
   });
+}
+
+async function discardBody(response) {
+  await response.body?.cancel().catch(() => undefined);
 }
 
 async function readLimitedBytes(response, limit) {

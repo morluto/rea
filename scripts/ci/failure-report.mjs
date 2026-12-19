@@ -21,6 +21,7 @@ import {
   parseGitHubTimestamp,
 } from "./github-api.mjs";
 import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
 import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-failures");
@@ -721,9 +722,9 @@ async function writeFailureReport(
   if (report.failures.length === 0)
     lines.push("- No eligible failed CI attempts reached analysis.");
   await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  await writeFile(markdownPath, `${lines.join("\n")}\n`, "utf8");
-  if (summaryPath)
-    await appendFile(summaryPath, `${lines.join("\n")}\n`, "utf8");
+  const markdown = `${lines.map(summaryTextLine).join("\n")}\n`;
+  await writeFile(markdownPath, markdown, "utf8");
+  if (summaryPath) await appendFile(summaryPath, markdown, "utf8");
   return { jsonPath, markdownPath };
 }
 

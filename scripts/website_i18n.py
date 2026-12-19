@@ -46,6 +46,7 @@ TABLE_ITEM_SCOPE_BOUNDARIES = frozenset(("html", "table", "template"))
 TABLE_CELLS = ("td", "th")
 TABLE_ROWS = ("tr",)
 TABLE_SECTIONS = ("tbody", "thead", "tfoot")
+RUBY_ANNOTATIONS = ("rb", "rtc", "rt", "rp")
 OPTGROUP_SCOPE_BOUNDARIES = frozenset((
     "applet", "caption", "datalist", "html", "marquee", "object", "select", "table", "td", "th", "template",
 ))
@@ -96,14 +97,23 @@ def languages(root):
         if any(edition != "README.md" for edition in editions):
             raise ValueError("Missing languages.json for the translated README editions")
         return [{"code": "en", "name": "English", "readme": "README.md", "dir": "ltr"}]
-    data = json.loads(path.read_text(encoding="utf-8"))
+
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"{path}: duplicate language field: {key}")
+            fields[key] = value
+        return fields
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(data, list) or not data or not isinstance(data[0], dict) or data[0].get("code") != "en":
         raise ValueError("languages.json must start with English")
     codes, filenames = set(), set()
     for item in data:
         if not isinstance(item, dict) or set(item) != {"code", "name", "readme", "dir"}:
             raise ValueError("Each language needs code, name, readme and dir")
-        if not all(isinstance(value, str) and value for value in item.values()):
+        if not all(isinstance(value, str) and value.strip() for value in item.values()):
             raise ValueError("Language fields must be nonempty strings")
         if not is_language_code(item["code"]) or item["code"] in codes:
             raise ValueError(f"Invalid or duplicate language: {item['code']}")
@@ -295,6 +305,21 @@ class Document(HTMLParser):
                 self._close_implicit(self.stack[-1], position)
             return
 
+    def _close_implied_ruby_items(self, position, boundaries):
+        for index in range(len(self.stack) - 1, 0, -1):
+            open_node = self.stack[index]
+            if open_node.namespace != "html":
+                return
+            if open_node.tag in boundaries:
+                for child in self.stack[index + 1:]:
+                    if child.namespace != "html" or child.tag not in RUBY_ANNOTATIONS:
+                        raise ValueError(f"Unclosed HTML element: {child.tag}")
+                while len(self.stack) > index + 1:
+                    self._close_implicit(self.stack[-1], position)
+                return
+            if open_node.tag in ("ruby", "template"):
+                return
+
     def _start_implicit_head(self, position):
         """Represent an omitted HTML head start tag in the source-position tree."""
         parent = self.dom_stack[-1]
@@ -330,6 +355,10 @@ class Document(HTMLParser):
             self._close_implied_item(start, TABLE_ROWS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in TABLE_SECTIONS:
             self._close_implied_item(start, TABLE_SECTIONS, TABLE_ITEM_SCOPE_BOUNDARIES)
+        if namespace == "html" and tag in ("rb", "rtc"):
+            self._close_implied_ruby_items(start, ("ruby",))
+        if namespace == "html" and tag in ("rt", "rp"):
+            self._close_implied_ruby_items(start, ("ruby", "rtc"))
         if namespace == "html" and tag in ("option", "optgroup", "hr"):
             self._close_implied_item(start, ("option",), OPTION_SCOPE_BOUNDARIES)
         if namespace == "html" and tag in ("optgroup", "hr"):
@@ -403,6 +432,10 @@ class Document(HTMLParser):
             self._close_implied_item(self.position(), TABLE_ROWS, TABLE_ITEM_SCOPE_BOUNDARIES)
         if tag == "table":
             self._close_implied_item(self.position(), TABLE_SECTIONS, TABLE_ITEM_SCOPE_BOUNDARIES)
+        if tag == "rtc":
+            self._close_implied_ruby_items(self.position(), ("rtc",))
+        if tag == "ruby":
+            self._close_implied_ruby_items(self.position(), ("ruby",))
         if tag in ("dl", "div") and self.stack[-1].tag != tag:
             self._close_implied_definition_item(self.position(), parent_tag=tag)
         if tag in LIST_ITEM_PARENTS and (len(self.stack) < 2 or self.stack[-1].tag != tag):
@@ -609,7 +642,7 @@ def runtime_units(root):
         yield "suggestion", text, "scripts/website_i18n.py", ""
     site = root / "website/public"
     assets = site / "assets"
-    scripts = (path for path in assets.rglob("*") if path.suffix in {".js", ".mjs"} and path.is_file())
+    scripts = (path for path in assets.rglob("*") if path.suffix.lower() in {".js", ".mjs"} and path.is_file())
     for path in sorted(scripts):
         if path == assets / "i18n.js":
             continue
@@ -689,6 +722,10 @@ def figure_units(source, name, *, document=None):
             yield (context, text), node, slots
 
 
+def figure_files(site):
+    return sorted((site / "assets/figures").glob("*.[sS][vV][gG]"))
+
+
 def source_catalog(root):
     """Build a deterministic POT with source references and protected-placeholder notes."""
     site = root / "website/public"
@@ -721,7 +758,7 @@ def source_catalog(root):
         add("runtime", text, {}, reference, line)
     for text, note in SUGGESTION_NOTES.items():
         entries[("runtime", text)].comment = note
-    for path in sorted((site / "assets/figures").glob("*.svg")):
+    for path in figure_files(site):
         source = path.read_text(encoding="utf-8")
         for (context, text), node, slots in figure_units(source, path.name):
             add(context, text, slots, "website/public/assets/figures/" + path.name, node.line)
@@ -928,13 +965,17 @@ class LanguageDocument(Document):
             self.markers.append((marker, start))
 
 
+def is_language_picker(node):
+    return node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+
+
 def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
     pickers = [
         node for node in document.nodes
-        if not node.in_template and node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+        if not node.in_template and is_language_picker(node)
     ]
     if len(pickers) != 1:
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
@@ -957,7 +998,7 @@ def is_language_choice(node):
         return False
     parent = node.parent
     while parent:
-        if parent.tag == "details" and "language-picker" in (parent.attrs.get("class") or "").split():
+        if is_language_picker(parent):
             return True
         parent = parent.parent
     return False
@@ -1000,7 +1041,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
                 continue
             name, property_key = head_meta_keys(node.attrs)
-            if property_key == "og:url":
+            if property_key == "og:url" or name == "twitter:url":
                 replacements.append(attribute_edit(node, "content", canonical))
             elif metadata is not None:
                 if property_key == "og:title" or name == "twitter:title":
@@ -1138,9 +1179,18 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
     notice_lang, notice_dir = (code, language["dir"]) if translated else ("en", "ltr")
+
+    def visible_main(node):
+        if node.tag != "main" or node.namespace != "html" or node.in_template:
+            return False
+        while node:
+            if "hidden" in node.attrs:
+                return False
+            node = node.parent
+        return True
+
     main = next((
-        node for node in Document(source).nodes
-        if node.tag == "main" and not node.in_template and "hidden" not in node.attrs
+        node for node in Document(source).nodes if visible_main(node)
     ), None)
     if main is None:
         raise ValueError(f"{relative}: expected a visible main for the translation notice")
@@ -1151,7 +1201,8 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
     for node in document.nodes:
-        if node.tag not in ("a", "image", "feimage", "use"):
+        if node.tag not in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
+                            "textpath", "mpath"):
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
@@ -1183,7 +1234,7 @@ def build_translations(root, destination, finalize=None):
     template = extract_catalogs(root, check=True, inspect_catalog=collect_messages, inventory=inventory)
     pages = reading_pages(site)
     editions = inventory[1:]
-    figure_paths = sorted((site / "assets/figures").glob("*.svg")) if editions else []
+    figure_paths = figure_files(site) if editions else []
     for language in editions:
         code = language["code"]
         routes = [localized_path(path.relative_to(site), code) for path in pages]

@@ -117,18 +117,22 @@ function initializeHomeNavigation() {
       else entry.link.removeAttribute("aria-current");
     });
     currentLabel.textContent = current.link.textContent;
+    return current.link;
   };
   const summary = menu.querySelector("summary");
   const updateLayout = () => {
     const nextSidebarLayout =
       window.getComputedStyle(menu).position === "fixed";
+    const summaryBecomesHidden =
+      nextSidebarLayout && !sidebarLayout && document.activeElement === summary;
     if (nextSidebarLayout !== sidebarLayout) {
       sidebarLayout = nextSidebarLayout;
       if (!sidebarLayout && menu.contains(document.activeElement))
         summary?.focus({ preventScroll: true });
       menu.open = sidebarLayout;
     }
-    updatePosition();
+    const currentLink = updatePosition();
+    if (summaryBecomesHidden) currentLink.focus();
   };
   let scheduled = false;
   const schedulePosition = () => {
@@ -139,12 +143,17 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
+  const sameTabTarget = (link) => {
+    const target =
+      link.getAttribute("target") ||
+      document.querySelector("base[target]")?.target;
+    return (
+      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
+    );
+  };
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
-    (
-      event.currentTarget.getAttribute("target") ??
-      document.querySelector("base[target]")?.target
-    )?.toLowerCase() !== "_blank" &&
+    sameTabTarget(event.currentTarget) &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -179,7 +188,14 @@ function initializeHomeNavigation() {
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
+  document.addEventListener("toggle", schedulePosition, true);
   updateLayout();
+}
+
+function listenForMotionChanges(media, listener) {
+  if (typeof media.addEventListener === "function")
+    media.addEventListener("change", listener);
+  else media.addListener(listener);
 }
 
 function initializeShowcaseTabs() {
@@ -222,6 +238,7 @@ function initializeShowcaseTabs() {
   const play = () => {
     stop();
     if (still.matches || stoppedForInteraction || document.hidden) return;
+    if (typeof progress?.animate !== "function") return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -269,7 +286,7 @@ function initializeShowcaseTabs() {
   root.addEventListener("pointerenter", pause);
   root.addEventListener("pointerleave", resume);
   root.addEventListener("focusin", stopForInteraction);
-  still.addEventListener("change", () => {
+  listenForMotionChanges(still, () => {
     if (still.matches) stop();
     else play();
   });
@@ -296,7 +313,7 @@ function initializeHeroArt() {
     video.play().catch(() => {});
   };
   syncPlayback();
-  reduced.addEventListener("change", syncPlayback);
+  listenForMotionChanges(reduced, syncPlayback);
   window.addEventListener("website-theme-change", syncPlayback);
   document.addEventListener("visibilitychange", syncPlayback);
 }

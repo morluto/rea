@@ -323,11 +323,11 @@ const visitArtifactEntries = async (
       const entry = next.value;
       if (!(frame.reader instanceof DirectoryArtifactReader))
         admitExaminedEntry(context);
-      const logicalPath = normalizeArtifactPath(
+      const pathBeforeNormalization =
         frame.prefix.length === 0
           ? entry.path
-          : `${frame.prefix}/${entry.path}`,
-      );
+          : `${frame.prefix}/${entry.path}`;
+      const logicalPath = normalizeArtifactPath(pathBeforeNormalization);
       const expandableAsar = isExpandableAsar(entry, logicalPath);
       if (
         frame.reader.format !== "pyinstaller" &&
@@ -347,7 +347,11 @@ const visitArtifactEntries = async (
         entry,
         logicalPath,
         entry.kind === "metadata" ? frame.containerId : null,
-        { duplicateOrdinal, sourceFormat: frame.reader.format },
+        {
+          duplicateOrdinal,
+          sourceFormat: frame.reader.format,
+          pathBeforeNormalization,
+        },
       );
       let digested:
         | {

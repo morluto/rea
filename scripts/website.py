@@ -22,6 +22,7 @@ from zipfile import ZIP_DEFLATED, ZipInfo
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
+REDIRECT_RULES_PATH = "_redirects"
 REDIRECT_ROUTES = {
     "showcases": ("showcase", "REA showcases"),
     "environments": ("guides/rl-environments", "Build RL environments"),
@@ -164,6 +165,8 @@ def collect_contributors():
         if commit["sha"] in primary:
             raise ValueError("Duplicate commit in GitHub commit history")
         primary[commit["sha"]] = commit["author"]
+    if revision not in primary:
+        raise ValueError("Incomplete GitHub commit history: missing pinned revision")
 
     query = """query($revision: GitObjectID!, $endCursor: String) {
       repository(owner: "morluto", name: "rea") {
@@ -233,6 +236,10 @@ def refresh_contributors(root):
                 destination.unlink()
             raise
     print(f"Refreshed {len(data['contributors'])} contributors.")
+
+
+def html_documents(site):
+    return sorted(site.rglob("*.[hH][tT][mM][lL]"))
 
 
 def authored_markdown(root):
@@ -671,6 +678,8 @@ def new_page(root, route, title, description):
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
     alias = parts.parts[0].casefold() if parts.parts else ""
+    if alias == REDIRECT_RULES_PATH:
+        raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
@@ -683,12 +692,16 @@ def new_page(root, route, title, description):
     path = site.joinpath(*parts.parts, "index.html")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
-    if path.exists():
+    if path.exists() or path.is_symlink():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
     available_markdown_sidecar(site, path)
     for language in inventory[1:]:
         edition = site / localized_path(path.relative_to(site), language["code"])
-        if edition.exists():
+        for parent in edition.relative_to(site).parents:
+            directory = site / parent
+            if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+                raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
+        if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
         available_markdown_sidecar(site, edition)
     base = "../" * len(parts.parts) or "./"
@@ -753,6 +766,8 @@ def main():
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
                 parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
+            if args.language is not None and not args.language.strip():
+                parser.error("--language requires a nonempty language code")
             from website_i18n import checked_catalog, extract_catalogs
             if args.action == "extract":
                 extract_catalogs(root)

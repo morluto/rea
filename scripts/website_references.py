@@ -18,7 +18,7 @@ class ReferenceMarkdown(MarkdownIt):
 
 
 _MARKDOWN = ReferenceMarkdown("commonmark").enable("table")
-CSS_CONDITION_AT_RULES = frozenset(("supports", "media", "container"))
+CSS_CONDITION_AT_RULES = frozenset(("supports", "media", "container", "document", "-moz-document"))
 _FRONT_MATTER = re.compile(
     r"\A\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)",
     re.MULTILINE | re.DOTALL,
@@ -88,6 +88,8 @@ def parse_markdown(source):
 
 def reference_attributes(tag):
     attributes = ("href", "xlink:href", "src")
+    if tag in ("body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"):
+        attributes = (*attributes, "background")
     if tag in ("blockquote", "q", "ins", "del"):
         return (*attributes, "cite")
     if tag == "video":

@@ -604,6 +604,27 @@ it.each([
   },
 );
 
+it("keeps Markdown summary formatting portable without narrowing changes to the planner", async () => {
+  const summary = "scripts/ci/summary-text.mjs";
+  const planner = "scripts/ci/plan.mjs";
+  expect(
+    await classifyPaths([
+      summary,
+      "tests/boundary/filesystem/ciSummaryText.test.ts",
+    ]),
+  ).toMatchObject({
+    code: true,
+    runtime: false,
+    testSelection: { mode: "full" },
+  });
+  for (const paths of [[planner], [summary, planner]]) {
+    expect(await classifyPaths(paths)).toMatchObject({
+      code: true,
+      runtime: true,
+    });
+  }
+});
+
 it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });

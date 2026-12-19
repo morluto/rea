@@ -647,6 +647,12 @@ only when it is independently known to be a standalone Android package.
 The caller's path is kept when content classification succeeds; renaming the
 file to `.apk` is not required. A selected `.aab` path stays a ZIP even when
 it is an alias to an extensionless file.
+An [Android library](https://developer.android.com/studio/projects/android-library#aar-contents)
+uses an `.aar` archive. Its required manifest alone keeps it in ZIP inventory.
+If `classes.jar` is present, extract that occurrence and inspect the JAR
+separately. Those class files are JVM bytecode. A root `classes.dex` or
+numbered DEX entry still selects the Android workflow.
+
 Existing artifact inventory/extraction tools can supply archive evidence.
 Inventory records an APK root only for ZIP bytes whose name ends in `.apk`.
 The projection adds a limitation when no root `AndroidManifest.xml` was

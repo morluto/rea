@@ -2,7 +2,13 @@ function headingLabel(heading) {
   for (let parent = heading.parentNode; parent; parent = parent.parentNode) {
     if (
       parent.nodeType === 1 &&
-      (parent.hidden || parent.getAttribute?.("aria-hidden") === "true")
+      (parent.hidden ||
+        parent.getAttribute?.("aria-hidden") === "true" ||
+        (parent.tagName === "DETAILS" &&
+          !parent.open &&
+          !Array.from(parent.children)
+            .find((child) => child.tagName === "SUMMARY")
+            ?.contains(heading)))
     )
       return "";
   }
@@ -80,11 +86,14 @@ function initializeSectionEnhancements(t) {
   );
   const headings = sections
     .map((section) => {
-      const heading = section.querySelector("h2");
-      if (heading === null) return null;
-      return { section, heading, text: headingLabel(heading) };
+      for (const heading of section.querySelectorAll("h2")) {
+        if (heading.closest(".article-section[id]") !== section) continue;
+        const text = headingLabel(heading);
+        if (text !== "") return { section, heading, text };
+      }
+      return null;
     })
-    .filter((heading) => heading !== null && heading.text !== "");
+    .filter((heading) => heading !== null);
 
   const announce = createToast();
   const labelUpdates = [];
@@ -102,9 +111,9 @@ function initializeSectionEnhancements(t) {
     labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const url = `${base}${window.location.search}#${section.id}`;
-      window.history.replaceState(window.history.state, "", `#${section.id}`);
+      const url = new URL(`#${section.id}`, window.location.href).href;
+
+      window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
       const revision = ++copyRevision;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -193,16 +202,18 @@ function initializeSectionEnhancements(t) {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.section.matches(":target"));
       const selectedTop = selected?.section.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     markCurrent(current.link);
   };

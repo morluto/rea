@@ -186,7 +186,7 @@ await test("only picker choices save a language and carry the current fragment",
   assert.equal(remember.mock.callCount(), 0);
 
   const hindi = links.find((link) => link.dataset.language === "hi");
-  hindi.click();
+  hindi.click(new Event("click"));
   assert.equal(hindi.href, "https://rea.example/hi/#source");
   assert.deepEqual(remember.mock.calls[0].arguments, ["rea-language", "hi"]);
 });
