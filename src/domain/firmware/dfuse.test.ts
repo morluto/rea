@@ -270,6 +270,11 @@ it.each([
     "byte offset 6: DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
+    "a larger image size contradicted by a complete suffix",
+    { targets: [], imageSize: 64 },
+    "byte offset 6: DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+  ],
+  [
     "bytes between the last target and the suffix",
     { targets: [], gap: Uint8Array.from([0]) },
     "byte offset 11: 0 target(s) end at byte 11, but the DFU suffix begins at byte 12",
