@@ -36,6 +36,8 @@
 
 - Include tests affected by changed dependencies reached through static CommonJS `require()` calls. [#21556](https://github.com/morluto/rea/pull/21556). Thanks @2SinceJuly.
 
+- Report why native Windows cannot run the Kuna provider separately from what to do instead, so doctor no longer repeats the same text as both detail and remediation. [#21800](https://github.com/morluto/rea/pull/21800). Thanks @Plastic-time.
+
 - Report truncated MetaTrader EX4 and EX5 resource sections with their available and required byte counts. [#21358](https://github.com/morluto/rea/pull/21358). Thanks @XiaoBinGan.
 
 - Require pending fixed ceilings to name a positive tracking issue number. [#21589](https://github.com/morluto/rea/pull/21589). Thanks @2SinceJuly.
