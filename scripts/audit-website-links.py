@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 import idna
 
 from website import authored_markdown
-from website_references import URL_EDGE_SPACE, html_references, markdown_references, split_reference
+from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference
 
 
 @lru_cache(maxsize=None)
@@ -228,9 +228,11 @@ def external_links(root):
             source_path = source.relative_to(root).as_posix()
             references.setdefault(value, set()).add(AuthoredReference(source_path, authored))
 
-    for path in sorted((root / "website/public").rglob("*.html")):
-        for value in html_references(path.read_text(encoding="utf-8")):
-            add(value, path)
+    public = root / "website/public"
+    for pattern, extract in (("*.html", html_references), ("*.css", css_references)):
+        for path in sorted(public.rglob(pattern)):
+            for value in extract(path.read_text(encoding="utf-8")):
+                add(value, path)
     for path in authored_markdown(root):
         for value in markdown_references(path.read_text(encoding="utf-8")):
             add(value, path)
