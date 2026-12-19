@@ -34,6 +34,10 @@ def _css_component_urls(tokens):
                 if len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
                     yield arguments[0].value
             else:
+                if token.lower_name in ("image-set", "-webkit-image-set"):
+                    for argument in token.arguments:
+                        if argument.type == "string" and argument.value:
+                            yield argument.value
                 yield from _css_component_urls(token.arguments)
         elif token.type in ("{} block", "[] block", "() block"):
             yield from _css_component_urls(token.content)
