@@ -178,6 +178,8 @@ $env:REA_ANALYSIS_PROVIDER = 'ida'
 rea function 'D:\samples\program.exe' main --json
 ```
 
+REA reads the registration as UTF-8 and ignores one leading byte order mark, so a file saved by Windows PowerShell 5.1 with `Set-Content -Encoding utf8` works as written. Save it as UTF-8: a path with non-ASCII characters saved in another encoding does not reach IDA unchanged.
+
 Headless REA and the configured supervisor must share the host filesystem and native path syntax. Run REA on Windows when the supervisor runs on Windows. The attached profile can span WSL and a Windows GUI because it binds recorded input hashes instead of asking the GUI to open a WSL path.
 
 REA copies the admitted binary into a private temporary directory, checks its digest, and requests an owned worker with `force_headless`. POSIX workspaces are created atomically with owner-only permissions, respecting the process umask; Windows uses the matching package's native private-DACL boundary on a local NTFS/ReFS temporary directory. It injects the returned database ID into analysis requests. It verifies the active owned worker and input path rather than adopting a user database. On close or failed startup, it releases its session with `save: false`, verifies that it is absent from upstream session discovery, and removes its private input and sidecars. An unverified release retains the workspace and reports incomplete cleanup.
