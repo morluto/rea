@@ -3014,6 +3014,7 @@
 * **jvm:** fetch pinned Vineflower from its upstream release ([#22037](https://github.com/morluto/rea/issues/22037)) ([9dcd247](https://github.com/morluto/rea/commit/9dcd24705aa65d522f0ecd3a5e2ebfb02aeda436))
 * **jvm:** recover a Java 8 class from a partially readable JAR ([#22042](https://github.com/morluto/rea/issues/22042)) ([8f3dbf9](https://github.com/morluto/rea/commit/8f3dbf99cb786175e1af99448d14771d94f5b49d))
 * **jvm:** verify classes from installed JDK compilers ([#20903](https://github.com/morluto/rea/issues/20903)) ([934046b](https://github.com/morluto/rea/commit/934046b162a62618690b61bf2f191a72614b0075))
+* **jvm:** verify offline class inspection in Android Termux ([#20916](https://github.com/morluto/rea/issues/20916)) ([e85ef41](https://github.com/morluto/rea/commit/e85ef41897da27026c9e1f3627be1722f312184a))
 * **jvm:** verify real class files across native host runners ([#20817](https://github.com/morluto/rea/issues/20817)) ([f1fb18e](https://github.com/morluto/rea/commit/f1fb18e21898ce9aab6b9040de6beb5bbde1acf5))
 * **jvm:** verify real Vineflower exports across six host configurations ([#22026](https://github.com/morluto/rea/issues/22026)) ([5af0126](https://github.com/morluto/rea/commit/5af0126131a02291b66a22d89586ddcdc50214fd))
 * **jvm:** verify selected method bytes and references on native hosts ([#20913](https://github.com/morluto/rea/issues/20913)) ([e8fd4ef](https://github.com/morluto/rea/commit/e8fd4eff77217785dce6b7ed368af50ee6bf66e2))
