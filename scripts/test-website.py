@@ -1559,6 +1559,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
         output = website_i18n.render_prose(source, "guide", {("page:guide", "Read {ph0}"): "Lire {ph0}"})
         self.assertEqual(output, source.replace("Read ", "Lire "))
 
+    def test_html_comments_inside_prose_are_protected_translation_slots(self):
+        source = '<p>Read <!-- keep this note --> the <a href="guide/">guide</a>.</p>'
+        units = prose_units(source, "guide.html")
+        self.assertEqual([(context, text, slots) for context, text, slots, *_ in units], [
+            ("page:guide.html", "Read {ph0} the {ph1}guide{ph2}.", {
+                "ph0": "<!-- keep this note -->", "ph1": '<a href="guide/">', "ph2": "</a>",
+            }),
+        ])
+        messages = {("page:guide.html", "Read {ph0} the {ph1}guide{ph2}."): "Lisez {ph0} le {ph1}guide{ph2}."}
+        self.assertEqual(
+            website_i18n.render_prose(source, "guide.html", messages),
+            '<p>Lisez <!-- keep this note --> le <a href="guide/">guide</a>.</p>',
+        )
+        self.assertIn("<!-- keep this note -->", website_i18n.render_prose(
+            source, "guide.html", {("page:guide.html", "Read {ph0} the {ph1}guide{ph2}."): "Read {ph0} the {ph1}guide{ph2}."},
+        ))
+
     def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
         from website_i18n import render_prose
 

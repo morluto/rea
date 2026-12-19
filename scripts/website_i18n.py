@@ -34,6 +34,8 @@ SUGGESTION_NOTES = {
 
 
 LANGUAGE_CODE = re.compile(r"[a-z]{2}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?")
+COMMENT_CLOSE = re.compile(r"--!?>")
+COMMENT_ABRUPT = re.compile(r"-?>")
 
 
 def is_language_code(value):
@@ -196,6 +198,16 @@ class Document(HTMLParser):
         node.end_start = self.position()
         node.end = self.source.index(">", node.end_start) + 1
 
+    def handle_comment(self, data):
+        start = self.position()
+        closing = COMMENT_CLOSE.search(self.source, start + 4) or COMMENT_ABRUPT.match(self.source, start + 4)
+        end = closing.end()
+        node = Node("!--", [], start, end, self.getpos()[0])
+        node.end_start = start
+        node.parent = self.stack[-1]
+        node.parent.children.append(node)
+        self.nodes.append(node)
+
     def handle_data(self, data):
         self.stack[-1].children.append((self.position(), self.position() + len(data)))
 
@@ -233,7 +245,7 @@ def translatable(text):
 
 
 def inline(node):
-    return all(not isinstance(child, Node) or (child.tag in INLINE and inline(child)) for child in node.children)
+    return all(not isinstance(child, Node) or child.tag == "!--" or (child.tag in INLINE and inline(child)) for child in node.children)
 
 
 def unit_text(document, node):
@@ -248,7 +260,7 @@ def unit_text(document, node):
     def visit(child):
         if not isinstance(child, Node):
             parts.append(unescape(document.source[child[0]:child[1]]))
-        elif child.tag in {"code", "kbd"} or translation_disabled(child):
+        elif child.tag == "!--" or child.tag in {"code", "kbd"} or translation_disabled(child):
             parts.append(slot(document.source[child.start:child.end]))
         else:
             parts.append(slot(document.source[child.start:child.open_end]))
