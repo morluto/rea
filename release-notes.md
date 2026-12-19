@@ -445,6 +445,7 @@
 * **domain:** stop reading array entries once JSON size exceeds budget ([#19430](https://github.com/morluto/rea/issues/19430)) ([9b5cdb2](https://github.com/morluto/rea/commit/9b5cdb2f2a9a9a6e2b98977d98d382accfff9dbb))
 * **dos-mz:** place wrapped header segments where the DOS loader does ([#19027](https://github.com/morluto/rea/issues/19027)) ([55ff0e3](https://github.com/morluto/rea/commit/55ff0e3e20cf014483a20df1085bf495b0c6a54e))
 * **dotnet-assembly:** report a cut CLI header as truncated ([#21101](https://github.com/morluto/rea/issues/21101)) ([b6df940](https://github.com/morluto/rea/commit/b6df9405ce0d4b5de377e72487b3639387a74392))
+* **dotnet-bundle:** report a manifest cut after the entry count as truncated ([#21297](https://github.com/morluto/rea/issues/21297)) ([0434092](https://github.com/morluto/rea/commit/0434092f0ed5365db1a312439eb61d3d9ec790a1))
 * **dotnet-resources:** report a magic-only short header as truncated ([#21092](https://github.com/morluto/rea/issues/21092)) ([89f5c1f](https://github.com/morluto/rea/commit/89f5c1ffa3538bf194688fcf30b93699245e046d))
 * **dotnet:** downgrade bundle coverage for bytes after the manifest ([#19528](https://github.com/morluto/rea/issues/19528)) ([8868629](https://github.com/morluto/rea/commit/8868629565cbe21a4119e21c7624ef8293f4e625))
 * **dotnet:** list enums that extend a System.Enum defined in the same assembly ([#19415](https://github.com/morluto/rea/issues/19415)) ([0c4cc25](https://github.com/morluto/rea/commit/0c4cc251a67d6f7851e65108723732c1abd5edab))
