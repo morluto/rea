@@ -116,12 +116,32 @@ def checked_references(references, label, errors, *, obsolete_hint=""):
             yield checked
 
 
+def checked_path_resolver(errors):
+    reported = set()
+
+    @cache
+    def resolve(path):
+        try:
+            return path.resolve(), None
+        except (OSError, RuntimeError) as error:
+            return None, str(error)
+
+    def target(path, label, reference):
+        resolved, failure = resolve(path)
+        if failure is not None and (label, reference) not in reported:
+            reported.add((label, reference))
+            errors.append(f"{label}: cannot resolve local target: {reference} ({failure})")
+        return resolved
+
+    return target
+
+
 def check_repository_links(root):
     """Check local links in website Markdown and current-repository source links."""
     root = root.resolve()
     errors = []
 
-    resolve_target = cache(Path.resolve)
+    resolve_target = checked_path_resolver(errors)
 
     @cache
     def markdown_source(path):
@@ -152,7 +172,9 @@ def check_repository_links(root):
                 match = re.fullmatch(r"(?:refs/heads/)?main(?:/(.*))?", url.path.removeprefix(raw_prefix))
                 if match:
                     file_path = unquote(match[1] or "")
-                    target = resolve_target(root / file_path)
+                    target = resolve_target(root / file_path, label, reference)
+                    if target is None:
+                        continue
                     if not file_path or requires_directory or file_path.endswith("/") or not target.is_relative_to(root) or not target.is_file():
                         errors.append(f"{label}: missing repository file: {reference}")
                 continue
@@ -163,13 +185,15 @@ def check_repository_links(root):
                     continue
                 repository_kind = match[1]
                 repository_path = unquote(match[2])
-                target = resolve_target(root / repository_path)
+                target = resolve_target(root / repository_path, label, reference)
             elif url.scheme or url.netloc or path.suffix == ".html":
                 continue
             elif url.path.startswith("/"):
-                target = resolve_target(root / unquote(url.path.lstrip("/")))
+                target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)
             else:
-                target = resolve_target(path.parent / unquote(url.path)) if url.path else path
+                target = resolve_target(path.parent / unquote(url.path), label, reference) if url.path else path
+            if target is None:
+                continue
             if not target.is_relative_to(root) or not target.exists():
                 errors.append(f"{label}: missing repository target: {reference}")
             elif repository_kind == "blob" and (requires_directory or repository_path.endswith("/") or not target.is_file()):
@@ -267,10 +291,11 @@ class HtmlReferences(PageMetadata):
         self.text.append(data)
 
 
-def check_search_metadata(site, pages, unreadable=()):
+def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
-    resolve_target = cache(Path.resolve)
+    if resolve_target is None:
+        resolve_target = checked_path_resolver(errors)
     indexable = set()
     unreadable_urls = {page_url(site, path) for path in unreadable}
     titles = set()
@@ -360,7 +385,9 @@ def check_search_metadata(site, pages, unreadable=()):
                 if parsed.scheme != "https" or parsed.netloc != "rea.tools":
                     errors.append(f"{label}: hreflang needs absolute rea.tools URLs")
                     continue
-                target_path = resolve_target(site / unquote(parsed.path).lstrip("/"))
+                target_path = resolve_target(site / unquote(parsed.path).lstrip("/"), label, target)
+                if target_path is None:
+                    continue
                 if target_path.is_dir():
                     target_path /= "index.html"
                 if target_path in unreadable:
@@ -445,24 +472,24 @@ def check_search_metadata(site, pages, unreadable=()):
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
-    resolve = cache(Path.resolve)
+    errors = []
+    resolve_target = checked_path_resolver(errors)
 
     def local_target(path, label, reference, url):
         if url.hostname == "rea.tools":
             if url.scheme != "https" or url.netloc != "rea.tools":
                 errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
                 return None
-            return resolve(site / unquote(url.path).lstrip("/"))
+            return resolve_target(site / unquote(url.path).lstrip("/"), label, reference)
         if url.scheme or url.netloc:
             return None
         if url.path.startswith("/"):
             errors.append(f"{label}: use a relative site reference: {reference}")
             return None
-        return resolve(path.parent / unquote(url.path)) if url.path else path
+        return resolve_target(path.parent / unquote(url.path), label, reference) if url.path else path
 
     pages = {}
     unreadable = set()
-    errors = []
     references = 0
 
     def check_local_reference(path, label, reference, url, requires_directory, *, document_links=False):
@@ -551,7 +578,7 @@ def check_site(site):
             ):
                 errors.append(f"{label}: missing SVG fragment: {reference}")
         check_local_references(path, label, svg_css_references(root_element))
-    indexable, metadata_errors = check_search_metadata(site, pages, unreadable)
+    indexable, metadata_errors = check_search_metadata(site, pages, unreadable, resolve_target=resolve_target)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 

@@ -612,6 +612,75 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
 
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
+    def test_unresolvable_asset_keeps_other_page_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "index.html").write_text('<img src="bad.png"><img src="missing.png">')
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "bad.png":
+                    raise OSError("path too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_site(site)[3]
+            self.assertIn("index.html: cannot resolve local target: bad.png (path too long)", errors)
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_unresolvable_hreflang_is_reported_once_and_keeps_other_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            target = "https://rea.tools/loop/"
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<link rel="alternate" hreflang="fr" href="' + target + '">'
+                '</head><body><h1>Guide</h1><img src="missing.png"></body></html>'
+            )
+            resolve = Path.resolve
+            failures = []
+
+            def resolve_path(path):
+                if path == site / "loop":
+                    failures.append(path)
+                    raise RuntimeError("symlink loop")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                _, _, count, errors = VERIFY.check_site(site)
+            self.assertEqual(failures, [site / "loop"])
+            self.assertEqual(count, 1)
+            self.assertEqual(
+                errors.count(f"index.html: cannot resolve local target: {target} (symlink loop)"),
+                1,
+            )
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_unresolvable_repository_link_keeps_other_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text("[loop](loop.md) [missing](missing.md)")
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "loop.md":
+                    raise OSError("name too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_repository_links(root)
+            self.assertEqual(errors, [
+                "website/guide.md: cannot resolve local target: loop.md (name too long)",
+                "website/guide.md: missing repository target: missing.md",
+            ])
+
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
