@@ -3,9 +3,10 @@
 `inspect-artifact` and `extract-artifact` read a PlayStation executable
 (PS-X EXE) offline, such as `SLUS_000.01` or `PSX.EXE` copied out of a disc
 image. The file name does not matter. Recognition reads the eight-byte magic
-`PS-X EXE` at offset 0. When a recognized file contains fewer than 2048 bytes,
-the reader reports a truncated header with the available and required byte
-counts.
+`PS-X EXE` at offset 0. A file that ends inside the magic after at least
+`PS-X` is recognized as well. When a recognized file contains fewer than 2048
+bytes, the reader reports a truncated header with the available and required
+byte counts.
 
 Nothing is executed, decompressed or patched. A size disagreement is reported
 and left unchanged.

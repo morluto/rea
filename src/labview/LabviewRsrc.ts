@@ -1,6 +1,6 @@
 import { inflateSync } from "node:zlib";
 import { BinaryReader } from "../domain/binaryContainer.js";
-import { LABVIEW_RSRC_MAGIC } from "../domain/labview/labviewArtifact.js";
+import { startsWithLabviewRsrcMagic } from "../domain/labview/labviewArtifact.js";
 import {
   decodeLimit,
   malformedInput,
@@ -206,12 +206,7 @@ export const parseLabviewRsrc = (
 ): LabviewParseResult => {
   const reader = new BinaryReader(bytes, false, FORMAT);
   try {
-    if (
-      bytes.length < LABVIEW_RSRC_MAGIC.length ||
-      reader
-        .range(0, LABVIEW_RSRC_MAGIC.length, "RSRC magic")
-        .toString("latin1") !== LABVIEW_RSRC_MAGIC
-    )
+    if (!startsWithLabviewRsrcMagic(bytes))
       throw malformedInput(FORMAT, "not an RSRC container", { offset: 0 });
     if (bytes.length < HEADER_BYTES)
       throw truncatedInput(

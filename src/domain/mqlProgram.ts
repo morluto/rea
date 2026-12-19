@@ -73,8 +73,29 @@ export const mqlProgramContainer = (
     MAGICS[container].every((byte, index) => prefix[index] === byte),
   );
 
-export const hasMqlProgramMagic = (prefix: Uint8Array): boolean =>
-  mqlProgramContainer(prefix) !== undefined;
+const MQL_PROGRAM_MAGIC_BYTES = Math.min(
+  ...Object.values(MAGICS).map((magic) => magic.length),
+);
+
+export const endsInsideMqlProgramMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  bytes.length < MQL_PROGRAM_MAGIC_BYTES &&
+  (Object.keys(MAGICS) as Container[]).some((container) =>
+    MAGICS[container].every(
+      (byte, index) => index >= bytes.length || bytes[index] === byte,
+    ),
+  );
+
+export const hasMqlProgramMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  mqlProgramContainer(prefix) !== undefined ||
+  endsInsideMqlProgramMagic(prefix, fileSize);
 
 export interface MqlProgramHeader {
   readonly container: Container;
@@ -128,11 +149,25 @@ export const parseMqlProgramHeader = (
   fileSize: number,
 ): MqlProgramHeader => {
   const container = mqlProgramContainer(bytes);
-  if (container === undefined)
+  if (container === undefined) {
+    if (endsInsideMqlProgramMagic(bytes, fileSize))
+      throw truncatedInput(
+        MQL_PROGRAM_FORMAT,
+        `EX4 or EX5 header needs ${String(MQL_PROGRAM_HEADER_BYTES)} bytes; the file has ${String(fileSize)}.`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: fileSize,
+            requiredBytes: MQL_PROGRAM_HEADER_BYTES,
+          },
+        },
+      );
     throw unrecognizedInput(MQL_PROGRAM_FORMAT, "EX4 or EX5 magic is absent.", {
       offset: 0,
       field: "magic",
     });
+  }
   if (
     fileSize < MQL_PROGRAM_HEADER_BYTES ||
     bytes.length < MQL_PROGRAM_HEADER_BYTES

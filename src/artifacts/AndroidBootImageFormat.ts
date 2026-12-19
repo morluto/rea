@@ -22,6 +22,7 @@ export const AVB_FOOTER_SIZE = 64;
 const ANDROID_BOOT_MAGIC_BYTES = Buffer.from(ANDROID_BOOT_MAGIC);
 const VENDOR_BOOT_MAGIC_BYTES = Buffer.from(VENDOR_BOOT_MAGIC);
 const AVB_FOOTER_MAGIC_BYTES = Buffer.from("AVBf");
+const AVB_FOOTER_VERSION_MAJOR = 1;
 const BOOT_V3_PAGE_SIZE = 4096;
 const LEGACY_V0_SIZE = 1632;
 const LEGACY_V1_SIZE = 1648;
@@ -1122,6 +1123,13 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
         : `${trailing} trailing bytes follow the boot image and were not decoded as an AVB footer.`,
     ]);
   }
+  const reader = bigEndianBootReader(tail);
+  const versionMajor = reader.u32(4);
+  const versionMinor = reader.u32(8);
+  if (versionMajor > AVB_FOOTER_VERSION_MAJOR)
+    formatError(
+      `AVB footer version ${versionMajor}.${versionMinor} is not supported`,
+    );
   const vbmetaOffset = u64be(tail, 20, "AVB vbmeta offset");
   const vbmetaSize = u64be(tail, 28, "AVB vbmeta size");
   rejectVbmetaOverlap(
@@ -1141,12 +1149,11 @@ const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
     formatError(
       `AVB original image size ${originalImageSize} ends before boot image components at ${input.dataEnd}`,
     );
-  const reader = bigEndianBootReader(tail);
   return {
     present: true,
     footerSize: AVB_FOOTER_SIZE,
-    versionMajor: reader.u32(4),
-    versionMinor: reader.u32(8),
+    versionMajor,
+    versionMinor,
     originalImageSize,
     vbmetaOffset,
     vbmetaSize,

@@ -10,6 +10,7 @@ import {
   validateRepository,
 } from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
 
 const execFileAsync = promisify(execFile);
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
@@ -228,6 +229,13 @@ export async function collectJobTimingsBatch({
     ...runs.values(),
   ]);
   selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
+  const scheduledIndex = selected.findIndex(
+    ({ run }) => run.workflow === CI.name && run.event === "schedule",
+  );
+  if (scheduledIndex >= MAX_CONCURRENT_RUNS) {
+    const [scheduled] = selected.splice(scheduledIndex, 1);
+    selected.splice(MAX_CONCURRENT_RUNS - 1, 0, scheduled);
+  }
   manifest.coverage.selectedRuns = selected.length;
   const collectRun = async (run) => {
     const runRecord = {
@@ -382,7 +390,7 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
     `Manifest: \`${manifestPath}\`.`,
     ...manifest.truncation.map((message) => `- Truncated: ${message}`),
     ...manifest.errors.map(
-      ({ scope, message }) => `- Error (${scope}): ${message}`,
+      ({ scope, message }) => `- Error (${scope}): ${summaryTextLine(message)}`,
     ),
     "",
   ];
@@ -390,7 +398,10 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
 }
 
 function errorMessage(cause) {
-  return cause instanceof Error ? cause.message : String(cause);
+  const message = cause instanceof Error ? cause.message : String(cause);
+  const half = 512;
+  if (message.length <= 2 * half) return message;
+  return `${message.slice(0, half)} [truncated] ${message.slice(-half)}`;
 }
 
 if (

@@ -262,3 +262,70 @@ await test("modified primary clicks preserve focus and leave the demo idle", asy
   await canvas.click();
   assert.equal(await start.textContent(), "Pause");
 });
+
+await test("the speed check remains available without Path2D", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    delete window.Path2D;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/");
+  assert.deepEqual(errors, []);
+  assert.ok(await page.locator(".dino-fallback").isVisible());
+  assert.ok(await page.locator("canvas").isHidden());
+  assert.ok(await page.locator(".dino-controls").isHidden());
+  await page.locator("[data-speed-check]").click({ timeout: 3000 });
+  assert.equal(
+    await page.locator("[data-speed-updates]").textContent(),
+    "6.000",
+  );
+});
+
+await test("a second touch on the canvas does not start the demo", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 2,
+  });
+  const box = await canvas.boundingBox();
+  const outside = { x: box.x + box.width + 100, y: box.y + 40, id: 0 };
+  const inside = { x: box.x + 40, y: box.y + 40, id: 1 };
+  const touch = (touchPoints) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: touchPoints.length ? "touchStart" : "touchEnd",
+      touchPoints,
+    });
+  await touch([outside]);
+  await touch([outside, inside]);
+  assert.equal(await start.textContent(), "Play");
+  await touch([]);
+  await touch([inside]);
+  assert.equal(await start.textContent(), "Pause");
+  await touch([]);
+});
+
+await test("canceled keyboard and pointer input leave the demo idle", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  await page.evaluate(() => {
+    for (const type of ["keydown", "pointerdown"]) {
+      document.addEventListener(type, (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    }
+  });
+  await canvas.press("Space");
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Pause");
+});

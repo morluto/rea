@@ -49,13 +49,17 @@ If a runtime manager removes the registered executable, run
 `rea doctor --client <client-id> --json` before editing the configuration.
 Check `command_identity` separately from the registration's readiness `state`:
 
+- **`missing` state:** there is no registration to refresh. For example,
+  `rea doctor --client claude_code --json` can report an empty `command` and
+  `command_identity: "unknown"` when the user configuration has no REA entry.
+  Preview the addition with `rea setup --client claude_code --skill=false --dry-run`.
 - **`owned` and `stale`:** the launcher may point to another REA installation
   or runtime. Even if Node or Bun is gone, REA can recognize the saved script
   as the declared CLI of an installed `rea-agents` package. Preview the scoped
   setup plan above, approve the new launcher and restart the client. For a
   removed npm cache entry, see
   [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
-- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+- **Existing entry with `unknown` or `foreign` ownership:** setup leaves it alone. Back up
   the configuration and verify the launcher before following doctor's recovery
   instructions. A script argument alone does not identify an arbitrary missing
   executable as Node.
@@ -1700,7 +1704,14 @@ and their source (`env`, `config`, or `auto`) under
 Hopper and ILSpy. Setup leaves values from the saved file in that file so a
 later edit takes effect at the next MCP start.
 
-An edit to an existing file retains its original contents in
-`rea.json.rea.backup`. If doctor reports malformed or unreadable configuration,
+REA accepts UTF-8 JSON with or without a single leading byte order mark
+(BOM). If `rea config --get NAME --json` reports `configuration_invalid`
+after an editor change, check for a second BOM or one after whitespace.
+Setting a value to its current value leaves the original bytes untouched
+and creates no backup. A change to an existing file preserves its original
+bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
+without a BOM.
+
+If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the
 same file error.
