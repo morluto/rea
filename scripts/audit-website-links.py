@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 import idna
 
 from website import authored_markdown
-from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references
+from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references, url_path_requires_directory
 
 
 @lru_cache(maxsize=None)
@@ -46,9 +46,10 @@ SOURCE_ROUTE_LABELS = {
     "tree": "GitHub tree URL",
 }
 FILE_SOURCE_ROUTES = {"blob", "raw"}
+RAW_FILE_PATH_REQUIRED = "Raw GitHub URL needs a repository, ref, and file path"
 
 
-def github_contents(repo, parts, source_route):
+def github_contents(repo, parts, source_route, *, requires_directory):
     """Resolve the ref and source path shared by raw, blob and tree URLs."""
     namespace = None
     if len(parts) >= 2 and parts[0] == "refs" and parts[1] in ("heads", "tags"):
@@ -56,7 +57,9 @@ def github_contents(repo, parts, source_route):
         parts = parts[2:]
     label = SOURCE_ROUTE_LABELS[source_route]
     requires_file = source_route in FILE_SOURCE_ROUTES
-    if requires_file and len(parts) < 2:
+    if requires_file and (len(parts) < 2 or requires_directory):
+        if source_route == "raw" and requires_directory:
+            raise InvalidLink(RAW_FILE_PATH_REQUIRED)
         raise InvalidLink(f"{label} needs a file path")
     if not parts:
         return None
@@ -97,8 +100,8 @@ def github_target(url):
         raw_parts = parts[2:]
     elif parts[2:3] == ["raw"]:
         raw_parts = parts[3:]
-    if raw_parts is not None and (len(raw_parts) < 2 or url.path.endswith("/")):
-        raise InvalidLink("Raw GitHub URL needs a repository, ref, and file path")
+    if raw_parts is not None and len(raw_parts) < 2:
+        raise InvalidLink(RAW_FILE_PATH_REQUIRED)
     if len(parts) < 2:
         return None
     if not raw_host and len(parts) == 2 and parts[0] in {
@@ -107,12 +110,12 @@ def github_target(url):
         return None
     repo = f"repos/{quote(parts[0], safe='')}/{quote(parts[1], safe='')}"
     if raw_parts is not None:
-        return github_contents(repo, raw_parts, "raw")
+        return github_contents(repo, raw_parts, "raw", requires_directory=url_path_requires_directory(url.path))
     if len(parts) == 2:
         return GitHubTarget(repo)
     kind = parts[2]
     if kind in ("blob", "tree"):
-        return github_contents(repo, parts[3:], kind)
+        return github_contents(repo, parts[3:], kind, requires_directory=url_path_requires_directory(url.path))
     if kind in ("issues", "pull") and len(parts) == 4 and parts[3].isdigit():
         return GitHubTarget(f"{repo}/{'pulls' if kind == 'pull' else 'issues'}/{parts[3]}")
     if kind == "commit" and len(parts) == 4:

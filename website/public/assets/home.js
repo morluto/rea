@@ -141,6 +141,10 @@ function initializeHomeNavigation() {
   };
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    (
+      event.currentTarget.getAttribute("target") ??
+      document.querySelector("base[target]")?.target
+    )?.toLowerCase() !== "_blank" &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -204,7 +208,9 @@ function initializeShowcaseTabs() {
   };
 
   const stop = () => {
-    animation?.cancel();
+    if (animation === null) return;
+    animation.onfinish = null;
+    animation.cancel();
     animation = null;
   };
 

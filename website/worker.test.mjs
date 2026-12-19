@@ -423,6 +423,7 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
       const fetch = env.ASSETS.fetch;
       const [header, value] = Object.entries(condition)[0];
       const htmlConditions = [];
+      let metadataReleased = false;
       env.ASSETS.fetch = async (request) => {
         if (!request.url.endsWith(".md")) {
           htmlConditions.push(request.headers.get(header));
@@ -435,7 +436,14 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         }
         if (request.method === "HEAD") {
           assert.equal(request.headers.has(header), false);
-          return new Response(null, { headers: { "Content-Type": type } });
+          return new Response(
+            new ReadableStream({
+              cancel() {
+                metadataReleased = true;
+              },
+            }),
+            { headers: { "Content-Type": type } },
+          );
         }
         return new Response(null, { status });
       };
@@ -446,6 +454,7 @@ await test("conditional sidecar responses require an actual Markdown asset", asy
         env,
       );
       const fallback = type === "text/html";
+      assert.equal(metadataReleased, true);
       assert.deepEqual(htmlConditions, fallback ? [null, value] : [null]);
       assert.equal(
         response.status,

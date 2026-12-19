@@ -276,3 +276,98 @@ await test("contents omit headings without a visible label", async (t) => {
     null,
   );
 });
+
+await test("contents omit headings in hidden sections", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const sections =
+    ["first", "second", "third"]
+      .map(
+        (id) =>
+          `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
+      )
+      .join("") +
+    '<section class="article-section" id="hidden-section" hidden><h2>Hidden section</h2></section>' +
+    '<section class="article-section" id="hidden-ancestor"><div hidden><h2>Hidden ancestor</h2></div></section>' +
+    '<section class="article-section" id="aria-hidden" aria-hidden="true"><h2>Decorative</h2></section>';
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html lang="en"><head><script src="/assets/page.js" defer></script></head><body><main id="main"><article class="article">${sections}</article></main></body></html>`,
+      });
+    if (url.pathname === "/assets/page.js" && url.origin === origin)
+      return route.fulfill({
+        contentType: "text/javascript",
+        path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+      });
+    return route.abort();
+  });
+  await page.goto(`${origin}/`);
+  await page.locator(".toc a").first().waitFor();
+  assert.deepEqual(await page.locator(".toc a").allTextContents(), [
+    "first",
+    "second",
+    "third",
+  ]);
+  for (const id of ["hidden-section", "hidden-ancestor", "aria-hidden"]) {
+    assert.equal(
+      await page.locator(`#${id} .anchor-btn`).count(),
+      0,
+      `${id} has no copy control`,
+    );
+    assert.equal(
+      await page.locator(`#${id} h2`).getAttribute("aria-label"),
+      null,
+      `${id} keeps its heading unlabeled`,
+    );
+  }
+});
+
+await test("reading progress adjusts when a disclosure adds content below the reader", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1000, height: 600 },
+  });
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><style>body { margin: 0 }</style>
+        <div style="height: 800px"></div>
+        <details><summary>More</summary><div style="height: 1000px"></div></details>
+        <div style="height: 400px"></div>`,
+    }),
+  );
+  await page.route(origin + "/i18n.js", (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+  });
+  await page.evaluate(() => window.scrollTo(0, 500));
+  const progress = page.locator(".scroll-progress");
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".scroll-progress").style.transform !==
+      "scaleX(0)",
+  );
+  const before = await progress.evaluate(
+    (bar) => new DOMMatrix(bar.style.transform).a,
+  );
+  await page.locator("summary").click();
+  assert.equal(await page.evaluate(() => scrollY), 500);
+  await page.waitForFunction(
+    (previous) =>
+      new DOMMatrix(document.querySelector(".scroll-progress").style.transform)
+        .a < previous,
+    before,
+    { timeout: 2000 },
+  );
+});

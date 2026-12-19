@@ -1,4 +1,11 @@
 function headingLabel(heading) {
+  for (let parent = heading.parentNode; parent; parent = parent.parentNode) {
+    if (
+      parent.nodeType === 1 &&
+      (parent.hidden || parent.getAttribute?.("aria-hidden") === "true")
+    )
+      return "";
+  }
   if (!heading.childNodes) return heading.textContent.trim();
   const collect = (node) => {
     if (node.nodeType === 3) return node.textContent;
@@ -45,6 +52,8 @@ function initializeScrollProgress() {
 
   window.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule, { passive: true });
+  if ("ResizeObserver" in window)
+    new ResizeObserver(schedule).observe(document.body);
   update();
 }
 
