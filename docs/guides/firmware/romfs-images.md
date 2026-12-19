@@ -1,11 +1,16 @@
 # Linux romfs filesystem images
 
 `inspect-artifact` and `extract-artifact` read Linux romfs (`-rom1fs-`)
-filesystem images offline on macOS, Linux, and Windows. Recognition inspects
-the leading 8-byte `-rom1fs-` signature with at least 16 bytes of superblock
-prefix, independent of filename or extension. REA reads local bytes directly
-without mounting the image, calling an external tool, or executing anything
-inside it.
+filesystem images offline on macOS, Linux, and Windows. REA reads local bytes
+directly without mounting the image, calling an external tool, or executing
+anything inside it.
+
+The leading eight bytes `-rom1fs-` identify romfs regardless of filename.
+Reading the fixed superblock fields requires 16 bytes. For example, if the
+file ends just after the signature, `rea inspect-artifact image --json`
+reports `details.failure_kind: "truncated"` with `field: "superblock"`,
+`available_bytes: 8` and `required_bytes: 16`. Recover the complete image
+before retrying. The seven-byte prefix `-rom1fs` alone cannot identify romfs.
 
 The same reader serves CLI and MCP. The root is an archive with unknown
 executable architecture. `open_binary` reports `format: "romfs"`.
