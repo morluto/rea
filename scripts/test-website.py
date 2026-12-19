@@ -3047,6 +3047,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "languages.json.*duplicate.*dir"):
                 languages(root)
 
+    def test_language_picker_rejects_blank_names_and_preserves_multiword_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/languages.json"
+            path.parent.mkdir(parents=True)
+            item = {"code": "en", "readme": "README.md", "dir": "ltr"}
+            for name in ("   ", "\t\n", "\u00a0"):
+                path.write_text(json.dumps([{**item, "name": name}]))
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "nonempty"):
+                    language_markup(root, "index.html")
+            path.write_text(json.dumps([{**item, "name": "English (US)"}]))
+            selector, _ = language_markup(root, "index.html")
+            self.assertIn('aria-label="English (US)"', selector)
+
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
