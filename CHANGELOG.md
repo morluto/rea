@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
+
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
