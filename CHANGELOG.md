@@ -28,6 +28,8 @@
 
 - Translate separate website paragraphs when their optional closing tags are omitted.
 
+- Translate definition lists with omitted item end tags, including grouped descriptions. [#21403](https://github.com/morluto/rea/pull/21403). Thanks @XiaoBinGan.
+
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
 
 - Preserve visible breadcrumb metadata after self-closing templates inside SVG and MathML.
