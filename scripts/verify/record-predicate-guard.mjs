@@ -70,8 +70,10 @@ const assignmentIndex = (tokens, start) => {
     const text = tokens[index].text;
     if (text === "(" || text === "[" || text === "{") depth += 1;
     else if (text === ")" || text === "]" || text === "}") depth -= 1;
+    else if (depth === 0 && text === "<")
+      index = afterTypeArguments(tokens, index) - 1;
     else if (depth === 0 && text === "=") return index;
-    else if (depth === 0 && text === ";") return undefined;
+    else if (depth === 0 && [",", ";"].includes(text)) return undefined;
   }
   return undefined;
 };
@@ -80,13 +82,13 @@ const helperTest = (source, tokens, index) => {
   const arrow = tokens[index].text === "const";
   let open;
   if (arrow) {
-    const assignment = assignmentIndex(tokens, index + 2);
-    if (assignment === undefined) return undefined;
-    const afterAssignment = assignment + 1;
-    open =
-      tokens[afterAssignment]?.text === "<"
-        ? afterTypeArguments(tokens, afterAssignment)
-        : afterAssignment;
+    let assignment = index + 2;
+    if (tokens[assignment]?.text === ":") {
+      assignment = assignmentIndex(tokens, assignment + 1);
+    }
+    if (assignment === undefined || tokens[assignment]?.text !== "=")
+      return undefined;
+    open = afterTypeArguments(tokens, assignment + 1);
   } else if (tokens[index + 1]?.kind === "id") {
     open = afterTypeArguments(tokens, index + 2);
   } else {
@@ -136,7 +138,7 @@ export const recordPredicateCounts = (source) => {
       (token.text === "const" && binding) ||
       (token.text === "function" &&
         !isMemberAccess(tokens[index - 1]) &&
-        (binding || tokens[index + 1]?.text === "("))
+        (binding || ["(", "<"].includes(tokens[index + 1]?.text)))
     ) {
       if (tokens[index + 1]?.text === "isRecord") named += 1;
       const helper = helperTest(source, tokens, index);
