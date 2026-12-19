@@ -338,6 +338,8 @@
 
 - Reuse authored page text and prose spans when preparing every website language edition.
 
+- Deduplicate website translation source references without rescanning earlier locations. [#21531](https://github.com/morluto/rea/pull/21531). Thanks @ShuaixinHuang.
+
 - Reduce repeated HTML tree scans when generating the website’s Markdown pages.
 
 - Build the macOS process helper once for Apple artifact tests while keeping compiler regressions on the fallback path.
