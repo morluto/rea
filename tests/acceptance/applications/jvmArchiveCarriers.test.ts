@@ -3,17 +3,25 @@ import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
+  artifactExtractionResultSchema,
   artifactInventoryResultSchema,
   artifactRootOccurrence,
   type ArtifactInventoryResult,
 } from "../../../src/domain/artifactGraph.js";
+import { artifactComparisonResultSchema } from "../../../src/domain/artifactComparison.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
-import { zipArchive } from "../../../src/domain/desktop/zipArchive.fixture.js";
+import {
+  unicodePathExtra,
+  zipArchive,
+} from "../../../src/domain/desktop/zipArchive.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { javaClassFile } from "../../fixtures/javaClassFile.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const inventoryFromInspection = (
@@ -103,6 +111,23 @@ cliTest(
       const mcp = await call("inspect_artifact", { path });
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
+      for (const raw of [result.json, mcp.structuredContent]) {
+        const report = artifactInspectionResultSchema.parse(
+          parseEvidence(raw).normalized_result,
+        );
+        const extraction = report.next_probes.find(
+          (probe) => probe.operation === "extract_artifact",
+        );
+        if (format === "jar")
+          expect(extraction).toMatchObject({
+            authority: "artifact-bytes",
+            rationale: expect.stringContaining("jar_class"),
+          });
+        else if (format === "war" || format === "ear") {
+          expect(extraction?.rationale).toContain("occurrence_ids");
+          expect(extraction?.rationale).not.toContain("jar_class");
+        } else expect(extraction?.rationale ?? "").not.toContain("jar_class");
+      }
     }
   },
 );
@@ -150,6 +175,7 @@ cliTest(
     expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
     expect(artifactRootOccurrence(inventory)?.format_metadata).toEqual({
       kind: "jar-manifest",
+      stored_name_overrides: "recorded",
       status: "unreadable",
       manifest_path: name,
       multi_release: null,
@@ -281,6 +307,7 @@ cliTest(
       const inventory = inventoryFromInspection(result.json);
       expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
         kind: "jar-manifest",
+        stored_name_overrides: "recorded",
         ...expected,
       });
       expect(inventory.occurrences).toContainEqual(
@@ -293,5 +320,380 @@ cliTest(
       expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
       expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
     }
+  },
+);
+
+cliTest(
+  "extracts the effective stored JAR class by Java release through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-effective-class-");
+    const path = join(root, "releases.jar");
+    const eligible = "META-INF/versions/11/app/Main.class";
+    const displayed = "other.class";
+    await writeFile(
+      path,
+      zipArchive([
+        {
+          name: "META-INF/MANIFEST.MF",
+          data: "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n",
+        },
+        { name: "app/Main.class", data: "base" },
+        {
+          name: "META-INF/versions/17/app/Stored.class",
+          data: "stored",
+          centralExtra: unicodePathExtra(
+            "META-INF/versions/17/app/Stored.class",
+            displayed,
+          ),
+        },
+        { name: eligible, data: "effective" },
+        { name: "META-INF/versions/9/app/Main.class/" },
+        { name: "META-INF/versions/17/app/Main.class", data: "future" },
+        { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
+      ]),
+    );
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    for (const { internalName, release, entry, data } of [
+      {
+        internalName: "app/Main",
+        release: 8,
+        entry: "app/Main.class",
+        data: "base",
+      },
+      {
+        internalName: "app/Main",
+        release: 9,
+        entry: "app/Main.class",
+        data: "base",
+      },
+      {
+        internalName: "app/Main",
+        release: 16,
+        entry: eligible,
+        data: "effective",
+      },
+      {
+        internalName: "app/Stored",
+        release: 17,
+        entry: displayed,
+        data: "stored",
+      },
+    ]) {
+      const selection = { internal_name: internalName, java_release: release };
+      const output = join(root, `cli-${release}`);
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--jar-class",
+          JSON.stringify(selection),
+          "--output-root",
+          output,
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const cliResult = artifactExtractionResultSchema.parse(
+        parseEvidence(result.json).normalized_result,
+      );
+      expect(cliResult.artifacts).toEqual([
+        expect.objectContaining({
+          relative_path: entry,
+          sha256: createHash("sha256").update(data).digest("hex"),
+        }),
+      ]);
+      expect(await readFile(join(output, entry), "utf8")).toBe(data);
+      const mcpOutput = join(root, `mcp-${release}`);
+      const mcp = await call("extract_artifact", {
+        jar_class: selection,
+        output_root: mcpOutput,
+      });
+      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+      const mcpResult = artifactExtractionResultSchema.parse(
+        parseEvidence(mcp.structuredContent).normalized_result,
+      );
+      expect(mcpResult.artifacts).toEqual(cliResult.artifacts);
+      expect(mcpResult.extraction_manifest.selected_occurrence_ids).toEqual(
+        cliResult.extraction_manifest.selected_occurrence_ids,
+      );
+      expect(await readFile(join(mcpOutput, entry), "utf8")).toBe(data);
+    }
+  },
+);
+
+cliTest(
+  "compares the JAR lookup name independently of display path and content",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-name-comparison-");
+    const { call } = await connectLocalToolsMcp();
+    const expectedPath = "café.class";
+    const left = join(root, "regular.jar");
+    const right = join(root, "alias.jar");
+    const invalid = join(root, "invalid.jar");
+    const decomposed = join(root, "decomposed.jar");
+    await writeFile(
+      decomposed,
+      zipArchive([{ name: expectedPath.normalize("NFD"), data: "class" }]),
+    );
+    await writeFile(left, zipArchive([{ name: expectedPath, data: "class" }]));
+    await writeFile(
+      right,
+      zipArchive([
+        {
+          name: "other.class",
+          data: "class",
+          centralExtra: unicodePathExtra("other.class", expectedPath),
+        },
+      ]),
+    );
+    const placeholder = "xxxx.class";
+    const raw = Buffer.from("caf\x82.class", "latin1");
+    await writeFile(
+      invalid,
+      rewriteZipMemberName(
+        zipArchive([{ name: placeholder, data: "class" }]),
+        placeholder,
+        raw,
+      ),
+    );
+    for (const [other, classification, dimension] of [
+      [right, "changed", "metadata"],
+      [decomposed, "changed", "metadata"],
+      [invalid, "unknown", "availability"],
+    ] as const) {
+      const args = {
+        left: { kind: "path", path: left },
+        right: { kind: "path", path: other },
+      };
+      const compared = await cli.run({
+        arguments: ["compare-artifacts", JSON.stringify(args), "--json"],
+      });
+      expect(compared.exitCode, compared.stdout + compared.stderr).toBe(0);
+      const response = await callOk(call, "compare_artifacts", args);
+      for (const result of [compared.json, response.structuredContent]) {
+        const comparison = artifactComparisonResultSchema.parse(
+          parseEvidence(result).normalized_result,
+        );
+        const change = comparison.changes.find(
+          (row) => row.logical_path === expectedPath,
+        );
+        expect(change).toMatchObject({
+          classification,
+          dimensions: [dimension],
+        });
+        expect(change?.left_artifact_id).toBe(change?.right_artifact_id);
+      }
+    }
+  },
+);
+
+const manifest = {
+  name: "META-INF/MANIFEST.MF",
+  data: "Multi-Release: true\n\n",
+};
+const base = { name: "app/Main.class", data: "base" };
+const override = {
+  name: "META-INF/versions/11/app/Main.class",
+  data: "versioned",
+};
+
+for (const { name, members, reason } of [
+  {
+    name: "ambiguous manifest",
+    members: [
+      manifest,
+      { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
+      base,
+      override,
+    ],
+    reason: "manifest decision is unresolved",
+  },
+  {
+    name: "display-only match",
+    members: [
+      {
+        name: "other.class",
+        data: "other",
+        centralExtra: unicodePathExtra("other.class", base.name),
+      },
+    ],
+    reason: "no effective JAR entry",
+  },
+  {
+    name: "symlink override",
+    members: [
+      manifest,
+      base,
+      { ...override, madeBy: 3 << 8, external: (0o120777 << 16) >>> 0 },
+    ],
+    reason: "not a regular file",
+  },
+  {
+    name: "duplicate override",
+    members: [manifest, base, override, { ...override, data: "duplicate" }],
+    reason: "duplicate occurrences",
+  },
+]) {
+  cliTest("refuses effective JAR selection for " + name, async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-jvm-unknown-effective-class-",
+    );
+    const path = join(root, "selection.jar");
+    const output = join(root, "output");
+    const selection = { internal_name: "app/Main", java_release: 11 };
+    await writeFile(path, zipArchive(members));
+    const result = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--jar-class",
+        JSON.stringify(selection),
+        "--output-root",
+        output,
+        "--json",
+      ],
+    });
+    expect(result.exitCode, name).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "artifact_operation_failed",
+      message: expect.stringContaining(reason),
+    });
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const mcp = await call("extract_artifact", {
+      jar_class: selection,
+      output_root: output,
+    });
+    expect(parseMcpToolError(mcp).error).toMatchObject({
+      code: "artifact_operation_failed",
+      message: expect.stringContaining(reason),
+    });
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+}
+
+cliTest(
+  "keeps Java 8 base selection but refuses to guess a release after a manifest CRC failure",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-selection-crc-");
+    const path = join(root, "selection.jar");
+    await writeFile(
+      path,
+      zipArchive([{ ...manifest, crc: 0 }, base, override]),
+    );
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const policy = "record-and-continue";
+    for (const release of [8, 11]) {
+      const selection = { internal_name: "app/Main", java_release: release };
+      const cliRoot = join(root, `cli-${release}`);
+      const mcpRoot = join(root, `mcp-${release}`);
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--integrity-policy",
+          policy,
+          "--jar-class",
+          JSON.stringify(selection),
+          "--output-root",
+          cliRoot,
+          "--json",
+        ],
+      });
+      const mcp = await call("extract_artifact", {
+        jar_class: selection,
+        integrity_policy: policy,
+        output_root: mcpRoot,
+      });
+      if (release === 8) {
+        expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+        expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+        for (const output of [cliRoot, mcpRoot])
+          expect(await readFile(join(output, base.name), "utf8")).toBe(
+            base.data,
+          );
+      } else {
+        const error = {
+          code: "artifact_operation_failed",
+          message: expect.stringContaining("manifest decision is unresolved"),
+        };
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject(error);
+        expect(parseMcpToolError(mcp).error).toMatchObject(error);
+        for (const output of [cliRoot, mcpRoot])
+          await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    }
+  },
+);
+
+cliTest(
+  "rejects invalid JAR class names at the request field before inventory",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-class-name-");
+    const path = join(root, "app.jar");
+    const output = join(root, "output");
+    await writeFile(path, zipArchive([base]));
+    const selection = { internal_name: "app.Main", java_release: 17 };
+    const error = {
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["jar_class", "internal_name"],
+            message: expect.stringContaining("app/Main"),
+          },
+        ],
+      },
+    };
+    const result = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--jar-class",
+        JSON.stringify(selection),
+        "--output-root",
+        output,
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "VALIDATION_ERROR",
+      fieldErrors: [
+        {
+          path: "jarClass.internal_name",
+          message: expect.stringContaining("app/Main"),
+        },
+      ],
+    });
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    await writeFile(path, "changed after admission");
+    for (const internal_name of [
+      "",
+      "app.Main",
+      "app/Main.class",
+      "app//Main",
+      "/Main",
+      "app/",
+      "app\\Main",
+      "[Lapp/Main",
+      "app/Main;",
+      "app/\0",
+      "app/\ud800",
+    ]) {
+      const response = await call("extract_artifact", {
+        jar_class: { ...selection, internal_name },
+        output_root: output,
+      });
+      expect(parseMcpToolError(response).error, internal_name).toMatchObject(
+        error,
+      );
+    }
+    await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

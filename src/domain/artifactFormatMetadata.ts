@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
-import { jarManifestMetadataSchema } from "./formatMetadata/jarMetadata.js";
+import {
+  jarEntryMetadataSchema,
+  jarManifestMetadataSchema,
+} from "./formatMetadata/jarMetadata.js";
 import {
   applePefEntryMetadataSchema,
   applePefMetadataSchema,
@@ -149,6 +152,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   arMetadataSchema,
   arEntryMetadataSchema,
   jarManifestMetadataSchema,
+  jarEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -303,6 +307,11 @@ const declarationsByKind: {
           }
         : {}),
     }),
+  },
+  "jar-entry": {
+    ...declaredFields("stored_name"),
+    unreadable: (metadata) =>
+      metadata.stored_name === null ? ["stored_name"] : [],
   },
   "jar-manifest":
     "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",

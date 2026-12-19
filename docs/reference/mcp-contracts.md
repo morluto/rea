@@ -2381,8 +2381,9 @@ canonical `integrity_contradictions` records and marks application graph
 coverage partial when any mismatch is continued. Contradicted nested ASARs
 remain opaque.
 
-`extract_artifact` accepts optional `output_root` and `occurrence_ids` inputs.
-The CLI equivalents are `--output-root` and repeatable `--occurrence-id`.
+`extract_artifact` accepts an optional `output_root` and one optional selector,
+`occurrence_ids` or `jar_class`. CLI uses `--output-root`, repeatable
+`--occurrence-id` and `--jar-class`, respectively.
 `output_root` is an absolute path on the REA host: its parent must exist and the
 root must not exist, even as an empty directory or a symbolic link. Omitting it
 keeps the fresh `rea-extracted-<uuid>` directory under Node's temporary directory
@@ -2391,7 +2392,18 @@ the caller owns its later removal. A failed extraction rolls back only its own
 output and reports any cleanup failure.
 An output root inside the source directory, including a symlink alias, is refused.
 
-Obtain exact IDs from the active artifact's inventory. Omitting `occurrence_ids`
+For one class in a complete JAR inventory, use
+`{"jar_class":{"internal_name":"app/Main","java_release":17}}`.
+Supply the case-sensitive slash-separated name without a `.class` suffix.
+Java 8 selects the base entry. With a multi-release manifest, later releases
+select the highest eligible stored version, falling back to the base entry
+when no version applies. An unresolved manifest decision, an ambiguous
+winning entry or a non-file winner prevents extraction. For WAR, EAR or
+embedded JAR files, select the exact occurrence and open the extracted
+archive before selecting a class. A selected path identifies stored bytes.
+Inspect the extracted file to establish its actual class identity.
+
+Obtain exact IDs from the active artifact's inventory. Omitting both selectors
 extracts all regular entries exposed by the active reader. An explicit selection
 must be nonempty and unique; unknown IDs, directories, links, the root and nested
 archive members are rejected before output creation. Open the containing archive
@@ -2454,9 +2466,11 @@ attachment. Native checksum verification failures still refuse traversal;
 contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
-`source_path` retains the original path within the owning reader when Unicode
-NFC or reader admission changes its spelling; it is source evidence, not an
-output destination. New ASAR file occurrences explicitly record the boolean
+`source_path` retains the original path within the owning reader when
+normalization changes its spelling, including Unicode NFC, a leading `./` or a
+trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+supply the stored file `app/Main.class`. Use `source_path` as source evidence
+and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed
 entry. This field describes archive storage, independently of whether the bytes
 were available or passed integrity verification. Older occurrences may omit it;
@@ -2465,7 +2479,7 @@ omission remains unknown and must not be defaulted to `false`.
 known and differ. If only one value is known, storage comparison is unknown;
 when both are omitted, storage is not compared.
 
-`compare_artifacts` also compares the declarations in the `format_metadata` of <!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->UnityFS members (`unityfs-entry`), PyInstaller entries
+`compare_artifacts` also compares the declarations in the `format_metadata` of <!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->JAR entries (`jar-entry`), UnityFS members (`unityfs-entry`), PyInstaller entries
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
@@ -2473,7 +2487,12 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
-each format's guide names the compared fields. A changed declaration is a
+each format's guide names the compared fields. Two JARs compare the stored
+UTF-8 lookup name (`stored_name`), even if ZIP display names agree. An
+undecodable name stays unknown. The JAR root records
+`stored_name_overrides: "recorded"` when the reader checked stored names and
+retained differences. Without this marker, a missing override in saved
+Evidence leaves the stored name unknown. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
 unknown and adds a limitation. A field that either side could not read is
