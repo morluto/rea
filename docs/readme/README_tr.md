@@ -124,6 +124,16 @@ nişan aldığını bulun.
 [Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/th04/) ·
 [Yeniden yapım deposu](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut proje taslaklarına yapılan başvuruları bulma
+
+CapCut Desktop 9.8.0’ın yerel taslak dosyalarına nerede başvurduğunu bulun. İncelemede
+editörün kitaplığında `draft_info.json` ve `draft_content.json` bulundu. ReaCut, REA
+bulgularını uygulamanın ajan kitaplığına kaydediyor. ReaCut demosu altyazı hazırlama
+sürecini gösteriyor.
+[İncelemeyi okuyun](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Altyazı demosunu izleyin](https://reacut.app/#agent) ·
+[ReaCut deposu](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Tüm vaka çalışmalarını görün](https://rea.tools/tr/showcase/)
 
 REA'yı ilginç bir şey üzerinde mi kullandınız? Hedefi, sorunuzu ve bulduklarınızı

@@ -96,6 +96,14 @@ npx rea-agents setup
 [閱讀案例](https://rea.tools/zh-TW/showcase/th04/) ·
 [重建專案儲存庫](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — 找出 CapCut 專案草稿的參照
+
+找出 CapCut Desktop 9.8.0 在哪裡參照本機草稿檔案。調查在編輯器的程式庫中找到 `draft_info.json` 和
+`draft_content.json`。ReaCut 將 REA 的調查結果記錄在應用程式的代理程式庫中。ReaCut 的示範展示了字幕製作流程。
+[閱讀調查結果](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[觀看字幕示範](https://reacut.app/#agent) ·
+[ReaCut 儲存庫](https://github.com/Xiangyu-CAS/ReaCut)
+
 [查看全部案例](https://rea.tools/zh-TW/showcase/)
 
 用 REA 分析過有趣的東西？歡迎透過 [issue](https://github.com/morluto/rea/issues) 或 [pull request](https://github.com/morluto/rea/pulls) 分享，說明目標、你的問題和你的發現。

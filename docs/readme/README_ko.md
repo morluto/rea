@@ -117,6 +117,15 @@ PC-98 게임이 탄환 고리의 간격을 정하고 플레이어를 겨냥하�
 [사례 연구 읽기](https://rea.tools/ko/showcase/th04/) ·
 [재구현 저장소](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut 프로젝트 초안 참조 찾기
+
+CapCut Desktop 9.8.0이 로컬 초안 파일을 어디에서 참조하는지 찾아봅니다. 조사 중 편집기 라이브러리에서 `draft_info.json`과
+`draft_content.json`을 찾았습니다. ReaCut은 REA의 조사 결과를 앱의 에이전트 라이브러리에 기록합니다. ReaCut 데모에서 자막 작업
+흐름을 볼 수 있습니다.
+[조사 내용 읽기](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[자막 데모 보기](https://reacut.app/#agent) ·
+[ReaCut 저장소](https://github.com/Xiangyu-CAS/ReaCut)
+
 [모든 사례 보기](https://rea.tools/ko/showcase/)
 
 REA로 흥미로운 것을 분석해 보셨나요? 대상, 질문, 알아낸 내용을 담아

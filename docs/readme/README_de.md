@@ -129,6 +129,16 @@ Spieler richtet.
 [Fallstudie lesen](https://rea.tools/de/showcase/th04/) ·
 [Rekonstruktionsrepository](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Verweise auf CapCut-Projektentwürfe finden
+
+Finde heraus, wo CapCut Desktop 9.8.0 auf lokale Entwurfsdateien verweist. Die
+Untersuchung fand `draft_info.json` und `draft_content.json` in der Bibliothek des
+Editors. ReaCut hält die Ergebnisse von REA in der Agentenbibliothek der App fest. Die
+Demo von ReaCut zeigt den Ablauf für Untertitel.
+[Untersuchung lesen](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Untertitel-Demo ansehen](https://reacut.app/#agent) ·
+[ReaCut-Repository](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Alle Fallstudien ansehen](https://rea.tools/de/showcase/)
 
 Hast du mit REA etwas Spannendes untersucht? Teile es in einem

@@ -127,6 +127,16 @@ npx rea-agents setup
 [مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/th04/) ·
 [مخزن بازسازی](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — یافتن ارجاع‌ها به پیش‌نویس پروژه‌های CapCut
+
+ببینید CapCut Desktop 9.8.0 در کجا به فایل‌های محلی پیش‌نویس ارجاع می‌دهد. در این بررسی،
+`draft_info.json` و `draft_content.json` در کتابخانهٔ ویرایشگر پیدا شدند. ReaCut
+یافته‌های REA را در کتابخانهٔ عاملِ برنامه ثبت می‌کند. دموی ReaCut فرایند ساخت زیرنویس
+را نشان می‌دهد.
+[مطالعهٔ بررسی](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[دیدن دموی زیرنویس](https://reacut.app/#agent) ·
+[مخزن ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [دیدن همهٔ نمونه‌ها](https://rea.tools/fa/showcase/)
 
 با REA چیز جالبی را بررسی کرده‌اید؟ آن را در یک

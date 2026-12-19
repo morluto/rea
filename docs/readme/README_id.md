@@ -129,6 +129,16 @@ mengarahkannya ke pemain.
 [Baca studi kasus](https://rea.tools/id/showcase/th04/) ·
 [Repositori rekonstruksi](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Menemukan rujukan ke draf proyek CapCut
+
+Cari tahu di mana CapCut Desktop 9.8.0 merujuk ke berkas draf lokal. Penyelidikan
+menemukan `draft_info.json` dan `draft_content.json` dalam pustaka editor. ReaCut
+mencatat temuan REA dalam pustaka agen di aplikasi. Demo ReaCut menunjukkan alur kerja
+pembuatan takarir.
+[Baca hasil penyelidikan](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Tonton demo takarir](https://reacut.app/#agent) ·
+[Repositori ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Lihat semua studi kasus](https://rea.tools/id/showcase/)
 
 Pernah memakai REA untuk sesuatu yang menarik? Bagikan melalui

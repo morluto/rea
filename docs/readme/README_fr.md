@@ -125,6 +125,16 @@ Découvrez comment le jeu PC-98 espace un anneau de projectiles et le dirige ver
 le joueur. [Lire l'étude de cas](https://rea.tools/fr/showcase/th04/) ·
 [Dépôt de la reconstruction](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Retrouver les références aux brouillons de projets CapCut
+
+Repérez où CapCut Desktop 9.8.0 fait référence aux fichiers de brouillon locaux.
+L’enquête a trouvé `draft_info.json` et `draft_content.json` dans la bibliothèque de
+l’éditeur. ReaCut consigne les résultats de REA dans la bibliothèque d’agents de
+l’application. Sa démonstration montre comment créer des sous-titres.
+[Lire l’enquête](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Voir la démonstration des sous-titres](https://reacut.app/#agent) ·
+[Dépôt de ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Voir toutes les études de cas](https://rea.tools/fr/showcase/)
 
 Vous avez utilisé REA sur un sujet intéressant ? Partagez-le dans une

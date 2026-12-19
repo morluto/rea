@@ -122,6 +122,16 @@ PC-98 গেমটি কীভাবে বুলেটের একটি র�
 খুঁজে বের করুন। [কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/th04/) ·
 [পুনর্গঠনের রিপোজিটরি](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut প্রকল্পের খসড়ার উল্লেখ খুঁজে বের করা
+
+CapCut Desktop 9.8.0 কোথায় স্থানীয় খসড়া ফাইলের উল্লেখ করে, তা খুঁজে দেখুন। অনুসন্ধানে
+সম্পাদকের লাইব্রেরিতে `draft_info.json` ও `draft_content.json` পাওয়া গেছে, আর ReaCut
+অ্যাপের এজেন্ট লাইব্রেরিতে REA-এর ফলাফল সংরক্ষণ করে। ReaCut-এর ডেমোতে সাবটাইটেল তৈরির
+ধাপগুলো দেখানো হয়েছে।
+[অনুসন্ধানটি পড়ুন](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[সাবটাইটেলের ডেমো দেখুন](https://reacut.app/#agent) ·
+[ReaCut-এর রিপোজিটরি](https://github.com/Xiangyu-CAS/ReaCut)
+
 [সব কেস স্টাডি দেখুন](https://rea.tools/bn/showcase/)
 
 মজার কিছুতে REA ব্যবহার করেছেন? টার্গেট, আপনার প্রশ্ন আর যা খুঁজে পেয়েছেন

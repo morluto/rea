@@ -123,6 +123,16 @@ npx rea-agents setup
 [Прочитати дослідження](https://rea.tools/uk/showcase/th04/) ·
 [Репозиторій реконструкції](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Пошук посилань на чернетки проєктів CapCut
+
+З’ясуйте, де CapCut Desktop 9.8.0 посилається на локальні файли чернеток. Під час
+дослідження в бібліотеці редактора знайшли `draft_info.json` і `draft_content.json`.
+ReaCut зберігає результати REA в бібліотеці агентів застосунку. Демонстрація ReaCut
+показує процес створення субтитрів.
+[Прочитати дослідження](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Переглянути демонстрацію субтитрів](https://reacut.app/#agent) ·
+[Репозиторій ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Усі приклади](https://rea.tools/uk/showcase/)
 
 Дослідили з REA щось цікаве? Поділіться цим в
