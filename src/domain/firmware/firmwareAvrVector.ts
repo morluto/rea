@@ -128,7 +128,6 @@ const decodeOneAvrRjmpSlot = (options: {
 
 export interface DecodedAvrVectorSlots {
   readonly slotBytes: 2 | 4 | null;
-  readonly addressableEntries: number;
   readonly slots: AvrVectorSlot[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
@@ -142,7 +141,7 @@ export interface DecodedAvrVectorSlots {
 export const decodeAvrVectorSlots = (options: {
   readonly tableBytes: Buffer;
   readonly vectorTableOffset: number;
-  readonly baseAddress: number;
+  readonly tableAddress: number;
   readonly maxEntries: number;
   readonly explicitSlotBytes?: 2 | 4;
   readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
@@ -151,13 +150,12 @@ export const decodeAvrVectorSlots = (options: {
   const {
     tableBytes,
     vectorTableOffset,
-    baseAddress,
+    tableAddress,
     maxEntries,
     explicitSlotBytes,
     svdMap,
     anomalies,
   } = options;
-  const tableAddress = baseAddress + vectorTableOffset;
   const detection =
     explicitSlotBytes !== undefined
       ? { slotBytes: explicitSlotBytes, inspectedBytes: 0 }
@@ -169,11 +167,7 @@ export const decodeAvrVectorSlots = (options: {
   const activeIrqs: number[] = [];
 
   if (slotBytes === null) {
-    if (
-      tableBytes.length >= 2 &&
-      maxEntries >= 1 &&
-      tableAddress < AVR_PROGRAM_SPACE_END_BYTES
-    ) {
+    if (tableBytes.length >= 2 && maxEntries >= 1) {
       const hw0 = readUint16At(tableBytes, 0, true);
       const rawWords = [hex16(hw0)];
       const erased = isErasedHalfword(hw0);
@@ -210,7 +204,6 @@ export const decodeAvrVectorSlots = (options: {
     const decodedSlotBytes = slots.length * 2;
     return {
       slotBytes: null,
-      addressableEntries: slots.length,
       slots,
       activeTargets,
       activeIrqs,
@@ -219,14 +212,9 @@ export const decodeAvrVectorSlots = (options: {
     };
   }
 
-  const addressableEntries =
-    tableAddress >= AVR_PROGRAM_SPACE_END_BYTES
-      ? 0
-      : Math.floor((AVR_PROGRAM_SPACE_END_BYTES - tableAddress) / slotBytes);
   const entryCount = Math.min(
     maxEntries,
     Math.floor(tableBytes.length / slotBytes),
-    addressableEntries,
   );
 
   for (let i = 0; i < entryCount; i += 1) {
@@ -330,7 +318,6 @@ export const decodeAvrVectorSlots = (options: {
   const decodedSlotBytes = entryCount * slotBytes;
   return {
     slotBytes,
-    addressableEntries,
     slots,
     activeTargets,
     activeIrqs,
