@@ -37,6 +37,15 @@ undefined. Installation `application.properties` has a fixed 1 MiB read allowanc
 with no runtime override. The failure retains that allowance and directs recovery
 at the selected installation metadata.
 
+If `rea doctor --provider ghidra --json` fails, find the `java` check in
+`providerInspections[].checks[]`. Even when `detail` identifies a full JDK,
+`ok: false` with `code: "version_unresolved"` can mean REA could not read
+Ghidra's Java requirements. If `remediation` names an unavailable
+`application.properties` or a missing `application.java.min`, point
+`GHIDRA_INSTALL_DIR` at the extracted release root containing
+`Ghidra/application.properties`. Run doctor again to learn the supported
+Java range before changing `JAVA_HOME`.
+
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
 Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares
