@@ -63,6 +63,70 @@ const inspectedInventory = (raw: unknown) => {
   );
 };
 
+const realFixtureRoot = process.env.REA_TEST_JVM_CLASSES;
+
+cliTest.skipIf(realFixtureRoot === undefined)(
+  "matches javac and desktop, server and nested JDK class identities through CLI and MCP",
+  async ({ cli }) => {
+    const { call } = await connectLocalToolsMcp();
+    const runtimeClass = join(
+      realFixtureRoot!,
+      "classes",
+      "java",
+      "lang",
+      "String.class",
+    );
+    const compiled = [8, 11, 17, 21].map((release) => ({
+      path: join(realFixtureRoot!, String(release), "fixtures", "Probe.class"),
+      major: release + 44,
+    }));
+    const classes = join(realFixtureRoot!, "classes");
+    const samples = [
+      ...compiled,
+      { path: runtimeClass, major: 65 },
+      { path: join(classes, "java", "util", "Map$Entry.class"), major: 65 },
+      { path: join(classes, "java", "awt", "Window.class"), major: 65 },
+      {
+        path: join(
+          classes,
+          "com",
+          "sun",
+          "net",
+          "httpserver",
+          "HttpServer.class",
+        ),
+        major: 65,
+      },
+    ];
+    for (const { path, major } of samples) {
+      const bytes = await readFile(path);
+      expect(bytes.readUInt16BE(6)).toBe(major);
+      if (path === runtimeClass) expect(bytes.byteLength).toBeGreaterThan(8192);
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const inventory = inspectedInventory(result.json);
+      expect(inventory.manifest).toMatchObject({
+        root_format: "jvm-class",
+        root_sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+      expect(inventory.nodes).toContainEqual(
+        expect.objectContaining({
+          artifact_id: inventory.manifest.root_artifact_id,
+          format: "jvm-class",
+          sha256: inventory.manifest.root_sha256,
+          architecture: null,
+        }),
+      );
+      const mcp = await call("inspect_artifact", { path });
+      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+      expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
+      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
+    }
+  },
+);
+
 cliTest(
   "identifies standalone JVM class bytes with a digest through CLI and stdio MCP",
   async ({ cli }) => {
