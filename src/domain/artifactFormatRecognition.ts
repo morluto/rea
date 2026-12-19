@@ -402,7 +402,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "kubernetes-audit-log" }
       : undefined;
   },
-  when("evtx", hasEvtxHeader),
+  ({ prefix, fileSize }) =>
+    hasEvtxHeader(prefix, fileSize)
+      ? { state: "recognized", format: "evtx" }
+      : undefined,
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
