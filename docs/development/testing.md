@@ -199,6 +199,9 @@ no compiled-runtime prerequisite, not a fixed time budget.
 
 `npm run lint` prints errors and a warning summary; `npm run jscpd` prints
 duplication statistics. Complete reports remain in `.cache/static-checks/`.
+To check the installed version or see the available options without scanning,
+run `npm run jscpd -- --version` or `npm run lint:typed -- --help`. Neither
+command creates or refreshes a report; an existing report is from the last scan.
 The fast gate uploads them as `static-check-reports`. Full qualification
 uploads duplication diagnostics from the deep job as
 `static-deep-check-reports`, including after that gate fails. On reruns, both
@@ -208,6 +211,11 @@ without the artifacts lock, so it can record hashes while `check:pr` or
 `check:test` already holds that lock. The CI jobs still run the locked
 `check:ci:fast` and `check:ci:deep:job` commands.
 Use `npm run lint:details` or `npm run jscpd:details` for all console diagnostics.
+Use `npm run jscpd -- --list` to list supported formats without replacing the
+last report. Use `--semantic-models` instead for the model list, or `--debug`
+for the merged configuration. To scan a directory named `--list` instead, use
+`npm run jscpd -- -- --list`: npm consumes the first `--`, and jscpd treats
+everything after the second as a path.
 Both duplicate commands scan production and test code using the limit in
 [`.jscpd.json`](https://github.com/morluto/rea/blob/main/.jscpd.json).
 The summary commands preserve checker failures and restore reports from cached
@@ -1512,7 +1520,9 @@ placeholder start times, skipped jobs, and missing or invalid timestamps remain
 unknown. The reporter targets each selected run and attempt explicitly.
 Summed job elapsed time is parallel work, not workflow wall time, CPU time,
 memory usage, or billing. Step names identify samples, not complete transfer
-costs. Its queue, execution, and failures are independent of the required gate
+costs. A named install step that starts with `npm ci` contributes its whole
+duration, including any later commands in the same step. The timing collector's
+queue, execution, and failures are independent of the required gate
 and publication. CPU time and peak process-family memory are not measured by this API.
 
 The build job saves portable Turbo outputs across runs. Linux real-system lanes

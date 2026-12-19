@@ -49,6 +49,8 @@ function initializePercentDemo() {
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
+      if (stage === "result" && document.activeElement === equals)
+        demo.querySelector('[data-percent-key="reset"]').focus();
       render();
     });
   });
@@ -72,10 +74,16 @@ function initializeHomeNavigation() {
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
-    .map((link) => ({
-      link,
-      target: document.getElementById(link.getAttribute("href").slice(1)),
-    }))
+    .map((link) => {
+      const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
+      let target = document.getElementById(fragment);
+      if (target === null) {
+        try {
+          target = document.getElementById(decodeURIComponent(fragment));
+        } catch {}
+      }
+      return { link, target };
+    })
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
@@ -109,15 +117,22 @@ function initializeHomeNavigation() {
       else entry.link.removeAttribute("aria-current");
     });
     currentLabel.textContent = current.link.textContent;
+    return current.link;
   };
+  const summary = menu.querySelector("summary");
   const updateLayout = () => {
     const nextSidebarLayout =
       window.getComputedStyle(menu).position === "fixed";
+    const summaryBecomesHidden =
+      nextSidebarLayout && !sidebarLayout && document.activeElement === summary;
     if (nextSidebarLayout !== sidebarLayout) {
       sidebarLayout = nextSidebarLayout;
+      if (!sidebarLayout && menu.contains(document.activeElement))
+        summary?.focus({ preventScroll: true });
       menu.open = sidebarLayout;
     }
-    updatePosition();
+    const currentLink = updatePosition();
+    if (summaryBecomesHidden) currentLink.focus();
   };
   let scheduled = false;
   const schedulePosition = () => {
@@ -128,8 +143,17 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
+  const sameTabTarget = (link) => {
+    const target =
+      link.getAttribute("target") ||
+      document.querySelector("base[target]")?.target;
+    return (
+      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
+    );
+  };
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    sameTabTarget(event.currentTarget) &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -140,13 +164,13 @@ function initializeHomeNavigation() {
       if (!isPlainClick(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
-      heading.setAttribute("tabindex", "-1");
+      if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
+        heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
         heading.focus({ preventScroll: true }),
       );
     });
   });
-  const summary = menu.querySelector("summary");
   const dismiss = () => {
     if (sidebarLayout || !menu.open) return false;
     menu.open = false;
@@ -164,7 +188,14 @@ function initializeHomeNavigation() {
   window.addEventListener("resize", schedulePosition, { passive: true });
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
+  document.addEventListener("toggle", schedulePosition, true);
   updateLayout();
+}
+
+function listenForMotionChanges(media, listener) {
+  if (typeof media.addEventListener === "function")
+    media.addEventListener("change", listener);
+  else media.addListener(listener);
 }
 
 function initializeShowcaseTabs() {
@@ -193,7 +224,9 @@ function initializeShowcaseTabs() {
   };
 
   const stop = () => {
-    animation?.cancel();
+    if (animation === null) return;
+    animation.onfinish = null;
+    animation.cancel();
     animation = null;
   };
 
@@ -205,6 +238,7 @@ function initializeShowcaseTabs() {
   const play = () => {
     stop();
     if (still.matches || stoppedForInteraction || document.hidden) return;
+    if (typeof progress?.animate !== "function") return;
     animation = progress.animate(
       [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
       { duration, easing: "linear" },
@@ -252,7 +286,7 @@ function initializeShowcaseTabs() {
   root.addEventListener("pointerenter", pause);
   root.addEventListener("pointerleave", resume);
   root.addEventListener("focusin", stopForInteraction);
-  still.addEventListener("change", () => {
+  listenForMotionChanges(still, () => {
     if (still.matches) stop();
     else play();
   });
@@ -279,7 +313,7 @@ function initializeHeroArt() {
     video.play().catch(() => {});
   };
   syncPlayback();
-  reduced.addEventListener("change", syncPlayback);
+  listenForMotionChanges(reduced, syncPlayback);
   window.addEventListener("website-theme-change", syncPlayback);
   document.addEventListener("visibilitychange", syncPlayback);
 }

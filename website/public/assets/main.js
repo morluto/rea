@@ -5,7 +5,7 @@ async function initializeGitHubStars(t) {
   const key = "rea-github-stars";
   const show = (stars) => {
     const formatted = new Intl.NumberFormat(
-      document.documentElement.lang,
+      document.documentElement.lang || undefined,
     ).format(stars);
     const label = t("REA on GitHub ({count})", { count: formatted });
     count.textContent = formatted;
@@ -21,8 +21,13 @@ async function initializeGitHubStars(t) {
   } catch {
     // Without storage the count appears once GitHub answers.
   }
-  if (savedStars !== null) show(savedStars.stars);
-  if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
+  if (savedStars !== null) {
+    show(savedStars.stars);
+    if (valid(savedStars.time)) {
+      const age = Date.now() - savedStars.time;
+      if (age >= 0 && age < 3_600_000) return;
+    }
+  }
 
   try {
     const response = await fetch("https://api.github.com/repos/morluto/rea", {
@@ -49,6 +54,7 @@ async function initializeWebsite() {
   const { t } = await import("./i18n.js").catch(englishLabels);
 
   function initializeCopyButtons() {
+    let revision = 0;
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
       // Each click restarts the label's lifetime; an earlier timer must not
@@ -60,6 +66,7 @@ async function initializeWebsite() {
         );
         if (target === null) return;
 
+        const current = ++revision;
         const status = document.getElementById("copy-status");
         const content = target.textContent.trim();
         const text =
@@ -68,10 +75,12 @@ async function initializeWebsite() {
             : content.replace(/\s+/g, " ");
         try {
           await navigator.clipboard.writeText(text);
+          if (current !== revision) return;
           button.textContent = t("Copied");
           if (status !== null)
             status.textContent = t("Code copied to clipboard.");
         } catch {
+          if (current !== revision) return;
           const range = document.createRange();
           range.selectNodeContents(target);
           const selection = window.getSelection();
@@ -134,6 +143,10 @@ async function initializeWebsite() {
 
   const isPlainClick = (event) =>
     !event.defaultPrevented &&
+    (
+      event.currentTarget.getAttribute("target") ??
+      document.querySelector("base[target]")?.target
+    )?.toLowerCase() !== "_blank" &&
     event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
@@ -212,6 +225,7 @@ function initializeSectionCopy(t) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
+  let revision = 0;
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
@@ -225,14 +239,17 @@ function initializeSectionCopy(t) {
 
     let reset;
     button.addEventListener("click", async () => {
+      const current = ++revision;
       try {
         await navigator.clipboard.writeText(markdown);
+        if (current !== revision) return;
         button.textContent = t("Copied");
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
           button.textContent = label;
         }, 2000);
       } catch {
+        if (current !== revision) return;
         window.clearTimeout(reset);
         button.textContent = label;
         const field = document.createElement("textarea");

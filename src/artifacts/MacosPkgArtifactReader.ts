@@ -16,6 +16,7 @@ import {
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
+  hasTruncatedXarMagicPrefix,
   XAR_VERSION,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
@@ -465,13 +466,16 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       initial.size,
       signal,
     );
-    if (!hasXarMagic(prefix))
+    if (
+      !hasXarMagic(prefix) &&
+      !hasTruncatedXarMagicPrefix(prefix, initial.size)
+    )
       throw malformedArtifact(
         MACOS_PKG_FORMAT,
         "Installer package magic is not xar!",
         { field: "magic" },
       );
-    metadata.xar.magic = XAR_MAGIC_TEXT;
+    metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
     if (prefix.length < XAR_HEADER_MIN_BYTES) {
       metadata.refusals.push({
         code: "truncated-header",

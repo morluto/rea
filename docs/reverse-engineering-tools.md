@@ -20,7 +20,17 @@ implementation or version. Evidence identifies the command profile as
 the executable is GNU objdump. Other implementations may accept some commands
 while differing in supported options and output.
 
-`inspect_with_objdump` and `rea inspect-with-objdump` capture stdout and stderr as inline Evidence. Their summary, delivered with `detail: "summary"` or when the complete Evidence exceeds the agent result budget, keeps the completion facts and reports `available_counts` of stdout and stderr UTF-16 code units instead of the text; the retained parent keeps the complete output. Artifact inspection Evidence records SHA-256 digests before and after the provider call and whether those observed digests differ; this cannot prove the exact bytes consumed if the artifact changes during execution. Choose one artifact operation: `file_headers`, `section_headers`, `symbols`, `relocations`, `dwarf`, `disassemble`, or `disassemble_all`. `disassemble` maps to `-d`; `disassemble_all` maps to `-D` and has different symbol-boundary semantics. The pathless `inspect_with_objdump {"operation":"architectures"}` MCP call or `rea list-objdump-architectures` CLI command maps to `-i` and produces subjectless Evidence containing the selected command’s output, not a guarantee that any target is supported. GNU objdump uses this option to list its compiled-in BFD targets.
+`inspect_with_objdump` and `rea inspect-with-objdump` capture stdout and stderr as Evidence.
+
+With `detail` omitted, the CLI and a retaining MCP session that offers `inspect_analysis_view` return complete Evidence inline when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget); an over-budget result returns a retained summary when it fits. If the summary also exceeds the budget or cannot be retained, a retaining MCP session returns `resource_constraint` and keeps the complete Evidence; follow `details.reported_limits.agent_budget.next` to page it. The CLI returns delivery facts when the complete result exceeds the budget.
+It includes a summary when that summary fits. Follow `delivery.next` when a
+copy was saved. When no copy was saved, use `delivery.rerun.complete` to
+request inline Evidence or `delivery.rerun.retained` with a new
+`--evidence_output` path.
+
+Other MCP sessions return complete Evidence within the transport limit, and `detail: "complete"` requests full inline Evidence within that limit. `detail: "summary"` retains the complete output and returns one command observation summary, whose `normalized_result.parent_evidence_id` names the retained record for later `inspect_analysis_view` or export; on the CLI it requires `--evidence_output PATH`. The summary keeps the completion facts and reports `available_counts` of stdout and stderr UTF-16 code units instead of the text.
+
+Artifact inspection Evidence records SHA-256 digests before and after the provider call and whether those observed digests differ; this cannot prove the exact bytes consumed if the artifact changes during execution. Choose one artifact operation: `file_headers`, `section_headers`, `symbols`, `relocations`, `dwarf`, `disassemble`, or `disassemble_all`. `disassemble` maps to `-d`; `disassemble_all` maps to `-D` and has different symbol-boundary semantics. The pathless `inspect_with_objdump {"operation":"architectures"}` MCP call or `rea list-objdump-architectures` CLI command maps to `-i` and produces subjectless Evidence containing the selected command’s output, not a guarantee that any target is supported. GNU objdump uses this option to list its compiled-in BFD targets.
 
 Failure to launch the selected executable reports provider unavailability, the
 configured command and the host error under `boundary: "provider-launch"`.

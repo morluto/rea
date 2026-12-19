@@ -153,7 +153,7 @@ for (const [directory, fails] of ${JSON.stringify([
     document: {
       documentElement: root,
       querySelector(selector) {
-        if (selector === 'meta[name="theme-color"]') return meta;
+        if (selector === 'meta[name="theme-color" i]') return meta;
         assert.equal(selector, "[data-theme-toggle]"); return button;
       },
       addEventListener(type, callback) { assert.equal(type, "DOMContentLoaded"); ready = callback; },

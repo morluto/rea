@@ -805,13 +805,15 @@ affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows 
 helpers select the package matrix and curated Windows job. Changes to host
 identity, shared command launch or process ownership select both. Full
 qualification still selects every lane.
-CI timing collection, timing history, and test-report helper edits retain static
-checks and the complete portable suite without selecting unrelated host/provider
-lanes. Classification, qualification, gate, release receipt, and unknown CI
-scripts keep that fast baseline.
+CI timing collection, timing history, Markdown summary formatting, and test-report
+helper edits retain static checks and the complete portable suite without
+selecting unrelated host/provider lanes. Classification, qualification, gate,
+release receipt, and unknown CI scripts keep that fast baseline.
 Package script-only edits select their owning verifier when its entrypoint is
-identifiable; unknown or shared script changes select the fast baseline. Android
-build-script edits retain the Linux suite and workflow validation; real Android
+identifiable; unknown or shared script changes select the fast baseline.
+Changes to `jscpd`, `jscpd:details`, or their npm pre/post hooks select code
+checks without selecting the installed-package runtime lane.
+Android build-script edits retain the Linux suite and workflow validation; real Android
 verification stays manual. Renames account for both paths.
 
 The `agentenv` scope owns the environment application and server modules, the
@@ -1030,11 +1032,13 @@ cannot raise its read-only token. After a push, schedule, or manual CI run on
 the default branch finishes, including when a later lane fails, times out, or
 is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
 `rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
-`rea-portable-build-v2` snapshots, and Linux `knip-meta-v1` entries. It keeps
-two generations plus the key that run saved. A fast run that did
-not publish a deep or Knip snapshot still leaves the two newest entries in
-those families. It
-deletes an npm download record only when another record has the same key, cache
+`rea-portable-build-v2` snapshots, and Linux `knip-meta-v2` entries. It keeps
+the two newest snapshots for each Git ref and cache version. If both have the
+same key, the newest snapshot with a different key also stays as a fallback,
+when one exists. Static and Knip families also keep the triggering run's
+explicit key. Portable build snapshots follow only the snapshot and fallback
+rules. A fast run that saves no deep or Knip snapshot still leaves those
+snapshots and fallbacks in place. It deletes an npm download record only when another record has the same key, cache
 version, and git ref, and it keeps the most recently accessed copy. A different
 version or ref is a different restore target and stays. One cache id is one
 record: a repeated id keeps the later access time when its key, version, ref,

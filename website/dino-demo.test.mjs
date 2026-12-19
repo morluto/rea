@@ -109,3 +109,223 @@ await test("the dinosaur demo plays while labels are loading", async (t) => {
     gate.resolve();
   }
 });
+
+await test("modified keys stay available while the dinosaur canvas has focus", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const results = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-dino-demo] canvas");
+    const start = document.querySelector("[data-dino-start]");
+    const status = document.querySelector("[data-dino-status]");
+    const modified = [];
+    for (const code of ["Space", "ArrowUp"]) {
+      for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+        const before = status.textContent;
+        const event = new KeyboardEvent("keydown", {
+          code,
+          bubbles: true,
+          cancelable: true,
+          [modifier]: true,
+        });
+        const allowed = canvas.dispatchEvent(event);
+        modified.push({
+          code,
+          modifier,
+          allowed,
+          defaultPrevented: event.defaultPrevented,
+          label: start.textContent,
+          statusUnchanged: status.textContent === before,
+        });
+        document.querySelector("[data-dino-reset]").click();
+      }
+    }
+    const plain = new KeyboardEvent("keydown", {
+      code: "ArrowUp",
+      bubbles: true,
+      cancelable: true,
+    });
+    const allowed = canvas.dispatchEvent(plain);
+    return {
+      modified,
+      plain: {
+        allowed,
+        defaultPrevented: plain.defaultPrevented,
+        label: start.textContent,
+      },
+    };
+  });
+  for (const result of results.modified) {
+    const keys = `${result.modifier}+${result.code}`;
+    assert.equal(
+      result.allowed,
+      true,
+      `${keys} remains available to the browser`,
+    );
+    assert.equal(result.defaultPrevented, false, `${keys} is not canceled`);
+    assert.equal(result.label, "Play", `${keys} does not start the game`);
+    assert.equal(result.statusUnchanged, true, `${keys} keeps the status`);
+  }
+  assert.equal(
+    results.plain.allowed,
+    false,
+    "plain ArrowUp stays a game control",
+  );
+  assert.equal(results.plain.defaultPrevented, true);
+  assert.equal(results.plain.label, "Pause");
+});
+
+await test("non-primary pointer buttons leave the dinosaur demo alone", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const results = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-dino-demo] canvas");
+    const start = document.querySelector("[data-dino-start]");
+    const status = document.querySelector("[data-dino-status]");
+    const before = status.textContent;
+    const pressed = (button) =>
+      canvas.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          button,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const nonPrimary = [1, 2].map((button) => {
+      pressed(button);
+      const result = {
+        button,
+        label: start.textContent,
+        statusUnchanged: status.textContent === before,
+      };
+      document.querySelector("[data-dino-reset]").click();
+      return result;
+    });
+    pressed(0);
+    return { nonPrimary, primaryLabel: start.textContent };
+  });
+  for (const result of results.nonPrimary) {
+    assert.equal(
+      result.label,
+      "Play",
+      `button ${result.button} does not start the game`,
+    );
+    assert.equal(
+      result.statusUnchanged,
+      true,
+      `button ${result.button} keeps the status`,
+    );
+  }
+  assert.equal(
+    results.primaryLabel,
+    "Pause",
+    "the primary button still starts the game",
+  );
+});
+
+await test("modified primary clicks preserve focus and leave the demo idle", async (t) => {
+  const page = await dinoPage(t, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const t = (message) => message;",
+    }),
+  );
+  await page.goto(`${origin}/`);
+  await page.locator(".dino-controls").waitFor({ state: "visible" });
+  const canvas = page.locator("[data-dino-demo] canvas");
+  const reset = page.locator("[data-dino-reset]");
+  const start = page.locator("[data-dino-start]");
+  const status = page.locator("[data-dino-status]");
+  const initialStatus = await status.textContent();
+  for (const modifier of ["Shift", "Alt", "Control", "Meta"]) {
+    await reset.focus();
+    await canvas.click({ modifiers: [modifier] });
+    assert.equal(await start.textContent(), "Play", modifier);
+    assert.equal(await status.textContent(), initialStatus, modifier);
+    assert.equal(
+      await reset.evaluate((node) => node === document.activeElement),
+      true,
+      modifier,
+    );
+  }
+  await canvas.click();
+  assert.equal(await start.textContent(), "Pause");
+});
+
+await test("the speed check remains available without Path2D", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    delete window.Path2D;
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/");
+  assert.deepEqual(errors, []);
+  assert.ok(await page.locator(".dino-fallback").isVisible());
+  assert.ok(await page.locator("canvas").isHidden());
+  assert.ok(await page.locator(".dino-controls").isHidden());
+  await page.locator("[data-speed-check]").click({ timeout: 3000 });
+  assert.equal(
+    await page.locator("[data-speed-updates]").textContent(),
+    "6.000",
+  );
+});
+
+await test("a second touch on the canvas does not start the demo", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 2,
+  });
+  const box = await canvas.boundingBox();
+  const outside = { x: box.x + box.width + 100, y: box.y + 40, id: 0 };
+  const inside = { x: box.x + 40, y: box.y + 40, id: 1 };
+  const touch = (touchPoints) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: touchPoints.length ? "touchStart" : "touchEnd",
+      touchPoints,
+    });
+  await touch([outside]);
+  await touch([outside, inside]);
+  assert.equal(await start.textContent(), "Play");
+  await touch([]);
+  await touch([inside]);
+  assert.equal(await start.textContent(), "Pause");
+  await touch([]);
+});
+
+await test("canceled keyboard and pointer input leave the demo idle", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const canvas = page.locator("canvas");
+  const start = page.locator("[data-dino-start]");
+  await page.evaluate(() => {
+    for (const type of ["keydown", "pointerdown"]) {
+      document.addEventListener(type, (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    }
+  });
+  await canvas.press("Space");
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Play");
+  await canvas.click();
+  assert.equal(await start.textContent(), "Pause");
+});

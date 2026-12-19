@@ -83,7 +83,10 @@ import {
   createXmlPlistSignatureProbe,
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
-import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
+import {
+  hasDiskImageSignature,
+  rawDiskImageHeaderTruncation,
+} from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
   isTruncatedQualcommMbnSelection,
@@ -915,11 +918,17 @@ const detectArtifactFormat = async (
   if (isTruncatedRiffXma2Selection(path, recognitionPrefix, initial.size))
     return "riff-xma2";
   if (lower.endsWith(".pkg") && hasXarMagic(magic)) return "pkg";
-  if (
-    lower.endsWith(".dmg") &&
-    (await hasDiskImageSignature(initial.size, readCachedRange))
-  )
-    return "dmg";
+  if (lower.endsWith(".dmg")) {
+    const truncation = rawDiskImageHeaderTruncation(magic, initial.size);
+    if (truncation !== undefined)
+      throw new BinaryTargetError(
+        path,
+        `truncated ${truncation.label}: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
+        { constraint: "file_format_rejected" },
+      );
+    if (await hasDiskImageSignature(initial.size, readCachedRange))
+      return "dmg";
+  }
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: initial.size,

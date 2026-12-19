@@ -12,8 +12,8 @@ Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
 refused as "Big-endian GGUF requires version 3". Other versions are refused
 with the four version bytes and both UINT32 interpretations, byte order
 unknown, rather than inferring big-endian from an unrecognized little-endian
-value. A file that begins with the `GGUF` magic but ends before the fixed
-24-byte header (magic, version, tensor count and metadata count) fails with
+value. A file that begins with the `GGUF` magic, or holds only its first one
+to three bytes, but ends before the fixed 24-byte header (magic, version, tensor count and metadata count) fails with
 `failure_kind: "truncated"`, `details.format: "model"`, `details.offset: 0`,
 `details.field: "header"`, `details.available_bytes`, and
 `details.required_bytes: 24`. An unsupported version in a file of at least 8
@@ -223,13 +223,20 @@ Safetensors reports the header extent, exact string `__metadata__` values, dtype
 shape and declared data ranges. A null `__metadata__` is treated as omitted;
 unknown fields on tensor entries are ignored within the reader's 32-level JSON
 nesting limit, while the required dtype, shape and data offsets are still
-validated. JSON duplicate keys, invalid UTF-8, out-of-file
-ranges, overlaps, gaps, trailing unindexed data and known dtype/shape byte-length
-contradictions are rejected as an invalid `path` (public code `invalid_request`,
-category `invalid_input`, issue reason `invalid_format`), like any other
-malformed or truncated model header. A form outside the reader's coverage, such
-as a ZIP archive without a `<name>/data.pkl` record or a pickle protocol above
-5, is `unsupported_target`.
+validated.
+
+A damaged safetensors file returns `unsupported_target` with `details.format`
+set to `model`. Check `details.failure_kind` to decide how to recover.
+
+- `malformed` covers duplicate JSON keys, invalid UTF-8, overlapping ranges,
+  gaps, trailing unindexed data and byte lengths inconsistent with a known
+  dtype and shape. Select a well-formed copy.
+- `truncated` covers a recognized header or declared tensor range that extends
+  beyond the file. Compare `details.available_bytes` with
+  `details.required_bytes` and retrieve the complete file.
+
+A form outside the reader's coverage, such as a ZIP archive without a
+`<name>/data.pkl` record or a pickle protocol above 5, is `unsupported_target`.
 A missing, non-regular or otherwise unusable selected path is `target_unavailable`;
 host I/O or resource failures on a valid selection, such as `EMFILE` or `EIO`, are
 `execution_failure` with the path and reason in `details.diagnostics`. Empty
@@ -254,6 +261,21 @@ order; GGUF rows use directory order. An index identifies a declaration within
 its collection and header digest, not tensor contents or a cross-version match.
 GGUF supports zero extents and scalar shapes, with at most four dimensions;
 known quantized types still require complete blocks in the first dimension.
+Unindexed GGUF bytes before, between, or after declared tensor extents,
+other than the exact alignment padding before the next extent or the end of
+the file, are named in a limitation with their count and starting offset, and
+`coverage.tensor_ranges` is `partial`. Bytes at or after an unknown-length
+tensor are not named as unindexed, because that tensor may account for them;
+a proven gap before it still is.
+
+For example, with 32-byte alignment, suppose a 16-byte tensor starts at
+offset 0 relative to the tensor data section. A second tensor at offset 32
+leaves exactly 16 bytes of alignment padding. Moving it to offset 4096
+makes the entire 4080-byte gap unindexed. If the data section starts at
+file offset 544, the limitation reports offset 560. In this case
+`coverage.storage_sizes` can remain `complete` while
+`coverage.tensor_ranges` is `partial`. Check both fields when accounting
+for the file's bytes.
 
 MCP defaults to a compact summary with counts, selected short headline metadata,
 chat-template presence (default or named template content) and derived totals.
@@ -365,6 +387,18 @@ model of what loading would build. Detection is by content: a ZIP local header,
 or a pickle `PROTO` opcode for protocol 2–5, when the bytes are not a
 safetensors length followed by `{`. A protocol 0 or 1 stream is walked inside a
 PyTorch ZIP but is not detected as a standalone file.
+
+If the file contains only the `PROTO` marker (`0x80`), the protocol number
+is missing. `inspect-model-artifact --json` reports `unsupported_target` with
+`details.failure_kind` set to `truncated` and `details.offset` set to `0`.
+Retrieve the complete file before checking which protocol it uses. A lone
+`0x7f`, for example, does not identify a pickle and is reported as `malformed`.
+
+A file holding only the first one to three bytes of the ZIP local header
+signature (`50 4B 03 04`) is reported as `unsupported_target` with
+`details.failure_kind` set to `truncated`, `details.field` set to `header`,
+`details.available_bytes` set to the file length, and `details.required_bytes`
+set to `4`.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 

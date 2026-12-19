@@ -552,8 +552,15 @@ tail call observed in one direction does not prove that the reverse inventory is
 complete. An empty Hopper inventory cannot establish that no such call exists.
 No whole-binary reverse scan is performed.
 
-For large native traces, `trace_feature` accepts `detail: "summary"`. It retains
-the complete trace and returns counts and its parent Evidence ID. Use
+`trace_feature` is an [agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, a retaining MCP session that offers `inspect_analysis_view`
+returns complete Evidence inline when it fits the agent result budget, otherwise
+the retained summary. If MCP withholds that summary, follow
+`details.reported_limits.agent_budget.next` to page the complete record.
+Sessions without retention deliver complete Evidence within the transport
+limit, as does explicit `detail: "complete"`. For large native traces, select
+`detail: "summary"`. It retains the complete trace and returns counts and its
+parent Evidence ID. Use
 `inspect_analysis_view` with that ID and `view: {kind: "native-feature-trace",
 collection: "references", offset: 0, limit: 64}` to page the original rows;
 `matches` and `unknowns` are separate collections. Matches accept an exact
@@ -914,11 +921,20 @@ diagnostics. Archive and Interface Builder decoding retain their separate
 128-level allowance. Worker limits and host memory do not raise these fixed
 allowances, and the unchanged request fails the same way.
 
-A plist explicitly selected through the path input or as the active plist target
-reports an unreadable or malformed selection as `invalid_request`. A missing or
+On macOS, `rea inspect-plist <path> --json` can return `target_unavailable`
+when the file is readable but cannot be decoded. For example, a file
+containing only `bplist00` has a complete binary header and no object data.
+Check the decoding message before changing the selected path. A missing or
 unreadable default plist of another target reports `capability_unavailable`.
 Permission failures remain `access_denied`; output and cleanup failures retain
 their own error categories.
+
+If the entire file is `bplist` or `bplist0`, REA recognizes a binary plist
+with an incomplete revision. `rea inspect-plist <path> --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated` and
+`details.field` set to `header`. The 6 or 7 available bytes fall short of
+the 8 bytes reported in `details.required_bytes`. Retrieve the complete
+plist before retrying.
 
 Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle
@@ -964,16 +980,21 @@ cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
 
-With `detail` omitted, `inspect_macho` returns the complete inspection inline
-when it fits the
+With `detail` omitted, `inspect_macho` returns complete Evidence inline when it
+fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-On MCP, an over-budget summary requires a session that retains Evidence and
-offers `inspect_analysis_view`. Other sessions receive the complete inspection,
-within the transport limit. The CLI can summarize larger results and normally
-keeps complete Evidence in its cache. `detail: "complete"` requests the complete
-inspection inline. `detail: "summary"` retains the complete
-Evidence and returns its `inspect_analysis_view` summary; use
-`normalized_result.parent_evidence_id` to page the retained facts. On the CLI,
+Above the budget, a retaining MCP session that offers `inspect_analysis_view`
+returns the summary when it fits and can be retained. If the summary exceeds
+the budget or cannot be retained, the call returns `resource_constraint`. Use
+`details.reported_limits.agent_budget.next` to page the complete retained
+Evidence. For larger CLI results, delivery includes a summary when it fits.
+Page a saved result with `delivery.next` or follow `delivery.rerun` when no
+copy was saved.
+Other MCP sessions return complete Evidence within the transport limit.
+`detail: "complete"` requests complete inline Evidence within that limit.
+`detail: "summary"` retains the complete Evidence and returns its
+`inspect_analysis_view` summary. Use `normalized_result.parent_evidence_id`
+to page the retained facts. On the CLI,
 `--detail summary --evidence_output /absolute/path/macho.json` saves the
 complete Evidence bundle.
 

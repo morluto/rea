@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { isWindowsX64GatedTestSource } from "../../../scripts/ci/darwin-gated-tests.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -39,6 +40,10 @@ const FIXTURES = {
   "darwinSpreadEmptyAlias.test.ts": `const extra = []; const noCases = [...extra]; it.for(process.platform === "linux" ? noCases : ["plist"])("%s", () => {});`,
   "portableEmptySpread.test.ts": `it.each(process.platform === "linux" ? [] : [...[]])("%s", () => {});`,
   "darwinNestedSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const cases = process.platform === "win32" ? [] : ["portable", ...extra]; it.each(cases)("%s", () => {});`,
+  "darwinImported.test.ts": `import { platform as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "darwinQuotedImport.test.ts": `import { "platform" as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "foreignPlatform.test.ts": `import { platform } from "./other"; it.runIf(platform === "darwin")("other", () => {});`,
+  "shadowedPlatform.test.ts": `import { platform } from "node:process"; function register(platform: string) { it.runIf(platform === "darwin")("other", () => {}); }`,
   "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
   "shadowedCases.test.ts": `const cases = process.platform === "darwin" ? ["plist"] : []; describe.runIf(process.platform === "win32")("local table", () => { const cases = ["portable"]; it.each(cases)("%s", () => {}); });`,
   "shadowedGate.test.ts": `const onDarwin = process.platform === "darwin"; describe("local condition", () => { const onDarwin = false; it.skipIf(!onDarwin)("skipped everywhere", () => {}); });`,
@@ -69,10 +74,12 @@ const GATED = [
   "darwinConditional.test.ts",
   "darwinConstant.test.ts",
   "darwinEmptyAlias.test.ts",
+  "darwinImported.test.ts",
   "darwinLocalCases.test.ts",
   "darwinNamed.test.ts",
   "darwinNestedSpread.test.ts",
   "darwinPopulatedAlias.test.ts",
+  "darwinQuotedImport.test.ts",
   "darwinReversed.test.ts",
   "darwinRun.test.ts",
   "darwinSharedArray.test.ts",
@@ -100,6 +107,53 @@ const discover = (directory: string) =>
     cwd: directory,
     env: workflowFixtureEnvironment(),
   });
+
+it("evaluates shared gate constants independently for Linux and macOS", async () => {
+  const path = `${DIRECTORY}/sharedGate.test.ts`;
+  const source = [
+    'const gate0 = process.platform === "darwin";',
+    ...Array.from({ length: 22 }, (_, index) => {
+      const prior = "gate" + String(index);
+      return `const gate${String(index + 1)} = ${prior} && ${prior};`;
+    }),
+    'it.runIf(gate22)("mac", () => {});',
+  ].join("\n");
+  const directory = await fixtureRepository({ [path]: source });
+  expect((await discover(directory)).stdout.trim()).toBe(path);
+});
+
+it("discovers gates that reference short-circuited constants", async () => {
+  const and = `${DIRECTORY}/shortCircuitAnd.test.ts`;
+  const or = `${DIRECTORY}/shortCircuitOr.test.ts`;
+  const directory = await fixtureRepository({
+    [and]:
+      'const a = false && b; const b = a; it.runIf(process.platform === "darwin" || a || b)("mac", () => {});',
+    [or]: 'const a = true || b; const b = a; it.runIf(process.platform === "darwin" || !a || !b)("mac", () => {});',
+  });
+  expect((await discover(directory)).stdout.trim().split("\n").sort()).toEqual([
+    and,
+    or,
+  ]);
+});
+
+it("handles shared empty case spreads without losing populated siblings or following cycles", async () => {
+  const table = [
+    "const rows0 = [];",
+    ...Array.from({ length: 22 }, (_, i) => {
+      const prev = "rows" + String(i);
+      return `const rows${String(i + 1)} = [...${prev}, ...${prev}];`;
+    }),
+  ].join("\n");
+  const cases = (other: string) =>
+    `${table}\nit.each(process.platform === "darwin" ? ["plist"] : ${other})("%s", () => {});`;
+  const path = `${DIRECTORY}/empty.test.ts`;
+  const directory = await fixtureRepository({
+    [path]: cases("rows22"),
+    [`${DIRECTORY}/populated.test.ts`]: cases('[...rows22, "portable"]'),
+    [`${DIRECTORY}/cycle.test.ts`]: "const loop = [...loop];\n" + cases("loop"),
+  });
+  expect((await discover(directory)).stdout.trim()).toBe(path);
+});
 
 it("lists exactly the tracked tests that run on macOS but never on Linux", async () => {
   const directory = await fixtureRepository(
@@ -274,4 +328,40 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
   );
   expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
   expect(await tests("packaged")).toEqual([artifact]);
+});
+
+it("recognizes Windows gates written as exclusions of the other platforms", () => {
+  for (const condition of [
+    'process.platform !== "linux" && process.platform !== "darwin"',
+    'process.platform !== "darwin" && process.platform !== "linux"',
+    'process.platform === "linux" || process.platform === "darwin" ? false : true',
+  ])
+    expect(
+      isWindowsX64GatedTestSource(
+        `it.runIf(${condition})("windows only", () => {});`,
+      ),
+    ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'const example = "win32";\nit.runIf(true)("portable", () => {});',
+    ),
+  ).toBe(false);
+});
+
+it("recognizes Windows x64 gates using named process imports", () => {
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform, arch as cpu } from "process"; it.runIf(platform === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { "platform" as host, "arch" as cpu } from "node:process"; it.runIf(host === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform } from "node:os"; it.runIf(platform === "win32")("other",()=>{});',
+    ),
+  ).toBe(false);
 });

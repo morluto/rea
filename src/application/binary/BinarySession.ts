@@ -1032,7 +1032,8 @@ export class BinarySession
       !closed.ok &&
       retry !== undefined &&
       closed.error.cleanupIncomplete &&
-      this.#retainsCloseCleanup()
+      this.#retainsCloseCleanup() &&
+      (this.#pendingCleanup?.run.client.unsavedCloseReport?.() ?? null) === null
     ) {
       closed.error.bindCleanupRetry(retry);
       this.#lastCloseCleanupFailure = closed.error;

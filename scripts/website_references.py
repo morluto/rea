@@ -5,7 +5,8 @@ from urllib.parse import unquote, urlsplit
 
 import html5lib
 from markdown_it import MarkdownIt
-from tinycss2 import parse_blocks_contents, parse_stylesheet
+from tinycss2 import parse_blocks_contents, parse_component_value_list, parse_stylesheet, serialize
+from tinycss2.serializer import serialize_string_value
 import yaml
 
 from website import HeadTitleParser, link_relations
@@ -17,6 +18,7 @@ class ReferenceMarkdown(MarkdownIt):
 
 
 _MARKDOWN = ReferenceMarkdown("commonmark").enable("table")
+CSS_CONDITION_AT_RULES = frozenset(("supports", "media", "container", "document", "-moz-document"))
 _FRONT_MATTER = re.compile(
     r"\A\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)",
     re.MULTILINE | re.DOTALL,
@@ -24,35 +26,50 @@ _FRONT_MATTER = re.compile(
 URL_EDGE_SPACE = "".join(map(chr, range(0x21)))
 
 
-def _css_component_urls(tokens, *, image_set=False):
+def _css_component_url_tokens(tokens, *, string_urls=False):
     for token in tokens:
-        if (token.type == "url" or (image_set and token.type == "string")) and token.value:
-            yield token.value
+        if (token.type == "url" or (string_urls and token.type == "string")) and token.value:
+            yield token
         elif token.type == "function":
             if token.lower_name == "url":
                 arguments = [value for value in token.arguments if value.type not in ("comment", "whitespace")]
                 if len(arguments) == 1 and arguments[0].type == "string" and arguments[0].value:
-                    yield arguments[0].value
+                    yield arguments[0]
             else:
-                yield from _css_component_urls(
-                    token.arguments, image_set=token.lower_name in ("image-set", "-webkit-image-set")
+                yield from _css_component_url_tokens(
+                    token.arguments, string_urls=token.lower_name in ("image-set", "-webkit-image-set", "image")
                 )
         elif token.type in ("{} block", "[] block", "() block"):
-            yield from _css_component_urls(token.content)
+            yield from _css_component_url_tokens(token.content)
+
+
+def _css_rule_url_tokens(rules):
+    for rule in rules:
+        if rule.type == "declaration":
+            yield from _css_component_url_tokens(rule.value)
+            continue
+        if rule.type not in ("at-rule", "qualified-rule"):
+            continue
+        keyword = rule.lower_at_keyword if rule.type == "at-rule" else None
+        if keyword == "namespace":
+            continue
+        if keyword == "import":
+            first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
+            if first is not None:
+                if first.type == "string" and first.value:
+                    yield first
+                elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
+                    yield from _css_component_url_tokens([first])
+        elif keyword not in CSS_CONDITION_AT_RULES:
+            yield from _css_component_url_tokens(rule.prelude)
+        if rule.content is not None:
+            yield from _css_rule_url_tokens(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
 
 
 def css_references(source):
     """Yield decoded CSS URL references in source order."""
-    for rule in parse_stylesheet(source, skip_comments=True, skip_whitespace=True):
-        if rule.type not in ("at-rule", "qualified-rule"):
-            continue
-        if rule.type == "at-rule" and rule.lower_at_keyword == "import":
-            first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
-            if first is not None and first.type == "string" and first.value:
-                yield first.value
-        yield from _css_component_urls(rule.prelude)
-        if rule.content is not None:
-            yield from _css_component_urls(rule.content)
+    for token in _css_rule_url_tokens(parse_stylesheet(source, skip_comments=True, skip_whitespace=True)):
+        yield token.value
 
 
 def parse_markdown(source):
@@ -71,10 +88,18 @@ def parse_markdown(source):
 
 def reference_attributes(tag):
     attributes = ("href", "xlink:href", "src")
+    if tag in ("body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"):
+        attributes = (*attributes, "background")
+    if tag in ("blockquote", "q", "ins", "del"):
+        return (*attributes, "cite")
     if tag == "video":
         return (*attributes, "poster")
     if tag == "object":
         return (*attributes, "data")
+    if tag == "form":
+        return (*attributes, "action")
+    if tag in ("button", "input"):
+        return (*attributes, "formaction")
     return attributes
 
 
@@ -125,23 +150,24 @@ def refresh_target(tag, attrs):
     if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
         return None
     content = attrs.get("content") or ""
-    delay, separator, target = content.partition(";")
     delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
-    if not separator or not re.fullmatch(delay_pattern, delay):
+    prefix = re.match(delay_pattern + r"[;,]", content)
+    if not prefix:
         return None
+    target = content[prefix.end():]
     match = re.match(r"[ \t\n\f\r]*(?:url[ \t\n\f\r]*=[ \t\n\f\r]*)?", target, re.IGNORECASE)
     start = match.end()
     if start >= len(target):
         return None
     end = len(target)
     if target[start] in ("'", '"'):
-        end = target.find(target[start], start + 1)
-        if end == -1:
-            return None
+        closing = target.find(target[start], start + 1)
+        if closing != -1:
+            end = closing
         start += 1
     if start == end:
         return None
-    offset = len(content) - len(target)
+    offset = prefix.end()
     return offset + start, offset + end, target[start:end]
 
 
@@ -152,25 +178,14 @@ def refresh_references(tag, attrs):
         yield target[2]
 
 
-def first_attributes(attrs):
-    seen = set()
-    unique = []
-    for name, value in attrs:
-        if name not in seen:
-            seen.add(name)
-            unique.append((name, value))
-    return unique
-
-
 class _ReferenceParser(HeadTitleParser):
     def __init__(self, *, include_css=False):
         super().__init__()
         self.references = []
         self.include_css = include_css
 
-    def handle_starttag(self, tag, attrs):
-        attrs = first_attributes(attrs)
-        super().handle_starttag(tag, attrs)
+    def handle_element_start(self, tag, attrs):
+        namespace = super().handle_element_start(tag, attrs)
         if not self.template_depth:
             self.references.extend(
                 value for key, value in attrs if key in reference_attributes(tag) and value
@@ -178,13 +193,14 @@ class _ReferenceParser(HeadTitleParser):
             attributes = dict(attrs)
             self.references.extend(srcset_references(tag, attributes))
             self.references.extend(refresh_references(tag, attrs))
+            if self.include_css and namespace == "svg":
+                self.references.extend(svg_presentation_urls(attributes))
             if self.include_css and (style := attributes.get("style")):
                 self.references.extend(declaration_urls(style))
 
-    def handle_data(self, data):
-        super().handle_data(data)
-        if self.include_css and not self.template_depth and self.cdata_elem == "style":
-            self.references.extend(css_references(data))
+    def handle_stylesheet(self, text):
+        if self.include_css:
+            self.references.extend(css_references(text))
 
 
 def html_references(source, *, include_css=False):
@@ -195,38 +211,30 @@ def html_references(source, *, include_css=False):
 
 
 def markdown_references(source):
-    """Yield active link and image destinations in authored order."""
-    html = _ReferenceParser()
-
-    def destinations(tokens):
-        for token in tokens:
-            if token.type in ("html_block", "html_inline"):
-                html.feed(token.content)
-                yield from html.references
-                html.references.clear()
-            elif not html.template_depth:
-                if token.type == "link_open":
-                    yield token.attrGet("href")
-                elif token.type == "image":
-                    yield token.attrGet("src")
-            if token.children and token.type != "image":
-                yield from destinations(token.children)
-
-    yield from destinations(parse_markdown(source))
-    html.close()
-    yield from html.references
+    """Yield active references in authored order."""
+    yield from html_references(render_markdown(parse_markdown(source)), include_css=True)
 
 
 def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
+def svg_reference_attributes(root):
+    """Yield each SVG URL with whether it selects a use target."""
+    xlink_href = "{http://www.w3.org/1999/xlink}href"
+    for element in root.iter():
+        use_href = None
+        if element.tag == "{http://www.w3.org/2000/svg}use":
+            use_href = "href" if "href" in element.attrib else xlink_href
+        for name, value in element.attrib.items():
+            if name in ("href", xlink_href, "src") and value:
+                yield value, name == use_href
+
+
 def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
-    for element in root.iter():
-        for name, value in element.attrib.items():
-            if name in ("href", "{http://www.w3.org/1999/xlink}href", "src") and value:
-                yield value
+    for value, _ in svg_reference_attributes(root):
+        yield value
 
 
 SVG_URL_PRESENTATION_ATTRIBUTES = {
@@ -235,11 +243,35 @@ SVG_URL_PRESENTATION_ATTRIBUTES = {
 }
 
 
+def _declaration_url_tokens(components):
+    for item in parse_blocks_contents(components, skip_comments=True, skip_whitespace=True):
+        if item.type == "declaration":
+            yield from _css_component_url_tokens(item.value)
+
+
 def declaration_urls(declaration):
     """Yield CSS url() references from one declaration or presentation value."""
-    for item in parse_blocks_contents(declaration, skip_comments=True, skip_whitespace=True):
-        if item.type == "declaration":
-            yield from _css_component_urls(item.value)
+    for token in _declaration_url_tokens(declaration):
+        yield token.value
+
+
+def rewrite_declaration_urls(declaration, rewrite):
+    components = parse_component_value_list(declaration)
+    changed = False
+    for token in _declaration_url_tokens(components):
+        value = rewrite(token.value)
+        if value != token.value:
+            changed = True
+            token.value = value
+            quoted = '"' + serialize_string_value(value) + '"'
+            token.representation = "url(" + quoted + ")" if token.type == "url" else quoted
+    return serialize(components) if changed else declaration
+
+
+def svg_presentation_urls(attributes):
+    for name, value in attributes.items():
+        if name in SVG_URL_PRESENTATION_ATTRIBUTES and value:
+            yield from declaration_urls(f"{name}:{value}")
 
 
 def svg_css_references(root):
@@ -251,9 +283,7 @@ def svg_css_references(root):
             yield from css_references("".join(element.itertext()))
         if style := element.get("style"):
             yield from declaration_urls(style)
-        for name, value in element.attrib.items():
-            if name in SVG_URL_PRESENTATION_ATTRIBUTES:
-                yield from declaration_urls(f"{name}:{value}")
+        yield from svg_presentation_urls(element.attrib)
 
 
 def html_named_anchors(source):
@@ -268,6 +298,13 @@ def html_named_anchors(source):
             anchors.add(name)
         pending.extend(node)
     return anchors
+
+
+def url_path_requires_directory(path):
+    if not path:
+        return False
+    segment = unquote(path.rsplit("/", 1)[-1])
+    return segment.rsplit("/", 1)[-1] in ("", ".", "..")
 
 
 def split_reference(value):
@@ -287,6 +324,6 @@ def local_reference(value):
         url = split_reference(value)
     except ValueError:
         return None
-    if url.scheme or url.netloc or not url.path:
+    if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
         return None
     return url
