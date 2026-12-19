@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Report truncated NSO segments with their file offset and available and required byte counts. [#21392](https://github.com/morluto/rea/pull/21392). Thanks @XiaoBinGan.
-
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
@@ -15,6 +13,8 @@
 - Report a .NET bundle cut before or inside its bundle ID as truncated with the missing byte extent.
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
+
+- Report truncated NSO segments with their file offset and available and required byte counts. [#21392](https://github.com/morluto/rea/pull/21392). Thanks @XiaoBinGan.
 
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
