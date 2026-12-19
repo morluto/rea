@@ -46,6 +46,8 @@
 
 - Keep contributor search usable while translated result counts load or when translation fails.
 
+- Keep guide search available while translations load and when they fail. [#21394](https://github.com/morluto/rea/pull/21394). Thanks @2SinceJuly.
+
 - Preserve contributor searches when Escape cancels text composition. [#21363](https://github.com/morluto/rea/pull/21363). Thanks @2SinceJuly.
 
 - Keep home showcase and percent controls usable when translations fail to load. [#21383](https://github.com/morluto/rea/pull/21383). Thanks @2SinceJuly.
