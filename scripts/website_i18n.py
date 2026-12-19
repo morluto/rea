@@ -965,13 +965,17 @@ class LanguageDocument(Document):
             self.markers.append((marker, start))
 
 
+def is_language_picker(node):
+    return node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+
+
 def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
     pickers = [
         node for node in document.nodes
-        if not node.in_template and node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
+        if not node.in_template and is_language_picker(node)
     ]
     if len(pickers) != 1:
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
@@ -994,7 +998,7 @@ def is_language_choice(node):
         return False
     parent = node.parent
     while parent:
-        if parent.tag == "details" and "language-picker" in (parent.attrs.get("class") or "").split():
+        if is_language_picker(parent):
             return True
         parent = parent.parent
     return False

@@ -275,6 +275,22 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
         self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
 
 
+class LanguagePickerReferenceChecks(unittest.TestCase):
+    def test_only_html_class_separators_mark_edition_specific_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guides/index.html"
+            page.parent.mkdir(parents=True)
+            source = (
+                '<details class="nav&#9;language-picker"><a data-language="en" href="../">English</a></details>'
+                '<details class="nav&nbsp;language-picker"><a data-language="python" '
+                'href="../files/demo.py">Example</a></details>'
+            )
+            result = I18N.rewrite_edition_tags(root, page, source, {"code": "fr", "dir": "ltr"})
+            self.assertIn('data-language="en" href="../"', result)
+            self.assertIn('data-language="python" href="../../files/demo.py"', result)
+
+
 class DuplicateTranslationAttributeChecks(unittest.TestCase):
     def test_translation_units_use_the_first_duplicate_attribute(self):
         source = (
