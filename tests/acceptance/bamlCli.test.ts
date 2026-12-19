@@ -229,3 +229,92 @@ mcpTest(
     ).toHaveLength(601);
   },
 );
+
+mcpTest(
+  "matches CLI, MCP and retained summary for correlated event handlers and rich bindings",
+  async ({ mcp }) => {
+    const { client, session } = await connectBudgeted(mcp);
+    const bytes = bamlDocument(
+      baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+      baml.typeInfo(0, 1, "App.MainWindow"),
+      baml.attributeInfo(
+        0,
+        knownType("System.Windows.Controls.Primitives.ButtonBase"),
+        0,
+        "Click",
+      ),
+      baml.attributeInfo(
+        1,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "ElementName",
+      ),
+      baml.attributeInfo(
+        2,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "Mode",
+      ),
+      baml.elementStart(0),
+      baml.elementStart(knownType("System.Windows.Controls.Button")),
+      baml.defAttribute("SubmitButton", -1),
+      baml.connectionId(4),
+      baml.routedEvent(0, "Submit_Click"),
+      baml.complexStart(knownProperty("ContentControl.Content")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("Label"),
+      baml.constructorParametersEnd(),
+      baml.property(1, "SourceBox"),
+      baml.property(2, "OneWay"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.elementEnd(),
+    );
+    const path = await write("events-bindings.baml", bytes);
+    const result = await runCli([command, path, "--json"]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const reply = await callStructured(client, operation, {
+      path,
+      detail: "complete",
+    });
+    expectCliMcpEvidenceParity(result.json, reply, path);
+    const document = completeEvidenceSchema.parse(reply).normalized_result;
+    expect(document.event_handlers).toEqual([
+      {
+        element: 1,
+        element_type: "System.Windows.Controls.Button",
+        element_name: "SubmitButton",
+        connection_id: 4,
+        event: "ButtonBase.Click",
+        handler: "Submit_Click",
+        class_name: "App.MainWindow",
+      },
+    ]);
+    expect(document.bindings).toEqual([
+      {
+        element: 2,
+        property: "ContentControl.Content",
+        kind: "Binding",
+        path: "Label",
+        element_name: "SourceBox",
+        mode: "OneWay",
+      },
+    ]);
+    const summary = contract.outputSchema.parse(
+      await callStructured(client, operation, { path, detail: "summary" }),
+    ).normalized_result;
+    if (!("kind" in summary) || summary.kind !== "summary")
+      throw new Error("Expected retained BAML summary");
+    expect(summary.summary).toMatchObject({
+      binding_count: 1,
+      event_handler_count: 1,
+      connection_count: 1,
+    });
+    const retained = session.evidenceById(summary.parent_evidence_id);
+    expect(bamlDocumentSchema.parse(retained?.normalized_result)).toEqual(
+      document,
+    );
+  },
+);

@@ -8,7 +8,11 @@ import {
   knownType,
 } from "../../../tests/fixtures/baml.js";
 import { ParseFailureError } from "../parseFailure.js";
-import { BAML_READ_BUDGETS, type BamlLimits } from "./baml.js";
+import {
+  BAML_READ_BUDGETS,
+  bamlDocumentSchema,
+  type BamlLimits,
+} from "./baml.js";
 import { decodeBaml } from "./bamlDecoder.js";
 
 const LIMITS = {
@@ -589,4 +593,241 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     kind: "malformed",
     field: "DeferableContentStart",
   });
+});
+
+const eventAndBindingDocument = () =>
+  bamlDocument(
+    baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+    baml.typeInfo(0, 1, "App.MainWindow"),
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Controls.Primitives.ButtonBase"),
+      0,
+      "Click",
+    ),
+    baml.attributeInfo(1, 0, 0, "CustomReady"),
+    baml.attributeInfo(2, knownType("System.Windows.Data.Binding"), 0, "Path"),
+    baml.attributeInfo(
+      3,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "ElementName",
+    ),
+    baml.attributeInfo(4, knownType("System.Windows.Data.Binding"), 0, "Mode"),
+    baml.attributeInfo(
+      5,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "Converter",
+    ),
+    baml.attributeInfo(
+      6,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "RelativeSource",
+    ),
+    baml.attributeInfo(
+      7,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "Mode",
+    ),
+    baml.attributeInfo(
+      8,
+      knownType("System.Windows.Data.RelativeSource"),
+      0,
+      "AncestorType",
+    ),
+    baml.stringInfo(0, "BoolToVis"),
+    baml.stringInfo(1, "Class"),
+    baml.elementStart(0),
+    baml.defAttribute("App.CodeBehindWindow", 1),
+    baml.clrEvent(1, "OnCustomReady"),
+    baml.connectionId(7),
+    baml.elementStart(knownType("System.Windows.Controls.Button")),
+    baml.routedEvent(0, "Save_Click"),
+    baml.defAttribute("SaveButton", -1),
+    baml.connectionId(12),
+    baml.complexStart(knownProperty("ContentControl.Content")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.property(2, "Text"),
+    baml.property(3, "InputBox"),
+    baml.property(4, "TwoWay"),
+    baml.propertyWithExtension(
+      5,
+      knownSerializer("System.Windows.StaticResourceExtension"),
+      0,
+    ),
+    baml.complexStart(6),
+    baml.elementStart(knownType("System.Windows.Data.RelativeSource")),
+    baml.property(7, "FindAncestor"),
+    baml.propertyTypeReference(8, 0),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.elementEnd(),
+  );
+
+it("correlates routed and CLR event handlers with element, connection and class", () => {
+  const document = decode(eventAndBindingDocument());
+  expect(document.event_handlers).toEqual([
+    {
+      element: 0,
+      element_type: "App.MainWindow",
+      element_name: null,
+      connection_id: 7,
+      event: "MainWindow.CustomReady",
+      handler: "OnCustomReady",
+      class_name: "App.CodeBehindWindow",
+    },
+    {
+      element: 1,
+      element_type: "System.Windows.Controls.Button",
+      element_name: "SaveButton",
+      connection_id: 12,
+      event: "ButtonBase.Click",
+      handler: "Save_Click",
+      class_name: "App.CodeBehindWindow",
+    },
+  ]);
+});
+
+it("extracts rich Binding clauses from properties and child elements", () => {
+  const document = decode(eventAndBindingDocument());
+  expect(document.bindings).toEqual([
+    {
+      element: 2,
+      property: "ContentControl.Content",
+      kind: "Binding",
+      path: "Text",
+      element_name: "InputBox",
+      mode: "TwoWay",
+      converter: "{StaticResource BoolToVis}",
+      relative_source:
+        "{RelativeSource Mode=FindAncestor, AncestorType={x:Type App.MainWindow}}",
+    },
+  ]);
+});
+
+it("charges correlated event handlers and rich Binding clauses against max_text_bytes", () => {
+  const longClass = `App.${"Class".repeat(120)}`;
+  const longHandler = `Handle_${"Event".repeat(120)}`;
+  const docWithEvents = bamlDocument(
+    baml.assemblyInfo(1, "App"),
+    baml.typeInfo(0, 1, "App.View"),
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Controls.Primitives.ButtonBase"),
+      0,
+      "Click",
+    ),
+    baml.stringInfo(0, "Class"),
+    baml.elementStart(0),
+    baml.defAttribute(longClass, 0),
+    ...Array.from({ length: 6 }, () =>
+      Buffer.concat([
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.routedEvent(0, longHandler),
+        baml.elementEnd(),
+      ]),
+    ),
+    baml.elementEnd(),
+  );
+  expect(decode(docWithEvents).event_handlers).toHaveLength(6);
+  const unchargedEventBudget =
+    Buffer.byteLength(longClass, "utf8") * 2 +
+    Buffer.byteLength(longHandler, "utf8") * 6 +
+    1024;
+  expect(
+    failure(docWithEvents, { max_text_bytes: unchargedEventBudget }),
+  ).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: unchargedEventBudget },
+  });
+
+  const longElement = `Box_${"Name".repeat(200)}`;
+  const docWithBinding = bamlDocument(
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.Data.Binding"),
+      0,
+      "ElementName",
+    ),
+    baml.attributeInfo(1, knownType("System.Windows.Data.Binding"), 0, "Mode"),
+    baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+    baml.complexStart(knownProperty("TextBlock.Text")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.property(0, longElement),
+    baml.property(1, "OneWayToSource"),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+  );
+  expect(decode(docWithBinding).bindings).toHaveLength(1);
+  const singleCopyBytes = Buffer.byteLength(longElement, "utf8");
+  expect(
+    failure(docWithBinding, { max_text_bytes: singleCopyBytes * 2 - 1 }),
+  ).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: singleCopyBytes * 2 - 1 },
+  });
+});
+
+it("falls back to root class name and resolves child-element Binding converters", () => {
+  const document = decode(
+    bamlDocument(
+      baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+      baml.typeInfo(0, 1, "App.ShellWindow"),
+      baml.typeInfo(1, 1, "App.BoolToVisConverter"),
+      baml.attributeInfo(0, 0, 0, "Loaded"),
+      baml.attributeInfo(
+        1,
+        knownType("System.Windows.Data.Binding"),
+        0,
+        "Converter",
+      ),
+      baml.elementStart(0),
+      baml.routedEvent(0, "OnShellLoaded"),
+      baml.complexStart(knownProperty("ContentControl.Content")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("IsReady"),
+      baml.constructorParametersEnd(),
+      baml.complexStart(1),
+      baml.elementStart(1),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.event_handlers).toEqual([
+    {
+      element: 0,
+      element_type: "App.ShellWindow",
+      element_name: null,
+      connection_id: null,
+      event: "ShellWindow.Loaded",
+      handler: "OnShellLoaded",
+      class_name: "App.ShellWindow",
+    },
+  ]);
+  expect(document.bindings).toEqual([
+    {
+      element: 1,
+      property: "ContentControl.Content",
+      kind: "Binding",
+      path: "IsReady",
+      converter: "App.BoolToVisConverter",
+    },
+  ]);
+});
+
+it("preserves validation of legacy BAML documents without event_handlers or rich binding clauses", () => {
+  const decoded = decode(windowDocument());
+  const { event_handlers: _omitted, ...legacy } = decoded;
+  expect(bamlDocumentSchema.parse(legacy)).toEqual(legacy);
 });
