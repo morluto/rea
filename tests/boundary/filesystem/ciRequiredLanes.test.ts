@@ -1241,6 +1241,77 @@ it.each([
   },
 );
 
+it("matches Windows test coverage using the case-insensitive checkout path", async () => {
+  const root = await createTestTempDirectory("rea-ci-required-windows-case-");
+  const reportDirectory = join(root, ".cache/ci-windows-test-report");
+  await mkdir(reportDirectory, { recursive: true });
+  const reportPath = join(reportDirectory, "test-timings.json");
+  const windowsRoot = "D:\\a\\rea\\rea";
+  const flags = await scopeFlags();
+  const jobs = {
+    changes: {
+      result: "success",
+      outputs: {
+        ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
+        code: "true",
+        tier: "fast",
+        test_mode: "selected",
+      },
+    },
+    static: { result: "success" },
+    build: { result: "success", outputs: { windows_curated: "true" } },
+    "test-shard": { result: "success" },
+    test: {
+      result: "success",
+      outputs: {
+        windows_test_files: JSON.stringify(["tests/Launcher.test.ts"]),
+      },
+    },
+    "windows-curated": { result: "success" },
+  };
+  const verify = (name: string) => {
+    const write = writeFile(
+      reportPath,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [{ name, state: "passed" }],
+      }),
+    );
+    return write.then(() =>
+      executeWorkflowFixture(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../../../scripts/ci/required.mjs", import.meta.url),
+          ),
+        ],
+        {
+          cwd: root,
+          env: {
+            ...workflowFixtureEnvironment(),
+            CI_JOBS: JSON.stringify(jobs),
+            GITHUB_EVENT_NAME: "pull_request",
+            CI_QUALIFICATION_DIRECTORY: "",
+          },
+        },
+      ),
+    );
+  };
+  await expect(
+    verify(windowsRoot + "\\Tests\\Launcher.test.ts"),
+  ).resolves.toMatchObject({
+    stdout: expect.stringContaining("Every selected CI lane passed"),
+  });
+  await expect(
+    verify(windowsRoot + "\\tests\\Other.test.ts"),
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("Selected tests did not pass on Windows"),
+  });
+});
+
 it("rejects incomplete or malformed classification even when available jobs succeeded", async () => {
   const flags = await scopeFlags();
   const valid = {
