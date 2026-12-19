@@ -12,6 +12,10 @@ import yaml
 from website import HeadTitleParser, link_relations
 
 
+def valid_html_id(identifier):
+    return bool(identifier) and not re.search(r"[ \t\n\r\f]", identifier)
+
+
 class ReferenceMarkdown(MarkdownIt):
     def normalizeLink(self, url):
         return url
