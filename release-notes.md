@@ -163,6 +163,7 @@
 * **asar:** cancel snapshot waiters independently of pending removal ([#19750](https://github.com/morluto/rea/issues/19750)) ([fafab92](https://github.com/morluto/rea/commit/fafab929381be620c54d8dd4c50fb6d8013aeead))
 * **asar:** close idle packed members after caller cancellation ([#19743](https://github.com/morluto/rea/issues/19743)) ([2bba3f0](https://github.com/morluto/rea/commit/2bba3f01f6f60d43c86f42a1a8301eb718212f4d))
 * **asar:** report a header cut before its declared extent as truncated ([#21293](https://github.com/morluto/rea/issues/21293)) ([484d8ad](https://github.com/morluto/rea/commit/484d8ad9d7fc2d5b07c53b37f805ad556064357a))
+* **auditd-log:** report a cut record header as truncated ([#21429](https://github.com/morluto/rea/issues/21429)) ([78d5980](https://github.com/morluto/rea/commit/78d598065a8540a63a953a3a0266e5ab2c6d23a1))
 * **baml:** mark coverage partial when serializer values go undecoded ([bbafb88](https://github.com/morluto/rea/commit/bbafb88e7f6cb4aa13e8910d3298d40bc4ed263c)), refs [#18805](https://github.com/morluto/rea/issues/18805)
 * **baml:** report a short MSBAML header as truncated ([#20995](https://github.com/morluto/rea/issues/20995)) ([29f1cdd](https://github.com/morluto/rea/commit/29f1cddbe5d193efd08b9abe62d71d5d8c3d8886))
 * **beam:** bound retained table pages by bytes ([#18564](https://github.com/morluto/rea/issues/18564)) ([b80e4b6](https://github.com/morluto/rea/commit/b80e4b604573a8e6f649afa495e11b5dd098aed6))
