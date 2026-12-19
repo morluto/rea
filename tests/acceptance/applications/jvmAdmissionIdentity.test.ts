@@ -158,6 +158,45 @@ cliTest.skipIf(realFixtureRoot === undefined)(
 );
 
 cliTest.skipIf(realFixtureRoot === undefined)(
+  "keeps java.awt.Window's declared interface separate from inherited interfaces",
+  async ({ cli }) => {
+    const path = join(
+      realFixtureRoot!,
+      "classes",
+      "java",
+      "awt",
+      "Window.class",
+    );
+    const bytes = await readFile(path);
+    const { call } = await connectLocalToolsMcp();
+    await callOk(call, "open_binary", { path });
+    const result = await callOk(call, "inspect_jvm_members", {
+      table: "interfaces",
+    });
+    const page = jvmMemberResultSchema.parse(
+      parseEvidence(result.structuredContent).normalized_result,
+    );
+    if (page.table !== "interfaces") throw new Error("Missing interface page");
+    expect(page.items.map(({ name }) => name)).toEqual([
+      "javax/accessibility/Accessible",
+    ]);
+    const row = page.items[0]!;
+    expect(bytes.readUInt16BE(row.byte_offset)).toBe(row.class_index);
+    const listed = await cli.run({
+      arguments: [
+        "inspect-jvm-members",
+        path,
+        "--table",
+        "interfaces",
+        "--json",
+      ],
+    });
+    expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
+    expect(parseEvidence(listed.json).normalized_result).toEqual(page);
+  },
+);
+
+cliTest.skipIf(realFixtureRoot === undefined)(
   "checks the generic relay body and the lambda reference across javac releases",
   async ({ cli }) => {
     const { call } = await connectLocalToolsMcp();

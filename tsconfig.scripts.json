@@ -32,6 +32,7 @@
     "scripts/verify/adapter-test-pair-guard.mjs",
     "scripts/verify/bounded-file-reads.mjs",
     "scripts/verify/completeness-ternary-guard.mjs",
+    "scripts/verify/named-completeness-enum-guard.mts",
     "scripts/verify/javascript/digests.mjs",
     "scripts/verify/javascript/output.mjs",
     "scripts/verify/limit-class-guard.mjs",

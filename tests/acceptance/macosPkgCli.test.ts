@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -6,6 +7,8 @@ import { expect } from "vitest";
 import {
   appleDoubleHardLinkMembers,
   appleDoubleResourceFork,
+  buildComponentPackage,
+  buildStapledTicketTrailer,
   buildXar,
   gzipCpio,
   truncatedPkgHeader,
@@ -81,6 +84,40 @@ cliTest(
       const contents = await readFile(join(output, "Payload", path));
       expect(contents.equals(expected), path).toBe(true);
     }
+    expect((await readFile(source)).equals(bytes)).toBe(true);
+  },
+);
+
+cliTest(
+  "reports stapled notarization ticket SHA-256, magic, and offline caveat through the compiled CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-macos-pkg-stapled-cli-");
+    const source = join(root, "stapled.pkg");
+    const component = buildComponentPackage();
+    const ticket = Buffer.from("s8ch-cli-ticket-bytes");
+    const bytes = Buffer.concat([component, buildStapledTicketTrailer(ticket)]);
+    await writeFile(source, bytes);
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("pkg");
+    expect(graph.coverage.status).toBe("complete");
+    expect(graph.limitations).toContain(
+      "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
+    );
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "macos-pkg",
+      stapled_ticket: {
+        offset: component.length + 16,
+        length: ticket.length,
+        sha256: createHash("sha256").update(ticket).digest("hex"),
+        magic: "s8ch",
+      },
+    });
     expect((await readFile(source)).equals(bytes)).toBe(true);
   },
 );

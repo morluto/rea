@@ -286,3 +286,30 @@ it("rejects claimed wire bytes outside their slice and unsupported derivations",
     }).success,
   ).toBe(false);
 });
+
+it("accepts incomplete sentinel prefixes only within a slice ending at EOF", () => {
+  const accepts = (offset: number, sliceSize: number) => {
+    const slices = [
+      {
+        ...slice([
+          sentinel(offset, [], {
+            version: null,
+            declared: null,
+            complete: false,
+          }),
+        ]),
+        size: sliceSize,
+      },
+    ];
+    return electronFuseReportSchema.safeParse({
+      artifact,
+      slices,
+      ...describeElectronFuseFindings(slices, "mach-o"),
+    }).success;
+  };
+  expect(accepts(124, 128)).toBe(true);
+  expect(accepts(125, 128)).toBe(false);
+  expect(accepts(128, 128)).toBe(false);
+  expect(accepts(129, 128)).toBe(false);
+  expect(accepts(120, 124)).toBe(false);
+});

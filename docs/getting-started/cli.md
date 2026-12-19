@@ -40,6 +40,13 @@ The CLI resolves the Evidence file path against the working directory. MCP
 clients pass an absolute path. REA reads and validates the saved record, then
 projects the requested view. The request stays small even for a large graph.
 
+For the request argument, `inspect-analysis-view` tries inline JSON before
+opening a file. If the request file has a name that is valid JSON, prefix it
+with `./`. For example, `rea inspect-analysis-view 123` treats `123` as a
+number and rejects it because the request must be an object. Use
+`rea inspect-analysis-view ./123` to read the request from the file.
+To read a file named `-`, use `./-` to avoid selecting standard input.
+
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
 temporary file:
@@ -94,6 +101,16 @@ measures CLI command dispatch and result delivery; it is not provider-only or
 analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
 and has no command timing record.
+
+Commands such as `analyze-javascript-application` can also write
+`rea_progress` records to stderr. Keep stderr separate from the result and
+read it one line at a time. To extract the timing object with `jq` while
+keeping the original diagnostics:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app --json --timings > result.json 2> diagnostics.log
+jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
+```
 
 ## JSON Lines record output
 
@@ -338,12 +355,17 @@ read declarations and symbolic references without loading the class or installin
 ```bash
 rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
 rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
 rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
 rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
 ```
 
-Use `--name` alone to find all overloads, or add `--descriptor` to narrow
-the page to an exact signature. Both filters are case-sensitive. Offsets
+Select `interfaces` to see which interfaces a class implements directly
+or an interface extends directly. Omit `--name` to list them in declaration
+order. REA does not load dependencies to find inherited types.
+
+For fields, methods or references, use `--name` alone to find all overloads
+or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
 count matching rows. If `filter_coverage.unresolved` is nonzero,
 omit the filters to examine rows with undecodable text. Each
 row identifies the original entry by its zero-based table index, byte offset
@@ -366,6 +388,9 @@ The default page contains up to 32 entries. Pass the returned
 `coverage.next_offset` as `--offset` until it is null. A page can end before
 the requested limit when the next row would exceed the byte budget.
 These are bytecode declarations. They do not reconstruct Java source.
+
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
 
 ## Native analysis
 
@@ -535,6 +560,57 @@ rea extract-artifact ./nand.ubi --json
 
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
+
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
+JAR inventory reports the manifest's multi-release declaration when the
+manifest is readable and the ZIP directory is complete. Duplicate manifest
+names, malformed attributes and unreadable manifests keep the effective
+declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
+selected entry with `extract-artifact` for separate examination. Inventory
+always reports stored class paths.
+
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
+To inspect one class, select the occurrence ID for its exact stored path and
+pass it to `extract-artifact --occurrence-id`. A base class and an entry under
+`META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
+extracted class file. Ask your agent to do this when the inventory has several
+versions or a nested archive.
+
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+To get several classes for the same release in one pass, supply their exact
+names together. If any name cannot be resolved, no files are written.
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
+```
+
+Use each returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
+encoding changes the displayed path, JAR inventory preserves the lookup name in
+`format_metadata.stored_name`. A null name means the stored bytes are invalid
+UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
 
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
@@ -1872,10 +1948,12 @@ Input-pair refusals, an occupied destination, a missing package tarball, and
 invalid labels fail before writing output. Host permission failures identify
 whether reading or writing was denied and retain the affected path.
 
-A failure during writing can leave a partial folder. Inspect it before removing
-it and retrying; the next attempt refuses a non-empty destination. When one
-file caused the failure, the diagnostic names that file. A folder-sync failure
-can report only its cause.
+A failure during writing, before the bundle is published, attempts to remove
+the partial folder. When that removal is verified the destination can be
+retried; when it cannot be verified the error reports the incomplete cleanup,
+and the destination must be inspected before retrying because a non-empty
+destination is refused. When one file caused the failure, the diagnostic
+names that file. A folder-sync failure can report only its cause.
 
 If `details.partial_observation.kind` is `environment-bundle-publication`, the
 bundle was already published. Its `directory` and `files` record the committed
@@ -2059,6 +2137,11 @@ for a zero offset. Use `--filter-output` or command pagination instead.
 redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
+
+In `--format md` headings, dots separate nested keys. REA quotes a key as a
+JSON string if it is empty, contains a dot, or starts with a double quote.
+For example, a literal key named `build.id` appears as `"build.id"`, while
+`id` under `build` appears as `build.id`.
 
 `--format md` escapes backslashes, pipes, and inline Markdown syntax in table
 headers and cells so source text is displayed literally, and renders cell line

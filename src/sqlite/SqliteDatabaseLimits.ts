@@ -12,6 +12,7 @@ export const SQLITE_WORKER_HEAP_BYTES =
 export const SQLITE_INSPECTION_REASONS = [
   "malformed",
   "unrecognized",
+  "truncated",
   "selection",
   "column-selection",
   "row-offset",
@@ -27,6 +28,7 @@ export type SqliteInspectionReason = (typeof SQLITE_INSPECTION_REASONS)[number];
 export const SQLITE_STRUCTURED_INSPECTION_REASONS = [
   "column-evaluation",
   "column-limit",
+  "truncated",
 ] as const;
 export class SqliteInspectionFailure extends Error {
   constructor(

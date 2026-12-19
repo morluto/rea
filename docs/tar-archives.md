@@ -6,11 +6,10 @@ release tarballs (`.tar`, `.tar.gz`, `.tgz`) and Unity `.unitypackage` files,
 which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
-Detection uses the bytes, not the file name. A file is `tar` when its first
-512-byte block is a ustar or GNU header with a valid checksum, or when it is
-a gzip member (RFC 1952) whose first decompressed block is one. A first block
-that carries the ustar magic but fails its checksum is refused with that
-reason. A gzip stream that does not hold tar is not claimed.
+REA checks file bytes regardless of the file name. A tar inventory starts
+with a 512-byte ustar or GNU header with a valid checksum. For a gzip
+member (RFC 1952), REA checks the first decompressed block. A gzip stream
+that does not hold tar is not claimed.
 
 ## What inventory reports
 
@@ -53,9 +52,16 @@ and only zero bytes follow it.
 
 ## Partial, malformed and truncated archives
 
-A first header that is invalid refuses the archive as malformed tar. After
-that, the reader keeps what it has read and reports `unknown` coverage
-instead of refusing:
+If an uncompressed file ends inside the first 512-byte header, REA can
+still identify tar once the complete dialect marker is present (263 bytes
+for ustar or 265 for GNU). Inspection reports a truncated header at offset
+0 with the available byte count and the 512 bytes required. Retrieve the
+complete archive before retrying. Padding the header cannot recover its
+missing fields.
+
+A complete first header with a bad checksum is malformed. Neither failure
+produces an inventory. After the first valid header, the reader keeps what
+it has read and reports `unknown` coverage instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
