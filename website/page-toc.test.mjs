@@ -126,6 +126,21 @@ await test("a late clipboard result does not replace the latest section link sta
       ),
   );
 
-  assert.equal(await page.locator(".toast").textContent(), "Link copied");
+  const toast = page.locator(".toast");
+  assert.equal(await toast.textContent(), "Link copied");
+  assert.equal(new URL(page.url()).hash, "#second");
+
+  await page.evaluate(() => {
+    document.querySelector("#first .anchor-btn").click();
+    document.querySelector("#second .anchor-btn").click();
+    window.pendingWrites[3].reject(new Error("latest clipboard denial"));
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".toast").textContent ===
+      "Link added to address bar",
+  );
+  await page.evaluate(() => window.pendingWrites[2].resolve());
+  assert.equal(await toast.textContent(), "Link added to address bar");
   assert.equal(new URL(page.url()).hash, "#second");
 });
