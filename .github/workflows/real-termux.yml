@@ -34,7 +34,7 @@ jobs:
           node-version-file: .nvmrc
       - uses: ./.github/actions/npm-cache
         if: inputs.verify_jvm
-      - name: Install locked dependencies for the JVM check
+      - name: Install dependencies
         if: inputs.verify_jvm
         run: npm ci
       - name: Compile REA for the JVM check
